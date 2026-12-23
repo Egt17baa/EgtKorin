@@ -8,9 +8,10 @@
      forceUriPermissions (CI cycle 3): the provider is exported without a permission, so without it the system does
      not record a grant to a package that can read it anyway, and the share's checkUriPermission, which reads
      recorded grants only, says no. MediaStore sets it for the same reason.
-     Plan 5c Task 24: two activities of «another app» for the link checker's tests. ForeignAppActivity selects its own
+     Plan 5c Task 24: three activities of «another app» for the link checker's tests. ForeignAppActivity selects its own
      text and sends it to the app as a browser does (PROCESS_TEXT, SEND), so the app's screen lands in its task;
-     CameraHolderActivity opens the camera and keeps it. CAMERA is for the second one, granted by the test. -->
+     CameraHolderActivity opens the camera and keeps it (CAMERA is for it, granted by the test); ReaderActivity takes a
+     text selected in the app's own field (PROCESS_TEXT) and does not hide the screen under it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
@@ -37,6 +38,17 @@
             android:exported="true"
             android:taskAffinity="io.github.egt17baa.egtkorin.test.camera"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <activity
+            android:name="io.github.egt17baa.egtkorin.check.ReaderActivity"
+            android:exported="true"
+            android:label="Lector e2e"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <provider
             android:name="io.github.egt17baa.egtkorin.files.TestDocumentsProvider"
             android:authorities="io.github.egt17baa.egtkorin.test.documents"

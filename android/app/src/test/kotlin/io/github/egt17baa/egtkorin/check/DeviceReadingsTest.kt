@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -43,6 +44,63 @@ class DeviceReadingsTest {
         assertEquals("one of the images shows it", yes, ThumbnailLook.worstOf(listOf(no, unread, yes)))
         assertEquals("one of them was not read", unread, ThumbnailLook.worstOf(listOf(no, unread)))
         assertEquals(no, ThumbnailLook.worstOf(listOf(no, no)))
+    }
+
+    /**
+     * The flag taken off on purpose after the tap. If the tap had not put it, that is what the case looks for: a
+     * failure, and a text seen is told as such. Only a scene that went wrong with the flag taken off is unread.
+     */
+    @Test
+    fun without_the_cover_a_flag_that_was_not_there_is_a_failure_and_its_text_a_yes() {
+        val no = ThumbnailLook(false, "texts_seen=0")
+        val yes = ThumbnailLook(true, "texts_seen=2")
+        val unread = ThumbnailLook(null, "why=no_new_thumbnail")
+        for (why in listOf(null, "why=scene")) {
+            val leak = yes.uncovered(flagWasOn = false, why)
+            assertTrue("$leak", leak.toString().startsWith("shows_text=yes why=there_was_no_flag "))
+            assertEquals("a no is not turned into anything", false, no.uncovered(flagWasOn = false, why).shows)
+            for (look in listOf(no, yes, unread)) {
+                assertTrue("$look $why", look.uncovered(flagWasOn = false, why).coverMissing)
+                assertFalse("$look $why", look.uncovered(flagWasOn = true, why).coverMissing)
+            }
+        }
+        for (look in listOf(no, yes, unread)) {
+            assertEquals("the scene was the wanted one", look, look.uncovered(flagWasOn = true, null))
+            assertEquals("$look", null, look.uncovered(flagWasOn = true, "why=scene").shows)
+        }
+        val told = yes.uncovered(flagWasOn = true, "why=scene").toString()
+        assertEquals("shows_text=unread why=scene (shows_text=yes texts_seen=2)", told)
+    }
+
+    /** Without the cover, a «no» says something of the version and nothing of the cover. */
+    @Test
+    fun a_look_without_the_cover_says_what_the_version_shows() {
+        val no = ThumbnailLook(false, "")
+        val yes = ThumbnailLook(true, "")
+        assertEquals("this_version_shows_it", yes.withoutCover(shownBefore = false))
+        assertEquals("this_version_shows_it", yes.withoutCover(shownBefore = true))
+        assertEquals("this_version_does_not_show_it", no.withoutCover(shownBefore = false))
+        assertEquals("nothing_proven_it_was_shown_here_before", no.withoutCover(shownBefore = true))
+        assertEquals("nothing_proven", ThumbnailLook(null, "").withoutCover(shownBefore = true))
+        assertEquals("the_cover_was_missing", yes.uncovered(flagWasOn = false, null).withoutCover(shownBefore = true))
+    }
+
+    @Test
+    fun the_activity_on_top_of_a_task_is_told_by_its_package_and_class() {
+        val dump =
+            """
+            ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+              * Task{1f0c4 #34 type=standard A=10101:other}
+                topResumedActivity=ActivityRecord{e1 u0 a.b/.First t34}
+                * Hist  #2: ActivityRecord{9a2b3c u0 other.app/other.app.Reader t34}
+                  Intent { act=android.intent.action.PROCESS_TEXT cmp=other.app/.Reader (has extras) }
+                * Hist  #1: ActivityRecord{77aa u0 io.app/.ShareActivity t34}
+              * Task{88 #3 type=home}
+                * Hist  #0: ActivityRecord{5d u0 launcher/.Home t3 f}}
+            """.trimIndent()
+        assertEquals("other.app/other.app.Reader", TaskTop.of(34, dump))
+        assertEquals("launcher/.Home", TaskTop.of(3, dump))
+        assertEquals("unread", TaskTop.of(4, dump))
     }
 
     @Test

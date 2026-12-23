@@ -12,10 +12,15 @@ import kotlin.math.sqrt
  * proves on the JVM that each reading can give the bad answer too.
  */
 
-/** What a recents thumbnail shows: [shows] a text, or null when it could not be told ([detail] says why). */
+/**
+ * What a recents thumbnail shows: [shows] a text, or null when it could not be told ([detail] says why).
+ * [coverMissing]: the tap had not put the flag that was to be taken off ([uncovered]), which fails the test whatever
+ * was seen.
+ */
 internal class ThumbnailLook(
     val shows: Boolean?,
     val detail: String,
+    val coverMissing: Boolean = false,
 ) {
     private val answer = shows?.let { if (it) "yes" else "no" } ?: "unread"
 
@@ -40,7 +45,37 @@ internal class ThumbnailLook(
             else -> ThumbnailLook(null, "$why ($this)")
         }
 
+    /**
+     * This look of a screen whose flag the test took off right after the tap; [why] the rest of the scene was not the
+     * wanted one, or null. With no flag there to take off ([flagWasOn]) the app did not cover its screen: a text seen
+     * is a leak, a «yes». With it taken off, a text seen in a wrong scene is no proof of anything: unread.
+     */
+    fun uncovered(
+        flagWasOn: Boolean,
+        why: String?,
+    ): ThumbnailLook =
+        when {
+            !flagWasOn -> ThumbnailLook(shows, listOfNotNull(NO_FLAG, why, detail).joinToString(" "), true)
+            why == null -> this
+            else -> ThumbnailLook(null, "$why ($this)")
+        }
+
+    /**
+     * What this look, taken without the cover, says of the version it was taken on; a «no» never says anything of the
+     * cover. [shownBefore]: this version did show the text once, so a «no» is not explained either.
+     */
+    fun withoutCover(shownBefore: Boolean): String =
+        when {
+            coverMissing -> "the_cover_was_missing"
+            shows == true -> "this_version_shows_it"
+            shows == null -> "nothing_proven"
+            shownBefore -> "nothing_proven_it_was_shown_here_before"
+            else -> "this_version_does_not_show_it"
+        }
+
     companion object {
+        private const val NO_FLAG = "why=there_was_no_flag"
+
         /** Of the [looks] of the images of one task, the one that counts: a text seen, or one not read, or none. */
         fun worstOf(looks: List<ThumbnailLook>): ThumbnailLook =
             looks.firstOrNull { it.shows == true } ?: looks.firstOrNull { it.shows == null } ?: looks.first()
@@ -71,6 +106,18 @@ internal object ThumbnailFiles {
         task: Int,
         found: String,
     ): List<String> = found.lines().map(String::trim).filter { it.startsWith("/") && it.endsWith("/$task.jpg") }
+}
+
+/** The activity on top of a task, in what `dumpsys activity activities` says. */
+internal object TaskTop {
+    /** Its package and class only (`Hist` lists the activities of a task from the top); «unread» if there is none. */
+    fun of(
+        task: Int,
+        dump: String,
+    ): String {
+        val record = Regex("Hist +#\\d+: ActivityRecord\\{\\S+ \\S+ (\\S+) t$task\\b").find(dump)
+        return record?.groupValues?.get(1) ?: "unread"
+    }
 }
 
 /** A folder as `ls -allt` prints it (newest first), in one short line for the log. */

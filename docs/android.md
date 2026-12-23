@@ -1472,6 +1472,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   Inicio enseguida, antes de ver la cámara; abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo
   desde «Compartir», desde «Comprobar con EgtKorin» y desde la app; después, volver, salir de la cámara con Atrás y hacer
   una captura de pantalla → funciona.
+- **Recientes con el selector de fotos abierto**: con un texto comprobado, tocar «Elegir imagen con QR», no elegir nada y
+  abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde «Comprobar con
+  EgtKorin» y desde la app; después, volver, salir del selector con Atrás y hacer una captura de pantalla → funciona.
+- **Recientes con otra app abierta desde el texto seleccionado**: con un texto comprobado, seleccionar una parte en el
+  campo, elegir en la barra otra app (un traductor) y, con ella encima, abrir Recientes → la miniatura no enseña el texto
+  ni el resultado. Repetirlo desde las tres pantallas; después, cerrar la otra app y hacer una captura → funciona.
+- **Autorrelleno**: con un gestor de contraseñas activo, tocar el campo del comprobador en las tres pantallas → no ofrece
+  nada, y la barra que sale con una pulsación larga no tiene «Autocompletar».
 - **Pantalla de captura** → solo se ven textos de EgtKorin; al salir, se apaga el indicador de cámara.
 - **Foto real de un QR** (un cartel, un papel arrugado, poca luz), elegida como imagen → lo lee, o dice que no pudo;
   nunca un resultado bueno sin haberlo leído.
@@ -3132,10 +3140,20 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `photo_picker_over_share`), y con Inicio justo después de tocar «Escanear QR» con el permiso concedido
   (`home_after_the_scan_tap_over_share`). En este último, `:scan` se arranca antes y se detiene con SIGSTOP hasta leer
   la miniatura, así que la captura está encima y no puede tener ventana; si no fue así, el caso es «unread». No mide
-  el arranque en frío de `:scan`, donde Android puede poner además su propia pantalla de inicio. El selector de fotos
-  y este último se repiten quitando la protección a propósito (`recents_thumbnail_uncovered case=…`), en todas las
-  filas: solo si ahí sale «yes» se sabe que el «no» de antes se debe a la protección; cualquier otra respuesta sale
-  como aviso.
+  el arranque en frío de `:scan`, donde Android puede poner además su propia pantalla de inicio. Otro caso
+  (`process_text_app_over_share`) selecciona el texto del campo y elige en su barra una app de la APK de pruebas
+  (`ReaderActivity`), con la ventana transparente para que se vea lo que tiene debajo: con una opaca no habría nada que
+  medir. La entrada de la barra se ejecuta desde la prueba, sin tocar la pantalla.
+- **Sin la protección** (`recents_thumbnail_uncovered case=… says=…`). El selector de fotos, la app de la selección y el
+  toque de «Escanear QR» se repiten en todas las filas quitando la bandera a propósito. Solo un «yes» ahí, un «no» en el
+  caso de antes y los dos controles en «yes» prueban que la protección actúa. Un «no» sale como aviso y no prueba nada de
+  ella: solo que esa versión no lo enseña (`this_version_does_not_show_it`). Para el selector de fotos, la fila que lo
+  prueba es la 36, la única donde se vio el texto antes de protegerlo; un «no» ahí queda sin explicar
+  (`nothing_proven_it_was_shown_here_before`). Si el toque no había puesto la bandera, la prueba falla, y un texto visto se
+  escribe «yes»; «unread» queda para cuando la bandera estaba, se quitó y falló otra parte de la escena.
+- **Qué más se anota.** `recents_look` da en cada medida la actividad de encima de la tarea (paquete y clase), y
+  `recents_activity_snapshots`, qué había antes y después en `/data/system_ce/0/activity_snapshots`, otra carpeta de
+  imágenes de Android (nombres, tamaños y fechas): lo que enseñan esas imágenes no se ha mirado.
 
 ### Caché de dependencias en CI
 

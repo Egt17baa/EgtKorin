@@ -38,6 +38,16 @@ internal object RecentsThumbnail {
         val fixed: String?,
     )
 
+    /**
+     * A look at a screen whose cover was taken off on purpose. [shownIn]: the version where an earlier round
+     * saw the text in the image of this [case], when the app did not cover it.
+     */
+    data class Uncovered(
+        val case: String,
+        val look: ThumbnailLook,
+        val shownIn: Int? = null,
+    )
+
     /** What was read of a thumbnail, and the images themselves. */
     private class Taken(
         val look: ThumbnailLook,
@@ -105,7 +115,16 @@ internal object RecentsThumbnail {
         task: Int?,
         frame: Frame,
         rightBefore: () -> Unit,
-    ): Taken = measure(task, frame, rightBefore).also { E2e.log("recents_look task=$task ${it.look}") }
+    ): Taken {
+        val before = held(ACTIVITY_FOLDER)
+        val taken = measure(task, frame, rightBefore)
+        // Seen, not deduced from our code: what was over the task, by package and class.
+        val top = task?.let { TaskTop.of(it, E2e.shellWithErrors("dumpsys activity activities")) }
+        E2e.log("recents_look task=$task top=$top ${taken.look}")
+        // Another folder of images Android keeps: only its listing, never what they show.
+        E2e.log("recents_activity_snapshots task=$task before=$before after=${held(ACTIVITY_FOLDER)}")
+        return taken
+    }
 
     private fun measure(
         task: Int?,
@@ -116,7 +135,7 @@ internal object RecentsThumbnail {
         filesOf(task).forEach { E2e.shellWithErrors("su 0 rm -f $it") }
         val left = filesOf(task)
         val listing = E2e.shellWithErrors("su 0 ls -a $FOLDER").lines().map(String::trim)
-        val before = held()
+        val before = held(FOLDER)
         rightBefore()
         E2e.shell("input keyevent KEYCODE_HOME")
         val images = if (left.isEmpty()) awaitImages(task) else emptyMap()
@@ -164,11 +183,22 @@ internal object RecentsThumbnail {
         return judged
     }
 
-    /** Logs a case measured with the cover taken off on purpose: only a «yes» there gives its «no» a meaning. */
-    fun logUncovered(
-        case: String,
-        look: ThumbnailLook,
-    ) = E2e.log("recents_thumbnail_uncovered case=$case $look sdk=${Build.VERSION.SDK_INT}")
+    /**
+     * Logs cases measured with the cover taken off on purpose. Only a «yes» there, with the control of the run a «yes»
+     * too, makes the «no» of the covered case a proof of the cover; a «no» only says that this version does not show
+     * it.
+     */
+    fun logUncovered(vararg cases: Uncovered) =
+        cases.forEach { (case, look, shownIn) ->
+            val sdk = Build.VERSION.SDK_INT
+            E2e.log("recents_thumbnail_uncovered case=$case $look says=${look.withoutCover(shownIn == sdk)} sdk=$sdk")
+        }
+
+    /** Fails if the tap of any of [cases] had not covered the screen: that is the leak, not a scene that went wrong. */
+    fun assertCoverWasThere(vararg cases: Uncovered) {
+        val bad = cases.filter { it.look.coverMissing }.map { "${it.case}: ${it.look}" }
+        assertEquals("taps that did not cover the screen", emptyList<String>(), bad)
+    }
 
     /** Fails if any of [judged] shows a text or could not be read: then nothing was measured. */
     fun assertNothingSeen(judged: Map<String, ThumbnailLook>) {
@@ -183,11 +213,11 @@ internal object RecentsThumbnail {
     ): ThumbnailLook {
         val folders = E2e.shellWithErrors("su 0 find $FOLDERS_ROOT -maxdepth 4 -type d -iname *snapshot*")
         val found = folders.lines().map(String::trim).filter(String::isNotEmpty)
-        return unread("why=no_new_thumbnail task=$task before=$before after=${held()} folders=$found")
+        return unread("why=no_new_thumbnail task=$task before=$before after=${held(FOLDER)} folders=$found")
     }
 
-    /** Names, sizes and dates only, newest first, of the folder and the ones below. */
-    private fun held(): String = FolderListing.perFolder(E2e.shellWithErrors("su 0 ls -alltR $FOLDER"))
+    /** Names, sizes and dates only, newest first, of [folder] and the ones below. */
+    private fun held(folder: String): String = FolderListing.perFolder(E2e.shellWithErrors("su 0 ls -alltR $folder"))
 
     private fun unread(why: String) = ThumbnailLook(null, why)
 
@@ -262,6 +292,7 @@ internal object RecentsThumbnail {
     }
 
     private const val FOLDER = "/data/system_ce/0/snapshots"
+    private const val ACTIVITY_FOLDER = "/data/system_ce/0/activity_snapshots"
     private const val FOLDERS_ROOT = "/data/system_ce /data/system_de /data/system"
     private const val KEPT = "/data/local/tmp/egtkorin-recents"
     private const val PNG_QUALITY = 100
