@@ -1372,8 +1372,9 @@ Siempre estas claves, en este orden, y ninguna más:
     entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
     `\` o una línea plegada, que solo se leen en un QR; en un QR, saltos
-    blandos y duros mezclados entre los escapes `=XX` de un mismo carácter (`phish=E3=⏎=80⏎=82test`); y las partes
-    de un nombre en dos campos de una tarjeta.
+    blandos y duros mezclados entre los escapes `=XX` de un mismo carácter o dentro de uno
+    (`phish=E3=⏎=80⏎=82test`, `phish=E3=⏎=8⇥0=82test`); en un nombre codificado dos veces, un salto o un tabulador que
+    hay que quitar y otro que corta el texto (`https://wa.me/?text=xx%2520phish%25⇥2Etest%⏎30`); y las partes de un nombre en dos campos de una tarjeta.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera

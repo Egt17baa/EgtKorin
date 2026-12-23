@@ -224,6 +224,7 @@ fn a_code_with_a_unit_escape_is_not_complete() {
     }
     for text in [
         r"https://a.test/?text=C:\users\u00\ubicado",
+        r"https://a.test/?text=phish\u002gtest \u002",
         r"https://a.test/?text=u002e \u00g2 \U002e \u{2e} \x2e",
         r"https://a.test/?text=\u 002e",
         "WIFI:S:casa;T:WPA;P:Espa\u{F1}a;;",
