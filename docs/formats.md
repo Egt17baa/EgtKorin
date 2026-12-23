@@ -1326,6 +1326,10 @@ Siempre estas claves, en este orden, y ninguna más:
     punto). Es siempre otra lectura, además de la de quien corta el texto en la línea: de `phish.test%⏎30` lee
     `phish.test0` y `phish.test%`, con el nombre a la vista. En los demás sitios separan, porque sin ellos la
     línea siguiente quedaría pegada al nombre.
+  - **`\uXXXX` en un QR no se descodifica**: gastaría el doble de lecturas. En su lugar, un QR con `\`, `u` y
+    cuatro cifras hexadecimales en cualquiera de sus lecturas, también con tabuladores, saltos de línea u otras
+    `\` entre medias, nunca es completo (`unparsable`), haya o no un nombre de la lista. Por eso sale sin comprobar
+    del todo un QR corriente con sus acentos escritos así (`Garc\u00eda`), por ejemplo un JSON.
   - Dentro del nombre puede haber cualquier espacio en blanco menos U+0020. Cada carácter cuenta como lo lee
     UTS-46 (mayúsculas, ancho, formas de compatibilidad, puntos; los que ignora, como nada), y el nombre se
     compone (NFC). A los lados cuenta el carácter como está escrito: `①phish.test` y `phish.test™` tienen el
@@ -1365,10 +1369,11 @@ Siempre estas claves, en este orden, y ninguna más:
   - **Límites conocidos**, textos con el nombre que pueden salir completos: un U+0020 dentro (`phish .test`);
     una letra o una cifra pegada, que hace otro nombre; un nombre de la lista que no es ASCII con una letra de
     cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
-    entidad HTML (`phish&#46;test`); el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
+    entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
-    `\` o una línea plegada, que solo se leen en un QR; en un QR, saltos blandos y
-    duros mezclados entre los escapes `=XX` de un mismo carácter (`phish=E3=⏎=80⏎=82test`); y las partes de un nombre en dos campos de una tarjeta.
+    `\` o una línea plegada, que solo se leen en un QR; en un QR, saltos
+    blandos y duros mezclados entre los escapes `=XX` de un mismo carácter (`phish=E3=⏎=80⏎=82test`); y las partes
+    de un nombre en dos campos de una tarjeta.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera

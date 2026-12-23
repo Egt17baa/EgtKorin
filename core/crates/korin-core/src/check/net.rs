@@ -81,6 +81,8 @@ pub(crate) struct Net {
     over: bool,
     /// The text was too long, and nobody read it.
     unread: bool,
+    /// A QR code has a `\uXXXX`, which nobody reads here.
+    has_units: bool,
     left: usize,
 }
 
@@ -94,6 +96,7 @@ impl Net {
             late: false,
             over: false,
             unread: true,
+            has_units: false,
             left: 0,
         }
     }
@@ -119,6 +122,7 @@ impl Net {
                 }
                 read += 1;
                 net.over |= read > READINGS;
+                net.has_units |= texts.code && has_unit(&reading);
                 if !net.is_done() {
                     net.look_in(&reading, &mut map, lists, hidden, clock);
                     net.in_hidden = net.hit && hidden;
@@ -161,6 +165,11 @@ impl Net {
     /// The text was too long, and nobody read it.
     pub(crate) fn is_unread(&self) -> bool {
         self.unread
+    }
+
+    /// A QR code has a `\uXXXX`, which nobody reads here.
+    pub(crate) fn has_units(&self) -> bool {
+        self.has_units
     }
 
     fn is_done(&self) -> bool {
@@ -478,6 +487,28 @@ fn decoded(text: &str, sign: char, join: bool) -> String {
         left = first.map_or(0, |(byte, _)| byte.leading_ones().saturating_sub(1));
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A `\uXXXX` is in `text`, with tabs, line breaks and other `\` among its characters too: who decodes
+/// it in another order has them there. It is not decoded, because that doubles the readings of a code.
+fn has_unit(text: &str) -> bool {
+    // Whether a `\` was right before, and how many characters of `u0000` are read.
+    let (mut escaped, mut read) = (false, 0);
+    for c in text.chars().filter(|c| !BREAKS.contains(c)) {
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        read = match read {
+            1.. if c.is_ascii_hexdigit() => read + 1,
+            _ => u8::from(escaped && c == 'u'),
+        };
+        escaped = false;
+        if read == 5 {
+            return true;
+        }
+    }
+    false
 }
 
 /// `text` with each `\` and the character after it read as that character; with `breaks`, `\n` as a

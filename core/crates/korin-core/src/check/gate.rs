@@ -125,8 +125,8 @@ impl Complete {
         if net.hit() && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
             doubts.note(IssueCode::Unparsable);
         }
-        // Past the bounds of the net nobody reads the rest of the text.
-        if net.over() || !gate.odd.is_empty() {
+        // Past the bounds of the net nobody reads the rest of the text, nor ever a `\uXXXX`.
+        if net.over() || net.has_units() || !gate.odd.is_empty() {
             doubts.note(IssueCode::Unparsable);
         }
         Complete(doubts.is_empty())

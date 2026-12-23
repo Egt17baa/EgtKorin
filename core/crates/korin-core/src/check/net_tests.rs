@@ -201,6 +201,38 @@ fn a_value_of_a_code_is_read_alone_too() {
     }
 }
 
+/// `\uXXXX` in a code is not read, so nothing that has one is complete, whatever the lists say.
+#[test]
+fn a_code_with_a_unit_escape_is_not_complete() {
+    let clean = lists(&[], MatchKind::Exact);
+    for text in [
+        r"https://a.test/?text=phish\u002etest",
+        r"https://a.test/?text=phish%5Cu002etest",
+        r"https://a.test/?text=phish\\u002Etest",
+        "https://a.test/?text=phish\\u0\n02\r\netest",
+        r"https://a.test/?text=phish\\\u\0\02\etest",
+        r"WIFI:S:casa;T:WPA;P:Espa\u00f1a;;",
+        r"MECARD:N:Garc\u00eda;;",
+        r"https://a.test/?text=\u00\u0\u002etest",
+    ] {
+        let report = qr(&clean, text);
+        assert!(!report.complete(), "{text:?}");
+        assert_eq!(report.issues, [IssueCode::Unparsable], "{text:?}");
+        // Nobody reads it in a text.
+        let net = net_of(&[text], false, &|_| false, &mut Clock::endless());
+        assert!(!net.has_units, "{text:?}");
+    }
+    for text in [
+        r"https://a.test/?text=C:\users\u00\ubicado",
+        r"https://a.test/?text=u002e \u00g2 \U002e \u{2e} \x2e",
+        r"https://a.test/?text=\u 002e",
+        "WIFI:S:casa;T:WPA;P:Espa\u{F1}a;;",
+    ] {
+        let net = net_of(&[text], true, &|_| false, &mut Clock::endless());
+        assert!(!net.has_units && !net.over, "{text:?}");
+    }
+}
+
 /// Who cuts the link at the line has a `%` of its own at the end, and not an escape that eats the
 /// next digits. The breaks are only dropped in a reading beside that one.
 #[test]
@@ -448,6 +480,7 @@ fn whatever_the_net_says_is_a_doubt() {
         ),
         (|net| net.over = true, IssueCode::Unparsable),
         (|net| net.unread = true, IssueCode::TextTooLong),
+        (|net| net.has_units = true, IssueCode::Unparsable),
         (|net| net.hit = true, IssueCode::Unparsable),
         (
             |net| (net.hit, net.in_hidden) = (true, true),
@@ -700,6 +733,8 @@ enum Code {
     Between,
     Quoted,
     Backslash,
+    /// `\uXXXX`, two of them for a character past U+FFFF.
+    Unicode,
     Fold,
 }
 
@@ -710,7 +745,7 @@ fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
         let sign = match code {
             Code::Percent | Code::Broken | Code::Between => '%',
             Code::Quoted => '=',
-            Code::Backslash => '\\',
+            Code::Backslash | Code::Unicode => '\\',
             Code::Fold => '\n',
         };
         let chosen = which() || (c == sign && code != Code::Fold);
@@ -729,6 +764,10 @@ fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
             }
             Code::Quoted => out.extend(bytes.iter().map(|b| format!("={b:02X}"))),
             Code::Backslash => out.extend(['\\', c]),
+            Code::Unicode => {
+                let units = c.encode_utf16(&mut [0; 2]).to_vec();
+                out.extend(units.iter().map(|unit| format!("\\u{unit:04x}")));
+            }
             Code::Fold => out.extend([c, '\n', ' ']),
         }
     }
@@ -763,6 +802,10 @@ impl Judge {
     /// With a listed name in view, `text` is no good result, and the net alone sees it. If there was
     /// too much to read, the report has to say that it is not complete.
     fn see(&self, text: &str, code: bool) {
+        // Longer than a code can be.
+        if code && text.len() > 4_096 {
+            return;
+        }
         let is_listed = |name: &str| self.names.iter().any(|listed| listed == name);
         let net = net_of(&[text], code, &is_listed, &mut Clock::endless());
         let report = if code {
@@ -775,7 +818,7 @@ impl Judge {
         if past {
             self.over.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let seen = net.hit || past;
+        let seen = net.hit || past || net.has_units;
         self.count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if good || !seen {
@@ -934,6 +977,13 @@ fn every_place_of_a_listed_name(whole: bool) {
                         encoded(&bare, Code::Backslash, || true),
                         encoded(&twice, Code::Quoted, || true),
                         encoded(&twice, Code::Backslash, || false),
+                        encoded(&bare, Code::Unicode, || true),
+                        encoded(&twice, Code::Unicode, || true),
+                        encoded(
+                            &encoded(&bare, Code::Unicode, || true),
+                            Code::Percent,
+                            || false,
+                        ),
                     ]);
                     // At the end of `bare` a fold would join what comes after.
                     if !c.is_whitespace() {
@@ -1035,6 +1085,7 @@ fn any_mix(random: &mut Random) -> (String, bool) {
                 Code::Between,
                 Code::Quoted,
                 Code::Backslash,
+                Code::Unicode,
                 Code::Fold,
             ])
         } else {
