@@ -518,7 +518,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 1. **Falsos positivos y reputación de terceros.** Una lista de terceros puede incluir un dominio
    legítimo. Bloquearlo sin más no es una afirmación pública, pero la app sí comunica (avisos de
    phishing/malware). Para evitar afirmaciones lesivas (§4 y §10.5 del diseño): el aviso dice
-   «bloqueado porque figura en la lista *X* (fuente, fecha)» y nunca «este sitio es malware»;
+   «bloqueado porque coincide con la lista *X* (fuente, fecha)» *[2026-12-24: antes, «figura en»]* y nunca «este sitio es malware»;
    se ofrece siempre «Permitir este dominio». Ningún texto de la app afirma de una empresa que «es fraude» o que «es
    malware», y los textos de la interfaz los lee antes el abogado.
 2. **Canal de reclamación.** Quien considere que un dominio figura por error en las listas abre un *issue* en
@@ -892,8 +892,9 @@ viva; (d) descarga automatizable sin clave.
 Fichas resumidas del dictamen del 2026-12-06 (no publicado, §10.7; consultas del 2026-12-06): dan la
 licencia, las condiciones, la atribución y el veredicto de cada fuente. Las aprobó el usuario
 el 2026-12-06, con la excepción nominativa de AdGuard cname-trackers (§5). En todas rige el
-mensaje neutro del §4 del diseño: la app solo dice que un dominio o un fichero «figura en la lista
-X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
+mensaje neutro del §4 del diseño: la app solo dice que un dominio o un fichero «coincide con la lista
+X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir». *[2026-12-24: antes, «figura en la lista X»;
+una coincidencia puede ser con el mismo nombre con o sin `www.`.]*
 
 ### durablenapkin-scam
 

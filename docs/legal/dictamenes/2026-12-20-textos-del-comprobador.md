@@ -20,6 +20,17 @@
   Reglamento (UE) 2016/679 (RGPD), arts. 5 y 25; y las licencias y condiciones de uso de cada fuente, tal como las
   recogen sus fichas.
 
+> **Nota de corrección (2026-12-24).** EgtKorin trata un nombre de dominio y ese mismo nombre con un solo `www.` delante
+> como un único sitio en las listas de peligro. Por eso los textos dejan de decir que un dominio «figura en» una lista y
+> dicen que «coincide con» ella. Cambian con esta fecha:
+> - Anexo A, `check_rectify`. Antes decía: «Si la fuente retira el dominio, EgtKorin deja de incluirlo en la siguiente
+>   publicación de sus listas» / «If the source removes the domain, EgtKorin stops including it in the next publication
+>   of its lists». La fila se cambió ese mismo día sin esta nota, que lo deja dicho.
+> - §4 y §5: las citas de los textos del filtro y la forma en que se describen.
+> - §5: se atribuía también a `check_level_danger_detail` la frase sobre la retirada, que solo está en `check_rectify`.
+>
+> Las conclusiones del dictamen no cambian.
+
 ## 1. Conclusión
 
 1. **Los textos del Anexo A pueden publicarse tal como están**, con las condiciones del §9. Describen lo que hace
@@ -103,10 +114,10 @@ mantienen ciertos los textos (§9) las escribe y ejecuta la tarea 19 y las que c
 Textos del tipo que se leen en cada caso: la señal (`check_signal_list_<tipo>`, `check_signal_shortener`,
 `check_signal_hosting`), la línea de «Peligro» (`check_level_danger_detail`, `check_list_sources`,
 `check_list_sources_date_only`, `check_rectify`, `fp_report_where`) y, para los tipos de peligro, los textos del
-filtro que ya están en el repositorio: `danger_title_phishing` («Web bloqueada: figura en una lista de phishing»),
-`danger_title_malware` («Web bloqueada: figura en una lista de malware conocido»), `danger_text` («Bloqueada porque
-figura en una lista de EgtKorin: %1$s»), `danger_summary` («Webs bloqueadas porque figuran en una lista de EgtKorin:
-%1$s»), `allow_danger_text_phishing`, `allow_danger_text_malware`, `shield_detail_protected` y la categoría del
+filtro que ya están en el repositorio: `danger_title_phishing` («Web bloqueada: coincide con una lista de phishing»),
+`danger_title_malware` («Web bloqueada: coincide con una lista de malware conocido»), `danger_text` («Bloqueada porque
+coincide con una lista de EgtKorin: %1$s»), `danger_summary` («Webs bloqueadas porque coinciden con una lista de
+EgtKorin: %1$s»), `allow_danger_text_phishing`, `allow_danger_text_malware`, `shield_detail_protected` y la categoría del
 registro de bloqueos (`category_phishing`, «Phishing»; `category_malware`, «Malware»).
 
 ### 4.1 `phishing`
@@ -121,7 +132,7 @@ sea *phishing* y dice de dónde viene el dato.
 |---|---|---|
 | Política de uso | Atribución no obligatoria; si se identifica la fuente, sin dar a entender cooperación, asociación, respaldo, certificación o apoyo | La fuente se nombra solo como atribución de una coincidencia («Fuentes de la lista: %1$s · listas del %2$s»), con el `name` del manifiesto. Ningún texto la presenta como socio ni avalista. `NOTICE` dice expresamente que no hay tal relación. |
 | (a) | Sin logotipos ni nombres de la fuente fuera de la atribución | Ningún texto usa el nombre fuera de esa línea, de «Licencias» y de `NOTICE`. No hay logotipos. |
-| (b) | Sin alarmismo: «bloqueado porque figura en la lista…» | Todos los textos del tipo, del comprobador y del filtro, usan la forma «figura en / coincide con una lista». `allow_danger_text_phishing` dice que la web «puede ser» una página falsa: es la descripción de lo que la lista recoge, en condicional y junto a la atribución, no una afirmación sobre la web. Donde se muestra el aviso del filtro, le sigue la línea de fuentes y fecha (§5), igual que en el comprobador. |
+| (b) | Sin alarmismo: «bloqueado porque figura en la lista…» | Todos los textos del tipo, del comprobador y del filtro, usan la forma «coincide con una lista». `allow_danger_text_phishing` dice que la web «puede ser» una página falsa: es la descripción de lo que la lista recoge, en condicional y junto a la atribución, no una afirmación sobre la web. Donde se muestra el aviso del filtro, le sigue la línea de fuentes y fecha (§5), igual que en el comprobador. |
 | (c) | Si cambia la política, la fuente se suspende | No es de texto; no le afecta esta lectura. |
 | (d) | Decir en la app que la lista se centra en estafas dirigidas a usuarios de Polonia | Ningún texto de la app lo dice todavía, ni en el comprobador ni en el filtro. No se ha publicado ninguna versión de la app, y la primera lleva `lists_phishing_scope`, bajo el límite honesto del resultado y en el detalle del escudo: es condición de publicación (§9, C1). Es una condición de la ficha del proyecto, no de la política de la fuente. |
 
@@ -132,14 +143,14 @@ comentario que fija el conjunto de fuentes del tipo y una prueba que lo compara 
 - (f) «Emerging Threats» y «Proofpoint» solo en la atribución, nunca para promocionar EgtKorin (cláusula 3 de su
   licencia BSD): el nombre solo aparecería en `check_list_sources`, en «Licencias» y en `NOTICE`. Se cumple.
 - (g) Mensaje neutro, «bloqueado porque figura en Emerging Threats Open (phishing)»: el texto del tipo y los del
-  filtro tienen esa forma. Se cumple.
+  filtro dicen «coincide con», igual de neutro. Se cumple.
 - Al entrar, `lists_phishing_scope` deja de ser cierto y cambia (§9, C2).
 - Esta lectura no la activa: siguen pendientes su medición de admisión y la revisión de la primera salida del
   extractor que pide su ficha.
 
-**Textos del filtro.** `danger_title_phishing`, `danger_text`, `danger_summary`, `allow_danger_text_phishing`,
-`shield_detail_protected` y `category_phishing` dicen «figura en una lista de phishing» o equivalente: ciertos para
-las dos fuentes. `shield_detail_protected` habla de «las listas de phishing y malware»: sin lista de webs de malware
+**Textos del filtro.** `danger_title_phishing`, `danger_text`, `danger_summary` y `allow_danger_text_phishing` dicen
+que la web coincide con una lista; `shield_detail_protected` y `category_phishing` nombran la lista o su tipo: ciertos
+para las dos fuentes. `shield_detail_protected` habla de «las listas de phishing y malware»: sin lista de webs de malware
 debe ir acompañado de `shield_detail_no_list` (§9, C6).
 
 ### 4.2 `malware` (webs)
@@ -210,19 +221,19 @@ lista fija de nombres.
 
 ## 5. Fuente y fecha en «Peligro», y cauce de rectificación
 
-- `fuentes-de-datos.md` §4.1 pide que el aviso diga «figura en la lista *X* (fuente, fecha)». En el comprobador lo
+- `fuentes-de-datos.md` §4.1 pide que el aviso diga «coincide con la lista *X* (fuente, fecha)». En el comprobador lo
   hacen `check_list_sources` («Fuentes de la lista: %1$s · listas del %2$s») y, sin nombres de fuente legibles,
   `check_list_sources_date_only` («Listas del %1$s»). Los nombres salen del manifiesto firmado instalado; nunca se
   inventan ni se fijan en el código.
 - **En el aviso del filtro** rige lo mismo (tarea 23c del Plan 5c): donde se muestre `danger_text` («Bloqueada porque
-  figura en una lista de EgtKorin: %1$s»), le sigue la línea `check_list_sources` o, sin nombres de fuente legibles,
+  coincide con una lista de EgtKorin: %1$s»), le sigue la línea `check_list_sources` o, sin nombres de fuente legibles,
   `check_list_sources_date_only`, con las fuentes del tipo de la lista según el manifiesto firmado instalado. No es
   un texto nuevo. **Confirmo el lugar:** inmediatamente después de `danger_text` y antes de `fp_report_where`, que es
   el orden que pide la ronda 3, §5.1 («después de "figura en la lista X (fuente, fecha)"»). Así, el aviso y el
   comprobador dicen lo mismo y en el mismo orden, y el §4.1 de `fuentes-de-datos.md` se cumple en los dos.
-- `check_level_danger_detail` y `check_rectify` dicen que EgtKorin no ha valorado la web y que, si la fuente retira
-  el dominio, deja de incluirlo en la siguiente publicación de sus listas. Es el cauce de rectificación adaptado a
-  dominios.
+- `check_level_danger_detail` y `check_rectify` dicen que EgtKorin no ha valorado la web. Solo `check_rectify` dice,
+  además, que si la fuente retira la entrada que coincide, EgtKorin deja de incluirla en la siguiente publicación de sus
+  listas. Es el cauce de rectificación adaptado a dominios.
 - `fp_report_where` es la frase de la ronda 3, §5.1, sin cambios. Va después de `check_rectify`. «Puedes permitir
   este dominio» sigue siendo cierto aunque la pantalla del comprobador no tenga botón «Permitir»: se hace en el
   filtro, en «Excepciones».
