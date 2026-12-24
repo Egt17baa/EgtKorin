@@ -160,11 +160,15 @@ fn step(chars: &[char], at: usize, mut walk: Walk) -> Step {
     }
     walk.has_end |= walk.after_sign && gap.has_end;
     let rest = chars.get(gap.to..).unwrap_or_default();
-    if let Some(next) = sign(chars, gap.to) {
+    // After a cut, a `%` is as a `=`: the end of a line that it writes may be cut too.
+    let is_apart = gap.is_only_space && !walk.after_sign;
+    let is_percent = walk.has_end && !is_apart && rest.first() == Some(&'%');
+    let percent = is_percent.then_some(gap.to + 1);
+    if let Some(next) = sign(chars, gap.to).or(percent) {
         walk.after_sign = true;
         return Step::On(next, walk);
     }
-    if gap.is_only_space && !walk.after_sign {
+    if is_apart {
         return Step::None;
     }
     let starts_line = gap.to > at && chars.get(gap.to - 1).is_some_and(|c| ENDS.contains(c));

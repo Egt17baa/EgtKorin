@@ -226,6 +226,8 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "te=\n%5C\n73t",
         "te=\n=5c73t",
         "te=\n%0D0Dt",
+        "te=\n%=0D\n0D73t",
+        "=4=\r%0\tA=AD",
     ] {
         assert!(cuts_an_escape(text), "{text:?}");
     }
@@ -244,6 +246,8 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "https://a.test/?d=ab%3D%3D\nGracias",
         "a ==0Ab",
         "Total =\n8 euros",
+        "Total =\n8 % de 82",
+        "a=%0A%41",
         "https://a.test/?a=%5C82&b=%5c",
         "",
         "=",
@@ -554,6 +558,8 @@ fn an_escape_that_the_end_of_a_line_cuts_is_never_good() {
         "https://a.test/#\\p\\h\\i=3D\n\t\\sh\\.\r\n\\tes\\t\\% 30 dias",
         // The digits after a written end of a line are the ones of the escape that goes on.
         "https://a.test/#phish.tes=\r\n\t\n\r\n=\r\n  %0D0D\r\r\n\nt 30 dias",
+        // The written end of a line may be cut too.
+        "https://a.test/#phish.te=\n%=0D\n0D73t& 30 dias",
         // A `\` that is written as an escape.
         "https://a.test/?text=Hola%0Aphish.t=\n= \r\n\r %5C\t%0A\n65st=3D30 dias",
     ]);

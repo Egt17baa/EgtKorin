@@ -292,6 +292,11 @@ fn is_cut_after(chars: &[char], from: usize, is_written: bool) -> bool {
             (at, after_sign) = (end, true);
             continue;
         }
+        // The end of a line that is written may be cut too: `=⏎%=0D⏎0A70`.
+        if is_cut && chars.get(at) == Some(&'%') {
+            (at, after_sign) = (at + 1, true);
+            continue;
+        }
         let is_name = digits == 0 && is_line && starts_a_property(&chars[at..]);
         if is_name || !chars.get(at).is_some_and(char::is_ascii_hexdigit) {
             return false;
