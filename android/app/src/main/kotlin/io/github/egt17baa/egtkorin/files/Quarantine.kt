@@ -333,11 +333,11 @@ class Quarantine(
     /**
      * Finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6) and deletes every `.part` without a
      * `MOVING` row: at start-up, and each time the quarantine is opened (a process may live for days). Returns how many
-     * rows and files it settled. A row that cannot be settled now is left for the next time. What the user
-     * is to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds
-     * [lock], but for a «Guardar como» writing its document, whose row is in [savingAs]. The first [move] of a process runs it too if it
-     * has not run yet (Task 16 m6: a pass that moves a file before the start-up recovery would leave two `HELD` rows
-     * for it). With nothing pending it is one query and one folder read.
+     * rows and files it settled. A row that cannot be settled now is left for the next time. What the user is
+     * to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds [lock],
+     * but for a «Guardar como» writing its document, whose row is in [savingAs]. The first [move] of a process runs it
+     * too if it has not run yet (Task 16 m6: a pass that moves a file before the start-up recovery would leave two
+     * `HELD` rows for it). With nothing pending it is one query and one folder read.
      */
     suspend fun recover(): Int = guardedOperation { recoverLocked() }
 

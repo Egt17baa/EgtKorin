@@ -85,8 +85,9 @@ class FullScanWalker(
 
     /**
      * The regular files after [after] (null: from the start), in [ORDER]; [counted]: how many files this pass already
-     * examined, for the cap (those skipped by rule are not in it: a resumed pass may walk a few more). Lazy: a folder is listed when the walk reaches it. Once [active] is false (the run was
-     * stopped) the walk ends where it is; its caller must not take that end for the end of the walk.
+     * examined, for the cap (those skipped by rule are not in it: a resumed pass may walk a few more). Lazy: a folder
+     * is listed when the walk reaches it. Once [active] is false (the run was stopped) the walk ends where it is; its
+     * caller must not take that end for the end of the walk.
      */
     fun walk(
         after: String?,

@@ -513,8 +513,7 @@ class SaveAsRestoreTest {
         assertHeld()
     }
 
-    /** «Borrar» settles first: the file is still held, so it is deleted, and what is outside stays and is said. */
-    /** Neither the live restore nor a later process forgets a document that could not be told: the next one tells it. */
+    /** Neither the live restore nor a later process forgets a document that could not be told: the next tells it. */
     @Test
     fun a_document_whose_notice_cannot_be_stored_is_said_by_the_next_settle() {
         val inTheWay = File(tmp.root, "nobackup/notices.tmp")
@@ -537,6 +536,7 @@ class SaveAsRestoreTest {
         assertEquals(emptyList<String>(), journal.list()?.toList())
     }
 
+    /** «Borrar» settles first: the file is still held, so it is deleted, and what is outside stays and is said. */
     @Test
     fun a_delete_after_a_cut_restore_is_done_and_its_document_is_said() {
         val document = cutWith(CONTENT)
