@@ -2341,7 +2341,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     pasada sin pantalla (el arranque, un movimiento) no tiene a quién decirlo: deja la fila, que la pantalla resuelve y
     dice al abrirse; hasta entonces la cola no analiza ese destino. El coste, aceptado: tras un corte puede haber dos
     copias. Justo antes de borrar el original de un `MOVING` se vuelve a mirar la identidad entera (con tamaño y
-    fecha): si algo escribió mientras tanto, no se borra. `DELETING` ⇒ se termina (con destino: se
+    fecha): si algo escribió mientras tanto, no se borra. Un `MOVING` que se deshace
+    con el original visto en su sitio, con el hash analizado, se dice (`takeStillInPlace`,
+    `quarantine_move_still_in_place`, en pasado: «Cuando lo comprobó…»); sin pantalla, solo se borra la copia y la fila
+    espera. Editado, ausente o ilegible, o un documento elegido (no se pregunta a su proveedor), no se dice. Y
+    `MoveResult.NotMoved` («sigue donde estaba») se contesta de una ruta solo si aún nombra ese archivo; si no,
+    `Changed`. `DELETING` ⇒ se termina (con destino: se
     anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se toca el archivo). Todo `.part` sin fila `MOVING` se borra; una `.q` sin fila no se borra nunca. Lo
     que no se puede leer ahora espera a la vez siguiente. Nunca toca una operación en curso: todas tienen el cerrojo, y
     un «Guardar como» que escribe sin él está apuntado (`savingAs`). Mientras una fila no listada siga ahí, la pantalla

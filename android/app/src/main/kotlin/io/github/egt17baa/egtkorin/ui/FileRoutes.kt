@@ -140,6 +140,7 @@ internal fun QuarantineRoute(
                 if (!launched { saveAs.launch(name) }) saving = null
             },
             onDismissLeftBehind = vm::dismissLeftBehind,
+            onDismissStillInPlace = vm::dismissStillInPlace,
         )
     QuarantineScreen(state, actions)
 }

@@ -163,6 +163,7 @@ class MainActivity :
                 recover = { graph.quarantine.recover(telling = true) },
                 unfinished = graph.quarantine::unfinished,
                 takeLeftBehind = graph.quarantine::takeLeftBehind,
+                takeStillInPlace = graph.quarantine::takeStillInPlace,
             )
         }
     }

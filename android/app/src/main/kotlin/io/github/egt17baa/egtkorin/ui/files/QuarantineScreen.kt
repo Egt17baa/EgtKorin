@@ -49,6 +49,9 @@ fun QuarantineScreen(
         if (state.leftBehind.isNotEmpty()) {
             item { MessageCard(leftBehindText(state.leftBehind), actions.onDismissLeftBehind) }
         }
+        if (state.stillInPlace.isNotEmpty()) {
+            item { MessageCard(stillInPlaceText(state.stillInPlace), actions.onDismissStillInPlace) }
+        }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
         if (state.unfinished > 0) item { NoticeCard(unfinishedText(state.unfinished)) }
         if (state.loaded && !state.unreadable && state.isEmpty) {
@@ -145,6 +148,13 @@ private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quar
 private fun leftBehindText(names: List<String>): String {
     val joined = names.joinToString(", ")
     return pluralStringResource(R.plurals.quarantine_save_as_left_behind, names.size, names.size, joined)
+}
+
+/** Files whose move did not end: where they were when EgtKorin looked, which stays true while the card is shown. */
+@Composable
+private fun stillInPlaceText(names: List<String>): String {
+    val joined = names.joinToString(", ")
+    return pluralStringResource(R.plurals.quarantine_move_still_in_place, names.size, names.size, joined)
 }
 
 @Composable

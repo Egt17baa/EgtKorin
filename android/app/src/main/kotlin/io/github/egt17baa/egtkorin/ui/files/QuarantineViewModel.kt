@@ -55,6 +55,8 @@ class QuarantineSources(
     val unfinished: suspend () -> Int = { 0 },
     /** `Quarantine.takeLeftBehind`: the files that a restore may have left outside and nobody has been told of yet. */
     val takeLeftBehind: () -> List<String> = { emptyList() },
+    /** `Quarantine.takeStillInPlace`: the files whose move did not end, seen in their place, not told of yet. */
+    val takeStillInPlace: () -> List<String> = { emptyList() },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -136,6 +138,8 @@ data class QuarantineScreenState(
      * names, one per restore, said until dismissed (Task 15 M-a).
      */
     val leftBehind: List<String> = emptyList(),
+    /** Files whose move did not end and that were in their place when it was looked at: their names, as above. */
+    val stillInPlace: List<String> = emptyList(),
 ) {
     val messages: List<QuarantineMessage> get() = said.map { it.message }
 
@@ -143,6 +147,7 @@ data class QuarantineScreenState(
     val isEmpty: Boolean get() = items.isEmpty() && !pending
 }
 
+@Suppress("LongParameterList") // One per thing that can be tapped.
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
     val onDelete: (String) -> Unit = {},
@@ -151,6 +156,7 @@ class QuarantineActions(
     /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
     val onSaveAs: (id: String, name: String) -> Unit = { _, _ -> },
     val onDismissLeftBehind: () -> Unit = {},
+    val onDismissStillInPlace: () -> Unit = {},
 )
 
 /**
@@ -277,6 +283,8 @@ class QuarantineViewModel(
 
     fun dismissLeftBehind() = mutableState.update { it.copy(leftBehind = emptyList()) }
 
+    fun dismissStillInPlace() = mutableState.update { it.copy(stillInPlace = emptyList()) }
+
     /** What an operation left half way, then its «Guardar como» documents, and how many are left even so. Once. */
     @Suppress("TooGenericExceptionCaught") // It is tried again when the quarantine is opened again.
     private suspend fun recover() {
@@ -287,7 +295,7 @@ class QuarantineViewModel(
         } catch (e: Exception) {
             log("quarantine: not recovered", e)
         }
-        addLeftBehind(sources.takeLeftBehind())
+        takeNotices()
         recovered = true
         count()
         settle()
@@ -317,6 +325,13 @@ class QuarantineViewModel(
         } catch (e: Exception) {
             log("quarantine: save as not settled", e)
         }
+    }
+
+    /** What the quarantine found of operations that did not end, each file once. */
+    private fun takeNotices() {
+        addLeftBehind(sources.takeLeftBehind())
+        val inPlace = sources.takeStillInPlace().map(FileTexts::shownName)
+        if (inPlace.isNotEmpty()) mutableState.update { it.copy(stillInPlace = it.stillInPlace + inPlace) }
     }
 
     private fun addLeftBehind(names: List<String>) {
@@ -367,7 +382,7 @@ class QuarantineViewModel(
                         QuarantineMessage.RestoreUnknown(name)
                     }
                 }
-            addLeftBehind(sources.takeLeftBehind())
+            takeNotices()
             mutableState.update {
                 it.copy(busy = false, said = it.said.saying(id, message, QuarantineMessage::isSuccess))
             }

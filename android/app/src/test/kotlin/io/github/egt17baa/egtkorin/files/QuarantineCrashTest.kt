@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import kotlinx.coroutines.runBlocking
@@ -55,12 +56,12 @@ class QuarantineCrashTest {
         val shared: File = tmp.newFolder("storage${++rounds}")
         val dir = File(tmp.root, "nobackup$rounds/quarantine")
         val file = File(shared, "Download/a.apk").apply { parentFile!!.mkdirs() }.also { it.writeText(CONTENT) }
-        val quarantine = process()
+        var quarantine = process()
 
         /** Makes the disk fail too, for as long as the store refuses. */
         var failing: () -> Unit = {}
 
-        fun process() =
+        fun process(id: String = ID) =
             Quarantine(
                 dir = dir,
                 dao = dao,
@@ -69,7 +70,7 @@ class QuarantineCrashTest {
                 results = FakeFileScanDao(cutter),
                 sharedRoots = { listOf(shared) },
                 clock = { 1L },
-                ids = { ID },
+                ids = { id },
                 restoredSuffix = { "restaurado" },
             )
 
@@ -96,6 +97,9 @@ class QuarantineCrashTest {
 
         /** What the person has been told may be left in the folder, by the quarantine of this process. */
         val told = mutableListOf<String>()
+
+        /** The files that it has been told are in their place, after a move that did not end. */
+        val toldInPlace = mutableListOf<String>()
     }
 
     /** Runs [check] for each write of an operation, refused once or from then on, the disk [failing] or not. */
@@ -141,6 +145,7 @@ class QuarantineCrashTest {
             recover()
             recover(telling = true)
             told += quarantine.takeLeftBehind() + takeLeftBehind()
+            toldInPlace += quarantine.takeStillInPlace() + takeStillInPlace()
         }
         val state = state()
         assertTrue("$state", state == null || state == QuarantineState.HELD)
@@ -163,6 +168,8 @@ class QuarantineCrashTest {
             // Without a held copy the file never left its folder: it is there as the person left it.
             if (held) assertTrue(at, world.heldWhole() || CONTENT in world.outside())
             if (!held || person != Person.NOTHING) assertEquals(at, now, world.outside())
+            val inPlace = answer == null && now == listOf(CONTENT)
+            assertEquals("$at: said in its place", if (inPlace) listOf("a.apk") else emptyList(), world.toldInPlace)
         }
 
     @Test
@@ -194,6 +201,113 @@ class QuarantineCrashTest {
             if (answer == true) assertFalse(at, world.stored.exists())
             if (answer == false) assertTrue(at, world.heldWhole() && world.state() == QuarantineState.HELD)
             world.recover()
+        }
+
+    /** A move cut before its copy was whole: its row, and the file still in its folder. */
+    private suspend fun World.cutMove() {
+        cutter.cutAt = "copyToPart"
+        try {
+            move()
+            error("not cut")
+        } catch (_: Cut) {
+            cutter.disarm()
+        }
+        assertEquals(QuarantineState.MOVING, state())
+    }
+
+    @Test
+    fun a_cut_move_waits_for_a_screen_to_say_that_its_file_is_in_its_place() =
+        runBlocking {
+            val world = World().apply { cutMove() }
+            val next = world.process()
+            next.recover()
+            assertEquals("nobody to tell", QuarantineState.MOVING, world.state())
+            assertEquals(1, next.unfinished())
+            assertTrue(next.takeStillInPlace().isEmpty())
+            next.recover(telling = true)
+            assertNull(world.state())
+            assertEquals(listOf("a.apk"), next.takeStillInPlace())
+            assertTrue("said once", next.takeStillInPlace().isEmpty())
+            assertEquals(listOf(CONTENT), world.outside())
+        }
+
+    /** Edited, gone, on a card that is out, or moved by the queue meanwhile: it is not said to be in its place. */
+    @Test
+    fun a_file_that_was_not_seen_in_its_place_is_never_said_to_be_there() =
+        runBlocking {
+            val changes =
+                listOf<suspend World.() -> Unit>(
+                    { file.writeText(EDITED) },
+                    { assertTrue(file.delete()) },
+                    { assertTrue(shared.renameTo(File(tmp.root, "out$rounds"))) },
+                )
+            for (change in changes) {
+                val world = World().apply { cutMove() }
+                world.change()
+                world.recover()
+                assertTrue(world.toldInPlace.isEmpty())
+                assertNull(world.state())
+            }
+            val again = World().apply { cutMove() }
+            val next = again.process("id2")
+            again.quarantine = next
+            assertEquals(MoveResult.Moved("id2"), again.move())
+            next.recover(telling = true)
+            assertTrue(next.takeStillInPlace().isEmpty())
+            val states =
+                again.dao.rows.value
+                    .mapValues { it.value.state }
+            assertEquals("held once", mapOf("id2" to QuarantineState.HELD), states)
+        }
+
+    /** The recovery could not take the original away: the move is undone, and the file is where it was. */
+    @Test
+    fun a_move_that_the_recovery_undoes_is_said() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            world.dao.upsert(checkNotNull(world.dao.get(ID)).copy(state = QuarantineState.MOVING))
+            world.file.writeText(CONTENT)
+            world.fs.deleteFailures[world.file.path] = FsFailure.READ_ONLY
+            world.quarantine.recover()
+            assertEquals("waits for a screen", QuarantineState.MOVING, world.state())
+            assertFalse("without its copy", world.stored.exists())
+            world.recover()
+            assertEquals(listOf("a.apk"), world.toldInPlace)
+            assertEquals(listOf(CONTENT), world.outside())
+            assertNull(world.state())
+        }
+
+    /** The same with a copy that cannot go either: no row is left to finish that move, and it is said all the same. */
+    @Test
+    fun a_move_undone_whose_copy_stays_is_never_finished_later() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            world.dao.upsert(checkNotNull(world.dao.get(ID)).copy(state = QuarantineState.MOVING))
+            world.file.writeText(CONTENT)
+            world.fs.deleteFailures[world.file.path] = FsFailure.READ_ONLY
+            world.fs.deleteFailures[world.stored.path] = FsFailure.OTHER
+            world.quarantine.recover()
+            assertNull(world.state())
+            world.fs.deleteFailures.clear()
+            world.recover()
+            assertEquals(listOf("a.apk"), world.toldInPlace)
+            assertEquals(listOf(CONTENT), world.outside())
+        }
+
+    /** The move threw, and by then the original is not there: «still where it was» is not answered without a look. */
+    @Test
+    fun a_move_that_threw_is_not_said_to_have_left_a_file_that_is_gone() =
+        runBlocking {
+            val world = World()
+            world.cutter.failAt = "copyToPart"
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), world.move())
+            val gone = World()
+            gone.cutter.failAt = "hash"
+            gone.fs.afterHash = { gone.file.delete() }
+            assertEquals(MoveResult.Changed, gone.move())
+            assertTrue("answered: not said again", world.quarantine.takeStillInPlace().isEmpty())
         }
 
     /** The store refused everything for a while, in the same process: what is asked next starts by settling the row. */

@@ -393,6 +393,28 @@ class QuarantineMessagesTest {
         assertFalse(drawn("sigue en la cuarentena"))
     }
 
+    @Test
+    fun a_file_whose_move_did_not_end_is_said_in_its_place_until_closed() {
+        val inPlace = mutableListOf("a.apk")
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(emptyList()),
+                restore = { error("not used") },
+                delete = { error("not used") },
+                takeStillInPlace = { inPlace.toList().also { inPlace.clear() } },
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
+        waitDrawn("Cuando lo comprobó, el archivo seguía en su sitio: a.apk.")
+        vm.show(null)
+        assertEquals(listOf("a.apk"), vm.state.value.stillInPlace)
+        vm.dismissStillInPlace()
+        assertTrue(
+            vm.state.value.stillInPlace
+                .isEmpty(),
+        )
+    }
+
     // --- Messages do not pile up ---
 
     /** A quarantine with [MANY] files of one same name; a delete of one of [failing] says that it could not. */

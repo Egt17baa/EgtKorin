@@ -166,9 +166,14 @@ class QuarantineTest {
                         false
                     }
                 cutter.disarm()
-                quarantine().recover()
+                val wasMoving = rows().any { it.state == QuarantineState.MOVING }
+                val next = quarantine()
+                next.recover()
+                next.recover(telling = true)
                 assertSettled()
                 val atPath = if (f.exists() && f.readText() == CONTENT) 1 else 0
+                val told = if (wasMoving && atPath == 1) listOf(f.name) else emptyList()
+                assertEquals("cut after step $n: said in its place", told, next.takeStillInPlace())
                 assertEquals("cut after step $n (${cutter.steps.getOrNull(n - 1)})", 1, atPath + copiesInQuarantine())
                 if (done) break
                 n++

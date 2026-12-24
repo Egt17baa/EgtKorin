@@ -563,6 +563,10 @@
     <string name="quarantine_kept_not_held">Not restored: this file is no longer in the quarantine.</string>
     <string name="quarantine_kept_other">Not restored. The file stays in the quarantine. Try again.</string>
     <string name="quarantine_kept_document_not_empty">Not restored: the document you chose already has content, or EgtKorin could not check that it is empty. EgtKorin has not written to it. The file stays in the quarantine. To restore it, choose a new name; if this happens again, choose another location, such as a folder on the phone.</string>
+    <plurals name="quarantine_move_still_in_place">
+        <item quantity="one">EgtKorin did not finish moving a file to the quarantine. When it checked, the file was still in its place: %2$s.</item>
+        <item quantity="other">EgtKorin did not finish moving %1$d files to the quarantine. When it checked, the files were still in their place: %2$s.</item>
+    </plurals>
     <plurals name="quarantine_save_as_left_behind">
         <item quantity="one">A restore did not finish. A copy, perhaps incomplete, that EgtKorin could not check or delete may have been left in the destination folder: %2$s. Do not open it. If you have not saved anything of yours in it, delete it from that folder.</item>
         <item quantity="other">%1$d restores did not finish. Copies, perhaps incomplete, that EgtKorin could not check or delete may have been left in the destination folders: %2$s. Do not open them. If you have not saved anything of yours in them, delete them from those folders.</item>

@@ -63,6 +63,42 @@ class SaveAsStringsTest {
         )
     }
 
+    private fun stillInPlace(
+        n: Int,
+        names: String,
+    ) = context.resources.getQuantityString(R.plurals.quarantine_move_still_in_place, n, n, names)
+
+    /** What was seen when it was looked at: it stays true if the file goes while the card is shown. */
+    @Test
+    @Config(qualifiers = "es")
+    fun a_move_that_did_not_end_says_where_the_file_was_in_spanish() {
+        assertEquals(
+            "EgtKorin no terminó de mover un archivo a la cuarentena. Cuando lo comprobó, el archivo seguía en su " +
+                "sitio: a.pdf.",
+            stillInPlace(1, "a.pdf"),
+        )
+        assertEquals(
+            "EgtKorin no terminó de mover 2 archivos a la cuarentena. Cuando lo comprobó, los archivos seguían en su " +
+                "sitio: a.pdf, b.pdf.",
+            stillInPlace(2, "a.pdf, b.pdf"),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun a_move_that_did_not_end_says_where_the_file_was_in_english() {
+        assertEquals(
+            "EgtKorin did not finish moving a file to the quarantine. When it checked, the file was still in its " +
+                "place: a.pdf.",
+            stillInPlace(1, "a.pdf"),
+        )
+        assertEquals(
+            "EgtKorin did not finish moving 2 files to the quarantine. When it checked, the files were still in " +
+                "their place: a.pdf, b.pdf.",
+            stillInPlace(2, "a.pdf, b.pdf"),
+        )
+    }
+
     private fun refusal() = context.getString(FileTexts.keptText(RestoreResult.Kept.DOCUMENT_NOT_EMPTY))
 
     @Test
