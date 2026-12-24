@@ -2006,7 +2006,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     exactamente uno de `--ads-trackers-exceptions`, sea entrada de nombre o de sufijo (`c4`); una entrada más
     específica (un subdominio) de cualquier fuente se queda, y el fichero nunca toca los tipos de peligro ni los de
     precaución. Si en un tipo quita más del 0,5 % de las entradas de sus fuentes (antes de deduplicar), la
-    compilación falla con 2 (`ads_trackers_exceptions`, solo totales) y no publica nada. La puerta de salida
+    compilación falla con 2 (`ads_trackers_exceptions`, solo totales) y no publica nada. Cuentan todas las fuentes
+    del tipo: una retenida, con sus entradas de la publicación anterior (`--previous-counts`, las de su
+    `held-baseline`) o, si no las hay, con su `min_entries`. Sin ninguna de las dos cuenta cero, así que el tope
+    es más estrecho, nunca más ancho. La puerta de salida
     (`cross_check_sources.py gate --ads-trackers-exceptions`) falla si un nombre del fichero es una entrada de
     `ads` o `trackers` publicados, o si una entrada de sufijo publicada en ellos está por encima de él (un padre suyo,
     que lo seguiría bloqueando), como con los nombres protegidos (`gate-hit <tipo> rule=exception sha256=<12 hex>`,

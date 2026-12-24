@@ -3995,6 +3995,49 @@ fn ads_trackers_exceptions_over_half_a_percent_of_a_kind_fail_closed() {
 }
 
 #[test]
+fn ads_trackers_exceptions_cap_counts_the_held_sources() {
+    // The share is of every source of the kind: a held one counts with its entries of the last release, or
+    // with its own floor. One that has neither counts for nothing, so it never makes room under the cap.
+    for kind in ["ads", "trackers"] {
+        let mut f = BuildFixture::new(&format!("fp-exceptions-cap-held-{kind}"));
+        f.file("excepciones.txt", "web.test\notra-web.test\n");
+        f.source(
+            "small",
+            kind,
+            "domains",
+            &format!("web.test\notra-web.test\n{}", filler("s", 98)),
+        )
+        .source("large", kind, "domains", &filler("l", 300))
+        .source("p", "phishing", "domains", "phish.test\n");
+        assert_ok(&f.run(&[]));
+        let hold = ["--hold", "large:licence"];
+        let counts = |f: &BuildFixture, large: usize| {
+            let doc = format!(r#"{{"version":1,"sources":{{"large":{{"entries":{large}}}}}}}"#);
+            f.file(&format!("counts-{large}.json"), &doc)
+        };
+        let (enough, short) = (counts(&f, 300), counts(&f, 299));
+        let refused = |f: &BuildFixture, args: &[&str], entries: usize| {
+            let res = f.run(&[&hold[..], args].concat());
+            assert_eq!(res.status.code(), Some(2), "{kind} {args:?}: {res:?}");
+            let err = String::from_utf8_lossy(&res.stderr);
+            let total = format!("removes 2 of {entries} entries of {kind}");
+            assert!(err.contains(&total), "{args:?}: {err}");
+        };
+        // Its entries of the last release: 2 of 400 are the cap, 2 of 399 are over it.
+        let out = assert_ok(&f.run(&[&hold[..], &["--previous-counts", &enough]].concat()));
+        assert!(out.contains("\nheld large\n"), "{out}");
+        assert!(f.domain_set("phishing").matches("phish.test"));
+        refused(&f, &["--previous-counts", &short], 399);
+        // Neither a last release nor a floor.
+        refused(&f, &[], 100);
+        // Its floor, only without a last release.
+        f.edit("large", |s| s["min_entries"] = serde_json::json!(300));
+        assert_ok(&f.run(&hold));
+        refused(&f, &["--previous-counts", &short], 399);
+    }
+}
+
+#[test]
 fn ads_trackers_exceptions_file_is_read_whole() {
     // One exact name per line, no reason: any other line fails the build (exit 1) and publishes nothing.
     for bad in [

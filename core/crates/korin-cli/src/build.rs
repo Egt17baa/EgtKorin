@@ -2200,8 +2200,8 @@ struct SourceRun {
     suffix_rules: usize,
 }
 
-/// The largest share of a kind's entries (`ads`, `trackers`) the exceptions file may remove
-/// (director §126).
+/// The largest share of a kind's entries (`ads`, `trackers`), with those of its held sources, the
+/// exceptions file may remove (director §126).
 const MAX_EXCEPTIONS_SHARE: f64 = 0.005;
 /// The source alarm's popularity cut (decisions-7 §64.6: «its count removed by the first 10 000»).
 const TOP_10K: u32 = 10_000;
@@ -2244,6 +2244,7 @@ fn apply_fp(
     popularity: &PopularityArg,
     today: &str,
     held: &BTreeMap<String, &'static str>,
+    previous_counts: Option<&HashMap<String, usize>>,
 ) -> Result<FpRun, BuildError> {
     // A popularity file given is always checked, with or without lists to filter (review of
     // FP-2, m-4: the control is never skipped).
@@ -2481,9 +2482,23 @@ fn apply_fp(
         holds.extend(new_holds);
     }
     // Director §126: the exceptions file never removes more than 0.5 % of a kind (fail closed;
-    // totals only, never a name).
-    for (kind, (removed, entries)) in &exceptions {
-        if over_share(*removed, *entries, MAX_EXCEPTIONS_SHARE) {
+    // totals only, never a name). The share is of every source of the kind, so that one source held
+    // today does not stop every list: it counts with its entries of the last release, or else with
+    // its `min_entries`. With neither it counts for nothing: it makes no room for the exceptions.
+    let held_entries = |kind: &str| {
+        sources
+            .iter()
+            .filter(|s| matches!(s.role, Role::Publish(k) if kind_name(k) == kind))
+            .filter(|s| held.contains_key(&s.id) || holds.contains_key(&s.id))
+            .filter_map(|s| {
+                let previous = previous_counts.and_then(|counts| counts.get(&s.id));
+                previous.copied().or(s.min_entries)
+            })
+            .fold(0usize, usize::saturating_add)
+    };
+    for (kind, (removed, read)) in &exceptions {
+        let entries = read.saturating_add(held_entries(kind));
+        if over_share(*removed, entries, MAX_EXCEPTIONS_SHARE) {
             return Err(BuildError::Safety(format!(
                 "ads_trackers_exceptions: the exceptions file removes {removed} of {entries} entries \
                  of {kind} (above {} %): refusing to publish",
@@ -2690,8 +2705,9 @@ fn apply_never_block(
 // ---------------------------------------------------------------------------
 
 /// The names a danger source lists, and their pairs with `www.`, that are public suffixes by a rule
-/// of this build's list, taken before any rule of the control removes anything. A wildcard rule (`*.name`) has no finite list
-/// of names, and a compiled list holds only keyed hashes: these are the names to ask for under it.
+/// of this build's list, taken before any rule of the control removes anything. A wildcard rule
+/// (`*.name`) has no finite list of names, and a compiled list holds only keyed hashes: these are
+/// the names to ask for under it.
 /// Empty without a usable public suffix list ([`apply_fp`] fails that build).
 fn suffixes_in_danger_sources(inputs: &HashMap<ListKind, KindInput>) -> HashSet<String> {
     let Some(psl) = inputs
@@ -3661,6 +3677,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &a.popularity,
         a.generated_at.get(..10).unwrap_or_default(),
         &holds,
+        previous_counts.as_ref(),
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
