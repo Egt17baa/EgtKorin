@@ -611,7 +611,7 @@ class AppScanWorkerTest {
         runTest {
             val settings = MutableStateFlow(Settings(appScanEnabled = true))
             val cursor = MemoryCursor()
-            cursor.state.value = ScanCursor(sequence = 4, firstScanPausedMs = 1)
+            cursor.state.value = ScanCursor(sequence = 4, firstScanPausedMs = 1, firstScanStartedMs = 1)
             val calls = mutableListOf<String>()
             backgroundScope.launch {
                 followAppScanSetting(

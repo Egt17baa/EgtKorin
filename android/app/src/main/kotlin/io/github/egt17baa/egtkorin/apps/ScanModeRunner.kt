@@ -36,8 +36,9 @@ interface AppScanQueue {
 
 /**
  * The logic of each [ScanMode], without WorkManager ([AppScanWorker] only calls [run]). The runner reads the scan
- * cursor and writes [ScanCursor.sequence], [ScanCursor.bootCount], [ScanCursor.initialScanDoneMs] and (to null)
- * [ScanCursor.firstScanPausedMs]; it never writes [ScanCursor.lastFullReconcileMs] (the queue's `reconcile()` does).
+ * cursor and writes [ScanCursor.sequence], [ScanCursor.bootCount], [ScanCursor.initialScanDoneMs],
+ * [ScanCursor.firstScanStartedMs] and (to null) [ScanCursor.firstScanPausedMs]; it never writes
+ * [ScanCursor.lastFullReconcileMs] (the queue's `reconcile()` does).
  * Every write is a `cursor.update { it.copy(...) }` of only its own fields, and a write that fails is logged: the next
  * run reconciles again, which is cheap.
  *
@@ -107,7 +108,8 @@ class ScanModeRunner(
      * changed packages (a read that fails is logged and keeps the sequence); on another boot a new anchor and the boot
      * count, in one write, and nothing scanned: what is not scanned yet belongs to the first pass. But a pass that the
      * person paused may never go on, and a new app is not part of what was paused: then the apps installed or updated
-     * since the pause are scanned, before that write. Then the re-score of the apps with an active capability.
+     * since that pass began (or since the pause, if no start is known) are scanned, before that write. Then the
+     * re-score of the apps with an active capability.
      */
     private suspend fun beforeFirstScan(stored: ScanCursor) {
         val boot = apps.bootCount()
@@ -117,7 +119,8 @@ class ScanModeRunner(
         } else {
             val anchor = apps.anchor()
             stored.firstScanPausedMs?.let { paused ->
-                val names = apps.summaries().filter { it.lastUpdateTime >= paused }.map { it.packageName }
+                val since = minOf(paused, stored.firstScanStartedMs ?: paused)
+                val names = apps.summaries().filter { it.lastUpdateTime >= since }.map { it.packageName }
                 if (names.isNotEmpty()) scanner.scanPackages(names)
             }
             write { it.copy(sequence = anchor, bootCount = boot) }
@@ -131,13 +134,25 @@ class ScanModeRunner(
      * finished (a backstop against any enqueue that raced «Pausar»). The anchor and boot count are read **before** the
      * reconcile, and stored with the done time (once) and the pause cleared in one write, only when the reconcile
      * really ran, which its new [ScanCursor.lastFullReconcileMs] proves: with the module off the queue returns 0 and
-     * records nothing. An anchor stored by `CHANGES` during the pass would be newer than the pass's list of apps.
+     * records nothing. Before all that, the time the first pass began is stored, once: a pause may cut it, and an app
+     * that comes meanwhile is not in its list of apps ([beforeFirstScan]). An anchor stored by `CHANGES`
+     * during the pass would be newer than the pass's list of apps.
      */
     private suspend fun full() {
         val stored = readCursor()
         if (stored?.firstScanPausedMs != null) {
             safeLog("app scan: first scan paused, FULL run skipped")
             return
+        }
+        if (stored?.initialScanDoneMs == null && stored?.firstScanStartedMs == null) {
+            val started = clock()
+            write {
+                if (it.initialScanDoneMs == null) {
+                    it.copy(firstScanStartedMs = it.firstScanStartedMs ?: started)
+                } else {
+                    it
+                }
+            }
         }
         val boot = apps.bootCount()
         val anchor = apps.anchor()
@@ -149,6 +164,7 @@ class ScanModeRunner(
                 it.copy(
                     initialScanDoneMs = it.initialScanDoneMs ?: now,
                     firstScanPausedMs = null,
+                    firstScanStartedMs = null,
                     sequence = anchor,
                     bootCount = boot,
                 )

@@ -240,7 +240,7 @@ private suspend fun firstScanOf(cursor: ScanCursorStore): FirstScan =
 @Suppress("TooGenericExceptionCaught") // The module is off: a pause that stays only delays the next first pass.
 private suspend fun clearPause(cursor: ScanCursorStore) {
     try {
-        cursor.update { if (it.firstScanPausedMs != null) it.copy(firstScanPausedMs = null) else it }
+        cursor.update { it.copy(firstScanPausedMs = null, firstScanStartedMs = null) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

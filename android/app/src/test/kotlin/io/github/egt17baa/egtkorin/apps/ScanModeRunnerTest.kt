@@ -455,6 +455,35 @@ class ScanModeRunnerTest {
             }
         }
 
+    /**
+     * An app that came during the first pass, before «Pausar», is not in that pass's list: after a restart it is
+     * looked at too, whichever of its runs it came in. The apps that were there before the pass wait for «Reanudar».
+     */
+    @Test
+    fun an_app_installed_during_the_first_pass_is_scanned_after_a_restart_in_the_pause() =
+        runTest {
+            val started = now
+            queue.failure = CancellationException("cut")
+            repeat(2) {
+                try {
+                    runner.run(ScanMode.FULL)
+                    fail("cancellation must propagate")
+                } catch (_: CancellationException) {
+                    // expected
+                }
+                now += DAY
+            }
+            queue.failure = null
+            cursor.state.value = cursor.state.value.copy(firstScanPausedMs = now)
+            apps.boot = 6
+            apps.changed = { ChangedPackages(3, emptyList()) }
+            apps.installed = { listOf(app("old", started - 1), app("during", started), app("paused", now)) }
+
+            assertTrue(runner.run(ScanMode.CHANGES))
+
+            assertEquals(listOf(listOf("during", "paused") to false), queue.scanned)
+        }
+
     @Test
     fun a_new_app_that_could_not_be_scanned_in_the_pause_is_tried_again() =
         runTest {
@@ -588,7 +617,7 @@ class ScanModeRunnerTest {
             assertTrue(runner.run(ScanMode.FULL))
 
             assertNull(cursor.state.value.initialScanDoneMs)
-            assertTrue(cursor.writes.isEmpty())
+            assertEquals("only when it began", ScanCursor(firstScanStartedMs = now), cursor.state.value)
             assertNull("no anchor without the proof", cursor.state.value.sequence)
         }
 
@@ -613,10 +642,12 @@ class ScanModeRunnerTest {
 
             assertTrue(runner.run(ScanMode.FULL))
 
-            assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
+            assertEquals(listOf("write", "changedSince(0)", "reconcile", "write"), calls)
             val written = ScanCursor(sequence = 3, bootCount = 5, initialScanDoneMs = now, lastFullReconcileMs = now)
             assertEquals(written, cursor.state.value)
-            assertEquals("one write", 1, cursor.writes.size)
+            val began = ScanCursor(sequence = 77, bootCount = 4, firstScanStartedMs = now)
+            assertEquals("when it began, then one write", began, cursor.writes.first().second)
+            assertEquals(2, cursor.writes.size)
 
             // After the first scan too: the anchor is the one read before the reconcile, and the done time stays.
             calls.clear()
@@ -638,19 +669,20 @@ class ScanModeRunnerTest {
 
             assertNull("paused implies not done", cursor.state.value.firstScanPausedMs)
             assertEquals(now, cursor.state.value.initialScanDoneMs)
-            assertEquals("one write", 1, cursor.writes.size)
-            val (before, _) = cursor.writes.single()
+            assertEquals("when it began, then one write", 2, cursor.writes.size)
+            val (before, _) = cursor.writes.last()
             assertEquals(now - 1, before.firstScanPausedMs)
         }
 
     @Test
-    fun full_run_that_fails_writes_nothing() =
+    fun full_run_that_fails_writes_only_when_it_began() =
         runTest {
             cursor.state.value = ScanCursor(sequence = 3, bootCount = 4)
-            val before = cursor.state.value
+            val began = cursor.state.value.copy(firstScanStartedMs = now)
             queue.failure = IllegalStateException("room failed")
 
             assertFalse(runner.run(ScanMode.FULL))
+            now += DAY
             queue.failure = CancellationException("paused")
             try {
                 runner.run(ScanMode.FULL)
@@ -659,8 +691,8 @@ class ScanModeRunnerTest {
                 // expected
             }
 
-            assertTrue(cursor.writes.isEmpty())
-            assertEquals(before, cursor.state.value)
+            assertEquals("once, and the first of its runs", 1, cursor.writes.size)
+            assertEquals(began, cursor.state.value)
         }
 
     // ---- failures ----

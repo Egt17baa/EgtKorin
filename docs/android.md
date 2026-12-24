@@ -1776,13 +1776,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `changedSince(secuencia)` y `scanPackages(nombres)` (si la lectura falla, se registra y la secuencia se queda);
     en otro arranque, solo un ancla nueva y el arranque, en una escritura, sin analizar nada (lo que falta es de la
     primera pasada), salvo con la primera pasada en pausa: entonces, antes de esa escritura, `scanPackages` de las apps
-    instaladas o actualizadas desde la pausa (`lastUpdateTime`), porque una app nueva no es parte de lo que se pausó y
-    la pasada puede no seguir nunca; no se aplica la regla de 24 h; y después la repuntuación de las capacidades activas. Así abrir la
-    app sigue viendo una app instalada hace un minuto. **Un cursor ilegible no es la ventana**: `CHANGES` y
+    instaladas o actualizadas (`lastUpdateTime`) desde que empezó esa pasada (`firstScanStartedMs`; si no consta, desde
+    la pausa), porque una app nueva no es parte de lo que se pausó, ni está en la lista de apps de la pasada si llegó
+    con ella en marcha, y la pasada puede no seguir nunca; no se aplica la regla de 24 h; y después la repuntuación de
+    las capacidades activas. Así abrir la app sigue viendo una app instalada hace un minuto. **Un cursor ilegible no es la ventana**: `CHANGES` y
     `RECONCILE` reconcilian como fuera de ella (si no, un cursor que nunca se pudiera leer pararía toda
     reconciliación).
   - **Quién escribe el cursor**: `lastFullReconcileMs` solo `reconcile()` (la cola); `sequence` y `bootCount` el
     runner; `firstScanPausedMs` «Pausar» (y lo borran «Reanudar», apagar el módulo y el runner en `FULL`);
+    `firstScanStartedMs` el runner en `FULL` antes de todo lo demás, una sola vez aunque la pasada se corte y siga (y lo
+    borran apagar el módulo y el final de la primera pasada);
     `initialScanDoneMs` el runner en `FULL`, una sola vez y solo si `reconcile()` volvió **y**
     `lastFullReconcileMs` cambió durante la llamada (prueba de que la cola trabajó: con el módulo apagado devuelve 0
     y no anota nada). Cada escritura es `update { it.copy(...) }` de sus campos y va contenida: si falla, se

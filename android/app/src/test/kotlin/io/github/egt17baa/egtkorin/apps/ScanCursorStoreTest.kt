@@ -65,6 +65,14 @@ class ScanCursorStoreTest {
     }
 
     @Test
+    fun `first_scan_started_persists_and_null_clears`() {
+        withStore { it.update { c -> c.copy(firstScanStartedMs = 2_000) } }
+        assertEquals(ScanCursor(firstScanStartedMs = 2_000), withStore { it.cursor.first() })
+        withStore { it.update { c -> c.copy(firstScanStartedMs = null) } }
+        assertEquals(ScanCursor(), withStore { it.cursor.first() })
+    }
+
+    @Test
     fun `analyzer_version_and_tracker_stop_persist - and null clears them`() {
         withStore { it.update { c -> c.copy(sequence = 4, analyzerVersion = 2, trackerStepStoppedMs = 6_000) } }
 
