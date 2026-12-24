@@ -25,6 +25,7 @@ admob.google.com
 adpost.com
 ads.colombiaonline.com
 ads.google.com
+ads.linkedin.com
 ads.microsoft.com
 ads.pinterest.com
 ads.reddit.com
@@ -82,6 +83,7 @@ automotive-business.vodafone.com
 aviary.amazon.com
 aweber.com
 aytm.com
+b.stats.paypal.com
 backend.leadconnectorhq.com
 badge.facebook.com
 batchgeo.com
@@ -109,6 +111,7 @@ castboolits.gunloads.com
 cbinsights.com
 ccf.prod.fedex.com
 cdn.ato.santander.co.uk
+cdn.perfdrive.com
 cdn.shalltry.com
 cdna.cofidis.es
 cdna.cofidisonline.cofidis.es
@@ -173,11 +176,11 @@ data.comunicaciones.ing.es
 data.comunicaciones.santander.cl
 data.comunicaciones.santander.com.ar
 data.emails1.santander.co.uk
+data.fastlane-email.paypal.com
 data.informacion.ing.es
 data.information.telefonica.de
 data.mail.bancosantander.es
 data.mail.ing.es
-data.mailing.repsol.com
 data.messaging.paypal.com
 data.notificaciones.ing.es
 data.notification.openbank.com
@@ -471,9 +474,6 @@ mylot.com
 naftemporiki.gr
 nellie.booking.com
 newrelic.com
-newsletters.bancsabadell.com
-nexus.officeapps.live.com
-nexusrules.officeapps.live.com
 nicoad.nicovideo.jp
 nielsen.com
 nl.sloggi.com
@@ -496,6 +496,7 @@ pega.com
 pelcro.com
 peoplestackwebexperiments-pa.clients6.google.com
 perceptyx.com
+perfdrive.com
 ph3a.com.br
 pi.pardot.com
 pingidentity.com
@@ -545,8 +546,6 @@ sendpulse.com
 sendsay.ru
 sensortower.com
 sentry.io
-settings-sandbox.data.microsoft.com
-settings-win-ppe.data.microsoft.com
 showmyip.com
 silverbullet-external-ats.itunes.apple.com
 sink.gw.booking.com
