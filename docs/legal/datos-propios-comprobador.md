@@ -185,6 +185,8 @@
 | `caixabank` | `caixabank.com` | <https://www.caixabank.com/home_es.html> | 2026-12-22 | portal corporativo, con la marca en el título |
 | `caixabank` | `caixabank.cat` | <https://www.caixabank.cat/index_ca.html> | 2026-12-22 | página de inicio en catalán, título «CaixaBank - Particulars, Empreses \| CaixaBank» |
 | `caixabank` | `lacaixa.es` | <https://lacaixa.es/> | 2026-12-22 | la zona la responden, entre otros, ns1 y ns2.lacaixa.com, los mismos que responden caixabank.es y caixabank.com; además, redirige (301) a www.caixabank.cat/index_ca.html |
+| `caixabank` | `caixabankfactura.com` | <https://www.caixabankfactura.com/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» y «CaixaBankFactura» en el título |
+| `caixabank` | `caixabankfactura.es` | <https://www.caixabankfactura.es/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.es; sirve la misma página que caixabankfactura.com |
 | `sabadell` | `bancsabadell.com` | <https://www.bancsabadell.com/bsnacional/es/> | 2026-12-22 | página de inicio de la banca del titular |
 | `sabadell` | `bancosabadell.com` | <https://bancosabadell.com/> | 2026-12-22 | redirige a www.bancsabadell.com/bsnacional/es/ |
 | `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -282,6 +284,8 @@
 | `netflix` | `netflix.com` | <https://www.netflix.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `spotify` | `spotify.com` | <https://spotify.com/> | 2026-12-22 | redirige a open.spotify.com, reproductor web con la marca en el título |
 | `facebook` | `facebook.com` | <https://www.facebook.com/> | 2026-12-22 | página de acceso «Facebook - log in or sign up» |
+| `facebook` | `facebooksupport.com` | <https://www.facebook.com/> | 2026-12-24 | la zona de facebooksupport.com la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
+| `facebook` | `supportfacebook.com` | <https://www.facebook.com/> | 2026-12-24 | la zona de supportfacebook.com la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
 | `instagram` | `instagram.com` | <https://www.instagram.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `whatsapp` | `whatsapp.com` | <https://www.whatsapp.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título; «© WhatsApp LLC» |
 | `tiktok` | `tiktok.com` | <https://www.tiktok.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -332,6 +336,10 @@
 | `endesa` | `endesa.pt` | <https://www.endesa.com/content/endesa-com/es/politica-cookies> | 2026-12-22 | la página del titular en www.endesa.com enlaza a www.endesa.pt |
 | `endesa` | `endesaclientes.com` | <https://www.endesa.com/> | 2026-12-24 | la página del titular en www.endesa.com enlaza a www.endesaclientes.com |
 | `endesa` | `endesaclientes.pt` | <https://www.endesa.pt/> | 2026-12-24 | la página del titular en www.endesa.pt enlaza a www.endesaclientes.pt |
+| `endesa` | `endesacliente.es` | <https://www.endesa.com/> | 2026-12-24 | la zona de endesacliente.es la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; sin web en la fecha |
+| `endesa` | `endesaclientes.es` | <https://endesaclientes.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
+| `endesa` | `endesamovil.es` | <https://endesamovil.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
+| `endesa` | `endesapagos.es` | <https://endesapagos.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
 | `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-22 | redirige a www.naturgy.es/hogar, con la marca en el título («… \| Naturgy») |
 | `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
 | `naturgy` | `naturgy.com.ar` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.ar como su sitio en ese país |
@@ -630,6 +638,7 @@
 | `movistar` | `movistar.com.ve` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.ve |
 | `netflix` | `netflix.shop` | <https://www.netflix.com/> | 2026-12-22 | la página del titular en www.netflix.com contiene la dirección https://netflix.shop/ |
 | `netflix` | `netflix.net` | <https://jobs.netflix.com/> | 2026-12-22 | la página del titular en jobs.netflix.com enlaza a explore.jobs.netflix.net |
+| `netflix` | `accountnetflix.com` | <https://accountnetflix.com/> | 2026-12-24 | la zona la responden, entre otros, r1 y r2.ns.netflix.net; además, redirige a www.netflix.com |
 | `octopus-energy` | `octopusenergy.co.jp` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.co.jp/ |
 | `octopus-energy` | `octopusenergy.com` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.com/ |
 | `octopus-energy` | `octopusenergy.de` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.de/ |

@@ -603,8 +603,8 @@ impl Analyzer for LettersAnalyzer {
 /// (director §100.3) neither are the host nor have it under them:
 /// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
 ///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens; or
-///   if a token that is a name of the brand is at one end of such a part and the rest is only words
-///   of a closed list ([`joined_brands`]);
+///   if a token of at least [`MIN_JOINED_TOKEN_CHARS`] that is a name of the brand is at one end of
+///   such a part and the rest is only words of a closed list ([`joined_brands`]);
 /// - otherwise [`SignalCode::ConfusableBrand`] if the [`skeleton`] of a token of at least
 ///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
 ///   as shown. A 3-character token is never a look-alike (director §100.2).
@@ -633,9 +633,9 @@ where
     parts
 }
 
-/// Words that ask for something, for [`joined_brands`]: a closed list, compiled into the engine.
-/// A word that some much visited site joins to a name of `marcas.json` is not here.
-const ASKING_WORDS: &[&str] = &[
+/// The words that may be joined to a token, for [`joined_brands`]: a closed list, compiled into the
+/// engine. A word that a site of somebody else joins to a token is not here.
+const JOINED_WORDS: &[&str] = &[
     "acceso",
     "accesos",
     "account",
@@ -645,9 +645,9 @@ const ASKING_WORDS: &[&str] = &[
     "actualizar",
     "aduana",
     "aduanas",
+    "atencion",
     "aviso",
     "avisos",
-    "ayuda",
     "bloqueo",
     "clave",
     "claves",
@@ -676,11 +676,13 @@ const ASKING_WORDS: &[&str] = &[
     "multas",
     "notificacion",
     "notificaciones",
+    "oficial",
     "pagar",
     "pago",
     "pagos",
     "paquete",
     "paquetes",
+    "particulares",
     "reactivar",
     "recibo",
     "recibos",
@@ -692,6 +694,7 @@ const ASKING_WORDS: &[&str] = &[
     "sancion",
     "sanciones",
     "secure",
+    "sede",
     "seguimiento",
     "segura",
     "seguridad",
@@ -712,27 +715,69 @@ const ASKING_WORDS: &[&str] = &[
     "verify",
 ];
 
-/// Words that ask for nothing, for [`joined_brands`]: only beside a token of at least
-/// [`MIN_LOOKALIKE_TOKEN_CHARS`].
-const NEUTRAL_WORDS: &[&str] = &[
-    "atencion",
-    "espana",
-    "info",
-    "movil",
-    "oficial",
-    "particulares",
-    "portal",
-    "sede",
-    "web",
+/// A shorter token is never read joined to a word: too many other names hold it.
+const MIN_JOINED_TOKEN_CHARS: usize = 6;
+
+/// Tokens that are never read joined to a word: as ordinary words, places and surnames, or in names
+/// of many kinds, they are at an end of names that have nothing to do with the brand.
+const NOT_JOINED_TOKENS: &[&str] = &[
+    "agenciatributaria",
+    "amazon",
+    "bookingcom",
+    "cajamar",
+    "cajarural",
+    "correos",
+    "google",
+    "guardiacivil",
+    "lacaixa",
+    "mediolanum",
+    "myinvestor",
+    "openbank",
+    "orange",
+    "policianacional",
+    "sabadell",
+    "santander",
+    "seguridadsocial",
+    "selfbank",
+    "sergas",
+    "sermas",
+    "telefonica",
+    "telegram",
+    "tiktok",
+    "twitter",
+    "vodafone",
+    "whatsapp",
 ];
 
-/// The splits of `part` in two where one side is only words of `lists`, one or more, each with any
+/// Parts that say nothing although they join a token to a word: names that a site answers and whose
+/// holder is not established, so the brand itself may have them.
+const NOT_JOINED_PARTS: &[&str] = &[
+    "accountpaypal",
+    "airbnbsupport",
+    "cetelemclientes",
+    "clientescofidis",
+    "hotmailaccount",
+    "hotmailsupport",
+    "hotmailverify",
+    "instagramsupport",
+    "instagramverify",
+    "masmovilseguridad",
+    "microsoftaccount",
+    "microsoftverify",
+    "paypalsupport",
+    "paypalverify",
+    "renuevamovistar",
+    "supportmicrosoft",
+    "verifyhotmail",
+];
+
+/// The splits of `part` in two where one side is only [`JOINED_WORDS`], one or more, each with any
 /// ASCII digits after it (`pago`, `pagoseguro24`): the other side of each split, not empty.
-fn beside_words<'a>(part: &'a str, lists: &[&[&str]]) -> Vec<&'a str> {
+fn beside_words(part: &str) -> Vec<&str> {
     let bytes = part.as_bytes();
     let n = bytes.len();
     let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
-    let words = || lists.iter().flat_map(|l| l.iter()).map(|w| w.as_bytes());
+    let words = || JOINED_WORDS.iter().map(|w| w.as_bytes());
     // `starts[i]`: `part[i..]` is words. `after[i]`: it is what may follow a word (nothing,
     // digits, more words).
     let (mut starts, mut after) = (vec![false; n + 1], vec![false; n + 1]);
@@ -757,18 +802,15 @@ fn beside_words<'a>(part: &'a str, lists: &[&[&str]]) -> Vec<&'a str> {
         .collect()
 }
 
-/// What each part of a label ([`boundary_parts`]) has at one end when the rest of it is only words
-/// of [`ASKING_WORDS`] or, if what is left has at least [`MIN_LOOKALIKE_TOKEN_CHARS`] bytes, also
-/// of [`NEUTRAL_WORDS`]; mapped to the leftmost label it comes from.
+/// What each part of a label ([`boundary_parts`]) has at one end when the rest of it is only
+/// [`JOINED_WORDS`], if it may be a token joined to a word ([`MIN_JOINED_TOKEN_CHARS`],
+/// [`NOT_JOINED_TOKENS`], [`NOT_JOINED_PARTS`]); mapped to the leftmost label it comes from.
 fn joined_brands<'a>(labels: &[&'a str]) -> HashMap<&'a str, &'a str> {
     let mut found = HashMap::new();
     for &label in labels {
-        for part in label.split('-') {
-            for rest in beside_words(part, &[ASKING_WORDS]) {
-                found.entry(rest).or_insert(label);
-            }
-            for rest in beside_words(part, &[ASKING_WORDS, NEUTRAL_WORDS]) {
-                if rest.len() >= MIN_LOOKALIKE_TOKEN_CHARS {
+        for part in label.split('-').filter(|p| !NOT_JOINED_PARTS.contains(p)) {
+            for rest in beside_words(part) {
+                if rest.len() >= MIN_JOINED_TOKEN_CHARS && !NOT_JOINED_TOKENS.contains(&rest) {
                     found.entry(rest).or_insert(label);
                 }
             }

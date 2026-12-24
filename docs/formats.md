@@ -616,25 +616,32 @@ en este orden:
   host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
   `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no).
   También `brand_in_domain`, con el mismo texto, si el nombre va **pegado** a palabras conocidas
-  (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto
-  solo una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras
-  detrás o sin ellas (`ejemploverifica24.test`). Solo cuentan los tokens que son uno de los nombres
-  de la marca (`names` o `names_cased`) escrito sin espacios; un token de 3 caracteres solo con
-  palabras que piden algo. Nunca por parecido, y nunca en la ruta. Palabras que piden algo:
-  `acceso`, `accesos`, `account`, `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`,
-  `aduanas`, `aviso`, `avisos`, `ayuda`, `bloqueo`, `clave`, `claves`, `cliente`, `clientes`,
-  `confirma`, `confirmar`, `cuenta`, `cuentas`, `datos`, `denuncia`, `denuncias`, `desbloqueo`,
-  `devolucion`, `devoluciones`, `entrega`, `entregas`, `envio`, `envios`, `factura`, `facturas`,
-  `identidad`, `incidencia`, `incidencias`, `multa`, `multas`, `notificacion`, `notificaciones`,
-  `pagar`, `pago`, `pagos`, `paquete`, `paquetes`, `reactivar`, `recibo`, `recibos`, `reembolso`,
-  `reembolsos`, `renovacion`, `renovar`, `renueva`, `sancion`, `sanciones`, `secure`, `seguimiento`,
+  (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto solo
+  una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras detrás o sin ellas
+  (`ejemploverifica24.test`). Solo cuentan los tokens de **6** caracteres o más que son uno de los nombres
+  de la marca (`names` o `names_cased`) escrito sin espacios. Nunca por parecido, y nunca en la ruta. Las
+  palabras: `acceso`, `accesos`, `account`, `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`,
+  `aduanas`, `atencion`, `aviso`, `avisos`, `bloqueo`, `clave`, `claves`, `cliente`, `clientes`, `confirma`,
+  `confirmar`, `cuenta`, `cuentas`, `datos`, `denuncia`, `denuncias`, `desbloqueo`, `devolucion`,
+  `devoluciones`, `entrega`, `entregas`, `envio`, `envios`, `factura`, `facturas`, `identidad`,
+  `incidencia`, `incidencias`, `multa`, `multas`, `notificacion`, `notificaciones`, `oficial`, `pagar`,
+  `pago`, `pagos`, `paquete`, `paquetes`, `particulares`, `reactivar`, `recibo`, `recibos`, `reembolso`,
+  `reembolsos`, `renovacion`, `renovar`, `renueva`, `sancion`, `sanciones`, `secure`, `sede`, `seguimiento`,
   `segura`, `seguridad`, `seguro`, `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`,
-  `tramites`, `valida`, `validacion`, `validar`, `verifica`, `verificacion`, `verificar`, `verify`.
-  Palabras neutras (solo con tokens de 4 caracteres o más): `atencion`, `espana`, `info`, `movil`,
-  `oficial`, `particulares`, `portal`, `sede`, `web`. No está ninguna palabra que un sitio muy
-  visitado que no es oficial de la marca lleve pegada a su nombre (`online`, `app`, `net`,
-  `login`…): esos nombres falsos no se ven. Tampoco se ve el nombre en medio, ni pegado a una
-  palabra que no está en la lista. Nunca se mira la forma
+  `tramites`, `valida`, `validacion`, `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No está
+  ninguna palabra que un sitio de otra persona lleve pegada a un token (`online`, `app`, `net`, `login`,
+  `web`, `info`, `movil`, `portal`, `ayuda`…). Tokens que nunca se leen pegados, porque también son palabras
+  corrientes, lugares o apellidos, o porque forman parte de nombres de muchas clases: `agenciatributaria`,
+  `amazon`, `bookingcom`, `cajamar`, `cajarural`, `correos`, `google`, `guardiacivil`, `lacaixa`,
+  `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`, `sabadell`, `santander`,
+  `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`, `twitter`,
+  `vodafone`, `whatsapp`. Partes que tampoco dan señal, porque un sitio responde a ese nombre y no consta
+  quién es su titular: `accountpaypal`, `airbnbsupport`, `cetelemclientes`, `clientescofidis`,
+  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `instagramsupport`, `instagramverify`,
+  `masmovilseguridad`, `microsoftaccount`, `microsoftverify`, `paypalsupport`, `paypalverify`,
+  `renuevamovistar`, `supportmicrosoft`, `verifyhotmail`. Todos esos nombres, si son falsos, no se ven por
+  este motivo; tampoco se ve el nombre en medio, ni pegado a una palabra que no está en la lista.
+  Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
   igual en las dos formas. Con la PSL, el token solo se compara con las etiquetas del dominio

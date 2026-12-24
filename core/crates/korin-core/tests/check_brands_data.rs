@@ -151,3 +151,147 @@ fn names_of_an_app_and_of_a_payments_firm_are_read_as_senders() {
         }
     }
 }
+
+/// The lists of the checker's own data, and nothing else.
+fn brands_only() -> CheckLists {
+    CheckLists::load(CheckListsInput {
+        phishing: ListInput::NotGiven,
+        malware: ListInput::NotGiven,
+        shorteners: ListInput::NotGiven,
+        hosting: ListInput::NotGiven,
+        psl: ListInput::NotGiven,
+        brands: ListInput::Bytes(BRANDS.as_bytes()),
+        params: ListInput::NotGiven,
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    })
+}
+
+fn names_a_brand(host: &str, lists: &CheckLists) -> bool {
+    let url = parse_url(&format!("https://{host}/"), &CheckLimits::default()).expect("parses");
+    analyze(&CheckedItem::new(url, lists), lists)
+        .signals
+        .iter()
+        .any(|s| s.code == SignalCode::BrandInDomain)
+}
+
+/// The tokens read joined to a word. A new token of `marcas.json` is one more unless the engine
+/// leaves it out: before it is added here, look for who has the names it makes with each word of
+/// the engine's list, in both orders, under `.es` and `.com`.
+const JOINED: &[&str] = &[
+    "abanca",
+    "airbnb",
+    "bancamarch",
+    "bancomediolanum",
+    "bancosabadell",
+    "bancosantander",
+    "bancsabadell",
+    "caixabank",
+    "catsalut",
+    "cetelem",
+    "cofidis",
+    "correosexpress",
+    "cttexpress",
+    "deutschebank",
+    "dhlexpress",
+    "dhlparcel",
+    "docusign",
+    "dropbox",
+    "endesa",
+    "energiaxxi",
+    "euskaltel",
+    "euskotren",
+    "facebook",
+    "grupocajarural",
+    "holaluz",
+    "hotmail",
+    "ibercaja",
+    "ibsalut",
+    "icloud",
+    "incibe",
+    "ingdirect",
+    "instagram",
+    "jazztel",
+    "kutxabank",
+    "laboralkutxa",
+    "linkedin",
+    "masmovil",
+    "metrobilbao",
+    "metrovalencia",
+    "microsoft",
+    "mossosdesquadra",
+    "movistar",
+    "naturgy",
+    "netflix",
+    "octopusenergy",
+    "office365",
+    "osakidetza",
+    "packlink",
+    "paypal",
+    "pepephone",
+    "pibank",
+    "redsys",
+    "repsol",
+    "revolut",
+    "riojasalud",
+    "ruralvia",
+    "saludinforma",
+    "servicioandaluzdesalud",
+    "sescam",
+    "spotify",
+    "totalenergies",
+    "unicaja",
+    "unicajabanco",
+    "vinted",
+    "wallapop",
+    "zeleris",
+];
+
+#[test]
+fn only_these_tokens_are_read_joined_to_a_word() {
+    let lists = brands_only();
+    let brands = parse_brands(BRANDS).expect("parses");
+    let mut joined: Vec<&str> = brands
+        .iter()
+        .flat_map(|b| &b.tokens)
+        .map(String::as_str)
+        .filter(|t| names_a_brand(&format!("{t}multa.test"), &lists))
+        .collect();
+    joined.sort_unstable();
+    assert_eq!(joined, JOINED);
+}
+
+/// The domains of the brands themselves, the tokens and the words that are never read joined, and
+/// the parts left out one by one: no signal by the joined name.
+#[test]
+fn joined_names_that_are_left_out_are_silent() {
+    let lists = brands_only();
+    for host in [
+        "endesaclientes.es",
+        "endesapagos.es",
+        "endesamovil.es",
+        "caixabankfactura.es",
+        "segurosabadell.test",
+        "airbnbsupport.test",
+        "clientescofidis.test",
+        "tipsaenvios.test",
+        "amazonmovil.test",
+        "amazonpagos.test",
+        "supportorange.test",
+        "websabadell.test",
+        "portalcorreos.test",
+        "sepeinfo.test",
+        "vodafoneclientes.test",
+        "ayudafacebook.test",
+    ] {
+        assert!(!names_a_brand(host, &lists), "{host}");
+    }
+    for host in [
+        "endesafactura.test",
+        "bancosantanderclientes.test",
+        "verifica24caixabank.test",
+        "pagomovistar.test",
+    ] {
+        assert!(names_a_brand(host, &lists), "{host}");
+    }
+}

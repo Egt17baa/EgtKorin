@@ -1345,11 +1345,12 @@ fn host_that_is_a_public_suffix_compares_no_label() {
 
 // --- a brand joined to a word -------------------------------------------------------------------
 
-/// `ejemplo` and `ejm` are written as names; `ejmtienda` is a token that is no name.
+/// `ejemplo`, `ejm` and `sitio` are written as names, the last two too short to be read joined;
+/// `ejmtienda` is a token that is no name.
 const GLUED_BRANDS: &str = r#"{"version":1,"brands":[
-  {"id":"ejemplo","tokens":["ejemplo","ejm","ejmtienda","ejemplonorte"],
-   "domains":["ejemplo.test","ejemploclientes.test"],"homonyms":["webejemplo.test"],
-   "names":["Éjemplo","Ejemplo Norte"],"names_cased":["EJM"]}]}"#;
+  {"id":"ejemplo","tokens":["ejemplo","ejm","sitio","ejmtienda","ejemplonorte"],
+   "domains":["ejemplo.test","ejemploclientes.test"],"homonyms":["avisoejemplo.test"],
+   "names":["Éjemplo","Ejemplo Norte","Sitio"],"names_cased":["EJM"]}]}"#;
 
 fn glued_lists() -> CheckLists {
     Data {
@@ -1369,12 +1370,10 @@ fn a_brand_joined_to_a_listed_word_is_in_the_domain() {
         ("ejemploverifica24.test", "ejemploverifica24"),
         ("verifica24ejemplo.test", "verifica24ejemplo"),
         ("ejemplopagoseguro.test", "ejemplopagoseguro"),
-        ("ejemploweboficial.test", "ejemploweboficial"),
+        ("ejemplosedeoficial.test", "ejemplosedeoficial"),
         ("es-ejemplopago.test", "es-ejemplopago"),
         ("ejemplopago.cuenta.test", "ejemplopago"),
         ("ejemplonorteaviso.test", "ejemplonorteaviso"),
-        ("ejmmulta.test", "ejmmulta"),
-        ("avisoejm.test", "avisoejm"),
     ] {
         let f = findings(&format!("https://{host}/"), &lists);
         assert_eq!(codes(&f), [SignalCode::BrandInDomain], "{host}: {f:?}");
@@ -1401,22 +1400,29 @@ fn a_brand_joined_to_anything_else_is_silent() {
         "ejemploonline.test",
         "ejemploapp.test",
         "ejemplonet.test",
+        "ejemploweb.test",
+        "ejemploinfo.test",
+        "ejemploespana.test",
+        "ejemplomovil.test",
+        "portalejemplo.test",
+        "ayudaejemplo.test",
         "loginejemplo.test",
-        // Three characters: only words that ask, and all of them.
-        "ejmweb.test",
-        "infoejm.test",
-        "ejmpagoweb.test",
+        // Fewer than six characters.
+        "ejmpago.test",
+        "avisoejm.test",
+        "sitiopago.test",
+        "multasitio.test",
         // A token that is no name of the brand.
         "ejmtiendapago.test",
         // Official, or a homonym, and what is under them.
         "ejemploclientes.test",
         "www.ejemploclientes.test",
-        "webejemplo.test",
+        "avisoejemplo.test",
         // Never by likeness.
         "ejernplopago.test",
         "ej\u{435}mplopago.test",
         // Words alone.
-        "pagoweb.test",
+        "pagoseguro.test",
     ] {
         let f = findings(&format!("https://{host}/"), &lists);
         assert!(!has(&f, SignalCode::BrandInDomain), "{host}: {f:?}");
