@@ -1888,17 +1888,18 @@ fn money_asks_by_imperative_never_by_infinitive() {
     }
 }
 
-/// `money`: a reduced amount that is asked for, and two more imperatives. `paga` is no word of the
-/// class (a shop's «paga en 3 plazos, devolución gratis»), and the amount alone asks for nothing.
+/// `money`: a reduced amount that is asked for, and two more imperatives, only in a message that
+/// says `denuncia`, `denunciado` or `denunciada`. `paga` is no word of the class (a shop's «paga en
+/// 3 plazos, devolución gratis»), and the amount alone asks for nothing.
 #[test]
 fn money_asks_for_a_reduced_amount() {
     for text in [
         "Vehículo 0000 BBB denunciado. Pague el importe reducido en https://otra.test/x",
-        "ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://otra.test/x",
-        "Liquide el importe reducido: https://otra.test/x",
-        "Aproveche el importe reducido y evite el recargo https://otra.test/x",
-        "Liquide la sanción en https://otra.test/x",
-        "Multa de tráfico: evite el recargo https://otra.test/x",
+        "DENUNCIA 0000 BBB. ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://otra.test/x",
+        "Moto denunciada. Liquide el importe reducido: https://otra.test/x",
+        "Aproveche el importe reducido y evite el recargo https://otra.test/x\nDe\u{200B}nuncia 7",
+        "Liquide la sanción de su denuncia en https://otra.test/x",
+        "Denuncia. Multa de tráfico: evite el recargo https://otra.test/x",
     ] {
         let report = check_default(text);
         assert_eq!(
@@ -1914,6 +1915,14 @@ fn money_asks_for_a_reduced_amount() {
         "Recibo 5512, importe reducido hasta el día 20 https://otra.test/x",
         "Evite el recargo: consulte los plazos en https://otra.test/x",
         "Pague cuando quiera, el importe no cambia https://otra.test/x",
+        "Su coche fue denunciado. Consulte el importe reducido en https://otra.test/x",
+        // The same words where nothing was reported.
+        "Universidad: abone el importe reducido de la matrícula antes del 15 en https://otra.test/x",
+        "Tiene un recibo pendiente con importe reducido por familia numerosa https://otra.test/x",
+        "Comunidad: liquide su deuda con la comunidad antes de la junta https://otra.test/x",
+        "Biblioteca: evite el recargo por devolución tardía https://otra.test/x",
+        "Gestoría: evite el recargo y la sanción, envíenos las facturas https://otra.test/x",
+        "Denuncias: abone el importe reducido https://otra.test/x",
     ] {
         let report = check_default(text);
         assert_eq!(ask(&report, "otra.test"), None, "{text}");
@@ -1926,13 +1935,14 @@ fn money_asks_for_a_reduced_amount() {
 fn messages_told_apart_by_nothing_in_their_words() {
     for text in [
         "Ayuntamiento de Villatrunza: abone la denuncia con el importe reducido antes del día 20 en https://villatrunza.test/multas",
-        "Ayuntamiento de Valdemorzuna: pague ahora con importe reducido o presente alegaciones. https://villatrunza.test/multas",
+        "Ayuntamiento de Villatrunza: vehículo denunciado, pague ahora con importe reducido o presente alegaciones. https://villatrunza.test/multas",
     ] {
         let report = check_default(text);
         assert_eq!(ask(&report, "villatrunza.test").as_deref(), Some("money"));
         assert_eq!(report.level, Level::Caution, "{text}");
     }
     for text in [
+        "Ayuntamiento de Villatrunza: pague ahora con importe reducido o presente alegaciones. https://villatrunza.test/multas",
         "Tráfico: su permiso de conducir caduca. Renueve en https://otra.test/x",
         "Su tarjeta terminada en 4417 ha sido expuesta. Verifique sus datos: https://otra.test/x",
         "Sus datos fiscales han sido consultados. Protéjalos en https://otra.test/x",

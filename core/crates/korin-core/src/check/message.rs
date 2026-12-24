@@ -249,7 +249,9 @@ impl AskClass {
     }
 
     /// The class's columns A and B, as the brief fixes them with the director's §113.2 (compared
-    /// folded, whole words; a word of several words, in a row).
+    /// folded, whole words; a word of several words, in a row). In [`AskClass::Money`],
+    /// `importe reducido`, `liquide` and `evite el recargo` count only in a message that says
+    /// `denuncia`, `denunciado` or `denunciada`.
     #[must_use]
     pub fn words(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
@@ -329,11 +331,12 @@ impl AskClass {
     }
 }
 
-/// One word of an ask, compiled: its class, its column (`false` for A, `true` for B) and its
-/// folded words.
+/// One word of an ask, compiled: its class, its column (`false` for A, `true` for B), whether it is
+/// one of [`ONLY_IF_REPORTED`], and its folded words.
 struct AskWord {
     class: AskClass,
     column_b: bool,
+    only_if_reported: bool,
     words: Vec<String>,
 }
 
@@ -351,12 +354,26 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
                 out.entry(first).or_default().push(AskWord {
                     class,
                     column_b,
+                    only_if_reported: ONLY_IF_REPORTED.contains(phrase),
                     words,
                 });
             }
         }
     }
     out
+});
+
+/// Words of [`AskClass::Money`] that count only if the message also says one of [`REPORTED`]:
+/// without a fine, «abone el importe reducido de la matrícula», «liquide su deuda con la comunidad»
+/// and «evite el recargo y la sanción» are ordinary notices.
+const ONLY_IF_REPORTED: [&str; 3] = ["importe reducido", "liquide", "evite el recargo"];
+
+/// What a message says of a vehicle that was fined (see [`ONLY_IF_REPORTED`]), folded.
+static REPORTED: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    ["denuncia", "denunciado", "denunciada"]
+        .into_iter()
+        .map(fold_for_match)
+        .collect()
 });
 
 /// Blank inside a line, for [`ends_sentence`]: a space, a tab, `\r`, a hangul filler or a
@@ -423,6 +440,7 @@ fn asks_of(
             seen
         })
         .collect();
+    let reported = folded.iter().any(|w| REPORTED.contains(w));
     // (sentence, class) ⇒ [column A seen, column B seen].
     let mut columns: HashMap<(usize, AskClass), [bool; 2]> = HashMap::new();
     for (i, first) in folded.iter().enumerate() {
@@ -434,6 +452,7 @@ fn asks_of(
             if folded.get(i..=last) != Some(w.words.as_slice())
                 || sentence[i] != sentence[last]
                 || segment[i] != segment[last]
+                || (w.only_if_reported && !reported)
             {
                 continue;
             }

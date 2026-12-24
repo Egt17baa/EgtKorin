@@ -778,8 +778,11 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     de estafa que dicen lo mismo («su tarjeta regalo de 500 euros caduca hoy, recógela en <enlace>»);
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`,
     `importe reducido`; B `pendiente`, `pendientes`, `pague`, `abone`, `liquide`, `reclame`,
-    `evite el recargo`. No `paga`: es también un nombre y el «tú» de las tiendas («paga en 3 plazos,
-    devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
+    `evite el recargo`. `importe reducido`, `liquide` y `evite el recargo` solo cuentan si el mismo
+    mensaje, en cualquier frase, dice `denuncia`, `denunciado` o `denunciada`: sin denuncia son avisos
+    corrientes («abone el importe reducido de la matrícula», «liquide su deuda con la comunidad»,
+    «evite el recargo por devolución tardía»). No `paga`: es también un nombre y el «tú» de las tiendas
+    («paga en 3 plazos, devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
     `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
     sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
     casa con el sustantivo «trámite» («su devolución está en trámite», filas LV14 y LV15).
