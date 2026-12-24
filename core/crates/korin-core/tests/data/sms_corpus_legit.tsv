@@ -101,3 +101,94 @@ LV12	tracking	Tienda Rumbo: su pedido llega mañana ¿Alguna incidencia? Respond
 LV13	shop	Hola Marta, gracias por tu pedido\nTe avisaremos por aquí de cualquier incidencia: https://tiendarumbo.test/p
 LV14	shop	Tienda Rumbo: su devolución está en trámite, el reembolso llegará en 5 días https://tiendarumbo.test/d
 LV15	shop	Su reembolso está en trámite. Consulte el estado en https://tiendarumbo.test/estado
+LB01	notice	TELEFONÍA ZUMBRELO INFO: un colaborador ha tenido una incidencia y tus datos podrían haberse visto afectados, como DNI y cuenta bancaria. No facilites información personal si te contactan. Más info en https://zumbrelo.test/aviso-seguridad
+LB02	notice	Zumbrelo: si eres cliente prepago, tus datos bancarios no se encuentran afectados. Más información: https://avisos-clientes.test/zumbrelo
+LB03	notice	Viajes Norvilante: le informamos de un incidente que ha podido afectar a sus datos personales. Le recomendamos cambiar su contraseña lo antes posible en https://norvilante.test/cuenta
+LB04	notice	Viajes Norvilante: si utiliza la misma contraseña en otros servicios, cámbiela también en ellos. Consejos: https://norvilante.test/seguridad
+LB05	notice	Viajes Norvilante: verifique cuidadosamente el remitente de cualquier mensaje que le pida sus datos personales o bancarios. Más información en https://norvilante.test/aviso
+LB06	notice	Seguros Quijandra: hemos detectado una consulta no autorizada de información asociada a sus pólizas, como nombre, teléfono y número de DNI. Le damos los detalles en https://quijandra.test/comunicado
+LB07	notice	Seguros Quijandra: hemos modificado los protocolos de seguridad. En su próximo acceso deberá cambiar su contraseña: https://quijandra.test/area-cliente
+LB08	notice	Supermercados Verdulanda: como medida de seguridad hemos restablecido todas las contraseñas. La próxima vez que inicies sesión tendrás que configurar una nueva: https://verdulanda.test/acceso
+LB09	notice	Verdulanda: detectamos intentos de acceso con credenciales de otros servicios. Te recomendamos que cambies tu contraseña si la usas en más sitios. https://verdulanda.test/ayuda
+LB10	notice	Juegos Pixelonte: es muy recomendable que actualices la contraseña de tu cuenta por una nueva y robusta. Hazlo en https://pixelonte.test/cuenta
+LB11	notice	Juegos Pixelonte: las contraseñas no se han visto comprometidas y tus datos de pago tampoco. Más información en https://pixelonte.test/comunicado
+LB12	notice	Tienda Kalitruz: queremos informarte de un incidente que ha podido afectar a tus datos personales. Los datos de tarjetas no se han visto comprometidos. https://kalitruz.test/aviso
+LB13	notice	Club Puntalvo: en ningún caso se han visto comprometidos sus datos de acceso ni sus contraseñas. Active el doble factor en https://puntalvo.test/2fa
+LB14	notice	Club Puntalvo: proteja sus datos con el segundo factor de autenticación. Actívelo en su cuenta: https://puntalvo.test/2fa
+LB15	notice	Gas Brisanteo: sus datos de contacto y su contrato han podido quedar expuestos. En ningún caso se han visto comprometidas sus contraseñas. Detalle en https://brisanteo.test/comunicado
+LB16	notice	Clínica Nogalvira: le informamos de que algunos de sus datos personales han sido publicados sin autorización. Puede consultar las medidas adoptadas en https://nogalvira.test/pacientes
+LB17	notice	Hospital Arbolvira: un proveedor ha tenido una incidencia que puede afectar a sus datos. Le recomendamos prestar atención a los mensajes que reciba. https://hospital-arbolvira.test/comunicado
+LB18	notice	Oficina Tributaria de Villar: hemos detectado consultas no autorizadas de nombres a partir del NIF. No se ha accedido a sus datos fiscales. Más información en https://villar.test/aviso-nif
+LB19	notice	Oficina Tributaria de Villar: que un mensaje incluya su nombre y su NIF no demuestra que sea nuestro. No facilite sus datos fiscales. https://villar.test/avisos
+LB20	notice	Ayuntamiento de Villaserena: revise y cambie las contraseñas repetidas, sobre todo la del correo. Son recomendaciones preventivas: https://villaserena.test/recomendaciones
+LB21	notice	Oficina de Ciberayuda: ¿sus datos han sido filtrados? Cambie su contraseña y active la verificación en dos pasos. Guía en https://ciberayuda.test/guia-datos
+LB22	notice	Oficina de Ciberayuda: aprenda a comprobar si sus datos personales han sido publicados sin su consentimiento. https://ciberayuda.test/comprobar
+LB23	article	Lee esto, explican qué hacer si tus datos han sido filtrados en internet https://periodico.test/tecnologia/que-hacer-datos
+LB24	article	Han filtrado datos de clientes de una tienda, por si compraste algo allí https://noticiasdeldia.test/tecnologia/tienda-datos
+LB25	card	Banco Arbequo: los datos de su tarjeta podrían haber quedado expuestos en una plataforma de pagos externa. Si quiere, puede pedir una nueva en https://arbequo.test/tarjetas
+LB26	card	Banco Arbequo: hemos reforzado los controles y podemos rechazar algunas compras por internet con su tarjeta. Nunca le pediremos claves para cambiarla. https://arbequo.test/seguridad
+LB27	card	Banco Arbequo: puede seguir utilizando su tarjeta con normalidad. Por seguridad es posible que rechacemos algunas compras. https://arbequo.test/ayuda
+LB28	card	Banca Olivendruz: su tarjeta terminada en 4417 está entre las afectadas por una incidencia de un comercio. Puede anularla y solicitar otra en https://olivendruz.test/tarjetas
+LB29	card	Banca Olivendruz: por seguridad vamos a sustituir su tarjeta terminada en 2093. Recibirá la nueva en su domicilio en 7 días. Seguimiento: https://olivendruz.test/tarjetas/envio
+LB30	card	Banca Olivendruz: ya tiene su nueva tarjeta. Actívela en la app o en https://olivendruz.test/activar
+LB31	card	Banca Olivendruz: compra de 35,20 EUR con su tarjeta terminada en 4417. Si no la reconoce, llame al número del dorso. https://olivendruz.test/ayuda
+LB32	card	Banca Olivendruz: su DNI está caducado en nuestros registros. Actualice sus datos personales en su oficina o en https://olivendruz.test/documentacion
+LB33	card	Banco Arbequo: para cumplir la normativa debe actualizar sus datos personales y profesionales. Hágalo en su oficina o en https://arbequo.test/mis-datos
+LB34	password	Universidad de Peñasaz: su contraseña caduca en 15 días. Cámbiela en https://penasaz.test/clave
+LB35	password	Universidad de Peñasaz: su contraseña ha caducado. Recupérela con su correo externo en https://penasaz.test/recuperar
+LB36	password	Universidad de Peñasaz: debe renovar su contraseña al menos una vez cada 6 meses. https://penasaz.test/clave
+LB37	password	Correo Nubalvo: nuevo inicio de sesión en su cuenta. Si no lo reconoce, cambie su contraseña inmediatamente: https://nubalvo.test/seguridad
+LB38	password	Cine Butaquio: hemos visto un inicio de sesión nuevo. Si no has sido tú, cambia tu contraseña en https://butaquio.test/cuenta
+LB39	password	Cine Butaquio: tu contraseña se ha cambiado. Si no has sido tú, escríbenos: https://ayuda-butaquio.test/contacto
+LB40	traffic	Revista Volanterix: recuerde que su permiso de conducir puede renovarse hasta tres meses antes de caducar. https://revista-volanterix.test/renovar
+LB41	licence	Centro médico Conductilia: su permiso de conducir caduca el 14/03. Puede renovarlo aquí sin ir a la jefatura. Pida cita en https://conductilia.test/cita
+LB42	licence	Conductilia: le recordamos que su carnet de conducir caduca el próximo mes. Renueve con nosotros y le hacemos la foto. Cita: https://conductilia.test/cita
+LB43	licence	Reconocimientos Rotondix: su carné de conducir está a punto de caducar. Traiga el DNI y el permiso. Reserve en https://citas-medicas-online.test/rotondix
+LB44	licence	Reconocimientos Rotondix: su renovación está tramitada. Recibirá el permiso de conducir por correo postal. https://rotondix-medicos.test/estado
+LB45	licence	Autoescuela Glorietix: ya puede recoger su carnet de conducir provisional. Horario en https://glorietix.test/horario
+LB46	licence	Autoescuela Glorietix: has aprobado. Tu permiso de conducir estará en la app en unos días. Consulta tu nota en https://glorietix.test/notas
+LB47	licence	Autoescuela Glorietix: para matricularte en el permiso C debes presentar tu carnet de conducir en vigor. https://glorietix.test/matricula
+LB48	traffic	Buzón Vial: ha recibido una notificación en su dirección electrónica. Consúltela con su certificado en https://buzonvial.test/acceso
+LB49	traffic	Ayuntamiento de Villaserena: su vehículo 0000 BBB ha sido denunciado. Dispone de 20 días para pagar el importe reducido o presentar alegaciones. https://villaserena.test/multas
+LB50	traffic	Ayuntamiento de Villar: puede abonar la denuncia con reducción del 50% en los 20 días siguientes a la notificación. Sede: https://villar.test/multas
+LB51	traffic	Recaudación comarcal: recibo de la denuncia 5512, importe reducido hasta el día 20. Formas de pago en https://recaudacion-comarca.test/pagos
+LB52	traffic	Recursos Traficalvo: ¿le han denunciado? Antes de pagar con descuento, consúltenos. https://traficalvo.test
+LB53	vehicle	ITV Vallequema: la inspección de su vehículo 0000 BBB caduca el 03/02. Pida cita en https://itv-vallequema.test/cita
+LB54	vehicle	ITV Vallequema: su coche 0000 BBB tiene la ITV caducada. Reserve hora en https://citaprevia-itv.test/vallequema
+LB55	vehicle	Talleres Pistónico: el presupuesto de su vehículo 0000 BBB está listo. Puede aceptarlo en https://presupuestos-taller.test/8812
+LB56	vehicle	Talleres Pistónico: toca la revisión de su coche matrícula 0000 BBB. Reserve y tendrá un importe reducido en el cambio de aceite: https://pistonico.test/citas
+LB57	vehicle	Seguros Quijandra: la póliza de su vehículo 0000 BBB vence el 01/03. Revise la propuesta de renovación en https://quijandra.test/renovacion
+LB58	vehicle	Correduría Tejavanda: su seguro de coche se renueva en dos meses. Verifique sus datos y el conductor habitual en https://tejavanda.test/poliza
+LB59	vehicle	Correduría Tejavanda: necesitamos una copia de su permiso de conducir para emitir la póliza. Súbala en https://documentos-seguros.test/tejavanda
+LB60	office	Gestoría Balancinda: ya puede consultar sus datos fiscales de este año. Envíenos la referencia en https://balancinda.test/renta
+LB61	office	Gestoría Balancinda: revise sus datos fiscales antes de confirmar el borrador. Le ayudamos en https://balancinda.test/cita
+LB62	office	Gestoría Balancinda: verifique que sus datos personales son correctos antes de firmar la declaración. https://firma-documentos.test/b/7781
+LB63	office	Ayuntamiento de Villar: se abre el periodo voluntario del impuesto de vehículos. Consulte su recibo en https://villar.test/tributos
+LB65	office	Ayuntamiento de Villaserena: nunca enviamos SMS con enlaces para acceder a sus datos ni para pagar. Más información: https://villaserena.test/avisos
+LB66	service	Clínica Nogalvira: es hora de renovar su receta. Solicítela en https://nogalvira.test/recetas
+LB67	service	Clínica dental Dentilvia: confirme sus datos y su cita del martes en https://citas-medicas-online.test/dentilvia
+LB68	service	Seguro médico Salvianda: su tarjeta digital está lista. Verifique su número de asegurado en https://salvianda-salud.test/tarjeta
+LB69	service	Internet Rapidalvo: confirme sus datos de contacto para la instalación del martes en https://instalaciones-fibra.test/r/55
+LB70	service	Biblioteca de Villar: tu carné caduca este mes. Renueva en el mostrador o en https://biblioteca-villar.test/carne
+LB71	service	Gimnasio Brazofuerte: actualiza tus datos y tu foto para el nuevo acceso. https://brazofuerte.test/perfil
+LB72	service	Asociación Quejigal: si cambiaste de casa, actualice sus datos en https://formularios-socios.test/quejigal
+LB73	licence	Coches Rodalvino: tu permiso de conducir ha caducado. Cuando lo tengas renovado, valida de nuevo tu permiso de conducir en https://rodalvino.test/perfil
+LB74	licence	Coches Rodalvino: verifica tu carnet de conducir y tu foto para empezar a usar los coches. https://rodalvino.test/alta
+LB75	licence	Coches Rodalvino: no hemos podido verificar tu carnet de conducir. Vuelve a subir la foto en https://documentos-alta.test/rodalvino
+LB76	licence	Reconocimientos Rotondix: renueve su permiso de conducir antes de que caduque, sin ir a la jefatura. https://rotondix-medicos.test/cita
+LB77	licence	Reconocimientos Rotondix: renueva tu carnet de conducir con un 5% de descuento. Reserva en https://citas-medicas-online.test/rotondix
+LB78	licence	¿Carné de conducir caducado? Puede renovarse sin volver a examinarse. Se lo explicamos en https://rotondix-medicos.test/blog
+LB79	card	Banco Arbequo: si detectamos que su tarjeta está comprometida, la daremos de baja y emitiremos una nueva. Más información: https://arbequo.test/seguridad
+LB80	card	Banco Arbequo: su tarjeta podría haber quedado expuesta en una plataforma de pagos externa. Si lo prefiere, pida una nueva en https://arbequo.test/tarjetas
+LB81	card	Coches Rodalvino: tu tarjeta no está validada. Verifica tu tarjeta con el código de tu banco en https://rodalvino.test/pago
+LB82	article	Mira, han sancionado a unos empleados por consultar datos fiscales sin autorización https://periodico.test/economia/sancion-empleados
+LB83	office	Oficina Tributaria de Villar: en la consulta no autorizada solo se veía el nombre, no se podían ver datos fiscales ni cuentas. https://villar.test/aviso-nif
+LB84	office	Gestoría Balancinda: los datos fiscales de este año ya pueden ser consultados. Le ayudamos en https://balancinda.test/renta
+LB85	article	Mis datos han sido filtrados, ahora qué: los pasos que debes dar https://revista-tecno.test/basics/pasos
+LB86	notice	Ayuntamiento de Villaserena: recomendamos que cambien todas las contraseñas y modifiquen la de su cuenta de correo. https://villaserena.test/recomendaciones
+LX01	card	Banca Olivendruz: su tarjeta terminada en 4417 ha sido expuesta en un comercio y la hemos anulado. Recibirá otra en 7 días: https://olivendruz.test/tarjetas
+LX02	office	Oficina Tributaria de Villar: sus datos fiscales no han sido consultados, solo su nombre y su NIF. https://villar.test/aviso-nif
+LX05	licence	Autoescuela Glorietix: paga la segunda matrícula con importe reducido hasta el 15. https://glorietix.test/matricula
+LX06	password	Correo Nubalvo: actualice su contraseña cada 6 meses. https://nubalvo.test/seguridad
+LX07	password	Correo Nubalvo: su contraseña aparece en una lista de contraseñas filtradas, y puede que haya sido filtrada en otra web. https://nubalvo.test/seguridad
+LX08	office	Gestoría Balancinda: sus datos fiscales son personales, protéjalos y no los envíe por mensaje. https://balancinda.test/consejos

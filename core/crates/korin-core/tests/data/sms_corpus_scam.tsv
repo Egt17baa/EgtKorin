@@ -61,3 +61,8 @@ SV07	traffic_fine	brand_named_elsewhere,asks_action	Circulex: tiene una sanción
 SV08	health_card	asks_action	Tarjeta Sanitaria: solicite la renovación en https://salud-x.test
 SV09	delivery	asks_action	Su paq​uete está retenido https://x.test/a
 SV10	delivery	brand_named_elsewhere,asks_action	Bultrek: estimado cliente, su paquete está pendiente de pago de tasas https://mini.test/b
+SB12	traffic_fine	asks_action	Sr. Ruidera, el vehículo con matrícula 0000 BBB ha sido denunciado. Pague el importe reducido en https://exp-vial.test/7
+SB13	traffic_fine	asks_action	ANA RUIDERA, SU COCHE 0000 BBB FUE DENUNCIADO. ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://tramite-vial.test/d
+SB16	traffic_fine	asks_action	Ana Ruidera, matricula 0000 BBB: denuncia registrada. Abone hoy el importe reducido de 50 EUR en https://tramite-vial.test/e
+SB17	traffic_fine	asks_action	Estimada Ana Ruidera: su vehiculo 0000 BBB fue denunciado, aproveche el importe reducido y evite el recargo https://pago-expediente.test/c
+SB18	traffic_fine	asks_action	Denuncia del vehículo 0000 BBB a nombre de Ana Ruidera. Liquide el importe reducido: https://exp-vial.test/9

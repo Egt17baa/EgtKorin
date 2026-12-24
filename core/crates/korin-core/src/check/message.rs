@@ -287,8 +287,17 @@ impl AskClass {
                     "impago",
                     "reembolso",
                     "devolucion",
+                    "importe reducido",
                 ],
-                &["pendiente", "pendientes", "pague", "abone", "reclame"],
+                &[
+                    "pendiente",
+                    "pendientes",
+                    "pague",
+                    "abone",
+                    "liquide",
+                    "reclame",
+                    "evite el recargo",
+                ],
             ),
         }
     }

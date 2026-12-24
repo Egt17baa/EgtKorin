@@ -1826,6 +1826,62 @@ fn money_asks_by_imperative_never_by_infinitive() {
     }
 }
 
+/// `money`: a reduced amount that is asked for, and two more imperatives. `paga` is no word of the
+/// class (a shop's «paga en 3 plazos, devolución gratis»), and the amount alone asks for nothing.
+#[test]
+fn money_asks_for_a_reduced_amount() {
+    for text in [
+        "Vehículo 0000 BBB denunciado. Pague el importe reducido en https://otra.test/x",
+        "ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://otra.test/x",
+        "Liquide el importe reducido: https://otra.test/x",
+        "Aproveche el importe reducido y evite el recargo https://otra.test/x",
+        "Liquide la sanción en https://otra.test/x",
+        "Multa de tráfico: evite el recargo https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("money"),
+            "{text}"
+        );
+    }
+    for text in [
+        "Paga en 3 plazos, devolución gratis https://otra.test/x",
+        "Paga la segunda matrícula con importe reducido hasta el 15. https://otra.test/x",
+        "Puede pagar el importe reducido en 20 días https://otra.test/x",
+        "Recibo 5512, importe reducido hasta el día 20 https://otra.test/x",
+        "Evite el recargo: consulte los plazos en https://otra.test/x",
+        "Pague cuando quiera, el importe no cambia https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text}");
+    }
+}
+
+/// Written limits (`docs/formats.md`): a town hall that orders to pay the reduced amount gets the
+/// caution, and the messages whose words are those of a true notice get nothing from their words.
+#[test]
+fn messages_told_apart_by_nothing_in_their_words() {
+    for text in [
+        "Ayuntamiento de Villar: abone la denuncia con el importe reducido antes del día 20 en https://villar.test/multas",
+        "Ayuntamiento de Villaserena: pague ahora con importe reducido o presente alegaciones. https://villar.test/multas",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "villar.test").as_deref(), Some("money"));
+        assert_eq!(report.level, Level::Caution, "{text}");
+    }
+    for text in [
+        "Tráfico: su permiso de conducir caduca. Renueve en https://otra.test/x",
+        "Su tarjeta terminada en 4417 ha sido expuesta. Verifique sus datos: https://otra.test/x",
+        "Sus datos fiscales han sido consultados. Protéjalos en https://otra.test/x",
+        "Cambie su contraseña hoy: https://otra.test/x",
+        "Has ganado una cesta de Navidad. Recógela en https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+    }
+}
+
 /// A hangul filler shows as blank: between two words it separates them like a space, so it never
 /// joins them into one word that matches nothing. Inside a word it splits the word too: a limit
 /// for list R (formats.md), never a joined pair.

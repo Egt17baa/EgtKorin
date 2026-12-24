@@ -751,8 +751,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
     `caducada`;
-  - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`; B `pendiente`,
-    `pendientes`, `pague`, `abone`, `reclame`. Sin infinitivos (`pagar`, `tramitar`,
+  - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`,
+    `importe reducido`; B `pendiente`, `pendientes`, `pague`, `abone`, `liquide`, `reclame`,
+    `evite el recargo`. No `paga`: es también un nombre y el «tú» de las tiendas («paga en 3 plazos,
+    devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
     `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
     sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
     casa con el sustantivo «trámite» («su devolución está en trámite», filas LV14 y LV15).
@@ -763,6 +765,14 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   **primera** clase que casa en el orden `health_card`, `delivery`, `account`, `money`. No necesita
   `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
   `list_missing:brands`/`list_unreadable:brands`; sin `shorteners` o `hosting`, su problema.
+  **Mensajes que sus palabras no distinguen:** hay mensajes que piden verificar, renovar o proteger algo
+  y dicen lo mismo que un aviso verdadero: el permiso de conducir que caduca o que hay que verificar, la
+  tarjeta que hay que revisar, los datos personales o fiscales que hay que proteger, la contraseña que
+  hay que cambiar, el premio de una tienda. Sus palabras no son señal: también saldría en el aviso
+  verdadero. Solo se avisa si el enlace está en una lista o da otra señal, o si el mensaje nombra a una
+  entidad conocida como remitente y el enlace no es suyo. Al revés, un ayuntamiento que ordena pagar
+  («abone la denuncia con el importe reducido… <enlace>») da «Precaución», como ya la daba «pague la
+  multa».
   Límites aceptados (§93.2): solo español; un aviso legítimo que no nombra su marca y habla de una
   tarjeta bloqueada da «Precaución» también en su web oficial (fila LV05). Límites para la lista R
   (§113.2; filas de excepción de los corpus; «Precaución», nunca «Peligro», y los mensajes de verdad
@@ -785,7 +795,8 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
 - **Límite: redirección abierta en un dominio oficial** (revisión m-8, lista R). El comprobador no
   sigue redirecciones: un enlace a un dominio oficial de la marca que firma
   («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese
-  enlace (solo `asks_action` o una señal del host pueden darse). Señal futura posible, no hecha: un
+  enlace (solo `asks_action` o una señal del host pueden darse). Tampoco se ve en el enlace que un sitio
+  oficial lleve por sí mismo a otra dirección. Señal futura posible, no hecha: un
   parámetro de consulta cuyo valor es una URL de otro dominio.
 - **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal de
   marca; sin `shorteners` o `hosting`, su problema.
