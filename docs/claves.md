@@ -101,7 +101,7 @@ cp lists.pub /ruta/al/repositorio/data/keys/lists.pub
 git add data/keys/lists.pub && git commit -m "data: lists public key"
 ```
 
-La ruta exacta es `data/keys/lists.pub`; el flujo `lists.yml` y la app (Plan 3) la usan. Sin ese
+La ruta exacta es `data/keys/lists.pub`; el flujo `lists.yml` y la app la usan. Sin ese
 fichero el flujo nunca publica. Guarde además una **copia independiente** de la clave pública (p. ej.
 en las notas de la release de la app y en una etiqueta de git firmada) para poder comprobar que
 nadie la ha cambiado en el repositorio (apartado 1.7).
@@ -149,8 +149,8 @@ Dos comportamientos que conviene conocer:
   las listas simplemente dejan de actualizarse. Para reactivarlo: **Actions → lists → Enable
   workflow** (aparece un aviso en esa página cuando está desactivado), y después **Run workflow**
   para publicar sin esperar a la siguiente ejecución. Revise la fecha de la release `lists-current`
-  de vez en cuando. (Plan 3: la app mostrará la antigüedad de las listas y avisará cuando estén
-  desfasadas.)
+  de vez en cuando. La app muestra la fecha de sus listas y avisa cuando tienen más
+  de 7 días.
 - **Una sola fuente inaccesible bloquea la actualización de todas las listas ese día.** La descarga
   es de todo o nada (fallo seguro, por diseño): si una fuente falla, la ejecución falla, no se
   publica nada y los clientes conservan las listas anteriores. Si una fuente cae varios días, todas
@@ -191,8 +191,8 @@ manifiesto publicado, el flujo prueba con `lists-previous.pub`; si no verifica n
 Orden obligatorio:
 
 1. Genere el par de claves nuevo (apartado 1.2) y haga sus copias de respaldo.
-2. Publique una versión de la app (Plan 3) que acepte **ambas** claves públicas y espere a que los
-   usuarios se actualicen.
+2. Publique una versión de la app que acepte **ambas** claves públicas (compila todas las `.pub` de
+   `data/keys`, de 1 a 8) y espere a que los usuarios se actualicen.
 3. En **un solo commit**, mueva la clave pública antigua a `data/keys/lists-previous.pub`
    (`git mv data/keys/lists.pub data/keys/lists-previous.pub`) y ponga la nueva en
    `data/keys/lists.pub`.
@@ -226,9 +226,9 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
 7. Riesgo específico: con la clave robada se puede firmar un manifiesto con un `generated_at` muy en
    el futuro. Como el cliente rechaza manifiestos que no sean más recientes que el instalado
    (anti-retroceso), esa fecha **congelaría** las actualizaciones de los clientes que lo hayan
-   aceptado hasta que se arreglase. **Requisito del Plan 3:** la app debe rechazar manifiestos con
-   `generated_at` más de N horas en el futuro (p. ej. 48 h) y poder recuperarse de ese estado con
-   la versión nueva que revoca la clave.
+   aceptado hasta que se arreglase. Por eso la app rechaza los manifiestos con un `generated_at` de
+   más de 48 horas en el futuro, y se recupera de ese estado con la versión nueva que revoca la
+   clave.
    **Cómo lo cumple la app (Plan 4, CRY-007):** el puntero de las listas instaladas (`egtkorin-lists 2`)
    guarda la huella (SHA-256 del conjunto ordenado de claves públicas) de las claves con las que se
    verificó la generación activa; la instantánea de la APK se instala con la huella de su propia
@@ -244,7 +244,7 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
 8. La protección anti-retroceso limita el daño de listas viejas, pero no el de listas nuevas falsas;
    de ahí la urgencia del paso 4.
 
-### 1.10 Instantánea inicial de listas en la APK (Plan 3)
+### 1.10 Instantánea inicial de listas en la APK
 
 La instantánea de listas que lleve la APK de fábrica debe ser **un artefacto descargado y verificado
 de `lists-current`** (con el procedimiento del apartado 1.7), nunca generada durante la compilación

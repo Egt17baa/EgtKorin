@@ -809,7 +809,7 @@ versión (SHA-256 `621008af...daf8`, igual al publicado en
 
 `app/src/androidTest/.../EngineSmokeTest.kt` se ejecuta en un dispositivo o emulador: carga la `libkorin_jni.so` real
 del APK de depuración con `NativeLoader`, llama a `nativeVersion()` y exige que `BundledLists.verify()` devuelva
-`Verified` con 5 listas. No tiene modo de omisión: si el motor no carga, falla. Dependencias solo de
+`Verified` con las listas que nombra el manifiesto firmado, `phishing` entre ellas, y que el motor cargue cada una. No tiene modo de omisión: si el motor no carga, falla. Dependencias solo de
 `androidTestImplementation` (no entran en el APK): `androidx.test:runner` 1.7.0 y `androidx.test.ext:junit` 1.3.0
 (Apache-2.0); esta última arrastra JUnit 4 (EPL-1.0), que solo vive en el APK de pruebas, que no se publica (la CI no lo
 sube como artefacto). La excepción de JUnit («solo en pruebas, nunca en la APK») cubre este APK de pruebas, que nunca se
@@ -1924,8 +1924,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     marcada como malware conocido dentro de EgtKorin y el escudo sigue en rojo, así que el hallazgo no se pierde; solo
     se pierde la notificación. Además, «acceso a notificaciones activo» es uno de los motivos de riesgo.
   - **Textos**. Coincidencia con malware conocido: título «Coincidencia con malware conocido: <app>» y la frase fija
-    «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco
-    Talos)» y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema (nunca por `AlertPolicy.label`), sin
+    «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: …)», con los
+    nombres que da el manifiesto firmado de la lista con la que se hizo la coincidencia (sin el paréntesis si no se
+    conocen), y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema (nunca por `AlertPolicy.label`), sin
     nada más (nunca familia, archivo ni hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros
     motivos guardados que sigan existiendo, uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware».
     La etiqueta la elige el autor de la app:
@@ -2064,7 +2065,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     está presente. En esas versiones el origen lo puede falsificar un dropper al que el usuario ya dejó instalar apps.
     La coincidencia con malware conocido no depende del origen.
   - **Coste en falsos «desconocido»:** los clientes sin pin (Neo Store,
-    Droid-ify, F-Droid Basic), Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
+    F-Droid Basic) y el Droid-ify que firma F-Droid, Amazon fuera de los Fire y Play en una ROM donde no es app del sistema, siempre;
     cualquier tienda que instale mediante el diálogo del instalador del sistema (qué tiendas lo hacen **no se
     sabe**: hace falta un dispositivo con cada una). (La nota sobre pasar de Android 10 a 11 ya no aplica, 2026-12-11.) El origen solo no cambia ningún veredicto: cuenta únicamente junto con otras señales,
     y lo hace en estas reglas de `RiskScorer` (la primera que se cumple decide; «origen desconocido» es
@@ -3160,7 +3161,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 
 ### Caché de dependencias en CI
 
-Los jobs `build`, `reproducible`, los tres `emulator` y `prueba` no descargan nada de Maven Central, Google Maven ni el
+Los jobs `build`, `reproducible`, los cinco `emulator` y `prueba` no descargan nada de Maven Central, Google Maven ni el
 Plugin Portal: restauran el directorio de Gradle (`~/.gradle/caches` y `~/.gradle/wrapper`) con
 `actions/cache/restore` y `fail-on-cache-miss: true`, comprueban con
 `./gradlew --offline :app:syncRobolectricRuntime help` que los plugins (licensee incluido) y los jar

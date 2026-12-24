@@ -52,7 +52,7 @@ tienda instaló cada app. Esa comprobación tiene límites:
   con el motivo que explica el punto siguiente.
 - **Algunas apps legítimas aparecen con el motivo «EgtKorin no ha podido comprobar que la
   instalara una tienda que reconoce».** Les pasa a las apps instaladas desde los clientes de
-  F-Droid cuyo certificado EgtKorin no comprueba (como Neo Store, Droid-ify o F-Droid Basic),
+  F-Droid cuyo certificado EgtKorin no comprueba (como Neo Store, F-Droid Basic o el Droid-ify de F-Droid),
   desde Amazon fuera de los dispositivos Fire, desde Google Play en un sistema donde Play no
   viene de fábrica, y desde una tienda que instale a través del diálogo de instalación del
   sistema. Ese motivo **no significa** que la app sea peligrosa ni que la
