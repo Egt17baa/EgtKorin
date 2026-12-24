@@ -58,7 +58,7 @@ class AppScanSettingsScreenTest {
         assertEquals(listOf("enabled:false", "system:true", "scan"), calls)
     }
 
-    /** Counsel's words: what is left when neither service runs. */
+    /** Counsel's words: when a new app may not be seen at once. */
     @Test
     fun `the screen says what the app antivirus does not cover`() {
         rule.setContent { AuroraTheme { AppScanSettingsScreen(AppScanSettingsState()) } }
@@ -67,9 +67,11 @@ class AppScanSettingsScreenTest {
         rule.onNodeWithText(title).assertExists()
         rule
             .onNodeWithText(
-                "Si no están en marcha el filtro ni la vigilancia de Descargas en tiempo real, EgtKorin no se entera " +
-                    "al momento de una app nueva. La revisa cuando abres EgtKorin o en la revisión de apps de cada " +
-                    "15 minutos, que Android puede retrasar.",
+                "Con el filtro o la vigilancia de Descargas en tiempo real en marcha, EgtKorin suele " +
+                    "enterarse al momento de una app nueva, aunque no siempre. Si no se entera, la revisa cuando " +
+                    "abres EgtKorin o en la revisión de apps de cada 15 minutos, que Android puede retrasar. " +
+                    "Mientras el primer análisis de apps esté en pausa, alguna app nueva puede quedar sin " +
+                    "revisar hasta que lo reanudes.",
             ).assertExists()
         rule
             .onNodeWithText(

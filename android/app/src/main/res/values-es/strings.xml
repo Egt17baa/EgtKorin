@@ -215,7 +215,7 @@
     <string name="apps_settings_system">Analizar también las apps del sistema</string>
     <string name="apps_settings_system_detail">Si está activado, también se revisan sus permisos y su código, como en las demás apps.</string>
     <string name="apps_limits_title">Lo que el antivirus de apps no cubre</string>
-    <string name="apps_limits_new_app">Si no están en marcha el filtro ni la vigilancia de Descargas en tiempo real, EgtKorin no se entera al momento de una app nueva. La revisa cuando abres EgtKorin o en la revisión de apps de cada 15 minutos, que Android puede retrasar.</string>
+    <string name="apps_limits_new_app">Con el filtro o la vigilancia de Descargas en tiempo real en marcha, EgtKorin suele enterarse al momento de una app nueva, aunque no siempre. Si no se entera, la revisa cuando abres EgtKorin o en la revisión de apps de cada 15 minutos, que Android puede retrasar. Mientras el primer análisis de apps esté en pausa, alguna app nueva puede quedar sin revisar hasta que lo reanudes.</string>
     <string name="apps_limits_trackers">EgtKorin solo reconoce los rastreadores de su lista. Que una app no muestre ninguno no quiere decir que no los lleve.</string>
     <string name="apps_settings_failed">No se pudieron leer o guardar los ajustes del antivirus de apps.</string>
     <string name="apps_shield_threat">Atención: hay apps que coinciden con la lista de malware conocido</string>

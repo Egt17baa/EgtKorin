@@ -215,7 +215,7 @@
     <string name="apps_settings_system">Also scan the system apps</string>
     <string name="apps_settings_system_detail">When on, their permissions and code are checked too, as for the other apps.</string>
     <string name="apps_limits_title">What the app antivirus does not cover</string>
-    <string name="apps_limits_new_app">If neither the filter nor the real-time watching of Downloads is running, EgtKorin does not find out about a new app at once. It checks it when you open EgtKorin or in the app check every 15 minutes, which Android may delay.</string>
+    <string name="apps_limits_new_app">While the filter or the real-time watching of Downloads is running, EgtKorin usually finds out about a new app at once, but not always. If it does not, it checks it when you open EgtKorin or in the app check every 15 minutes, which Android may delay. While the first app scan is paused, a new app may be left unchecked until you resume it.</string>
     <string name="apps_limits_trackers">EgtKorin only recognises the trackers in its list. If an app shows none, that does not mean it has none.</string>
     <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
     <string name="apps_shield_threat">Attention: some apps match the known-malware list</string>

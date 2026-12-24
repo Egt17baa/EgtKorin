@@ -67,6 +67,24 @@ class AppStringsTest {
         all.forEach { (name, text) -> assertTrue("$name is blank", text.isNotBlank()) }
     }
 
+    /** Legal opinion of 2026-12-24: a new app is not always heard of at once, and a pause may leave one unchecked. */
+    @Test
+    fun the_limit_of_new_apps_is_the_opinions_text() {
+        val spanish =
+            "Con el filtro o la vigilancia de Descargas en tiempo real en marcha, EgtKorin suele " +
+                "enterarse al momento de una app nueva, aunque no siempre. Si no se entera, la revisa cuando " +
+                "abres EgtKorin o en la revisión de apps de cada 15 minutos, que Android puede retrasar. " +
+                "Mientras el primer análisis de apps esté en pausa, alguna app nueva puede quedar sin " +
+                "revisar hasta que lo reanudes."
+        val english =
+            "While the filter or the real-time watching of Downloads is running, EgtKorin usually finds " +
+                "out about a new app at once, but not always. If it does not, it checks it when you open " +
+                "EgtKorin or in the app check every 15 minutes, which Android may delay. While the first app " +
+                "scan is paused, a new app may be left unchecked until you resume it."
+        assertEquals(spanish, appsStrings("values-es")["apps_limits_new_app"])
+        assertEquals(english, appsStrings("values")["apps_limits_new_app"])
+    }
+
     @Test
     fun every_reason_and_level_has_a_text() {
         val english = appsStrings("values")
