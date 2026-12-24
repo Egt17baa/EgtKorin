@@ -414,7 +414,11 @@ pub(super) fn declared_addresses(payload: &str) -> Vec<Declared> {
     match kind.as_str() {
         "url" | "uri" => found.push(rest.to_string()),
         "urlto" => found.extend(rest.split_once(':').map(|(_, url)| url.to_string())),
-        "mebkm" | "mecard" => found.extend(url_fields(text)),
+        "mebkm" | "mecard" => {
+            let fields = fields_of(text, "URL:");
+            let fields = fields.iter().map(|(value, _)| without_slashes(value, Some));
+            found.extend(fields);
+        }
         // The whole code is an address.
         "http" | "https" if text.bytes().all(is_of_address) => found.push(text.to_string()),
         _ => {}
@@ -485,12 +489,12 @@ fn without_slashes(text: &str, read: impl Fn(char) -> Option<char>) -> String {
     out
 }
 
-/// What is after each `URL:` of `text`, up to a `;` that no `\` is for, as ZXing looks for the fields of
-/// these codes: anywhere, one after the other.
-fn url_fields(text: &str) -> Vec<String> {
+/// What is after each `name` of `text`, up to a `;` that no `\` is for, as ZXing looks for the fields of
+/// these codes: anywhere, one after the other. And if there is that `;`: with none, ZXing has no field.
+fn fields_of<'a>(text: &'a str, name: &str) -> Vec<(&'a str, bool)> {
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some((_, after)) = rest.split_once("URL:") {
+    while let Some((_, after)) = rest.split_once(name) {
         let mut is_escaped = false;
         let end = after.find(|c| {
             let is_end = c == ';' && !is_escaped;
@@ -498,10 +502,27 @@ fn url_fields(text: &str) -> Vec<String> {
             is_end
         });
         let (value, more) = after.split_at(end.unwrap_or(after.len()));
-        out.push(without_slashes(value, Some));
+        out.push((value, end.is_some()));
         rest = more;
     }
     out
+}
+
+/// `text`, a code with fields, does not start with the name of its kind in capitals, or has not the field that
+/// ZXing asks of it: it is shown as it is.
+fn is_shown_whole(text: &str) -> bool {
+    let asked = [
+        ("MECARD:", "N:"),
+        ("MEBKM:", "URL:"),
+        ("MATMSG:", "TO:"),
+        ("WIFI:", "S:"),
+    ];
+    match asked.iter().find(|(kind, _)| text.starts_with(kind)) {
+        Some((_, name)) => !fields_of(text, name)
+            .iter()
+            .any(|(value, is_ended)| *is_ended && value.contains(|c| c > ' ')),
+        None => !text.starts_with("BIZCARD:"),
+    }
 }
 
 /// The `URL` of each line of `text`, a card, as ZXing looks for them: only a LF ends a line, the head goes
@@ -646,7 +667,8 @@ fn with_scheme(value: &str) -> String {
 
 /// The start, up to the end of its host, of each link with `http://` or `https://` that is written in
 /// `payload`, the whole content of a QR code, as who shows its text makes a link of it. A card has the
-/// lines of each of its readers, with the `\` that some leave; what has fields is shown field by field.
+/// lines of each of its readers, with the `\` that some leave; what has fields is shown field by field, or
+/// whole if ZXing takes it for a text.
 pub(super) fn linked_addresses(payload: &str) -> Vec<String> {
     let start = payload.trim_matches(|c| c <= ' ');
     let has_fields = ["mecard:", "mebkm:", "bizcard:", "matmsg:", "wifi:"];
@@ -664,6 +686,9 @@ pub(super) fn linked_addresses(payload: &str) -> Vec<String> {
                 field.push(c);
             }
             is_escaped = false;
+        }
+        if is_shown_whole(payload) {
+            fields.push(start.to_string());
         }
         fields
     } else if seen(payload).contains("begin:v") {

@@ -656,6 +656,13 @@ fn an_address_that_a_code_declares_is_never_good_without_its_card() {
         // A link of a text that its reader shows whole.
         "BIZCARD:N:a;;\r\nMEMORY:Hola; http://192.168.1.1/\r\n".into(),
         "BIZCARD:N:a;;\r\nMEMORY:;https://ejemplo.test@otro.test/\r\n".into(),
+        // One of these without the field that ZXing asks of it is a text.
+        "MECARD:URL:https://otro.test\\.banco.test/;;".into(),
+        "MECARD:N: ;URL:https://otro.test\\.banco.test/;;".into(),
+        "mecard:N:Ana;URL:https://otro.test\\.banco.test/;;".into(),
+        " MECARD:N:Ana;URL:https://otro.test\\.banco.test/;;".into(),
+        "MEBKM:NOTE:https://otro.test\\.banco.test/;;".into(),
+        "WIFI:T:WPA;S:https://otro.test\\.banco.test/".into(),
         card("NOTE:ho\n\n la http://ana@otro.test/a"),
         card("GEO:https://ejemplo.test;@3232235777"),
         card("NOTE:https:https://ana@otro.test/a"),

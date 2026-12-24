@@ -421,22 +421,47 @@ fn unescaped(text: &str, read: impl Fn(char) -> Option<char>) -> String {
     out
 }
 
-/// ZXing, `matchPrefixedField`: what is after each `URL:` up to a `;` with an even number of `\` before it.
-fn fields_of_zxing(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
+/// ZXing, `matchPrefixedField`: what is after each `name` up to a `;` with an even number of `\` before it.
+/// The last one may have none: ZXing has no field there.
+struct Fields {
+    ended: Vec<String>,
+    open: Option<String>,
+}
+
+fn fields_of_zxing(text: &str, name: &str) -> Fields {
+    let mut ended = Vec::new();
     let mut rest = text;
-    while let Some(at) = rest.find("URL:") {
-        let value = &rest[at + 4..];
+    while let Some(at) = rest.find(name) {
+        let value = &rest[at + name.len()..];
         let is_end = |at: &usize| {
             let before = &value[..*at];
             (before.len() - before.trim_end_matches('\\').len()).is_multiple_of(2)
         };
         let mut ends = value.match_indices(';').map(|(at, _)| at);
-        let end = ends.find(is_end).unwrap_or(value.len());
-        out.push(value[..end].to_string());
+        let Some(end) = ends.find(is_end) else {
+            let open = Some(value.to_string());
+            return Fields { ended, open };
+        };
+        ended.push(value[..end].to_string());
         rest = &value[end..];
     }
-    out
+    Fields { ended, open: None }
+}
+
+/// ZXing gives none of its kinds to `body`, that is a code with fields: it asks for the name of the kind in
+/// capitals, with nothing before it, and for one field that is not empty and ends in a `;`.
+fn is_a_text_of_zxing(body: &str) -> bool {
+    let has = |name| {
+        let fields = fields_of_zxing(body, name).ended;
+        fields.iter().any(|field| !trimmed(field).is_empty())
+    };
+    match body.split(':').next() {
+        Some("MECARD") => !has("N:"),
+        Some("MEBKM") => !has("URL:"),
+        Some("MATMSG") => !has("TO:"),
+        Some("WIFI") => !has("S:"),
+        kind => kind != Some("BIZCARD"),
+    }
 }
 
 /// ZXing, `matchVCardPrefixedField`: a `URL` that starts a line, that is what a LF ends, and maybe a `;`
@@ -617,8 +642,9 @@ pub fn declared_addresses(text: &str) -> Vec<Declared> {
     } else if starts("URLTO:") {
         values.extend(body[6..].split_once(':').map(|(_, url)| url.to_string()));
     } else if starts("MEBKM:") || starts("MECARD:") {
-        let fields = fields_of_zxing(body);
-        values.extend(fields.iter().map(|field| unescaped(field, Some)));
+        let Fields { ended, open } = fields_of_zxing(body, "URL:");
+        let fields = ended.iter().chain(&open);
+        values.extend(fields.map(|field| unescaped(field, Some)));
     }
     // A code that is only an address: what ZXing takes for one.
     let is_sign = |c: char| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c);
@@ -712,6 +738,9 @@ pub fn linked_addresses(text: &str) -> Vec<String> {
     };
     if marks.iter().any(&starts) {
         texts = pieces_of(body);
+        if is_a_text_of_zxing(text) {
+            texts.push(body.to_string());
+        }
     }
     // The contacts of some phones, that ZXing looks for in any text: up to the end of the line.
     if text.contains("MEMORY") && text.contains("\r\n") {
