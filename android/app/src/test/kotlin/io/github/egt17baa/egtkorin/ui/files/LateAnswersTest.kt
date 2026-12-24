@@ -284,6 +284,22 @@ class LateAnswersTest {
         assertEquals(mapOf(a to failed), vm.state.value.said)
     }
 
+    /** Another file behind the same address: what was said of the first one is not replaced by the second's. */
+    @Test
+    fun a_picked_file_is_told_by_its_content_too() {
+        val vm = picked(CompletableDeferred(MoveResult.NotMoved(MoveFailure.OTHER)))
+        for (content in listOf("a", "b", "b")) {
+            checkNotNull(documents.documents[a]).writeText(content)
+            vm.scan(listOf(a))
+            await("scanned") { vm.shows(a) }
+            vm.move(a)
+            await("its answer") { a in vm.state.value.said }
+        }
+        assertEquals("the first file's, and not the second's twice", 1, vm.state.value.late.size)
+        vm.scan(emptyList())
+        assertEquals("one of each file", 2, vm.state.value.late.size)
+    }
+
     /** A tap that lands on a card already gone asks nothing and says nothing over the next batch. */
     @Test
     fun a_tap_on_the_card_of_an_earlier_batch_does_nothing() {

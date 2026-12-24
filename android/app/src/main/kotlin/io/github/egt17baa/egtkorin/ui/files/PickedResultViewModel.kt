@@ -59,9 +59,15 @@ data class PickedResultState(
     val late: List<MoveMessage> get() = saidLate.map { it.message }
 
     internal fun sayingLate(
-        uri: Uri,
+        file: PickedFile,
         message: MoveMessage,
-    ) = copy(saidLate = saidLate.saying(uri, message, MoveMessage::isSuccess))
+    ) = copy(saidLate = saidLate.saying(file, message, MoveMessage::isSuccess))
+
+    /** The file that the card of [uri] is about. */
+    internal fun fileOf(uri: Uri): PickedFile {
+        val shown = results.firstOrNull { it.uri == uri }
+        return PickedFile(uri, shown?.scan?.hash?.sha256)
+    }
 
     /**
      * What a known match names as its list's sources: those of the installed generation only if the batch's matches
@@ -69,6 +75,12 @@ data class PickedResultState(
      */
     val hashSources: List<String> get() = hashKnown.forMatchAt(batchListAt)
 }
+
+/** A picked file: its document and its content, since another one may be behind the same address later. */
+data class PickedFile(
+    val uri: Uri,
+    val sha256: String?,
+)
 
 class PickedResultActions(
     val onMove: (Uri) -> Unit = {},
@@ -128,7 +140,7 @@ class PickedResultViewModel(
                         hashKnown = it.hashKnown,
                         saidLate =
                             it.said.entries
-                                .fold(it) { all, (uri, message) -> all.sayingLate(uri, message) }
+                                .fold(it) { all, (uri, message) -> all.sayingLate(it.fileOf(uri), message) }
                                 .saidLate,
                     )
                 }.batch
@@ -163,6 +175,7 @@ class PickedResultViewModel(
         val file = shown.results.firstOrNull { it.uri == uri }
         if (shown.moving != null || file == null) return
         val name = FileTexts.messageName(file.name)
+        val key = shown.fileOf(uri)
         updateBatch(shown.batch) { it.copy(moving = uri, said = it.said - uri) }
         scope.launch {
             val outcome =
@@ -178,10 +191,10 @@ class PickedResultViewModel(
             mutableState.update {
                 if (it.batch == shown.batch) {
                     val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
-                    val late = it.saidLate.without(uri)
+                    val late = it.saidLate.without(key)
                     it.copy(moving = null, said = it.said + (uri to message), saidLate = late, moved = moved)
                 } else {
-                    it.sayingLate(uri, message)
+                    it.sayingLate(key, message)
                 }
             }
         }
