@@ -1028,8 +1028,9 @@ en `;`), o cuyo nombre no empieza el contenido en mayúsculas, es para él un te
 Límites: tras la `@`, un host acaba en el primer signo que no lleva ningún nombre (de `https://a.test;b.test/`,
 `a.test`), aunque un lector lo enseñe entero, y cada trozo tiene su elemento; el nombre de un wifi con `'` o un carácter
 invisible dentro de un host no se abre en ningún sitio; y el `+` del texto de un `sms:`, que un lector toma por un
-espacio, se queda como está (un nombre de una lista a su lado se dice igual); y un `MATMSG:` cuyo `TO:` no es un correo,
-o un `MEBKM:` cuyo `URL:` no es una dirección, que ZXing también enseña enteros, se miran solo campo por campo.
+espacio, se queda como está (un nombre de una lista a su lado se dice igual); y un `MATMSG:` cuyo `TO:` no es
+un correo de los que ZXing admite (rechaza también algunos de verdad, como `ana@b.es`), o un `MEBKM:` cuyo `URL:` no es
+una dirección, que ZXing también enseña enteros, se miran solo campo por campo.
 
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
 anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como

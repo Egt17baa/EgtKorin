@@ -875,6 +875,22 @@ fn the_report_of_a_part_of_an_address() {
     }
 }
 
+/// A bracket in the user of a link is not one of its host, and a name with only a `\\` is no name.
+#[test]
+fn a_bracket_in_the_user_or_an_empty_name_is_never_complete() {
+    let rows = [
+        "geo:1,2?q=https\\://a]@[::1]/",
+        "geo:1,2?q=http:https://banco.test]@[::1]/",
+        "WIFI:S:http:https://banco.test]@[::1]/;;",
+        "geo:1,2?q=https\\://ejemplo.test[@otro.test/",
+        "MECARD:N:\\ ;URL:https://otro.test\\.banco.test/;;",
+    ];
+    for text in rows {
+        let report = qr(&lists(), text).to_json();
+        assert!(report.contains("\"complete\":false"), "{text:?}: {report}");
+    }
+}
+
 /// What `docs/formats.md` says that is good and that some reader, none of a phone, would open; and the
 /// bytes of a picture, a sound or a key, which a reader gives to who shows it.
 #[test]

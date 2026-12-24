@@ -518,9 +518,9 @@ fn is_shown_whole(text: &str) -> bool {
         ("WIFI:", "S:"),
     ];
     match asked.iter().find(|(kind, _)| text.starts_with(kind)) {
-        Some((_, name)) => !fields_of(text, name)
-            .iter()
-            .any(|(value, is_ended)| *is_ended && value.contains(|c| c > ' ')),
+        Some((_, name)) => !fields_of(text, name).iter().any(|(value, is_ended)| {
+            *is_ended && without_slashes(value, Some).contains(|c| c > ' ')
+        }),
         None => !text.starts_with("BIZCARD:"),
     }
 }
@@ -749,7 +749,8 @@ fn links_of(text: &str) -> impl Iterator<Item = String> {
             .get(..end)?
             .trim_end_matches(|c| ",.;:!?)']".contains(c));
         // It takes out the one of `[::1]` too, but not before a port.
-        let close = if part.contains('[') && !part.contains(']') {
+        let after = part.rsplit('@').next().unwrap_or_default();
+        let close = if after.contains('[') && !after.contains(']') {
             "]"
         } else {
             ""
