@@ -3,8 +3,15 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Pins job dependencies of the workflows that sign something (read as text: no YAML parser, no new dependency)."""
 import re
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_gate  # noqa: E402
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 
@@ -117,6 +124,65 @@ class FuzzSmokeCoversEveryTarget(unittest.TestCase):
         self.assertTrue(bins)
         self.assertEqual(len(loop), len(set(loop)), "a target appears twice in the fuzz loop")
         self.assertEqual(sorted(loop), sorted(bins))
+
+
+class CheckFormsJob(unittest.TestCase):
+    """core.yml's check-forms runs the whole test of a code's forms on every push, and is red when it did not run."""
+    TEST = "check::form::tests::the_forms_are_the_ones_of_the_model_in_every_text"
+    STEP = "      - name: the forms of a code against their model, whole (release)"
+
+    def script(self):
+        lines = job_block("core.yml", "check-forms")
+        run = lines.index("        run: |", lines.index(self.STEP))
+        body = []
+        for line in lines[run + 1:]:
+            if line.strip() and not line.startswith(" " * 10):
+                break
+            body.append(line)
+        return textwrap.dedent("\n".join(body))
+
+    def run_step(self, output, code=0):
+        """The step's own script, with a `cargo` that says `output` and ends with `code`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "core").mkdir()
+            (Path(tmp) / "said").write_text(output + "\n", encoding="utf-8")
+            head = 'cargo() { printf "%%s\\n" "$@" > "%s/asked"; cat "%s/said"; return %d; }\n' % (tmp, tmp, code)
+            done = subprocess.run(["bash", "-e", "-c", head + self.script()], cwd=tmp, capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": tmp})
+            return done.returncode, (Path(tmp) / "asked").read_text(encoding="utf-8").splitlines()
+
+    def test_it_asks_for_the_whole_test_by_its_whole_name(self):
+        code, asked = self.run_step("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 900 filtered out")
+        self.assertEqual(0, code)
+        self.assertEqual([self.TEST], [a for a in asked if "::" in a])
+        for flag in ("--locked", "--release", "--ignored", "--exact"):
+            self.assertIn(flag, asked)
+
+    def test_a_test_that_did_not_run_is_red(self):
+        self.assertNotEqual(0, self.run_step("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured")[0])
+        self.assertNotEqual(0, self.run_step("")[0])
+
+    def test_a_failure_of_cargo_is_red_whatever_it_said(self):
+        self.assertNotEqual(0, self.run_step("test result: ok. 1 passed; 0 failed;", code=101)[0])
+
+    def test_every_push_and_pull_request_runs_it_and_a_release_needs_it(self):
+        block = job_block("core.yml", "check-forms")
+        # The same condition as the core job, and nothing that lets the run be green without it.
+        self.assertEqual(["    if: github.event_name != 'schedule'"], [l for l in block if re.match(r"^ +if:", l)])
+        self.assertIn("    if: github.event_name != 'schedule'", job_block("core.yml", "core"))
+        self.assertNotIn("continue-on-error", "\n".join(block))
+        self.assertEqual(1, len([l for l in block if re.match(r"^    timeout-minutes: \d+$", l)]))
+        self.assertEqual(["  push:", "    branches: ['**']"], push_trigger("core.yml"))  # no paths: never left out
+        self.assertIn("  pull_request:", (WORKFLOWS / "core.yml").read_text(encoding="utf-8").splitlines())
+        self.assertIn("core.yml", release_gate.REQUIRED_WORKFLOWS)
+
+    def test_it_is_as_the_model_job(self):
+        forms, model = ("\n".join(job_block("core.yml", job)) for job in ("check-forms", "check-model"))
+        for part in (r"uses: .+", r"toolchain: .+"):
+            self.assertEqual(re.findall(part, model), re.findall(part, forms))
+        checkout = model[model.index("      - name: checkout"):model.index("      - uses:")]
+        self.assertIn(checkout, forms)
+        self.assertNotIn("secrets.", forms)
 
 
 if __name__ == "__main__":

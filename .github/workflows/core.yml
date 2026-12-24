@@ -412,6 +412,40 @@ jobs:
             grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/generated.log" \
               || { echo "::error::no_generated_link_is_missed did not run (no test matched the name)"; exit 1; }
           done
+  # The forms of a QR code that are never complete (check/form.rs), engine against model, whole: with three values out
+  # of the plain at a time. `cargo test` runs a small part of it, and that is not enough for a change there: faults of
+  # its rule were only seen with millions of texts. On every push and pull request, so a release needs it green too
+  # (scripts/release_gate.py asks for this workflow's whole run). The long test of the net itself is in the core job.
+  check-forms:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # Some eleven minutes on 2 processors, and the build; a runner can be much slower.
+    timeout-minutes: 60
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+      # A renamed or moved test would leave "0 passed" and exit 0: the step requires the one test to have run and passed.
+      - name: the forms of a code against their model, whole (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
+            check::form::tests::the_forms_are_the_ones_of_the_model_in_every_text \
+            2>&1 | tee "$RUNNER_TEMP/check-forms.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/check-forms.log" \
+            || { echo "::error::the whole test of the forms of a code did not run (no test matched the name)"; exit 1; }
   # The core job skips the weekly schedule, so check new RUSTSEC advisories
   # against the locked graph there.
   advisories:
