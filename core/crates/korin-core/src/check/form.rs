@@ -723,7 +723,12 @@ fn links_of(text: &str) -> impl Iterator<Item = String> {
         let part = part
             .get(..end)?
             .trim_end_matches(|c| ",.;:!?)']".contains(c));
-        let close = if part.contains('[') { "]" } else { "" };
+        // It takes out the one of `[::1]` too, but not before a port.
+        let close = if part.contains('[') && !part.contains(']') {
+            "]"
+        } else {
+            ""
+        };
         Some(format!("{name}://{part}{close}"))
     })
 }

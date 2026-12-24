@@ -770,8 +770,9 @@ fn links_of(text: &str) -> Vec<String> {
             .find(is_other)
             .map_or(host.len(), |at| name + at);
         let host = host[..end].trim_end_matches(|c| ",.;:!?)']".contains(c));
-        // `[::1]` keeps its last sign.
-        let closes = if host.contains('[') { "]" } else { "" };
+        // `[::1]` keeps its last sign, that is not there before a port.
+        let is_open = host.matches('[').count() > 0 && host.matches(']').count() == 0;
+        let closes = if is_open { "]" } else { "" };
         out.push(format!("{scheme}://{host}{closes}"));
     }
     out

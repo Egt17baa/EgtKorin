@@ -768,6 +768,106 @@ fn the_report_of_a_part_of_the_form() {
     }
 }
 
+/// The whole report of an address that a code declares or links, one for each part that decides it alone.
+#[test]
+fn the_report_of_a_part_of_an_address() {
+    let lists = lists();
+    let bad = "\"level\":\"unchecked\",\"complete\":false,\"issues\":[\"unparsable\"]";
+    let contact_of = |fields: &str| {
+        format!(
+            "\"kind\":\"contact\",\"fields\":{{\"name\":[\"Ana\"]{fields}}},\"signals\":[],\"redacted\":false"
+        )
+    };
+    let text_of = "\"kind\":\"text\",\"fields\":{},\"signals\":[],\"redacted\":false";
+    let item = |text: &str, source: &str, host: &str, signal: &str, clean: &str| {
+        let (level, signals) = if signal.is_empty() {
+            ("nomatch", String::new())
+        } else {
+            let signal =
+                format!("{{\"code\":\"{signal}\",\"severity\":\"caution\",\"part\":\"{signal}\"}}");
+            ("caution", signal)
+        };
+        format!(
+            "{{\"text\":\"{text}\",\"source\":\"{source}\",\"level\":\"{level}\",\"host\":\"{host}\",\"host_unicode\":\"{host}\",\"registrable\":\"{host}\",\"signals\":[{signals}],\"issues\":[],\"allowed_by_user\":false,\"clean\":{{\"status\":\"{clean}\",\"url\":null,\"removed\":[]}}}}"
+        )
+    };
+    let banco = item("banco.test", "domain", "banco.test", "", "not_applicable");
+    let caution = "\"level\":\"caution\",\"complete\":false,\"issues\":[\"unparsable\"]";
+    let wifi = |name: &str| {
+        let code = format!(
+            "\"kind\":\"wifi\",\"fields\":{{\"ssid\":[\"{name}\"]}},\"signals\":[{{\"code\":\"qr_wifi_open\",\"severity\":\"caution\",\"part\":\"{name}\"}}],\"redacted\":true"
+        );
+        let item = item(name, "link", "https", "http", "unchanged");
+        (format!("WIFI:S:{name};;"), caution, code, item)
+    };
+    let rows = [
+        // An IP of the sixth version is no word of a contact.
+        (
+            contact("URL:[::1]/"),
+            bad,
+            contact_of(",\"url\":[\"[::1]/\"]"),
+            String::new(),
+        ),
+        // Nor is a word with a user.
+        (
+            "MECARD:N:Ana;URL:banco.test\t@router;;".into(),
+            bad,
+            contact_of(",\"url\":[\"banco.test\\t@router\"]"),
+            banco.clone(),
+        ),
+        // What is after the first `:` is a port, and what is before it no scheme.
+        (
+            "URL:router:8080/".into(),
+            bad,
+            text_of.into(),
+            String::new(),
+        ),
+        // The second `URL:`.
+        (
+            "MECARD:N:Ana;URL:banco.test;URL:3232235777/;;".into(),
+            bad,
+            contact_of(",\"url\":[\"banco.test\",\"3232235777/\"]"),
+            banco,
+        ),
+        // A card with another warning says nothing of the user.
+        (
+            "MECARD:N:Ana;URL:http://otro.test/;URL:ana@otro.test/a;;".into(),
+            caution,
+            contact_of(",\"url\":[\"http://otro.test/\",\"ana@otro.test/a\"]"),
+            format!(
+                "{},{}",
+                item(
+                    "http://otro.test/",
+                    "link",
+                    "otro.test",
+                    "http",
+                    "unchanged"
+                ),
+                item("otro.test", "email", "otro.test", "", "not_applicable")
+            ),
+        ),
+        // The `]` that ends a link is of its host, and a port after it is not.
+        wifi("http:https://[::1]/"),
+        wifi("http:https://[::1]:80/"),
+        // A browser sends no user for a `:` alone.
+        (
+            "URL:https::\t@router/".into(),
+            "\"level\":\"nomatch\",\"complete\":true,\"issues\":[]",
+            text_of.into(),
+            item("https://router/", "link", "router", "", "unchanged"),
+        ),
+    ];
+    for (text, start, code, items) in rows {
+        assert_eq!(
+            qr(&lists, &text).to_json(),
+            format!(
+                "{{\"version\":1,{start},\"more\":0,\"qr\":{{{code}}},\"items\":[{items}],\"notes\":[]}}"
+            ),
+            "{text:?}"
+        );
+    }
+}
+
 /// What `docs/formats.md` says that is good and that some reader, none of a phone, would open; and the
 /// bytes of a picture, a sound or a key, which a reader gives to who shows it.
 #[test]
