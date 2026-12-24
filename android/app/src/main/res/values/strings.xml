@@ -408,9 +408,9 @@
     <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
     <string name="files_moved_named">«%1$s» is now in the quarantine.</string>
     <string name="files_moved_source_left_named">«%1$s» is in the quarantine, but it may also still be in the app it comes from. If it is still there and you want to delete it, do it from that app.</string>
-    <string name="files_not_moved_sd_read_only_named">«%1$s» could not be moved: the SD card does not allow writing to it. The file is still where it was.</string>
-    <string name="files_not_moved_no_permission_named">«%1$s» could not be moved: the “All files access” permission is missing. The file is still where it was.</string>
-    <string name="files_not_moved_no_space_named">«%1$s» could not be moved: there is not enough space on the phone. The file is still where it was.</string>
+    <string name="files_not_moved_sd_read_only_named">«%1$s» could not be moved: the SD card does not allow writing to it. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_no_permission_named">«%1$s» could not be moved: the “All files access” permission is missing. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_no_space_named">«%1$s» could not be moved: there is not enough space on the phone. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_source_named">«%1$s» could not be moved: EgtKorin cannot delete it from the app it comes from. If you want to delete it, do it from that app.</string>
     <string name="files_not_moved_other_named">«%1$s» could not be moved to the quarantine. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_changed_named">«%1$s» was not moved: the file may have changed or may no longer be where it was.</string>

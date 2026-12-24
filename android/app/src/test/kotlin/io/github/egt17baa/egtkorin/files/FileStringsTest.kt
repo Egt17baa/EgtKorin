@@ -480,24 +480,24 @@ class FileStringsTest {
                     ),
                 "files_not_moved_sd_read_only_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: la tarjeta SD no deja escribir en ella. El archivo sigue " +
-                            "donde estaba.",
-                        "«%1\$s» could not be moved: the SD card does not allow writing to it. The file is " +
-                            "still where it was.",
+                        "No se pudo mover «%1\$s»: la tarjeta SD no deja escribir en ella. EgtKorin no lo " +
+                            "ha borrado de donde estaba.",
+                        "«%1\$s» could not be moved: the SD card does not allow writing to it. EgtKorin has " +
+                            "not deleted it from where it was.",
                     ),
                 "files_not_moved_no_permission_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: falta el permiso «Acceso a todos los archivos». El " +
-                            "archivo sigue donde estaba.",
-                        "«%1\$s» could not be moved: the “All files access” permission is missing. The file " +
-                            "is still where it was.",
+                        "No se pudo mover «%1\$s»: falta el permiso «Acceso a todos los archivos». " +
+                            "EgtKorin no lo ha borrado de donde estaba.",
+                        "«%1\$s» could not be moved: the “All files access” permission is missing. " +
+                            "EgtKorin has not deleted it from where it was.",
                     ),
                 "files_not_moved_no_space_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: no queda espacio en el móvil. El archivo sigue donde " +
-                            "estaba.",
-                        "«%1\$s» could not be moved: there is not enough space on the phone. The file is " +
-                            "still where it was.",
+                        "No se pudo mover «%1\$s»: no queda espacio en el móvil. EgtKorin no lo ha " +
+                            "borrado de donde estaba.",
+                        "«%1\$s» could not be moved: there is not enough space on the phone. EgtKorin " +
+                            "has not deleted it from where it was.",
                     ),
                 "files_not_moved_source_named" to
                     listOf(

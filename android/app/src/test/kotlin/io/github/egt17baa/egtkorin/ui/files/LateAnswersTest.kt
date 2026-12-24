@@ -304,7 +304,8 @@ class LateAnswersTest {
         vm.scan(listOf(b))
         late.complete(MoveResult.NotMoved(MoveFailure.NO_SPACE))
         await("b scanned") { vm.shows(b) }
-        waitDrawn("No se pudo mover «${isolated("a")}»: no queda espacio en el móvil. El archivo sigue donde estaba.")
+        // Its provider was not asked where the file is: it is not said.
+        waitDrawn("No se pudo mover «${isolated("a")}»: no queda espacio en el móvil. EgtKorin no lo ha borrado de")
         assertTrue(drawn(LATE))
     }
 
