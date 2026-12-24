@@ -75,7 +75,7 @@ sealed interface RestoreResult {
             const val NAMES_EXHAUSTED = "names_exhausted"
             const val HASH_MISMATCH = "hash_mismatch"
 
-            /** Not a held file (gone, or busy), or [Quarantine.restoreTo] was asked for a file with a folder. */
+            /** Not in the quarantine: it has no row. */
             const val NOT_HELD = "not_held"
 
             /**
@@ -104,8 +104,8 @@ data class QuarantineUsage(
  * The file quarantine (spec Plan 5b §5.6, §5.12): files set apart as `<id>.q` in [dir] (`noBackupFilesDir/quarantine`,
  * private to the app and never backed up), with their name, folder, date, reason, SHA-256 and size in Room. Every
  * operation writes its state first ([QuarantineState.MOVING], [QuarantineState.RESTORING], [QuarantineState.DELETING])
- * and [recover] finishes or undoes it at start-up, so a process that dies at any step never loses a file, never leaves
- * two copies of a moved path, and never overwrites one.
+ * and [recover] finishes or undoes it (at start-up, when the quarantine is opened and after an operation that threw),
+ * so a process that dies at any step never loses a file and never overwrites one.
  *
  * - Nothing is ever deleted without a reason the user gave: [move] deletes the original only after its copy is in
  *   place with the analysed hash and the path still names the analysed file; [delete] is called only after the
@@ -245,7 +245,7 @@ class Quarantine(
                 try {
                     commitSaveAs(claimed.row, written)
                 } catch (e: Exception) {
-                    settled(e) { settleRestore(id) }
+                    settled(e) { commitSaveAs(claimed.row, written) }
                 } finally {
                     savingAs -= id
                 }
@@ -284,6 +284,12 @@ class Quarantine(
     /** Where [row]'s file is kept: only to be read. */
     fun storedFile(row: QuarantineEntity): File = stored(row)
 
+    /**
+     * How many rows are left half way: not `HELD`, with no operation in flight. It waits for the one that holds [lock],
+     * and does not count a «Guardar como» still writing its document.
+     */
+    suspend fun unfinished(): Int = guardedOperation { dao.inState(PENDING).count { it.id !in savingAs } }
+
     /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
     suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }
 
@@ -306,10 +312,12 @@ class Quarantine(
     ) = withContext(dispatcher) { dao.setAlerted(id, kind) }
 
     /**
-     * At start-up, in the app's process: finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6)
-     * and deletes every `.part` without a `MOVING` row. Returns how many rows and files it settled. A row whose files
-     * cannot be read now is left for the next start. The first [move] of a process runs it too if it has not run yet
-     * (Task 16 m6: a pass that moves a file before the start-up recovery would leave two `HELD` rows for it).
+     * Finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6) and deletes every `.part` without a
+     * `MOVING` row: at start-up, and each time the quarantine is opened (a process may live for days). Returns how many
+     * rows and files it settled. A row that cannot be settled now is left for the next time. Never an operation in
+     * flight: each one holds [lock], but for a «Guardar como» writing its document, whose row is in [savingAs]. The
+     * first [move] of a process runs it too if it has not run yet (Task 16 m6: a pass that moves a file before the
+     * start-up recovery would leave two `HELD` rows for it). With nothing pending it is one query and one folder read.
      */
     suspend fun recover(): Int = guardedOperation { recoverLocked() }
 
@@ -322,23 +330,31 @@ class Quarantine(
 
     /**
      * After an exception that is not an I/O failure (review I3: a bug, a full database), settles the row in line with
-     * the start-up rules ([settle]) and returns what that left; rethrows [e] if the row is still pending.
+     * the start-up rules ([settle]) and returns what that left. If it is still pending, the whole recovery runs, once,
+     * and it is looked at once more; pending even so, [e] is rethrown.
      */
-    @Suppress("TooGenericExceptionCaught") // Settling must never hide the first failure.
     private suspend fun <T> settled(
         e: Exception,
         settle: suspend () -> T?,
     ): T {
-        val result =
-            try {
-                settle()
-            } catch (again: Exception) {
-                e.addSuppressed(again)
-                null
-            }
         safeLog("quarantine: operation failed, settled in line", e)
-        return result ?: throw e
+        attempt(e, settle)?.let { return it }
+        attempt(e) { recoverLocked() }
+        return attempt(e, settle) ?: throw e
     }
+
+    /** What [step] gives; null, kept with [first], if it fails too. */
+    @Suppress("TooGenericExceptionCaught") // Settling must never hide the first failure.
+    private suspend fun <T> attempt(
+        first: Exception,
+        step: suspend () -> T?,
+    ): T? =
+        try {
+            step()
+        } catch (again: Exception) {
+            first.addSuppressed(again)
+            null
+        }
 
     private suspend fun settleMove(id: String): MoveResult? {
         dao.get(id)?.takeIf { it.state == QuarantineState.MOVING }?.let { recoverMove(it) }
@@ -350,13 +366,18 @@ class Quarantine(
         }
     }
 
+    /** A delete that the person confirmed, not a committed restore. */
+    private val QuarantineEntity.isDelete get() = state == QuarantineState.DELETING && restoreTarget == null
+
     /**
      * A row left `DELETING` is a committed restore (re-review N1): the result is [RestoreResult.Restored] even when its
-     * last writes keep failing, so a caller never deletes the only copy left (the saved document) on an exception.
+     * last writes keep failing, so a caller never deletes the only copy left (the saved document) on an exception. One
+     * without a target is a delete that the person confirmed, and says nothing of a restore; nor does a row that a
+     * «Guardar como» in flight has claimed, which is not touched.
      */
     @Suppress("TooGenericExceptionCaught") // A settle that fails again leaves the row as it is; its state decides.
     private suspend fun settleRestore(id: String): RestoreResult? {
-        val before = dao.get(id) ?: return null
+        val before = dao.get(id)?.takeIf { id !in savingAs && !it.isDelete } ?: return null
         try {
             when (before.state) {
                 QuarantineState.RESTORING -> recoverRestore(before)
@@ -517,7 +538,8 @@ class Quarantine(
 
     @Suppress("ReturnCount") // One early exit per check that keeps the file in the quarantine.
     private suspend fun restoreLocked(id: String): RestoreResult {
-        val row = dao.get(id)?.takeIf { it.state == QuarantineState.HELD } ?: return kept(RestoreResult.Kept.NOT_HELD)
+        if (id in savingAs) return kept(RestoreResult.Kept.OTHER)
+        val row = settledRow(id) ?: return kept(RestoreResult.Kept.NOT_HELD)
         if (row.origin == QuarantineOrigin.PICKED || row.originalDir == null) return RestoreResult.NeedsSaveAs
         val folder = destination(row) ?: return kept(RestoreResult.Kept.FOLDER_UNAVAILABLE)
         if (!sameHash(fs.hash(stored(row)), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
@@ -551,6 +573,19 @@ class Quarantine(
         }
         backToHeld(row)
         return kept(RestoreResult.Kept.NAMES_EXHAUSTED)
+    }
+
+    /**
+     * The held row of [id], or null if it has none. One left half way is settled first; if it cannot be, or if that
+     * finished an earlier restore of it, this throws: «not restored» would be false, or not known.
+     */
+    private suspend fun settledRow(id: String): QuarantineEntity? {
+        val before = dao.get(id)
+        if (before?.state in PENDING) recoverLocked()
+        val row = dao.get(id)
+        check(row == null || row.state == QuarantineState.HELD) { "row still ${row?.state}" }
+        check(row != null || before?.restoreTarget == null) { "an earlier restore has just ended" }
+        return row
     }
 
     /** Copies the held file into [out], the file just created at [target], and finishes the restore. */
@@ -787,10 +822,9 @@ class Quarantine(
     /** Step 1 of [restoreTo], under [lock]: a [SaveAsClaim], or the [RestoreResult] that ends it here. */
     @Suppress("ReturnCount") // One early exit per check that keeps the file in the quarantine.
     private suspend fun claimSaveAs(id: String): Any {
-        val row =
-            dao.get(id)?.takeIf {
-                it.state == QuarantineState.HELD && (it.origin == QuarantineOrigin.PICKED || it.originalDir == null)
-            } ?: return kept(RestoreResult.Kept.NOT_HELD)
+        if (id in savingAs) return kept(RestoreResult.Kept.OTHER)
+        val row = settledRow(id) ?: return kept(RestoreResult.Kept.NOT_HELD)
+        if (row.origin != QuarantineOrigin.PICKED && row.originalDir != null) return kept(RestoreResult.Kept.OTHER)
         if (!sameHash(fs.hash(stored(row)), row.sha256)) return kept(RestoreResult.Kept.HASH_MISMATCH)
         val restoring = row.copy(state = QuarantineState.RESTORING, restoreTarget = null)
         dao.upsert(restoring)
@@ -828,15 +862,15 @@ class Quarantine(
         return if (sameHash(readBack, row.sha256)) null else RestoreResult.Kept.HASH_MISMATCH
     }
 
-    /** Step 3 of [restoreTo], under [lock]: committed if [keptWhy] is null, else the row is `HELD` again. */
-    @Suppress("ReturnCount") // A row no longer claimed, or a document not whole, keeps the file.
+    /**
+     * Step 3 of [restoreTo], under [lock]: committed if [keptWhy] is null, else the row is `HELD` again. Run again
+     * after a write that threw: a document that read back whole is never given up for it.
+     */
     private suspend fun commitSaveAs(
         claimed: QuarantineEntity,
         keptWhy: String?,
     ): RestoreResult {
-        val row =
-            dao.get(claimed.id)?.takeIf { it.state == QuarantineState.RESTORING }
-                ?: return kept(RestoreResult.Kept.OTHER)
+        val row = checkNotNull(dao.get(claimed.id)) { "a claimed row is gone" }
         if (keptWhy != null) {
             backToHeld(row)
             return kept(keptWhy)
@@ -896,7 +930,8 @@ class Quarantine(
         val q = stored(row)
         val copyHash = fs.hash(q)
         if (copyHash == null) {
-            if (fs.identity(q) != null) return false
+            // Unreadable is not gone, and neither is a file that cannot even be asked for.
+            if (fs.identity(q) != null || dir.list()?.contains(q.name) != false) return false
             dao.delete(row.id)
             return true
         }
@@ -1028,6 +1063,9 @@ class Quarantine(
 
         /** The most a «Guardar como» document's provider may take to be written and read back. */
         const val SAVE_BUDGET_MS = 300_000L
+
+        /** The states of an operation that did not end, or has not yet. */
+        val PENDING = listOf(QuarantineState.MOVING, QuarantineState.RESTORING, QuarantineState.DELETING)
 
         const val STORED = ".q"
         const val PART = ".part"

@@ -564,6 +564,30 @@ class SaveAsRestoreTest {
         return cutter.refusedName != null
     }
 
+    /** A recovery in the middle of a «Guardar como» does not touch its row, and the restore then ends well. */
+    @Test
+    fun a_recovery_in_the_middle_of_a_save_as_does_not_touch_it() =
+        runBlocking {
+            heldPicked()
+            val document = created()
+            val hang = CountDownLatch(1)
+            fs.documentWriteHang = hang
+            current = newQuarantine(saveBudgetMs = 60_000L)
+            val save = async(Dispatchers.Default) { saveAs().restore(ID, document) }
+            assertTrue("the write blocked", fs.documentWriteEntered.tryAcquire(10, TimeUnit.SECONDS))
+            val row = dao.rows.value.getValue(ID)
+            assertEquals(0, quarantine.recover())
+            assertEquals("not said as unfinished", 0, quarantine.unfinished())
+            val busy = RestoreResult.Kept(RestoreResult.Kept.OTHER)
+            assertEquals("nor claimed twice", busy, quarantine.restoreTo(ID, document))
+            assertFalse(quarantine.delete(ID))
+            assertEquals(row, dao.rows.value.getValue(ID))
+            hang.countDown()
+            assertTrue(withTimeout(10_000) { save.await() }.result is RestoreResult.Restored)
+            assertEquals(CONTENT, fs.documentFiles.getValue(document).readText())
+            assertNull(dao.rows.value[ID])
+        }
+
     @Test
     fun a_document_cut_mid_write_is_never_taken_for_a_restored_file() {
         heldPicked()

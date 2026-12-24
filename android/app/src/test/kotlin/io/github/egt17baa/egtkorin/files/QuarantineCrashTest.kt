@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -182,6 +183,50 @@ class QuarantineCrashTest {
             if (answer == true) assertFalse(at, world.stored.exists())
             if (answer == false) assertTrue(at, world.heldWhole() && world.state() == QuarantineState.HELD)
             world.recover()
+        }
+
+    /** The store refused everything for a while, in the same process: what is asked next starts by settling the row. */
+    @Test
+    fun what_was_left_half_way_is_settled_by_the_next_thing_asked() =
+        runBlocking {
+            val world = World()
+            assertNull(world.refusing(2, true) { world.move() })
+            assertEquals(QuarantineState.MOVING, world.state())
+            assertTrue("its file is in the quarantine", world.quarantine.restore(ID) is RestoreResult.Restored)
+            assertEquals(listOf(CONTENT), world.outside())
+
+            val cut = World()
+            assertTrue(cut.move() is MoveResult.Moved)
+            assertNull(cut.refusing(2, true) { cut.quarantine.restore(ID) })
+            assertEquals(QuarantineState.RESTORING, cut.state())
+            assertTrue(cut.quarantine.restore(ID) is RestoreResult.Restored)
+            assertEquals(listOf(CONTENT), cut.outside())
+        }
+
+    /** The copy was whole when the store failed: asking again ends that restore, and is not told «not restored». */
+    @Test
+    fun a_restore_ended_by_the_next_one_is_not_said_to_have_failed() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            assertNull(world.refusing(3, true) { world.quarantine.restore(ID) })
+            assertEquals(1, world.quarantine.unfinished())
+            assertTrue(runCatching { world.quarantine.restore(ID) }.isFailure)
+            assertEquals("once, whole", listOf(CONTENT), world.outside())
+            assertNull(world.state())
+            assertEquals(0, world.quarantine.unfinished())
+        }
+
+    /** A delete that the person confirmed says nothing of a restore: what is asked of it is not answered with one. */
+    @Test
+    fun a_delete_left_half_way_is_never_told_as_a_restore() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            assertNull(world.refusing(2, true) { world.quarantine.delete(ID) })
+            assertEquals(QuarantineState.DELETING, world.state())
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), world.quarantine.restore(ID))
+            assertTrue("nothing left of it", world.outside().isEmpty() && world.state() == null)
         }
 
     /** A restore cut once its file was created and told apart, with [holds] in it. */
