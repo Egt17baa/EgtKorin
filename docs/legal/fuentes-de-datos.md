@@ -351,7 +351,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   Coste de la regla de popularidad (§10.9): la estimación previa era de unas 60 a 100 entradas de más de 131 000; el
   ensayo del 2026-12-20, con el fichero de plataformas de la V1, mide 374 de 130 972, casi todas subdominios de
   clientes de plataformas de alojamiento compartido. Con las plataformas añadidas el 2026-12-24, el ensayo de ese día
-  mide **134** de 130 991 (§10.9). Que el control quite una entrada no significa que la fuente se
+  mide **141** de 130 991 (§10.9). Que el control quite una entrada no significa que la fuente se
   haya equivocado: la regla 5 quita también entradas de peligro alojadas bajo dominios populares (coste aceptado,
   §10.2).
 
@@ -1660,11 +1660,11 @@ opciones de compilación que el flujo de las listas, sin `--popularity-pending` 
   ese fichero no recogía ese día: la regla 5 los quita porque la plataforma es popular.
 
 **Ensayo repetido (2026-12-24).** Las mismas opciones, también en local, con las copias de `cert-polska` y de la PSL del
-2026-12-22 y CrUX del mes 2026-11 (999 999 orígenes válidos, 13 de 13 canarios), tras añadir siete líneas a
+2026-12-22 y CrUX del mes 2026-11 (999 999 orígenes válidos, 13 de 13 canarios), tras añadir cuatro líneas a
 `data/plataformas-multiusuario.txt`:
-- `cert-polska`: **130 991** entradas; quitadas **140** (regla 4: 6; regla 5: 134), es decir, el **0,11 %**; **1** de
-  ellas entre los 10 000 primeros. Publica 130 851.
-- Con los mismos datos y sin esas siete líneas, la regla 5 quitaba 266: las siete devuelven 132 entradas a la lista.
+- `cert-polska`: **130 991** entradas; quitadas **147** (regla 4: 6; regla 5: 141), es decir, el **0,11 %**; **1** de
+  ellas entre los 10 000 primeros. Publica 130 844.
+- Con los mismos datos y sin esas cuatro líneas, la regla 5 quitaba 266: las cuatro devuelven 125 entradas a la lista.
 - Puerta de salida, con el mismo fichero y el mismo corte: **0** problemas.
 - Los valores de `fp_alarm` no cambian: siguen siendo los del ensayo del 2026-12-20.
 
