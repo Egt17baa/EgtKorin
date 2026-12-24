@@ -618,33 +618,36 @@ en este orden:
   También `brand_in_domain`, con el mismo texto, si el nombre va **pegado** a palabras conocidas
   (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto solo
   una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras detrás o sin ellas
-  (`ejemploverifica24.test`). Solo cuentan los tokens de **6** caracteres o más que son uno de los nombres
-  de la marca (`names` o `names_cased`) escrito sin espacios. Nunca por parecido, y nunca en la ruta. Las
-  palabras: `acceso`, `accesos`, `account`, `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`,
-  `aduanas`, `atencion`, `aviso`, `avisos`, `bloqueo`, `clave`, `claves`, `cliente`, `clientes`, `confirma`,
-  `confirmar`, `cuenta`, `cuentas`, `datos`, `denuncia`, `denuncias`, `desbloqueo`, `devolucion`,
-  `devoluciones`, `entrega`, `entregas`, `envio`, `envios`, `factura`, `facturas`, `identidad`,
-  `incidencia`, `incidencias`, `multa`, `multas`, `notificacion`, `notificaciones`, `oficial`, `pagar`,
-  `pago`, `pagos`, `paquete`, `paquetes`, `particulares`, `reactivar`, `recibo`, `recibos`, `reembolso`,
-  `reembolsos`, `renovacion`, `renovar`, `renueva`, `sancion`, `sanciones`, `secure`, `sede`, `seguimiento`,
-  `segura`, `seguridad`, `seguro`, `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`,
-  `tramites`, `valida`, `validacion`, `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No está
-  ninguna palabra que un sitio de otra persona lleve pegada a un token (`online`, `app`, `net`, `login`,
-  `web`, `info`, `movil`, `portal`, `ayuda`…). Tokens que nunca se leen pegados, porque también son palabras
-  corrientes, lugares o apellidos, o porque forman parte de nombres de muchas clases: `agenciatributaria`,
-  `amazon`, `bookingcom`, `cajamar`, `cajarural`, `correos`, `google`, `guardiacivil`, `lacaixa`,
-  `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`, `sabadell`, `santander`,
-  `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`, `twitter`,
-  `vodafone`, `whatsapp`. Partes que tampoco dan señal, porque son nombres registrados que son de la propia
-  marca o pueden serlo, con web o sin ella: `abancacuenta`, `abancatarjetas`, `accountpaypal`,
-  `airbnbsupport`, `cetelemclientes`, `clientescofidis`, `clientesnaturgy`, `cuentaabanca`, `cuentasabanca`,
-  `dropboxsupport`, `enviosdhlexpress`, `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`,
-  `instagramsupport`, `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`,
-  `microsoftsupport`, `microsoftverify`, `naturgyclientes`, `office365support`, `paypalsupport`,
-  `paypalverify`, `renuevamovistar`, `securehotmail`, `seguroabanca`, `soportemicrosoft`, `supportlinkedin`,
-  `supportmicrosoft`, `tarjetasabanca`, `verifyhotmail` (solo la forma escrita aquí: en el otro orden, si no
-  está también aquí, sí dan señal). Todos esos nombres, si son falsos, no se ven por este motivo; tampoco se ve el
-  nombre en medio, ni pegado a una palabra que no está en la lista.
+  (`ejemploverifica24.test`). Solo cuentan los tokens de **6** caracteres o más, y entre los más cortos
+  `bbva`, `bizum`, `dgt` y `seur`, que son uno de los nombres de la marca (`names` o `names_cased`) escrito
+  sin espacios. Nunca por parecido, y nunca en la ruta. Las palabras: `acceso`, `accesos`, `account`,
+  `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`, `aduanas`, `atencion`, `aviso`, `avisos`,
+  `bloqueo`, `clave`, `claves`, `cliente`, `clientes`, `confirma`, `confirmar`, `cuenta`, `cuentas`,
+  `datos`, `denuncia`, `denuncias`, `desbloqueo`, `devolucion`, `devoluciones`, `entrega`, `entregas`,
+  `envio`, `envios`, `factura`, `facturas`, `identidad`, `incidencia`, `incidencias`, `multa`, `multas`,
+  `notificacion`, `notificaciones`, `oficial`, `pagar`, `pago`, `pagos`, `paquete`, `paquetes`,
+  `particulares`, `reactivar`, `recibo`, `recibos`, `reembolso`, `reembolsos`, `renovacion`, `renovar`,
+  `renueva`, `sancion`, `sanciones`, `secure`, `sede`, `seguimiento`, `segura`, `seguridad`, `seguro`,
+  `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`, `tramites`, `valida`, `validacion`,
+  `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No está ninguna palabra que un sitio de otra
+  persona lleve pegada a un token (`online`, `app`, `net`, `login`, `web`, `info`, `movil`, `portal`,
+  `ayuda`…). Tokens que nunca se leen pegados, porque también son palabras corrientes, lugares o apellidos,
+  o porque forman parte de nombres de muchas clases: `amazon`, `bookingcom`, `cajamar`, `cajarural`,
+  `google`, `guardiacivil`, `lacaixa`, `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`,
+  `sabadell`, `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`,
+  `twitter`, `vodafone`. Partes que tampoco dan señal, porque ese nombre ya lo tiene alguien, que puede ser
+  la propia marca, con web o sin ella: `abancacuenta`, `abancatarjetas`, `accountpaypal`, `aduanascorreos`,
+  `airbnbsupport`, `cetelemclientes`, `clientesantander`, `clientescofidis`, `clientesnaturgy`,
+  `cuentaabanca`, `cuentasabanca`, `dgtsupport`, `dropboxsupport`, `enviosdhlexpress`, `facturawhatsapp`,
+  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`, `instagramsupport`,
+  `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`, `microsoftsupport`,
+  `microsoftverify`, `naturgyclientes`, `notificacionesdgt`, `office365support`, `paypalsupport`,
+  `paypalverify`, `renuevamovistar`, `santandercuenta`, `securehotmail`, `seguridadsantander`,
+  `seguroabanca`, `soportemicrosoft`, `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `tramitedgt`,
+  `verificawhatsapp`, `verifyhotmail`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`,
+  `whatsappverify` (solo la forma escrita aquí: en el otro orden, si no está también aquí, sí dan señal).
+  Todos esos nombres, si son falsos, no se ven por este motivo; tampoco se ve el nombre en medio, ni pegado
+  a una palabra que no está en la lista.
   Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es

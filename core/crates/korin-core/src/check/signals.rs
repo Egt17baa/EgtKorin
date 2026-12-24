@@ -603,8 +603,9 @@ impl Analyzer for LettersAnalyzer {
 /// (director §100.3) neither are the host nor have it under them:
 /// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
 ///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens; or
-///   if a token of at least [`MIN_JOINED_TOKEN_CHARS`] that is a name of the brand is at one end of
-///   such a part and the rest is only words of a closed list ([`joined_brands`]);
+///   if a token that is a name of the brand, of at least [`MIN_JOINED_TOKEN_CHARS`] or one of
+///   [`SHORT_JOINED_TOKENS`], is at one end of such a part and the rest is only words of a closed
+///   list ([`joined_brands`]);
 /// - otherwise [`SignalCode::ConfusableBrand`] if the [`skeleton`] of a token of at least
 ///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
 ///   as shown. A 3-character token is never a look-alike (director §100.2).
@@ -715,18 +716,21 @@ const JOINED_WORDS: &[&str] = &[
     "verify",
 ];
 
-/// A shorter token is never read joined to a word: too many other names hold it.
+/// A shorter token is read joined to a word only if it is one of [`SHORT_JOINED_TOKENS`]: too many
+/// other names hold it.
 const MIN_JOINED_TOKEN_CHARS: usize = 6;
+
+/// The shorter tokens that are read joined to a word: the names they make with [`JOINED_WORDS`]
+/// were looked for one by one.
+const SHORT_JOINED_TOKENS: &[&str] = &["bbva", "bizum", "dgt", "seur"];
 
 /// Tokens that are never read joined to a word: as ordinary words, places and surnames, or in names
 /// of many kinds, they are at an end of names that have nothing to do with the brand.
 const NOT_JOINED_TOKENS: &[&str] = &[
-    "agenciatributaria",
     "amazon",
     "bookingcom",
     "cajamar",
     "cajarural",
-    "correos",
     "google",
     "guardiacivil",
     "lacaixa",
@@ -736,7 +740,6 @@ const NOT_JOINED_TOKENS: &[&str] = &[
     "orange",
     "policianacional",
     "sabadell",
-    "santander",
     "seguridadsocial",
     "selfbank",
     "sergas",
@@ -746,23 +749,26 @@ const NOT_JOINED_TOKENS: &[&str] = &[
     "tiktok",
     "twitter",
     "vodafone",
-    "whatsapp",
 ];
 
-/// Parts that say nothing although they join a token to a word: registered names that the brand
-/// itself has, or may have, with a site or without one.
+/// Parts that say nothing although they join a token to a word: names that somebody has already,
+/// who may be the brand itself, with a site or without one.
 const NOT_JOINED_PARTS: &[&str] = &[
     "abancacuenta",
     "abancatarjetas",
     "accountpaypal",
+    "aduanascorreos",
     "airbnbsupport",
     "cetelemclientes",
+    "clientesantander",
     "clientescofidis",
     "clientesnaturgy",
     "cuentaabanca",
     "cuentasabanca",
+    "dgtsupport",
     "dropboxsupport",
     "enviosdhlexpress",
+    "facturawhatsapp",
     "hotmailaccount",
     "hotmailsupport",
     "hotmailverify",
@@ -775,17 +781,26 @@ const NOT_JOINED_PARTS: &[&str] = &[
     "microsoftsupport",
     "microsoftverify",
     "naturgyclientes",
+    "notificacionesdgt",
     "office365support",
     "paypalsupport",
     "paypalverify",
     "renuevamovistar",
+    "santandercuenta",
     "securehotmail",
+    "seguridadsantander",
     "seguroabanca",
     "soportemicrosoft",
     "supportlinkedin",
     "supportmicrosoft",
     "tarjetasabanca",
+    "tramitedgt",
+    "verificawhatsapp",
     "verifyhotmail",
+    "whatsappaccount",
+    "whatsappenvios",
+    "whatsappsecure",
+    "whatsappverify",
 ];
 
 /// The splits of `part` in two where one side is only [`JOINED_WORDS`], one or more, each with any
@@ -821,13 +836,17 @@ fn beside_words(part: &str) -> Vec<&str> {
 
 /// What each part of a label ([`boundary_parts`]) has at one end when the rest of it is only
 /// [`JOINED_WORDS`], if it may be a token joined to a word ([`MIN_JOINED_TOKEN_CHARS`],
-/// [`NOT_JOINED_TOKENS`], [`NOT_JOINED_PARTS`]); mapped to the leftmost label it comes from.
+/// [`SHORT_JOINED_TOKENS`], [`NOT_JOINED_TOKENS`], [`NOT_JOINED_PARTS`]); mapped to the leftmost
+/// label it comes from.
 fn joined_brands<'a>(labels: &[&'a str]) -> HashMap<&'a str, &'a str> {
     let mut found = HashMap::new();
     for &label in labels {
         for part in label.split('-').filter(|p| !NOT_JOINED_PARTS.contains(p)) {
             for rest in beside_words(part) {
-                if rest.len() >= MIN_JOINED_TOKEN_CHARS && !NOT_JOINED_TOKENS.contains(&rest) {
+                let long = rest.len() >= MIN_JOINED_TOKEN_CHARS;
+                if (long || SHORT_JOINED_TOKENS.contains(&rest))
+                    && !NOT_JOINED_TOKENS.contains(&rest)
+                {
                     found.entry(rest).or_insert(label);
                 }
             }
