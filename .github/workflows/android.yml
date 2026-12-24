@@ -1898,6 +1898,14 @@ jobs:
             dump_failure
             fail_check "app scan in the background without the VPN consent"
           fi
+          # What the app sees of a work profile (its names, its apps, its files): measured, required by nothing. Last: the
+          # profile is made by the test and removed by it. An image that makes none is said in the summary.
+          profile_on_device=/data/local/tmp/egtkorin-e2e-writer.apk
+          adb push "$RUNNER_TEMP/e2e-target/e2e-writer.apk" "$profile_on_device"
+          e2e_run "what is seen of a work profile (Plan 5c)" "$pkg.filter.WorkProfileTest" \
+            -e e2eProfileApk "$profile_on_device"
+          require_passed WorkProfileTest what_is_seen_of_a_work_profile_is_measured
+          checker_measure 'work_profile .*' 'unavailable|unknown|no_answer'
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"

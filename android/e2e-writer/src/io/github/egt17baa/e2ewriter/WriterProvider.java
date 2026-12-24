@@ -24,6 +24,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,6 +69,7 @@ import java.util.concurrent.TimeoutException;
  * and {@code looker_lines} (arg: folder; extras {@code from}, {@code count}; answers {@code lines}, a piece of the
  * names' events, and {@code total}). A stopped looker still answers both until the next {@code looker_start} on its
  * folder (director decisions-7 §42.2 H-2: one answer with every name was larger than a binder transaction).
+ * {@code resolve} (arg: a name; answers {@code address}) asks Android's resolver as this app: WorkProfileTest.
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
@@ -201,6 +203,9 @@ public final class WriterProvider extends ContentProvider {
                 break;
             case "self_look":
                 selfLook(file(arg), in.getInt("tries", 1), out);
+                break;
+            case "resolve":
+                out.putString("address", InetAddress.getByName(arg).getHostAddress());
                 break;
             case "media_row":
                 mediaRow(file(arg), out);
