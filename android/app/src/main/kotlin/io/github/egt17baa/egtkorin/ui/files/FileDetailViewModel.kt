@@ -264,13 +264,16 @@ class FileDetailViewModel(
     /** «Mover a cuarentena» of the risk shown, or «Reintentar» of the failed match shown: only on a tap here. */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Whatever fails is «not known», shown; no row, no move.
     fun move() {
-        val current = state.value
-        val row = current.row ?: return
-        val sha = row.sha256 ?: return
-        if (!(current.canMove || current.canRetry) || current.moving) return
-        mutableState.update {
-            it.copy(moving = true, outcome = null, about = row, left = false, asked = it.asked + (row.path to row))
+        var asked: FileScanResultEntity? = null
+        // The row and whether it can be moved, of the very state that changes: never of one already replaced.
+        mutableState.update { now ->
+            val row = now.row?.takeIf { (now.canMove || now.canRetry) && !now.moving }
+            asked = row
+            if (row == null) return@update now
+            now.copy(moving = true, outcome = null, about = row, left = false, asked = now.asked + (row.path to row))
         }
+        val row = asked ?: return
+        val sha = row.sha256 ?: return
         scope.launch {
             val outcome =
                 try {

@@ -43,6 +43,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /**
  * Invariant 1 on the file screens: what is said of one file (its hash and path) or one batch is drawn beside it or, if
@@ -546,6 +549,33 @@ class LateAnswersTest {
         assertEquals(listOf(one), vm.state.value.late)
     }
 
+    /** Two taps at the very same time, on two threads: the file is asked to be moved once. */
+    @Test
+    fun two_taps_at_once_ask_for_one_move() {
+        repeat(TAPS) {
+            val asked = AtomicInteger()
+            row(path).value = old
+            val sources =
+                FileDetailSources(::row, { _, _ ->
+                    asked.incrementAndGet()
+                    CompletableDeferred<MoveResult?>().await()
+                })
+            val vm = FileDetailViewModel(sources, Dispatchers.Unconfined, log)
+            vm.show(path)
+            val together = CyclicBarrier(2)
+            val taps =
+                List(2) {
+                    thread {
+                        together.await()
+                        vm.move()
+                    }
+                }
+            taps.forEach { it.join() }
+            vm.close()
+            assertEquals(1, asked.get())
+        }
+    }
+
     /** A move that threw may have moved the file: it is said as not known, never as «still in its place». */
     @Test
     fun a_move_that_threw_is_not_known() {
@@ -630,6 +660,7 @@ class LateAnswersTest {
 
     private companion object {
         const val WAIT_MS = 20_000L
+        const val TAPS = 2_000
 
         /** Enough for what should not come to have come. */
         const val SETTLE_MS = 100L
