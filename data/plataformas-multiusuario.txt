@@ -15,7 +15,6 @@ edgeone.dev	https://pages.edgeone.ai/drop	2026-12-24
 firebaseio.com	https://firebase.google.com/docs/database/web/start	2026-12-20
 helpscoutdocs.com	https://docs.helpscout.com/article/42-setup-custom-domain	2026-12-20
 hostingersite.com	https://www.hostinger.com/support/10085905-how-to-connect-a-preferred-domain-name-instead-of-a-temporary-one-at-hostinger/	2026-12-24
-kesug.com	https://forum.infinityfree.com/t/resolved-no-ssl-certificate-for-some-free-subdomains-18-october/116172	2026-12-24
 myshoplaza.com	https://helpcenter.shoplazza.com/hc/en-us/articles/48096403921049-FAQ-Store-setup-and-configuration-guide	2026-12-24
 page.gd	https://forum.infinityfree.com/t/5-new-subdomain-options-are-now-available/113878	2026-12-24
 page.tl	https://www.page.tl/	2026-12-20
