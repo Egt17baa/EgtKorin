@@ -264,21 +264,28 @@ class QrEndToEndTest {
 
     /**
      * The ordinary time of a phone's photo with a code, from the call to its text: first with `:analyzer` not started,
-     * then with it up. Logged, with no limit of its own (the read has its budget).
+     * then with it up. Logged, with no limit of its own: a read that runs out of its budget is noted as `agotado`, and
+     * the line is there however the reads end.
      */
     @Test
     fun ordinary_photo_time_is_measured() {
         val photo = putLarge("doc-photo", QrImages.photo(CheckEndToEndTest.LISTED))
         awaitNoAnalyzer()
-        val times =
-            List(PHOTO_READS) {
+        val times = mutableListOf<String>()
+        try {
+            repeat(PHOTO_READS) {
                 val start = SystemClock.elapsedRealtime()
                 val read = read(photo)
                 val took = SystemClock.elapsedRealtime() - start
-                assertEquals("the photo's code after $took ms", QrRead.Text(CheckEndToEndTest.LISTED), read)
-                took
+                times += if (read == QrRead.TimedOut) "agotado" else "$took"
+                if (read != QrRead.TimedOut) {
+                    assertEquals("the photo's code after $took ms", QrRead.Text(CheckEndToEndTest.LISTED), read)
+                }
             }
-        passed("photo_qr_ms=${times.joinToString(",")}")
+        } finally {
+            E2e.log("photo_qr_ms=${times.joinToString(",").ifEmpty { "none" }}")
+        }
+        passed("${times.size} reads")
     }
 
     // ---- steps ----

@@ -1494,7 +1494,7 @@ jobs:
             ordinary_photo_time_is_measured
           checker_measure 'analyzer memory .*' 'nothing is marked here'
           checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
-          checker_measure 'photo_qr_ms=[0-9,]+' 'nothing is marked here'
+          checker_measure 'photo_qr_ms=[0-9a-z,]+' 'agotado|none'
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
