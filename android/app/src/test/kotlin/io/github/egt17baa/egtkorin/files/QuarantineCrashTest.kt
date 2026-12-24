@@ -378,15 +378,29 @@ class QuarantineCrashTest {
                     assertEquals(at, listOf("a.apk"), world.quarantine.takeLeftBehind())
                 }
             }
-            // Changed during the copy, before the call looks at what it left: every byte was written, and it is less.
-            for (step in listOf(FakeQuarantineFs.Step.WRITE, FakeQuarantineFs.Step.CLOSE)) {
+            // Before the call looks at what it left. Shorter with every byte written: nobody knows who cut it.
+            val close = FakeQuarantineFs.Step.CLOSE
+            val before = listOf(FakeQuarantineFs.Step.WRITE to EDITED, close to EDITED, close to CONTENT.dropLast(1))
+            for ((step, theirs) in before + (close to "")) {
                 val world = World()
                 assertTrue(world.move() is MoveResult.Moved)
-                world.fs.failsOnce = FakeQuarantineFs.Fails(step, world.file) { it.writeText(EDITED) }
+                world.fs.failsOnce = FakeQuarantineFs.Fails(step, world.file) { it.writeText(theirs) }
                 assertTrue(world.quarantine.restore(ID) is RestoreResult.Kept)
-                assertEquals("$step", listOf(EDITED), world.outside())
+                assertEquals("$step", listOf(theirs), world.outside())
                 assertEquals("$step", listOf("a.apk"), world.quarantine.takeLeftBehind())
             }
+        }
+
+    /** The commit was stored although it threw: the restore is done, and its file is never taken back. */
+    @Test
+    fun a_commit_that_threw_once_stored_is_a_restore() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            world.cutter.failAt = "row DELETING"
+            assertEquals(RestoreResult.Restored(world.file.path), world.quarantine.restore(ID))
+            assertEquals(listOf(CONTENT), world.outside())
+            assertNull(world.state())
         }
 
     /** The person writes into the file while the restore looks at what it left: it stays. */

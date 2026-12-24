@@ -547,6 +547,18 @@ class SaveAsRestoreTest {
         }
     }
 
+    /** The commit was stored although it threw: the restore is done, and its document is never deleted. */
+    @Test
+    fun a_commit_that_threw_once_stored_is_a_restore() {
+        heldPicked()
+        val document = created()
+        cutter.failAt = "row DELETING"
+        assertEquals(RestoreResult.Restored(""), runBlocking { saveAs().restore(ID, document) }.result)
+        assertTrue(documents.deleted.isEmpty())
+        assertEquals(CONTENT, textOf(document))
+        assertNull(dao.rows.value[ID])
+    }
+
     /** The same, but the document is not what the call left, or cannot be told: it stays and is said. */
     @Test
     fun a_failed_save_as_leaves_what_it_cannot_tell_and_says_it() {
@@ -557,19 +569,24 @@ class SaveAsRestoreTest {
                 "adds" to { it.appendText(" and more") },
                 "shortens" to { it.writeText(CONTENT.dropLast(1)) },
                 "empties" to { it.writeText("") },
-                "no date" to { documents.undated = true },
                 "fewer bytes than its size" to { documents.gives = { bytes -> bytes.copyOf(4) } },
                 "while it is looked at" to { documents.afterRead = { it.appendText(" and more") } },
+                "no date" to {},
             )
-        for ((what, act) in people) {
+        // The same before the restore looks at what its write left, for what is already seen then; or with no date.
+        val early = people.take(4).map { (what, act) -> "$what, early" to act }
+        for ((what, act) in people + early) {
             val document = created()
             val file = fs.documentFiles.getValue(document)
+            documents.undated = what == "no date"
+            if (what.endsWith("early")) fs.afterDocumentWrite = act
             fs.documentReadBack = {
-                act(file)
+                if (!what.endsWith("early")) act(file)
                 "0".repeat(64)
             }
             val outcome = runBlocking { saveAs().restore(ID, document) }
             fs.documentReadBack = null
+            fs.afterDocumentWrite = {}
             documents.undated = false
             documents.gives = null
             documents.afterRead = {}

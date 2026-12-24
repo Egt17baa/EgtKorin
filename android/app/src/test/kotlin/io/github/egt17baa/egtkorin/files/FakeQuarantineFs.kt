@@ -139,6 +139,9 @@ class FakeQuarantineFs(
     /** The failure of writing or committing a document, if any (after part of it was written). */
     var documentWriteFailure: FsFailure? = null
 
+    /** Runs once a document is written, before anybody looks at what was left: the person can write into it here. */
+    var afterDocumentWrite: (File) -> Unit = {}
+
     /** The failure of closing a document once every byte is written, if any: its provider may not have kept them. */
     var documentCloseFailure: FsFailure? = null
 
@@ -306,6 +309,7 @@ class FakeQuarantineFs(
             throw QuarantineFsException(failure, "document not committed")
         }
         from.copyTo(doc, overwrite = true)
+        afterDocumentWrite(doc)
         documentCloseFailure?.let { throw QuarantineFsException(it, "document not closed") }
         cutter.step("writeDocument")
     }
