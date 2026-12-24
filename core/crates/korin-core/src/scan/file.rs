@@ -864,6 +864,7 @@ fn is_unopened_container(head: &[u8]) -> bool {
         || head.get(7..14) == Some(b"**ACE**")
         || is_v7_tar(head)
         || is_image_or_package(head)
+        || is_disk_image(head)
 }
 
 /// Review N4: archives, disk and file-system images and Android images
@@ -894,6 +895,59 @@ fn is_image_or_package(h: &[u8]) -> bool {
         || is_boot_image(h)
         || (h.starts_with(b"CrAU") && h.get(4..12).is_some_and(|v| v[..7] == [0; 7] && v[7] <= 2))
         || u32_le(h, 0).is_some_and(|m| m & 0xFFFF_FFF0 == 0x184D_2A50)
+}
+
+/// Disk images by their first sectors: a GPT, an MBR ([`is_mbr`]), a FAT,
+/// exFAT or NTFS boot sector, a LUKS volume, or an XFS, APFS, HFS+ or HFSX
+/// superblock. A mark that a text could hold counts only with a field next
+/// to it.
+fn is_disk_image(h: &[u8]) -> bool {
+    let u32_be = |at: usize| u32_le(h, at).map(u32::swap_bytes);
+    let has = |at: usize, mark: &[u8]| h.get(at..at + mark.len()) == Some(mark);
+    let is_block = |size: Option<u32>, min: u32| {
+        size.is_some_and(|n| n.is_power_of_two() && (min..=65_536).contains(&n))
+    };
+    // A boot sector starts with a jump or ends with its mark.
+    let is_boot = has(510, b"\x55\xaa")
+        || (h.first() == Some(&0xeb) && h.get(2) == Some(&0x90))
+        || h.first() == Some(&0xe9);
+    let is_fat = [&b"FAT12   "[..], b"FAT16   ", b"FAT     "]
+        .iter()
+        .any(|mark| has(54, mark))
+        || has(82, b"FAT32   ");
+    has(512, b"EFI PART")
+        || is_mbr(h)
+        || (is_boot && (is_fat || has(3, b"EXFAT   ") || has(3, b"NTFS    ")))
+        || (has(0, b"LUKS\xba\xbe") && matches!(u16_be(h, 6), Some(1 | 2)))
+        || (has(0, b"XFSB") && is_block(u32_be(4), 512))
+        || (has(32, b"NXSB") && is_block(u32_le(h, 36), 4096))
+        || (has(1024, b"H+") && u16_be(h, 1026) == Some(4))
+        || (has(1024, b"HX") && u16_be(h, 1026) == Some(5))
+}
+
+/// An MBR: its mark at 510 and a table of four entries that agrees with
+/// itself. Each has the status 0 or 0x80, at most one of them 0x80; one
+/// with a type has a start and a size, one without is all zeros, and there
+/// is at least one with a type.
+fn is_mbr(h: &[u8]) -> bool {
+    let Some(table) = h
+        .get(446..510)
+        .filter(|_| h.get(510..512) == Some(b"\x55\xaa"))
+    else {
+        return false;
+    };
+    let entries = || table.chunks_exact(16);
+    let is_used = |e: &[u8]| e[4] != 0;
+    let is_sound = |e: &[u8]| {
+        if is_used(e) {
+            matches!(e[0], 0 | 0x80) && e[8..12] != [0; 4] && e[12..16] != [0; 4]
+        } else {
+            e.iter().all(|&b| b == 0)
+        }
+    };
+    entries().all(is_sound)
+        && entries().any(is_used)
+        && entries().filter(|e| e[0] == 0x80).count() <= 1
 }
 
 /// StuffIt 5 (review R3): the whole signature line, its year as four

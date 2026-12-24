@@ -59,7 +59,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The app no longer gives «Sin coincidencias» to a read of 0 bytes
 /// (`read_empty`), and the complete size-0 rows stored under 3 must be
 /// read again.
-pub const ANALYZER_VERSION: u32 = 4;
+///
+/// 5: disk images (MBR, GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS, HFS+) are
+/// only hashed (`hash_only_format`); under 4 they were complete.
+pub const ANALYZER_VERSION: u32 = 5;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Most tracker ids in an app reply.

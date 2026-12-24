@@ -1233,7 +1233,7 @@ fn test_hooks_absent_without_feature() {
 fn analyzer_version_getter_equals_const() {
     assert_eq!(i64::from(analyzer_version()), i64::from(ANALYZER_VERSION));
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(ANALYZER_VERSION, 4);
+    assert_eq!(ANALYZER_VERSION, 5);
 }
 
 // ---------------------------------------------------------------------------

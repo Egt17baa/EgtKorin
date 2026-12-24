@@ -2261,6 +2261,148 @@ fn unopened_containers_are_partial() {
     }
 }
 
+/// 4 KiB of zeros with `parts` written over them, each at its offset.
+fn sector(parts: &[(usize, &[u8])]) -> Vec<u8> {
+    let mut v = vec![0u8; 4096];
+    for (at, bytes) in parts {
+        v[*at..at + bytes.len()].copy_from_slice(bytes);
+    }
+    v
+}
+
+/// An entry of an MBR table: its status, its type, its start and its size.
+fn mbr_entry(status: u8, kind: u8, start: u32, size: u32) -> Vec<u8> {
+    let mut e = vec![status, 0x20, 0x21, 0, kind, 0xdf, 0x13, 0x0c];
+    e.extend_from_slice(&start.to_le_bytes());
+    e.extend_from_slice(&size.to_le_bytes());
+    e
+}
+
+/// Whether the file, and the same as an entry of a ZIP, is only hashed;
+/// `scan_bytes` must agree.
+fn is_only_hashed(name: &str, bytes: &[u8]) -> bool {
+    let hashes = known(&[]);
+    let t = trackers();
+    let nested = stored(&[(name, bytes)]);
+    let [top, inner] = [(name, bytes), ("f.zip", nested.as_slice())].map(|(name, file)| {
+        let a = analyze(file);
+        let is_partial = has(&a, "hash_only_format");
+        assert_eq!(a.issues.is_empty(), !is_partial, "{name}: {:?}", a.issues);
+        let r = scan_bytes(name, file, &scan_ctx(&hashes, &t));
+        assert_eq!(r.incomplete, is_partial, "{name}");
+        is_partial
+    });
+    assert_eq!(top, inner, "{name}: nested");
+    top
+}
+
+const BOOT: (usize, &[u8]) = (510, b"\x55\xaa");
+
+/// Disk images: a partition table (MBR, GPT) or the first sectors of a
+/// file system or an encrypted volume. Nothing of them is read.
+#[test]
+fn disk_images_are_partial() {
+    let linux = mbr_entry(0x80, 0x83, 2048, 204_800);
+    let fat = mbr_entry(0, 0x0c, 206_848, 4096);
+    let protective = mbr_entry(0, 0xee, 1, u32::MAX);
+    let cases = [
+        (
+            "gpt.img",
+            sector(&[(446, &protective), BOOT, (512, b"EFI PART\0\0\x01\0\x5c")]),
+        ),
+        // The table of a disk whose first sector is blank.
+        ("gpt_alone.img", sector(&[(512, b"EFI PART\0\0\x01\0\x5c")])),
+        ("one.img", sector(&[(446, &linux), BOOT])),
+        ("two.img", sector(&[(446, &fat), (462, &linux), BOOT])),
+        // No partition is active, and the only one is the last.
+        ("last.img", sector(&[(494, &fat), BOOT])),
+        (
+            "fat12.img",
+            sector(&[(0, b"\xeb\x3c\x90mkfs.fat"), (54, b"FAT12   "), BOOT]),
+        ),
+        (
+            "fat16.img",
+            sector(&[(0, b"\xeb\x3c\x90mkfs.fat"), (54, b"FAT16   "), BOOT]),
+        ),
+        (
+            "fat.img",
+            sector(&[(0, b"\xe9\x3c\x01MSDOS5.0"), (54, b"FAT     "), BOOT]),
+        ),
+        (
+            "fat32.img",
+            sector(&[(0, b"\xeb\x58\x90mkfs.fat"), (82, b"FAT32   "), BOOT]),
+        ),
+        // A reader may open one without the mark at the end of the sector.
+        (
+            "fat_no_mark.img",
+            sector(&[(0, b"\xeb\x58\x90mkfs.fat"), (82, b"FAT32   ")]),
+        ),
+        ("exfat.img", sector(&[(0, b"\xeb\x76\x90EXFAT   "), BOOT])),
+        ("ntfs.img", sector(&[(0, b"\xeb\x52\x90NTFS    "), BOOT])),
+        ("luks1.img", sector(&[(0, b"LUKS\xba\xbe\x00\x01aes")])),
+        ("luks2.img", sector(&[(0, b"LUKS\xba\xbe\x00\x02")])),
+        ("xfs.img", sector(&[(0, b"XFSB\x00\x00\x10\x00")])),
+        ("apfs.img", sector(&[(32, b"NXSB\x00\x10\x00\x00")])),
+        ("hfsplus.img", sector(&[(1024, b"H+\x00\x04")])),
+        ("hfsx.img", sector(&[(1024, b"HX\x00\x05")])),
+    ];
+    let missed: Vec<&str> = cases
+        .iter()
+        .filter(|(name, bytes)| !is_only_hashed(name, bytes))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The same marks with what is next to them wrong: an ordinary file.
+#[test]
+fn what_only_resembles_a_disk_image_stays_complete() {
+    let good = mbr_entry(0x80, 0x83, 2048, 204_800);
+    let table = |entries: &[&[u8]]| {
+        let mut v = sector(&[BOOT]);
+        for (i, e) in entries.iter().enumerate() {
+            v[446 + 16 * i..462 + 16 * i].copy_from_slice(e);
+        }
+        v
+    };
+    let mut leftover = vec![0u8; 16];
+    leftover[9] = 1;
+    let long_text = |mark: &str, at: usize| {
+        let mut v = "Un texto corriente. ".repeat(250).into_bytes();
+        v[at..at + mark.len()].copy_from_slice(mark.as_bytes());
+        v
+    };
+    let cases = [
+        ("no_entry", table(&[])),
+        ("no_mark", sector(&[(446, &good)])),
+        ("status", table(&[&mbr_entry(0x81, 0x83, 2048, 1)])),
+        ("two_active", table(&[&good, &good])),
+        ("no_start", table(&[&mbr_entry(0, 0x83, 0, 1)])),
+        ("no_size", table(&[&mbr_entry(0, 0x83, 2048, 0)])),
+        ("one_bad", table(&[&good, &mbr_entry(0x20, 0x83, 2048, 1)])),
+        ("leftover", table(&[&good, &leftover])),
+        ("cut", table(&[&good])[..511].to_vec()),
+        ("gpt_moved", sector(&[(513, b"EFI PART")])),
+        ("fat_text", long_text("FAT16   ", 54)),
+        ("fat32_text", long_text("FAT32   ", 82)),
+        ("ntfs_text", long_text("NTFS    ", 3)),
+        ("exfat_text", long_text("EXFAT   ", 3)),
+        ("luks_text", long_text("LUKS", 0)),
+        ("luks_version", sector(&[(0, b"LUKS\xba\xbe\x00\x07")])),
+        ("xfs_text", long_text("XFSB", 0)),
+        ("xfs_block", sector(&[(0, b"XFSB\x00\x00\x10\x01")])),
+        ("apfs_text", long_text("NXSB", 32)),
+        ("hfs_text", long_text("H+", 1024)),
+        ("hfs_version", sector(&[(1024, b"H+\x00\x05")])),
+    ];
+    let taken: Vec<&str> = cases
+        .iter()
+        .filter(|(name, bytes)| is_only_hashed(name, bytes))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(taken.is_empty(), "{taken:?}");
+}
+
 /// CORE-P25: a padded double extension in an entry name is found, as in the
 /// file's own name.
 #[test]

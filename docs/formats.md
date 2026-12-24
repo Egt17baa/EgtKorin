@@ -2749,7 +2749,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
     cabecera), RPM, WIM, copia de `adb backup`;
   - imágenes: ISO 9660 o UDF (su identificador en los sectores 16 a 18), qcow2, VHD (su pie al final,
     o su copia al principio en los dinámicos), VHDX, VMDK disperso, DMG (bloque `koly` en los últimos
-    512 bytes), ext2/3/4, EROFS, F2FS, SquashFS, cramfs, romfs; y de Android: imagen dispersa
+    512 bytes), ext2/3/4, EROFS, F2FS, SquashFS, cramfs, romfs; discos con tabla de particiones GPT
+    (`EFI PART` en el byte 512) o MBR; FAT, exFAT, NTFS, XFS, APFS, HFS+ y HFSX por su primer sector o su
+    superbloque; un volumen cifrado con LUKS; y de Android: imagen dispersa
     (`sparse`), imagen de arranque (`ANDROID!`, `VNDRBOOT`) y `payload.bin` de OTA (`CrAU`).
 
   Las firmas cortas o de texto (bzip2, lzip, xar, cpio, LHA, SquashFS, Zoo, ARC…) se comprueban con su
@@ -2757,16 +2759,21 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   StuffIt 5 (toda la línea de firma y luego una cabecera binaria) y la imagen de arranque `ANDROID!`
   (tamaño del núcleo y, o bien un tamaño de página potencia de dos de 2 a 64 KiB en el byte 36, sea
   cual sea el valor del byte 40 (versiones 0 a 2, y las antiguas de Qualcomm con `dt_size` ahí), o bien
-  la versión 3 o 4 con su tamaño de cabecera; revisiones R3 y N2). Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
+  la versión 3 o 4 con su tamaño de cabecera; revisiones R3 y N2). En los discos, un MBR cuenta si acaba en
+  `55 AA` y su tabla es coherente (estado 0 o 0x80, como mucho una partición activa, al menos una entrada con
+  tipo, todas las que lo tienen con inicio y tamaño, y las vacías todas a cero); FAT, exFAT y NTFS, por su texto
+  fijo en un sector que empieza por un salto o acaba en `55 AA`; LUKS y HFS+, con su versión; XFS y APFS, con
+  un tamaño de bloque posible. Un cpio binario cuyo primer nombre acaba más allá de los primeros 4 KiB cuenta como cpio
   igual en el análisis de archivo y en `korin scan` (revisión R2). Las firmas que no están al principio
   se aceptan con un falso positivo pequeño y que solo deja el resultado parcial, nunca completo: el
   número `0xEF53` de ext2/3/4 en el byte 0x438 con su nivel de revisión hasta 6 coincide por azar en
   unos 2⁻¹⁶ de los archivos binarios de más de 1 KiB que no lo son. **La lista
   no es cerrada**: un contenedor que el motor no reconoce queda como `other` y su contenido como no
   leído sin aviso. Huecos conocidos: los que no tienen firma (brotli, un flujo zlib o deflate suelto,
-  LZ4 en bloque, una imagen de disco en bruto sin sistema de archivos reconocido, un volumen cifrado),
-  los que llevan la firma en otro sitio (un autoextraíble que no es ZIP, una imagen con particiones
-  MBR/GPT cuyo contenido empieza más allá de los primeros 4 KiB, ISO híbridas leídas por su MBR) y los
+  LZ4 en bloque, una imagen de disco en bruto sin tabla de particiones ni sistema de archivos reconocidos, un FAT sin su
+  texto, un volumen cifrado sin cabecera propia, como los de VeraCrypt),
+  los que llevan la firma en otro sitio (un autoextraíble que no es ZIP, o un sistema de archivos sin tabla
+  delante cuya marca está más allá de los primeros 4 KiB, como Btrfs) y los
   formatos de archivo poco comunes que no están arriba. Lo que el motor sí analiza es ZIP (con APK y
   Office Open XML), PDF, ELF, PE y bytes sin contenedor.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
@@ -3397,7 +3404,7 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 4`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 5`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
   La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
   archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
@@ -3410,13 +3417,14 @@ Dos versiones, cuya única copia está en Rust:
   segunda ronda: un componente sin permiso toma el de la aplicación, las firmas cortas se comprueban con
   su cabecera y se reconocen más contenedores e imágenes. El 4 (decisiones-7 §42.1, P-1): el motor no cambia;
   se sube porque la app ya no da «Sin coincidencias» a una lectura de 0 bytes (`read_empty`), y las filas
-  completas de tamaño 0 que guardó la versión 3 tienen que leerse otra vez.
+  completas de tamaño 0 que guardó la versión 3 tienen que leerse otra vez. El 5: las imágenes de disco (tabla
+  MBR o GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS y HFS+) dejan el resultado parcial.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":4,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -3432,7 +3440,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":4,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":5,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
@@ -3524,7 +3532,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | Código | Origen | Significado |
 |--------|--------|-------------|
 | `structure_too_large` | `scan::file` | El archivo pasa de 256 MiB: no se lee nada; solo cuentan su hash y la regla del nombre. |
-| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), o cualquier otro contenedor que el motor reconoce y no abre (bzip2, xz, zstd, CAB, ar/deb, cpio, ISO, imágenes de Android…; revisión I2, N4; la lista no es cerrada), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
+| `hash_only_format` | `scan::file` | RAR, 7z, gzip, tar u OLE2 (`.doc`, `.xls`, `.ppt`), o cualquier otro contenedor que el motor reconoce y no abre (bzip2, xz, zstd, CAB, ar/deb, cpio, ISO, imágenes de disco y de Android…; revisión I2, N4; la lista no es cerrada), el archivo o una entrada a cualquier profundidad: sin lector propio, solo cuenta su hash. |
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
