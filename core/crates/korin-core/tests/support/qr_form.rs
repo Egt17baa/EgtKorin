@@ -204,7 +204,9 @@ fn escape_end(chars: &[char], at: usize, codes: &[[char; 2]]) -> Option<usize> {
     loop {
         if codes.iter().any(|two| starts(end, two)) {
             found = Some(end + 2);
-        } else if !starts(end, &['2', '5']) && !starts(end, &['3', 'D']) {
+        }
+        // Only a sign is the start of another escape.
+        if !starts(end, &['2', '5']) && !starts(end, &['3', 'D']) {
             return found;
         }
         end += 2;
@@ -227,7 +229,7 @@ enum Written {
 }
 
 /// What there may be from `at` on that is no `=` and no digit: where it ends, if there is the end of a line
-/// in it that counts alone, if there are blanks and no end, if a blank is after that end, and the escapes.
+/// in it that counts alone, if there are only spaces, if a blank is after that end, and the escapes.
 fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written) {
     let (mut counts, mut any, mut has_blank, mut is_fold) = (false, false, false, false);
     let (mut has_end, mut written) = (false, Written::None);
@@ -240,6 +242,11 @@ fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written
             }
             (counts, any) = (counts || *c == '=', true);
             at = end;
+            continue;
+        }
+        // A `\` that is written: `%5C`.
+        if let Some(end) = escape_end(chars, at, &[['5', 'C']]) {
+            (any, at) = (true, end);
             continue;
         }
         if *c == '\\' && matches!(chars.get(at + 1), Some('n' | 'N')) {
@@ -255,6 +262,8 @@ fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written
         (counts, any) = (counts || is_end, any || is_end);
         is_fold |= is_blank && counts;
         has_blank |= is_blank;
+        // A tab goes out of an address, and is as nothing there.
+        any |= *c == '\t';
         has_end |= is_end;
         at += 1;
     }

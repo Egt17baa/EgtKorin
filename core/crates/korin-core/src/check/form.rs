@@ -164,7 +164,7 @@ fn step(chars: &[char], at: usize, mut walk: Walk) -> Step {
         walk.after_sign = true;
         return Step::On(next, walk);
     }
-    if gap.is_only_blank && !walk.after_sign {
+    if gap.is_only_space && !walk.after_sign {
         return Step::None;
     }
     let starts_line = gap.to > at && chars.get(gap.to - 1).is_some_and(|c| ENDS.contains(c));
@@ -186,8 +186,8 @@ struct Gap {
     to: usize,
     /// It has the end of a line, and not only as `%0A` or `\n`.
     has_end: bool,
-    /// It has blanks, and the end of no line however it is written.
-    is_only_blank: bool,
+    /// It has spaces, and no more: a tab goes out of an address, and is as nothing there.
+    is_only_space: bool,
     /// It has a blank after the end of a line.
     has_fold: bool,
     /// It has a `=0A` or a `=0D`.
@@ -201,12 +201,13 @@ impl Gap {
         let mut gap = Gap {
             to: from,
             has_end: false,
-            is_only_blank: false,
+            is_only_space: false,
             has_fold: false,
             has_code: false,
             has_code_after_end: false,
         };
-        let (mut has_blank, mut is_written, mut has_break) = (false, false, false);
+        let (mut has_blank, mut has_tab) = (false, false);
+        let (mut is_written, mut has_break) = (false, false);
         while let Some(&c) = chars.get(gap.to) {
             let next = chars.get(gap.to + 1);
             if let Some(end) = coded(chars, gap.to, |two| matches!(two, ['0', 'a' | 'd'])) {
@@ -214,6 +215,10 @@ impl Gap {
                 gap.has_end |= c == '=';
                 gap.has_code |= c == '=';
                 gap.has_code_after_end |= c == '=' && has_break;
+                is_written = true;
+            } else if let Some(end) = coded(chars, gap.to, |two| two == ['5', 'c']) {
+                // A `\` that is written.
+                gap.to = end;
                 is_written = true;
             } else if c == '\\' && matches!(next, Some('n' | 'N')) {
                 gap.to += 2;
@@ -225,11 +230,12 @@ impl Gap {
                 let is_blank = BLANKS.contains(&c);
                 gap.has_fold |= is_blank && gap.has_end;
                 has_blank |= is_blank;
+                has_tab |= c == '\t';
             } else {
                 break;
             }
         }
-        gap.is_only_blank = has_blank && !gap.has_end && !is_written;
+        gap.is_only_space = has_blank && !has_tab && !gap.has_end && !is_written;
         gap
     }
 }
@@ -252,7 +258,9 @@ fn coded(chars: &[char], at: usize, is_code: impl Fn([char; 2]) -> bool) -> Opti
         let two = two.map(|c| c.to_ascii_lowercase());
         if is_code(two) {
             found = Some(at + 3 + 2 * n);
-        } else if !matches!(two, ['2', '5'] | ['3', 'd']) {
+        }
+        // Only a sign is the start of another escape.
+        if !matches!(two, ['2', '5'] | ['3', 'd']) {
             break;
         }
     }

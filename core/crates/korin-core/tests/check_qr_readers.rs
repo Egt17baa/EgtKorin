@@ -28,13 +28,17 @@ const FAMILIES: [Family; 3] = [Family::Contact, Family::Event, Family::Other];
 
 /// Every list, with `phish.test` and what is under it in the one of phishing.
 fn lists() -> CheckLists {
+    lists_with("phish.test")
+}
+
+fn lists_with(listed: &str) -> CheckLists {
     let set = |names: &[&str]| {
         let names = names.iter().map(|n| (n.to_string(), MatchKind::Suffix));
         DomainSet::build_with_key([7; 16], names)
             .to_bytes()
             .expect("a small list")
     };
-    let (phishing, empty) = (set(&["phish.test"]), set(&[]));
+    let (phishing, empty) = (set(&[listed]), set(&[]));
     CheckLists::load(CheckListsInput {
         phishing: ListInput::Bytes(&phishing),
         malware: ListInput::Bytes(&empty),
@@ -217,6 +221,11 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "phi=3D\n\t\\sh",
         "te%3D\r\n\t\\st",
         "Total =\n82 euros",
+        // A tab between the digits is taken out of an address.
+        "=96=\r\n8\t7=2E",
+        "te=\n%5C\n73t",
+        "te=\n=5c73t",
+        "te=\n%0D0Dt",
     ] {
         assert!(cuts_an_escape(text), "{text:?}");
     }
@@ -234,6 +243,8 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "a=0A=0Ab",
         "https://a.test/?d=ab%3D%3D\nGracias",
         "a ==0Ab",
+        "Total =\n8 euros",
+        "https://a.test/?a=%5C82&b=%5c",
         "",
         "=",
     ] {
@@ -541,8 +552,21 @@ fn an_escape_that_the_end_of_a_line_cuts_is_never_good() {
         "https://a.test/?u=phish.tes=\r\n\n \n =0At",
         "https://a.test/?u=phish.te=\r\n7\t=\n%0A3t",
         "https://a.test/#\\p\\h\\i=3D\n\t\\sh\\.\r\n\\tes\\t\\% 30 dias",
+        // The digits after a written end of a line are the ones of the escape that goes on.
+        "https://a.test/#phish.tes=\r\n\t\n\r\n=\r\n  %0D0D\r\r\n\nt 30 dias",
+        // A `\` that is written as an escape.
+        "https://a.test/?text=Hola%0Aphish.t=\n= \r\n\r %5C\t%0A\n65st=3D30 dias",
     ]);
     assert!(good.is_empty(), "{good:#?}");
+}
+
+/// A name that is not ASCII, cut twice: once inside a letter, and once by a tab between two digits.
+#[test]
+fn a_tab_between_the_digits_of_an_escape_is_never_good() {
+    let text =
+        "https://a.test/?text=Hola%0A=E4=B8=\r%0\tA=AD=E6=96=\r\n8\t7=2E=74=65=73=74=26 dias";
+    let report = qr(&lists_with("xn--fiq228c.test"), text);
+    assert!(!report.complete(), "{report:#?}");
 }
 
 /// ZXing gives each one as one address, and a browser opens what is after the `@`.
