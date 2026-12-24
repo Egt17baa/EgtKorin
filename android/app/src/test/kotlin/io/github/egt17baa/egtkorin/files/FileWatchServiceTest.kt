@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.TestWorkManager
+import io.github.egt17baa.egtkorin.apps.PackageChangeReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -117,6 +118,25 @@ class FileWatchServiceTest {
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
         // It hosts the watch once in the foreground.
         assertTrue(until { graph.fileWatch.mode.value == WatchMode.REALTIME })
+        controller.destroy()
+    }
+
+    /**
+     * A process born from a restart, with no screen and the filter off: the service's own start is enough for an
+     * install to reach the app scanner's collector, which subscribes before the receiver is there.
+     */
+    @Test
+    fun an_install_is_heard_with_the_filter_off_and_no_screen() {
+        moduleOnWithAccess()
+
+        fun receivers() = shadowOf(app).registeredReceivers.count { it.broadcastReceiver is PackageChangeReceiver }
+        assertEquals(0, receivers())
+        assertEquals(0, graph.packageCollectors.value)
+        val controller = Robolectric.buildService(FileWatchService::class.java).create()
+        controller.get().onStartCommand(null, 0, 1)
+        controller.get().onStartCommand(null, 0, 2)
+        assertEquals(1, receivers())
+        assertEquals(1, graph.packageCollectors.value)
         controller.destroy()
     }
 

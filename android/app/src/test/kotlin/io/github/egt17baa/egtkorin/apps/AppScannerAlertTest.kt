@@ -106,7 +106,7 @@ class AppScannerAlertTest : AppScannerFixture() {
             // A `Removed` event.
             store(row("later", verdict = AppVerdict.HIGH))
             val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
-            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }) { s } }
             runCurrent()
             flow.emit(PackageEvent.Removed("later"))
             flow.emit(PackageEvent.Changed("stop"))

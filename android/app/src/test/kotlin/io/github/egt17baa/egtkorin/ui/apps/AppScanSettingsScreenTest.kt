@@ -5,10 +5,13 @@ package io.github.egt17baa.egtkorin.ui.apps
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
@@ -53,6 +56,21 @@ class AppScanSettingsScreenTest {
             .performClick()
 
         assertEquals(listOf("enabled:false", "system:true", "scan"), calls)
+    }
+
+    /** Counsel's words: what is left when neither service runs. */
+    @Test
+    fun `the screen says what the app antivirus does not cover`() {
+        rule.setContent { AuroraTheme { AppScanSettingsScreen(AppScanSettingsState()) } }
+        val title = "Lo que el antivirus de apps no cubre"
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
+        rule.onNodeWithText(title).assertExists()
+        rule
+            .onNodeWithText(
+                "Si no están en marcha el filtro ni la vigilancia de Descargas en tiempo real, EgtKorin no se entera " +
+                    "al momento de una app nueva. La revisa cuando abres EgtKorin o en la revisión de apps de cada " +
+                    "15 minutos, que Android puede retrasar.",
+            ).assertExists()
     }
 
     @Test

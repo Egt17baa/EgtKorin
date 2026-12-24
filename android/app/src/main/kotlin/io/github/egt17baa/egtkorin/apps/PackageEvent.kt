@@ -21,16 +21,17 @@ sealed interface PackageEvent {
 
 /**
  * Scans the package of each event as it comes: a removed app has no facts any more, so its row is deleted. A failure
- * is logged and the next event is handled; only cancellation ends the collection.
+ * is logged and the next event is handled; only cancellation ends the collection. [scanner] is asked for at each
+ * event, not when the collection starts (which may be on the main thread, before a service's receiver).
  */
 @Suppress("TooGenericExceptionCaught") // A collector contains its exceptions (global constraints).
 suspend fun collectPackageEvents(
     events: Flow<PackageEvent>,
-    scanner: AppScanner,
+    scanner: () -> AppScanner,
 ) {
     events.collect { event ->
         try {
-            scanner.scanPackages(listOf(event.packageName))
+            scanner().scanPackages(listOf(event.packageName))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

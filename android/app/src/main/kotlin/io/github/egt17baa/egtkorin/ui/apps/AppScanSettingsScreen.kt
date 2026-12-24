@@ -20,6 +20,7 @@ import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
+import io.github.egt17baa.egtkorin.ui.SectionTitle
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -52,6 +53,17 @@ fun AppScanSettingsScreen(
             }
         }
         item { GlassCard { AppScanPanel(state.apps, state.busy, state.failed, actions.scan) } }
+        item { AppScanLimits() }
+    }
+}
+
+/** What the app antivirus does not cover: with neither service running, no new app is seen at once. */
+@Composable
+private fun AppScanLimits() {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    GlassCard {
+        SectionTitle(stringResource(R.string.apps_limits_title))
+        Text(stringResource(R.string.apps_limits_new_app), color = text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

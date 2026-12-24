@@ -10,11 +10,11 @@ import androidx.core.content.ContextCompat
 import io.github.egt17baa.egtkorin.safeLog
 
 /**
- * Installs, updates and removals while the VPN service runs (spec Plan 5a §7), registered at run time with
- * [register]. [onReceive] only hands the event to [onEvent] (`AppGraph.emitPackageEvent`, which never suspends) and
- * returns: no I/O, no `goAsync`. An install that replaces an app also sends `PACKAGE_REPLACED`, so its
- * `PACKAGE_ADDED` (with `EXTRA_REPLACING`) is ignored. An event missed while nothing is registered is found by the
- * next `CHANGES` run.
+ * Installs, updates and removals while the filter's service or the file watch's runs (spec Plan 5a §7), registered
+ * at run time with [register] by its one owner, [PackageWatch]. [onReceive] only hands the event to [onEvent]
+ * (`AppGraph.emitPackageEvent`, which never suspends) and returns: no I/O, no `goAsync`. An install that replaces an
+ * app also sends `PACKAGE_REPLACED`, so its `PACKAGE_ADDED` (with `EXTRA_REPLACING`) is ignored. An event missed while
+ * nothing is registered is found by the next `CHANGES` run.
  */
 class PackageChangeReceiver(
     private val onEvent: (PackageEvent) -> Unit,

@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.QuarantineState
@@ -75,11 +76,12 @@ import java.io.File
  * (`e2e-decoy.apk`, scripts/build_e2e_target.sh). The run without `-e e2eWatchPhase` holds the trigger measurements,
  * the version check, the notifications of each owner, the periodic check and the decoy; every other test runs only in
  * its own CI step, with its phase: `no-realtime`, `no-access` (after `appops … deny`), `db5a-a` / `db5a-b` (`appops …
- * deny` before b: a fresh install has no access), `weekly`, `boot-prepare` / `boot-check` (an `adb reboot` between
- * them; CI reads whether `FileWatchService` runs before the check, which `am instrument` would stop, and passes it as
- * `-e e2eBootService running|late|absent`), and `sticky-check` (CI killed the main process while `FileWatchService`
- * ran, declared as a fault, and passes whether the service came back as `-e e2eStickyService running|absent`). Each
- * test logs one `WatchEndToEndTest passed <name>:` line, which CI requires.
+ * deny` before b: a fresh install has no access), `weekly`, `install` (with the target's path, `-e e2eTargetApk`),
+ * `boot-prepare` / `boot-check` (an `adb reboot` between them; CI reads whether `FileWatchService` runs before the
+ * check, which `am instrument` would stop, and passes it as `-e e2eBootService running|late|absent`), and
+ * `sticky-check` (CI killed the main process while `FileWatchService` ran, declared as a fault, and passes whether the
+ * service came back as `-e e2eStickyService running|absent`). Each test logs one `WatchEndToEndTest passed <name>:`
+ * line, which CI requires.
  */
 @RunWith(AndroidJUnit4::class)
 class WatchEndToEndTest {
@@ -412,6 +414,57 @@ class WatchEndToEndTest {
             dir.deleteRecursively()
         }
     }
+
+    // ---- a new app while only the file watch runs ----
+
+    /**
+     * Phase `install`: with the filter off and the watch on, an app installed with no screen of EgtKorin open is
+     * analysed at once. The app scanner's own works are cancelled first: only the package receiver can tell it.
+     */
+    @Test
+    fun install_with_the_filter_off_is_analysed_without_opening_the_app() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_INSTALL` only", phase() == PHASE_INSTALL)
+        val apk = InstrumentationRegistry.getArguments().getString(TARGET_APK_ARGUMENT).orEmpty()
+        assertTrue("-e $TARGET_APK_ARGUMENT <device path of the target's APK>: '$apk'", apk.endsWith(".apk"))
+        requireAccess()
+        val before = runBlocking { graph.settings.stored.first() }.appScanEnabled
+        try {
+            launchApp()
+            runBlocking { graph.settings.update { it.copy(appScanEnabled = true) } }
+            E2e.waitUntil("the app scanner's periodic work", STEP_TIMEOUT_MS) {
+                unfinished(AppScanScheduler.PERIODIC_WORK)
+            }
+            turnModuleOn(realtime = true)
+            awaitOwner(WatchOwner.SERVICE)
+            E2e.waitUntil("FileWatchService", STEP_TIMEOUT_MS) { watchServiceRunning() }
+            scenario?.close()
+            scenario = null
+            AppScanScheduler.disable(context)
+            E2e.waitUntil("no work of the app scanner", STEP_TIMEOUT_MS) { APP_WORK.none(::unfinished) }
+            assertEquals("the filter", FilterState.Off, graph.filterStatus.state.value)
+            E2e.shell("pm uninstall $TARGET")
+            // The removal is heard too: its event takes the row away.
+            E2e.waitUntil("no row of the removed app", STEP_TIMEOUT_MS) { appRow() == null }
+
+            val start = SystemClock.elapsedRealtime()
+            val out = E2e.shell("pm install -r $apk").trim()
+            assertTrue("pm install $apk: $out", out.endsWith("Success"))
+            E2e.waitUntil("the row of the new app", STEP_TIMEOUT_MS) { appRow() != null }
+            val took = SystemClock.elapsedRealtime() - start
+            assertTrue("a work of the app scanner ran: it proves nothing", APP_WORK.none(::unfinished))
+            assertEquals("the filter", FilterState.Off, graph.filterStatus.state.value)
+            passed("install_with_the_filter_off_is_analysed_without_opening_the_app", "row after $took ms")
+        } finally {
+            runBlocking { graph.settings.update { it.copy(appScanEnabled = before) } }
+        }
+    }
+
+    private fun appRow() = runBlocking { graph.db.appScans().get(TARGET) }
+
+    private fun unfinished(work: String): Boolean =
+        runBlocking {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(work).first()
+        }.any { !it.state.isFinished }
 
     // ---- the watch after a reboot ----
 
@@ -786,6 +839,13 @@ class WatchEndToEndTest {
         const val PHASE_DB5A_A = "db5a-a"
         const val PHASE_DB5A_B = "db5a-b"
         const val PHASE_WEEKLY = "weekly"
+        const val PHASE_INSTALL = "install"
+
+        /** Instrumentation argument: where CI pushed the target's APK, and its package. */
+        const val TARGET_APK_ARGUMENT = "e2eTargetApk"
+        const val TARGET = "io.github.egt17baa.egtkorin.e2etarget"
+        val APP_WORK =
+            listOf(AppScanScheduler.PERIODIC_WORK, AppScanScheduler.FULL_WORK, AppScanScheduler.RECONCILE_WORK)
         const val PHASE_BOOT_PREPARE = "boot-prepare"
         const val PHASE_BOOT_CHECK = "boot-check"
         const val BOOT_ARGUMENT = "e2eBootService"

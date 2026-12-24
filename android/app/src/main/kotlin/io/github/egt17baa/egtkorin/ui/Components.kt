@@ -40,6 +40,17 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
 /** Minimum touch target (spec v1 §7: ≥ 48 dp). */
 val MIN_TOUCH = 48.dp
 
+/** The title of a [GlassCard] of a settings screen, a heading. */
+@Composable
+fun SectionTitle(title: String) {
+    Text(
+        title,
+        color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
 /** A secondary screen: a back button, a heading and a lazy list of [content], inside the safe drawing area. */
 @Composable
 fun SubScreen(

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
@@ -37,9 +38,12 @@ import kotlinx.coroutines.launch
  * Its notification is true in every state it runs (decisions-7 §30.1): it follows [WatchCoordinator.serviceNotice],
  * so «Revisando los archivos nuevos de Descargas» only while a watcher of this service runs; while the access cannot
  * be read, the existing «no pudo leer si tiene el permiso… se vuelve a intentar»; else the stopped text.
+ *
+ * While it runs it also holds the package receiver (`PackageWatch`), so a new app is seen at once with the filter off.
  */
 class FileWatchService : Service() {
-    private val coordinator: WatchCoordinator get() = (application as EgtKorinApplication).graph.fileWatch
+    private val graph: AppGraph get() = (application as EgtKorinApplication).graph
+    private val coordinator: WatchCoordinator get() = graph.fileWatch
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val token = Any()
     private var attached = false // main thread only
@@ -73,6 +77,7 @@ class FileWatchService : Service() {
                 coordinator.start()
                 coordinator.serviceAttached(token)
             }
+            contained("package receiver") { graph.packageWatch.hold(token) }
             scope.launch { coordinator.serviceWanted.collect { wanted -> if (wanted == false) stopNow() } }
             // Decisions-7 §30.1: the notification follows what the service does now (its first one was posted above).
             scope.launch { coordinator.serviceNotice.collect { update(it) } }
@@ -87,7 +92,10 @@ class FileWatchService : Service() {
         contained("notification cancel") {
             getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         }
-        if (attached) contained("detach") { coordinator.serviceDetached(token) }
+        if (attached) {
+            contained("detach") { coordinator.serviceDetached(token) }
+            contained("package receiver") { graph.packageWatch.release(token) }
+        }
         super.onDestroy()
     }
 

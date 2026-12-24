@@ -1432,6 +1432,11 @@ jobs:
             -e e2eWatchPhase db5a-b
           adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
           require_passed WatchEndToEndTest module_off_install_and_5a_database_change_nothing
+          # A new app with the filter off, only the file watch running and no screen of the app open: analysed at once.
+          e2e_run "a new app with the filter off (Plan 5c)" \
+            "$watch_test#install_with_the_filter_off_is_analysed_without_opening_the_app" \
+            -e e2eWatchPhase install -e e2eTargetApk "$target_on_device"
+          require_passed WatchEndToEndTest install_with_the_filter_off_is_analysed_without_opening_the_app
           # Task 28 [S7]: the weekly pass through WorkManager (charging and idle, set by the test with dumpsys battery
           # and cmd activity idle-maintenance), interrupted by an unplug and resumed; its speed is a number, not a gate.
           e2e_run "weekly pass (Plan 5b Task 28)" "$watch_test#weekly_pass_runs_interrupted_and_resumes" \

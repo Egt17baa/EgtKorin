@@ -1829,8 +1829,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     solo el contador vuelve a empezar. **Las apps nuevas se siguen
     analizando**: con el módulo encendido cada `PackageEvent` va a `scanPackages(listOf(nombre))`, en la ventana,
     con la pausa y después; la pausa para la pasada pendiente, nunca el aviso de una instalación. Límites: mientras
-    corre la pasada `FULL`, el evento espera a la cola hasta que acaba; sin filtro no hay receptor y la app la
-    encuentra el periódico (como mucho 15 min) o abrir la app.
+    corre la pasada `FULL`, el evento espera a la cola hasta que acaba; sin el filtro ni la vigilancia de archivos en
+    marcha no hay receptor, y la app la encuentra el periódico (cada 15 min, que Android puede retrasar) o abrir la
+    app.
   - **Primer plano**: solo `FULL`, con `setForeground` (notificación 3, canal «Análisis de apps» de importancia baja,
     sin nombres de apps). El servicio es el `SystemForegroundService` de WorkManager, fusionado en el manifiesto con
     `foregroundServiceType="specialUse"` y `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` «On-device scan of installed apps
@@ -1850,14 +1851,18 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     línea de registro y ninguna más en esa vuelta; el análisis sigue en los dos casos. Sin botón de acción: «Pausar»
     está solo en la app (decidido en la tarea 13: una acción en la notificación necesitaría su propio receptor y un
     `PendingIntent`, una superficie de seguridad propia, para ahorrar un toque; la notificación ya abre la app).
-  - **Receptor de paquetes (`PackageChangeReceiver`)**: lo registra `EgtKorinVpnService` (tras
-    `startListsMaintenance()`, que ya entrega `packageEvents` a la cola) con `RECEIVER_NOT_EXPORTED` siempre
-    (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema) y lo quita en `onDestroy`. `onReceive`
+  - **Receptor de paquetes (`PackageChangeReceiver`)**: uno solo por proceso, de `PackageWatch`
+    (`AppGraph.packageWatch`), en el contexto de la aplicación. Lo piden, cada uno mientras corre, `EgtKorinVpnService`
+    y `FileWatchService`: una app nueva se ve al momento con cualquiera de los dos, y con los dos hay un solo evento.
+    `PackageWatch` arranca antes el colector que entrega `packageEvents` a la cola (ya suscrito cuando se registra el
+    receptor: un evento sin colector se pierde), también en un proceso que Android rehace sin abrir ninguna pantalla.
+    Lo quita 15 s (`HANDOVER_MS`) después de que acabe el último servicio, si no ha llegado otro: al apagar el filtro,
+    el servicio de la vigilancia empieza un poco después, y lo instalado entre medias también se oye. Se registra con
+    `RECEIVER_NOT_EXPORTED` siempre (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema). `onReceive`
     solo llama a `AppGraph.emitPackageEvent`, sin E/S ni `goAsync`, y contiene sus excepciones:
     `PACKAGE_ADDED` y `PACKAGE_REPLACED` ⇒ `Changed`, `PACKAGE_FULLY_REMOVED` ⇒ `Removed`; un `PACKAGE_ADDED` con
-    `EXTRA_REPLACING` se ignora (llega también `REPLACED`). Sin el filtro encendido no hay receptor: los cambios los
-    ve la siguiente vuelta `CHANGES`, igual que un evento perdido antes de que los colectores se suscriban. El
-    servicio tiene además su propio colector, que solo vacía la caché de etiquetas de `EventPump`
+    `EXTRA_REPLACING` se ignora (llega también `REPLACED`). Sin ninguno de los dos servicios no hay receptor: los cambios
+    los ve la siguiente vuelta `CHANGES`. El servicio del filtro tiene además su propio colector, que solo vacía la caché de etiquetas de `EventPump`
     (`forgetLabels()`, en el mismo hilo que el bombeo): una app instalada, actualizada o quitada puede cambiar la
     etiqueta de un UID.
 - **Avisos de apps (tarea 12)** (`AlertPolicy`, `AppAlerts`, `AppIntents`): canal `app_alerts` («Avisos de apps»,

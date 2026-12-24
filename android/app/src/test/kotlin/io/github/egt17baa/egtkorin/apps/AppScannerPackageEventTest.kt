@@ -25,7 +25,7 @@ class AppScannerPackageEventTest : AppScannerFixture() {
             store(row("gone"))
             val s = scanner(this)
             val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
-            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }) { s } }
             runCurrent()
             flow.emit(PackageEvent.Changed("a"))
             flow.emit(PackageEvent.Removed("gone"))
@@ -45,7 +45,7 @@ class AppScannerPackageEventTest : AppScannerFixture() {
             apps.install(appFacts("new"))
             val s = scanner(this)
             val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
-            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }) { s } }
             runCurrent()
             flow.emit(PackageEvent.Changed("new"))
             flow.emit(PackageEvent.Changed("stop"))
@@ -63,7 +63,7 @@ class AppScannerPackageEventTest : AppScannerFixture() {
             val s = scanner(this)
             results.failNextGet = true
             val flow = MutableSharedFlow<PackageEvent>(extraBufferCapacity = 4)
-            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }, s) }
+            val collector = launch { collectPackageEvents(flow.takeWhile { it.packageName != "stop" }) { s } }
             runCurrent()
             flow.emit(PackageEvent.Changed("a"))
             flow.emit(PackageEvent.Changed("b"))

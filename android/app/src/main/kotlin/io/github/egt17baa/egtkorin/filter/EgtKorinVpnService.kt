@@ -17,7 +17,6 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
-import io.github.egt17baa.egtkorin.apps.PackageChangeReceiver
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
@@ -60,9 +59,11 @@ class EgtKorinVpnService :
     /** Never cancelled: the final stop must run even after [onDestroy] cancelled [scope]. */
     private val teardown = CoroutineScope(SupervisorJob() + serial + handler)
     private val tunnel = AtomicReference<ParcelFileDescriptor?>(null)
-    private val packageReceiver = AtomicReference<PackageChangeReceiver?>(null)
 
-    /** This instance, for the file watch's coordinator (Plan 5b Task 19): it hosts the watch while it filters. */
+    /**
+     * This instance, for the file watch's coordinator (Plan 5b Task 19): it hosts the watch while it filters. Also for
+     * the package receiver's owner.
+     */
     private val watchToken = Any()
     private val starts = ServiceStarts()
     private lateinit var runner: FilterRunner
@@ -146,7 +147,7 @@ class EgtKorinVpnService :
         if (ours != null && graph.listsListener === ours) graph.listsListener = null
         monitor.stop()
         vpnNetwork.stop()
-        unregisterPackageReceiver()
+        contained("package receiver") { graph.packageWatch.release(watchToken) }
         contained("file watch") { graph.fileWatch.filterDetached(watchToken) } // the watch moves on
         closeTunnel() // at once; the native thread is stopped (and waited for) off the main thread
         val e = end
@@ -170,7 +171,7 @@ class EgtKorinVpnService :
     private suspend fun runFilter(enable: Job?) {
         enable?.join() // the system's "on" first, so the filter does not see the old "off" and stop at once
         contained("lists maintenance") { graph.startListsMaintenance() }
-        registerPackageReceiver()
+        holdPackageReceiver()
         hostFileWatch()
         val lists =
             watchLists(graph.listsStore) { listener ->
@@ -231,15 +232,14 @@ class EgtKorinVpnService :
 
     /**
      * Installs, updates and removals reach the app scanner (through `AppGraph.packageEvents`) while the service runs.
-     * Called on the serial dispatcher, after `startListsMaintenance()` launched the scanner's collector; if [onDestroy]
-     * ran meanwhile, the receiver is removed again here. An event missed before is found by the next `CHANGES` run.
+     * The receiver is not this service's: `PackageWatch` has the only one, shared with the file watch's service. If
+     * [onDestroy] ran meanwhile, it is let go again here. An event missed before is found by the next `CHANGES` run.
      */
-    private fun registerPackageReceiver() {
-        val receiver = PackageChangeReceiver(graph::emitPackageEvent)
-        val registered = contained("package receiver") { PackageChangeReceiver.register(this, receiver) } != null
-        if (!registered) return
-        packageReceiver.getAndSet(receiver)?.let { old -> contained("package receiver") { unregisterReceiver(old) } }
-        if (!scope.isActive) unregisterPackageReceiver()
+    private fun holdPackageReceiver() {
+        contained("package receiver") {
+            graph.packageWatch.hold(watchToken)
+            if (!scope.isActive) graph.packageWatch.release(watchToken)
+        }
     }
 
     /**
@@ -253,11 +253,6 @@ class EgtKorinVpnService :
             graph.fileWatch.filterAttached(watchToken)
             if (!scope.isActive) graph.fileWatch.filterDetached(watchToken)
         }
-    }
-
-    private fun unregisterPackageReceiver() {
-        val receiver = packageReceiver.getAndSet(null) ?: return
-        contained("package receiver") { unregisterReceiver(receiver) }
     }
 
     /**

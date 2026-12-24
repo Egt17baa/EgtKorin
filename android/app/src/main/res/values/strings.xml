@@ -211,6 +211,8 @@
     <string name="apps_open_settings">App antivirus settings</string>
     <string name="apps_settings_system">Also scan the system apps</string>
     <string name="apps_settings_system_detail">When on, their permissions and code are checked too, as for the other apps.</string>
+    <string name="apps_limits_title">What the app antivirus does not cover</string>
+    <string name="apps_limits_new_app">If neither the filter nor the real-time watching of Downloads is running, EgtKorin does not find out about a new app at once. It checks it when you open EgtKorin or in the app check every 15 minutes, which Android may delay.</string>
     <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
     <string name="apps_shield_threat">Attention: some apps match the known-malware list</string>
     <string name="apps_shield_threat_detail">Apps that match the known-malware list: %1$d. Open them to see the details.</string>

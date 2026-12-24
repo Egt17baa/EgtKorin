@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
@@ -31,6 +30,7 @@ import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
+import io.github.egt17baa.egtkorin.ui.SectionTitle
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.listsDateText
 import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
@@ -165,14 +165,4 @@ private fun ListsLines(state: SettingsState) {
     // The last attempt lives only in memory, which the filter's VPN service can keep after the screens are
     // closed: said as what it is (Task 12 review m3), not as «until you close the app».
     Text(stringResource(R.string.settings_update_status_until_close), color = text, style = style)
-}
-
-@Composable
-private fun SectionTitle(title: String) {
-    Text(
-        title,
-        color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() },
-    )
 }
