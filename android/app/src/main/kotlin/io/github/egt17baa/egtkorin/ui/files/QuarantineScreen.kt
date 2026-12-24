@@ -42,7 +42,9 @@ fun QuarantineScreen(
 ) {
     SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack) {
         item { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
-        state.message?.let { message -> item { MessageCard(messageText(message), actions.onDismiss) } }
+        state.messages.forEach { message ->
+            item { MessageCard(messageText(message), { actions.onDismiss(message) }, title = messageTitle(message)) }
+        }
         if (state.leftBehind.isNotEmpty()) {
             item { MessageCard(leftBehindText(state.leftBehind), actions.onDismissLeftBehind) }
         }
@@ -144,7 +146,22 @@ private fun messageText(message: QuarantineMessage): String =
     when (message) {
         is QuarantineMessage.Restored -> stringResource(R.string.quarantine_restored, message.name)
         is QuarantineMessage.Kept -> stringResource(FileTexts.keptText(message.why))
-        QuarantineMessage.Deleted -> stringResource(R.string.quarantine_deleted)
-        QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed)
-        QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
+        is QuarantineMessage.Deleted -> stringResource(R.string.quarantine_deleted_named, message.name)
+        is QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed_named, message.name)
+        is QuarantineMessage.DeleteUnknown -> stringResource(R.string.quarantine_delete_unknown_named, message.name)
+        is QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
+    }
+
+/** The file's name, for the sentences that do not say it. */
+private fun messageTitle(message: QuarantineMessage): String? =
+    when (message) {
+        is QuarantineMessage.Kept -> message.name
+
+        is QuarantineMessage.NeedsSaveAs -> message.name
+
+        is QuarantineMessage.Restored,
+        is QuarantineMessage.Deleted,
+        is QuarantineMessage.DeleteFailed,
+        is QuarantineMessage.DeleteUnknown,
+        -> null
     }

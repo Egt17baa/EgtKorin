@@ -752,9 +752,10 @@ class FilesScreensTest {
         showQuarantine(
             QuarantineScreenState(
                 loaded = true,
-                message = QuarantineMessage.Kept(RestoreResult.Kept.FOLDER_UNAVAILABLE),
+                messages = listOf(QuarantineMessage.Kept("factura.pdf", RestoreResult.Kept.FOLDER_UNAVAILABLE)),
             ),
         )
+        lazy("factura.pdf")
         lazy("No restaurado: la carpeta original no está disponible", substring = true)
         lazy("La cuarentena está vacía.")
     }

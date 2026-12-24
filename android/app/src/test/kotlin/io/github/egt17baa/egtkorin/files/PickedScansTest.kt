@@ -488,7 +488,7 @@ class PickedScansTest {
             assertTrue("a recovery is not held up either", withTimeout(10_000) { quarantine.recover() } >= 0)
 
             val moved = withTimeout(10_000) { move.await() }
-            assertTrue("its copy is held: $moved", moved is MoveResult.Moved)
+            assertTrue("its copy is held, and the answer says so: $moved", (moved as MoveResult.Moved).sourceLeft)
             val shown = scans.shown().single()
             assertTrue("the user is told to delete it from its app", shown.sourceLeft)
             assertFalse(shown.canMove)
@@ -950,6 +950,10 @@ class FakeDocumentCalls : DocumentCalls {
     @Volatile
     var deletable: (Uri) -> Boolean = { true }
 
+    /** The name that the provider gives each document. */
+    @Volatile
+    var named: (Uri) -> String = { "evil.apk" }
+
     /** Whether [facts] gives the document's size (`OpenableColumns.SIZE`); a provider may leave it out. */
     @Volatile
     var declaresSize = true
@@ -964,7 +968,7 @@ class FakeDocumentCalls : DocumentCalls {
     override fun facts(
         uri: Uri,
         signal: CancellationSignal,
-    ): DocumentFacts = DocumentFacts("evil.apk", if (declaresSize) documents[uri]?.length() else null)
+    ): DocumentFacts = DocumentFacts(named(uri), if (declaresSize) documents[uri]?.length() else null)
 
     override fun open(
         uri: Uri,

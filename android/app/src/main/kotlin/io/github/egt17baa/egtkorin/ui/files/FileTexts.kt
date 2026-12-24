@@ -51,6 +51,12 @@ object FileTexts {
     /** Legal opinion C1: one clean line of at most 40 characters. */
     private const val MAX_NAME = 40
 
+    /** How much of the end of a long name [messageName] keeps. */
+    private const val NAME_END = 15
+
+    /** The quotes of the texts, in both languages, and the characters that look like them. */
+    private val QUOTES = Regex("[«»‹›≪≫⟪⟫《》“”„‟\"]")
+
     /**
      * The verdict's title. Only a hash match says «Coincide con malware conocido»; an incomplete analysis without a
      * match is «Análisis parcial», never «Sin coincidencias». [readEmpty] ([FileLimits.readEmpty], decisions-7
@@ -231,6 +237,52 @@ object FileTexts {
 
     /** A name chosen by someone else (legal opinion C1): one clean line of at most 40 characters. */
     fun shownName(name: String): String = DisplayText.clean(name, NO_NAME, MAX_NAME)
+
+    /**
+     * [name] as a message says it inside its own sentence: cleaned as [shownName] does; its quotes become `'`, so that
+     * it cannot close ours and go on as if EgtKorin spoke; a long one is cut in the middle, because its end (`.apk`) is
+     * what matters most; and its direction is isolated from the sentence's.
+     */
+    fun messageName(name: String): String {
+        val clean = DisplayText.clean(name, NO_NAME, Int.MAX_VALUE).replace(QUOTES, "'")
+        val length = clean.codePointCount(0, clean.length)
+        if (length <= MAX_NAME) return isolated(clean)
+        val head = clean.substring(0, clean.offsetByCodePoints(0, MAX_NAME - 1 - NAME_END))
+        val end = clean.substring(clean.offsetByCodePoints(clean.length, -NAME_END))
+        return isolated(head.trimEnd() + "…" + end.trimStart())
+    }
+
+    /** Between FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE. */
+    private fun isolated(text: String) = "\u2068$text\u2069"
+
+    /** What a move did, with the file's name in it (legal opinion of 2026-12-24). */
+    fun moveSentence(outcome: FileMoveOutcome): Int =
+        when (outcome) {
+            is FileMoveOutcome.Moved -> {
+                if (outcome.sourceLeft) R.string.files_moved_source_left_named else R.string.files_moved_named
+            }
+
+            is FileMoveOutcome.NotMoved -> {
+                notMovedSentence(outcome.why)
+            }
+
+            FileMoveOutcome.Changed -> {
+                R.string.files_not_moved_changed_named
+            }
+
+            FileMoveOutcome.Unknown -> {
+                R.string.files_move_unknown_named
+            }
+        }
+
+    private fun notMovedSentence(why: MoveFailure): Int =
+        when (why) {
+            MoveFailure.SD_READ_ONLY -> R.string.files_not_moved_sd_read_only_named
+            MoveFailure.NO_PERMISSION -> R.string.files_not_moved_no_permission_named
+            MoveFailure.PROVIDER_REFUSED_DELETE -> R.string.files_not_moved_source_named
+            MoveFailure.NO_SPACE -> R.string.files_not_moved_no_space_named
+            MoveFailure.OTHER -> R.string.files_not_moved_other_named
+        }
 
     /** The file name of [path], cleaned. */
     fun nameOf(path: String): String = shownName(File(path).name)

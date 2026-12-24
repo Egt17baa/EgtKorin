@@ -95,15 +95,20 @@ fun GlassCard(
     )
 }
 
-/** A short message (announced by TalkBack as it appears) with a button that closes it. */
+/** A short message (announced by TalkBack as it appears), under [title] if any, with a button that closes it. */
 @Composable
 fun MessageCard(
     text: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
 ) {
     val color = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     GlassCard(modifier, GlassLevel.Medium) {
+        title?.let {
+            val heading = Modifier.semantics { heading() }
+            Text(it, color = color, style = MaterialTheme.typography.titleMedium, modifier = heading)
+        }
         Text(
             text,
             color = color,

@@ -406,6 +406,17 @@
     <string name="files_not_moved_provider_refused_delete">La app de la que viene el archivo no permite borrarlo, así que no se pudo mover. Puedes borrarlo desde esa app.</string>
     <string name="files_not_moved_no_space">No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.</string>
     <string name="files_move_failed_other">No se pudo mover. El archivo sigue donde estaba.</string>
+    <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
+    <string name="files_moved_named">«%1$s» está ahora en la cuarentena.</string>
+    <string name="files_moved_source_left_named">«%1$s» está en la cuarentena, pero puede que siga también en la app de la que viene. Si sigue ahí y quieres borrarlo, hazlo desde esa app.</string>
+    <string name="files_not_moved_sd_read_only_named">No se pudo mover «%1$s»: la tarjeta SD no deja escribir en ella. El archivo sigue donde estaba.</string>
+    <string name="files_not_moved_no_permission_named">No se pudo mover «%1$s»: falta el permiso «Acceso a todos los archivos». El archivo sigue donde estaba.</string>
+    <string name="files_not_moved_no_space_named">No se pudo mover «%1$s»: no queda espacio en el móvil. El archivo sigue donde estaba.</string>
+    <string name="files_not_moved_source_named">No se pudo mover «%1$s»: EgtKorin no puede borrarlo de la app de la que viene. Si quieres borrarlo, hazlo desde esa app.</string>
+    <string name="files_not_moved_other_named">No se pudo mover «%1$s» a la cuarentena. EgtKorin no lo ha borrado de donde estaba.</string>
+    <string name="files_not_moved_changed_named">No se ha movido «%1$s»: puede que el archivo haya cambiado o que ya no esté donde estaba.</string>
+    <string name="files_move_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha movido. Mira en la cuarentena; si no está ahí, puede que siga donde estaba.</string>
+    <string name="files_late_move_title">Sobre un archivo que pediste mover antes</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
     <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. La vigilancia, en tiempo real o cada 15 minutos, solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de mensajería; Android puede retrasar la revisión cada 15 minutos. Incluso en tiempo real, en algunos casos poco frecuentes un archivo nuevo o cambiado espera hasta esa revisión; y si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar, aunque su notificación siga a la vista. El resto de tus archivos se revisa en el análisis completo: el semanal, que Android hace mientras el móvil se carga y no se usa, o el que pidas. EgtKorin no puede ver dentro de las carpetas privadas de otras apps. De algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) y de los archivos de más de 256 MB solo se comprueban el hash y el nombre; de los de más de 4 GB, solo el nombre. Los archivos de más de 256 MB que elijas o compartas tú no se analizan.</string>
     <string name="files_pdf_limit">En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.</string>
@@ -532,7 +543,6 @@
     <string name="files_detail_apk_trackers_note">EgtKorin ha encontrado el código de estos SDK dentro del APK. Eso no indica qué datos enviaría la app, ni si enviaría alguno. No cambian el nivel de riesgo.</string>
     <string name="files_detail_not_seen">Lo que no se pudo ver</string>
     <string name="files_detail_not_found">Este archivo no tiene resultado. Puede que se haya movido o borrado.</string>
-    <string name="files_detail_moved">El archivo está ahora en la cuarentena.</string>
     <string name="files_action_view_quarantine">Ver en la cuarentena</string>
     <string name="quarantine_empty">La cuarentena está vacía.</string>
     <string name="quarantine_unreadable">No se pudo leer la cuarentena; se vuelve a intentar.</string>
@@ -543,8 +553,9 @@
     <string name="quarantine_reason_risk_by_user">Riesgo: lo moviste tú.</string>
     <string name="quarantine_from_alert">Este es el archivo del aviso.</string>
     <string name="quarantine_restored">Restaurado como «%1$s».</string>
-    <string name="quarantine_deleted">Borrado.</string>
-    <string name="quarantine_delete_failed">No se pudo borrar. Inténtalo de nuevo.</string>
+    <string name="quarantine_deleted_named">«%1$s» se ha borrado de la cuarentena.</string>
+    <string name="quarantine_delete_failed_named">No se pudo borrar «%1$s». Si sigue en la cuarentena, inténtalo de nuevo.</string>
+    <string name="quarantine_delete_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha borrado. Si sigue en la cuarentena, inténtalo de nuevo.</string>
     <string name="quarantine_kept_folder_unavailable">No restaurado: la carpeta original no está disponible. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_no_permission">No restaurado: EgtKorin no tiene acceso a la carpeta original. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_names_exhausted">No restaurado: no se encontró un nombre libre en la carpeta. El archivo sigue en la cuarentena.</string>

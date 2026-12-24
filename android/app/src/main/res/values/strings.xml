@@ -405,6 +405,17 @@
     <string name="files_not_moved_provider_refused_delete">The app the file comes from does not allow deleting it, so it could not be moved. You can delete it from that app.</string>
     <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
     <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
+    <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
+    <string name="files_moved_named">«%1$s» is now in the quarantine.</string>
+    <string name="files_moved_source_left_named">«%1$s» is in the quarantine, but it may also still be in the app it comes from. If it is still there and you want to delete it, do it from that app.</string>
+    <string name="files_not_moved_sd_read_only_named">«%1$s» could not be moved: the SD card does not allow writing to it. The file is still where it was.</string>
+    <string name="files_not_moved_no_permission_named">«%1$s» could not be moved: the “All files access” permission is missing. The file is still where it was.</string>
+    <string name="files_not_moved_no_space_named">«%1$s» could not be moved: there is not enough space on the phone. The file is still where it was.</string>
+    <string name="files_not_moved_source_named">«%1$s» could not be moved: EgtKorin cannot delete it from the app it comes from. If you want to delete it, do it from that app.</string>
+    <string name="files_not_moved_other_named">«%1$s» could not be moved to the quarantine. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_changed_named">«%1$s» was not moved: the file may have changed or may no longer be where it was.</string>
+    <string name="files_move_unknown_named">EgtKorin could not confirm whether «%1$s» was moved. Look in the quarantine; if it is not there, it may still be where it was.</string>
+    <string name="files_late_move_title">About a file you asked to move earlier</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
     <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder and, if they exist on the phone, a few messaging document folders; Android may delay the 15-minute check. Even in real time, in a few uncommon cases a new or changed file waits until that check; and if Android closes EgtKorin, nothing is watched until it starts again, even if its notification is still showing. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. EgtKorin cannot see inside the private folders of other apps. For some formats (RAR, 7z, tar, gzip and old Office documents) and for files larger than 256 MB, only the hash and the name are checked; for files larger than 4 GB, only the name. Files larger than 256 MB that you choose or share yourself are not scanned.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
@@ -527,7 +538,6 @@
     <string name="files_detail_apk_trackers_note">EgtKorin found the code of these SDKs inside the APK. That does not say what data the app would send, or whether it would send any. They do not change the risk level.</string>
     <string name="files_detail_not_seen">What could not be examined</string>
     <string name="files_detail_not_found">This file has no result. It may have been moved or deleted.</string>
-    <string name="files_detail_moved">The file is now in the quarantine.</string>
     <string name="files_action_view_quarantine">See it in the quarantine</string>
     <string name="quarantine_empty">The quarantine is empty.</string>
     <string name="quarantine_unreadable">The quarantine could not be read; trying again.</string>
@@ -538,8 +548,9 @@
     <string name="quarantine_reason_risk_by_user">Risk: you moved it.</string>
     <string name="quarantine_from_alert">This is the file from the alert.</string>
     <string name="quarantine_restored">Restored as «%1$s».</string>
-    <string name="quarantine_deleted">Deleted.</string>
-    <string name="quarantine_delete_failed">It could not be deleted. Try again.</string>
+    <string name="quarantine_deleted_named">«%1$s» has been deleted from the quarantine.</string>
+    <string name="quarantine_delete_failed_named">«%1$s» could not be deleted. If it is still in the quarantine, try again.</string>
+    <string name="quarantine_delete_unknown_named">EgtKorin could not confirm whether «%1$s» was deleted. If it is still in the quarantine, try again.</string>
     <string name="quarantine_kept_folder_unavailable">Not restored: the original folder is not available. The file stays in the quarantine.</string>
     <string name="quarantine_kept_no_permission">Not restored: EgtKorin has no access to the original folder. The file stays in the quarantine.</string>
     <string name="quarantine_kept_names_exhausted">Not restored: no free name was found in the folder. The file stays in the quarantine.</string>

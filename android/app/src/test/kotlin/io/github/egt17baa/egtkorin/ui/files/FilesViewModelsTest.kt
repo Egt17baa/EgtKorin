@@ -547,7 +547,7 @@ class FilesViewModelsTest {
             val state = vm.state.value
             assertEquals(id, state.highlight)
             assertEquals(2, state.items.size)
-            assertNull(state.message)
+            assertTrue(state.messages.isEmpty())
             assertTrue("no row changes until the tap", calls.isEmpty())
             // The name is cleaned (legal opinion C1): no bidirectional override reaches the screen.
             assertFalse(
@@ -571,7 +571,7 @@ class FilesViewModelsTest {
 
             val state = vm.state.value
             assertNull(state.highlight)
-            assertNull(state.message)
+            assertTrue(state.messages.isEmpty())
             assertEquals("only held files are listed", listOf(id), state.items.map { it.id })
             assertTrue(calls.isEmpty())
             vm.close()
@@ -588,21 +588,24 @@ class FilesViewModelsTest {
             vm.restore(id) // a second tap while the first is in flight is ignored
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("restore:$id"), calls)
-            assertEquals(QuarantineMessage.Restored("factura (1).pdf"), vm.state.value.message)
+            val restored = QuarantineMessage.Restored(FileTexts.messageName("factura (1).pdf"))
+            assertEquals(listOf(restored), vm.state.value.messages)
             assertFalse(vm.state.value.busy)
 
             vm.delete(id)
             testScheduler.advanceUntilIdle()
-            assertEquals(QuarantineMessage.Deleted, vm.state.value.message)
+            val name = FileTexts.messageName("facturaexe.pdf")
+            assertEquals(listOf(restored, QuarantineMessage.Deleted(name)), vm.state.value.messages)
             vm.close()
 
             val kept = quarantine(rows, RestoreResult.Kept(RestoreResult.Kept.NO_PERMISSION), false, testScheduler)
             kept.restore(id)
             testScheduler.advanceUntilIdle()
-            assertEquals(QuarantineMessage.Kept(RestoreResult.Kept.NO_PERMISSION), kept.state.value.message)
+            val noPermission = QuarantineMessage.Kept(name, RestoreResult.Kept.NO_PERMISSION)
+            assertEquals(listOf(noPermission), kept.state.value.messages)
             kept.delete(id)
             testScheduler.advanceUntilIdle()
-            assertEquals(QuarantineMessage.DeleteFailed, kept.state.value.message)
+            assertEquals(listOf(noPermission, QuarantineMessage.DeleteFailed(name)), kept.state.value.messages)
             kept.close()
         }
 }

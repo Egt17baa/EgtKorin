@@ -36,9 +36,13 @@ import java.nio.file.FileAlreadyExistsException
 
 /** What [Quarantine.move] did. Only [Moved] means the file left its place; the other two leave it where it was. */
 sealed interface MoveResult {
-    /** In quarantine as row [id]; the original is gone (a picked document may remain, spec Plan 5b §5.6). */
+    /**
+     * In quarantine as row [id]; the original is gone, unless [sourceLeft]: a picked document that may remain in the
+     * app it comes from (spec Plan 5b §5.6).
+     */
     data class Moved(
         val id: String,
+        val sourceLeft: Boolean = false,
     ) : MoveResult
 
     /** Still in its place, for [why]; nothing of it is in the quarantine. */

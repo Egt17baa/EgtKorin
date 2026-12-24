@@ -31,7 +31,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * A file's details (spec Plan 5b §5.8): the verdict and its sentence, the reasons in plain words, the clean name with
  * its folder, the size, the full SHA-256 (legal opinion C1), the dates of the analysis and of the list, and what could
  * not be seen; «Mover a cuarentena» for a risk, «Reintentar» for a known match whose move failed (final review I1),
- * «Ver en la cuarentena». The honest limit is on the same screen (C2).
+ * «Ver en la cuarentena». What a move of another file did is said apart, by its name. The honest
+ * limit is on the same screen (C2).
  */
 @Composable
 fun FileDetailScreen(
@@ -39,6 +40,7 @@ fun FileDetailScreen(
     actions: FileDetailActions = FileDetailActions(),
 ) {
     SubScreen(stringResource(R.string.files_detail_title), actions.onBack) {
+        lateMoves(state.late, actions.onDismissLate)
         val row = state.row
         when {
             state.unreadable -> {
@@ -61,7 +63,7 @@ fun FileDetailScreen(
                 item { NoticeCard(stringResource(R.string.files_detail_not_found)) }
             }
         }
-        state.shownOutcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
+        state.shownMessage?.let { said -> item { MessageCard(moveSentence(said), actions.onDismiss) } }
         if (row != null && state.canMove) {
             item { MoveButton(!state.moving, actions.onMove) }
         }
@@ -211,15 +213,3 @@ internal fun ApkSections(
         )
     }
 }
-
-@Composable
-private fun outcomeText(outcome: FileMoveOutcome): String =
-    when (outcome) {
-        is FileMoveOutcome.Moved -> {
-            stringResource(R.string.files_detail_moved)
-        }
-
-        is FileMoveOutcome.NotMoved -> {
-            stringResource(outcome.why?.let(FileTexts::moveFailureText) ?: R.string.files_move_failed_other)
-        }
-    }

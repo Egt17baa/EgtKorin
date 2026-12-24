@@ -44,7 +44,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * (`files_picked_not_stored`), how many of the files that came were analysed when not all were (`files_picked_count`),
  * and each file with its verdict, the reasons and what could not be seen. A match or a risk offers «Mover a
  * cuarentena» only when its provider can delete the document, and says that restoring it means choosing where to save
- * it; otherwise it says to delete it from the app it came from. The honest limit is on the same screen.
+ * it; otherwise it says to delete it from the app it came from. What a move did is said with its file's card, and that
+ * of a file not shown any more apart, each by its name. The honest limit is on the same screen.
  */
 @Composable
 fun PickedResultScreen(
@@ -52,17 +53,16 @@ fun PickedResultScreen(
     actions: PickedResultActions = PickedResultActions(),
 ) {
     SubScreen(stringResource(R.string.files_action_analyze), actions.onBack) {
+        lateMoves(state.late, actions.onDismissLate)
         item { NoticeCard(stringResource(R.string.files_picked_not_stored)) }
         if (state.scanning) item { Scanning() }
         if (!state.scanning && state.total > state.analysed) {
             item { NoticeCard(stringResource(R.string.files_picked_count, state.analysed, state.total)) }
         }
-        state.outcome?.let { outcome -> item { MessageCard(pickedOutcomeText(outcome), actions.onDismiss) } }
         items(state.results, key = { it.uri.toString() }) { result ->
-            val moved = result.uri in state.moved
-            PickedCard(result, state.hashSources, moving = state.moving != null, moved = moved) {
-                actions.onMove(result.uri)
-            }
+            val uri = result.uri
+            val shown = PickedMove(state.said[uri], uri in state.moved, state.moving != null) { actions.onDismiss(uri) }
+            PickedCard(result, state.hashSources, shown) { actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
     }
@@ -81,12 +81,20 @@ private fun Scanning() {
     }
 }
 
+/** What a card shows of its file's move: what it [said] (null: nothing, or closed), whether it was [moved]. */
+private class PickedMove(
+    val said: MoveMessage?,
+    val moved: Boolean,
+    /** A move of any file is in flight: no button works. */
+    val moving: Boolean,
+    val onDismiss: () -> Unit,
+)
+
 @Composable
 private fun PickedCard(
     result: PickedResult,
     hashSources: List<String>,
-    moving: Boolean,
-    moved: Boolean,
+    move: PickedMove,
     onMove: () -> Unit,
 ) {
     val decision = result.decision
@@ -94,7 +102,7 @@ private fun PickedCard(
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Verdict(result, verdict, status, hashSources)
-        Details(result, moved, moving, onMove)
+        Details(result, move, onMove)
     }
 }
 
@@ -136,8 +144,7 @@ private fun Verdict(
 @Composable
 private fun Details(
     result: PickedResult,
-    moved: Boolean,
-    moving: Boolean,
+    move: PickedMove,
     onMove: () -> Unit,
 ) {
     val decision = result.decision
@@ -164,18 +171,35 @@ private fun Details(
         val others = decision.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
         Section(stringResource(R.string.files_detail_not_seen), note + others)
     }
+    move.said?.let { MessageCard(moveSentence(it), move.onDismiss) }
+    WhatToDo(result, verdict, move, onMove)
+}
+
+/** What the user can do about a match or a risk, or where it is now. */
+@Composable
+private fun WhatToDo(
+    result: PickedResult,
+    verdict: FileVerdict,
+    move: PickedMove,
+    onMove: () -> Unit,
+) {
     if (verdict == FileVerdict.KNOWN_MALWARE || verdict == FileVerdict.RISK) {
-        if (moved) {
-            NoticeCard(stringResource(R.string.files_detail_moved))
-            // Its provider did not say it deleted the document: it may still be in that app.
-            if (result.sourceLeft) NoticeCard(stringResource(R.string.files_picked_delete_from_source))
+        if (move.moved) {
+            // Once its message is closed, the card still says where the file is.
+            if (move.said == null) NoticeCard(movedNotice(result))
         } else if (result.canMove) {
-            MoveButton(enabled = !moving, onMove = onMove)
+            MoveButton(enabled = !move.moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))
         } else {
             NoticeCard(stringResource(R.string.files_picked_delete_from_source))
         }
     }
+}
+
+@Composable
+private fun movedNotice(result: PickedResult): String {
+    val moved = FileMoveOutcome.Moved(id = "", sourceLeft = result.sourceLeft)
+    return moveSentence(MoveMessage(FileTexts.messageName(result.name), moved))
 }
 
 /**
@@ -209,15 +233,3 @@ internal fun MoveButton(
         if (blocked) ObscuredTouchNote(color)
     }
 }
-
-@Composable
-private fun pickedOutcomeText(outcome: FileMoveOutcome): String =
-    when (outcome) {
-        is FileMoveOutcome.Moved -> {
-            stringResource(R.string.files_detail_moved)
-        }
-
-        is FileMoveOutcome.NotMoved -> {
-            stringResource(outcome.why?.let(FileTexts::moveFailureText) ?: R.string.files_move_failed_other)
-        }
-    }

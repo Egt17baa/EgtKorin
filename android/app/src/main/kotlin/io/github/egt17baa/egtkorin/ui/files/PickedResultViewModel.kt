@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 /**
  * What the result of «Analizar archivo» or «Compartir» shows: the [results] so far, [scanning] while the batch runs,
  * how many files came ([total]) and how many were gone through ([analysed]; fewer when more than [MAX_SHARED] came
- * or some were refused, which the screen says), the file being moved ([moving]) and what the last move did.
+ * or some were refused, which the screen says), the file being moved ([moving]) and what the moves did.
  */
 data class PickedResultState(
     /** Which batch this is: only what is of it is written here. */
@@ -44,7 +44,10 @@ data class PickedResultState(
     val analysed: Int = 0,
     val results: List<PickedResult> = emptyList(),
     val moving: Uri? = null,
-    val outcome: FileMoveOutcome? = null,
+    /** What the last move of each file shown did, drawn with its own card, until the user closes it. */
+    val said: Map<Uri, MoveMessage> = emptyMap(),
+    /** What the moves of files of earlier batches did, by their names, until the user closes them. */
+    val late: List<MoveMessage> = emptyList(),
     /** The files moved to the quarantine from this screen. */
     val moved: Set<Uri> = emptySet(),
     /** The installed hash list's generation and the sources its signed manifest names (Task 23b). */
@@ -61,14 +64,16 @@ data class PickedResultState(
 
 class PickedResultActions(
     val onMove: (Uri) -> Unit = {},
-    val onDismiss: () -> Unit = {},
+    val onDismiss: (Uri) -> Unit = {},
     val onBack: () -> Unit = {},
+    val onDismissLate: (MoveMessage) -> Unit = {},
 )
 
 /**
  * The one-off results of picked or shared files (spec Plan 5b §5.8) over [scans]: nothing is stored, nothing is
  * moved but through [move], on a tap. A new batch replaces the one shown at once (and stops it if it still runs): a
- * card, or the answer of a move, is only ever shown with the batch that it is of.
+ * card is only ever shown with the batch that it is of, and the answer of a move with its card or, once that is gone,
+ * apart and by its file's name.
  */
 class PickedResultViewModel(
     private val scans: PickedScans,
@@ -108,7 +113,13 @@ class PickedResultViewModel(
         val mine =
             mutableState
                 .updateAndGet {
-                    PickedResultState(batch = it.batch + 1, scanning = true, total = total, hashKnown = it.hashKnown)
+                    PickedResultState(
+                        batch = it.batch + 1,
+                        scanning = true,
+                        total = total,
+                        hashKnown = it.hashKnown,
+                        late = it.late + it.said.values,
+                    )
                 }.batch
         batch =
             scope.launch {
@@ -133,26 +144,33 @@ class PickedResultViewModel(
 
     /**
      * «Mover a cuarentena» of [uri], on a tap on its card; one that is not shown (any more) is not moved. Its answer is
-     * written only while its batch is the one shown.
+     * of its card while its batch is the one shown, and said apart after that ([PickedResultState.late]).
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever fails is «not moved», shown.
+    @Suppress("TooGenericExceptionCaught") // Whatever fails is «not known», shown.
     fun move(uri: Uri) {
         val shown = state.value
-        if (shown.moving != null || shown.results.none { it.uri == uri }) return
-        updateBatch(shown.batch) { it.copy(moving = uri, outcome = null) }
+        val file = shown.results.firstOrNull { it.uri == uri }
+        if (shown.moving != null || file == null) return
+        val name = FileTexts.messageName(file.name)
+        updateBatch(shown.batch) { it.copy(moving = uri, said = it.said - uri) }
         scope.launch {
             val outcome =
                 try {
-                    FileDetailViewModel.outcomeOf(scans.move(uri, shown.batch))
+                    FileMoveOutcome.of(scans.move(uri, shown.batch))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("picked: move failed", e)
-                    FileMoveOutcome.NotMoved(null)
+                    FileMoveOutcome.Unknown
                 }
-            updateBatch(shown.batch) {
-                val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
-                it.copy(moving = null, outcome = outcome, moved = moved)
+            val message = MoveMessage(name, outcome)
+            mutableState.update {
+                if (it.batch == shown.batch) {
+                    val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
+                    it.copy(moving = null, said = it.said + (uri to message), moved = moved)
+                } else {
+                    it.copy(late = it.late + message)
+                }
             }
         }
     }
@@ -174,7 +192,9 @@ class PickedResultViewModel(
             null
         }
 
-    fun dismissMessage() = mutableState.update { it.copy(outcome = null) }
+    fun dismissMessage(uri: Uri) = mutableState.update { it.copy(said = it.said - uri) }
+
+    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(late = it.late.closing(message)) }
 
     fun close() = scope.cancel()
 

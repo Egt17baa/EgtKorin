@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** Where the file details read from (the app graph's; tests pass their own). */
 class FileDetailSources(
@@ -54,19 +55,6 @@ class FileDetailSources(
     val hashSources: Flow<HashSources> = flowOf(HashSources()),
 )
 
-/** What «Mover a cuarentena» did. */
-sealed interface FileMoveOutcome {
-    /** In the quarantine as row [id]: «Ver en la cuarentena» opens it. */
-    data class Moved(
-        val id: String,
-    ) : FileMoveOutcome
-
-    /** Still in its place, for [why] (`files_not_moved_*`; null: `files_move_failed_other`). */
-    data class NotMoved(
-        val why: MoveFailure?,
-    ) : FileMoveOutcome
-}
-
 data class FileDetailState(
     val path: String? = null,
     val loaded: Boolean = false,
@@ -77,6 +65,8 @@ data class FileDetailState(
     val moving: Boolean = false,
     /** What the last move did, of [about]; the screen draws [shownOutcome]. */
     val outcome: FileMoveOutcome? = null,
+    /** The answers of files not shown now, by their names, until the user closes them. */
+    val late: List<MoveMessage> = emptyList(),
     /** The row that [moving] or [outcome] is about, as it was when the move was asked. */
     val about: FileScanResultEntity? = null,
     /** [about]'s row went: the next one at this path is another file. */
@@ -99,6 +89,10 @@ data class FileDetailState(
     val shownOutcome: FileMoveOutcome?
         get() = outcome.takeIf { row == null || (about != null && sameFile(row, about)) }
 
+    /** [shownOutcome] with the name that its file had when the move was asked. */
+    val shownMessage: MoveMessage?
+        get() = shownOutcome?.let { said -> about?.let { MoveMessage(nameOf(it), said) } }
+
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
 
@@ -113,7 +107,7 @@ data class FileDetailState(
                 row.moveFailure != null &&
                 row.moveFailure != MoveFailure.PROVIDER_REFUSED_DELETE
 
-    /** With [now] as the stored row; if it is another file, what was asked or said of the earlier one goes. */
+    /** With [now] as the stored row; if it is another file, what was said of the earlier one leaves its side. */
     internal fun withRow(now: FileScanResultEntity?): FileDetailState {
         val read = copy(loaded = true, row = now, unreadable = false)
         return when {
@@ -124,9 +118,29 @@ data class FileDetailState(
         }
     }
 
-    internal fun forgotten() = copy(moving = false, outcome = null, about = null, left = false)
+    /** Nothing is asked nor said beside the file shown; an answer that the user did not close goes to [late]. */
+    internal fun forgotten(): FileDetailState {
+        val open = outcome?.let { said -> about?.let { MoveMessage(nameOf(it), said) } }
+        return copy(moving = false, outcome = null, about = null, left = false, late = late + listOfNotNull(open))
+    }
+
+    /** The move of [asked] ended in [said]: beside it if it is the file shown, else in [late]. */
+    internal fun answered(
+        asked: FileScanResultEntity,
+        said: FileMoveOutcome,
+    ): FileDetailState {
+        val waiting = this.asked
+        val rest = if (waiting[asked.path] === asked) waiting - asked.path else waiting
+        return if (moving && about === asked) {
+            copy(moving = false, outcome = said, asked = rest)
+        } else {
+            copy(late = late + MoveMessage(nameOf(asked), said), asked = rest)
+        }
+    }
 
     private companion object {
+        fun nameOf(row: FileScanResultEntity): String = FileTexts.messageName(File(row.path).name)
+
         /** The same content in the same file: a second download of the same content is another file. */
         fun sameFile(
             a: FileScanResultEntity,
@@ -143,13 +157,14 @@ class FileDetailActions(
     /** «Ver en la cuarentena»; the id of the file just moved, or null for the list. */
     val onOpenQuarantine: (String?) -> Unit = {},
     val onDismiss: () -> Unit = {},
+    val onDismissLate: (MoveMessage) -> Unit = {},
     val onBack: () -> Unit = {},
 )
 
 /**
  * The details of one file found by EgtKorin (spec Plan 5b §5.8): its stored row, followed while shown, read on
  * [dispatcher]; a failed read is logged and retried. «Mover a cuarentena» calls [FileDetailSources.moveByUser] [S21];
- * its answer is of that one file, and goes when another file is at the path.
+ * its answer is said beside that one file; with another one shown, or at its path, it is said apart, by its name.
  */
 class FileDetailViewModel(
     private val sources: FileDetailSources,
@@ -189,7 +204,8 @@ class FileDetailViewModel(
 
     /**
      * The details are opened on [path]: its row is followed, and another path replaces the one shown. A message already
-     * given goes, also of the same path; a move of this file still in flight is shown as such, and will say its answer.
+     * given and not closed is said apart from now on, also of the same path ([FileDetailState.late]); a move of this
+     * file still in flight is shown as such, and will say its answer.
      */
     fun show(path: String) {
         if (state.value.path == path && following != null) {
@@ -206,6 +222,7 @@ class FileDetailViewModel(
                 moving = path in it.asked,
                 about = it.asked[path],
                 asked = it.asked,
+                late = it.forgotten().late,
             )
         }
         following =
@@ -238,7 +255,7 @@ class FileDetailViewModel(
     }
 
     /** «Mover a cuarentena» of the risk shown, or «Reintentar» of the failed match shown: only on a tap here. */
-    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Whatever fails is «not moved», shown; no row, no move.
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Whatever fails is «not known», shown; no row, no move.
     fun move() {
         val current = state.value
         val row = current.row ?: return
@@ -250,35 +267,26 @@ class FileDetailViewModel(
         scope.launch {
             val outcome =
                 try {
-                    outcomeOf(sources.moveByUser(row.path, sha))
+                    FileMoveOutcome.of(sources.moveByUser(row.path, sha))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("file details: move failed", e)
-                    FileMoveOutcome.NotMoved(null)
+                    FileMoveOutcome.Unknown
                 }
-            mutableState.update {
-                val answered = if (it.asked[row.path] === row) it.copy(asked = it.asked - row.path) else it
-                if (it.moving && it.about === row) answered.copy(moving = false, outcome = outcome) else answered
-            }
+            mutableState.update { it.answered(row, outcome) }
         }
     }
 
     fun dismissMessage() = mutableState.update { it.copy(outcome = null) }
+
+    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(late = it.late.closing(message)) }
 
     fun close() = scope.cancel()
 
     override fun onCleared() = close()
 
     companion object {
-        /** Null (the row or the file changed, no access): nothing moved, no cause named. */
-        fun outcomeOf(result: MoveResult?): FileMoveOutcome =
-            when (result) {
-                is MoveResult.Moved -> FileMoveOutcome.Moved(result.id)
-                is MoveResult.NotMoved -> FileMoveOutcome.NotMoved(result.why)
-                MoveResult.Changed, null -> FileMoveOutcome.NotMoved(null)
-            }
-
         fun factory(sources: () -> FileDetailSources): ViewModelProvider.Factory =
             viewModelFactory { initializer { FileDetailViewModel(sources()) } }
     }

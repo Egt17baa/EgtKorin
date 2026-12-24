@@ -226,6 +226,12 @@ class FileStringsTest {
         assertEquals("It could not be moved. The file is still where it was.", all("values")["files_move_failed_other"])
     }
 
+    /** Legal opinion of 2026-12-24: what a move or a delete did names its file, and never says more than is known. */
+    @Test
+    fun what_was_done_names_its_file_in_the_opinions_words() {
+        for ((key, text) in NAMED) assertEquals(key, text, listOf(all("values-es")[key], all("values")[key]))
+    }
+
     /**
      * Final wave item 7: `result_limit` is set when the engine only shortened entry paths or left some entries out,
      * not only when a list is cut. Lawyer's F4 addendum M-2: what does not fit is left out of the reply, hashes of
@@ -456,6 +462,92 @@ class FileStringsTest {
 
     private companion object {
         const val MIN_STRINGS = 100
+
+        /** Of 2026-12-24, in Spanish and in English. */
+        val NAMED =
+            mapOf(
+                "files_moved_named" to
+                    listOf(
+                        "«%1\$s» está ahora en la cuarentena.",
+                        "«%1\$s» is now in the quarantine.",
+                    ),
+                "files_moved_source_left_named" to
+                    listOf(
+                        "«%1\$s» está en la cuarentena, pero puede que siga también en la app de la que " +
+                            "viene. Si sigue ahí y quieres borrarlo, hazlo desde esa app.",
+                        "«%1\$s» is in the quarantine, but it may also still be in the app it comes from. If " +
+                            "it is still there and you want to delete it, do it from that app.",
+                    ),
+                "files_not_moved_sd_read_only_named" to
+                    listOf(
+                        "No se pudo mover «%1\$s»: la tarjeta SD no deja escribir en ella. El archivo sigue " +
+                            "donde estaba.",
+                        "«%1\$s» could not be moved: the SD card does not allow writing to it. The file is " +
+                            "still where it was.",
+                    ),
+                "files_not_moved_no_permission_named" to
+                    listOf(
+                        "No se pudo mover «%1\$s»: falta el permiso «Acceso a todos los archivos». El " +
+                            "archivo sigue donde estaba.",
+                        "«%1\$s» could not be moved: the “All files access” permission is missing. The file " +
+                            "is still where it was.",
+                    ),
+                "files_not_moved_no_space_named" to
+                    listOf(
+                        "No se pudo mover «%1\$s»: no queda espacio en el móvil. El archivo sigue donde " +
+                            "estaba.",
+                        "«%1\$s» could not be moved: there is not enough space on the phone. The file is " +
+                            "still where it was.",
+                    ),
+                "files_not_moved_source_named" to
+                    listOf(
+                        "No se pudo mover «%1\$s»: EgtKorin no puede borrarlo de la app de la que viene. Si " +
+                            "quieres borrarlo, hazlo desde esa app.",
+                        "«%1\$s» could not be moved: EgtKorin cannot delete it from the app it comes from. " +
+                            "If you want to delete it, do it from that app.",
+                    ),
+                "files_not_moved_other_named" to
+                    listOf(
+                        "No se pudo mover «%1\$s» a la cuarentena. EgtKorin no lo ha borrado de donde estaba.",
+                        "«%1\$s» could not be moved to the quarantine. EgtKorin has not deleted it from " +
+                            "where it was.",
+                    ),
+                "files_not_moved_changed_named" to
+                    listOf(
+                        "No se ha movido «%1\$s»: puede que el archivo haya cambiado o que ya no esté donde " +
+                            "estaba.",
+                        "«%1\$s» was not moved: the file may have changed or may no longer be where it was.",
+                    ),
+                "files_move_unknown_named" to
+                    listOf(
+                        "EgtKorin no ha podido confirmar si «%1\$s» se ha movido. Mira en la cuarentena; si " +
+                            "no está ahí, puede que siga donde estaba.",
+                        "EgtKorin could not confirm whether «%1\$s» was moved. Look in the quarantine; if it " +
+                            "is not there, it may still be where it was.",
+                    ),
+                "quarantine_deleted_named" to
+                    listOf(
+                        "«%1\$s» se ha borrado de la cuarentena.",
+                        "«%1\$s» has been deleted from the quarantine.",
+                    ),
+                "quarantine_delete_failed_named" to
+                    listOf(
+                        "No se pudo borrar «%1\$s». Si sigue en la cuarentena, inténtalo de nuevo.",
+                        "«%1\$s» could not be deleted. If it is still in the quarantine, try again.",
+                    ),
+                "quarantine_delete_unknown_named" to
+                    listOf(
+                        "EgtKorin no ha podido confirmar si «%1\$s» se ha borrado. Si sigue en la " +
+                            "cuarentena, inténtalo de nuevo.",
+                        "EgtKorin could not confirm whether «%1\$s» was deleted. If it is still in the " +
+                            "quarantine, try again.",
+                    ),
+                "files_late_move_title" to
+                    listOf(
+                        "Sobre un archivo que pediste mover antes",
+                        "About a file you asked to move earlier",
+                    ),
+            )
 
         val MAY_SAY_MALWARE =
             setOf(

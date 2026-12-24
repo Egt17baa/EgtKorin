@@ -27,8 +27,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** Where the quarantine screen reads from and what it may do (the app graph's `Quarantine`; tests pass their own). */
 class QuarantineSources(
@@ -61,24 +63,39 @@ data class QuarantineItem(
      * extension included), unlike [name].
      */
     val saveName: String = name,
+    /** The name as a message says it ([FileTexts.messageName]). */
+    val messageName: String = name,
 )
 
-/** What the last restore or delete did, shown until dismissed. */
+/** What a restore or a delete did, of a file that it names: shown until dismissed. */
 sealed interface QuarantineMessage {
     data class Restored(
         val name: String,
     ) : QuarantineMessage
 
+    /** [name] is the card's title: the sentence does not say it. */
     data class Kept(
+        val name: String,
         val why: String,
     ) : QuarantineMessage
 
-    data object Deleted : QuarantineMessage
+    data class Deleted(
+        val name: String,
+    ) : QuarantineMessage
 
-    data object DeleteFailed : QuarantineMessage
+    data class DeleteFailed(
+        val name: String,
+    ) : QuarantineMessage
 
-    /** A picked file is saved where the user chooses («Guardar como», Task 24). */
-    data object NeedsSaveAs : QuarantineMessage
+    /** The delete threw: nobody knows whether the file is still held. */
+    data class DeleteUnknown(
+        val name: String,
+    ) : QuarantineMessage
+
+    /** A picked file is saved where the user chooses («Guardar como», Task 24); [name] is the card's title. */
+    data class NeedsSaveAs(
+        val name: String,
+    ) : QuarantineMessage
 }
 
 data class QuarantineScreenState(
@@ -88,7 +105,8 @@ data class QuarantineScreenState(
     val highlight: String? = null,
     /** A restore or delete is in flight: every button is disabled. */
     val busy: Boolean = false,
-    val message: QuarantineMessage? = null,
+    /** One per answer, in their order, each until the user closes it. */
+    val messages: List<QuarantineMessage> = emptyList(),
     val unreadable: Boolean = false,
     /**
      * Documents of a «Guardar como» that are not a restored file (a kept restore, or one cut by a dead process) and
@@ -100,7 +118,7 @@ data class QuarantineScreenState(
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
     val onDelete: (String) -> Unit = {},
-    val onDismiss: () -> Unit = {},
+    val onDismiss: (QuarantineMessage) -> Unit = {},
     val onBack: () -> Unit = {},
     /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
     val onSaveAs: (id: String, name: String) -> Unit = { _, _ -> },
@@ -127,10 +145,6 @@ class QuarantineViewModel(
     @Volatile
     private var asked: String? = null
 
-    /** How many times the screen was opened: a call's answer may come after another one. */
-    @Volatile
-    private var openings = 0
-
     init {
         scope.launch { settle() }
         scope.launch {
@@ -148,24 +162,31 @@ class QuarantineViewModel(
     }
 
     /**
-     * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. The message
-     * goes, and the answer still to come of another held file is not said beside [id].
+     * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. A
+     * message, or the answer still to come of another held file, stays: it names its file.
      */
     fun show(id: String?) {
         asked = id
-        openings++
-        mutableState.update { it.copy(highlight = highlightIn(it.items), message = null) }
+        mutableState.update { it.copy(highlight = highlightIn(it.items)) }
     }
 
     private fun highlightIn(items: List<QuarantineItem>): String? = asked?.takeIf { id -> items.any { it.id == id } }
 
     /** «Restaurar», confirmed on this screen. */
     fun restore(id: String) =
-        call("restore", id) {
+        call("restore", id) { name ->
             when (val result = sources.restore(id)) {
-                is RestoreResult.Restored -> QuarantineMessage.Restored(FileTexts.nameOf(result.path))
-                is RestoreResult.Kept -> QuarantineMessage.Kept(result.why)
-                RestoreResult.NeedsSaveAs -> QuarantineMessage.NeedsSaveAs
+                is RestoreResult.Restored -> {
+                    QuarantineMessage.Restored(FileTexts.messageName(File(result.path).name))
+                }
+
+                is RestoreResult.Kept -> {
+                    QuarantineMessage.Kept(name, result.why)
+                }
+
+                RestoreResult.NeedsSaveAs -> {
+                    QuarantineMessage.NeedsSaveAs(name)
+                }
             }
         }
 
@@ -177,33 +198,29 @@ class QuarantineViewModel(
     fun saveAs(
         id: String,
         document: Uri,
-    ) = call("restore", id) {
+    ) = call("restore", id) { name ->
         val outcome = sources.saveAs(id, document)
         addLeftBehind(outcome.leftBehind)
-        val shown =
-            state.value.items
-                .firstOrNull { it.id == id }
-                ?.name
         when (val result = outcome.result) {
             is RestoreResult.Restored -> {
-                QuarantineMessage.Restored(outcome.savedName?.let(FileTexts::shownName) ?: shown.orEmpty())
+                QuarantineMessage.Restored(outcome.savedName?.let(FileTexts::messageName) ?: name)
             }
 
             is RestoreResult.Kept -> {
-                QuarantineMessage.Kept(result.why)
+                QuarantineMessage.Kept(name, result.why)
             }
 
             RestoreResult.NeedsSaveAs, null -> {
-                QuarantineMessage.Kept(RestoreResult.Kept.OTHER)
+                QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER)
             }
         }
     }
 
     /** «Borrar», confirmed on this screen; what a dead process left of a «Guardar como» is settled first. */
     fun delete(id: String) =
-        call("delete", id) {
+        call("delete", id) { name ->
             settle()
-            if (sources.delete(id)) QuarantineMessage.Deleted else QuarantineMessage.DeleteFailed
+            if (sources.delete(id)) QuarantineMessage.Deleted(name) else QuarantineMessage.DeleteFailed(name)
         }
 
     fun dismissLeftBehind() = mutableState.update { it.copy(leftBehind = emptyList()) }
@@ -224,37 +241,51 @@ class QuarantineViewModel(
         mutableState.update { it.copy(leftBehind = it.leftBehind + names.map(FileTexts::shownName)) }
     }
 
-    fun dismissMessage() = mutableState.update { it.copy(message = null) }
+    fun dismissMessage(message: QuarantineMessage) =
+        mutableState.update { it.copy(messages = it.messages.filterNot { said -> said === message }) }
 
-    @Suppress("TooGenericExceptionCaught") // A failure is shown (the file stays), never a crash.
+    /** The name of a file that is not in the list, or whose list was not read yet («Guardar como» after a restart). */
+    @Suppress("TooGenericExceptionCaught") // Without its name the message is still said.
+    private suspend fun storedName(id: String): String {
+        val row =
+            try {
+                sources.rows.firstOrNull()?.firstOrNull { it.id == id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("quarantine: name unreadable", e)
+                null
+            }
+        return FileTexts.messageName(row?.originalName.orEmpty())
+    }
+
+    /** One call at a time. Its answer names the file as it was called when asked: its row may be gone by then. */
+    @Suppress("TooGenericExceptionCaught") // A failure is shown, never a crash.
     private fun call(
         what: String,
         id: String,
-        block: suspend () -> QuarantineMessage,
+        block: suspend (name: String) -> QuarantineMessage,
     ) {
-        if (state.value.busy) return
-        val opening = openings
-        mutableState.update { it.copy(busy = true, message = null) }
+        val now = state.value
+        if (now.busy) return
+        val listed = now.items.firstOrNull { it.id == id }?.messageName
+        mutableState.update { it.copy(busy = true) }
         scope.launch {
+            val name = listed ?: storedName(id)
             val message =
                 try {
-                    block()
+                    block(name)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("quarantine: $what failed", e)
                     if (what == "delete") {
-                        QuarantineMessage.DeleteFailed
+                        QuarantineMessage.DeleteUnknown(name)
                     } else {
-                        QuarantineMessage.Kept(RestoreResult.Kept.OTHER)
+                        QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER)
                     }
                 }
-            mutableState.update {
-                // Opened meanwhile on another file: not said beside it. This one's own row says if it is still held.
-                val beside = asked
-                val other = openings != opening && beside != null && beside != id
-                it.copy(busy = false, message = message.takeUnless { other })
-            }
+            mutableState.update { it.copy(busy = false, messages = it.messages + message) }
         }
     }
 
@@ -267,6 +298,7 @@ class QuarantineViewModel(
             QuarantineItem(
                 id = row.id,
                 name = FileTexts.shownName(row.originalName),
+                messageName = FileTexts.messageName(row.originalName),
                 folder = FileTexts.folderName(row.originalDir),
                 saveName = DisplayText.clean(row.originalName, FALLBACK_SAVE_NAME, MAX_SAVE_NAME),
                 origin = row.origin,

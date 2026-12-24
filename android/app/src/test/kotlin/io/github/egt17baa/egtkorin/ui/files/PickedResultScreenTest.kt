@@ -246,26 +246,36 @@ class PickedResultScreenTest {
 
     @Test
     fun a_moved_file_says_so_and_a_failed_move_says_why() {
+        val moved = result(1, FileVerdict.KNOWN_MALWARE)
+        val failed = result(2, FileVerdict.RISK, canMove = true)
         show(
             PickedResultState(
                 total = 1,
                 analysed = 1,
-                results = listOf(result(1, FileVerdict.KNOWN_MALWARE)),
-                moved = setOf(Uri.parse("content://docs/1")),
-                outcome = FileMoveOutcome.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE),
+                results = listOf(moved, failed),
+                moved = setOf(moved.uri),
+                said =
+                    mapOf(
+                        failed.uri to
+                            MoveMessage(
+                                FileTexts.messageName(failed.name),
+                                FileMoveOutcome.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE),
+                            ),
+                    ),
             ),
         )
-        lazy("El archivo está ahora en la cuarentena.")
-        lazy("no permite borrarlo", substring = true)
-        assertEquals(0, count("Mover a cuarentena"))
+        lazy("«${FileTexts.messageName(moved.name)}» está ahora en la cuarentena.")
+        val name = FileTexts.messageName(failed.name)
+        lazy("No se pudo mover «$name»: EgtKorin no puede borrarlo de la app de la que viene.", substring = true)
+        assertEquals("only the failed one's", 1, count("Mover a cuarentena"))
     }
 
     @Test
     fun a_moved_file_whose_provider_did_not_answer_says_to_delete_it_there() {
         val left = result(1, FileVerdict.KNOWN_MALWARE).copy(sourceLeft = true)
         show(PickedResultState(total = 1, analysed = 1, results = listOf(left), moved = setOf(left.uri)))
-        lazy("El archivo está ahora en la cuarentena.")
-        lazy("hazlo desde la app de la que lo has elegido", substring = true)
+        lazy("está en la cuarentena, pero puede que siga también en la app de la que viene.", substring = true)
+        assertEquals("one sentence, not two", 0, count("EgtKorin no puede borrar este archivo"))
         assertEquals(0, count("Mover a cuarentena"))
     }
 
@@ -316,7 +326,7 @@ class PickedResultScreenTest {
             )
             vm.move(uris.first())
             testScheduler.advanceUntilIdle()
-            assertEquals("nothing shown: nothing to move", null, vm.state.value.outcome)
+            assertTrue("nothing shown: nothing to move", vm.state.value.run { said.isEmpty() && late.isEmpty() })
             assertEquals(null, vm.state.value.moving)
             vm.close()
         }
@@ -394,7 +404,11 @@ class PickedResultScreenTest {
             vm.saveAs(id, document)
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("settle", "saveAs:$id:$document"), calls)
-            assertEquals(QuarantineMessage.Restored("factura.apk"), vm.state.value.message)
+            assertEquals(
+                QuarantineMessage.Restored(FileTexts.messageName("factura.apk")),
+                vm.state.value.messages
+                    .last(),
+            )
 
             outcome =
                 SaveAsOutcome(
@@ -404,7 +418,13 @@ class PickedResultScreenTest {
                 )
             vm.saveAs(id, document)
             testScheduler.advanceUntilIdle()
-            assertEquals(QuarantineMessage.Kept(RestoreResult.Kept.HASH_MISMATCH), vm.state.value.message)
+            val name = FileTexts.messageName(picked().originalName)
+            assertTrue("the extension is kept: $name", name.endsWith(".apk\u2069"))
+            assertEquals(
+                QuarantineMessage.Kept(name, RestoreResult.Kept.HASH_MISMATCH),
+                vm.state.value.messages
+                    .last(),
+            )
             assertEquals(listOf("medio.apk", "factura.apk"), vm.state.value.leftBehind)
             vm.dismissLeftBehind()
             assertTrue(
@@ -417,8 +437,9 @@ class PickedResultScreenTest {
             testScheduler.advanceUntilIdle()
             assertEquals(
                 "a restore that threw: kept",
-                QuarantineMessage.Kept(RestoreResult.Kept.OTHER),
-                vm.state.value.message,
+                QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER),
+                vm.state.value.messages
+                    .last(),
             )
 
             vm.delete(id)

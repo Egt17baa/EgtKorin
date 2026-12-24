@@ -103,6 +103,7 @@ internal fun FileDetailRoute(
             onMove = vm::move,
             onOpenQuarantine = { id -> navigate(Screen(Route.Quarantine, id)) },
             onDismiss = vm::dismissMessage,
+            onDismissLate = vm::dismissLate,
             onBack = back,
         ),
     )
@@ -169,7 +170,7 @@ internal fun PickedResultRoute(
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back))
+    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate))
 }
 
 /**

@@ -220,7 +220,7 @@ class PickedScans internal constructor(
             val files = batch.files.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
             batch.copy(files = files)
         }
-        return held
+        return held.copy(sourceLeft = left)
     }
 
     /** One call at a time, off the main thread. */
