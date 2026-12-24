@@ -10,9 +10,10 @@
 //!   position, or the host is in the shortener, hosting or user content lists, or the message has
 //!   an ask. `part` is the name as written: the sender's, otherwise the first in the text.
 //! - [`SignalCode::AsksAction`] (commit 3): one sentence of the masked text (split at `.`, `!`,
-//!   `?`, `¿`, `¡` and line breaks) holds a word of column A and one of column B of the same
-//!   [`AskClass`], on an item whose host is not official of a brand named for it. `part` is the
-//!   code of the first class in [`AskClass::ALL`] order. Needs no `marcas.json`.
+//!   `?`, `¿`, `¡` and line breaks, but not at the `¡` of «¡one-word!») holds a word of column A and
+//!   one of column B of the same [`AskClass`], on an item whose host is not official of a brand
+//!   named for it. `part` is the code of the first class in [`AskClass::ALL`] order. Needs no
+//!   `marcas.json`.
 //! - [`SignalCode::BrandInPath`]: only on a host of those lists, a piece of the path is a brand
 //!   token: equal, equal after [`skeleton`], or equal once repeated letters are collapsed on both
 //!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal (director §100.2).
@@ -360,7 +361,24 @@ fn is_line_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r') || is_invisible_in_text(c) || is_hangul_filler(c)
 }
 
-/// What ends a sentence for the asks (director §113.1): `.`, `!`, `?`, `¿` and `¡`, except a `.`
+/// `after`, the text after a `¡`, starts with one single word and a `!` («¡retenido!»), with nothing
+/// else between them but characters that do not show. Reads one word at most.
+fn is_one_word_exclaimed(after: &str) -> bool {
+    let after = after.trim_start_matches(is_invisible_in_text);
+    if !after.starts_with(|c: char| is_name_alnum(c) && !is_hangul_filler(c)) {
+        return false;
+    }
+    words(after)
+        .next()
+        .and_then(|word| after.get(word.end..))
+        .is_some_and(|rest| {
+            rest.trim_start_matches(is_invisible_in_text)
+                .starts_with('!')
+        })
+}
+
+/// What ends a sentence for the asks (director §113.1): `.`, `!`, `?`, `¿` and `¡`, except a `¡`
+/// before one single word and its `!` ([`is_one_word_exclaimed`]; that `!` ends it); a `.`
 /// between two ASCII digits (the thousands separator of «1.500 EUR»: (a)); and a line break,
 /// except one between a line that ends in no `.`, `!`, `?` or `:` and a line that starts with a
 /// lowercase letter («Su envío\nestá retenido»: (c), narrowed; a blank line always ends). `i` is
@@ -388,7 +406,8 @@ fn ends_sentence(s: &str, i: usize, c: char) -> bool {
                 || before.ends_with(['\n', '.', '!', '?', ':'])
                 || !after.starts_with(char::is_lowercase)
         }
-        '!' | '?' | '\u{BF}' | '\u{A1}' => true,
+        '\u{A1}' => !is_one_word_exclaimed(s.get(i + c.len_utf8()..).unwrap_or_default()),
+        '!' | '?' | '\u{BF}' => true,
         _ => false,
     }
 }

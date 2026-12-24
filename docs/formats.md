@@ -737,7 +737,8 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
   «1.500 EUR»: §113.1 (a); un solo salto de línea no parte si la línea de antes no acaba en `.`,
   `!`, `?` ni `:` y la de después empieza por minúscula, «Su envío\nestá retenido»: §113.1 (c),
-  estrechada; una línea en blanco siempre parte) tiene una palabra de la columna A y una de la columna B de la
+  estrechada; una línea en blanco siempre parte; un `¡` no parte si le siguen, en la misma línea, una
+  sola palabra y un `!`, «Su paquete ¡retenido!», y ese `!` sí parte) tiene una palabra de la columna A y una de la columna B de la
   **misma** clase: palabras enteras comparadas con `fold_for_match`, las de varias palabras seguidas
   y sin un intervalo tapado en medio. Conjunto **cerrado, en español, compilado en el motor**
   (`check::AskClass::words`), sin canal de datos:
@@ -784,8 +785,9 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   imperativo («… le pide que pague una multa con un enlace, no lo abra») daría «Precaución»: no hay
   regla de negación, que el atacante esquiva («No ignore este aviso: pague ya»; §113.3), ni se calla
   porque el nombre del remitente esté en el dominio (cualquiera puede escribirlo). Otros límites para
-  la lista R: `¿` y `¡` siguen partiendo la frase (§113.1 (b) no entra: «llega mañana ¿Alguna
-  incidencia?» de un mensaje legítimo pediría), así que «Su paquete ¡retenido!» no casa; un salto de
+  la lista R: `¿`, y `¡` ante más de una palabra, siguen partiendo la frase (§113.1 (b) no entra:
+  «llega mañana ¿Alguna incidencia?» de un mensaje legítimo pediría), así que «Su paquete ¡ya
+  retenido!» no casa; un salto de
   línea antes de una línea en mayúscula parte («Su envío\nRetenido en aduanas»); y una palabra partida
   con un signo **visible** («paq-uete», «p.a.q.u.e.t.e», «Su paquete. Retenido») no casa, igual que
   los nombres de marca (revisión m-4). Se ve en pantalla, y ninguna regla de palabras enteras lo
