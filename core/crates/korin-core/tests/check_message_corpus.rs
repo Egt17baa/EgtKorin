@@ -68,10 +68,11 @@ const LEGIT_PENDING: [(&str, &str); 0] = [];
 /// each still gives exactly that code, with that `part`, and the message is «Precaución», never
 /// «Peligro» (director §93.2 and §113.2: real messages use these forms too; no negation rule and no
 /// silence by the sender's name in the domain).
-const LIMIT_ROWS: [(&str, SignalCode, &str); 3] = [
+const LIMIT_ROWS: [(&str, SignalCode, &str); 4] = [
     ("LV02", SignalCode::AsksAction, "delivery"),
     ("LV05", SignalCode::AsksAction, "account"),
     ("LV09", SignalCode::AsksAction, "money"),
+    ("LB64", SignalCode::AsksAction, "account"),
 ];
 
 fn kfl(entries: &[(String, MatchKind)]) -> Vec<u8> {

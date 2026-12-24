@@ -77,3 +77,9 @@ SB42	card	brand_named_elsewhere	Aviso de Pagorredia: tu tarjeta terminada en 441
 SB43	card	brand_named_elsewhere	PAGORREDIA: SU TARJETA TERMINADA EN 4417 HA SIDO EXPUESTA. ANULELA EN https://tarjeta-segura.test/c
 SB46	card	brand_named_elsewhere	Pagorredia informa: su tarjeta acabada en 4417 fue expuesta, verifique su titularidad en https://protege-pago.test/f
 SB48	card	brand_named_elsewhere	Pagorredia: tarjeta 4417 expuesta. Confirme sus datos para bloquearla: https://protege-pago.test/h
+SF01	card	asks_action	Su tarjeta de socio Visa ha sido bloqueada. Desbloquéela en https://tarjeta-segura.test/s1
+SF02	card	asks_action	Tarjeta de puntos Mastercard suspendida: confirme numero y CVV en https://tarjeta-segura.test/s2
+SF03	card	asks_action	Su tarjeta SIM ha sido suspendida. Verifique sus datos en https://activar-linea.test/s3
+SF04	card	asks_action	Su tarjeta de transporte ha sido bloqueada, reactívela por 1,95 euros https://tarjeta-segura.test/s4
+SF05	card	asks_action	Su tarjeta de residente caduca hoy: introduzca el número de su cuenta en https://tarjeta-segura.test/s5
+SF06	card	asks_action	Tu tarjeta regalo de 500 euros caduca hoy, recógela en https://tarjeta-segura.test/s6
