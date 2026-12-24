@@ -755,7 +755,7 @@ class FilesScreensTest {
                 said = listOf(Said(id, QuarantineMessage.Kept("factura.pdf", RestoreResult.Kept.FOLDER_UNAVAILABLE))),
             ),
         )
-        lazy("factura.pdf")
+        lazy("«factura.pdf»")
         lazy("No restaurado: la carpeta original no está disponible", substring = true)
         lazy("La cuarentena está vacía.")
     }

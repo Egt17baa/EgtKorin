@@ -22,6 +22,27 @@ class MessageNameTest {
     }
 
     @Test
+    fun marks_that_look_like_quotes_do_not_close_them_either() {
+        val closing = listOf("\uFF02", "⟩⟩", "\u3009\u3009", "\u232A\u232A", "❯❯", "⪢", ">>", "\uFF1E\uFF1E")
+        val opening = listOf("⟨⟨", "\u3008\u3008", "\u2329\u2329", "❮❮", "⪡", "<<", "\uFF1C\uFF1C")
+        for (quote in closing + opening) assertEquals(quote, "a'b.apk", said("a${quote}b.apk"))
+        assertEquals("one alone is no quote", "a > b.apk", said("a > b.apk"))
+    }
+
+    /** Drawn as nothing, or over our own quote. */
+    @Test
+    fun what_cannot_be_seen_goes_and_a_name_does_not_start_with_a_mark() {
+        assertEquals("ab.apk", said("\u3164a\u2800b.apk"))
+        assertEquals("a.apk", said("\u0338\u20DDa.apk"))
+        assertEquals("a.apk", said("\u3164\u0338 \u0301a.apk"))
+        assertEquals("a mark on a letter stays", "e\u0301.apk", said("e\u0301.apk"))
+        for (nothing in listOf("\u3164", "\u2800\u2800", "\u0301")) {
+            assertEquals("?", said(nothing))
+            assertEquals("?", FileTexts.shownName(nothing))
+        }
+    }
+
+    @Test
     fun direction_marks_go_and_only_our_isolate_stays() {
         val marks = "\u200E\u200F\u061C\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
         assertEquals("facturafdp.apk", said("factura${marks}fdp.apk"))

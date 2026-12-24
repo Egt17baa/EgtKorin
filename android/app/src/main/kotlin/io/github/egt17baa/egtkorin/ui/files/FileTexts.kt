@@ -54,8 +54,15 @@ object FileTexts {
     /** How much of the end of a long name [messageName] keeps. */
     private const val NAME_END = 15
 
-    /** The quotes of the texts, in both languages, and the characters that look like them. */
-    private val QUOTES = Regex("[«»‹›≪≫⟪⟫《》“”„‟\"]")
+    /** The quotes of the texts, in both languages, and the characters that look like them, alone or two together. */
+    private val QUOTES =
+        Regex("[«»‹›≪≫⟪⟫《》⪡⪢“”„‟\"\uFF02]|[<\uFF1C⟨\u2329\u3008❮❬❰]{2,}|[>\uFF1E⟩\u232A\u3009❯❭❱]{2,}")
+
+    /** Characters that are drawn as nothing and are not format characters: the Hangul fillers and the braille blank. */
+    private val BLANK = Regex("[\u115F\u1160\u3164\uFFA0\u2800]")
+
+    /** Marks that would be drawn over what comes before the name, and the spaces between them. */
+    private val LEADING_MARKS = Regex("^[\\p{M}\\s]+")
 
     /**
      * The verdict's title. Only a hash match says «Coincide con malware conocido»; an incomplete analysis without a
@@ -236,7 +243,13 @@ object FileTexts {
         }
 
     /** A name chosen by someone else (legal opinion C1): one clean line of at most 40 characters. */
-    fun shownName(name: String): String = DisplayText.clean(name, NO_NAME, MAX_NAME)
+    fun shownName(name: String): String = DisplayText.clean(visible(name), NO_NAME, MAX_NAME)
+
+    /** [name] on one line without what cannot be seen, nor the marks it starts with; empty if nothing is left. */
+    private fun visible(name: String): String {
+        val line = DisplayText.clean(name.replace(BLANK, ""), "", Int.MAX_VALUE)
+        return line.replace(LEADING_MARKS, "")
+    }
 
     /**
      * [name] as a message says it inside its own sentence: cleaned as [shownName] does; its quotes become `'`, so that
@@ -244,7 +257,7 @@ object FileTexts {
      * what matters most; and its direction is isolated from the sentence's.
      */
     fun messageName(name: String): String {
-        val clean = DisplayText.clean(name, NO_NAME, Int.MAX_VALUE).replace(QUOTES, "'")
+        val clean = visible(name).ifEmpty { NO_NAME }.replace(QUOTES, "'")
         val length = clean.codePointCount(0, clean.length)
         if (length <= MAX_NAME) return isolated(clean)
         val head = clean.substring(0, clean.offsetByCodePoints(0, MAX_NAME - 1 - NAME_END))

@@ -113,7 +113,7 @@ class QuarantineMessagesTest {
         assertEquals(listOf(kept), vm.state.value.messages)
         rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
         rule.waitForIdle()
-        assertTrue("its name is the title", drawn(ONE_APK) && drawn("No restaurado."))
+        assertTrue("its name is the title, quoted", drawn("«$ONE_APK»") && drawn("No restaurado."))
     }
 
     /** «Guardar como» may answer in a new process, before the list was read: its file is named all the same. */

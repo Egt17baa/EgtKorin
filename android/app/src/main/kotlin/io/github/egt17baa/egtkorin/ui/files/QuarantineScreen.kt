@@ -153,12 +153,12 @@ private fun messageText(message: QuarantineMessage): String =
         is QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
     }
 
-/** The file's name, for the sentences that do not say it. */
+/** The file's name, for the sentences that do not say it: between the quotes that it cannot close. */
 private fun messageTitle(message: QuarantineMessage): String? =
     when (message) {
-        is QuarantineMessage.Kept -> message.name
+        is QuarantineMessage.Kept -> "«${message.name}»"
 
-        is QuarantineMessage.NeedsSaveAs -> message.name
+        is QuarantineMessage.NeedsSaveAs -> "«${message.name}»"
 
         is QuarantineMessage.Restored,
         is QuarantineMessage.Deleted,
