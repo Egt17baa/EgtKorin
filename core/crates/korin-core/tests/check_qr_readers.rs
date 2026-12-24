@@ -642,6 +642,12 @@ fn an_address_that_a_code_declares_is_never_good_without_its_card() {
         card("URL;TYPE=WORK\nNOTE:ejemplo.test @3232235777/"),
         card("URL;X=a\nNOTE:https://ejemplo.test\\nx@otro.test/"),
         card("item1.tel;X=a\nNOTE:600"),
+        // After a name, a line with no `:` or an empty one, and a `URL` that is folded: Android 3.0.
+        card("Casa\n URL:\n 192.168.1.1"),
+        card("Casa\n\tURL:\r\n\r\n\t192.168.1.1"),
+        card("Casa\n URL:banco.test\\\n n@3232235777"),
+        card("ADR:a\nFOO\n\n U\n\n RL:banco.test\t@\t3232235777/"),
+        card("FOO\n\n U\n\n RL:banco.test@otro.test/"),
         // Another `URL:` in a field: ZXing.
         "MECARD:N:Ana;NOTE:url:banco.test/URL:banco.test\t@\t3232235777/;;".into(),
         "MECARD:N:Ana;NOTE:url:ejemplo.test/URL:ot\nro.test/;;".into(),

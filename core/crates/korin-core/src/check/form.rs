@@ -588,28 +588,24 @@ fn joined_lines(text: &str) -> Vec<String> {
     out
 }
 
-/// The lines of `text`, a card, that start with a blank and go on with nothing, as after a name with no
-/// value: each one alone, and the ones after an empty line with the next ones.
+/// The lines of `text`, a card, that start with a blank and go on with nothing, as after a name with a
+/// line that has no `:`: each one alone, and with the next ones if the name ends before it, that is after
+/// an empty line or at a `:`.
 fn lines_after_nothing(text: &str) -> Vec<String> {
     let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split(ENDS).collect();
     let mut out: Vec<String> = Vec::new();
-    let mut joined = None;
     let mut after_empty = true;
-    for line in text.split(ENDS) {
-        if let Some(more) = line.strip_prefix(BLANKS) {
-            out.push(line.to_string());
-            if after_empty {
-                out.extend(joined.replace(String::new()));
+    for (n, line) in lines.iter().enumerate() {
+        if line.starts_with(BLANKS) {
+            out.push((*line).to_string());
+            if after_empty || line.contains(':') {
+                let next = lines.iter().skip(n).filter(|line| !line.is_empty());
+                out.push(next.map_while(|line| line.strip_prefix(BLANKS)).collect());
             }
-            if let Some(joined) = &mut joined {
-                joined.push_str(more);
-            }
-        } else {
-            out.extend(joined.take());
         }
         after_empty = line.is_empty();
     }
-    out.extend(joined);
     out
 }
 

@@ -535,14 +535,21 @@ fn urls_of_android(card: &str) -> Vec<String> {
         .split(['\n', '\r'])
         .filter(|line| line.starts_with([' ', '\t']));
     new.extend(alone.map(str::to_string));
-    // One after an empty line goes on with nothing, and the next ones go on with it.
+    // `N` and `ADR` take the next lines up to an empty one, or to one with a `:`, that they leave. The
+    // property that is read then has the lines with a blank from there on, and no empty one ends it.
     let card = card.replace("\r\n", "\n").replace('\r', "\n");
-    for part in card.split("\n\n") {
-        let part = part.trim_start_matches('\n');
-        let folds = part
-            .split('\n')
-            .take_while(|line| line.starts_with([' ', '\t']));
-        new.push(folds.map(|line| &line[1..]).collect());
+    let lines: Vec<&str> = card.split('\n').collect();
+    for (at, line) in lines.iter().enumerate() {
+        if line.is_empty() || line.contains(':') {
+            let mut property = String::new();
+            for line in lines[at..].iter().filter(|line| !line.is_empty()) {
+                let Some(more) = line.strip_prefix([' ', '\t']) else {
+                    break;
+                };
+                property.push_str(more);
+            }
+            new.push(property);
+        }
     }
     let new = urls_of(&new).into_iter().map(|value| unescaped_new(&value));
     let old = urls_of(&old).into_iter();

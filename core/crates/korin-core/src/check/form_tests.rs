@@ -134,7 +134,8 @@ fn the_forms_are_the_ones_of_the_model_in_every_text() {
 fn a_long_text_with_a_form_takes_no_long() {
     let start = Instant::now();
     for part in [
-        "=", "=\n", "=3D", "= ", "=\\", "%25", "=\n\n", "\n ", "=0D", "FN:\n", "BEGIN:V",
+        "=", "=\n", "=3D", "= ", "=\\", "%25", "=\n\n", "\n ", "=0D", "FN:\n", "BEGIN:V", "\n :",
+        "\n URL:", "N:",
     ] {
         for end in ["", "g", "BEGIN:VCARD"] {
             let text = part.repeat(4096 / part.len()) + end;
