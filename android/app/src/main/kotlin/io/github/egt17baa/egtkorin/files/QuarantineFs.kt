@@ -19,7 +19,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.SyncFailedException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
@@ -137,8 +136,8 @@ interface QuarantineFs {
     ): Long?
 
     /**
-     * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it and closes it, failing if any of
-     * that fails: a provider may commit only on close. Only for a document [documentSize] gave as empty. [opened]
+     * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it ([syncOrPipe]) and closes it,
+     * failing if any of that fails: a provider may commit only on close. Only for a document [documentSize] gave as empty. [opened]
      * runs once the document is open for writing, before its first byte; if it throws, nothing is written. Another
      * app's provider: only ever called through [BoundedCalls], outside the quarantine's lock, with [signal] cancelled
      * past its deadline.
@@ -168,6 +167,12 @@ interface DocumentWrite {
     /** Right after the document was opened for writing (a `"wt"` open has truncated it), before its first byte. */
     fun opened()
 
+    /** Right after the write ended, before the document is read back: [whole] if nothing of it failed. Never throws. */
+    fun closed(
+        whole: Boolean,
+        signal: CancellationSignal,
+    )
+
     companion object {
         /** Told nothing. */
         val NONE: DocumentWrite =
@@ -175,9 +180,23 @@ interface DocumentWrite {
                 override fun opening() = Unit
 
                 override fun opened() = Unit
+
+                override fun closed(
+                    whole: Boolean,
+                    signal: CancellationSignal,
+                ) = Unit
             }
     }
 }
+
+/** Runs [sync]; a descriptor that cannot be synced (`EINVAL`: a pipe) is let go, any other failure is thrown. */
+internal fun syncOrPipe(sync: () -> Unit) =
+    try {
+        sync()
+    } catch (e: ErrnoException) {
+        if (e.errno != OsConstants.EINVAL) throw e
+        safeLog("quarantine: document cannot be synced", e)
+    }
 
 /** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
 enum class FsFailure { NO_SPACE, READ_ONLY, NO_PERMISSION, OTHER }
@@ -274,12 +293,7 @@ class AndroidQuarantineFs(
             val out = FileOutputStream(p.fileDescriptor)
             FileInputStream(from).use { it.copyTo(out) }
             out.flush()
-            try {
-                p.fileDescriptor.sync()
-            } catch (e: SyncFailedException) {
-                // A pipe cannot be synced; reading the document back (hashDocument) checks what was kept.
-                safeLog("quarantine: document not synced", e)
-            }
+            syncOrPipe { Os.fsync(p.fileDescriptor) }
         }
     }
 

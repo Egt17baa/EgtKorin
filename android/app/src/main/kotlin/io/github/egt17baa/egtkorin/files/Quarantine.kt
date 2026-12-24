@@ -220,17 +220,20 @@ class Quarantine(
      * Task 24, I1): (1) under the lock the row turns `RESTORING` (no other operation touches it then) once its copy
      * has the held hash; (2) without the lock, the copy is written into the document and read back through [foreign],
      * within [saveBudgetMs] (past it: abandoned, [RestoreResult.Kept.OTHER]); (3) under the lock again the row turns
-     * `DELETING` (committed) only if the document read back whole, else back to `HELD`. A process that dies in (2)
-     * leaves a `RESTORING` row without a target, which the start-up recovery returns to `HELD`: the copy stays, and
-     * the «Guardar como» journal deletes (or reports) the partial document.
+     * `DELETING` (committed) only if every step of the write went well and the document read back whole, else back to
+     * `HELD`; a commit that the store refuses is not tried again. A process that dies in (2) leaves a `RESTORING` row
+     * without a target, which the start-up recovery returns to `HELD`: the copy stays, and the «Guardar como» journal
+     * tells of the document.
      *
      * The document may be one that already exists (the picker can return a file the user chose to overwrite; audit
      * DNH-M3): it is written into only if its provider gives its size as 0, else the result is
      * [RestoreResult.Kept.DOCUMENT_NOT_EMPTY] and it is never opened for writing. [write] is told right before it
-     * is opened for writing and once it is open (on [foreign]'s thread); if it throws, nothing is written.
+     * is opened for writing and once it is open (if it throws, nothing is written), and when the write ended (on
+     * [foreign]'s thread).
      *
-     * The caller deletes the document **only** if it was open for writing ([DocumentWrite.opened]) and the result
-     * is [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an
+     * The caller deletes the document **only** if it was open for writing ([DocumentWrite.opened]), it is still what
+     * the write left ([DocumentWrite.closed]) and the result is [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs];
+     * never on [RestoreResult.Restored] and never on an
      * exception: once the document reads back whole the copy may already be gone, and an exception says nothing about
      * the document.
      */
@@ -255,7 +258,7 @@ class Quarantine(
                 try {
                     commitSaveAs(claimed.row, written)
                 } catch (e: Exception) {
-                    settled(e) { commitSaveAs(claimed.row, written) }
+                    settled(e) { settleSaveAs(id, written ?: RestoreResult.Kept.OTHER) }
                 } finally {
                     savingAs -= id
                 }
@@ -275,20 +278,6 @@ class Quarantine(
             } catch (e: Exception) {
                 settled(e) { settleDelete(id) }
             }
-        }
-
-    /**
-     * Finishes the «Guardar como» restore of the held picked file [id] that did not commit, although its document holds
-     * the file whole ([SaveAsRestore] has just compared them): the copy goes. False, and nothing changes, if it is not
-     * held (any more) or its copy no longer has its hash.
-     */
-    suspend fun finishSaved(id: String): Boolean =
-        guardedOperation {
-            val row = dao.get(id)?.takeIf { it.state == QuarantineState.HELD }
-            if (row == null || !sameHash(fs.hash(stored(row)), row.sha256)) return@guardedOperation false
-            dao.upsert(row.copy(state = QuarantineState.DELETING))
-            afterCommit { recoverDelete(row) }
-            true
         }
 
     /** Where [row]'s file is kept: only to be read. */
@@ -930,27 +919,40 @@ class Quarantine(
                 return RestoreResult.Kept.OTHER
             }
         // Review C1: the copy goes only once the document, closed and committed, reads back whole.
-        return if (sameHash(readBack, row.sha256)) null else RestoreResult.Kept.HASH_MISMATCH
+        return if (sameHash(readBack, row.sha256)) null else RestoreResult.Kept.OTHER
     }
 
-    /**
-     * Step 3 of [restoreTo], under [lock]: committed if [keptWhy] is null, else the row is `HELD` again. Run again
-     * after a write that threw: a document that read back whole is never given up for it.
-     */
+    /** Step 3 of [restoreTo], under [lock]: committed if [keptWhy] is null, else the row is `HELD` again. */
     private suspend fun commitSaveAs(
         claimed: QuarantineEntity,
         keptWhy: String?,
     ): RestoreResult {
         val row = checkNotNull(dao.get(claimed.id)) { "a claimed row is gone" }
-        if (keptWhy != null) {
-            backToHeld(row)
-            return kept(keptWhy)
+        if (keptWhy == null && commit(row)) {
+            // Committed (re-review N1): nothing below may turn this into an exception. A copy or row that cannot go now
+            // stays DELETING, and the next start finishes it; the document is saved.
+            afterCommit { recoverDelete(row) }
+            return RestoreResult.Restored("")
         }
-        dao.upsert(row.copy(state = QuarantineState.DELETING))
-        // Committed (re-review N1): nothing below may turn this into an exception. A copy or row that cannot go now
-        // stays DELETING, and the next start finishes it; the document is saved.
-        afterCommit { recoverDelete(row) }
-        return RestoreResult.Restored("")
+        backToHeld(row)
+        return kept(keptWhy ?: RestoreResult.Kept.OTHER)
+    }
+
+    /**
+     * What a step 3 that threw left, by its row, which nothing else touches meanwhile: gone or `DELETING`, it was
+     * committed; `RESTORING`, it was not, and it never is now.
+     */
+    private suspend fun settleSaveAs(
+        id: String,
+        keptWhy: String,
+    ): RestoreResult {
+        val row = dao.get(id)
+        if (row == null || row.state == QuarantineState.DELETING) {
+            if (row != null) afterCommit { recoverDelete(row) }
+            return RestoreResult.Restored("")
+        }
+        if (row.state == QuarantineState.RESTORING) backToHeld(row)
+        return kept(keptWhy)
     }
 
     // --- Deleting ---
@@ -1187,7 +1189,8 @@ private class DocumentNotEmpty : Exception("document not empty")
 /**
  * Writes [from] into [document] and returns its hash read back, only if the provider gives the document's size as 0
  * (audit DNH-M3; Invariant #1: an unknown size is not «empty»): else [DocumentNotEmpty], never opened for writing.
- * [write] is told right before the open and once the document is open; if it throws, nothing is written.
+ * [write] is told right before the open and once the document is open (if it throws, nothing is written), and when the
+ * write ended.
  */
 private fun QuarantineFs.writeIntoEmpty(
     document: Uri,
@@ -1198,6 +1201,12 @@ private fun QuarantineFs.writeIntoEmpty(
     if (documentSize(document, signal) != 0L) throw DocumentNotEmpty()
     signal.throwIfCanceled()
     write.opening()
-    writeDocument(document, from, signal, write::opened)
+    var whole = false
+    try {
+        writeDocument(document, from, signal, write::opened)
+        whole = true
+    } finally {
+        write.closed(whole, signal)
+    }
     return hashDocument(document, signal)
 }

@@ -439,7 +439,6 @@ class AppGraph(
             restoreTo = quarantine::restoreTo,
             documents = AndroidSaveAsDocuments(appContext.contentResolver),
             held = quarantine::storedFile,
-            finish = quarantine::finishSaved,
         )
     }
 

@@ -793,7 +793,7 @@ class QuarantineTest {
             val id = (movePicked().first as MoveResult.Moved).id
             val doc = document()
             fs.documentReadBack = { sha("what the provider kept") }
-            assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), quarantine().restoreTo(id, doc))
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), quarantine().restoreTo(id, doc))
             assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
             assertEquals(CONTENT, stored(dao.get(id)!!).readText())
         }
