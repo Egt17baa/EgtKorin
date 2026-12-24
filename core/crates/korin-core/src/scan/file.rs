@@ -936,9 +936,9 @@ fn is_mbr(h: &[u8]) -> bool {
     else {
         return false;
     };
-    let entries = || table.chunks_exact(16);
-    let is_used = |e: &[u8]| e[4] != 0;
-    let is_sound = |e: &[u8]| {
+    let entries = || table.as_chunks::<16>().0.iter();
+    let is_used = |e: &[u8; 16]| e[4] != 0;
+    let is_sound = |e: &[u8; 16]| {
         if is_used(e) {
             matches!(e[0], 0 | 0x80) && e[8..12] != [0; 4] && e[12..16] != [0; 4]
         } else {
