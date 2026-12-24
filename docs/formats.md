@@ -629,26 +629,33 @@ en este orden:
   `particulares`, `reactivar`, `recibo`, `recibos`, `reembolso`, `reembolsos`, `renovacion`, `renovar`,
   `renueva`, `sancion`, `sanciones`, `secure`, `sede`, `seguimiento`, `segura`, `seguridad`, `seguro`,
   `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`, `tramites`, `valida`, `validacion`,
-  `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No está ninguna palabra que un sitio de otra
-  persona lleve pegada a un token (`online`, `app`, `net`, `login`, `web`, `info`, `movil`, `portal`,
-  `ayuda`…). Tokens que nunca se leen pegados, porque también son palabras corrientes, lugares o apellidos,
-  o porque forman parte de nombres de muchas clases: `amazon`, `bookingcom`, `cajamar`, `cajarural`,
-  `google`, `guardiacivil`, `lacaixa`, `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`,
+  `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No están las que muchos sitios de otras
+  personas llevan pegadas a un token (`online`, `app`, `net`, `login`, `web`, `info`, `movil`, `portal`,
+  `ayuda`…). Algunas de la lista también las usa algún sitio de otra persona: esas formas salen una a una
+  (abajo). Tokens que nunca se leen pegados, porque también son palabras corrientes, lugares o apellidos, o
+  porque forman parte de nombres de muchas clases: `amazon`, `bookingcom`, `cajamar`, `cajarural`, `google`,
+  `guardiacivil`, `lacaixa`, `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`,
   `sabadell`, `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`,
   `twitter`, `vodafone`. Partes que tampoco dan señal, porque ese nombre ya lo tiene alguien, que puede ser
-  la propia marca, con web o sin ella: `abancacuenta`, `abancatarjetas`, `accountpaypal`, `aduanascorreos`,
-  `airbnbsupport`, `cetelemclientes`, `clientesantander`, `clientescofidis`, `clientesnaturgy`,
-  `cuentaabanca`, `cuentasabanca`, `dropboxsupport`, `enviosdhlexpress`, `facturawhatsapp`,
-  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`, `instagramsupport`,
-  `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`, `microsoftsupport`,
-  `microsoftverify`, `naturgyclientes`, `office365support`, `paypalsupport`, `paypalverify`,
-  `renuevamovistar`, `santandercuenta`, `securehotmail`, `seguridadsantander`, `seguroabanca`,
-  `soportemicrosoft`, `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`,
-  `verifyhotmail`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`, `whatsappverify` (solo la forma
-  escrita aquí: en el otro orden, si no está también aquí, sí dan señal). Todos esos nombres, si son falsos,
-  no se ven por este motivo; tampoco `dgt` pegado a una palabra (`dgtmulta.test`, `multasdgt.test`), porque
-  sus tres letras están en los nombres de varios sitios que no son de la marca; tampoco se ve el nombre en
-  medio, ni pegado a una palabra que no está en la lista.
+  la propia marca, con web o sin ella: `abancacuenta`, `abancaparticulares`, `abancatarjetas`,
+  `accesoswhatsapp`, `accountpaypal`, `aduanascorreos`, `airbnbsupport`, `cetelemclientes`,
+  `clientesantander`, `clientescofidis`, `clientesnaturgy`, `cuentaabanca`, `cuentahotmail`,
+  `cuentasabanca`, `dropboxsupport`, `enviosdhlexpress`, `facebookaccount`, `facturawhatsapp`,
+  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`, `instagramaccount`,
+  `instagramsupport`, `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`,
+  `microsoftsecure`, `microsoftsupport`, `microsoftverify`, `naturgyclientes`, `office365support`,
+  `particularesabanca`, `paypalaccount`, `paypalsecure`, `paypalsupport`, `paypalverify`, `renuevamovistar`,
+  `repsolfacturas`, `santandercuenta`, `securefacebook`, `securehotmail`, `securemicrosoft`, `securepaypal`,
+  `seguridadsantander`, `seguroabanca`, `soportemicrosoft`, `supportinstagram`, `supportlinkedin`,
+  `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`, `verifyhotmail`, `verifyinstagram`,
+  `verifypaypal`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`, `whatsappsupport`, `whatsappverify`
+  (solo la forma escrita aquí: en el otro orden, si no está también aquí, sí dan señal). Todos esos nombres,
+  si son falsos, no se ven por este motivo; tampoco `dgt` pegado a una palabra (`dgtmulta.test`,
+  `multasdgt.test`), porque sus tres letras están en los nombres de varios sitios que no son de la marca;
+  tampoco se ve el nombre en medio, ni pegado a una palabra que no está en la lista. Quién tiene cada nombre
+  (cada token con cada palabra, en los dos órdenes) se buscó en siete terminaciones: `.es`, `.com`, `.net`,
+  `.org`, `.eu`, `.info` y `.cat`. En otra, o con dos palabras o cifras, no se ha mirado: puede salir un
+  aviso en un sitio que no es una estafa.
   Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es

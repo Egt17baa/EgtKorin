@@ -187,6 +187,8 @@
 | `caixabank` | `lacaixa.es` | <https://lacaixa.es/> | 2026-12-22 | la zona la responden, entre otros, ns1 y ns2.lacaixa.com, los mismos que responden caixabank.es y caixabank.com; además, redirige (301) a www.caixabank.cat/index_ca.html |
 | `caixabank` | `caixabankfactura.com` | <https://www.caixabankfactura.com/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» y «CaixaBankFactura» en el título |
 | `caixabank` | `caixabankfactura.es` | <https://www.caixabankfactura.es/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.es; sirve la misma página que caixabankfactura.com |
+| `caixabank` | `caixabankfactura.cat` | <https://www.caixabankfactura.cat/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» en el título |
+| `caixabank` | `caixabankfactura.net` | <https://www.caixabankfactura.net/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» en el título |
 | `sabadell` | `bancsabadell.com` | <https://www.bancsabadell.com/bsnacional/es/> | 2026-12-22 | página de inicio de la banca del titular |
 | `sabadell` | `bancosabadell.com` | <https://bancosabadell.com/> | 2026-12-22 | redirige a www.bancsabadell.com/bsnacional/es/ |
 | `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -286,6 +288,9 @@
 | `facebook` | `facebook.com` | <https://www.facebook.com/> | 2026-12-22 | página de acceso «Facebook - log in or sign up» |
 | `facebook` | `facebooksupport.com` | <https://www.facebook.com/> | 2026-12-24 | la zona de facebooksupport.com la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
 | `facebook` | `supportfacebook.com` | <https://www.facebook.com/> | 2026-12-24 | la zona de supportfacebook.com la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
+| `facebook` | `facebooksupport.net` | <https://facebooksupport.net/> | 2026-12-24 | la zona la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com; además, redirige a www.facebook.com/help |
+| `facebook` | `facebooksupport.org` | <https://www.facebook.com/> | 2026-12-24 | la zona de facebooksupport.org la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
+| `facebook` | `supportfacebook.net` | <https://www.facebook.com/> | 2026-12-24 | el registro de supportfacebook.net la delega en a, b, c y d.ns.facebook.com, los mismos que responden facebook.com; sin web en la fecha |
 | `instagram` | `instagram.com` | <https://www.instagram.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `whatsapp` | `whatsapp.com` | <https://www.whatsapp.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título; «© WhatsApp LLC» |
 | `tiktok` | `tiktok.com` | <https://www.tiktok.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -340,6 +345,9 @@
 | `endesa` | `endesaclientes.es` | <https://endesaclientes.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
 | `endesa` | `endesamovil.es` | <https://endesamovil.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
 | `endesa` | `endesapagos.es` | <https://endesapagos.es/> | 2026-12-24 | la zona la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; además, redirige a www.endesa.com |
+| `endesa` | `endesacliente.net` | <https://www.endesa.com/> | 2026-12-24 | la zona de endesacliente.net la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; sin web en la fecha |
+| `endesa` | `endesaclientes.net` | <https://www.endesa.com/> | 2026-12-24 | la zona de endesaclientes.net la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; sin web en la fecha |
+| `endesa` | `endesaclientes.org` | <https://www.endesa.com/> | 2026-12-24 | la zona de endesaclientes.org la responden bdnsibal y cdnsibal.endesa.es, los mismos que responden endesa.es; sin web en la fecha |
 | `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-22 | redirige a www.naturgy.es/hogar, con la marca en el título («… \| Naturgy») |
 | `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
 | `naturgy` | `naturgy.com.ar` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.ar como su sitio en ese país |
