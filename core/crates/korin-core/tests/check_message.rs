@@ -539,6 +539,49 @@ fn brand_in_path_with_repeated_letters() {
     }
 }
 
+/// A name written with `%XX` (up to three times over) or with characters that do not show is read
+/// as it shows, and the part has none of them.
+#[test]
+fn brand_in_path_reads_escapes_and_invisible_characters() {
+    for (path, piece) in [
+        ("%70aquetix", "paquetix"),
+        ("%2570aquetix", "paquetix"),
+        ("%252570aquetix", "paquetix"),
+        ("paque%E2%80%8Btix", "paquetix"),
+        ("paque\u{200B}tix", "paquetix"),
+        ("paque%25E2%2580%258Btix", "paquetix"),
+        ("%E2%80%AEpaquetix", "paquetix"),
+        ("paque%00tix%0A", "paquetix"),
+        ("pa%71uet%C3%ADx", "paquet\u{ed}x"),
+        ("%70ppaquetix-pago", "pppaquetix"),
+        ("x%2Fpaquetix%2Dpago", "paquetix"),
+        ("%FF/%70aquetix", "paquetix"),
+        ("PAQUE%74IX", "PAQUEtIX"),
+    ] {
+        let report = check_default(&format!("https://corto.test/{path}"));
+        assert_eq!(
+            part(&report.items[0], SignalCode::BrandInPath),
+            piece,
+            "{path}"
+        );
+    }
+    for path in [
+        "%25252570aquetix",
+        "%70aquetix%FF",
+        "paque%20tix",
+        "%7aquetix",
+        "paquetix%",
+        "a?%70aquetix",
+        "%E2%80%8B",
+    ] {
+        let report = check_default(&format!("https://corto.test/{path}"));
+        assert!(!has(&report.items[0], SignalCode::BrandInPath), "{path}");
+    }
+    // Only a reason more, never on another host.
+    let report = check_default("https://periodico.test/%70aquetix");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
 /// §100.2: a 3-character token matches a path part only exactly.
 #[test]
 fn brand_in_path_three_letter_token_is_exact_only() {

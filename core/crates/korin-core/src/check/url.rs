@@ -452,7 +452,7 @@ fn query_range(input: &str, from: usize) -> Option<Range<usize>> {
 }
 
 /// The URL Standard's percent-decode: `%XX` with two hex digits is the byte; any other `%` stays.
-fn percent_decode(input: &[u8]) -> Cow<'_, [u8]> {
+pub(super) fn percent_decode(input: &[u8]) -> Cow<'_, [u8]> {
     if !input.contains(&b'%') {
         return Cow::Borrowed(input);
     }

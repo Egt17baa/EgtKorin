@@ -634,7 +634,7 @@ en este orden:
   (`CheckLimits::part_bytes`), cortado en un límite de carácter: el esquema (`scheme_*`, `http`), el
   puerto (`port`), el host ASCII (`ip_host`, `punycode`, `long_host`), la etiqueta tal como se muestra
   (`mixed_script`, `confusable_brand`, `brand_in_domain`), el nombre de la marca tal como está escrito
-  en el mensaje (`brand_named_elsewhere`), la pieza de la ruta tal como está escrita (`brand_in_path`),
+  en el mensaje (`brand_named_elsewhere`), la pieza de la ruta con sus `%XX` leídos y sin caracteres que no se ven (`brand_in_path`),
   el código de la clase de la petición (`asks_action`: `health_card`, `delivery`, `account`, `money`)
   o el host tal como se
   muestra (las demás; en `userinfo`, el host de verdad, el que va tras la última `@`, nunca lo que va
@@ -728,11 +728,13 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   exacta). La ruta (sin consulta ni fragmento) se parte por `/` y `\`, cada trozo por `.`; cada pieza,
   y si tiene `-` cada parte entre guiones, se compara en minúsculas ASCII con todos los `tokens` de
   todas las marcas: igual; o igual tras `skeleton`; o igual tras quitar letras repetidas seguidas a los
-  dos lados (`pppaquetix` ⇒ `paquetix`). Un token de 3 caracteres solo casa igual. `part`: la primera
-  pieza o parte que casa, tal como está escrita. Las secuencias `%XX` de la ruta no se decodifican
-  (`%70aquetix` no casa) y un carácter que no se ve dentro de una pieza la esconde
-  (`paque%E2%80%8Btix` o un `U+200B` escrito): límites aceptados para la lista R (§105.4, revisión
-  m-2).
+  dos lados (`pppaquetix` ⇒ `paquetix`). Un token de 3 caracteres solo casa igual. Antes de comparar, las
+  secuencias `%XX` de cada trozo se leen hasta **tres** veces (solo si dan UTF-8; un separador escrito
+  así, `%2F`, también parte) y se quitan los caracteres de control y los que no se ven:
+  `%70aquetix`, `%2570aquetix` y `paque%E2%80%8Btix` casan. `part`: la primera pieza o parte que casa,
+  tal como queda así leída, sin ninguno de esos caracteres. El host ya da su propia señal, así que esta
+  añade un motivo, nunca un nivel. Límite: un trozo con una secuencia que no es UTF-8 se queda como está
+  escrito.
 - **`asks_action` (Tarea 10b commit 3, §93.1):** una **frase** del texto tapado (partido por `.`, `!`,
   `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
   «1.500 EUR»: §113.1 (a); un solo salto de línea no parte si la línea de antes no acaba en `.`,

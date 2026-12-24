@@ -17,7 +17,8 @@
 //! - [`SignalCode::BrandInPath`]: only on a host of those lists, a piece of the path is a brand
 //!   token: equal, equal after [`skeleton`], or equal once repeated letters are collapsed on both
 //!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal (director §100.2).
-//!   `part` is the piece as written.
+//!   The piece is read with its `%XX` decoded and without the characters that do not show, and
+//!   `part` is the piece so read.
 //!
 //! **Matching a name** ([`message_context`], one pass): the text with the item spans of
 //! [`item_spans`](super::item_spans) masked; its words are the maximal runs of letters (Unicode
@@ -65,7 +66,7 @@ use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
 use super::run::parse_item;
 use super::signals::{CheckedItem, Findings, SignalCode, is_official, token_skeleton};
-use super::url::HostKind;
+use super::url::{HostKind, percent_decode};
 
 /// Words before the first `:` of the first line, at most, for a name among them to be in the
 /// sender position.
@@ -1044,6 +1045,24 @@ impl MessageAnalyzer for BrandNamedElsewhere {
     }
 }
 
+/// Times the `%XX` of a piece of a path are read, at most: one more than an escaped escape.
+const PATH_ESCAPE_ROUNDS: usize = 3;
+
+/// A piece of a path as it shows: its `%XX` read up to [`PATH_ESCAPE_ROUNDS`] times, each only if
+/// the result is UTF-8, then without control characters and characters that do not show
+/// ([`is_invisible_in_text`]).
+fn as_shown(piece: &str) -> String {
+    let mut text = piece.to_string();
+    for _ in 0..PATH_ESCAPE_ROUNDS {
+        match String::from_utf8(percent_decode(text.as_bytes()).into_owned()) {
+            Ok(read) if read != text => text = read,
+            _ => break,
+        }
+    }
+    text.retain(|c| !c.is_control() && !is_invisible_in_text(c));
+    text
+}
+
 /// [`SignalCode::BrandInPath`] (see the [module](self)).
 struct BrandInPath;
 
@@ -1071,20 +1090,19 @@ impl MessageAnalyzer for BrandInPath {
         if !listed(&host.ascii, lists, out) {
             return;
         }
-        for piece in item
-            .url
-            .path()
-            .split(['/', '\\'])
-            .flat_map(|p| p.split('.'))
-        {
-            let parts =
-                std::iter::once(piece).chain(piece.split('-').filter(|_| piece.contains('-')));
-            if let Some(part) = parts
-                .filter(|p| !p.is_empty())
-                .find(|p| names.path_part_matches(p))
-            {
-                out.signal(SignalCode::BrandInPath, part);
-                return;
+        for piece in item.url.path().split(['/', '\\']) {
+            let shown = as_shown(piece);
+            // An escape may hide a separator (`%2F`), so it is split again.
+            for piece in shown.split(['/', '\\', '.']) {
+                let parts =
+                    std::iter::once(piece).chain(piece.split('-').filter(|_| piece.contains('-')));
+                if let Some(part) = parts
+                    .filter(|p| !p.is_empty())
+                    .find(|p| names.path_part_matches(p))
+                {
+                    out.signal(SignalCode::BrandInPath, part);
+                    return;
+                }
             }
         }
     }
