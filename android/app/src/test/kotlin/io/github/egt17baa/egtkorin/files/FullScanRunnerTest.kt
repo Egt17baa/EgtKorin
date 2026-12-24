@@ -11,6 +11,10 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -60,6 +64,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@Suppress("LargeClass") // One test per rule of the full scan, with their doubles.
 class FullScanRunnerTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -97,7 +102,15 @@ class FullScanRunnerTest {
 
     // --- Doubles ---
 
+    private fun sha(f: File): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     private inner class Engine : FileScanEngine {
+        /** The files, by name, whose hash is in the list of known malware. */
+        val known = mutableSetOf<String>()
+
         val analysed: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         /** Runs inside [analyze], by file name. */
@@ -128,9 +141,7 @@ class FullScanRunnerTest {
         override suspend fun hash(file: OpenedFile): FileHash {
             val f = pathOf.getValue(file.pfd)
             hashed += f.name
-            val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
-            val hex = digest.joinToString("") { "%02x".format(it) }
-            return FileHash(true, hex, f.length(), null, false, 0, true)
+            return FileHash(true, sha(f), f.length(), null, f.name in known, 0, true)
         }
 
         override suspend fun analyze(
@@ -172,6 +183,7 @@ class FullScanRunnerTest {
         }
 
     private val restored = FakeRestoredFileDao(Cutter())
+    private val held = FakeQuarantineDao(Cutter())
 
     private fun queue(): FileScanQueue {
         val cutter = Cutter()
@@ -181,13 +193,14 @@ class FullScanRunnerTest {
             quarantine =
                 Quarantine(
                     dir = File(tmp.root, "nobackup/quarantine"),
-                    dao = FakeQuarantineDao(cutter),
+                    dao = held,
                     restored = restored,
                     fs = FakeQuarantineFs(cutter),
                     results = results,
                     sharedRoots = { listOf(root) },
+                    notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
                     clock = { now },
-                    ids = { "id" },
+                    ids = { "moved" },
                     restoredSuffix = { "restaurado" },
                 ),
             restored = restored,
@@ -262,6 +275,61 @@ class FullScanRunnerTest {
     }
 
     private fun gone(rel: String) = row("${root.path}/$rel")
+
+    // --- What the quarantine left half way ---
+
+    /** The row of a held file whose restore to [target] was cut in [state], by a process that is gone. */
+    private fun cutRestore(
+        target: File,
+        state: QuarantineState,
+    ) = QuarantineEntity(
+        id = "cut",
+        storedName = "cut.q",
+        originalName = target.name,
+        originalDir = target.parent,
+        origin = QuarantineOrigin.PATH,
+        addedMs = 1,
+        reason = QuarantineReason.KNOWN_MALWARE,
+        findings = emptyList(),
+        sha256 = sha(target),
+        size = target.length(),
+        state = state,
+        restoreTarget = target.path,
+        restoreDev = 1,
+        restoreIno = 1,
+        alertedKind = null,
+    )
+
+    /**
+     * The process died in the middle of a restore and nobody opens the quarantine: the full scan reads what was left
+     * in Download, known malware and whole, and never ends «complete, nothing found».
+     */
+    @Test
+    fun a_full_scan_finds_the_known_malware_that_a_cut_restore_left() {
+        file("Download/a.txt")
+        val left = file("Download/evil.apk")
+        engine.known += left.name
+        runBlocking { held.upsert(cutRestore(left, QuarantineState.RESTORING)) }
+
+        val outcome = runBlocking { runner().run(FullScanKind.MANUAL) }
+
+        assertEquals(2, outcome.examined)
+        assertEquals("found, and moved by the usual road", 1, outcome.found)
+        assertTrue(outcome.completed)
+        assertFalse(left.exists())
+        assertEquals(QuarantineState.HELD, held.rows.value["moved"]?.state)
+    }
+
+    /** A temporary name is skipped by rule: it is not counted as a file that was looked at. */
+    @Test
+    fun a_file_skipped_is_not_counted_as_examined() {
+        file("Download/a.txt")
+        file("Download/b.crdownload")
+        val outcome = runBlocking { runner().run(FullScanKind.MANUAL) }
+        assertEquals(1, outcome.examined)
+        assertEquals(1, cursor.value.examined)
+        assertEquals(listOf("Download/a.txt"), engine.analysed)
+    }
 
     // --- Decisions-7 §17: a new analyzer version ---
 

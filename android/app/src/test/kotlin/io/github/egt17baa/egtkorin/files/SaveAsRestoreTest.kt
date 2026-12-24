@@ -80,12 +80,28 @@ class SaveAsRestoreTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(tmp.root) },
+            notices = notices(),
             clock = { 1_000L },
             // The held picked file is ID; another capture taken meanwhile gets its own id.
             ids = { if (ID in dao.rows.value) "capture" else ID },
             restoredSuffix = { "restaurado" },
             saveBudgetMs = saveBudgetMs,
         )
+
+    /** What is kept to be told, as any process reads it. */
+    private fun notices() = QuarantineNotices(File(tmp.root, "nobackup/notices")) {}
+
+    private fun told(): List<String> = notices().read().leftBehind.names
+
+    /** The user closes the card: what is said from now on is new. */
+    private fun close() = notices().close(NoticeKind.LEFT_BEHIND, notices().read().leftBehind)
+
+    /** What settling tells, which stays told. */
+    private fun settled(): List<String> {
+        close()
+        runBlocking { saveAs().settle() }
+        return told()
+    }
 
     /** The next process: its quarantine, whose start-up recovery runs first (`recoverQuarantine`). */
     private fun nextProcess() {
@@ -162,6 +178,7 @@ class SaveAsRestoreTest {
             q::restoreTo,
             documents,
             q::storedFile,
+            { notices().tell(NoticeKind.LEFT_BEHIND, it) },
             callBudgetMs = SAVE_BUDGET_MS,
             lookBudgetMs = SAVE_BUDGET_MS,
             syncFolder = ::syncFolder,
@@ -221,7 +238,7 @@ class SaveAsRestoreTest {
         val outcome = runBlocking { saveAs().restore("../escape", document) }
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), outcome.result)
         assertUntouched(document)
-        assertTrue(outcome.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
     }
 
     @Test
@@ -236,7 +253,7 @@ class SaveAsRestoreTest {
 
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
         assertUntouched(document)
-        assertTrue(outcome.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
     }
 
     @Test
@@ -276,7 +293,7 @@ class SaveAsRestoreTest {
         cutter.disarm()
         nextProcess()
 
-        val left = runBlocking { saveAs().settle() }
+        val left = settled()
 
         assertTrue(left.isEmpty())
         assertUntouched(document)
@@ -301,7 +318,7 @@ class SaveAsRestoreTest {
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
         assertTrue("never written into, so never deleted (Rule 1)", documents.deleted.isEmpty())
         assertTrue(fs.documentFiles.getValue(document).exists())
-        assertTrue(outcome.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
         assertHeld()
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
@@ -316,7 +333,7 @@ class SaveAsRestoreTest {
         fs.documentOpenCut = false
         nextProcess()
 
-        val left = runBlocking { saveAs().settle() }
+        val left = settled()
 
         assertTrue(left.isEmpty())
         assertTrue("never written into, so never deleted (Rule 1)", documents.deleted.isEmpty())
@@ -359,6 +376,7 @@ class SaveAsRestoreTest {
                 },
                 documents,
                 { error("never looked at") },
+                { error("nothing to tell") },
                 callBudgetMs = SAVE_BUDGET_MS,
                 syncFolder = ::syncFolder,
             )
@@ -384,7 +402,7 @@ class SaveAsRestoreTest {
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.DOCUMENT_NOT_EMPTY), outcome.result)
         assertTrue("never opened for writing", fs.documentWrites.isEmpty())
         assertUntouched(document)
-        assertTrue(outcome.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
         assertHeld()
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
@@ -424,7 +442,7 @@ class SaveAsRestoreTest {
 
         assertTrue("restored: $outcome", outcome.result is RestoreResult.Restored)
         assertEquals("saved.apk", outcome.savedName)
-        assertTrue(outcome.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
         assertEquals(CONTENT, fs.documentFiles.getValue(document).readText())
         assertNull("the copy left the quarantine", dao.rows.value[ID])
         assertTrue("never deleted", documents.deleted.isEmpty())
@@ -441,7 +459,7 @@ class SaveAsRestoreTest {
         val kept = runBlocking { saveAs().restore(ID, document) }
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), kept.result)
         assertEquals(listOf(document), documents.deleted)
-        assertTrue(kept.leftBehind.isEmpty())
+        assertTrue(told().isEmpty())
         assertEquals(
             QuarantineState.HELD,
             dao.rows.value
@@ -451,7 +469,7 @@ class SaveAsRestoreTest {
 
         documents.refuse = true
         val again = runBlocking { saveAs().restore(ID, created()) }
-        assertEquals("the user is told what to delete", listOf("saved.apk"), again.leftBehind)
+        assertEquals("the user is told what to delete", listOf("saved.apk"), told())
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
 
@@ -473,8 +491,8 @@ class SaveAsRestoreTest {
         for (holds in listOf(CONTENT, "", CONTENT.take(4), CONTENT.dropLast(1), "$CONTENT and more", THEIRS)) {
             val document = cutWith(holds)
             assertHeld()
-            assertEquals(holds, listOf("saved.apk"), runBlocking { saveAs().settle() })
-            assertTrue("said once", runBlocking { saveAs().settle() }.isEmpty())
+            assertEquals(holds, listOf("saved.apk"), settled())
+            assertTrue("said once", settled().isEmpty())
             assertTrue(documents.deleted.isEmpty())
             assertEquals(holds, textOf(document))
             assertHeld()
@@ -496,10 +514,33 @@ class SaveAsRestoreTest {
     }
 
     /** «Borrar» settles first: the file is still held, so it is deleted, and what is outside stays and is said. */
+    /** Neither the live restore nor a later process forgets a document that could not be told: the next one tells it. */
+    @Test
+    fun a_document_whose_notice_cannot_be_stored_is_said_by_the_next_settle() {
+        val inTheWay = File(tmp.root, "nobackup/notices.tmp")
+        heldPicked()
+        documents.refuse = true
+        fs.documentWriteFailure = FsFailure.OTHER
+        assertTrue(inTheWay.mkdirs())
+        val live = saveAs()
+        val outcome = runBlocking { live.restore(ID, created()) }
+        assertEquals("answered all the same", RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
+        nextProcess()
+        for (next in listOf(live, saveAs())) {
+            runBlocking { next.settle() }
+            assertTrue(told().isEmpty())
+            assertEquals("its entry stays", listOf(ID), journal.list()?.toList())
+        }
+        assertTrue(inTheWay.delete())
+        runBlocking { live.settle() }
+        assertEquals(listOf("saved.apk"), told())
+        assertEquals(emptyList<String>(), journal.list()?.toList())
+    }
+
     @Test
     fun a_delete_after_a_cut_restore_is_done_and_its_document_is_said() {
         val document = cutWith(CONTENT)
-        val left = runBlocking { saveAs().settle() }
+        val left = settled()
         assertEquals(listOf("saved.apk"), left)
         assertTrue(runBlocking { quarantine.delete(ID) })
         assertEquals(CONTENT, textOf(document))
@@ -512,7 +553,7 @@ class SaveAsRestoreTest {
         val document = cutWith(CONTENT.take(4))
         val again = runBlocking { saveAs().restore(ID, document) }
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.DOCUMENT_NOT_EMPTY), again.result)
-        assertEquals("the earlier one is said", listOf("saved.apk"), again.leftBehind)
+        assertEquals("the earlier one is said", listOf("saved.apk"), told())
         assertEquals(CONTENT.take(4), textOf(document))
         assertHeld()
         val other = Uri.parse("content://downloads/document/other")
@@ -542,7 +583,7 @@ class SaveAsRestoreTest {
             assertEquals(step, RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
             assertHeld()
             assertEquals("$step: it takes back what it wrote", listOf(document), documents.deleted)
-            assertTrue(step, outcome.leftBehind.isEmpty())
+            assertTrue(step, told().isEmpty())
             assertTrue(step, journal.listFiles().orEmpty().isEmpty())
         }
     }
@@ -592,7 +633,7 @@ class SaveAsRestoreTest {
             documents.afterRead = {}
             assertEquals(what, RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
             assertTrue(what, documents.deleted.isEmpty() && file.exists())
-            assertEquals(what, listOf("saved.apk"), outcome.leftBehind)
+            assertEquals(what, listOf("saved.apk"), told())
             assertHeld()
         }
     }
@@ -636,6 +677,7 @@ class SaveAsRestoreTest {
         person: Person,
         cut: Boolean,
     ): Boolean {
+        close()
         dao.rows.value = emptyMap()
         current = null
         heldPicked()
@@ -649,15 +691,12 @@ class SaveAsRestoreTest {
         cutter.refuseWrites(null)
         if (answer is RestoreResult.Restored) assertEquals(at, CONTENT, textOf(document))
         if (answer is RestoreResult.Kept) assertHeld()
-        assertTrue(at, outcome.leftBehind.isEmpty())
+        assertTrue(at, told().isEmpty())
 
         person.act(fs.documentFiles.getValue(document))
         val now = textOf(document)
-        val left =
-            runBlocking {
-                quarantine.recover(telling = true)
-                saveAs().settle()
-            }
+        runBlocking { quarantine.recover() }
+        val left = settled()
         assertEquals("$at: nothing outside is touched", now, textOf(document))
         assertEquals(at, answer !is RestoreResult.Restored, ID in dao.rows.value)
         if (answer !is RestoreResult.Restored) assertHeld()
@@ -711,12 +750,12 @@ class SaveAsRestoreTest {
                 .getValue(ID)
                 .state,
         )
-        assertTrue("before the recovery: left for later", runBlocking { saveAs().settle() }.isEmpty())
+        assertTrue("before the recovery: left for later", settled().isEmpty())
         assertTrue(documents.deleted.isEmpty())
 
         // The next process: its recovery returns the row to HELD; the document stays, and is said.
         nextProcess()
-        val left = runBlocking { saveAs().settle() }
+        val left = settled()
 
         assertEquals(listOf("saved.apk"), left)
         assertTrue("never deleted by another process", documents.deleted.isEmpty())
@@ -740,7 +779,7 @@ class SaveAsRestoreTest {
         cutter.disarm()
         nextProcess()
 
-        val left = runBlocking { saveAs().settle() }
+        val left = settled()
 
         assertTrue(left.isEmpty())
         assertTrue("the restored file stays", documents.deleted.isEmpty())
@@ -813,7 +852,7 @@ class SaveAsRestoreTest {
                         .state,
                 )
                 assertTrue("its provider may still write into it: it stays", documents.deleted.isEmpty())
-                assertEquals("and is said", listOf("saved.apk"), outcome.leftBehind)
+                assertEquals("and is said", listOf("saved.apk"), told())
                 assertTrue(journal.listFiles().orEmpty().isEmpty())
             } finally {
                 hang.countDown()
@@ -830,7 +869,7 @@ class SaveAsRestoreTest {
             try {
                 val outcome = withTimeout(10_000) { saveAs().restore(ID, created()) }
                 assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
-                assertEquals("said, not waited for", listOf("saved.apk"), outcome.leftBehind)
+                assertEquals("said, not waited for", listOf("saved.apk"), told())
             } finally {
                 hang.countDown()
             }

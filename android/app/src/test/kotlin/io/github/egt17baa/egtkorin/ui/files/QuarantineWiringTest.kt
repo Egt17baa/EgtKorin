@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.Notices
+import io.github.egt17baa.egtkorin.ui.QuarantineRoute
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * The quarantine's screen with the app's own graph, store and database: what a process that died left is recovered,
+ * said, and closed for good. It fails if any of that is not wired.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es-h2000dp")
+class QuarantineWiringTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val app get() = rule.activity.application as EgtKorinApplication
+    private val graph get() = app.graph
+
+    private fun row(
+        id: String,
+        file: File,
+        state: QuarantineState,
+        origin: QuarantineOrigin = QuarantineOrigin.PATH,
+    ) = QuarantineEntity(
+        id = id,
+        storedName = "$id.q",
+        originalName = file.name,
+        originalDir = file.parent.takeIf { origin == QuarantineOrigin.PATH },
+        origin = origin,
+        addedMs = 1,
+        reason = QuarantineReason.KNOWN_MALWARE,
+        findings = emptyList(),
+        sha256 = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) },
+        size = file.length(),
+        state = state,
+        restoreTarget = file.path.takeIf { state == QuarantineState.RESTORING },
+        restoreDev = 1L.takeIf { state == QuarantineState.RESTORING },
+        restoreIno = 1L.takeIf { state == QuarantineState.RESTORING },
+        alertedKind = null,
+    )
+
+    private fun waitDrawn(text: String) =
+        rule.waitUntil(WAIT_MS) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    private fun model() =
+        ViewModelProvider(rule.activity, QuarantineViewModel.factory(graph::quarantineSources))[
+            QuarantineViewModel::class.java,
+        ]
+
+    @Test
+    fun what_a_dead_process_left_is_recovered_said_and_closed_for_good() {
+        val restored = tmp.newFile("restored.apk").apply { writeText("whole") }
+        val document = tmp.newFile("document.apk")
+        // Told by the start-up recovery of a process that nobody opened (this sandbox's `Os.remove` stops a move's).
+        File(app.noBackupFilesDir, "quarantine-notices").writeText("still-in-place moving.apk\n")
+        val saveAs = File(app.noBackupFilesDir, "saveas").apply { mkdirs() }
+        File(saveAs, "picked").writeText("written\ncontent://made.up.test/document/1\ndocument.apk")
+        val dao = graph.db.quarantine()
+        runBlocking {
+            dao.upsert(row("restoring", restored, QuarantineState.RESTORING))
+            dao.upsert(row("picked", document, QuarantineState.HELD, QuarantineOrigin.PICKED))
+        }
+        val vm = model()
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
+        waitDrawn("2 restauraciones no terminaron.")
+        waitDrawn("restored.apk, document.apk")
+        waitDrawn("el archivo seguía en su sitio: moving.apk.")
+        assertEquals(QuarantineState.HELD, runBlocking { dao.get("restoring") }?.state)
+
+        repeat(2) { closed ->
+            rule.onAllNodesWithText("Cerrar").onFirst().performClick()
+            rule.waitUntil(WAIT_MS) {
+                rule.onAllNodesWithText("Cerrar").fetchSemanticsNodes().size == 1 - closed
+            }
+        }
+        // Closed in the store too: the next process says nothing.
+        rule.waitUntil(WAIT_MS) { graph.quarantineSources().notices() == Notices() }
+        assertEquals("whole", restored.readText())
+    }
+
+    private companion object {
+        const val WAIT_MS = 20_000L
+    }
+}

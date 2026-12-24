@@ -152,7 +152,7 @@ class FullScanRunner(
             var done = 0
             val result =
                 if (Absence.granted(access)) {
-                    queue.scanPaths(paths, ScanCause.FULL, takeUpStored = takeUp) { path, found ->
+                    queue.scanPaths(paths, ScanCause.FULL, takeUpStored = takeUp) { path, examined, found ->
                         done++
                         val count = if (found) c.found + 1 else c.found
                         // The walk's flags go with every write: a run stopped later never loses them (they are
@@ -160,7 +160,7 @@ class FullScanRunner(
                         c =
                             c.copy(
                                 lastPath = later(c.lastPath, path),
-                                examined = c.examined + 1,
+                                examined = if (examined) c.examined + 1 else c.examined,
                                 found = count,
                                 truncated = c.truncated || walker.truncated,
                                 unlisted = c.unlisted || walker.unlisted,

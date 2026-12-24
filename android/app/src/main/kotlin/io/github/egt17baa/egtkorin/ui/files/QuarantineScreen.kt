@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.files.NoticeKind
+import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.ui.ConfirmedButton
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.MessageCard
@@ -46,11 +49,18 @@ fun QuarantineScreen(
         state.messages.forEach { message ->
             item { MessageCard(messageText(message), { actions.onDismiss(message) }, title = messageTitle(message)) }
         }
-        if (state.leftBehind.isNotEmpty()) {
-            item { MessageCard(leftBehindText(state.leftBehind), actions.onDismissLeftBehind) }
+        val (outside, inPlace) = state.notices
+        if (outside.count > 0) {
+            item {
+                val text = noticeText(R.plurals.quarantine_save_as_left_behind, outside)
+                MessageCard(text, { actions.onCloseNotices(NoticeKind.LEFT_BEHIND, outside) })
+            }
         }
-        if (state.stillInPlace.isNotEmpty()) {
-            item { MessageCard(stillInPlaceText(state.stillInPlace), actions.onDismissStillInPlace) }
+        if (inPlace.count > 0) {
+            item {
+                val text = noticeText(R.plurals.quarantine_move_still_in_place, inPlace)
+                MessageCard(text, { actions.onCloseNotices(NoticeKind.STILL_IN_PLACE, inPlace) })
+            }
         }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
         if (state.unfinished > 0) item { NoticeCard(unfinishedText(state.unfinished)) }
@@ -143,18 +153,18 @@ fun restoreConfirmation(item: QuarantineItem): Int {
 @Composable
 private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quarantine_unfinished, n, n)
 
-/** Task 15 M-a: files and documents that a restore may have left outside, one per restore; the user deletes them. */
+/**
+ * [text] of [told]: files or documents that a restore may have left outside, which the user deletes (Task 15 M-a), or
+ * files whose move did not end, where they were when EgtKorin looked. How many, and the names; «…» stands for those
+ * past the notices' bound, or whose name could not be read.
+ */
 @Composable
-private fun leftBehindText(names: List<String>): String {
-    val joined = names.joinToString(", ")
-    return pluralStringResource(R.plurals.quarantine_save_as_left_behind, names.size, names.size, joined)
-}
-
-/** Files whose move did not end: where they were when EgtKorin looked, which stays true while the card is shown. */
-@Composable
-private fun stillInPlaceText(names: List<String>): String {
-    val joined = names.joinToString(", ")
-    return pluralStringResource(R.plurals.quarantine_move_still_in_place, names.size, names.size, joined)
+private fun noticeText(
+    @PluralsRes text: Int,
+    told: Told,
+): String {
+    val names = told.names.map(FileTexts::shownName) + if (told.more > 0) listOf("…") else emptyList()
+    return pluralStringResource(text, told.count, told.count, names.joinToString(", "))
 }
 
 @Composable

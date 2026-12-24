@@ -11,8 +11,11 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.NoticeKind
+import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.text.DisplayText
@@ -30,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -46,17 +51,17 @@ class QuarantineSources(
      * `SaveAsRestore.restore`: a picked file into the document the user just created with «Guardar como», after
      * confirming on this screen [N15].
      */
-    val saveAs: suspend (String, Uri) -> SaveAsOutcome = { _, _ -> SaveAsOutcome(null, null, emptyList()) },
-    /** `SaveAsRestore.settle`: what a dead process left of a «Guardar como»; the documents that could not go. */
-    val settle: suspend () -> List<String> = { emptyList() },
-    /** `Quarantine.recover`, telling: finishes or undoes what an operation left half way, for [takeLeftBehind]. */
+    val saveAs: suspend (String, Uri) -> SaveAsOutcome = { _, _ -> SaveAsOutcome(null, null) },
+    /** `SaveAsRestore.settle`: what a dead process left of a «Guardar como», told through [notices]. */
+    val settle: suspend () -> Unit = {},
+    /** `Quarantine.recover`: finishes or undoes what an operation left half way, told through [notices]. */
     val recover: suspend () -> Unit = {},
     /** `Quarantine.unfinished`: how many rows are still half way, with no operation in flight. */
     val unfinished: suspend () -> Int = { 0 },
-    /** `Quarantine.takeLeftBehind`: the files that a restore may have left outside and nobody has been told of yet. */
-    val takeLeftBehind: () -> List<String> = { emptyList() },
-    /** `Quarantine.takeStillInPlace`: the files whose move did not end, seen in their place, not told of yet. */
-    val takeStillInPlace: () -> List<String> = { emptyList() },
+    /** `QuarantineNotices.read`: what the user is to be told of operations that did not end, until they close it. */
+    val notices: () -> Notices = { Notices() },
+    /** `QuarantineNotices.close`: called only when the user closes the card that said it; may throw. */
+    val closeNotices: (NoticeKind, Told) -> Unit = { _, _ -> },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -134,12 +139,11 @@ data class QuarantineScreenState(
     val said: List<Said<QuarantineMessage>> = emptyList(),
     val unreadable: Boolean = false,
     /**
-     * What restores that did not end may have left outside, a file in its folder or a document of «Guardar como»: their
-     * names, one per restore, said until dismissed (Task 15 M-a).
+     * What restores that did not end may have left outside, a file in its folder or a document of «Guardar como», and
+     * the files whose move did not end and that were seen in their place: said until the user closes each card, also
+     * by the next process (Task 15 M-a).
      */
-    val leftBehind: List<String> = emptyList(),
-    /** Files whose move did not end and that were in their place when it was looked at: their names, as above. */
-    val stillInPlace: List<String> = emptyList(),
+    val notices: Notices = Notices(),
 ) {
     val messages: List<QuarantineMessage> get() = said.map { it.message }
 
@@ -147,7 +151,6 @@ data class QuarantineScreenState(
     val isEmpty: Boolean get() = items.isEmpty() && !pending
 }
 
-@Suppress("LongParameterList") // One per thing that can be tapped.
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
     val onDelete: (String) -> Unit = {},
@@ -155,8 +158,7 @@ class QuarantineActions(
     val onBack: () -> Unit = {},
     /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
     val onSaveAs: (id: String, name: String) -> Unit = { _, _ -> },
-    val onDismissLeftBehind: () -> Unit = {},
-    val onDismissStillInPlace: () -> Unit = {},
+    val onCloseNotices: (NoticeKind, Told) -> Unit = { _, _ -> },
 )
 
 /**
@@ -184,6 +186,9 @@ class QuarantineViewModel(
     private var recovered = false
     private val counts = AtomicInteger()
     private var opened = false
+
+    /** One read or close of the notices at a time: an older read never takes the place of a newer one. */
+    private val noticesLock = Mutex()
 
     init {
         scope.launch { recover() }
@@ -246,14 +251,13 @@ class QuarantineViewModel(
     /**
      * «Restaurar» of a picked file, confirmed on this screen, into [document], the one the user created with «Guardar
      * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that may not be the
-     * restored file and is still there is said ([QuarantineScreenState.leftBehind]).
+     * restored file and is still there is said ([QuarantineScreenState.notices]).
      */
     fun saveAs(
         id: String,
         document: Uri,
     ) = call("restore", id) { name ->
         val outcome = sources.saveAs(id, document)
-        addLeftBehind(outcome.leftBehind)
         when (val result = outcome.result) {
             is RestoreResult.Restored -> {
                 QuarantineMessage.Restored(outcome.savedName?.let(FileTexts::messageName) ?: name)
@@ -281,9 +285,29 @@ class QuarantineViewModel(
             if (sources.delete(id)) QuarantineMessage.Deleted(name) else QuarantineMessage.DeleteFailed(name)
         }
 
-    fun dismissLeftBehind() = mutableState.update { it.copy(leftBehind = emptyList()) }
-
-    fun dismissStillInPlace() = mutableState.update { it.copy(stillInPlace = emptyList()) }
+    /** The user closed the card of [kind] that said [told]: only that goes, for good. */
+    @Suppress("TooGenericExceptionCaught") // Not stored: the card is gone now, and is said again the next time.
+    fun closeNotices(
+        kind: NoticeKind,
+        told: Told,
+    ) {
+        mutableState.update {
+            when (kind) {
+                NoticeKind.LEFT_BEHIND -> it.copy(notices = it.notices.copy(leftBehind = Told()))
+                NoticeKind.STILL_IN_PLACE -> it.copy(notices = it.notices.copy(stillInPlace = Told()))
+            }
+        }
+        scope.launch {
+            noticesLock.withLock {
+                try {
+                    sources.closeNotices(kind, told)
+                    mutableState.update { it.copy(notices = sources.notices()) }
+                } catch (e: Exception) {
+                    log("quarantine: notices not closed", e)
+                }
+            }
+        }
+    }
 
     /** What an operation left half way, then its «Guardar como» documents, and how many are left even so. Once. */
     @Suppress("TooGenericExceptionCaught") // It is tried again when the quarantine is opened again.
@@ -295,10 +319,12 @@ class QuarantineViewModel(
         } catch (e: Exception) {
             log("quarantine: not recovered", e)
         }
-        takeNotices()
+        // Before settling, which waits for a «Guardar como» in flight.
+        readNotices()
         recovered = true
         count()
         settle()
+        readNotices()
     }
 
     /** Asks how many rows are half way; an answer that another question has overtaken is dropped. */
@@ -319,7 +345,7 @@ class QuarantineViewModel(
     @Suppress("TooGenericExceptionCaught") // Settling again later is all a failure here asks for.
     private suspend fun settle() {
         try {
-            addLeftBehind(sources.settle())
+            sources.settle()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -327,17 +353,11 @@ class QuarantineViewModel(
         }
     }
 
-    /** What the quarantine found of operations that did not end, each file once. */
-    private fun takeNotices() {
-        addLeftBehind(sources.takeLeftBehind())
-        val inPlace = sources.takeStillInPlace().map(FileTexts::shownName)
-        if (inPlace.isNotEmpty()) mutableState.update { it.copy(stillInPlace = it.stillInPlace + inPlace) }
-    }
-
-    private fun addLeftBehind(names: List<String>) {
-        if (names.isEmpty()) return
-        mutableState.update { it.copy(leftBehind = it.leftBehind + names.map(FileTexts::shownName)) }
-    }
+    private suspend fun readNotices() =
+        noticesLock.withLock {
+            val now = sources.notices()
+            mutableState.update { it.copy(notices = now) }
+        }
 
     fun dismissMessage(message: QuarantineMessage) = mutableState.update { it.copy(said = it.said.closing(message)) }
 
@@ -382,7 +402,7 @@ class QuarantineViewModel(
                         QuarantineMessage.RestoreUnknown(name)
                     }
                 }
-            takeNotices()
+            readNotices()
             mutableState.update {
                 it.copy(busy = false, said = it.said.saying(id, message, QuarantineMessage::isSuccess))
             }

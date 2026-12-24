@@ -80,6 +80,7 @@ class QuarantineTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(shared) },
+            notices = notices(),
             clock = { NOW },
             ids = { "id${++nextId}" },
             restoredSuffix = { "restaurado" },
@@ -128,6 +129,9 @@ class QuarantineTest {
         return result to uri
     }
 
+    /** What is kept to be told, as any process reads it. */
+    private fun notices() = QuarantineNotices(File(tmp.root, "nobackup$round/notices")) {}
+
     private fun rows(): Collection<QuarantineEntity> = dao.rows.value.values
 
     private fun qFiles(): List<File> = qdir.listFiles()?.toList().orEmpty()
@@ -169,11 +173,10 @@ class QuarantineTest {
                 val wasMoving = rows().any { it.state == QuarantineState.MOVING }
                 val next = quarantine()
                 next.recover()
-                next.recover(telling = true)
                 assertSettled()
                 val atPath = if (f.exists() && f.readText() == CONTENT) 1 else 0
                 val told = if (wasMoving && atPath == 1) listOf(f.name) else emptyList()
-                assertEquals("cut after step $n: said in its place", told, next.takeStillInPlace())
+                assertEquals("cut after step $n: said in its place", told, notices().read().stillInPlace.names)
                 assertEquals("cut after step $n (${cutter.steps.getOrNull(n - 1)})", 1, atPath + copiesInQuarantine())
                 if (done) break
                 n++
@@ -427,7 +430,6 @@ class QuarantineTest {
                 val left = f.parentFile!!.listFiles()!!.associate { it.name to it.readText() }
                 val next = quarantine()
                 next.recover()
-                next.recover(telling = true)
                 assertSettled()
                 val at = "cut after restore step $n: $left"
                 val now = f.parentFile!!.listFiles()!!.associate { it.name to it.readText() }
@@ -437,9 +439,9 @@ class QuarantineTest {
                     assertEquals(at, mapOf(f.name to CONTENT), now)
                     assertNotNull(at, restored.get(f.path))
                     assertNotNull(at, results.get(f.path))
-                    assertTrue(at, next.takeLeftBehind().isEmpty())
+                    assertEquals(at, 0, notices().read().leftBehind.count)
                 } else {
-                    assertEquals(at, left.keys.toList(), next.takeLeftBehind())
+                    assertEquals(at, left.keys.toList(), notices().read().leftBehind.names)
                 }
                 if (done) break
                 n++
@@ -481,9 +483,8 @@ class QuarantineTest {
             } catch (_: Cut) {
                 cutter.disarm()
             }
-            val screen = quarantine()
-            screen.recover(telling = true)
-            assertEquals(listOf(f.name), screen.takeLeftBehind())
+            quarantine().recover()
+            assertEquals(listOf(f.name), notices().read().leftBehind.names)
             assertTrue(f.exists())
             assertEquals(0L, f.length())
             assertEquals(QuarantineState.HELD, dao.get(id)!!.state)

@@ -36,7 +36,9 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -153,7 +155,7 @@ class FilesScreensTest {
                         onRestore = { calls += "restore:$it" },
                         onDelete = { calls += "delete:$it" },
                         onSaveAs = { held, name -> calls += "saveAs:$held:$name" },
-                        onDismissLeftBehind = { calls += "dismissLeftBehind" },
+                        onCloseNotices = { kind, told -> calls += "close:$kind:${told.names}" },
                     ),
                 )
             }
@@ -739,7 +741,7 @@ class FilesScreensTest {
                 loaded = true,
                 busy = true,
                 items = listOf(item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED)),
-                leftBehind = listOf("factura.pdf"),
+                notices = Notices(leftBehind = Told(listOf("factura.pdf"))),
             ),
         )
         lazy("que EgtKorin no ha podido comprobar o borrar: factura.pdf", substring = true)

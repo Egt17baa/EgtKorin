@@ -220,7 +220,8 @@ class FileScanQueue(
      * Scans [paths] in order, as one pass ([cause] names it for the caller). Returns what the pass did; with the module
      * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
      * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
-     * it (scanned, skipped, unchanged or not opened), and whether it was found a known match or a risk; a path put back
+     * it (scanned, skipped, unchanged or not opened): whether it was looked at, or skipped by rule and so not examined,
+     * and whether it was found a known match or a risk; a path put back
      * for the analyzer is told when its second try ends. A path the pass never reached is never told. A pass that could
      * not run at all (module off, access unreadable) answers [PassResult.ran] false (review I-1 of lane 2).
      */
@@ -229,7 +230,7 @@ class FileScanQueue(
         paths: Collection<String>,
         cause: ScanCause,
         takeUpStored: Boolean = true,
-        onDone: (suspend (path: String, found: Boolean) -> Unit)? = null,
+        onDone: (suspend (path: String, examined: Boolean, found: Boolean) -> Unit)? = null,
     ): PassResult = serial(NOT_RUN) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
 
     /**
@@ -243,7 +244,7 @@ class FileScanQueue(
     private suspend fun runPass(
         left: MutableList<String>,
         takeUpStored: Boolean,
-        onDone: (suspend (String, Boolean) -> Unit)? = null,
+        onDone: (suspend (String, Boolean, Boolean) -> Unit)? = null,
     ): PassResult =
         alerts.batch {
             unstable.value = false
@@ -259,7 +260,7 @@ class FileScanQueue(
     private suspend fun scanList(
         pass: Pass,
         left: MutableList<String>,
-        onDone: (suspend (String, Boolean) -> Unit)?,
+        onDone: (suspend (String, Boolean, Boolean) -> Unit)?,
     ) {
         val queue = ArrayDeque(left.toList())
         val putBack = mutableSetOf<String>()
@@ -276,7 +277,7 @@ class FileScanQueue(
                 total++
             } else {
                 left.remove(path)
-                onDone?.invoke(path, pass.found > foundBefore)
+                onDone?.invoke(path, outcome != Outcome.SKIPPED, pass.found > foundBefore)
             }
             done++
             if (stopForDeaths(pass)) break
@@ -645,7 +646,8 @@ class FileScanQueue(
         pass: Pass,
         path: String,
     ): Outcome {
-        if (skipped(path, pass.ownDirs) || restoring(path)) return Outcome.SKIPPED
+        if (skipped(path, pass.ownDirs)) return Outcome.SKIPPED
+        quarantine.awaitRestore(path)
         pass.examined++
         pass.scanned += path
         val previous = results.get(path)
@@ -675,7 +677,8 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
         listKnows: Boolean = false,
     ) {
-        if (skipped(path, pass.ownDirs) || restoring(path)) return
+        if (skipped(path, pass.ownDirs)) return
+        quarantine.awaitRestore(path)
         pass.scanned += path
         val file = openOrNull(path)
         if (file == null) {
@@ -1361,7 +1364,10 @@ class FileScanQueue(
     private suspend fun restoredAs(
         path: String,
         sha256: String?,
-    ): Boolean = sha256 != null && FileScanRules.restoredMatch(restored.get(path), sha256)
+    ): Boolean {
+        if (sha256 == null) return false
+        return FileScanRules.restoredMatch(restored.get(path), sha256) || quarantine.isCommittedRestore(path, sha256)
+    }
 
     // --- Reading ---
 
@@ -1413,9 +1419,6 @@ class FileScanQueue(
         path: String,
         ownDirs: List<Path>,
     ): Boolean = FileScanRules.temporary(File(path).name) || FileScanRules.own(path, ownDirs)
-
-    /** A file the user is getting back from quarantine (Task 15 M-e): never scanned, so never moved back. */
-    private suspend fun restoring(path: String): Boolean = path in quarantine.restoreTargets()
 
     internal companion object {
         /** `offer` refuses past this many waiting paths (bulk): the watcher asks for a recovery scan. */

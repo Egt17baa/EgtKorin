@@ -343,6 +343,7 @@ class FileScanQueueTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(shared) },
+            notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
             clock = { NOW },
             ids = {
                 check(!idsThrow) { "unexpected" }
@@ -363,11 +364,12 @@ class FileScanQueueTest {
                 publishAnswer
             },
         sweeper: AlertSweeper? = null,
+        quarantine: Quarantine = quarantine(),
     ) = FileScanQueue(
         engine = engine,
         results = results,
         rows = fileRows ?: FileRows.rowsOnly(results),
-        quarantine = quarantine(),
+        quarantine = quarantine,
         restored = restored,
         alerts = alerts,
         settings = settingsRepo,
@@ -462,9 +464,10 @@ class FileScanQueueTest {
     }
 
     @Test
-    fun restore_target_of_an_unfinished_restore_is_never_moved_again() {
+    fun restore_target_of_an_unfinished_restore_is_read_and_never_moved_again() {
         // Task 15 M-e: if `restored.put` fails twice, the restored file's path is missing from `restored_files` until
-        // the next start, and its row stays DELETING with that target: the queue must not move it back.
+        // the next start, and its row stays DELETING with that target: the queue must not move it back. It is
+        // read like any other file all the same: a pass never leaves it out in silence.
         val target = knownMalware("Download/back.apk")
         runBlocking {
             qdao.upsert(
@@ -491,8 +494,36 @@ class FileScanQueueTest {
         scan(target)
 
         assertTrue("a file the user just restored was moved again", target.exists())
-        assertTrue(engine.opens.none { it == target.path })
+        assertTrue("left out in silence", target.path in engine.opens)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(target)?.verdict)
+        assertNull("no failed move is told", row(target)?.moveFailure)
         assertEquals(1, quarantined().size)
+    }
+
+    /** A pass that meets a file being restored now waits for it: read once it is whole, and never moved back. */
+    @Test
+    fun a_file_being_restored_now_is_waited_for_and_then_read() {
+        val f = knownMalware("Download/evil.apk")
+        val other = file("Download/z.txt")
+        scan(f)
+        assertFalse(f.exists())
+        engine.opens.clear()
+        val quarantine = quarantine()
+        val q = queue(quarantine = quarantine)
+        // Whole outside, and not recorded as restored yet: what a pass must not take for a file nobody restored.
+        cutter.pauseAt = "row ${QuarantineState.DELETING}"
+        runBlocking {
+            val restore = async(Dispatchers.IO) { quarantine.restore(quarantined().single().id) }
+            withTimeout(TIMEOUT_MS) { cutter.paused.await() }
+            assertTrue(f.exists())
+            q.scanPaths(listOf(f.path, other.path), ScanCause.WATCH)
+            assertTrue("read before the restore ended", quarantined().isEmpty())
+            assertEquals(RestoreResult.Restored(f.path), restore.await())
+        }
+        assertTrue("left out", f.path in engine.opens)
+        assertTrue("moved back", f.exists())
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertTrue(quarantined().isEmpty())
     }
 
     @Test
@@ -2598,13 +2629,14 @@ class FileScanQueueTest {
         val q = queue()
         val moved = runBlocking { q.moveByUser(f.path, sha(f)) } as MoveResult.Moved
         engine.analyses.clear()
+        val quarantine = quarantine()
         var restoringAtOffer: Boolean? = null
         onRestoredHook = { path ->
-            restoringAtOffer = runBlocking { quarantine().restoreTargets() }.contains(path)
+            restoringAtOffer = quarantine.isRestoring(path)
             runBlocking { q.scanPaths(listOf(path), ScanCause.WATCH) }
         }
 
-        runBlocking { quarantine().restore(moved.id) } as RestoreResult.Restored
+        runBlocking { quarantine.restore(moved.id) } as RestoreResult.Restored
 
         assertEquals("read once by the offer", listOf(f.name), engine.analyses.toList())
         assertEquals("still being restored when offered", false, restoringAtOffer)

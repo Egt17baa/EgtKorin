@@ -69,6 +69,7 @@ class QuarantineCrashTest {
                 fs = fs,
                 results = FakeFileScanDao(cutter),
                 sharedRoots = { listOf(shared) },
+                notices = notices(),
                 clock = { 1L },
                 ids = { id },
                 restoredSuffix = { "restaurado" },
@@ -95,11 +96,14 @@ class QuarantineCrashTest {
 
         fun state(): QuarantineState? = dao.rows.value[ID]?.state
 
-        /** What the person has been told may be left in the folder, by the quarantine of this process. */
-        val told = mutableListOf<String>()
+        /** The notices, as any process reads them: nothing of them is in memory. */
+        fun notices() = QuarantineNotices(File(dir.parentFile, "notices")) {}
 
-        /** The files that it has been told are in their place, after a move that did not end. */
-        val toldInPlace = mutableListOf<String>()
+        /** What is kept to tell the person that it may be left in the folder. */
+        val told get() = notices().read().leftBehind.names
+
+        /** The files that are kept to be told in their place, after a move that did not end. */
+        val toldInPlace get() = notices().read().stillInPlace.names
     }
 
     /** Runs [check] for each write of an operation, refused once or from then on, the disk [failing] or not. */
@@ -138,15 +142,10 @@ class QuarantineCrashTest {
         return answer
     }
 
-    /** The recoveries of the process still alive, of the next one, which has no screen, and of its screen. */
+    /** The recovery of the process still alive, then that of the next one. */
     private suspend fun World.recover() {
         quarantine.recover()
-        process().run {
-            recover()
-            recover(telling = true)
-            told += quarantine.takeLeftBehind() + takeLeftBehind()
-            toldInPlace += quarantine.takeStillInPlace() + takeStillInPlace()
-        }
+        process().recover()
         val state = state()
         assertTrue("$state", state == null || state == QuarantineState.HELD)
         if (state == QuarantineState.HELD) assertTrue("a held row has its file", stored.exists())
@@ -169,7 +168,9 @@ class QuarantineCrashTest {
             if (held) assertTrue(at, world.heldWhole() || CONTENT in world.outside())
             if (!held || person != Person.NOTHING) assertEquals(at, now, world.outside())
             val inPlace = answer == null && now == listOf(CONTENT)
-            assertEquals("$at: said in its place", if (inPlace) listOf("a.apk") else emptyList(), world.toldInPlace)
+            // Told when it was seen there, though the person changed it since; never of one that was answered.
+            if (inPlace) assertEquals("$at: said in its place", listOf("a.apk"), world.toldInPlace)
+            if (answer != null) assertTrue("$at: answered", world.toldInPlace.isEmpty())
         }
 
     @Test
@@ -215,20 +216,67 @@ class QuarantineCrashTest {
         assertEquals(QuarantineState.MOVING, state())
     }
 
+    /** The recovery at the start of the process, with no screen, tells it and ends the row; it is said until closed. */
     @Test
-    fun a_cut_move_waits_for_a_screen_to_say_that_its_file_is_in_its_place() =
+    fun a_cut_move_is_told_by_the_next_process_until_the_person_closes_it() =
         runBlocking {
             val world = World().apply { cutMove() }
-            val next = world.process()
-            next.recover()
-            assertEquals("nobody to tell", QuarantineState.MOVING, world.state())
-            assertEquals(1, next.unfinished())
-            assertTrue(next.takeStillInPlace().isEmpty())
-            next.recover(telling = true)
+            world.process().recover()
             assertNull(world.state())
-            assertEquals(listOf("a.apk"), next.takeStillInPlace())
-            assertTrue("said once", next.takeStillInPlace().isEmpty())
+            assertEquals(listOf("a.apk"), world.toldInPlace)
+            world.process().recover()
+            assertEquals("once", Told(listOf("a.apk")), world.notices().read().stillInPlace)
+            world.notices().close(NoticeKind.STILL_IN_PLACE, Told(listOf("a.apk")))
+            assertTrue(world.toldInPlace.isEmpty())
             assertEquals(listOf(CONTENT), world.outside())
+        }
+
+    /** The process dies after the notice was stored and before the row changed: said once, never lost. */
+    @Test
+    fun a_death_between_the_notice_and_the_row_says_it_once() =
+        runBlocking {
+            val move = World().apply { cutMove() }
+            move.cutter.refuseWrites(1, stays = true)
+            move.process().recover()
+            assertEquals("told first", listOf("a.apk"), move.toldInPlace)
+            assertEquals(QuarantineState.MOVING, move.state())
+            move.cutter.refuseWrites(null)
+            move.recover()
+            assertEquals(listOf("a.apk"), move.toldInPlace)
+            assertNull(move.state())
+
+            val restore = World().apply { cutRestore(CONTENT) }
+            restore.cutter.refuseWrites(1, stays = true)
+            restore.process().recover()
+            assertEquals("told first", listOf("a.apk"), restore.told)
+            assertEquals(QuarantineState.RESTORING, restore.state())
+            // The person deletes it before the row changes: «may have been left» is still what is known.
+            assertTrue(restore.file.delete())
+            restore.cutter.refuseWrites(null)
+            restore.recover()
+            assertEquals(listOf("a.apk"), restore.told)
+            assertEquals(QuarantineState.HELD, restore.state())
+        }
+
+    /** The notice cannot be stored: the row stays as it is, nothing outside is touched, the next one tries again. */
+    @Test
+    fun a_row_whose_notice_cannot_be_stored_stays_for_the_next_recovery() =
+        runBlocking {
+            val move = World().apply { cutMove() }
+            val restore = World().apply { cutRestore(CONTENT) }
+            for ((world, state) in listOf(move to QuarantineState.MOVING, restore to QuarantineState.RESTORING)) {
+                val inTheWay = File(world.dir.parentFile, "notices.tmp").apply { mkdirs() }
+                val next = world.process()
+                next.recover()
+                assertEquals(state, world.state())
+                assertEquals(1, next.unfinished())
+                assertEquals(Notices(), world.notices().read())
+                assertEquals(listOf(CONTENT), world.outside())
+                assertTrue(inTheWay.delete())
+                next.recover()
+                assertTrue(world.state() != state)
+                assertEquals(listOf("a.apk"), world.told + world.toldInPlace)
+            }
         }
 
     /** Edited, gone, on a card that is out, or moved by the queue meanwhile: it is not said to be in its place. */
@@ -249,11 +297,9 @@ class QuarantineCrashTest {
                 assertNull(world.state())
             }
             val again = World().apply { cutMove() }
-            val next = again.process("id2")
-            again.quarantine = next
+            again.quarantine = again.process("id2")
             assertEquals(MoveResult.Moved("id2"), again.move())
-            next.recover(telling = true)
-            assertTrue(next.takeStillInPlace().isEmpty())
+            assertEquals("told before it was moved", listOf("a.apk"), again.toldInPlace)
             val states =
                 again.dao.rows.value
                     .mapValues { it.value.state }
@@ -270,9 +316,7 @@ class QuarantineCrashTest {
             world.file.writeText(CONTENT)
             world.fs.deleteFailures[world.file.path] = FsFailure.READ_ONLY
             world.quarantine.recover()
-            assertEquals("waits for a screen", QuarantineState.MOVING, world.state())
-            assertFalse("without its copy", world.stored.exists())
-            world.recover()
+            assertFalse(world.stored.exists())
             assertEquals(listOf("a.apk"), world.toldInPlace)
             assertEquals(listOf(CONTENT), world.outside())
             assertNull(world.state())
@@ -307,7 +351,7 @@ class QuarantineCrashTest {
             gone.cutter.failAt = "hash"
             gone.fs.afterHash = { gone.file.delete() }
             assertEquals(MoveResult.Changed, gone.move())
-            assertTrue("answered: not said again", world.quarantine.takeStillInPlace().isEmpty())
+            assertTrue("answered: not said again", world.toldInPlace.isEmpty())
         }
 
     /** The store refused everything for a while, in the same process: what is asked next starts by settling the row. */
@@ -339,8 +383,7 @@ class QuarantineCrashTest {
                 assertEquals(RestoreResult.Restored(again.path), world.quarantine.restore(ID))
                 assertEquals(left, world.file.readText())
                 assertEquals(CONTENT, again.readText())
-                assertEquals(listOf("a.apk"), world.quarantine.takeLeftBehind())
-                assertTrue("said once", world.quarantine.takeLeftBehind().isEmpty())
+                assertEquals(listOf("a.apk"), world.told)
                 assertNull(world.state())
                 assertEquals(0, world.quarantine.unfinished())
             }
@@ -352,11 +395,11 @@ class QuarantineCrashTest {
         runBlocking {
             val world = World().apply { cutRestore(CONTENT) }
             assertFalse("half way: it is not held", world.quarantine.delete(ID))
-            world.quarantine.recover(telling = true)
+            world.quarantine.recover()
             assertTrue(world.quarantine.delete(ID))
             assertFalse(world.stored.exists())
             assertEquals(listOf(CONTENT), world.outside())
-            assertEquals(listOf("a.apk"), world.quarantine.takeLeftBehind())
+            assertEquals(listOf("a.apk"), world.told)
         }
 
     /** A delete that the person confirmed says nothing of a restore: what is asked of it is not answered with one. */
@@ -396,13 +439,9 @@ class QuarantineCrashTest {
                 val world = World().apply { cutRestore(left) }
                 val next = world.process()
                 next.recover()
-                assertEquals("with no screen it waits: $left", QuarantineState.RESTORING, world.state())
-                assertEquals(1, next.unfinished())
-                assertTrue(next.takeLeftBehind().isEmpty())
-                next.recover(telling = true)
                 assertEquals(QuarantineState.HELD, world.state())
                 assertNull(checkNotNull(world.dao.get(ID)).restoreTarget)
-                assertEquals(listOf("a.apk"), next.takeLeftBehind())
+                assertEquals(listOf("a.apk"), world.told)
                 assertEquals(listOf(left), world.outside())
                 assertTrue(world.heldWhole())
             }
@@ -467,7 +506,7 @@ class QuarantineCrashTest {
                 assertEquals("$step", QuarantineState.HELD, world.state())
                 assertTrue("$step", world.heldWhole())
                 assertTrue("$step: it takes back what it wrote", world.outside().isEmpty())
-                assertTrue("$step", world.quarantine.takeLeftBehind().isEmpty())
+                assertTrue("$step", world.told.isEmpty())
                 assertEquals(RestoreResult.Restored(world.file.path), world.quarantine.restore(ID))
             }
         }
@@ -489,7 +528,7 @@ class QuarantineCrashTest {
                     val theirs = File(world.shared, "expected").apply { writeText(CONTENT) }.also(person.act)
                     assertEquals(at, listOf(theirs.readText()), world.outside())
                     assertTrue(at, world.heldWhole() && world.state() == QuarantineState.HELD)
-                    assertEquals(at, listOf("a.apk"), world.quarantine.takeLeftBehind())
+                    assertEquals(at, listOf("a.apk"), world.told)
                 }
             }
             // Before the call looks at what it left. Shorter with every byte written: nobody knows who cut it.
@@ -501,7 +540,7 @@ class QuarantineCrashTest {
                 world.fs.failsOnce = FakeQuarantineFs.Fails(step, world.file) { it.writeText(theirs) }
                 assertTrue(world.quarantine.restore(ID) is RestoreResult.Kept)
                 assertEquals("$step", listOf(theirs), world.outside())
-                assertEquals("$step", listOf("a.apk"), world.quarantine.takeLeftBehind())
+                assertEquals("$step", listOf("a.apk"), world.told)
             }
         }
 
@@ -529,7 +568,7 @@ class QuarantineCrashTest {
                 assertTrue(restore.quarantine.restore(ID) is RestoreResult.Kept)
                 assertEquals(listOf(theirs), restore.outside())
                 assertTrue(restore.heldWhole())
-                assertEquals(listOf("a.apk"), restore.quarantine.takeLeftBehind())
+                assertEquals(listOf("a.apk"), restore.told)
             }
             // The same of an original whose move is finished by the recovery.
             val world = World()

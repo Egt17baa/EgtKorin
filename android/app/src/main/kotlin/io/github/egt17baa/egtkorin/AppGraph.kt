@@ -80,11 +80,13 @@ import io.github.egt17baa.egtkorin.files.FullScanRunner
 import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.InotifyProbe
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
+import io.github.egt17baa.egtkorin.files.NoticeKind
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
 import io.github.egt17baa.egtkorin.files.PeriodicRescue
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.Quarantine
+import io.github.egt17baa.egtkorin.files.QuarantineNotices
 import io.github.egt17baa.egtkorin.files.RealtimeSupport
 import io.github.egt17baa.egtkorin.files.RecoveryScan
 import io.github.egt17baa.egtkorin.files.SaveAsRestore
@@ -112,6 +114,7 @@ import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
+import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
 import io.github.egt17baa.egtkorin.ui.files.StorageRootsNow
 import io.github.egt17baa.egtkorin.ui.settings.LIST_LICENCES_ASSET
 import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
@@ -417,6 +420,7 @@ class AppGraph(
             fs = AndroidQuarantineFs(appContext.contentResolver),
             results = db.fileScans(),
             sharedRoots = ::sharedStorageRoots,
+            notices = quarantineNotices,
             clock = System::currentTimeMillis,
             ids = { UUID.randomUUID().toString() },
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
@@ -424,6 +428,25 @@ class AppGraph(
             onRestored = { fileQueue.offer(it) },
         )
     }
+
+    /** What the quarantine is to tell the user, kept until they close it: `noBackupFilesDir/quarantine-notices`. */
+    private val quarantineNotices by lazy {
+        QuarantineNotices(File(appContext.noBackupFilesDir, QUARANTINE_NOTICES))
+    }
+
+    /** What the quarantine's screen reads and may do. */
+    fun quarantineSources() =
+        QuarantineSources(
+            rows = db.quarantine().observeAll(),
+            restore = quarantine::restore,
+            delete = quarantine::delete,
+            saveAs = saveAsRestore::restore,
+            settle = saveAsRestore::settle,
+            recover = { quarantine.recover() },
+            unfinished = quarantine::unfinished,
+            notices = quarantineNotices::read,
+            closeNotices = quarantineNotices::close,
+        )
 
     private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)
 
@@ -439,6 +462,7 @@ class AppGraph(
             restoreTo = quarantine::restoreTo,
             documents = AndroidSaveAsDocuments(appContext.contentResolver),
             held = quarantine::storedFile,
+            tell = { quarantineNotices.tell(NoticeKind.LEFT_BEHIND, it) },
         )
     }
 
@@ -1048,6 +1072,7 @@ class AppGraph(
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
         const val SAVE_AS_DIR = "saveas"
+        const val QUARANTINE_NOTICES = "quarantine-notices"
 
         /** How long a notification action's broadcast waits for its move (`goAsync` allows about 10 s). */
         const val RECEIVER_WAIT_MS = 8_000L

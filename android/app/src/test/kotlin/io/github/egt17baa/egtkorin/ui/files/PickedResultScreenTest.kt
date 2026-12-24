@@ -39,12 +39,15 @@ import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanOutcome
 import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.files.NoticeKind
+import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.OpenedFile
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -388,15 +391,18 @@ class PickedResultScreenTest {
             alertedKind = null,
         )
 
+    /** The names kept to be told. */
+    private val behind = mutableListOf<String>()
+
     @Test
     fun picked_restore_uses_create_document() =
         runTest {
             val document = Uri.parse("content://downloads/document/7")
-            var outcome = SaveAsOutcome(RestoreResult.Restored(""), "factura.apk", emptyList())
+            var outcome = SaveAsOutcome(RestoreResult.Restored(""), "factura.apk")
             val vm = pickedModel { outcome }
             testScheduler.advanceUntilIdle()
             assertEquals("a dead process's document is said at once", listOf("settle"), calls)
-            assertEquals(listOf("medio.apk"), vm.state.value.leftBehind)
+            assertEquals(listOf("medio.apk"), vm.state.value.notices.leftBehind.names)
             val item =
                 vm.state.value.items
                     .single()
@@ -416,8 +422,8 @@ class PickedResultScreenTest {
                 SaveAsOutcome(
                     RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH),
                     "factura.apk",
-                    listOf("factura.apk"),
                 )
+            behind += "factura.apk"
             vm.saveAs(id, document)
             testScheduler.advanceUntilIdle()
             val name = FileTexts.messageName(picked().originalName)
@@ -427,14 +433,13 @@ class PickedResultScreenTest {
                 vm.state.value.messages
                     .last(),
             )
-            assertEquals(listOf("medio.apk", "factura.apk"), vm.state.value.leftBehind)
-            vm.dismissLeftBehind()
-            assertTrue(
-                vm.state.value.leftBehind
-                    .isEmpty(),
-            )
+            val said = Told(listOf("medio.apk", "factura.apk"))
+            assertEquals(said, vm.state.value.notices.leftBehind)
+            vm.closeNotices(NoticeKind.LEFT_BEHIND, said)
+            testScheduler.advanceUntilIdle()
+            assertEquals(Notices(), vm.state.value.notices)
 
-            outcome = SaveAsOutcome(null, null, emptyList())
+            outcome = SaveAsOutcome(null, null)
             vm.saveAs(id, document)
             testScheduler.advanceUntilIdle()
             assertEquals(
@@ -465,8 +470,10 @@ class PickedResultScreenTest {
                 },
                 settle = {
                     calls += "settle"
-                    listOf("medio.apk")
+                    if (calls.size == 1) behind += "medio.apk"
                 },
+                notices = { Notices(leftBehind = Told(behind.toList())) },
+                closeNotices = { _, told -> behind -= told.names.toSet() },
             ),
             StandardTestDispatcher(testScheduler),
             log,

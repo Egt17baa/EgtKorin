@@ -47,7 +47,6 @@ import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
 import io.github.egt17baa.egtkorin.ui.files.HeldFiles
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
-import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
@@ -153,19 +152,7 @@ class MainActivity :
         }
     }
     private val quarantine by viewModels<QuarantineViewModel> {
-        QuarantineViewModel.factory {
-            QuarantineSources(
-                rows = graph.db.quarantine().observeAll(),
-                restore = graph.quarantine::restore,
-                delete = graph.quarantine::delete,
-                saveAs = graph.saveAsRestore::restore,
-                settle = graph.saveAsRestore::settle,
-                recover = { graph.quarantine.recover(telling = true) },
-                unfinished = graph.quarantine::unfinished,
-                takeLeftBehind = graph.quarantine::takeLeftBehind,
-                takeStillInPlace = graph.quarantine::takeStillInPlace,
-            )
-        }
+        QuarantineViewModel.factory(graph::quarantineSources)
     }
 
     /** «Analizar archivo» (Plan 5b §5.8): one-off results, kept only by this view model. */
