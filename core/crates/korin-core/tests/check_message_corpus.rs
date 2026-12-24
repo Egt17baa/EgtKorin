@@ -459,6 +459,8 @@ fn corpus_sizes_meet_the_floor() {
                 "traffic_fine",
                 "health_card",
                 "subscription",
+                "licence",
+                "card",
             ][..],
         ),
     ] {

@@ -130,7 +130,8 @@
         "circulex.test"
       ],
       "names": [
-        "Circulex"
+        "Circulex",
+        "miCirculex"
       ]
     },
     {
@@ -233,6 +234,18 @@
       ],
       "names": [
         "Mercadín"
+      ]
+    },
+    {
+      "id": "pagorredia",
+      "tokens": [
+        "pagorredia"
+      ],
+      "domains": [
+        "pagorredia.test"
+      ],
+      "names": [
+        "Pagorredia"
       ]
     }
   ]

@@ -204,6 +204,7 @@
 | `cajamar` | `cajamar.com` | <https://crt.sh/?id=25596856277> | 2026-12-22 | un certificado de los registros públicos con nombre principal www.cajamar.es cubre cajamar.com (crt.sh, n.º 25596856277); además, cajamar.com redirige a www.cajamar.es/es/comun/ |
 | `bizum` | `bizum.com` | <https://bizum.com/es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-22 | redirige a bizum.com/es/ |
+| `redsys` | `redsys.es` | <https://redsys.es/aviso-legal> | 2026-12-24 | el aviso legal servido por el dominio nombra al titular, «REDSYS SERVICIOS DE PROCESAMIENTO, S.L.»; declara «Redsys» como nombre del sitio (`og:site_name`) |
 | `paypal` | `paypal.com` | <https://www.paypal.com/es/home> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `paypal` | `paypal.es` | <https://paypal.es/> | 2026-12-22 | la zona la responden, entre otros, ns1-pchnet y ns2-pchnet.paypal.com; además, redirige a www.paypal.com/es/home |
 | `paypal` | `paypal.cn` | <https://www.paypal.com/c2/home> | 2026-12-22 | la página del titular en www.paypal.com enlaza a www.paypal.cn |
@@ -317,7 +318,7 @@
 | `agencia-tributaria` | `agenciatributaria.es` | <https://www.agenciatributaria.es/> | 2026-12-22 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
 | `seguridad-social` | `seg-social.gob.es` | <https://sede.seg-social.gob.es/> | 2026-12-22 | redirige a /wps/portal/sede/sede/Inicio, servido por sede.seg-social.gob.es, con «Sede electrónica de la Seguridad Social» en la página |
 | `seguridad-social` | `seg-social.es` | <https://sede.seg-social.gob.es/wps/portal/sede/sede/Inicio> | 2026-12-22 | la sede electrónica del titular (sede.seg-social.gob.es) enlaza a «https://www.seg-social.es/» como su portal; el inicio de www.seg-social.es pide una verificación anti-bots desde aquí |
-| `dgt` | `dgt.es` | <https://www.dgt.es/> | 2026-12-22 | redirige a www.dgt.es/inicio/, título «DGT - Inicio» |
+| `dgt` | `dgt.es` | <https://www.dgt.es/> | 2026-12-24 | redirige a www.dgt.es/inicio/, título «DGT - Inicio»; la página muestra «Descubre la APP de miDGT» |
 | `dgt` | `dgt.gob.es` | <https://sede.dgt.gob.es/> | 2026-12-20 | servido por sede.dgt.gob.es, título «Sede Electrónica DGT - Sede Electrónica de la DGT.» |
 | `sepe` | `sepe.es` | <https://www.sepe.es/> | 2026-12-22 | redirige a /HomeSepe, título «Servicio Publico de Empleo Estatal SEPE» |
 | `sepe` | `sepe.gob.es` | <https://sede.sepe.gob.es/> | 2026-12-22 | servido por sede.sepe.gob.es, con «Sede Electrónica del SEPE - Servicio Público de Empleo Estatal» en la página |
@@ -717,6 +718,7 @@ o un organismo suyo). Nunca una persona física.
 | `ing` | empresa |
 | `cajamar` | empresa |
 | `bizum` | empresa |
+| `redsys` | empresa |
 | `paypal` | empresa |
 | `revolut` | empresa |
 | `apple` | empresa |
@@ -839,6 +841,10 @@ nombres bajo un registro reservado a un Estado (punto 6 del método). La fila di
 | `telegram` | `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-22 | dominio del propio titular para páginas de sus usuarios: la documentación del titular dice «Where t.me can also be telegram.me, telegram.dog…»; telegram.dog sirve «Telegram Messenger» |
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-22 | dominio del propio titular para enlaces cortos: la página del titular en apple.com enlaza a direcciones «apple.news/…» |
 | `docusign` | `docusign.mil` | <https://www.iana.org/domains/root/db/mil.html> | 2026-12-22 | nombre bajo un registro reservado a un Estado: según IANA, el registro .mil lo gestiona el «DoD Network Information Center»; el dominio sirve una página de acceso con el título «Docusign Account Login \| Sign in to Docusign»; la fila no afirma quién es el titular del nombre |
+
+**Dominio de terceros revisado que no figura en la tabla:** `redsys.com` (2026-12-24). No es uno de los dominios
+oficiales de `redsys` y la página consultada no nombra a su titular, así que no hay fila. Un enlace a él da
+«Precaución» por el nombre del dominio (`brand_in_domain`); no es ninguna valoración del dominio ni de quien lo tiene.
 
 ## Acortadores (`data/acortadores.txt`)
 

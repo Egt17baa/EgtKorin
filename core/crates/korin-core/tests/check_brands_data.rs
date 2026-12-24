@@ -4,10 +4,13 @@
 //! Task 14), read by the engine as the app ships them: both files load, and no official domain of
 //! any brand raises a brand signal of any brand (§63.5.6).
 
+use std::time::{Duration, Instant};
+
 use korin_core::check::{
     CheckLimits, CheckLists, CheckListsInput, CheckedItem, ListInput, SignalCode, analyze,
-    parse_brands, parse_tracking_params, parse_url,
+    check_text, parse_brands, parse_tracking_params, parse_url,
 };
+use korin_core::filter::{DomainSet, MatchKind};
 
 const BRANDS: &str = include_str!("../../../../data/marcas.json");
 const PARAMS: &str = include_str!("../../../../data/parametros-de-rastreo.txt");
@@ -112,4 +115,39 @@ fn no_homonym_raises_a_brand_signal() {
         "brand signals on homonyms:\n{}",
         wrong.join("\n")
     );
+}
+
+/// Two names people see in messages: as the sender, with a link that is not the entity's, they are
+/// named elsewhere; with its own link, nothing is said.
+#[test]
+fn names_of_an_app_and_of_a_payments_firm_are_read_as_senders() {
+    let kfl = DomainSet::build_with_key([7; 16], Vec::<(String, MatchKind)>::new())
+        .to_bytes()
+        .expect("serialises");
+    let lists = CheckLists::load(CheckListsInput {
+        phishing: ListInput::NotGiven,
+        malware: ListInput::NotGiven,
+        shorteners: ListInput::Bytes(&kfl),
+        hosting: ListInput::Bytes(&kfl),
+        psl: ListInput::NotGiven,
+        brands: ListInput::Bytes(BRANDS.as_bytes()),
+        params: ListInput::NotGiven,
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    });
+    for (name, own) in [("miDGT", "sede.dgt.gob.es"), ("Redsys", "www.redsys.es")] {
+        for (host, warns) in [("otra.test", true), (own, false)] {
+            let report = check_text(
+                &lists,
+                &format!("{name}: consulte sus datos en https://{host}/x"),
+                Instant::now() + Duration::from_secs(60),
+                &CheckLimits::default(),
+            );
+            let named = report.items[0]
+                .signals
+                .iter()
+                .any(|s| s.code == SignalCode::BrandNamedElsewhere && s.part == name);
+            assert_eq!(named, warns, "{name}, {host}: {report:#?}");
+        }
+    }
 }

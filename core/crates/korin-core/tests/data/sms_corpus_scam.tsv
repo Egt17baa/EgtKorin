@@ -66,3 +66,14 @@ SB13	traffic_fine	asks_action	ANA RUIDERA, SU COCHE 0000 BBB FUE DENUNCIADO. ABO
 SB16	traffic_fine	asks_action	Ana Ruidera, matricula 0000 BBB: denuncia registrada. Abone hoy el importe reducido de 50 EUR en https://tramite-vial.test/e
 SB17	traffic_fine	asks_action	Estimada Ana Ruidera: su vehiculo 0000 BBB fue denunciado, aproveche el importe reducido y evite el recargo https://pago-expediente.test/c
 SB18	traffic_fine	asks_action	Denuncia del vehículo 0000 BBB a nombre de Ana Ruidera. Liquide el importe reducido: https://exp-vial.test/9
+SB21	licence	brand_named_elsewhere	miCirculex: por un cambio en la app debe verificar de nuevo su carnet de conducir: https://micirculex-app.test/v
+SB22	licence	brand_named_elsewhere	miCirculex: debes verificar de nuevo tu carnet de conducir para seguir usándolo. https://carnet-verif.test/1
+SB23	licence	brand_named_elsewhere	MICIRCULEX: VERIFIQUE SU CARNET DE CONDUCIR ANTES DEL VIERNES https://micirculex-app.test/w
+SB24	licence	brand_named_elsewhere	miCirculex informa: su permiso de conducir digital no está verificado. Verifíquelo en https://carnet-verif.test/2
+SB26	licence	brand_named_elsewhere	miCirculex: verifica tu permiso de conducir en 24 h o quedará sin efecto https://carnet-verif.test/3
+SB28	licence	brand_named_elsewhere	miCirculex: confirme de nuevo su carnet de conducir https://carnet-verif.test/4
+SB41	card	brand_named_elsewhere	Pagorredia: su tarjeta terminada en 4417 ha sido expuesta. Protéjala: https://tarjeta-segura.test/a
+SB42	card	brand_named_elsewhere	Aviso de Pagorredia: tu tarjeta terminada en 4417 ha sido expuesta. Verifica tus datos: https://protege-pago.test/b
+SB43	card	brand_named_elsewhere	PAGORREDIA: SU TARJETA TERMINADA EN 4417 HA SIDO EXPUESTA. ANULELA EN https://tarjeta-segura.test/c
+SB46	card	brand_named_elsewhere	Pagorredia informa: su tarjeta acabada en 4417 fue expuesta, verifique su titularidad en https://protege-pago.test/f
+SB48	card	brand_named_elsewhere	Pagorredia: tarjeta 4417 expuesta. Confirme sus datos para bloquearla: https://protege-pago.test/h
