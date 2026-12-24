@@ -19,29 +19,59 @@ import java.io.File
 /**
  * What EgtKorin, installed in the main profile, sees of a work profile: whether the filter blocks a listed name that
  * an app of the profile asks for, whether that app is among the installed ones, and whether a file of the profile can
- * be read. A measurement: it logs one `work_profile …` line and requires none of the answers. The shell makes the
- * profile, puts the helper app (e2e-writer.apk, `-e e2eProfileApk <device path>`) in it alone, and removes it. An image
- * that makes no profile is logged as `work_profile unavailable: …`. CI runs it alone, last.
+ * be read. A measurement: it logs one `work_profile …` line and requires none of the answers. A step that fails is
+ * noted there (`failed=…`) and what hangs on it is `unknown`; an image that makes no profile is logged as
+ * `work_profile unavailable: …`. The shell makes the profile, puts the helper app (e2e-writer.apk, `-e e2eProfileApk
+ * <device path>`) in it alone, and removes it: the one thing required is that no profile is left behind. CI runs it
+ * alone, last.
  */
 @RunWith(AndroidJUnit4::class)
 class WorkProfileTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph = (context.applicationContext as EgtKorinApplication).graph
+    private val failed = mutableListOf<String>()
 
     @Test
     fun what_is_seen_of_a_work_profile_is_measured() {
         val apk = InstrumentationRegistry.getArguments().getString(APK_ARGUMENT).orEmpty()
         assumeTrue("CI step `-e $APK_ARGUMENT <device path>` only", apk.isNotEmpty())
-        val made = E2e.shellWithErrors("pm create-user --profileOf 0 --managed egtkorin-e2e").trim()
-        val user = CREATED.find(made)?.groupValues?.get(1)
-        if (user == null) {
-            passed("unavailable: ${made.lineSequence().firstOrNull()}")
-            return
-        }
+        var seen = "unavailable: not made"
         try {
-            passed(measure(user, apk))
+            val made = step("create") { E2e.shellWithErrors("pm create-user --profileOf 0 --managed $NAME").trim() }
+            val user = CREATED.find(made.orEmpty())?.groupValues?.get(1)
+            seen = if (user == null) "unavailable: ${made?.lineSequence()?.firstOrNull()}" else measure(user, apk)
         } finally {
-            E2e.log("work profile removed: ${E2e.shellWithErrors("pm remove-user $user").trim()}")
+            val notes = if (failed.isEmpty()) "" else " failed=${failed.joinToString("; ")}"
+            E2e.log("work_profile $seen$notes (API ${Build.VERSION.SDK_INT})")
+            requireNoProfileLeft()
+        }
+        E2e.log("WorkProfileTest passed what_is_seen_of_a_work_profile_is_measured: $seen")
+    }
+
+    /** [block]'s answer; null, with [name] noted in one line, when it fails: a measurement is not red for it. */
+    @Suppress("TooGenericExceptionCaught") // An assertion, a time that ran out or whatever Android throws.
+    private fun <T> step(
+        name: String,
+        block: () -> T,
+    ): T? =
+        try {
+            block()
+        } catch (e: Throwable) {
+            failed += "$name: ${e.message.orEmpty().lineSequence().first().take(NOTE_CHARS)}"
+            E2e.log("work profile step $name: $e")
+            null
+        }
+
+    /** Removes every profile that this test made (by its name, also of a cut run) and requires that none is left. */
+    private fun requireNoProfileLeft() {
+        var users = ""
+        E2e.waitUntil("no profile $NAME left", WAIT_MS, REMOVE_POLL_MS, diagnose = { users }) {
+            users = E2e.shellWithErrors("pm list users")
+            val all = USER.findAll(users).map { it.groupValues[1] to it.groupValues[2] }.toList()
+            val left = all.filter { (_, name) -> name == NAME }.map { (user, _) -> user }
+            for (user in left) E2e.log("work profile removed: ${E2e.shellWithErrors("pm remove-user $user").trim()}")
+            // The main user must be in the list: one that could not be read is not one without the profile.
+            left.isEmpty() && all.any { (user, _) -> user == "0" }
         }
     }
 
@@ -49,10 +79,21 @@ class WorkProfileTest {
         user: String,
         apk: String,
     ): String {
-        val started = E2e.shellWithErrors("am start-user -w $user").trim()
-        val installed = E2e.shellWithErrors("pm install -r --user $user $apk").trim()
-        assertTrue("pm install --user $user: $installed (start-user: $started)", "Success" in installed)
-        E2e.shell("appops set --user $user $HELPER MANAGE_EXTERNAL_STORAGE allow")
+        val installed =
+            step("install") {
+                val started = E2e.shellWithErrors("am start-user -w $user").trim()
+                val said = E2e.shellWithErrors("pm install -r --user $user $apk").trim()
+                assertTrue("pm install --user $user: $said (start-user: $started)", "Success" in said)
+                E2e.shell("appops set --user $user $HELPER MANAGE_EXTERNAL_STORAGE allow")
+            } != null
+        if (!installed) return "dns=unknown app_listed=unknown file_seen=unknown"
+        val dns = step("filter") { dnsWithFilter(user) } ?: "unknown"
+        val listed = step("apps") { graph.installedApps.summaries().any { app -> app.packageName == HELPER } }
+        val file = step("file") { fileSeen(user) } ?: "unknown"
+        return "dns=$dns app_listed=${listed ?: "unknown"} file_seen=$file"
+    }
+
+    private fun dnsWithFilter(user: String): String =
         ActivityScenario.launch(MainActivity::class.java).use {
             E2e.shell("appops set ${context.packageName} ACTIVATE_VPN allow")
             assertNull("VPN consent still needed after appops", VpnService.prepare(context))
@@ -64,15 +105,14 @@ class WorkProfileTest {
                     control = E2e.shellWithErrors("ping -c 1 -W 2 ${E2e.blockedName(0)}")
                     SINKHOLE.containsMatchIn(control)
                 }
-                val dns = dnsOf(helper(user, "resolve", E2e.blockedName(1)))
-                val listed = graph.installedApps.summaries().any { app -> app.packageName == HELPER }
-                return "dns=$dns app_listed=$listed file_seen=${fileSeen(user)}"
+                dnsOf(helper(user, "resolve", E2e.blockedName(1)))
             } finally {
                 graph.filter.stop()
-                E2e.waitUntil("filter off", WAIT_MS) { graph.filterStatus.state.value == FilterState.Off }
+                step("filter off") {
+                    E2e.waitUntil("filter off", WAIT_MS) { graph.filterStatus.state.value == FilterState.Off }
+                }
             }
         }
-    }
 
     /** `blocked` (the filter's own answer), `not_blocked` (any other address) or `no_answer`. */
     private fun dnsOf(said: String): String {
@@ -104,17 +144,18 @@ class WorkProfileTest {
         return E2e.shellWithErrors(call).trim()
     }
 
-    private fun passed(detail: String) {
-        E2e.log("work_profile $detail (API ${Build.VERSION.SDK_INT})")
-        E2e.log("WorkProfileTest passed what_is_seen_of_a_work_profile_is_measured: $detail")
-    }
-
     private companion object {
         const val APK_ARGUMENT = "e2eProfileApk"
         const val HELPER = "io.github.egt17baa.e2ewriter"
         const val FILE = "egtkorin-e2e-profile.txt"
+        const val NAME = "egtkorin-e2e"
         const val WAIT_MS = 60_000L
+        const val REMOVE_POLL_MS = 2_000L
+        const val NOTE_CHARS = 200
         val CREATED = Regex("created user id (\\d+)")
+
+        /** A line of `pm list users`: `UserInfo{10:the name:flags} running`. */
+        val USER = Regex("UserInfo\\{(\\d+):(.*):[0-9a-fA-F]+\\}")
         val SINKHOLE = Regex("\\((0\\.0\\.0\\.0|::|127\\.0\\.0\\.1|::1)\\)")
         val ADDRESS = Regex("address=([0-9a-fA-F.:]+)")
     }
