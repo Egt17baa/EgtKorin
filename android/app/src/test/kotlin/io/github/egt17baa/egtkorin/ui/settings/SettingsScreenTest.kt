@@ -91,14 +91,26 @@ class SettingsScreenTest {
         rule.onNodeWithText("servidor DNS fijo", substring = true).assertExists()
         rule.onNodeWithText("por TCP", substring = true).assertExists()
         rule.onNodeWithText("«DNS privado: Automático»", substring = true).assertExists()
+        rule
+            .onNodeWithText(
+                "El filtro mira el nombre que pide cada app, no los alias (CNAME) que haya detrás. Si un nombre " +
+                    "que no coincide con las listas lleva a otro que sí, no lo bloquea.",
+            ).assertExists()
     }
 
     /** A-I7: the limits are in English and Spanish (Gradle runs unit tests in the module directory, android/app). */
     @Test
     fun `the filter's limits exist in both languages`() {
+        val names =
+            listOf(
+                "filter_limits_title",
+                "filter_limits",
+                "filter_limits_cname",
+                "filter_limits_private_dns",
+            )
         for (dir in listOf("values", "values-es")) {
             val xml = java.io.File("src/main/res/$dir/strings.xml").readText()
-            for (name in listOf("filter_limits_title", "filter_limits", "filter_limits_private_dns")) {
+            for (name in names) {
                 assertTrue("$dir lacks $name", xml.contains("<string name=\"$name\">"))
             }
         }

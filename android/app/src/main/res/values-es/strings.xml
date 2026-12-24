@@ -131,6 +131,7 @@
     <string name="upstream_operator">Operador (el DNS de tu red)</string>
     <string name="filter_limits_title">Lo que el filtro no cubre</string>
     <string name="filter_limits">El filtro solo ve las consultas DNS que Android envía por el sistema. No filtra las apps ni los navegadores que usan su propio DNS cifrado (como el «DNS seguro» de algunos navegadores), las que consultan directamente un servidor DNS fijo ni las consultas DNS por TCP.</string>
+    <string name="filter_limits_cname">El filtro mira el nombre que pide cada app, no los alias (CNAME) que haya detrás. Si un nombre que no coincide con las listas lleva a otro que sí, no lo bloquea.</string>
     <string name="filter_limits_private_dns">Con el filtro activado, Android envía las consultas DNS a EgtKorin en lugar de usar «DNS privado: Automático», y EgtKorin las reenvía sin cifrar al DNS de salida que elijas aquí.</string>
     <string name="settings_updates">Actualización de listas</string>
     <string name="settings_wifi_only">Actualizar solo con Wi-Fi</string>
