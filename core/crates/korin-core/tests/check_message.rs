@@ -1752,7 +1752,7 @@ fn a_line_break_before_a_lowercase_line_does_not_end_the_sentence() {
     }
 }
 
-/// §113.1 (b) not adopted: `¿` and `¡` (but for one single word) still end a sentence (a legitimate «… llega mañana
+/// §113.1 (b) not adopted: `¿` and `¡` still end a sentence (a legitimate «… llega mañana
 /// ¿Alguna incidencia? …» would otherwise ask).
 #[test]
 fn inverted_marks_still_end_the_sentence() {
@@ -1761,43 +1761,22 @@ fn inverted_marks_still_end_the_sentence() {
     assert_eq!(ask(&report, "otra.test"), None);
 }
 
-/// A `¡` with one single word and a `!` right after it on the same line does not end the sentence;
-/// that `!` still does, and `¿…?` is as before.
+/// One single word between exclamation marks is no exception: shops write it too («tu cupón
+/// ¡caduca! hoy», «sin ¡aduanas!»), so «Su paquete ¡retenido!» is not seen (a written limit).
 #[test]
-fn one_word_between_exclamation_marks_stays_in_the_sentence() {
+fn one_word_between_exclamation_marks_ends_the_sentence() {
     for text in [
+        "Tienes 10 euros en tu cuenta del club, tu cheque ¡CADUCA! mañana https://otra.test/x",
+        "Entra en tu cuenta, tu cupón de 5 euros ¡caduca! hoy https://otra.test/x",
+        "Devolución gratis y pago ¡pendiente! hasta enero https://otra.test/x",
+        "Envío desde España, sin ¡aduanas! https://otra.test/x",
+        "Tu pedido llega hoy, ¡incidencia! resuelta https://otra.test/x",
         "Su paquete ¡retenido! https://otra.test/x",
-        "Su paquete ¡RETENIDO!!! https://otra.test/x",
-        "Su paquete ¡\u{200B}rete\u{200B}nido\u{200B}! https://otra.test/x",
-        "¡Multa! Su cuenta ¡bloqueada! https://otra.test/x",
-        "Su paquete no ¡entregado! https://otra.test/x",
-        "Su paquete ¡Urgente! https://otra.test/x\nSu cuenta ¡bloqueada!",
-    ] {
-        let report = check_default(text);
-        assert!(ask(&report, "otra.test").is_some(), "{text:?}");
-    }
-    for text in [
-        "Su paquete ¡Hola! retenido https://otra.test/x",
-        "Su paquete ¡ya retenido! https://otra.test/x",
-        "Su paquete ¡retenido https://otra.test/x",
-        "Su paquete ¡retenido\n! https://otra.test/x",
-        "Su paquete ¡ retenido ! https://otra.test/x",
-        "Su paquete ¡retenido? https://otra.test/x",
-        "Su paquete ¿retenido? https://otra.test/x",
-        "Su paquete ¿retenido! https://otra.test/x",
-        "Su paquete llega hoy\n¡Incidencia! https://otra.test/x",
-        "Su paquete ¡¡retenido!! https://otra.test/x",
+        "Su paquete ¡¡RETENIDO!! https://otra.test/x",
+        "Su cuenta ¡bloqueada! https://otra.test/x",
     ] {
         let report = check_default(text);
         assert_eq!(ask(&report, "otra.test"), None, "{text:?}");
-    }
-    // Each `¡` reads one word at most: many of them stay linear.
-    for piece in ["¡", "¡\u{200B}", "¡a", "¡a!"] {
-        let text = piece.repeat(65_000 / piece.len());
-        let start = Instant::now();
-        let _ = check_default(&text);
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(5), "{piece:?}: {took:?}");
     }
 }
 

@@ -193,3 +193,8 @@ LX06	password	Correo Nubalvo: actualice su contraseña cada 6 meses. https://nub
 LX07	password	Correo Nubalvo: su contraseña aparece en una lista de contraseñas filtradas, y puede que haya sido filtrada en otra web. https://nubalvo.test/seguridad
 LX08	office	Gestoría Balancinda: sus datos fiscales son personales, protéjalos y no los envíe por mensaje. https://balancinda.test/consejos
 LB64	office	Ayuntamiento de Valdemorzuna: su tarjeta de residente caduca el 31/12. Renuévela en https://valdemorzuna.test/aparcamiento
+LF06	shop	Tienes 10 euros en tu cuenta del club, tu cheque ¡CADUCA! mañana https://club.test/x
+LF07	shop	Entra en tu cuenta, tu cupón de 5 euros ¡caduca! hoy https://club.test/x
+LF08	shop	Devolución gratis y pago ¡pendiente! hasta enero https://moda.test/x
+LF09	shop	Envío desde España, sin ¡aduanas! https://moda.test/x
+LF10	tracking	Tu pedido llega hoy, ¡incidencia! resuelta https://moda.test/x
