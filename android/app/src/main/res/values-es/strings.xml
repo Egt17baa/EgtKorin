@@ -570,9 +570,9 @@
     <string name="quarantine_kept_other">No restaurado. El archivo sigue en la cuarentena. Inténtalo de nuevo.</string>
     <string name="quarantine_kept_document_not_empty">No restaurado: el documento que elegiste ya tiene contenido, o no se pudo comprobar que esté vacío. EgtKorin no ha escrito en él. El archivo sigue en la cuarentena. Para restaurarlo, elige un nombre nuevo; si vuelve a pasar, elige otra ubicación, por ejemplo una carpeta del móvil.</string>
     <plurals name="quarantine_save_as_left_behind">
-        <item quantity="one">Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste quedó una copia incompleta que EgtKorin no pudo borrar: %2$s. No la abras: bórrala desde esa carpeta.</item>
-        <item quantity="many">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste quedaron copias incompletas que EgtKorin no pudo borrar: %2$s. No las abras: bórralas desde esas carpetas.</item>
-        <item quantity="other">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste quedaron copias incompletas que EgtKorin no pudo borrar: %2$s. No las abras: bórralas desde esas carpetas.</item>
+        <item quantity="one">Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste puede haber quedado una copia, quizá incompleta, que EgtKorin no ha podido comprobar o borrar: %2$s. No la abras. Si no has guardado nada tuyo en ella, bórrala desde esa carpeta.</item>
+        <item quantity="many">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste pueden haber quedado copias, quizá incompletas, que EgtKorin no ha podido comprobar o borrar: %2$s. No las abras. Si no has guardado nada tuyo en ellas, bórralas desde esas carpetas.</item>
+        <item quantity="other">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste pueden haber quedado copias, quizá incompletas, que EgtKorin no ha podido comprobar o borrar: %2$s. No las abras. Si no has guardado nada tuyo en ellas, bórralas desde esas carpetas.</item>
     </plurals>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">No se ha encontrado en este móvil la pantalla de ajustes que hace falta. No se ha abierto nada.</string>

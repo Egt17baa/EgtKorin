@@ -31,14 +31,16 @@ class SaveAsStringsTest {
     @Config(qualifiers = "es")
     fun left_behind_in_spanish_counts_restores() {
         assertEquals(
-            "Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste quedó una " +
-                "copia incompleta que EgtKorin no pudo borrar: factura.pdf. No la abras: bórrala desde esa carpeta.",
+            "Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste puede " +
+                "haber quedado una copia, quizá incompleta, que EgtKorin no ha podido comprobar o borrar: " +
+                "factura.pdf. No la abras. Si no has guardado nada tuyo en ella, bórrala desde esa carpeta.",
             leftBehind(1, "factura.pdf"),
         )
         assertEquals(
             "3 restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste " +
-                "quedaron copias incompletas que EgtKorin no pudo borrar: a.pdf, b.pdf, c.pdf. No las abras: " +
-                "bórralas desde esas carpetas.",
+                "pueden haber quedado copias, quizá incompletas, que EgtKorin no ha podido comprobar o borrar: " +
+                "a.pdf, b.pdf, c.pdf. No las abras. Si no has guardado nada tuyo en ellas, bórralas desde esas " +
+                "carpetas.",
             leftBehind(3, "a.pdf, b.pdf, c.pdf"),
         )
     }
@@ -47,15 +49,16 @@ class SaveAsStringsTest {
     @Config(qualifiers = "en")
     fun left_behind_in_english_counts_restores() {
         assertEquals(
-            "A restore did not finish and the file is still in the quarantine. An incomplete copy that EgtKorin " +
-                "could not delete was left in the folder you chose: invoice.pdf. Do not open it: delete it from " +
-                "that folder.",
+            "A restore did not finish and the file is still in the quarantine. A copy, perhaps incomplete, " +
+                "that EgtKorin could not check or delete may have been left in the folder you chose: invoice.pdf. " +
+                "Do not open it. If you have not saved anything of yours in it, delete it from that folder.",
             leftBehind(1, "invoice.pdf"),
         )
         assertEquals(
-            "3 restores did not finish and those files are still in the quarantine. Incomplete copies that " +
-                "EgtKorin could not delete were left in the folders you chose: a.pdf, b.pdf, c.pdf. Do not open " +
-                "them: delete them from those folders.",
+            "3 restores did not finish and those files are still in the quarantine. Copies, perhaps " +
+                "incomplete, that EgtKorin could not check or delete may have been left in the folders you chose: " +
+                "a.pdf, b.pdf, c.pdf. Do not open them. If you have not saved anything of yours in them, delete them " +
+                "from those folders.",
             leftBehind(3, "a.pdf, b.pdf, c.pdf"),
         )
     }
