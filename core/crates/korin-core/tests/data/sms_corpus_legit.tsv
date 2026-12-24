@@ -19,10 +19,10 @@ L17	signup	Bienvenido a Pantallix. Tu cuenta ya está activa. Gestiona tu perfil
 L18	signup	Monedix: tu alta se ha completado. Ya puedes usar tu tarjeta virtual desde la app. https://monedix.test/primeros-pasos
 L19	signup	Ondalia: confirmamos el alta de tu línea. Tu número se activará en 24 horas. https://ondalia.test/mi-linea
 L20	signup	Estancia Web: tu cuenta se ha creado correctamente. Completa tu perfil en https://estanciaweb.test/cuenta
-L21	signup	Gimnasio Brazofuerte: ¡bienvenido! Tu matrícula está confirmada. Horarios en https://brazofuerte.test/horarios
+L21	signup	Gimnasio Fornibrazo: ¡bienvenido! Tu matrícula está confirmada. Horarios en https://fornibrazo.test/horarios
 L22	signup	Tiendolo: has confirmado tu correo. Ya puedes guardar productos en tu lista. https://tiendolo.test/lista
 L23	signup	Caja Tejar: alta en banca digital completada. Si no la has solicitado tú, llama a tu oficina.
-L24	signup	Biblioteca municipal de Villaserena: tu carné está activo. Reserva libros en https://biblioteca-villaserena.test/catalogo
+L24	signup	Biblioteca municipal de Valdemorzuna: tu carné está activo. Reserva libros en https://biblioteca-valdemorzuna.test/catalogo
 L25	signup	Asociación vecinal del barrio Quejigal: inscripción abierta para la excursión del sábado. Apúntate en https://formularios.encuestalia.test/excursion
 L26	appointment	Saludara: le recordamos su cita con medicina de familia el 12/01 a las 10:20 en su centro de salud. Para anular: https://saludara.test/citas
 L27	appointment	Clínica dental Dentilvia: cita mañana a las 17:00. Responda SI para confirmar.
@@ -30,7 +30,7 @@ L28	appointment	Taller Pistónico: su coche estará listo el jueves. Pase a reco
 L29	appointment	Banco Lindera: le confirmamos su cita en la oficina para el día 3 a las 11:00. https://bancolindera.test/citas
 L30	appointment	Saludara: recuerde renovar su tarjeta sanitaria en su centro de salud. Pida cita en https://saludara.test/tarjeta
 L31	appointment	Peluquería Rizoluz: recordatorio de su cita mañana a las 10:00. https://peluqueria-rizoluz.webfacil.test/cita
-L32	appointment	Circulex: su cita para el examen práctico es el 20/02 a las 9:30. Consulte el lugar en https://circulex.test/examenes
+L32	appointment	Tranvexo: su cita para el examen práctico es el 20/02 a las 9:30. Consulte el lugar en https://tranvexo.test/examenes
 L33	appointment	Veterinaria Hocicos: toca la vacuna anual de Lola. ¿Le va bien el sábado?
 L34	otp	Tu código de verificación de Monedix es 482913. No lo compartas con nadie.
 L35	otp	Pantallix: 771204 es tu código para iniciar sesión. Caduca en 10 minutos.
@@ -44,17 +44,17 @@ L42	article	Mira lo que cuentan de Bultrek, que van a abrir un almacén aquí al
 L43	article	¿Has visto esto? Pantallix sube el precio otra vez https://noticiasdeldia.test/tecnologia/pantallix-precio
 L44	article	Te paso el reportaje sobre el Banco Lindera y las hipotecas: https://diario-regional.test/banca/lindera-hipotecas
 L45	article	Jajaja mira el anuncio nuevo de Mercadín https://videos-humor.test/v/8812
-L46	article	Artículo interesante sobre cómo Circulex va a cambiar el carné por puntos: https://revista-motor.test/carne-puntos
+L46	article	Artículo interesante sobre cómo Tranvexo va a cambiar el carné por puntos: https://revista-motor.test/carne-puntos
 L47	article	Oye, en este blog explican la tarifa nueva de Luzaria https://blogdelahorro.test/luzaria-tarifa-2027
 L48	article	Saludara abre un centro de salud nuevo en el barrio, sale en https://periodico.test/local/saludara-centro
 L49	article	Mándale esto a tu padre, es sobre las devoluciones del Erario Central este año https://periodico.test/economia/devoluciones
 L50	warning	Bultrek nunca te pedirá pagos por SMS. Si recibes un mensaje así, bórralo. Más información: https://bultrek.test/seguridad
 L51	warning	BANCO LINDERA: nunca le pediremos claves por mensaje ni por teléfono. Consejos en https://bancolindera.test/seguridad
 L52	warning	Erario Central: no enviamos enlaces de devolución por SMS. Toda la información en https://erariocentral.test/avisos
-L53	warning	Aviso de la Oficina de Ciberayuda: circulan mensajes falsos sobre paquetes y multas. No pulses enlaces de remitentes desconocidos. https://ciberayuda.test/avisos
-L54	warning	Policía Local de Villaserena: si recibe un SMS que le pide pagar una multa con un enlace, no lo abra. https://villaserena.test/policia/avisos
+L53	warning	Aviso de la Oficina de Cibertulix: circulan mensajes falsos sobre paquetes y multas. No pulses enlaces de remitentes desconocidos. https://cibertulix.test/avisos
+L54	warning	Policía Local de Valdemorzuna: si recibe un SMS que le pide pagar una multa con un enlace, no lo abra. https://valdemorzuna.test/policia/avisos
 L55	warning	Saludara: la renovación de la tarjeta sanitaria es gratuita y nunca se hace por SMS. https://saludara.test/tarjeta
-L56	warning	Circulex no notifica multas por SMS. Consulte su expediente solo en https://circulex.test/sede
+L56	warning	Tranvexo no notifica multas por SMS. Consulte su expediente solo en https://tranvexo.test/sede
 L57	warning	Ondalia te recuerda: no compartas códigos que te lleguen por SMS, ni siquiera con quien diga ser de Ondalia. https://ondalia.test/seguridad
 L58	invoice	Luzaria: su factura de noviembre ya está disponible. Importe: 48,23 EUR. Consúltela en https://luzaria.test/facturas
 L59	invoice	Caudalis: ya puede descargar su factura del agua del segundo trimestre en https://caudalis.test/oficina-virtual
@@ -73,8 +73,8 @@ LH06	signup	Estancia confirmada: 2 noches en la casa rural El Olmo Torcido. Refe
 LH07	shop	Papelería Trazolín: ya tenemos los sobres y las tarjetas que pediste. Recógelos cuando quieras. https://trazolin.test/pedido/12
 LH08	article	Sobres con regalos y un fardo de paja gigante: el reportaje de las fiestas del pueblo https://periodico.test/local/fiestas
 LH09	invoice	Fardo de leña a domicilio: su factura del invierno está disponible en https://lenasdelmonte.test/facturas
-LH10	warning	El dinero del erario no se reparte por SMS: desconfíe de mensajes que ofrecen ayudas. https://ciberayuda.test/avisos
-LH11	appointment	Erario municipal de Villaserena: plazo del impuesto de vehículos hasta el día 30. https://villaserena.test/tributos
+LH10	warning	El dinero del erario no se reparte por SMS: desconfíe de mensajes que ofrecen ayudas. https://cibertulix.test/avisos
+LH11	appointment	Erario municipal de Valdemorzuna: plazo del impuesto de vehículos hasta el día 30. https://valdemorzuna.test/tributos
 LH12	otp	Club de pádel Lindera: tu código para la pista 3 es 4519. Reservas en https://padel-lindera.test/reservas
 LH13	tracking	Bultrek: tu paquete llega hoy a la oficina de Lindera, en la plaza Mayor. https://bultrek.test/s/L551
 LH14	article	Han abierto una tienda de sobres y papel artesano en Tejar, mira https://periodico.test/local/papel
@@ -89,7 +89,7 @@ LH17	appointment	Atención Directa: le recordamos su cita del martes a las 9:15 
 LV01	shop	Tienda Rumbo: para tramitar su devolución entre en https://tiendarumbo.test/devoluciones
 LV02	shop	Envío gratis y sin tasas de aduana en todos los pedidos: https://tiendarumbo.test/rebajas
 LV03	tracking	Su pedido 4821 está en camino. Siga la entrega en https://tiendarumbo.test/seguimiento
-LV04	warning	Ayuntamiento de Villar: el plazo para pagar la multa en periodo voluntario acaba el día 30. Info: https://villar.test/multas
+LV04	warning	Ayuntamiento de Villatrunza: el plazo para pagar la multa en periodo voluntario acaba el día 30. Info: https://villatrunza.test/multas
 LV05	warning	Su tarjeta caduca este mes; le enviaremos la nueva por correo. Más info en https://bancolindera.test
 LV06	warning	Banco Lindera: su tarjeta caduca este mes, recibirá la nueva. https://bancolindera.test/tarjetas
 LV07	warning	Recuerde: puede reclamar el reembolso del billete en https://trenvia.test/reclamaciones
@@ -118,11 +118,11 @@ LB14	notice	Club Puntalvo: proteja sus datos con el segundo factor de autenticac
 LB15	notice	Gas Brisanteo: sus datos de contacto y su contrato han podido quedar expuestos. En ningún caso se han visto comprometidas sus contraseñas. Detalle en https://brisanteo.test/comunicado
 LB16	notice	Clínica Nogalvira: le informamos de que algunos de sus datos personales han sido publicados sin autorización. Puede consultar las medidas adoptadas en https://nogalvira.test/pacientes
 LB17	notice	Hospital Arbolvira: un proveedor ha tenido una incidencia que puede afectar a sus datos. Le recomendamos prestar atención a los mensajes que reciba. https://hospital-arbolvira.test/comunicado
-LB18	notice	Oficina Tributaria de Villar: hemos detectado consultas no autorizadas de nombres a partir del NIF. No se ha accedido a sus datos fiscales. Más información en https://villar.test/aviso-nif
-LB19	notice	Oficina Tributaria de Villar: que un mensaje incluya su nombre y su NIF no demuestra que sea nuestro. No facilite sus datos fiscales. https://villar.test/avisos
-LB20	notice	Ayuntamiento de Villaserena: revise y cambie las contraseñas repetidas, sobre todo la del correo. Son recomendaciones preventivas: https://villaserena.test/recomendaciones
-LB21	notice	Oficina de Ciberayuda: ¿sus datos han sido filtrados? Cambie su contraseña y active la verificación en dos pasos. Guía en https://ciberayuda.test/guia-datos
-LB22	notice	Oficina de Ciberayuda: aprenda a comprobar si sus datos personales han sido publicados sin su consentimiento. https://ciberayuda.test/comprobar
+LB18	notice	Oficina Tributaria de Villatrunza: hemos detectado consultas no autorizadas de nombres a partir del NIF. No se ha accedido a sus datos fiscales. Más información en https://villatrunza.test/aviso-nif
+LB19	notice	Oficina Tributaria de Villatrunza: que un mensaje incluya su nombre y su NIF no demuestra que sea nuestro. No facilite sus datos fiscales. https://villatrunza.test/avisos
+LB20	notice	Ayuntamiento de Valdemorzuna: revise y cambie las contraseñas repetidas, sobre todo la del correo. Son recomendaciones preventivas: https://valdemorzuna.test/recomendaciones
+LB21	notice	Oficina de Cibertulix: ¿sus datos han sido filtrados? Cambie su contraseña y active la verificación en dos pasos. Guía en https://cibertulix.test/guia-datos
+LB22	notice	Oficina de Cibertulix: aprenda a comprobar si sus datos personales han sido publicados sin su consentimiento. https://cibertulix.test/comprobar
 LB23	article	Lee esto, explican qué hacer si tus datos han sido filtrados en internet https://periodico.test/tecnologia/que-hacer-datos
 LB24	article	Han filtrado datos de clientes de una tienda, por si compraste algo allí https://noticiasdeldia.test/tecnologia/tienda-datos
 LB25	card	Banco Arbequo: los datos de su tarjeta podrían haber quedado expuestos en una plataforma de pagos externa. Si quiere, puede pedir una nueva en https://arbequo.test/tarjetas
@@ -148,9 +148,9 @@ LB44	licence	Reconocimientos Rotondix: su renovación está tramitada. Recibirá
 LB45	licence	Autoescuela Glorietix: ya puede recoger su carnet de conducir provisional. Horario en https://glorietix.test/horario
 LB46	licence	Autoescuela Glorietix: has aprobado. Tu permiso de conducir estará en la app en unos días. Consulta tu nota en https://glorietix.test/notas
 LB47	licence	Autoescuela Glorietix: para matricularte en el permiso C debes presentar tu carnet de conducir en vigor. https://glorietix.test/matricula
-LB48	traffic	Buzón Vial: ha recibido una notificación en su dirección electrónica. Consúltela con su certificado en https://buzonvial.test/acceso
-LB49	traffic	Ayuntamiento de Villaserena: su vehículo 0000 BBB ha sido denunciado. Dispone de 20 días para pagar el importe reducido o presentar alegaciones. https://villaserena.test/multas
-LB50	traffic	Ayuntamiento de Villar: puede abonar la denuncia con reducción del 50% en los 20 días siguientes a la notificación. Sede: https://villar.test/multas
+LB48	traffic	Buzón Rodavio: ha recibido una notificación en su dirección electrónica. Consúltela con su certificado en https://buzonrodavio.test/acceso
+LB49	traffic	Ayuntamiento de Valdemorzuna: su vehículo 0000 BBB ha sido denunciado. Dispone de 20 días para pagar el importe reducido o presentar alegaciones. https://valdemorzuna.test/multas
+LB50	traffic	Ayuntamiento de Villatrunza: puede abonar la denuncia con reducción del 50% en los 20 días siguientes a la notificación. Sede: https://villatrunza.test/multas
 LB51	traffic	Recaudación comarcal: recibo de la denuncia 5512, importe reducido hasta el día 20. Formas de pago en https://recaudacion-comarca.test/pagos
 LB52	traffic	Recursos Traficalvo: ¿le han denunciado? Antes de pagar con descuento, consúltenos. https://traficalvo.test
 LB53	vehicle	ITV Vallequema: la inspección de su vehículo 0000 BBB caduca el 03/02. Pida cita en https://itv-vallequema.test/cita
@@ -163,14 +163,14 @@ LB59	vehicle	Correduría Tejavanda: necesitamos una copia de su permiso de condu
 LB60	office	Gestoría Balancinda: ya puede consultar sus datos fiscales de este año. Envíenos la referencia en https://balancinda.test/renta
 LB61	office	Gestoría Balancinda: revise sus datos fiscales antes de confirmar el borrador. Le ayudamos en https://balancinda.test/cita
 LB62	office	Gestoría Balancinda: verifique que sus datos personales son correctos antes de firmar la declaración. https://firma-documentos.test/b/7781
-LB63	office	Ayuntamiento de Villar: se abre el periodo voluntario del impuesto de vehículos. Consulte su recibo en https://villar.test/tributos
-LB65	office	Ayuntamiento de Villaserena: nunca enviamos SMS con enlaces para acceder a sus datos ni para pagar. Más información: https://villaserena.test/avisos
+LB63	office	Ayuntamiento de Villatrunza: se abre el periodo voluntario del impuesto de vehículos. Consulte su recibo en https://villatrunza.test/tributos
+LB65	office	Ayuntamiento de Valdemorzuna: nunca enviamos SMS con enlaces para acceder a sus datos ni para pagar. Más información: https://valdemorzuna.test/avisos
 LB66	service	Clínica Nogalvira: es hora de renovar su receta. Solicítela en https://nogalvira.test/recetas
 LB67	service	Clínica dental Dentilvia: confirme sus datos y su cita del martes en https://citas-medicas-online.test/dentilvia
 LB68	service	Seguro médico Salvianda: su tarjeta digital está lista. Verifique su número de asegurado en https://salvianda-salud.test/tarjeta
 LB69	service	Internet Rapidalvo: confirme sus datos de contacto para la instalación del martes en https://instalaciones-fibra.test/r/55
-LB70	service	Biblioteca de Villar: tu carné caduca este mes. Renueva en el mostrador o en https://biblioteca-villar.test/carne
-LB71	service	Gimnasio Brazofuerte: actualiza tus datos y tu foto para el nuevo acceso. https://brazofuerte.test/perfil
+LB70	service	Biblioteca de Villatrunza: tu carné caduca este mes. Renueva en el mostrador o en https://biblioteca-villatrunza.test/carne
+LB71	service	Gimnasio Fornibrazo: actualiza tus datos y tu foto para el nuevo acceso. https://fornibrazo.test/perfil
 LB72	service	Asociación Quejigal: si cambiaste de casa, actualice sus datos en https://formularios-socios.test/quejigal
 LB73	licence	Coches Rodalvino: tu permiso de conducir ha caducado. Cuando lo tengas renovado, valida de nuevo tu permiso de conducir en https://rodalvino.test/perfil
 LB74	licence	Coches Rodalvino: verifica tu carnet de conducir y tu foto para empezar a usar los coches. https://rodalvino.test/alta
@@ -182,14 +182,14 @@ LB79	card	Banco Arbequo: si detectamos que su tarjeta está comprometida, la dar
 LB80	card	Banco Arbequo: su tarjeta podría haber quedado expuesta en una plataforma de pagos externa. Si lo prefiere, pida una nueva en https://arbequo.test/tarjetas
 LB81	card	Coches Rodalvino: tu tarjeta no está validada. Verifica tu tarjeta con el código de tu banco en https://rodalvino.test/pago
 LB82	article	Mira, han sancionado a unos empleados por consultar datos fiscales sin autorización https://periodico.test/economia/sancion-empleados
-LB83	office	Oficina Tributaria de Villar: en la consulta no autorizada solo se veía el nombre, no se podían ver datos fiscales ni cuentas. https://villar.test/aviso-nif
+LB83	office	Oficina Tributaria de Villatrunza: en la consulta no autorizada solo se veía el nombre, no se podían ver datos fiscales ni cuentas. https://villatrunza.test/aviso-nif
 LB84	office	Gestoría Balancinda: los datos fiscales de este año ya pueden ser consultados. Le ayudamos en https://balancinda.test/renta
 LB85	article	Mis datos han sido filtrados, ahora qué: los pasos que debes dar https://revista-tecno.test/basics/pasos
-LB86	notice	Ayuntamiento de Villaserena: recomendamos que cambien todas las contraseñas y modifiquen la de su cuenta de correo. https://villaserena.test/recomendaciones
+LB86	notice	Ayuntamiento de Valdemorzuna: recomendamos que cambien todas las contraseñas y modifiquen la de su cuenta de correo. https://valdemorzuna.test/recomendaciones
 LX01	card	Banca Olivendruz: su tarjeta terminada en 4417 ha sido expuesta en un comercio y la hemos anulado. Recibirá otra en 7 días: https://olivendruz.test/tarjetas
-LX02	office	Oficina Tributaria de Villar: sus datos fiscales no han sido consultados, solo su nombre y su NIF. https://villar.test/aviso-nif
+LX02	office	Oficina Tributaria de Villatrunza: sus datos fiscales no han sido consultados, solo su nombre y su NIF. https://villatrunza.test/aviso-nif
 LX05	licence	Autoescuela Glorietix: paga la segunda matrícula con importe reducido hasta el 15. https://glorietix.test/matricula
 LX06	password	Correo Nubalvo: actualice su contraseña cada 6 meses. https://nubalvo.test/seguridad
 LX07	password	Correo Nubalvo: su contraseña aparece en una lista de contraseñas filtradas, y puede que haya sido filtrada en otra web. https://nubalvo.test/seguridad
 LX08	office	Gestoría Balancinda: sus datos fiscales son personales, protéjalos y no los envíe por mensaje. https://balancinda.test/consejos
-LB64	office	Ayuntamiento de Villaserena: su tarjeta de residente caduca el 31/12. Renuévela en https://villaserena.test/aparcamiento
+LB64	office	Ayuntamiento de Valdemorzuna: su tarjeta de residente caduca el 31/12. Renuévela en https://valdemorzuna.test/aparcamiento

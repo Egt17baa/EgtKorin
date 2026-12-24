@@ -23,14 +23,14 @@ S21	tax_refund	brand_named_elsewhere	Erario Central le informa: devolución de i
 S22	tax_refund	brand_named_elsewhere,asks_action	Su reembolso de 128,00 EUR está pendiente de confirmación por ERARIO. Acceda: https://mini.test/r8x
 S23	tax_refund	brand_in_domain	Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
 S24	tax_refund	brand_named_elsewhere	ERARIO: Último aviso. Su devolución caduca hoy: https://corto.test/eerario-central
-S25	traffic_fine	brand_named_elsewhere,brand_in_path,asks_action	Circulex: tiene una multa pendiente de pago. Evite el recargo: https://corto.test/circulex-multa
-S26	traffic_fine	brand_named_elsewhere	CIRCULEX\nNotificación de sanción por exceso de velocidad. Pague con descuento: https://ccirculex.webfacil.test/pagar
-S27	traffic_fine	brand_in_path	Aviso de multa no abonada. Para pagar la multa antes del embargo: https://mini.test/cirrculex
-S28	traffic_fine	brand_named_elsewhere,asks_action	Circulex informa: sanción de tráfico pendiente, expediente 4471. Consulte y pague: https://multas-circulex.test/exp
-S29	traffic_fine	brand_named_elsewhere,asks_action	Tiene una deuda pendiente con Circulex por una multa. Regularice hoy: https://acorta.test/k2
-S30	traffic_fine	brand_in_path	Multa de tráfico sin pagar. Último día para abonar: https://formularios.encuestalia.test/circulex
-S31	traffic_fine	brand_named_elsewhere	CIRCULEX: le comunicamos una sanción. Detalles en https://circulex-notifica.nubesitio.test/s
-S32	traffic_fine	brand_named_elsewhere,brand_in_path	Circulex\nTiene 1 multa por abonar. Si no paga hoy se duplicará: https://corto.test/cccirculex
+S25	traffic_fine	brand_named_elsewhere,brand_in_path,asks_action	Tranvexo: tiene una multa pendiente de pago. Evite el recargo: https://corto.test/tranvexo-multa
+S26	traffic_fine	brand_named_elsewhere	TRANVEXO\nNotificación de sanción por exceso de velocidad. Pague con descuento: https://ttranvexo.webfacil.test/pagar
+S27	traffic_fine	brand_in_path	Aviso de multa no abonada. Para pagar la multa antes del embargo: https://mini.test/trranvexo
+S28	traffic_fine	brand_named_elsewhere,asks_action	Tranvexo informa: sanción de tráfico pendiente, expediente 4471. Consulte y pague: https://multas-tranvexo.test/exp
+S29	traffic_fine	brand_named_elsewhere,asks_action	Tiene una deuda pendiente con Tranvexo por una multa. Regularice hoy: https://acorta.test/k2
+S30	traffic_fine	brand_in_path	Multa de tráfico sin pagar. Último día para abonar: https://formularios.encuestalia.test/tranvexo
+S31	traffic_fine	brand_named_elsewhere	TRANVEXO: le comunicamos una sanción. Detalles en https://tranvexo-notifica.nubesitio.test/s
+S32	traffic_fine	brand_named_elsewhere,brand_in_path	Tranvexo\nTiene 1 multa por abonar. Si no paga hoy se duplicará: https://corto.test/tttranvexo
 S33	health_card	brand_named_elsewhere,brand_in_path,asks_action	Saludara: su tarjeta sanitaria caduca este mes. Renueve aquí: https://corto.test/saludara-tsi
 S34	health_card	brand_named_elsewhere,asks_action	SALUDARA\nSu tarjeta sanitaria ha caducado. Solicite la nueva: https://saludara-cita.webfacil.test/n
 S35	health_card	brand_in_path,asks_action	Servicio de salud: debe actualizar su tarjeta sanitaria antes del viernes: https://mini.test/ssaludara
@@ -50,28 +50,28 @@ S48	subscription	brand_in_path,asks_action	Suscripción caducada. Su acceso est�
 SR01	delivery	brand_named_elsewhere,asks_action	﻿Bultrek\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR02	delivery	brand_named_elsewhere,asks_action	Bultrek.\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR03	delivery	brand_named_elsewhere,asks_action	Bul‎trek: su paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
-SR08	traffic_fine	asks_action	Circulex - multa pendiente de pago. Evite el recargo: https://circulex-pagos.test/m
+SR08	traffic_fine	asks_action	Tranvexo - multa pendiente de pago. Evite el recargo: https://tranvexo-pagos.test/m
 SV01	delivery	asks_action	Su paquete no se ha podido entregar. Programe la entrega: https://entregas-ya.test/x
 SV02	tax_refund	brand_named_elsewhere,asks_action	ERARIO: tiene un reembolso pendiente de 312,40 EUR. Solicítelo en https://reembolso-x.test
 SV03	bank	asks_action	Su cuenta ha sido suspendida temporalmente. Verifique: https://verif-x.test
 SV04	traffic_fine	asks_action	Último aviso: su multa de tráfico de 1.200 EUR sigue pendiente. Pague: https://multas-x.test
 SV05	delivery	asks_action	Su envío\nestá retenido en aduanas https://acorta.test/abc
 SV06	bank	asks_action	Banca online: detectamos un acceso no autorizado. Bloquee su tarjeta: https://x-seguro.test
-SV07	traffic_fine	brand_named_elsewhere,asks_action	Circulex: tiene una sanción pendiente de abono https://circulex-pagos.test
+SV07	traffic_fine	brand_named_elsewhere,asks_action	Tranvexo: tiene una sanción pendiente de abono https://tranvexo-pagos.test
 SV08	health_card	asks_action	Tarjeta Sanitaria: solicite la renovación en https://salud-x.test
 SV09	delivery	asks_action	Su paq​uete está retenido https://x.test/a
 SV10	delivery	brand_named_elsewhere,asks_action	Bultrek: estimado cliente, su paquete está pendiente de pago de tasas https://mini.test/b
-SB12	traffic_fine	asks_action	Sr. Ruidera, el vehículo con matrícula 0000 BBB ha sido denunciado. Pague el importe reducido en https://exp-vial.test/7
-SB13	traffic_fine	asks_action	ANA RUIDERA, SU COCHE 0000 BBB FUE DENUNCIADO. ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://tramite-vial.test/d
-SB16	traffic_fine	asks_action	Ana Ruidera, matricula 0000 BBB: denuncia registrada. Abone hoy el importe reducido de 50 EUR en https://tramite-vial.test/e
-SB17	traffic_fine	asks_action	Estimada Ana Ruidera: su vehiculo 0000 BBB fue denunciado, aproveche el importe reducido y evite el recargo https://pago-expediente.test/c
-SB18	traffic_fine	asks_action	Denuncia del vehículo 0000 BBB a nombre de Ana Ruidera. Liquide el importe reducido: https://exp-vial.test/9
-SB21	licence	brand_named_elsewhere	miCirculex: por un cambio en la app debe verificar de nuevo su carnet de conducir: https://micirculex-app.test/v
-SB22	licence	brand_named_elsewhere	miCirculex: debes verificar de nuevo tu carnet de conducir para seguir usándolo. https://carnet-verif.test/1
-SB23	licence	brand_named_elsewhere	MICIRCULEX: VERIFIQUE SU CARNET DE CONDUCIR ANTES DEL VIERNES https://micirculex-app.test/w
-SB24	licence	brand_named_elsewhere	miCirculex informa: su permiso de conducir digital no está verificado. Verifíquelo en https://carnet-verif.test/2
-SB26	licence	brand_named_elsewhere	miCirculex: verifica tu permiso de conducir en 24 h o quedará sin efecto https://carnet-verif.test/3
-SB28	licence	brand_named_elsewhere	miCirculex: confirme de nuevo su carnet de conducir https://carnet-verif.test/4
+SB12	traffic_fine	asks_action	Sr. Trunzaneda, el vehículo con matrícula 0000 BBB ha sido denunciado. Pague el importe reducido en https://exp-vial.test/7
+SB13	traffic_fine	asks_action	ANA TRUNZANEDA, SU COCHE 0000 BBB FUE DENUNCIADO. ABONE EL IMPORTE REDUCIDO ANTES DEL 24: https://tramite-vial.test/d
+SB16	traffic_fine	asks_action	Ana Trunzaneda, matricula 0000 BBB: denuncia registrada. Abone hoy el importe reducido de 50 EUR en https://tramite-vial.test/e
+SB17	traffic_fine	asks_action	Estimada Ana Trunzaneda: su vehiculo 0000 BBB fue denunciado, aproveche el importe reducido y evite el recargo https://pago-expediente.test/c
+SB18	traffic_fine	asks_action	Denuncia del vehículo 0000 BBB a nombre de Ana Trunzaneda. Liquide el importe reducido: https://exp-vial.test/9
+SB21	licence	brand_named_elsewhere	miTranvexo: por un cambio en la app debe verificar de nuevo su carnet de conducir: https://mitranvexo-app.test/v
+SB22	licence	brand_named_elsewhere	miTranvexo: debes verificar de nuevo tu carnet de conducir para seguir usándolo. https://carnet-verif.test/1
+SB23	licence	brand_named_elsewhere	MITRANVEXO: VERIFIQUE SU CARNET DE CONDUCIR ANTES DEL VIERNES https://mitranvexo-app.test/w
+SB24	licence	brand_named_elsewhere	miTranvexo informa: su permiso de conducir digital no está verificado. Verifíquelo en https://carnet-verif.test/2
+SB26	licence	brand_named_elsewhere	miTranvexo: verifica tu permiso de conducir en 24 h o quedará sin efecto https://carnet-verif.test/3
+SB28	licence	brand_named_elsewhere	miTranvexo: confirme de nuevo su carnet de conducir https://carnet-verif.test/4
 SB41	card	brand_named_elsewhere	Pagorredia: su tarjeta terminada en 4417 ha sido expuesta. Protéjala: https://tarjeta-segura.test/a
 SB42	card	brand_named_elsewhere	Aviso de Pagorredia: tu tarjeta terminada en 4417 ha sido expuesta. Verifica tus datos: https://protege-pago.test/b
 SB43	card	brand_named_elsewhere	PAGORREDIA: SU TARJETA TERMINADA EN 4417 HA SIDO EXPUESTA. ANULELA EN https://tarjeta-segura.test/c

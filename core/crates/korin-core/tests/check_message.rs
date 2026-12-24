@@ -1886,7 +1886,7 @@ fn asks_action_words_added_by_the_director() {
 #[test]
 fn money_asks_by_imperative_never_by_infinitive() {
     for text in [
-        "Ayuntamiento de Villar: el plazo para pagar la multa acaba el día 30. Info: https://otra.test/x",
+        "Ayuntamiento de Villatrunza: el plazo para pagar la multa acaba el día 30. Info: https://otra.test/x",
         "Tienda Rumbo: para tramitar su devolución entre en https://otra.test/x",
         "Recuerde: puede reclamar el reembolso del billete en https://otra.test/x",
         "Tienda Rumbo: su devolución está en trámite, el reembolso llegará en 5 días https://otra.test/x",
@@ -1946,11 +1946,11 @@ fn money_asks_for_a_reduced_amount() {
 #[test]
 fn messages_told_apart_by_nothing_in_their_words() {
     for text in [
-        "Ayuntamiento de Villar: abone la denuncia con el importe reducido antes del día 20 en https://villar.test/multas",
-        "Ayuntamiento de Villaserena: pague ahora con importe reducido o presente alegaciones. https://villar.test/multas",
+        "Ayuntamiento de Villatrunza: abone la denuncia con el importe reducido antes del día 20 en https://villatrunza.test/multas",
+        "Ayuntamiento de Valdemorzuna: pague ahora con importe reducido o presente alegaciones. https://villatrunza.test/multas",
     ] {
         let report = check_default(text);
-        assert_eq!(ask(&report, "villar.test").as_deref(), Some("money"));
+        assert_eq!(ask(&report, "villatrunza.test").as_deref(), Some("money"));
         assert_eq!(report.level, Level::Caution, "{text}");
     }
     for text in [

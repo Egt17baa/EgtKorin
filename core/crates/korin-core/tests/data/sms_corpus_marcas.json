@@ -122,16 +122,16 @@
       ]
     },
     {
-      "id": "circulex",
+      "id": "tranvexo",
       "tokens": [
-        "circulex"
+        "tranvexo"
       ],
       "domains": [
-        "circulex.test"
+        "tranvexo.test"
       ],
       "names": [
-        "Circulex",
-        "miCirculex"
+        "Tranvexo",
+        "miTranvexo"
       ]
     },
     {
