@@ -225,6 +225,7 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "=96=\r\n8\t7=2E",
         "te=\n%5C\n73t",
         "te=\n=5c73t",
+        "te=%5c\n73t",
         "te=\n%0D0Dt",
         "te=\n%=0D\n0D73t",
         "=4=\r%0\tA=AD",
