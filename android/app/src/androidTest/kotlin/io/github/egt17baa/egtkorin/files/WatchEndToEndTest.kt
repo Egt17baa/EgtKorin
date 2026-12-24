@@ -437,18 +437,20 @@ class WatchEndToEndTest {
             turnModuleOn(realtime = true)
             awaitOwner(WatchOwner.SERVICE)
             E2e.waitUntil("FileWatchService", STEP_TIMEOUT_MS) { watchServiceRunning() }
+            // There before the removal, with its row: without one, its absence after it would say nothing.
+            installTarget(apk)
+            E2e.waitUntil("the target's row before its removal", STEP_TIMEOUT_MS) { appRow() != null }
             scenario?.close()
             scenario = null
             AppScanScheduler.disable(context)
             E2e.waitUntil("no work of the app scanner", STEP_TIMEOUT_MS) { APP_WORK.none(::unfinished) }
             assertEquals("the filter", FilterState.Off, graph.filterStatus.state.value)
-            E2e.shell("pm uninstall $TARGET")
+            assertEquals("pm uninstall $TARGET", "Success", E2e.shellWithErrors("pm uninstall $TARGET").trim())
             // The removal is heard too: its event takes the row away.
             E2e.waitUntil("no row of the removed app", STEP_TIMEOUT_MS) { appRow() == null }
 
             val start = SystemClock.elapsedRealtime()
-            val out = E2e.shell("pm install -r $apk").trim()
-            assertTrue("pm install $apk: $out", out.endsWith("Success"))
+            installTarget(apk)
             E2e.waitUntil("the row of the new app", STEP_TIMEOUT_MS) { appRow() != null }
             val took = SystemClock.elapsedRealtime() - start
             assertTrue("a work of the app scanner ran: it proves nothing", APP_WORK.none(::unfinished))
@@ -457,6 +459,11 @@ class WatchEndToEndTest {
         } finally {
             runBlocking { graph.settings.update { it.copy(appScanEnabled = before) } }
         }
+    }
+
+    private fun installTarget(apk: String) {
+        val out = E2e.shell("pm install -r $apk").trim()
+        assertTrue("pm install $apk: $out", out.endsWith("Success"))
     }
 
     private fun appRow() = runBlocking { graph.db.appScans().get(TARGET) }
