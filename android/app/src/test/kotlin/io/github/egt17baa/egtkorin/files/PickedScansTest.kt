@@ -210,7 +210,7 @@ class PickedScansTest {
 
             assertEquals(1, scans.scan(listOf(uri)))
 
-            val result = scans.results.value.single()
+            val result = scans.shown().single()
             assertEquals(FileVerdict.KNOWN_MALWARE, result.decision?.verdict)
             assertEquals("evil.apk", result.name)
             assertTrue("offered, never done", result.canMove)
@@ -218,6 +218,23 @@ class PickedScansTest {
             assertTrue("nothing deleted", calls.deletes.isEmpty())
             assertTrue("the private copy is gone", staging.listFiles().orEmpty().isEmpty())
             assertEquals("its room is free again", 0L, gate.inFlightBytes)
+            assertNothingStored()
+        }
+
+    /** A move asked on the card of one batch never acts on the next one's, also of the same document. */
+    @Test
+    fun a_move_of_an_earlier_batch_moves_nothing() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans()
+            scans.scan(listOf(uri), batch = 1)
+            scans.scan(listOf(uri), batch = 2)
+            assertEquals(2, scans.results.value.id)
+
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), scans.move(uri, batch = 1))
+
+            assertTrue("the document is still there", uri in calls.documents)
             assertNothingStored()
         }
 
@@ -232,7 +249,7 @@ class PickedScansTest {
 
             scans.scan(listOf(uri))
 
-            val result = scans.results.value.single()
+            val result = scans.shown().single()
             assertEquals("the prefix was what was analysed", sha("the whole".toByteArray()), result.scan?.hash?.sha256)
             assertEquals("«Análisis parcial», never «Sin coincidencias»", FileStatus.PARTIAL, result.decision?.status)
             assertEquals(FileVerdict.NO_MATCH, result.decision?.verdict)
@@ -253,7 +270,7 @@ class PickedScansTest {
 
             scans.scan(listOf(clean, match))
 
-            val (first, second) = scans.results.value
+            val (first, second) = scans.shown()
             assertEquals("nothing proves it arrived whole", FileStatus.PARTIAL, first.decision?.status)
             assertEquals(FileVerdict.NO_MATCH, first.decision?.verdict)
             assertEquals(listOf(ProviderGate.SIZE_UNCONFIRMED), first.decision?.issues)
@@ -271,7 +288,7 @@ class PickedScansTest {
 
             scans.scan(listOf(uri))
 
-            val result = scans.results.value.single()
+            val result = scans.shown().single()
             assertEquals("its own size, read from the descriptor", FileStatus.COMPLETE, result.decision?.status)
             assertEquals(FileVerdict.NO_MATCH, result.decision?.verdict)
             assertTrue(result.decision!!.issues.isEmpty())
@@ -286,7 +303,7 @@ class PickedScansTest {
             calls.deletable = { false }
             val refused = scans()
             refused.scan(listOf(match, clean))
-            assertEquals(listOf(false, false), refused.results.value.map { it.canMove })
+            assertEquals(listOf(false, false), refused.shown().map { it.canMove })
             assertTrue("not offered: not moved", refused.move(match) is MoveResult.NotMoved)
 
             calls.deletable = { it == match }
@@ -295,7 +312,8 @@ class PickedScansTest {
             notDocument.scan(listOf(match))
             assertFalse(
                 "not a DocumentsProvider's document",
-                notDocument.results.value
+                notDocument
+                    .shown()
                     .single()
                     .canMove,
             )
@@ -303,12 +321,12 @@ class PickedScansTest {
             isDocument = { true }
             val allowed = scans()
             allowed.scan(listOf(match, clean))
-            assertEquals("only a match or a risk", listOf(true, false), allowed.results.value.map { it.canMove })
+            assertEquals("only a match or a risk", listOf(true, false), allowed.shown().map { it.canMove })
 
             findings = listOf(FileFinding("office_macro", null))
             calls.deletable = { true }
             allowed.scan(listOf(clean))
-            val risk = allowed.results.value.single()
+            val risk = allowed.shown().single()
             assertEquals(FileVerdict.RISK, risk.decision?.verdict)
             assertTrue("a risk may be moved by the user", risk.canMove)
             assertNothingStored()
@@ -355,7 +373,7 @@ class PickedScansTest {
             assertEquals(QuarantineReason.KNOWN_MALWARE, row.reason)
             assertEquals(QuarantineState.HELD, row.state)
             assertEquals("the user moved it: no «movido» alert", listOf(row.id), marks)
-            val shown = scans.results.value.single()
+            val shown = scans.shown().single()
             assertFalse("not offered twice", shown.canMove)
             assertFalse("its provider deleted it", shown.sourceLeft)
             assertTrue("no result row", results.rows.value.isEmpty())
@@ -420,7 +438,7 @@ class PickedScansTest {
 
             assertEquals(MAX_SHARED, scans.scan(hostile + uris))
 
-            assertEquals(uris.take(MAX_SHARED), scans.results.value.map { it.uri })
+            assertEquals(uris.take(MAX_SHARED), scans.shown().map { it.uri })
             assertEquals("no other scheme is ever opened", uris.take(MAX_SHARED), calls.opens.toList())
             assertNothingStored()
         }
@@ -432,7 +450,7 @@ class PickedScansTest {
             calls.openFailure = SecurityException("no grant")
             val scans = scans()
             scans.scan(listOf(uri))
-            assertNotRead(scans.results.value.single())
+            assertNotRead(scans.shown().single())
 
             // A provider whose open never returns (a thread blocked for real, not a suspension).
             calls.openFailure = null
@@ -441,7 +459,7 @@ class PickedScansTest {
             val started = System.nanoTime()
             assertEquals(1, slow.scan(listOf(uri)))
             val tookMs = (System.nanoTime() - started) / 1_000_000
-            assertNotRead(slow.results.value.single())
+            assertNotRead(slow.shown().single())
             assertTrue("answered at its deadline, not when the provider is done: $tookMs ms", tookMs < 5_000)
             assertEquals("the provider is still blocked", 1L, calls.hang.count)
             assertTrue("on the gate's own threads", gate.busyThreads in 1..ProviderGate.MAX_THREADS)
@@ -471,7 +489,7 @@ class PickedScansTest {
 
             val moved = withTimeout(10_000) { move.await() }
             assertTrue("its copy is held: $moved", moved is MoveResult.Moved)
-            val shown = scans.results.value.single()
+            val shown = scans.shown().single()
             assertTrue("the user is told to delete it from its app", shown.sourceLeft)
             assertFalse(shown.canMove)
             assertEquals(
@@ -521,8 +539,8 @@ class PickedScansTest {
             }
             watch.cancel()
             val tookS = (System.nanoTime() - started) / 1_000_000_000
-            for ((scans, _) in shares) scans.results.value.forEach(::assertNotRead)
-            assertEquals(30, shares.sumOf { (scans, _) -> scans.results.value.size })
+            for ((scans, _) in shares) scans.shown().forEach(::assertNotRead)
+            assertEquals(30, shares.sumOf { (scans, _) -> scans.shown().size })
             assertTrue("never more threads than the gate's: ${most.get()}", most.get() <= ProviderGate.MAX_THREADS)
             assertTrue("blocked calls are abandoned, not waited for: $tookS s", tookS < 30)
             assertTrue("no copy room taken", gate.inFlightBytes == 0L)
@@ -535,7 +553,8 @@ class PickedScansTest {
             legit.scan(listOf(document(99)))
             assertEquals(
                 FileVerdict.NO_MATCH,
-                legit.results.value
+                legit
+                    .shown()
                     .single()
                     .decision
                     ?.verdict,
@@ -554,7 +573,7 @@ class PickedScansTest {
             }
 
             assertEquals("two at a time in the whole process, never more", 2, mostScanning.get())
-            assertEquals(12, shares.sumOf { (scans, _) -> scans.results.value.count { it.scan != null } })
+            assertEquals(12, shares.sumOf { (scans, _) -> scans.shown().count { it.scan != null } })
         }
 
     @Test
@@ -563,17 +582,18 @@ class PickedScansTest {
             val big = document(1, "x".repeat(64))
             val capped = scans(through = ProviderGate(calls, staging, copyCap = 32))
             capped.scan(listOf(big))
-            assertNotRead(capped.results.value.single())
+            assertNotRead(capped.shown().single())
 
             val roomless = scans(through = ProviderGate(calls, staging, maxInFlightBytes = 32))
             roomless.scan(listOf(big))
-            assertNotRead(roomless.results.value.single())
+            assertNotRead(roomless.shown().single())
 
             val fits = scans(through = ProviderGate(calls, staging, copyCap = 64, maxInFlightBytes = 64))
             fits.scan(listOf(big))
             assertEquals(
                 FileVerdict.NO_MATCH,
-                fits.results.value
+                fits
+                    .shown()
                     .single()
                     .decision
                     ?.verdict,
@@ -698,7 +718,7 @@ class PickedScansTest {
 
             assertEquals(1, scans.scan(listOf(Uri.parse("content://pipes/shared"))))
 
-            val result = scans.results.value.single()
+            val result = scans.shown().single()
             assertEquals("shared.bin", result.name)
             assertEquals(sha(PipeProvider.content), result.scan?.hash?.sha256)
             assertEquals(FileStatus.COMPLETE, result.decision?.status)
@@ -722,7 +742,7 @@ class PickedScansTest {
             scans.scan(listOf(Uri.parse("content://pipes/huge")))
 
             assertTrue("never analysed", analysed.isEmpty())
-            assertNotRead(scans.results.value.single())
+            assertNotRead(scans.shown().single())
             assertTrue("no copy left", staging.listFiles().orEmpty().isEmpty())
             assertNothingStored()
         }
@@ -737,7 +757,7 @@ class PickedScansTest {
 
             scans.scan(listOf(Uri.parse("content://stalls/never")))
 
-            assertNotRead(scans.results.value.single())
+            assertNotRead(scans.shown().single())
             assertTrue("in time", (System.nanoTime() - started) / 1_000_000 < 5_000)
             assertEquals("the provider is still blocked in its openFile", 1, StallProvider.entered.get())
             assertTrue("never analysed", analysed.isEmpty())
@@ -983,3 +1003,6 @@ class FakeDocumentCalls : DocumentCalls {
     // Robolectric's `createPipe` is backed by a file (its `fstat` says regular file): the fake says what a device says.
     override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = if (pipeEndsAfter != null) null else pfd.statSize
 }
+
+/** The results of the last batch. */
+private fun PickedScans.shown(): List<PickedResult> = results.value.files

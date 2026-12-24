@@ -75,7 +75,14 @@ data class FileDetailState(
     val unreadable: Boolean = false,
     /** A move is in flight: its button is disabled. */
     val moving: Boolean = false,
+    /** What the last move did, of [about]; the screen draws [shownOutcome]. */
     val outcome: FileMoveOutcome? = null,
+    /** The row that [moving] or [outcome] is about, as it was when the move was asked. */
+    val about: FileScanResultEntity? = null,
+    /** [about]'s row went: the next one at this path is another file. */
+    val left: Boolean = false,
+    /** By path, the rows whose move has not answered yet, also of files not shown now. */
+    val asked: Map<String, FileScanResultEntity> = emptyMap(),
     /** The tracker names of an APK file's trackers; null while not read, or unreadable (the ids are shown). */
     val trackers: Map<String, TrackerInfo>? = null,
     /** The analyzer's version now; null: unknown (then no «Sin coincidencias» is shown: [FileTexts.pendingAgain]). */
@@ -88,6 +95,10 @@ data class FileDetailState(
     /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
     val hashSources: HashSources = HashSources(),
 ) {
+    /** [outcome] while the row shown (or gone) is the file that it is about: never beside another one at its path. */
+    val shownOutcome: FileMoveOutcome?
+        get() = outcome.takeIf { row == null || (about != null && sameFile(row, about)) }
+
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
 
@@ -101,6 +112,30 @@ data class FileDetailState(
                 row.sha256 != null &&
                 row.moveFailure != null &&
                 row.moveFailure != MoveFailure.PROVIDER_REFUSED_DELETE
+
+    /** With [now] as the stored row; if it is another file, what was asked or said of the earlier one goes. */
+    internal fun withRow(now: FileScanResultEntity?): FileDetailState {
+        val read = copy(loaded = true, row = now, unreadable = false)
+        return when {
+            about == null -> read
+            now == null -> read.copy(left = true)
+            left || !sameFile(now, about) -> read.forgotten().copy(asked = asked - about.path)
+            else -> read
+        }
+    }
+
+    internal fun forgotten() = copy(moving = false, outcome = null, about = null, left = false)
+
+    private companion object {
+        /** The same content in the same file: a second download of the same content is another file. */
+        fun sameFile(
+            a: FileScanResultEntity,
+            b: FileScanResultEntity,
+        ): Boolean {
+            val content = a.path == b.path && a.sha256 == b.sha256 && a.size == b.size
+            return content && a.mtimeMs == b.mtimeMs && a.dev == b.dev && a.ino == b.ino
+        }
+    }
 }
 
 class FileDetailActions(
@@ -113,7 +148,8 @@ class FileDetailActions(
 
 /**
  * The details of one file found by EgtKorin (spec Plan 5b §5.8): its stored row, followed while shown, read on
- * [dispatcher]; a failed read is logged and retried. «Mover a cuarentena» calls [FileDetailSources.moveByUser] [S21].
+ * [dispatcher]; a failed read is logged and retried. «Mover a cuarentena» calls [FileDetailSources.moveByUser] [S21];
+ * its answer is of that one file, and goes when another file is at the path.
  */
 class FileDetailViewModel(
     private val sources: FileDetailSources,
@@ -151,17 +187,27 @@ class FileDetailViewModel(
         }
     }
 
-    /** Follows [path]'s row; another path replaces the one shown (and its message). */
+    /**
+     * The details are opened on [path]: its row is followed, and another path replaces the one shown. A message already
+     * given goes, also of the same path; a move of this file still in flight is shown as such, and will say its answer.
+     */
     fun show(path: String) {
-        if (state.value.path == path && following != null) return
+        if (state.value.path == path && following != null) {
+            mutableState.update { if (it.moving) it else it.forgotten() }
+            return
+        }
         following?.cancel()
-        mutableState.value =
+        mutableState.update {
             FileDetailState(
                 path = path,
-                analyzerVersion = state.value.analyzerVersion,
-                hashListAt = state.value.hashListAt,
-                hashSources = state.value.hashSources,
+                analyzerVersion = it.analyzerVersion,
+                hashListAt = it.hashListAt,
+                hashSources = it.hashSources,
+                moving = path in it.asked,
+                about = it.asked[path],
+                asked = it.asked,
             )
+        }
         following =
             scope.launch {
                 sources
@@ -170,9 +216,7 @@ class FileDetailViewModel(
                         log("file details unreadable", e)
                         mutableState.update { if (it.path == path) it.copy(loaded = true, unreadable = true) else it }
                     }.collect { row ->
-                        mutableState.update {
-                            if (it.path == path) it.copy(loaded = true, row = row, unreadable = false) else it
-                        }
+                        mutableState.update { if (it.path == path) it.withRow(row) else it }
                         if (row?.apkTrackers?.isNotEmpty() == true && state.value.trackers == null) readTrackers(path)
                     }
             }
@@ -200,7 +244,9 @@ class FileDetailViewModel(
         val row = current.row ?: return
         val sha = row.sha256 ?: return
         if (!(current.canMove || current.canRetry) || current.moving) return
-        mutableState.update { it.copy(moving = true, outcome = null) }
+        mutableState.update {
+            it.copy(moving = true, outcome = null, about = row, left = false, asked = it.asked + (row.path to row))
+        }
         scope.launch {
             val outcome =
                 try {
@@ -211,7 +257,10 @@ class FileDetailViewModel(
                     log("file details: move failed", e)
                     FileMoveOutcome.NotMoved(null)
                 }
-            mutableState.update { if (it.path == row.path) it.copy(moving = false, outcome = outcome) else it }
+            mutableState.update {
+                val answered = if (it.asked[row.path] === row) it.copy(asked = it.asked - row.path) else it
+                if (it.moving && it.about === row) answered.copy(moving = false, outcome = outcome) else answered
+            }
         }
     }
 

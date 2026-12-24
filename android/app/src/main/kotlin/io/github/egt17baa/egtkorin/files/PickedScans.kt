@@ -42,6 +42,12 @@ data class PickedResult(
     val sourceLeft: Boolean = false,
 )
 
+/** The results so far ([files]) of the batch that its caller numbered [id]: they are of no other batch. */
+data class PickedBatch(
+    val id: Int = 0,
+    val files: List<PickedResult> = emptyList(),
+)
+
 /**
  * «Analizar archivo» and «Compartir con EgtKorin» (spec Plan 5b §5.8): files with no path EgtKorin knows, scanned once.
  *
@@ -88,36 +94,44 @@ class PickedScans internal constructor(
     )
 
     private val lock = Mutex()
-    private val mutableResults = MutableStateFlow<List<PickedResult>>(emptyList())
+    private val mutableResults = MutableStateFlow(PickedBatch())
     private val callBudgetMs = minOf(fileBudgetMs, CALL_BUDGET_MS)
 
-    /** The last [scan]'s results, in the order given, each added as soon as it is done. */
-    val results: StateFlow<List<PickedResult>> = mutableResults.asStateFlow()
+    /** The last [scan]'s results with its batch, in the order given, each added as soon as it is done. */
+    val results: StateFlow<PickedBatch> = mutableResults.asStateFlow()
 
     /**
      * Scans the first [MAX_SHARED] distinct `content://` URIs of [uris] (the others are not opened), replacing the
-     * previous results. Returns how many it went through (each has a result, «No se pudo analizar» included).
+     * previous results by those of [batch]; they stay until an earlier call ends. Returns how many it went through
+     * (each has a result, «No se pudo analizar» included).
      */
-    suspend fun scan(uris: List<Uri>): Int =
+    suspend fun scan(
+        uris: List<Uri>,
+        batch: Int = 0,
+    ): Int =
         serial {
-            val batch = uris.filter(::isContent).distinct().take(MAX_SHARED)
-            mutableResults.value = emptyList()
-            for (uri in batch) {
+            val taken = uris.filter(::isContent).distinct().take(MAX_SHARED)
+            mutableResults.value = PickedBatch(batch)
+            for (uri in taken) {
                 val result = gate.oneOfFew { scanOne(uri) }
-                mutableResults.update { it + result }
+                mutableResults.update { it.copy(files = it.files + result) }
             }
-            batch.size
+            taken.size
         }
 
     /**
-     * «Mover a cuarentena» of [uri], on the user's tap: only a result that offers it; copied and hashed again, it is
-     * held only with the hash analysed ([MoveResult.Changed] if not), then its provider is asked to delete the
-     * document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
+     * «Mover a cuarentena» of [uri], on the user's tap: only a result of [batch] (the one of [results]) that offers it;
+     * copied and hashed again, it is held only with the hash analysed ([MoveResult.Changed] if not), then its provider
+     * is asked to delete the document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
      */
     @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
-    suspend fun move(uri: Uri): MoveResult =
+    suspend fun move(
+        uri: Uri,
+        batch: Int = results.value.id,
+    ): MoveResult =
         serial {
-            val shown = results.value.firstOrNull { it.uri == uri && it.canMove } ?: return@serial NOT_OFFERED
+            val now = results.value.takeIf { it.id == batch } ?: return@serial NOT_OFFERED
+            val shown = now.files.firstOrNull { it.uri == uri && it.canMove } ?: return@serial NOT_OFFERED
             val decision = shown.decision ?: return@serial NOT_OFFERED
             val sha = shown.scan?.hash?.sha256 ?: return@serial NOT_OFFERED
             if (!deletable(uri)) return@serial MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
@@ -202,8 +216,9 @@ class PickedScans internal constructor(
             if (gone) return MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
         }
         val left = deletion != Deletion.DELETED
-        mutableResults.update { list ->
-            list.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
+        mutableResults.update { batch ->
+            val files = batch.files.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
+            batch.copy(files = files)
         }
         return held
     }

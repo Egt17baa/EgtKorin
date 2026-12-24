@@ -124,7 +124,12 @@ class QuarantineViewModel(
     val state: StateFlow<QuarantineScreenState> = mutableState.asStateFlow()
 
     /** The id the screen was opened on; highlighted only while it names a held row. */
+    @Volatile
     private var asked: String? = null
+
+    /** How many times the screen was opened: a call's answer may come after another one. */
+    @Volatile
+    private var openings = 0
 
     init {
         scope.launch { settle() }
@@ -142,9 +147,13 @@ class QuarantineViewModel(
         }
     }
 
-    /** The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. */
+    /**
+     * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. The message
+     * goes, and the answer still to come of another held file is not said beside [id].
+     */
     fun show(id: String?) {
         asked = id
+        openings++
         mutableState.update { it.copy(highlight = highlightIn(it.items), message = null) }
     }
 
@@ -152,7 +161,7 @@ class QuarantineViewModel(
 
     /** «Restaurar», confirmed on this screen. */
     fun restore(id: String) =
-        call("restore") {
+        call("restore", id) {
             when (val result = sources.restore(id)) {
                 is RestoreResult.Restored -> QuarantineMessage.Restored(FileTexts.nameOf(result.path))
                 is RestoreResult.Kept -> QuarantineMessage.Kept(result.why)
@@ -168,7 +177,7 @@ class QuarantineViewModel(
     fun saveAs(
         id: String,
         document: Uri,
-    ) = call("restore") {
+    ) = call("restore", id) {
         val outcome = sources.saveAs(id, document)
         addLeftBehind(outcome.leftBehind)
         val shown =
@@ -192,7 +201,7 @@ class QuarantineViewModel(
 
     /** «Borrar», confirmed on this screen; what a dead process left of a «Guardar como» is settled first. */
     fun delete(id: String) =
-        call("delete") {
+        call("delete", id) {
             settle()
             if (sources.delete(id)) QuarantineMessage.Deleted else QuarantineMessage.DeleteFailed
         }
@@ -220,9 +229,11 @@ class QuarantineViewModel(
     @Suppress("TooGenericExceptionCaught") // A failure is shown (the file stays), never a crash.
     private fun call(
         what: String,
+        id: String,
         block: suspend () -> QuarantineMessage,
     ) {
         if (state.value.busy) return
+        val opening = openings
         mutableState.update { it.copy(busy = true, message = null) }
         scope.launch {
             val message =
@@ -238,7 +249,12 @@ class QuarantineViewModel(
                         QuarantineMessage.Kept(RestoreResult.Kept.OTHER)
                     }
                 }
-            mutableState.update { it.copy(busy = false, message = message) }
+            mutableState.update {
+                // Opened meanwhile on another file: not said beside it. This one's own row says if it is still held.
+                val beside = asked
+                val other = openings != opening && beside != null && beside != id
+                it.copy(busy = false, message = message.takeUnless { other })
+            }
         }
     }
 

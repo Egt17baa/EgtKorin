@@ -316,11 +316,8 @@ class PickedResultScreenTest {
             )
             vm.move(uris.first())
             testScheduler.advanceUntilIdle()
-            assertEquals(
-                "nothing shown: nothing to move",
-                FileMoveOutcome.NotMoved(MoveFailure.OTHER),
-                vm.state.value.outcome,
-            )
+            assertEquals("nothing shown: nothing to move", null, vm.state.value.outcome)
+            assertEquals(null, vm.state.value.moving)
             vm.close()
         }
 

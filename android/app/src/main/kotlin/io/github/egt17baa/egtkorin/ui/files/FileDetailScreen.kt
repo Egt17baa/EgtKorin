@@ -57,18 +57,18 @@ fun FileDetailScreen(
                 }
             }
 
-            state.loaded && state.outcome !is FileMoveOutcome.Moved -> {
+            state.loaded && state.shownOutcome !is FileMoveOutcome.Moved -> {
                 item { NoticeCard(stringResource(R.string.files_detail_not_found)) }
             }
         }
-        state.outcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
+        state.shownOutcome?.let { outcome -> item { MessageCard(outcomeText(outcome), actions.onDismiss) } }
         if (row != null && state.canMove) {
             item { MoveButton(!state.moving, actions.onMove) }
         }
         if (row != null && state.canRetry) {
             item { MoveButton(!state.moving, actions.onMove, stringResource(R.string.files_action_retry_move)) }
         }
-        val moved = (state.outcome as? FileMoveOutcome.Moved)?.id
+        val moved = (state.shownOutcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
     }

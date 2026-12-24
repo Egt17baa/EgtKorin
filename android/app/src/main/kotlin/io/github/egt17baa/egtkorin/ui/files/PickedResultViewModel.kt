@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /**
@@ -36,6 +37,8 @@ import kotlinx.coroutines.launch
  * or some were refused, which the screen says), the file being moved ([moving]) and what the last move did.
  */
 data class PickedResultState(
+    /** Which batch this is: only what is of it is written here. */
+    val batch: Int = 0,
     val scanning: Boolean = false,
     val total: Int = 0,
     val analysed: Int = 0,
@@ -64,7 +67,8 @@ class PickedResultActions(
 
 /**
  * The one-off results of picked or shared files (spec Plan 5b §5.8) over [scans]: nothing is stored, nothing is
- * moved but through [move], on a tap. A new batch replaces the one shown (and stops it if it still runs).
+ * moved but through [move], on a tap. A new batch replaces the one shown at once (and stops it if it still runs): a
+ * card, or the answer of a move, is only ever shown with the batch that it is of.
  */
 class PickedResultViewModel(
     private val scans: PickedScans,
@@ -79,12 +83,8 @@ class PickedResultViewModel(
     val state: StateFlow<PickedResultState> = mutableState.asStateFlow()
     private var batch: Job? = null
 
-    /** The batch shown: an earlier one that ends late changes nothing. */
-    @Volatile
-    private var generation = 0
-
     init {
-        scope.launch { scans.results.collect { list -> mutableState.update { it.copy(results = list) } } }
+        scope.launch { scans.results.collect { b -> updateBatch(b.id) { it.copy(results = b.files) } } }
         scope.launch {
             hashSources
                 .catch { e ->
@@ -105,19 +105,20 @@ class PickedResultViewModel(
         accept: (Uri) -> Boolean = { true },
     ) {
         batch?.cancel()
-        val mine = ++generation
-        mutableState.update {
-            it.copy(scanning = true, total = total, analysed = 0, outcome = null, moving = null, moved = emptySet())
-        }
+        val mine =
+            mutableState
+                .updateAndGet {
+                    PickedResultState(batch = it.batch + 1, scanning = true, total = total, hashKnown = it.hashKnown)
+                }.batch
         batch =
             scope.launch {
                 // Like the scan queue's list date, read before any hash is compared (M-4): the generation the batch's
                 // matches are made with, unless a list is installed meanwhile (then it differs, and no source shows).
                 val at = batchListAt()
-                if (mine == generation) mutableState.update { it.copy(batchListAt = at) }
+                updateBatch(mine) { it.copy(batchListAt = at) }
                 val analysed =
                     try {
-                        scans.scan(uris.filter(accept))
+                        scans.scan(uris.filter(accept), mine)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (
@@ -126,31 +127,41 @@ class PickedResultViewModel(
                         log("picked: batch failed", e)
                         0
                     }
-                if (mine == generation) mutableState.update { it.copy(scanning = false, analysed = analysed) }
+                updateBatch(mine) { it.copy(scanning = false, analysed = analysed) }
             }
     }
 
-    /** «Mover a cuarentena» of [uri], on a tap in the result screen. */
+    /**
+     * «Mover a cuarentena» of [uri], on a tap on its card; one that is not shown (any more) is not moved. Its answer is
+     * written only while its batch is the one shown.
+     */
     @Suppress("TooGenericExceptionCaught") // Whatever fails is «not moved», shown.
     fun move(uri: Uri) {
-        if (state.value.moving != null) return
-        mutableState.update { it.copy(moving = uri, outcome = null) }
+        val shown = state.value
+        if (shown.moving != null || shown.results.none { it.uri == uri }) return
+        updateBatch(shown.batch) { it.copy(moving = uri, outcome = null) }
         scope.launch {
             val outcome =
                 try {
-                    FileDetailViewModel.outcomeOf(scans.move(uri))
+                    FileDetailViewModel.outcomeOf(scans.move(uri, shown.batch))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("picked: move failed", e)
                     FileMoveOutcome.NotMoved(null)
                 }
-            mutableState.update {
+            updateBatch(shown.batch) {
                 val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
                 it.copy(moving = null, outcome = outcome, moved = moved)
             }
         }
     }
+
+    /** [change] applied only while the batch shown is still [batch]. */
+    private fun updateBatch(
+        batch: Int,
+        change: (PickedResultState) -> PickedResultState,
+    ) = mutableState.update { if (it.batch == batch) change(it) else it }
 
     @Suppress("TooGenericExceptionCaught") // Unread, the batch names no source.
     private suspend fun batchListAt(): Long? =

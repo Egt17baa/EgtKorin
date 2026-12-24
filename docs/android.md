@@ -2329,6 +2329,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   documento es de un `DocumentsProvider` con `FLAG_SUPPORTS_DELETE` en `FLAGS`; se abre y se hashea otra vez y solo
   se mueve si sigue siendo el analizado (coincidencia ⇒ `KNOWN_MALWARE`, marcada como ya avisada porque la movió el
   usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
+- **Lo que se dice de un archivo solo sale junto a él** (`PickedResultViewModel`, `FileDetailViewModel`,
+  `QuarantineViewModel`): una respuesta tardía nunca se dibuja junto a otro. Cada lista de resultados lleva el número
+  de su tanda; una tanda nueva quita en el acto las tarjetas de la anterior, y mover solo escribe en la suya. En la
+  ficha, el mensaje va con la fila (hash, tamaño, fecha, inodo) por la que se pidió: se va si en esa ruta aparece otro
+  archivo (también el mismo contenido descargado otra vez) o al volver a abrir la ficha, no al girar el móvil. En la
+  cuarentena, la respuesta sobre un archivo no se dice si mientras tanto se abrió el aviso de otro. Lo que falló sigue
+  a la vista: la fila de la ficha o de la cuarentena no cambia. De un archivo elegido no queda nada guardado: solo se
+  sabe volviendo a elegirlo.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
   `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
   tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el

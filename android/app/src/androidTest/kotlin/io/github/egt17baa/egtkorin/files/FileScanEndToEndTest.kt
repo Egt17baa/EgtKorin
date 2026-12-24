@@ -425,7 +425,7 @@ class FileScanEndToEndTest {
 
         assertEquals(1, runBlocking { scans.scan(listOf(uri)) })
 
-        val result = scans.results.value.single()
+        val result = scans.shown().single()
         assertEquals(FileVerdict.KNOWN_MALWARE, result.decision?.verdict)
         assertTrue("«Mover a cuarentena» offered", result.canMove)
         assertTrue("not moved by itself", documentExists("doc-picked.com"))
@@ -455,7 +455,8 @@ class FileScanEndToEndTest {
         assertFalse("its provider deleted the document", documentExists("doc-move.com"))
         assertFalse(
             "not left at its source",
-            scans.results.value
+            scans
+                .shown()
                 .single()
                 .sourceLeft,
         )
@@ -490,7 +491,8 @@ class FileScanEndToEndTest {
         assertTrue("the document is untouched", documentExists("ro-shared.com"))
         assertTrue(
             "the user is told to delete it there",
-            scans.results.value
+            scans
+                .shown()
                 .single()
                 .sourceLeft,
         )
@@ -1010,3 +1012,6 @@ class FileScanEndToEndTest {
         }
     }
 }
+
+/** The results of the last batch. */
+private fun PickedScans.shown(): List<PickedResult> = results.value.files

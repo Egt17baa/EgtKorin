@@ -91,7 +91,12 @@ internal fun FileDetailRoute(
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(vm, path) { vm.show(path) }
+    // A rotation is not a second opening: what was said of this file stays.
+    var opened by rememberSaveable(path) { mutableStateOf(false) }
+    LaunchedEffect(vm, path) {
+        if (!opened || vm.state.value.path != path) vm.show(path)
+        opened = true
+    }
     FileDetailScreen(
         state,
         FileDetailActions(
