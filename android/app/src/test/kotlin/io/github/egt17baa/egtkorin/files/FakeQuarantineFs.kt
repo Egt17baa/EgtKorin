@@ -47,8 +47,34 @@ class Cutter {
     var refuseAt: String? = null
     var refusals = 0
 
+    /** Refuses the database write of this number (from 1, since [refuseWrites]), and every later one if [stays]. */
+    private var refusedWrite: Int? = null
+    private var stays = false
+    private var writes = 0
+
+    /** The name of the first write that [refuseWrites] refused; null: none got that far. */
+    var refusedName: String? = null
+        private set
+
+    /** From now on the store refuses its write number [n], and with [stays] every one after it. */
+    fun refuseWrites(
+        n: Int?,
+        stays: Boolean = false,
+    ) {
+        refusedWrite = n
+        this.stays = stays
+        writes = 0
+        if (n != null) refusedName = null
+    }
+
     /** Throws before the step [name] takes effect while [refuseAt] names it and [refusals] remain. */
     fun refuse(name: String) {
+        writes++
+        val refused = refusedWrite ?: Int.MAX_VALUE
+        if (writes == refused || (stays && writes > refused)) {
+            if (refusedName == null) refusedName = name
+            error("the store refused $name")
+        }
         if (name == refuseAt && refusals > 0) {
             refusals--
             error("simulated refusal of $name")
@@ -254,6 +280,23 @@ class FakeQuarantineFs(
         return h
     }
 
+    /** Runs after [compare] read a file: the person can write into it here. */
+    var afterCompare: (File) -> Unit = {}
+
+    /** Paths that cannot be read beside the held copy. */
+    val incomparable = mutableSetOf<String>()
+
+    override fun compare(
+        f: File,
+        held: File,
+    ): Likeness {
+        val unread = f.path in incomparable
+        val likeness = if (unread) Likeness.UNREADABLE else AndroidQuarantineFs.likenessOf(f, held)
+        afterCompare(f)
+        cutter.step("compare")
+        return likeness
+    }
+
     companion object {
         const val PARTIAL_BYTES = 10
 
@@ -293,6 +336,7 @@ class FakeQuarantineDao(
 
     override suspend fun upsert(e: QuarantineEntity) {
         cutter.suspendAt("row ${e.state}")
+        cutter.refuse("row ${e.state}")
         rows.value = rows.value + (e.id to e)
         cutter.step("row ${e.state}")
     }
@@ -326,6 +370,7 @@ class FakeRestoredFileDao(
     }
 
     override suspend fun put(e: RestoredFileEntity) {
+        cutter.refuse("restored put")
         rows[e.path] = e
         cutter.step("restored put")
     }
@@ -381,6 +426,7 @@ class FakeFileScanDao(
     }
 
     override suspend fun upsert(r: FileScanResultEntity) {
+        cutter.refuse("result upsert")
         rows.value = rows.value + (r.path to r)
         cutter.step("result upsert")
     }

@@ -116,7 +116,7 @@ data class QuarantineUsage(
  *
  * [restoredSuffix] is the localised `files_restored_name_suffix` («restaurado») of [RestoreNames.candidate].
  */
-@Suppress("LongParameterList", "TooManyFunctions") // The brief's constructor; one function per step of §5.6.
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass") // One function per step, all under one lock.
 class Quarantine(
     private val dir: File,
     private val dao: QuarantineDao,
@@ -266,6 +266,23 @@ class Quarantine(
                 settled(e) { settleDelete(id) }
             }
         }
+
+    /**
+     * Finishes the «Guardar como» restore of the held picked file [id] that did not commit, although its document holds
+     * the file whole ([SaveAsRestore] has just compared them): the copy goes. False, and nothing changes, if it is not
+     * held (any more) or its copy no longer has its hash.
+     */
+    suspend fun finishSaved(id: String): Boolean =
+        guardedOperation {
+            val row = dao.get(id)?.takeIf { it.state == QuarantineState.HELD }
+            if (row == null || !sameHash(fs.hash(stored(row)), row.sha256)) return@guardedOperation false
+            dao.upsert(row.copy(state = QuarantineState.DELETING))
+            afterCommit { recoverDelete(row) }
+            true
+        }
+
+    /** Where [row]'s file is kept: only to be read. */
+    fun storedFile(row: QuarantineEntity): File = stored(row)
 
     /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
     suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }
@@ -552,21 +569,39 @@ class Quarantine(
                 return kept(RestoreResult.Kept.OTHER)
             }
             owned = restoring.copy(restoreDev = created.dev, restoreIno = created.ino)
-            dao.upsert(owned) // [S8] before the first byte
+            claimTarget(owned, target, created) // [S8] before the first byte
             out.use { o -> FileInputStream(stored(owned)).use { it.copyTo(o) } }
             fs.sync(target)
         } catch (e: IOException) {
-            dao.get(restoring.id)?.let { undoRestore(it, target) }
+            val row = dao.get(restoring.id)
+            if (row != null && settleTarget(row, target)) return RestoreResult.Restored(target.path)
             return kept(keptReasonOf(e))
         } finally {
             quietly("quarantine: restore target not closed") { out.close() }
         }
         if (!sameHash(fs.hash(target), owned.sha256)) {
-            undoRestore(owned, target)
+            settleTarget(owned, target)
             return kept(RestoreResult.Kept.HASH_MISMATCH)
         }
         finishRestore(owned, target)
         return RestoreResult.Restored(target.path)
+    }
+
+    /** Stores that [target], just [created] and empty, is of this restore; if that throws, the empty file goes. */
+    @Suppress("TooGenericExceptionCaught") // Rethrown: only the empty file is taken away.
+    private suspend fun claimTarget(
+        owned: QuarantineEntity,
+        target: File,
+        created: FileIdentity,
+    ) {
+        try {
+            dao.upsert(owned)
+        } catch (e: Exception) {
+            quietly("quarantine: empty restore not deleted") {
+                if (fs.identity(target) == created) fs.delete(target)
+            }
+            throw e
+        }
     }
 
     /**
@@ -695,23 +730,50 @@ class Quarantine(
         )
     }
 
-    /** Deletes [target] only if it is the file this restore created (same device and inode [S8]), then `HELD`. */
-    private suspend fun undoRestore(
-        row: QuarantineEntity,
-        target: File,
-    ) {
-        if (isOurs(row, target)) quietly("quarantine: partial restore not deleted") { fs.delete(target) }
-        backToHeld(row)
-    }
-
-    /** Whether [target] is the file this restore created: its stored device and inode [S8]. */
-    private fun isOurs(
+    /**
+     * Ends a restore that did not commit, by what [target] holds now, never by who created it alone: the held copy
+     * whole ⇒ the restore is finished (true); a copy of it cut half way ⇒ deleted, and `HELD`; anything else, or not
+     * readable ⇒ it may be what the person wrote: it stays, and `HELD`, so both are kept. A file that is not the one
+     * this restore created (its stored device and inode [S8]) is never touched.
+     */
+    private suspend fun settleTarget(
         row: QuarantineEntity,
         target: File,
     ): Boolean {
-        val now = fs.identity(target)
-        return row.restoreDev != null && now != null && now.dev == row.restoreDev && now.ino == row.restoreIno
+        val seen = fs.identity(target)
+        val ours = row.restoreDev != null && seen?.dev == row.restoreDev && seen.ino == row.restoreIno
+        val likeness = if (ours) likenessOf(row, target) else Likeness.OTHER
+        // Read again right before anything is done with it: a write by any app since the look keeps the file.
+        val asSeen = ours && fs.identity(target) == seen
+        if (asSeen && likeness == Likeness.WHOLE && synced(target)) {
+            finishRestore(row, target)
+            return true
+        }
+        if (asSeen && likeness == Likeness.BEGINNING) {
+            quietly("quarantine: partial restore not deleted") { fs.delete(target) }
+        }
+        backToHeld(row)
+        return false
     }
+
+    /** What [target] holds beside [row]'s file. A held copy that no longer hashes makes nothing whole. */
+    private fun likenessOf(
+        row: QuarantineEntity,
+        target: File,
+    ): Likeness {
+        if (sameHash(fs.hash(target), row.sha256)) return Likeness.WHOLE
+        return fs.compare(target, stored(row)).takeIf { it != Likeness.WHOLE } ?: Likeness.OTHER
+    }
+
+    /** Whether [target]'s bytes are on the disk: the held copy never goes before them. */
+    private fun synced(target: File): Boolean =
+        try {
+            fs.sync(target)
+            true
+        } catch (e: IOException) {
+            safeLog("quarantine: restored file not synced", e)
+            false
+        }
 
     private suspend fun backToHeld(row: QuarantineEntity) {
         dao.upsert(row.copy(state = QuarantineState.HELD, restoreTarget = null, restoreDev = null, restoreIno = null))
@@ -839,26 +901,50 @@ class Quarantine(
             return true
         }
         val copyWhole = sameHash(copyHash, row.sha256)
-        val original =
-            row.originalDir?.takeIf { row.origin == QuarantineOrigin.PATH }?.let { File(it, row.originalName) }
-        val originalHash = original?.let { fs.hash(it) }
-        if (original != null && originalHash == null && fs.identity(original) != null) return false
-        val originalWhole = sameHash(originalHash, row.sha256)
+        val original = originalOf(row)
+        if (original?.unread == true) return false
         when {
-            original != null && originalWhole && copyWhole -> finishMove(row, original)
-            original != null && originalWhole -> abandon(row, MoveResult.Changed)
-            else -> dao.upsert(row.copy(state = QuarantineState.HELD))
+            original == null || !sameHash(original.hash, row.sha256) -> {
+                dao.upsert(row.copy(state = QuarantineState.HELD))
+            }
+
+            copyWhole -> {
+                finishMove(row, original)
+            }
+
+            else -> {
+                abandon(row, MoveResult.Changed)
+            }
         }
         return true
     }
 
-    /** Step 3 after a restart: the original goes, then `HELD`; if it cannot, the move is undone as it would be live. */
+    /** What is at the path of a move: its identity when it was looked at, and its hash then (null: not read). */
+    private class Original(
+        val file: File,
+        val seen: FileIdentity?,
+        val hash: String?,
+    ) {
+        /** Something is there and only half known. */
+        val unread get() = (seen == null) != (hash == null)
+    }
+
+    private fun originalOf(row: QuarantineEntity): Original? {
+        val dir = row.originalDir?.takeIf { row.origin == QuarantineOrigin.PATH } ?: return null
+        val file = File(dir, row.originalName)
+        return Original(file, fs.identity(file), fs.hash(file))
+    }
+
+    /**
+     * Step 3 after a restart: the original goes, then `HELD`; if it cannot, the move is undone as it would be live. One
+     * written since it was seen, before its hash was read, is not the analysed file any more: it stays.
+     */
     private suspend fun finishMove(
         row: QuarantineEntity,
-        original: File,
+        original: Original,
     ) {
         try {
-            fs.delete(original)
+            if (fs.identity(original.file) == original.seen) fs.delete(original.file)
         } catch (e: IOException) {
             safeLog("quarantine: original not deleted at start-up", e)
             abandon(row, MoveResult.NotMoved(moveFailureOf(e)))
@@ -868,19 +954,12 @@ class Quarantine(
     }
 
     /**
-     * A `RESTORING` row [S8]: a target with the held hash ⇒ the restore is finished; otherwise the target is deleted
-     * only if it is the file this restore created (stored identity), and the row goes back to `HELD`. With no stored
-     * identity, or another one, nothing is touched.
+     * A `RESTORING` row [S8]: [settleTarget] looks at what its target holds; without a target (a «Guardar como», whose
+     * document is `SaveAsRestore`'s to look at) the row goes back to `HELD`.
      */
     private suspend fun recoverRestore(row: QuarantineEntity): Boolean {
         val target = row.restoreTarget?.let(::File)
-        if (target != null && isOurs(row, target) && sameHash(fs.hash(target), row.sha256)) {
-            finishRestore(row, target)
-        } else if (target != null) {
-            undoRestore(row, target)
-        } else {
-            backToHeld(row)
-        }
+        if (target == null) backToHeld(row) else settleTarget(row, target)
         return true
     }
 

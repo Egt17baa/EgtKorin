@@ -27,6 +27,55 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
+/** What a file or a document that a restore wrote holds now, beside the held copy ([compareWith]). */
+enum class Likeness {
+    /** Every byte of the held copy and no other. */
+    WHOLE,
+
+    /** Fewer bytes, and each one is the held copy's: a copy cut half way, an empty one too. */
+    BEGINNING,
+
+    /** Anything else: what somebody wrote there. */
+    OTHER,
+
+    /** Not known: one of the two could not be read. */
+    UNREADABLE,
+}
+
+/** How the bytes read are [likeness] to the held copy, and how many were read ([Likeness.OTHER]: until it was sure). */
+data class Comparison(
+    val likeness: Likeness,
+    val bytes: Long,
+)
+
+/** Reads [input] beside [held]; a failure of either is thrown. Neither the end nor an error of a pipe is told apart. */
+internal fun compareWith(
+    input: InputStream,
+    held: File,
+): Comparison =
+    FileInputStream(held).use { whole ->
+        val read = ByteArray(COMPARE_BUFFER)
+        val kept = ByteArray(COMPARE_BUFFER)
+        var bytes = 0L
+        var likeness: Likeness? = null
+        while (likeness == null) {
+            val n = input.readNBytes(read, 0, read.size)
+            val m = whole.readNBytes(kept, 0, kept.size)
+            val same = ByteBuffer.wrap(read, 0, minOf(n, m)) == ByteBuffer.wrap(kept, 0, minOf(n, m))
+            bytes += n
+            likeness =
+                when {
+                    n > m || !same -> Likeness.OTHER
+                    n < m -> Likeness.BEGINNING
+                    n < read.size -> Likeness.WHOLE
+                    else -> null
+                }
+        }
+        Comparison(likeness, bytes)
+    }
+
+private const val COMPARE_BUFFER = 64 * 1024
+
 /**
  * The file system operations of the quarantine, one call per step, so that a test can stop the process after any of
  * them ([Quarantine.recover] must then leave exactly one copy of the file). Failures that say why are a
@@ -70,6 +119,12 @@ interface QuarantineFs {
 
     /** [f]'s SHA-256 in lowercase hex; null if it does not exist or cannot be read. */
     fun hash(f: File): String?
+
+    /** What [f] holds beside the held copy [held]. */
+    fun compare(
+        f: File,
+        held: File,
+    ): Likeness
 
     /**
      * The size in bytes the provider gives for the «Guardar como» document [uri] (`OpenableColumns.SIZE`); null if it
@@ -184,6 +239,11 @@ class AndroidQuarantineFs(
     override fun freeBytes(dir: File): Long = guarded("statfs") { StatFs(dir.path).availableBytes }
 
     override fun hash(f: File): String? = sha256Of(f)
+
+    override fun compare(
+        f: File,
+        held: File,
+    ): Likeness = likenessOf(f, held)
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything; then the size is unknown.
     override fun documentSize(
@@ -343,6 +403,18 @@ class AndroidQuarantineFs(
                 }
             return position
         }
+
+        /** [compareWith] of two files ([Likeness.UNREADABLE] if one cannot be read); the tests' fake runs it too. */
+        fun likenessOf(
+            f: File,
+            held: File,
+        ): Likeness =
+            try {
+                FileInputStream(f).use { compareWith(it, held).likeness }
+            } catch (e: IOException) {
+                safeLog("quarantine: a restored file not compared", e)
+                Likeness.UNREADABLE
+            }
 
         private fun digestAll(
             input: InputStream,

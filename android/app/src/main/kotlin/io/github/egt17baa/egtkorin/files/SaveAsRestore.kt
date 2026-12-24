@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.files
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.SyncFailedException
 
 /**
  * What a «Guardar como» restore did: the quarantine's [result] (null: it threw, and the document was left as it was,
@@ -43,7 +46,26 @@ interface SaveAsDocuments {
 
     /** The provider's `DISPLAY_NAME` of [uri]; null if it gives none. */
     fun name(uri: Uri): String?
+
+    /** The size and the date the provider gives [uri] now; null if it gives no size. */
+    fun stamp(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentStamp?
+
+    /** What [uri] holds beside the held copy [held]; whatever fails is thrown. */
+    fun compare(
+        uri: Uri,
+        held: File,
+        signal: CancellationSignal,
+    ): Comparison
 }
+
+/** What tells a document written since it was looked at ([modifiedMs] null: its provider does not say when). */
+data class DocumentStamp(
+    val size: Long,
+    val modifiedMs: Long?,
+)
 
 /** [SaveAsDocuments] on the device: `DocumentsContract.deleteDocument` and `OpenableColumns.DISPLAY_NAME`. */
 class AndroidSaveAsDocuments(
@@ -69,6 +91,38 @@ class AndroidSaveAsDocuments(
             safeLog("save as: document name unreadable", e)
             null
         }
+
+    override fun stamp(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentStamp? {
+        val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        return resolver.query(uri, columns, null, null, null, signal)?.use { c ->
+            fun long(column: String): Long? {
+                val i = c.getColumnIndex(column)
+                return if (i < 0 || c.isNull(i)) null else c.getLong(i)
+            }
+            if (!c.moveToFirst()) return@use null
+            long(OpenableColumns.SIZE)?.let { DocumentStamp(it, long(DocumentsContract.Document.COLUMN_LAST_MODIFIED)) }
+        }
+    }
+
+    override fun compare(
+        uri: Uri,
+        held: File,
+        signal: CancellationSignal,
+    ): Comparison {
+        val pfd = resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException("document not opened")
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            try {
+                // The process that wrote it may have died before its own sync; a pipe has nothing to sync.
+                pfd.fileDescriptor.sync()
+            } catch (e: SyncFailedException) {
+                safeLog("save as: document not synced", e)
+            }
+            compareWith(input, held)
+        }
+    }
 }
 
 /**
@@ -82,27 +136,36 @@ class AndroidSaveAsDocuments(
  *   truncated it: that counts as writing) it is marked [WRITTEN], before its first byte. Every journal write is
  *   synced, renamed into place, and its folder synced, so the mark survives a power cut. So a process that dies
  *   while writing never leaves a half-written document looking like a restored file: [settle] (the first call of a
- *   process, and before every restore or delete of the quarantine screen) deletes the document of every entry marked
+ *   process, and before every restore or delete of the quarantine screen) looks at the document of every entry marked
  *   [WRITTEN] whose row is still `HELD` (the restore never committed), keeps the one of a row that committed
  *   (`DELETING`, or gone), and never touches one that is not marked [WRITTEN] (its open may have failed: it was
- *   never written into). A document it cannot delete is reported ([SaveAsOutcome.leftBehind]).
- * - A restore whose document was open for writing and that returns [RestoreResult.Kept] or
- *   [RestoreResult.NeedsSaveAs] deletes it (reported if it cannot); one whose document was never open for writing
+ *   never written into).
+ * - What is done with a document that was written and not committed is decided by what it holds, never by who wrote it
+ *   ([settleDocument]): the held file whole ⇒ the restore is finished ([finish]); a beginning of it ⇒ deleted; anything
+ *   else may be what the person wrote ⇒ it stays, and the file is still held; not readable, or not deleted ⇒ it stays
+ *   and is reported ([SaveAsOutcome.leftBehind]).
+ * - The same after a restore whose document was open for writing and that returns [RestoreResult.Kept] or
+ *   [RestoreResult.NeedsSaveAs], but there whatever stays is reported; one whose document was never open for writing
  *   leaves it as it was, even when the open failed; [RestoreResult.Restored] and an exception never touch it (the
  *   contract of `restoreTo`).
  *
- * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo`.
+ * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo`, [held] gives the file of a
+ * row (`Quarantine.storedFile`) and [finish] is `Quarantine.finishSaved`.
  */
-@Suppress("LongParameterList") // The plan's collaborators and the bounded calls into the document's provider.
+@Suppress("LongParameterList", "TooManyFunctions") // The plan's collaborators; one function per step.
 class SaveAsRestore(
     private val journal: File,
     private val row: suspend (String) -> QuarantineEntity?,
     private val restoreTo: suspend (String, Uri, DocumentWrite) -> RestoreResult,
     private val documents: SaveAsDocuments,
+    private val held: (QuarantineEntity) -> File,
+    private val finish: suspend (String) -> Boolean,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The document's provider is another app's: its calls run here, with a deadline (review of Task 24, I1). */
     private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-save-as-documents"),
     private val callBudgetMs: Long = CALL_BUDGET_MS,
+    /** The most a document may take to be read beside the held file, and deleted. */
+    private val lookBudgetMs: Long = LOOK_BUDGET_MS,
     /** Syncs the journal's folder after a rename (audit review B-7, M-5: a power cut must not undo a mark). */
     private val syncFolder: (File) -> Unit = ::syncJournalFolder,
 ) {
@@ -123,6 +186,10 @@ class SaveAsRestore(
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), null, left)
             }
             val entry = File(journal, id)
+            if (entry.exists()) {
+                // An earlier restore of this file is not settled: its document would be forgotten, and never said.
+                return@guarded SaveAsOutcome(null, null, left)
+            }
             val recordedName = nameOf(document).orEmpty()
             val recorded =
                 try {
@@ -137,9 +204,12 @@ class SaveAsRestore(
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null, left)
             }
             val writing = Writing { mark -> record(entry, document, recordedName, mark) }
-            val result =
+            val outcome =
                 try {
-                    restoreTo(id, document, writing)
+                    val result = restoreTo(id, document, writing)
+                    // Written into, it is looked at. Never written into, it is as it was: it stays (audit DNH-M3).
+                    val wrote = writing.end() && result !is RestoreResult.Restored
+                    result to if (wrote) settleDocument(id, document) else null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -149,21 +219,11 @@ class SaveAsRestore(
                     settledOnce = false
                     return@guarded SaveAsOutcome(null, null, left)
                 }
-            val wrote = writing.end()
+            val (result, settled) = outcome
             val name = nameOf(document)
-            when (result) {
-                is RestoreResult.Restored -> {
-                    forget(entry)
-                }
-
-                is RestoreResult.Kept, RestoreResult.NeedsSaveAs -> {
-                    // Written into, it is not the restored file, whatever it holds: it goes (or the user is told it is
-                    // there). Never written into, it is as it was: it stays (audit DNH-M3).
-                    if (wrote && !deleteDocument(document)) left += name.orEmpty()
-                    forget(entry)
-                }
-            }
-            SaveAsOutcome(result, name, left)
+            if (settled == Settled.THEIRS || settled == Settled.UNSURE) left += name.orEmpty()
+            forget(entry)
+            SaveAsOutcome(if (settled == Settled.FINISHED) RestoreResult.Restored("") else result, name, left)
         }
 
     /** Settles what a dead process left (see the class); returns the names of documents that could not be deleted. */
@@ -209,10 +269,9 @@ class SaveAsRestore(
                 true
             }
 
-            // Never committed: whatever this restore wrote into the document is not the restored file. A document it
-            // never wrote into is as it was, and stays.
+            // Never committed: what the document holds decides. One it never wrote into is as it was, and stays.
             QuarantineState.HELD -> {
-                if (mark == WRITTEN && !deleteDocument(document)) left += name
+                if (mark == WRITTEN && settleDocument(entry.name, document) == Settled.UNSURE) left += name
                 forget(entry)
                 true
             }
@@ -261,20 +320,78 @@ class SaveAsRestore(
         if (!entry.delete() && entry.exists()) safeLog("save as: journal entry not deleted", null)
     }
 
-    /** [SaveAsDocuments.delete] within its deadline: false if refused, failed or unanswered (then it is said). */
-    @Suppress("TooGenericExceptionCaught") // Whatever the provider does but a delete keeps the document.
-    private suspend fun deleteDocument(uri: Uri): Boolean =
+    /** What became of a document that a restore wrote and did not commit. */
+    private enum class Settled {
+        /** It holds the file whole, and the restore is finished. */
+        FINISHED,
+
+        /** It held a beginning of the file, and is deleted. */
+        GONE,
+
+        /** It holds something else, or the file is not held any more: it stays. */
+        THEIRS,
+
+        /** It could not be read whole, or not deleted: it stays, and may be a copy cut half way. */
+        UNSURE,
+    }
+
+    /** Looks at [document], written by a restore of [id], and settles it (see the class). A failing store throws. */
+    private suspend fun settleDocument(
+        id: String,
+        document: Uri,
+    ): Settled {
+        val kept = row(id)?.let(held) ?: return Settled.THEIRS
+        val settled = lookAt(document, kept)
+        // Whole, but the copy could not go: both are kept.
+        return if (settled == Settled.FINISHED && !finish(id)) Settled.THEIRS else settled
+    }
+
+    /** [compared] within its deadline; whatever the provider does but answer leaves the document, and is said. */
+    @Suppress("TooGenericExceptionCaught") // A provider may do anything: then nobody knows what the document holds.
+    private suspend fun lookAt(
+        document: Uri,
+        kept: File,
+    ): Settled =
         try {
-            calls.call(callBudgetMs) { documents.delete(uri) }
+            calls.call(lookBudgetMs) { signal -> compared(document, kept, signal) }
         } catch (e: TimeoutCancellationException) {
-            safeLog("save as: the document's provider did not delete it in time", e)
-            false
+            safeLog("save as: the document's provider did not answer in time", e)
+            Settled.UNSURE
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            safeLog("save as: document not deleted", e)
-            false
+            safeLog("save as: document not looked at", e)
+            Settled.UNSURE
         }
+
+    /**
+     * Reads [document] beside [kept], and deletes it if it is a beginning of it and nobody has written into it since,
+     * by its size and date asked again right before. Fewer bytes than its provider says is a read cut short.
+     */
+    private fun compared(
+        document: Uri,
+        kept: File,
+        signal: CancellationSignal,
+    ): Settled {
+        val seen = documents.stamp(document, signal) ?: return Settled.UNSURE
+        val (likeness, bytes) = documents.compare(document, kept, signal)
+        return when {
+            likeness == Likeness.OTHER -> Settled.THEIRS
+            likeness == Likeness.UNREADABLE || bytes != seen.size -> Settled.UNSURE
+            likeness == Likeness.WHOLE -> Settled.FINISHED
+            seen.modifiedMs == null -> Settled.UNSURE
+            documents.stamp(document, signal) != seen -> Settled.THEIRS
+            else -> deleted(document, signal)
+        }
+    }
+
+    private fun deleted(
+        document: Uri,
+        signal: CancellationSignal,
+    ): Settled {
+        signal.throwIfCanceled()
+        return if (documents.delete(document)) Settled.GONE else Settled.UNSURE
+    }
 
     /** [SaveAsDocuments.name] within its deadline; null if the provider gives none in time. */
     @Suppress("TooGenericExceptionCaught") // A provider may do anything: then it has no name.
@@ -333,6 +450,7 @@ class SaveAsRestore(
         val MARKS = listOf(OPENING, WRITTEN)
         const val CALL_THREADS = 2
         const val CALL_BUDGET_MS = 30_000L
+        const val LOOK_BUDGET_MS = 60_000L
         const val TEMP = ".tmp"
         val SAFE_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
     }

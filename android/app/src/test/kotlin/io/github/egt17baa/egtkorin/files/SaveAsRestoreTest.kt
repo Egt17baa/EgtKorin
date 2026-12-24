@@ -69,7 +69,7 @@ class SaveAsRestoreTest {
     private val quarantine: Quarantine get() = current ?: newQuarantine().also { current = it }
 
     /** A process's quarantine; «Guardar como» documents get [SAVE_BUDGET_MS] to be written. */
-    private fun newQuarantine() =
+    private fun newQuarantine(saveBudgetMs: Long = SAVE_BUDGET_MS) =
         Quarantine(
             dir = File(tmp.root, "nobackup/quarantine"),
             dao = dao,
@@ -81,7 +81,7 @@ class SaveAsRestoreTest {
             // The held picked file is ID; another capture taken meanwhile gets its own id.
             ids = { if (ID in dao.rows.value) "capture" else ID },
             restoredSuffix = { "restaurado" },
-            saveBudgetMs = SAVE_BUDGET_MS,
+            saveBudgetMs = saveBudgetMs,
         )
 
     /** The next process: its quarantine, whose start-up recovery runs first (`recoverQuarantine`). */
@@ -108,6 +108,33 @@ class SaveAsRestoreTest {
             }
 
             override fun name(uri: Uri): String = "saved.apk"
+
+            /** The provider does not say when a document was written. */
+            var undated = false
+
+            /** What the provider says that a document holds, if not its bytes: a pipe cut half way gives fewer. */
+            var gives: ((ByteArray) -> ByteArray)? = null
+
+            /** Runs once a document was read. */
+            var afterRead: (File) -> Unit = {}
+
+            override fun stamp(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): DocumentStamp? {
+                val file = fs.documentFiles[uri]?.takeIf { it.exists() } ?: return null
+                return DocumentStamp(file.length(), file.lastModified().takeUnless { undated })
+            }
+
+            override fun compare(
+                uri: Uri,
+                held: File,
+                signal: CancellationSignal,
+            ): Comparison {
+                val file = fs.documentFiles.getValue(uri)
+                val bytes = file.readBytes().let { gives?.invoke(it) ?: it }
+                return compareWith(bytes.inputStream(), held).also { afterRead(file) }
+            }
         }
 
     /** What the journal held each time its folder was synced (each mark must reach the disk). */
@@ -131,7 +158,10 @@ class SaveAsRestoreTest {
             q::row,
             q::restoreTo,
             documents,
+            q::storedFile,
+            q::finishSaved,
             callBudgetMs = SAVE_BUDGET_MS,
+            lookBudgetMs = SAVE_BUDGET_MS,
             syncFolder = ::syncFolder,
         )
     }
@@ -326,6 +356,8 @@ class SaveAsRestoreTest {
                     RestoreResult.Kept(RestoreResult.Kept.OTHER)
                 },
                 documents,
+                { error("never looked at") },
+                { error("never finished") },
                 callBudgetMs = SAVE_BUDGET_MS,
                 syncFolder = ::syncFolder,
             )
@@ -401,11 +433,11 @@ class SaveAsRestoreTest {
     @Test
     fun a_kept_restore_deletes_its_document_or_says_it_is_there() {
         heldPicked()
-        fs.documentReadBack = { "0".repeat(64) }
+        fs.documentWriteFailure = FsFailure.OTHER
         val document = created()
 
         val kept = runBlocking { saveAs().restore(ID, document) }
-        assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), kept.result)
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), kept.result)
         assertEquals(listOf(document), documents.deleted)
         assertTrue(kept.leftBehind.isEmpty())
         assertEquals(
@@ -421,6 +453,117 @@ class SaveAsRestoreTest {
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
 
+    /** Kills the process with [holds] in the document that it was writing. */
+    private fun cutWith(holds: String): Uri {
+        heldPicked()
+        val document = created()
+        cutter.cutAt = "writeDocument"
+        cutRestore(document)
+        cutter.disarm()
+        fs.documentFiles.getValue(document).writeText(holds)
+        nextProcess()
+        return document
+    }
+
+    @Test
+    fun a_whole_document_of_a_dead_process_finishes_its_restore() {
+        val document = cutWith(CONTENT)
+        assertHeld()
+        assertTrue(runBlocking { saveAs().settle() }.isEmpty())
+        assertTrue(documents.deleted.isEmpty())
+        assertEquals(CONTENT, fs.documentFiles.getValue(document).readText())
+        assertNull("the restore is finished", dao.rows.value[ID])
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun a_document_that_the_person_wrote_is_never_deleted() {
+        val theirs = "$CONTENT and what they wrote"
+        val document = cutWith(theirs)
+        val left = runBlocking { saveAs().settle() }
+        assertTrue("it is not a copy cut half way: nobody is told to delete it", left.isEmpty())
+        assertTrue(documents.deleted.isEmpty())
+        assertEquals(theirs, fs.documentFiles.getValue(document).readText())
+        assertHeld()
+    }
+
+    @Test
+    fun a_document_written_while_it_is_looked_at_is_never_deleted() {
+        val document = cutWith(CONTENT.take(4))
+        documents.afterRead = { it.appendText(" and what they wrote") }
+        runBlocking { saveAs().settle() }
+        assertTrue(documents.deleted.isEmpty())
+        assertTrue(fs.documentFiles.getValue(document).exists())
+        assertHeld()
+    }
+
+    /** Its provider gives fewer bytes than it says, or no date: nobody knows, so it stays and is said. */
+    @Test
+    fun a_document_that_cannot_be_told_stays_and_is_said() {
+        for (undated in listOf(false, true)) {
+            documents.undated = undated
+            documents.gives = if (undated) null else { bytes -> bytes.copyOf(4) }
+            val document = cutWith(if (undated) CONTENT.take(4) else CONTENT.take(4) + "what they wrote")
+            assertEquals("undated $undated", listOf("saved.apk"), runBlocking { saveAs().settle() })
+            assertTrue(documents.deleted.isEmpty())
+            assertTrue(fs.documentFiles.getValue(document).exists())
+            assertHeld()
+            dao.rows.value = emptyMap()
+        }
+    }
+
+    /**
+     * The store refuses each write of a «Guardar como», one by one, once or from then on; then the person edits the
+     * document or not; then the next recovery. There is always a whole copy, and what was answered was true.
+     */
+    @Test
+    fun a_save_as_whose_writes_are_refused_loses_nothing() {
+        for (stays in listOf(false, true)) {
+            for ((edits, cut) in listOf(false to false, false to true, true to false, true to true)) {
+                val refused = generateSequence(1) { it + 1 }.takeWhile { saveAsRefusing(it, stays, edits, cut) }
+                assertTrue(refused.count() > 1)
+            }
+        }
+    }
+
+    private fun textOf(document: Uri): String? {
+        val file = fs.documentFiles.getValue(document)
+        return file.takeIf { it.exists() }?.readText()
+    }
+
+    /** One of them, its write [n] refused and its document [cut] half way or not; false if it has no such write. */
+    private fun saveAsRefusing(
+        n: Int,
+        stays: Boolean,
+        edits: Boolean,
+        cut: Boolean,
+    ): Boolean {
+        dao.rows.value = emptyMap()
+        current = null
+        heldPicked()
+        val document = created()
+        val at = "write $n, stays $stays, document cut $cut, edits $edits"
+        fs.documentWriteFailure = FsFailure.OTHER.takeIf { cut }
+        cutter.refuseWrites(n, stays)
+        val answer = runBlocking { saveAs().restore(ID, document) }.result
+        cutter.refuseWrites(null)
+        if (answer is RestoreResult.Restored) assertEquals(at, CONTENT, textOf(document))
+        if (answer is RestoreResult.Kept) assertHeld()
+
+        if (edits) fs.documentFiles.getValue(document).writeText(THEIRS)
+        runBlocking {
+            quarantine.recover()
+            assertTrue(at, saveAs().settle().isEmpty())
+        }
+        val held = ID in dao.rows.value
+        if (held) assertHeld()
+        if (edits) assertEquals(at, THEIRS, textOf(document))
+        if (edits && answer !is RestoreResult.Restored) assertTrue(at, held)
+        // Whole and finished, or gone; the one never opened for writing stays, empty as it was.
+        if (!edits) assertTrue(at, textOf(document) in if (held) listOf(null, "") else listOf(CONTENT))
+        return cutter.refusedName != null
+    }
+
     @Test
     fun a_document_cut_mid_write_is_never_taken_for_a_restored_file() {
         heldPicked()
@@ -430,9 +573,10 @@ class SaveAsRestoreTest {
             runBlocking { saveAs().restore(ID, document) }
             fail("the process should have died")
         } catch (_: Cut) {
-            // The process died with the document written but not checked.
+            // The process died with the document written but not checked; not all of it had reached the provider.
         }
         cutter.disarm()
+        fs.documentFiles.getValue(document).writeText(CONTENT.dropLast(1))
         assertEquals(
             "never committed: claimed, without a target",
             QuarantineState.RESTORING,
@@ -462,12 +606,7 @@ class SaveAsRestoreTest {
 
     @Test
     fun a_cut_document_that_cannot_be_deleted_is_reported() {
-        heldPicked()
-        val document = created()
-        cutter.cutAt = "writeDocument"
-        cutRestore(document)
-        cutter.disarm()
-        nextProcess()
+        cutWith(CONTENT.dropLast(1))
         documents.refuse = true
 
         assertEquals(listOf("saved.apk"), runBlocking { saveAs().settle() })
@@ -566,12 +705,12 @@ class SaveAsRestoreTest {
     fun a_document_whose_provider_never_deletes_it_is_reported_in_time() =
         runBlocking {
             heldPicked()
-            fs.documentReadBack = { "0".repeat(64) }
+            fs.documentWriteFailure = FsFailure.OTHER
             val hang = CountDownLatch(1)
             documents.hang = hang
             try {
                 val outcome = withTimeout(10_000) { saveAs().restore(ID, created()) }
-                assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), outcome.result)
+                assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
                 assertEquals("said, not waited for", listOf("saved.apk"), outcome.leftBehind)
             } finally {
                 hang.countDown()
@@ -630,6 +769,7 @@ class SaveAsRestoreTest {
     private companion object {
         const val ID = "123e4567-e89b-12d3-a456-426614174000"
         const val CONTENT = "the held file"
+        const val THEIRS = "what they wrote"
         const val USER_BYTES = "the user's own invoice"
         const val SAVE_BUDGET_MS = 500L
     }
