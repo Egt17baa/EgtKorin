@@ -803,7 +803,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     `evite el recargo`. `importe reducido`, `liquide` y `evite el recargo` solo cuentan si el mismo
     mensaje, en cualquier frase, dice `denuncia`, `denunciado` o `denunciada`: sin denuncia son avisos
     corrientes («abone el importe reducido de la matrícula», «liquide su deuda con la comunidad»,
-    «evite el recargo por devolución tardía»). No `paga`: es también un nombre y el «tú» de las tiendas
+    «evite el recargo por devolución tardía»). Límite aceptado: esas palabras cuentan en cualquier frase
+    del mensaje y en cualquier sentido, también como verbo y aunque no hablen del pago: «Un vecino
+    denuncia ruidos en el patio. Abone la cuota de la comunidad con el importe reducido… <enlace>», aviso
+    corriente de una comunidad de propietarios, da «Precaución». No `paga`: es también un nombre y el «tú» de las tiendas
     («paga en 3 plazos, devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
     `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
     sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
