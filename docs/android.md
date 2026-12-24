@@ -567,8 +567,8 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   salta los demás. `DefaultNetworkTracker` es el único dueño del valor publicado: lo fija dentro de sus métodos
   sincronizados, en el orden en que lo calcula, aunque la lectura inicial y los avisos lleguen por hilos
   distintos. Antes, la VPN informada dejaba «Operador» en el sustituto Quad9 (revisión final I5); mientras la
-  red no tiene ninguno (por ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, en silencio (la interfaz
-  de la tarea 10 debe mostrarlo). Perder la red por defecto conserva los DNS del operador: sin red no sale
+  red no tiene ninguno (por ejemplo, si solo anuncia DNS de enlace local) se usa Quad9, y los ajustes lo dicen
+  (`FilterStatus.operatorFallback`). Perder la red por defecto conserva los DNS del operador: sin red no sale
   ninguna consulta, y la red siguiente los sustituye con una sola recarga; el aviso de DNS privado estricto, en
   cambio, se borra (`DefaultNetworkTracker.onDefaultLost`, spec 5b §6 M11): sin red no hay DNS que Android mande a
   otro sitio, y la red siguiente vuelve a decir si es estricto. El paso directo de reserva
@@ -753,8 +753,8 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
 
 - **Navegación**: un navegador propio (`ui/Navigation.kt`: pila de `Route` guardada como texto con
   `rememberSaveable` y `BackHandler`); navigation-compose no es dependencia y cuatro pantallas no lo justifican.
-  Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» sigue en
-  «Próximamente» (Plan 5).
+  Inicio; «Red» lleva a Registro de bloqueos y Excepciones; «Avanzado» y la cabecera, a Ajustes; «Apps» y
+  «Archivos» son pestañas de Inicio, cada una con su lista.
 - **Escudo**: «Protección activa» (hasta la Tarea 29, «Estás protegido»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
@@ -774,8 +774,9 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   que los avisos de peligro están ocultos, con un botón a los ajustes de notificaciones de la app. Si el usuario
   niega el permiso no se vuelve a pedir en ese proceso; el aviso y la negativa sobreviven a la rotación
   (`SwitchMemory`, un ViewModel).
-- **Tarjetas de módulo**: cada tarjeta es el interruptor de su categoría (Antivirus = webs de malware hasta que el
-  Plan 5 añada el análisis de apps; Antiphishing = phishing; Anuncios; Rastreadores).
+- **Tarjetas de módulo**: cada tarjeta es el interruptor de lo suyo: Antivirus, el de las apps
+  (`Settings.appScanEnabled`); Archivos, el de los archivos (`Settings.filesEnabled`); y las otras cuatro, su
+  categoría del filtro (Webs de malware, Antiphishing, Anuncios y Rastreadores).
 - **Registro**: los 500 bloqueos más recientes (la base de datos guarda 7 días), filtro por categoría, «App
   desconocida» si Android no dijo qué app preguntó, «Permitir este dominio» y «Borrar registro» (borra todos los
   eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado (CRY-010): al abrir
@@ -2109,9 +2110,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   quien llama sea la propia app (`Binder.getCallingUid() == applicationInfo.uid`; si no, `SecurityException`), de 1 a
   64 descriptores, `budgetMs` de 1 a 600 000 y `dexBudgetBytes` de 0 a 512 MiB (`IllegalArgumentException`). Los
   descriptores que recibe son copias suyas y los cierra al terminar. Un error del motor vuelve como
-  `IllegalStateException`, que Binder sí transporta. Hasta la tarea 11, `analyzeFile` se niega siempre
-  (`IllegalStateException`) [S13]. Que el proceso aislado pueda leer el asset y cargar la `.so` se comprueba en el
-  emulador (tarea 7); si no pudiera leer el asset, la app le pasaría ese JSON, que es del proyecto y no secreto.
+  `IllegalStateException`, que Binder sí transporta. Que el proceso aislado pueda leer el asset y cargar la `.so` se
+  comprueba en el emulador (tarea 7); si no pudiera leer el asset, la app le pasaría ese JSON, que es del proyecto y no
+  secreto.
 - **El cliente** (`AnalyzerClient`, `AppGraph.analyzer`, uno por proceso): un archivo a la vez (`Mutex`), cada llamada
   Binder en un hilo propio (nunca en el principal ni en el de quien llama), y `protocolVersion()` una vez por enlace
   (otra versión ⇒ `Unavailable`). Espera `budgetMs + 15 s` (`ANALYZER_MARGIN_MS`); sin respuesta, desenlaza el

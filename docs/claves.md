@@ -415,8 +415,7 @@ Limitaciones que debe conocer:
 ### 2.6 F-Droid
 
 La relación con F-Droid (firma propia de F-Droid o compilación reproducible con la firma de la
-persona propietaria) queda para el Plan 3. Hasta entonces, esta clave solo firma las APK que
-publique el propio proyecto.
+persona propietaria) no está decidida. Esta clave solo firma las APK que publique el propio proyecto.
 
 ## 3. Clave de la APK de prueba
 
