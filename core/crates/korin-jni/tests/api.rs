@@ -1140,13 +1140,15 @@ fn analyze_app_fds_rejects_budgets_out_of_range() {
         );
     }
     // A DEX budget of 0 is valid: nothing is left to read.
-    let reply = analyze_app_fds(id, &fds, 1, 0).expect("zero dex budget");
+    let reply = analyze_app_fds(id, &fds, BUDGET_MS, 0).expect("zero dex budget");
     let Ok(Reply::App(r)) = parse_reply(&reply, ReplyKind::App) else {
         panic!("{}", String::from_utf8_lossy(&reply));
     };
     assert!(r.trackers.is_empty());
     assert_eq!(r.issues, vec!["dex_too_large"]);
     assert_eq!(r.dex_bytes, 1, "the probe byte");
+    // One millisecond is valid too, whatever a loaded machine has time for.
+    analyze_app_fds(id, &fds, 1, 0).expect("the least time budget");
     // Budgets are checked before the handle.
     assert_eq!(
         analyze_app_fds(0, &fds, BUDGET_MS, -1).unwrap_err(),
