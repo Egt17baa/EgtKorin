@@ -187,11 +187,11 @@ class KorinNativeHostTest {
     }
 
     @Test
-    fun analyzer_protocol_2_keeps_analyzer_version_4() {
-        // Plan 5c Task 21 (§63.4, R-99, R-100): the Binder interface gained decodeQr; the engine's analysis did not
-        // change, so no stored file is read again.
+    fun analyzer_protocol_2_goes_with_analyzer_version_5() {
+        // Two numbers, each with its own changes: decodeQr took the Binder interface to 2, and the disk images took the
+        // engine's analysis to 5, so the stored files are read again.
         assertEquals(2, ANALYZER_PROTOCOL)
-        assertEquals(4, KorinNative.nativeAnalyzerVersion())
+        assertEquals(5, KorinNative.nativeAnalyzerVersion())
     }
 
     @Test
