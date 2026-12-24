@@ -299,6 +299,25 @@ def _listed_in(parsed, name):
     return _parent_in(parsed, name)
 
 
+def www_pair(name):
+    """The name that is the same site as `name` in the danger lists (korin-core's `www_pair`): without its `www.`, or
+    with one before it. The rest has two labels at least and no other `www.` of its own. None if there is none."""
+    def bare(n):
+        return n[4:] if n.startswith("www.") and "." in n[4:] else None
+    rest = bare(name)
+    if rest is not None:
+        return rest if bare(rest) is None else None
+    return "www." + name if "." in name else None
+
+
+def _blocking_entry(parsed, name, kind):
+    """kfl_listed_name in the list of `kind`; in a danger list, also the pair of `name` with `www.`, which the app
+    blocks as the same site. A pair is named before a parent: it is the more specific of the two."""
+    listed = _listed_in(parsed, name)
+    pair = www_pair(name) if kind in DANGER_KINDS and listed != name else None
+    return pair if pair and _listed_in(parsed, pair) == pair else listed
+
+
 # --- The report ------------------------------------------------------------------------------------------------------
 
 def normalise(name):
@@ -478,7 +497,8 @@ def vias_from_sources(doc):
 
 
 def lookup(release, name, vias):
-    """[(kind, listed name, sources)] for every blocking list of the publication that lists `name`; `sources` is
+    """[(kind, listed name, sources)] for every blocking list of the publication that lists `name` (in a
+    danger list, or its pair with `www.`); `sources` is
     every source the manifest names for the kind, in its order, each [name, via] or None for the project's own
     list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; Caution
     for counsel's T5p (no kind withheld, every blocking kind published, in none of them, in exactly one «Precaución»
@@ -491,7 +511,7 @@ def lookup(release, name, vias):
         if kind not in release.lists:
             continue
         data, sources = release.lists[kind]
-        listed = _listed_in(data, name)
+        listed = _blocking_entry(data, name, kind)
         if listed:
             if not sources or (len(sources) > 1 and kind in DANGER_KINDS):
                 return UNKNOWN

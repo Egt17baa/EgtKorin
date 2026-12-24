@@ -244,6 +244,10 @@ que llevar cada mensaje, y para una web listada por error remite al formulario �
 > peligro (anuncios, rastreadores, acortadores o alojamientos), con el B4 y se estudia sin retirada previa; si se
 > refiere a una app o a un archivo (lista de *hashes*), con el B6.
 >
+> **Un nombre y el mismo con `www.`.** En las listas de peligro (`phishing` y `malware`), EgtKorin trata un nombre de
+> dominio y ese mismo nombre con un solo `www.` delante como un único sitio. Por eso, la retirada de uno vale para los
+> dos, aunque la reclamación escriba solo uno. Este trato no se extiende a ningún otro subdominio.
+>
 > **Lo que no llega a eso** recibe la respuesta automática del buzón (§2.A) y, si alguien de una sesión del proyecto
 > lo lee, el texto fijo B1. No se retira nada.
 >
@@ -270,7 +274,7 @@ que llevar cada mensaje, y para una web listada por error remite al formulario �
    la compilación rechaza la línea (apartado 3), la sesión no la fuerza: lo estudia con el abogado.
 4. **El dominio no figura en ninguna lista de peligro:** B3. **Figura solo en una lista que no es de peligro**
    (anuncios, rastreadores, acortadores o alojamientos): B4, y se estudia sin retirada previa. **Se refiere a una app
-   o a un archivo:** B6.
+   o a un archivo:** B6. Antes de enviar B3 se comprueba también el mismo nombre con o sin `www.`.
 5. **Solicitud de protección de datos:** B5. Una oposición al uso de un dominio que identifica a quien la ejerce se
    resuelve con una línea de la regla 7, como en el punto 3.
 6. **Después, el estudio.** El caso se estudia con el abogado. Su única salida en el repositorio es mantener o
@@ -388,7 +392,8 @@ regla 7»):
   falla;
 - la regla 7 quita el nombre, lo que cuelga de él y también una entrada de **sufijo** por encima del nombre. Mientras
   la línea siga, ese padre y lo que cuelga de él dejan de bloquearse: es una pérdida de cobertura dentro del mismo
-  dominio registrable, nunca una afirmación de que el sitio sea seguro;
+  dominio registrable, nunca una afirmación de que el sitio sea seguro. En las listas de peligro quita también la
+  pareja del nombre con o sin `www.` (§2.B);
 - ninguna línea caduca por sí sola. La compilación cuenta, solo con totales: `retirada_lines` (las líneas),
   `retirada_relisted` (nombres de esas líneas que hoy lista una fuente que no está en su cuarto campo, o que cubre
   una entrada de sufijo de cualquier fuente) y `retirada_relisted_since` (el primer día de la racha actual con

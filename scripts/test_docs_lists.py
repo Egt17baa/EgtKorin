@@ -422,7 +422,11 @@ COUNSEL_FORMAL_CLAIM = (
     'dominio ni el reconocimiento de lo que afirma la reclamación. Si el dominio no figura en ninguna '
     'lista de peligro, se responde con el texto fijo B3; si figura solo en una lista que no es de peligro '
     '(anuncios, rastreadores, acortadores o alojamientos), con el B4 y se estudia sin retirada previa; si '
-    'se refiere a una app o a un archivo (lista de *hashes*), con el B6. **Lo que no llega a eso** recibe '
+    'se refiere a una app o a un archivo (lista de *hashes*), con el B6. **Un nombre y el mismo con '
+    '`www.`.** En las listas de peligro (`phishing` y `malware`), EgtKorin trata un nombre de dominio y ese '
+    'mismo nombre con un solo `www.` delante como un único sitio. Por eso, la retirada de uno vale para los '
+    'dos, aunque la reclamación escriba solo uno. Este trato no se extiende a ningún otro subdominio. '
+    '**Lo que no llega a eso** recibe '
     'la respuesta automática del buzón (§2.A) y, si alguien de una sesión del proyecto lo lee, el texto '
     'fijo B1. No se retira nada. **Una solicitud de protección de datos** (arts. 15 a 22 RGPD) no es una '
     'reclamación formal y no necesita los requisitos 4 a 6: basta con que diga qué derecho ejerce y sobre '
@@ -522,6 +526,14 @@ class FalsePositiveRunbook(unittest.TestCase):
         for b in ("B1", "B3", "B4", "B6"):
             self.assertIn("**%s. " % b, self.text)
         self.assertIn(COUNSEL_REGISTER, self.flat)
+
+    def test_fp_runbook_says_that_a_name_and_its_www_leave_together(self):
+        # Counsel's sentences for the session, word for word (the paragraph is in COUNSEL_FORMAL_CLAIM).
+        for section, end, sentence in (
+                ("### 2.C", "### 2.D", "Antes de enviar B3 se comprueba también el mismo nombre con o sin `www.`."),
+                ("## 3.", "## 4.",
+                 "En las listas de peligro quita también la pareja del nombre con o sin `www.` (§2.B)")):
+            self.assertIn(sentence, flat(self.text.split("\n" + section)[1].split("\n" + end)[0]))
 
     def test_fp_runbook_review_is_monthly(self):
         import fp_triage

@@ -324,6 +324,44 @@ class Triage(unittest.TestCase):
         self.assertEqual(a.text_id, "listed_facts")
         self.assertIn("`padre.test` figura en la lista de phishing", a.comment)
 
+    def test_the_www_pair_of_a_danger_entry_gets_the_facts_of_the_listed_name(self):
+        # The app blocks both: «no figura» would be a false answer in public. The text names the entry.
+        for kind, title in (("phishing", "phishing"), ("malware", "malware")):
+            for listed, asked in (("www.sitio.test", "sitio.test"), ("sitio.test", "www.sitio.test")):
+                for suffix in (False, True):
+                    rel = release(lists={kind: [(listed, suffix)]})
+                    a = fp.triage(report(asked), rel, VIAS, [], NOW)
+                    self.assertEqual((a.text_id, a.close), ("listed_facts", False), (kind, listed))
+                    self.assertIn("`%s` figura en la lista de %s" % (listed, title), a.comment)
+                    self.assertNotIn("`%s` figura" % asked, a.comment)
+                    self.assertEqual(state_of(a)["name"], asked)
+                    # The daily look asks the same, and the pair that leaves the list leaves it for both.
+                    look = ({"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}])
+                    self.assertIsNone(fp.daily_look(*look, rel, VIAS, NOW))
+                    gone = release(lists={kind: [("otro.test", False)]}, generated="2026-12-22T04:41:00Z")
+                    self.assertEqual(fp.daily_look(*look, gone, VIAS, NOW).text_id, "left_lists")
+
+    def test_the_www_pair_is_named_before_a_listed_parent(self):
+        rel = release(lists={"phishing": [("www.a.sitio.test", False), ("sitio.test", False)]})
+        self.assertIn("`www.a.sitio.test` figura", fp.triage(report("a.sitio.test"), rel, VIAS, [], NOW).comment)
+
+    def test_only_one_www_and_only_the_danger_lists_have_a_pair(self):
+        rel = release(lists={"phishing": [("www.sitio.test", False), ("www.www.doble.test", False),
+                                          ("www.com", False)]})
+        for name in ("mail.sitio.test", "doble.test", "www.doble.test"):
+            self.assertEqual(fp.triage(report(name), rel, VIAS, [], NOW).text_id, "not_listed", name)
+        for kind in ("ads", "trackers"):
+            rel = release(lists={kind: [("www.sitio.test", False)]})
+            self.assertEqual(fp.triage(report("sitio.test"), rel, VIAS, [], NOW).text_id, "not_listed", kind)
+            self.assertEqual(fp.triage(report("www.sitio.test"), rel, VIAS, [], NOW).text_id, "listed_facts", kind)
+
+    def test_a_withdrawn_or_never_blocked_name_is_not_listed_nor_is_its_www_pair(self):
+        # The build takes out both names of the pair, so the publication has neither.
+        for name in ("empresa.test", "www.empresa.test"):
+            a = fp.triage(report(name), release(), VIAS, [], NOW)
+            self.assertEqual(a.text_id, "not_listed")
+            self.assertIn("`%s` no figura" % name, a.comment)
+
     def test_listed_name_gets_facts_and_daily_look_for_14_days(self):
         a = fp.triage(report(), release(), VIAS, [], NOW)
         self.assertEqual(a.text_id, "listed_facts")
