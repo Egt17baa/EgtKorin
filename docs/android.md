@@ -2349,9 +2349,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un
   proveedor colgado da `IOException`, «No se pudo analizar»; uno lento que sigue mandando se copia entero; Tarea 16),
   y al final pide `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. Un error de
-  `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. La tubería de más de 256 MiB que solo se
-  hashea pide también `checkError()` después del hash: si su proveedor falló, no hay hash (`unreadable`), nunca el
-  de lo leído (revisión de la Tarea 14, O-2). **Sin tamaño declarado (CRY-021, Tarea 29):** un
+  `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. Si el documento
+  pasa de 256 MiB, si no da los bytes que declaró su proveedor o si el proveedor falla, la copia falla y el archivo ni
+  se hashea ni se analiza: «No se pudo analizar» (`unreadable`). Solo un archivo del almacenamiento de más de 256 MiB,
+  que la app abre ella misma por su ruta, tiene hash sin análisis (`structure_too_large`). **Sin tamaño declarado (CRY-021, Tarea 29):** un
   proveedor que entrega una tubería no fiable (sin `createReliablePipe`), no declara su tamaño
   (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo. Por eso
   `ProviderGate.stage` solo da la copia por entera con un tamaño declarado (y entonces el corte se detecta y se
