@@ -2280,8 +2280,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     oportunidad: aunque después se lea entera, no se da por restaurada. Fuera, una restauración solo borra lo que
     escribió esa misma llamada, tras su propio fallo, y solo si sigue como lo dejó: mismo archivo, tamaño y fechas que
     justo después de escribir, y los bytes de `.q` (o un comienzo, si la copia se cortó). Ante la duda, se guardan los
-    dos y se dice que fuera puede haber quedado una copia (`Quarantine.takeLeftBehind`,
-    `quarantine_save_as_left_behind`, el mismo aviso para archivos y documentos). Entre la última mirada y el borrado
+    dos y se dice que fuera puede haber quedado una copia (`quarantine_save_as_left_behind`,
+    el mismo aviso para archivos y documentos; abajo, «Los avisos se guardan»). Entre la última mirada y el borrado
     queda una ventana mínima (Linux no ofrece «borrar si no ha cambiado»). Volver a restaurar con esa copia aún ahí
     usa el nombre libre siguiente; un documento con contenido se rechaza.
   - **Sin estados a medias en el proceso vivo**: cada operación corre en `NonCancellable` (quien llama puede irse,
@@ -2331,20 +2331,27 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
     proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
+  - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede haber quedado
+    una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal, renombrado, carpeta)
+    **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
+    tarjeta, y solo lo que esa tarjeta decía. Si la app muere antes de que se lean, el proceso siguiente los dice; si
+    muere entre el aviso y la fila, se dicen una vez (el mismo nombre y tipo no se repite) y, como mucho, cuando ya no
+    hay nada ahí. Si no se puede guardar el aviso, la fila se queda como está y la recuperación siguiente lo intenta otra
+    vez. El archivo guarda solo lo que dice la tarjeta (tipo y nombre, sin carpeta), hasta 100 nombres; a partir de ahí
+    solo sube el número, que se dice («…» en lugar de los nombres). Dañado, no cierra la app ni tapa la cuarentena: se
+    dice lo que se puede leer, y una línea sin nombre legible se cuenta.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin
     original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`. Una `.q` que ya no da su hash se borra solo si el original sigue
     entero; si no, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: **nunca
     se termina ni se toca su destino**, contenga lo que contenga; vuelve a `HELD` y se dice que puede haber quedado una
-    copia, salvo si se sabe que no está (su carpeta se lee y no lo tiene) o que la restauración no llegó a escribir. Una
-    pasada sin pantalla (el arranque, un movimiento) no tiene a quién decirlo: deja la fila, que la pantalla resuelve y
-    dice al abrirse; hasta entonces la cola no analiza ese destino. El coste, aceptado: tras un corte puede haber dos
+    copia, salvo si se sabe que no está (su carpeta se lee y no lo tiene) o que la restauración no llegó a escribir. No
+    hace falta una pantalla: el arranque guarda el aviso y resuelve la fila. El coste, aceptado: tras un corte puede haber dos
     copias. Justo antes de borrar el original de un `MOVING` se vuelve a mirar la identidad entera (con tamaño y
     fecha): si algo escribió mientras tanto, no se borra. Un `MOVING` que se deshace
-    con el original visto en su sitio, con el hash analizado, se dice (`takeStillInPlace`,
-    `quarantine_move_still_in_place`, en pasado: «Cuando lo comprobó…»); sin pantalla, solo se borra la copia y la fila
-    espera. Editado, ausente o ilegible, o un documento elegido (no se pregunta a su proveedor), no se dice. Y
+    con el original visto en su sitio, con el hash analizado, se dice (`quarantine_move_still_in_place`, en pasado:
+    «Cuando lo comprobó…»). Editado, ausente o ilegible, o un documento elegido (no se pregunta a su proveedor), no se dice. Y
     `MoveResult.NotMoved` («sigue donde estaba») se contesta de una ruta solo si aún nombra ese archivo; si no,
     `Changed`. `DELETING` ⇒ se termina (con destino: se
     anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se toca el archivo). Todo `.part` sin fila `MOVING` se borra; una `.q` sin fila no se borra nunca. Lo
@@ -2614,8 +2621,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     no se olvida. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
     montar, una carpeta ilegible o un acceso perdido a mitad no olvidan nada.
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
-    `restored_files` hasta el siguiente arranque; mientras una fila `RESTORING` o `DELETING` la nombre
-    (`Quarantine.restoreTargets`), la cola no la analiza, así que nunca la vuelve a mover a cuarentena.
+    `restored_files` hasta el siguiente arranque; mientras una fila `DELETING` la nombre con ese hash
+    (`Quarantine.isCommittedRestore`), la cola la lee como cualquier otra y no la vuelve a mover a cuarentena. Una fila
+    que espera no saca ningún archivo del análisis: lo que dejó fuera una restauración cortada (`RESTORING`) se analiza
+    y, si es malware conocido, se mueve por el camino de siempre. Solo si la restauración está escribiendo ahora mismo en
+    este proceso, la cola espera a que acabe (`Quarantine.awaitRestore`) y entonces lee el archivo: nunca lo salta.
   - **Limitación conocida: restaurar en una tarjeta SD o un USB (revisión F-M1, aceptada).** Fuera del volumen
     emulado, el dispositivo y el inodo de un archivo pueden cambiar al reiniciar o al volver a montar la tarjeta. La
     exención de una coincidencia restaurada va ligada a esa identidad, así que tras un reinicio un archivo restaurado
@@ -2667,7 +2677,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     completa. Las dos marcas viajan en cada escritura del cursor, así que una vuelta parada no las pierde. El recorrido
     pregunta si su vuelta sigue activa antes de cada entrada y carpeta: parar el trabajo para también el listado.
   - **Cursor** (`FullScanCursor`, DataStore `file_scan`): inicio de la pasada, última ruta hecha (se guarda tras cada
-    archivo), examinados y encontrados, `truncated`/`unlisted` (añadidos al brief: sin ellos una pasada recortada en
+    archivo), examinados (sin los que la cola salta por regla: descargas a medias y carpetas propias) y encontrados,
+    `truncated`/`unlisted` (añadidos al brief: sin ellos una pasada recortada en
     una vuelta anterior parecería completa), fin y hallazgos de la última pasada y `initialDoneMs` (la primera pasada
     completa). Las dos clases de análisis comparten la pasada: una vuelta parada (desenchufado, pantalla encendida,
     «Cancelar») sigue en la siguiente, sea semanal o manual, tras la última ruta hecha.
