@@ -13,6 +13,8 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -222,6 +224,65 @@ class CheckViewModelTest {
 
         assertEquals(CheckView.Refused(Refusal.FAILED), vm.state.value.view)
         assertFalse(vm.state.value.busy)
+    }
+
+    /**
+     * The person leaves while an image is read or anything is checked: it stops there, and an answer that comes late
+     * (even one that does not stop when it is told to) changes nothing for the next time the screen is shown.
+     */
+    @Test
+    fun leaving_while_it_works_is_free_and_a_late_answer_changes_nothing() {
+        val done = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        val image = Uri.parse("content://media/picked/1")
+        val asks =
+            mapOf<String, (CheckViewModel) -> Unit>(
+                "read" to { it.checkImage(image) },
+                "qr" to { it.onLiveScan(LiveQrResult.Text("https://ejemplo.test")) },
+                "text" to { it.checkText("https://ejemplo.test") },
+                "shared" to { it.checkShared("https://ejemplo.test") },
+            )
+        for ((name, ask) in asks) {
+            for (stops in listOf(true, false)) {
+                val late = CompletableDeferred<Unit>()
+                val wait = suspend { if (stops) late.await() else withContext(NonCancellable) { late.await() } }
+                val checked = mutableListOf<String>()
+                val vm =
+                    CheckViewModel(
+                        checkTextCall = { done.also { wait() } },
+                        checkQrCall = {
+                            checked += it
+                            done.also { if (name == "qr") wait() }
+                        },
+                        readQr = { QrRead.Text("https://ejemplo.test").also { wait() } },
+                        dispatcher = Dispatchers.Unconfined,
+                        io = Dispatchers.Unconfined,
+                    )
+                ask(vm)
+                assertTrue(name, vm.state.value.busy)
+
+                vm.leave()
+                val left = vm.state.value
+                assertFalse("$name stops=$stops: still at work", left.busy)
+                assertNull(left.view)
+                late.complete(Unit)
+
+                assertEquals("$name stops=$stops", left, vm.state.value)
+                if (name == "read") assertEquals("an image left is not checked", emptyList<String>(), checked)
+                vm.checkText("https://ejemplo.test") // and the screen works the next time
+                assertTrue(name, vm.state.value.view is CheckView.Result)
+            }
+        }
+    }
+
+    /** A result already shown is not lost by leaving: there is nothing late in it. */
+    @Test
+    fun leaving_with_a_result_keeps_it() {
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        val vm = fakes.vm()
+        vm.checkText("https://ejemplo.test")
+        val shown = vm.state.value
+        vm.leave()
+        assertEquals(shown, vm.state.value)
     }
 
     @Test

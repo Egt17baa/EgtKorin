@@ -31,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,7 +160,10 @@ class CheckViewModel internal constructor(
     /** Reads the QR of the image at [uri] in `:analyzer`, and checks its text if there is one. */
     fun checkImage(uri: Uri) =
         launchRequest {
-            when (val read = readQr(uri)) {
+            val read = readQr(uri)
+            // Left or replaced while it was read: its text is not checked.
+            currentCoroutineContext().ensureActive()
+            when (read) {
                 is QrRead.Text -> checkedQr(read.payload)
                 else -> CheckView.ImageNotRead(read)
             }
@@ -255,6 +260,17 @@ class CheckViewModel internal constructor(
         job?.cancel()
         ++request
         mutableState.update { it.copy(busy = false, view = view, copied = false) }
+    }
+
+    /**
+     * The person leaves the screen, which they can do at any moment: what is still at work is stopped and its late
+     * answer changes nothing. The text and a result already shown stay for the next visit.
+     */
+    fun leave() {
+        if (!mutableState.value.busy) return
+        job?.cancel()
+        ++request
+        mutableState.update { it.copy(busy = false) }
     }
 
     override fun onCleared() {

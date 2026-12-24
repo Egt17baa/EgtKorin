@@ -32,7 +32,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
-import io.github.egt17baa.egtkorin.ui.check.CheckRoute
+import io.github.egt17baa.egtkorin.ui.check.LeavableCheckRoute
 import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
 import io.github.egt17baa.egtkorin.ui.home.HomeActions
 import io.github.egt17baa.egtkorin.ui.home.HomeNotice
@@ -127,7 +127,7 @@ fun AppContent(
                 }
 
                 Route.Check -> {
-                    CheckRoute(models.check(), models.liveQrScan(), back)
+                    LeavableCheckRoute(models.check(), models.liveQrScan(), back)
                 }
             }
         }

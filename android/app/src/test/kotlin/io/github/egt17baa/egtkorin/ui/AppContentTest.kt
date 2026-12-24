@@ -2,29 +2,39 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
+import io.github.egt17baa.egtkorin.check.CheckResult
+import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
+import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +84,15 @@ class AppContentTest {
             ),
             dispatcher = Dispatchers.Unconfined,
         )
+    private val answer = CompletableDeferred<CheckResult>()
+    private val check =
+        CheckViewModel(
+            checkTextCall = { answer.await() },
+            checkQrCall = { answer.await() },
+            readQr = { error("no image") },
+            dispatcher = Dispatchers.Unconfined,
+        )
+    private var systemBack: OnBackPressedDispatcher? = null
     private val scans = mutableListOf<Pair<List<String>, Boolean>>()
     private val owner = TestLifecycleOwner()
     private val gate =
@@ -96,8 +115,11 @@ class AppContentTest {
                 appList = { error("not shown") },
                 appDetail = { detail },
                 licenses = { error("not shown") },
+                check = { check },
+                liveQrScan = { ZxingLiveQrScan() },
             )
         rule.setContent {
+            systemBack = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, SystemScreenUi({}))
             }
@@ -159,6 +181,33 @@ class AppContentTest {
         rule.waitForIdle()
 
         assertEquals("b, unforced, once; nothing for a", listOf(listOf("com.example.b") to false), scans)
+    }
+
+    @Test
+    fun `the check screen's back leaves a check that is still at work`() = leavesTheCheck { tapBack() }
+
+    @Test
+    fun `the system's back leaves a check that is still at work`() =
+        leavesTheCheck { rule.runOnUiThread { checkNotNull(systemBack).onBackPressed() } }
+
+    private fun tapBack() {
+        rule.onNodeWithText("Atrás", substring = true).performClick()
+    }
+
+    private fun leavesTheCheck(back: () -> Unit) {
+        show()
+        rule.onNodeWithText("Comprobar enlace, mensaje o QR", substring = true).performScrollTo().performClick()
+        rule.waitForIdle()
+        check.checkText("https://ejemplo.test")
+        rule.waitUntil { check.state.value.busy }
+
+        back()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Inicio").assertExists()
+        assertFalse(check.state.value.busy)
+        answer.complete(CheckResult.Refused(Refusal.FAILED))
+        assertNull("a late answer changes nothing", check.state.value.view)
     }
 
     /** A lifecycle the test moves by hand (the composition's `LocalLifecycleOwner`). */

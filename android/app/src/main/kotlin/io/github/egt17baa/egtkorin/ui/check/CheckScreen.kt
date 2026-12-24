@@ -7,6 +7,7 @@ package io.github.egt17baa.egtkorin.ui.check
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -499,6 +500,24 @@ fun CheckEntryRoute(
     liveScan: LiveQrScan,
     back: () -> Unit,
 ) = CheckRoute(vm, liveScan, back)
+
+/**
+ * [CheckRoute] inside the app, left at any moment: there its view model outlives the screen, and work left behind must
+ * not answer on the next visit.
+ */
+@Composable
+fun LeavableCheckRoute(
+    vm: CheckViewModel,
+    liveScan: LiveQrScan,
+    back: () -> Unit,
+) {
+    val leave = {
+        vm.leave()
+        back()
+    }
+    BackHandler(onBack = leave)
+    CheckRoute(vm, liveScan, leave)
+}
 
 /** The screen with the clipboard (read only on «Pegar») and the photo picker, and [onScan] if there is one. */
 @Composable
