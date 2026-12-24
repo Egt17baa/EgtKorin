@@ -104,6 +104,18 @@ class LiveRelease(unittest.TestCase):
             shutil.rmtree(rel)
         self.assertIn("live-release-hit phishing rule=5 sha256=%s" % ccs.sha12("www.famosa.test"), lines)
 
+    def test_live_release_blocks_the_www_pair_as_the_engine_does(self):
+        rel = release_dir({"phishing": [("www.canario.test", False), ("estafa.test", False)]})
+        try:
+            lines = self.run_check(rel)
+            parsed = clr.fp_triage.read_release(rel).lists["phishing"][0]
+        finally:
+            shutil.rmtree(rel)
+        self.assertIn("live-release-hit phishing rule=canary sha256=%s" % ccs.sha12("canario.test"), lines)
+        self.assertTrue(clr.blocks(parsed, "www.estafa.test"))
+        self.assertFalse(clr.blocks(parsed, "mail.estafa.test"))
+        self.assertFalse(clr.blocks(parsed, "www.www.estafa.test"))
+
     def test_live_release_canary_of_fp0_by_registrable_domain(self):
         # Review of FP-4, M-5: a fp0 name is a canary when CrUX gives it as `www.<name>`.
         crux = self.dir / "crux.csv"

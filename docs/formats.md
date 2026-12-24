@@ -1415,7 +1415,8 @@ Siempre estas claves, en este orden, y ninguna más:
   encontró. Un nombre está a la vista si está entero, con sus propios puntos, guiones y guiones bajos, y a cada
   lado tiene el borde del texto o cualquier cosa que no sea una letra o una cifra ASCII. Un punto, un guion y
   un guion bajo también son lados: `phish.test` está a la vista en `mail.phish.test`,
-  `phish.test-Oferta.Corre` y `_phish.test_5G`.
+  `phish.test-Oferta.Corre` y `_phish.test_5G`. Con solo `www.phish.test` en la lista pasa lo mismo, porque
+  `phish.test` es su pareja: un informe de `mail.phish.test`, que no es `danger`, tampoco es completo.
   - Mira todos los textos recibidos: el texto pegado y, de un QR, el contenido entero y cada valor, también la
     contraseña de un wifi.
   - Lee el texto como está y descodificado, y otra vez cada texto que sale, hasta el tope de lecturas: `%XX` y, en un QR, también

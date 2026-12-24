@@ -240,7 +240,8 @@ impl DnsEngine {
     /// order (malware, phishing, trackers, ads): each category whose list matches `name`, with the
     /// label count of the most specific matching entry of that list (for one that matches as the
     /// `www.` pair of `name`, of the name of the two without `www.`), unless an entry granted for that
-    /// category overrides it (see the module documentation). Empty if the filter lets `name` through. A name that is not normalised gives an unspecified result (never a panic).
+    /// category overrides it (see the module documentation). Empty if the filter lets `name`
+    /// through. A name that is not normalised gives an unspecified result (never a panic).
     ///
     /// The link checker needs all of them: a user's exception lets a name through the filter only
     /// if it overrides every one (spec 5c §11 bis.3).

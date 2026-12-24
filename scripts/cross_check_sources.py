@@ -467,8 +467,8 @@ class Rules:
         return None
 
     def rule7_lines(self, name, suffix=False):
-        """The lines of rule 7 an entry would list again: the name, its pair with `www.` or a parent, and with a suffix entry every line
-        under it (decisions-7 §116), as korin's `rule7_relisted` counts them."""
+        """The lines of rule 7 an entry would list again: the name, its pair with `www.` or a parent, and with a
+        suffix entry every line under it (decisions-7 §116), as korin's `rule7_relisted` counts them."""
         out = {n for n in [name, www_pair(name)] + proper_parents(name) if n in self.false_positives}
         if suffix and name in self.fp_parents:
             out |= {n for n in self.false_positives if n.endswith("." + name)}
@@ -482,10 +482,11 @@ class Rules:
 
 
 def matches(name, entries):
-    """`name` is matched by a list of (entry, is_suffix): itself, or a parent as a suffix entry."""
+    """`name` is matched by a danger list of (entry, is_suffix): itself or its pair with `www.`, or a parent as a
+    suffix entry."""
     exact = {n for n, _ in entries}
     suffixes = {n for n, s in entries if s}
-    return name in exact or any(p in suffixes for p in proper_parents(name))
+    return name in exact or www_pair(name) in exact or any(p in suffixes for p in proper_parents(name))
 
 
 # --- The gate --------------------------------------------------------------------------------------------------------

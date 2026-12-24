@@ -32,14 +32,15 @@ HIT_LINE = re.compile(r"live-release-hit (phishing|malware) rule=(1|3|5|canary) 
 
 
 def blocks(parsed, name):
-    """The engine's match on a parsed KFL2 list: the name as an entry of either kind, or a parent (2 to max_labels
-    labels) as a suffix entry."""
+    """The engine's match on a parsed KFL2 danger list: the name or its pair with `www.` as an entry of either kind,
+    or a parent (2 to max_labels labels) as a suffix entry."""
     key, max_labels, values = parsed
     if not values:
         return False
-    h = fp_triage.siphash24(key, name.encode())
-    if fp_triage._has(values, h | 1) or fp_triage._has(values, h & ~1 & fp_triage.MASK):
-        return True
+    for site in filter(None, (name, ccs.www_pair(name))):
+        h = fp_triage.siphash24(key, site.encode())
+        if fp_triage._has(values, h | 1) or fp_triage._has(values, h & ~1 & fp_triage.MASK):
+            return True
     return any(fp_triage._has(values, fp_triage.siphash24(key, p.encode()) | 1)
                for p, n in fp_triage._parents(name) if n <= max_labels)
 

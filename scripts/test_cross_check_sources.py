@@ -138,6 +138,14 @@ class OutputGate(unittest.TestCase):
                            ("wwwa.test", "www.wwwa.test")):
             self.assertEqual(ccs.www_pair(name), pair, name)
 
+    def test_a_canary_is_matched_by_the_www_pair_of_an_entry(self):
+        for entry, canary, hit in (("www.marca.test", "marca.test", True), ("marca.test", "www.marca.test", True),
+                                   ("marca.test", "mail.marca.test", False),
+                                   ("www.www.marca.test", "marca.test", False)):
+            Path(self.dir, "phishing.txt").write_text(entry + "\n", encoding="utf-8")
+            want = [("phishing", canary)] if hit else []
+            self.assertEqual(ccs.canary_hits(self.dir, {canary}), want, (entry, canary))
+
     def test_output_gate_agrees_with_fp_vectors(self):
         # The shared vectors of FP-1 (also read by korin-cli's fp_vectors_tsv_agrees): the danger kinds.
         ctx = dict(psl=[], hosting=set(), tenancy=set(), never_block=set(), brand=set(), exact=set(),
