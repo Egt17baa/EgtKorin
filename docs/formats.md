@@ -1405,6 +1405,10 @@ Siempre estas claves, en este orden, y ninguna más:
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
     las líneas plegadas. No están todas las maneras de unir las líneas alrededor de un `=`: por eso un QR con un
     escape que corta un final de línea nunca es completo por su forma (§ Contenido de un QR).
+  - Un nombre escrito con una codificación dentro de otra (`%XX` y, dentro, `=XX` partido por un final de línea) puede
+    leerse como un subdominio de nunca bloquear y salir completo, aunque de otra manera se lea otro subdominio del
+    mismo dominio. Solo importa si una lista de peligro tiene ese dominio con todos sus subdominios, y la compilación
+    quita esas entradas (regla 3).
   - En un QR, una línea acaba en un LF, en un CRLF o en un CR solo, y también en varios CR. Un **pliegue** es ese
     final y el espacio o el tabulador que lo sigue, también tras líneas vacías si no corta un escape; un **salto blando**, un
     `=` y ese final, con o sin espacios entre los dos. Donde había uno queda una marca, que se lee de las dos
