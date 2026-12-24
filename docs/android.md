@@ -2341,8 +2341,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   pantalla, o el usuario pasa a otro sin cerrar el mensaje, se dice aparte, bajo «Sobre un archivo que pediste mover
   antes». En la cuarentena cada mensaje nombra su archivo, también si se abrió el aviso de otro. Ningún mensaje quita a
   otro, salvo que se pida mover otra vez el mismo archivo; se quedan hasta que el usuario los cierra, también al girar
-  el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción, o `moveByUser`
-  sin respuesta), el texto dice que no se ha podido confirmar, no que el archivo siga donde estaba.
+  el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al mover, borrar
+  o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha podido confirmar,
+  no que el archivo siga donde estaba o en la cuarentena.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
   `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
   tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el

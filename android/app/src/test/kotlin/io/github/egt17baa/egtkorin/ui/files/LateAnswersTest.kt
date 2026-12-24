@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -34,6 +35,7 @@ import io.github.egt17baa.egtkorin.ui.PickedResultRoute
 import io.github.egt17baa.egtkorin.ui.QuarantineRoute
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -642,7 +644,7 @@ class LateAnswersTest {
             )
         val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
         vm.saveAs(ONE, a)
-        assertEquals(listOf(QuarantineMessage.Kept(ONE_APK, RestoreResult.Kept.OTHER)), vm.state.value.messages)
+        assertEquals(listOf(QuarantineMessage.RestoreUnknown(ONE_APK)), vm.state.value.messages)
     }
 
     /** Two answers, one after the other: none takes the other's place; a delete that threw is not known. */
@@ -665,6 +667,57 @@ class LateAnswersTest {
                 .first(),
         )
         assertEquals(listOf(deleted), vm.state.value.messages)
+    }
+
+    /** A restore that threw may have written the file: it is said as not known, never as «still held». */
+    @Test
+    fun a_restore_that_threw_is_not_known_on_either_way() {
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(held(ONE), held(TWO))),
+                restore = { error("made up") },
+                delete = { error("not used") },
+                saveAs = { id, _ -> if (id == ONE) error("made up") else SaveAsOutcome(null, null, listOf("half.apk")) },
+            )
+        val asked =
+            listOf<Pair<String, QuarantineViewModel.() -> Unit>>(
+                ONE to { restore(ONE) },
+                ONE to { saveAs(ONE, a) },
+                TWO to { saveAs(TWO, a) },
+            )
+        val shown = MutableStateFlow(QuarantineScreenState())
+        rule.setContent { AuroraTheme { QuarantineScreen(shown.collectAsState().value) } }
+        for ((id, ask) in asked) {
+            val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+            vm.ask()
+            shown.value = vm.state.value.copy(items = emptyList())
+            rule.waitForIdle()
+            assertTrue(id, drawn("no ha podido confirmar si «${isolated("$id.apk")}» se ha restaurado."))
+            assertFalse(id, drawn("No restaurado"))
+            assertEquals("the incomplete copy is still said", id == TWO, drawn("half.apk"))
+            assertFalse(vm.state.value.busy)
+        }
+    }
+
+    /** What the store answered is said as it answered, and a cancellation is no message. */
+    @Test
+    fun an_answered_restore_keeps_its_sentence_and_a_cancelled_one_says_nothing() {
+        val answers = listOf(RestoreResult.Kept(RestoreResult.Kept.OTHER), RestoreResult.NeedsSaveAs)
+        for (answer in answers) {
+            val sources =
+                QuarantineSources(
+                    rows = MutableStateFlow(listOf(held(ONE))),
+                    restore = { throw CancellationException("made up") },
+                    delete = { error("not used") },
+                    saveAs = { _, _ -> SaveAsOutcome(answer, null, emptyList()) },
+                )
+            val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+            vm.saveAs(ONE, a)
+            val kept = listOf(QuarantineMessage.Kept(ONE_APK, RestoreResult.Kept.OTHER))
+            assertEquals("$answer", kept, vm.state.value.messages)
+            vm.restore(ONE)
+            assertEquals("$answer", kept, vm.state.value.messages)
+        }
     }
 
     @Test

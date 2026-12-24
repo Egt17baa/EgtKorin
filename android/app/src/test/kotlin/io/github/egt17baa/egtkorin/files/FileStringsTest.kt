@@ -542,6 +542,13 @@ class FileStringsTest {
                         "EgtKorin could not confirm whether «%1\$s» was deleted. If it is still in the " +
                             "quarantine, try again.",
                     ),
+                "quarantine_restore_unknown_named" to
+                    listOf(
+                        "EgtKorin no ha podido confirmar si «%1\$s» se ha restaurado. Mira en la cuarentena: " +
+                            "si sigue ahí, inténtalo de nuevo; si no está, búscalo en la carpeta de destino.",
+                        "EgtKorin could not confirm whether «%1\$s» was restored. Look in the quarantine: if " +
+                            "it is still there, try again; if it is not, look for it in the destination folder.",
+                    ),
                 "files_late_move_title" to
                     listOf(
                         "Sobre un archivo que pediste mover antes",

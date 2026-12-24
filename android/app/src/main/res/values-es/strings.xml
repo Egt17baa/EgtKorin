@@ -556,6 +556,7 @@
     <string name="quarantine_deleted_named">«%1$s» se ha borrado de la cuarentena.</string>
     <string name="quarantine_delete_failed_named">No se pudo borrar «%1$s». Si sigue en la cuarentena, inténtalo de nuevo.</string>
     <string name="quarantine_delete_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha borrado. Si sigue en la cuarentena, inténtalo de nuevo.</string>
+    <string name="quarantine_restore_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha restaurado. Mira en la cuarentena: si sigue ahí, inténtalo de nuevo; si no está, búscalo en la carpeta de destino.</string>
     <string name="quarantine_kept_folder_unavailable">No restaurado: la carpeta original no está disponible. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_no_permission">No restaurado: EgtKorin no tiene acceso a la carpeta original. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_names_exhausted">No restaurado: no se encontró un nombre libre en la carpeta. El archivo sigue en la cuarentena.</string>

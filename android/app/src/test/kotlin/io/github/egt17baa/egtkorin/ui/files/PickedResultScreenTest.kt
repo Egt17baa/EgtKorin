@@ -436,8 +436,8 @@ class PickedResultScreenTest {
             vm.saveAs(id, document)
             testScheduler.advanceUntilIdle()
             assertEquals(
-                "a restore that threw: kept",
-                QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER),
+                "a restore that threw: not known",
+                QuarantineMessage.RestoreUnknown(name),
                 vm.state.value.messages
                     .last(),
             )

@@ -149,6 +149,7 @@ private fun messageText(message: QuarantineMessage): String =
         is QuarantineMessage.Deleted -> stringResource(R.string.quarantine_deleted_named, message.name)
         is QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed_named, message.name)
         is QuarantineMessage.DeleteUnknown -> stringResource(R.string.quarantine_delete_unknown_named, message.name)
+        is QuarantineMessage.RestoreUnknown -> stringResource(R.string.quarantine_restore_unknown_named, message.name)
         is QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
     }
 
@@ -163,5 +164,6 @@ private fun messageTitle(message: QuarantineMessage): String? =
         is QuarantineMessage.Deleted,
         is QuarantineMessage.DeleteFailed,
         is QuarantineMessage.DeleteUnknown,
+        is QuarantineMessage.RestoreUnknown,
         -> null
     }

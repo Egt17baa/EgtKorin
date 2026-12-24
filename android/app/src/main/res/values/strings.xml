@@ -551,6 +551,7 @@
     <string name="quarantine_deleted_named">«%1$s» has been deleted from the quarantine.</string>
     <string name="quarantine_delete_failed_named">«%1$s» could not be deleted. If it is still in the quarantine, try again.</string>
     <string name="quarantine_delete_unknown_named">EgtKorin could not confirm whether «%1$s» was deleted. If it is still in the quarantine, try again.</string>
+    <string name="quarantine_restore_unknown_named">EgtKorin could not confirm whether «%1$s» was restored. Look in the quarantine: if it is still there, try again; if it is not, look for it in the destination folder.</string>
     <string name="quarantine_kept_folder_unavailable">Not restored: the original folder is not available. The file stays in the quarantine.</string>
     <string name="quarantine_kept_no_permission">Not restored: EgtKorin has no access to the original folder. The file stays in the quarantine.</string>
     <string name="quarantine_kept_names_exhausted">Not restored: no free name was found in the folder. The file stays in the quarantine.</string>

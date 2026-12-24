@@ -92,6 +92,11 @@ sealed interface QuarantineMessage {
         val name: String,
     ) : QuarantineMessage
 
+    /** The restore threw: the file may be restored, still held, or left half way. */
+    data class RestoreUnknown(
+        val name: String,
+    ) : QuarantineMessage
+
     /** A picked file is saved where the user chooses («Guardar como», Task 24); [name] is the card's title. */
     data class NeedsSaveAs(
         val name: String,
@@ -192,7 +197,7 @@ class QuarantineViewModel(
 
     /**
      * «Restaurar» of a picked file, confirmed on this screen, into [document], the one the user created with «Guardar
-     * como». A restore that threw is «kept» (the file stays in the quarantine); a document that is not the restored
+     * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that is not the restored
      * file and could not be deleted is said ([QuarantineScreenState.leftBehind]).
      */
     fun saveAs(
@@ -210,8 +215,13 @@ class QuarantineViewModel(
                 QuarantineMessage.Kept(name, result.why)
             }
 
-            RestoreResult.NeedsSaveAs, null -> {
+            RestoreResult.NeedsSaveAs -> {
                 QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER)
+            }
+
+            // It threw (`SaveAsOutcome.result`).
+            null -> {
+                QuarantineMessage.RestoreUnknown(name)
             }
         }
     }
@@ -282,7 +292,7 @@ class QuarantineViewModel(
                     if (what == "delete") {
                         QuarantineMessage.DeleteUnknown(name)
                     } else {
-                        QuarantineMessage.Kept(name, RestoreResult.Kept.OTHER)
+                        QuarantineMessage.RestoreUnknown(name)
                     }
                 }
             mutableState.update { it.copy(busy = false, messages = it.messages + message) }
