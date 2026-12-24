@@ -2359,6 +2359,7 @@ ninguna lista ajena):
 |---|---|
 | `data/marcas.json` | dominios oficiales de marcas que se suelen suplantar (bancos, operadores, administraciones, paquetería) |
 | `data/acortadores.txt` | acortadores de enlaces principales; preferencia sobre las listas de terceros |
+| `data/acortadores-exactos.txt` | acortadores de enlaces que solo cuentan con su nombre exacto: la página propia del proveedor lo muestra como acortador público y sus subdominios llevan enlaces del propio proveedor, que no son enlaces acortados de cualquiera |
 | `data/alojamientos.txt` | servicios de alojamiento gratuito y de DNS dinámico (la señal se aplica solo a subdominios) |
 | `data/alojamientos-exactos.txt` | *hosts* exactos de contenido de usuarios (regla 2 del control, §10.1) |
 | `data/no-precaucion.txt` | entradas (`<tipo> <dominio>`) que una fuente ajena trae por error a `shorteners` o `hosting` y se quitan |
