@@ -635,12 +635,16 @@ en este orden:
   `amazon`, `bookingcom`, `cajamar`, `cajarural`, `correos`, `google`, `guardiacivil`, `lacaixa`,
   `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`, `sabadell`, `santander`,
   `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`, `twitter`,
-  `vodafone`, `whatsapp`. Partes que tampoco dan señal, porque un sitio responde a ese nombre y no consta
-  quién es su titular: `accountpaypal`, `airbnbsupport`, `cetelemclientes`, `clientescofidis`,
-  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `instagramsupport`, `instagramverify`,
-  `masmovilseguridad`, `microsoftaccount`, `microsoftverify`, `paypalsupport`, `paypalverify`,
-  `renuevamovistar`, `supportmicrosoft`, `verifyhotmail`. Todos esos nombres, si son falsos, no se ven por
-  este motivo; tampoco se ve el nombre en medio, ni pegado a una palabra que no está en la lista.
+  `vodafone`, `whatsapp`. Partes que tampoco dan señal, porque son nombres registrados que son de la propia
+  marca o pueden serlo, con web o sin ella: `abancacuenta`, `abancatarjetas`, `accountpaypal`,
+  `airbnbsupport`, `cetelemclientes`, `clientescofidis`, `clientesnaturgy`, `cuentaabanca`, `cuentasabanca`,
+  `dropboxsupport`, `enviosdhlexpress`, `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`,
+  `instagramsupport`, `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`,
+  `microsoftsupport`, `microsoftverify`, `naturgyclientes`, `office365support`, `paypalsupport`,
+  `paypalverify`, `renuevamovistar`, `securehotmail`, `seguroabanca`, `soportemicrosoft`, `supportlinkedin`,
+  `supportmicrosoft`, `tarjetasabanca`, `verifyhotmail` (solo la forma escrita aquí: en el otro orden, si no
+  está también aquí, sí dan señal). Todos esos nombres, si son falsos, no se ven por este motivo; tampoco se ve el
+  nombre en medio, ni pegado a una palabra que no está en la lista.
   Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es

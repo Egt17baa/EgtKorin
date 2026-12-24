@@ -749,25 +749,42 @@ const NOT_JOINED_TOKENS: &[&str] = &[
     "whatsapp",
 ];
 
-/// Parts that say nothing although they join a token to a word: names that a site answers and whose
-/// holder is not established, so the brand itself may have them.
+/// Parts that say nothing although they join a token to a word: registered names that the brand
+/// itself has, or may have, with a site or without one.
 const NOT_JOINED_PARTS: &[&str] = &[
+    "abancacuenta",
+    "abancatarjetas",
     "accountpaypal",
     "airbnbsupport",
     "cetelemclientes",
     "clientescofidis",
+    "clientesnaturgy",
+    "cuentaabanca",
+    "cuentasabanca",
+    "dropboxsupport",
+    "enviosdhlexpress",
     "hotmailaccount",
     "hotmailsupport",
     "hotmailverify",
+    "icloudsecure",
     "instagramsupport",
     "instagramverify",
+    "linkedinsupport",
     "masmovilseguridad",
     "microsoftaccount",
+    "microsoftsupport",
     "microsoftverify",
+    "naturgyclientes",
+    "office365support",
     "paypalsupport",
     "paypalverify",
     "renuevamovistar",
+    "securehotmail",
+    "seguroabanca",
+    "soportemicrosoft",
+    "supportlinkedin",
     "supportmicrosoft",
+    "tarjetasabanca",
     "verifyhotmail",
 ];
 

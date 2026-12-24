@@ -295,3 +295,58 @@ fn joined_names_that_are_left_out_are_silent() {
         assert!(names_a_brand(host, &lists), "{host}");
     }
 }
+
+/// The parts left out one by one, whatever the public suffix; the same words in the other order,
+/// or with anything more, still count.
+#[test]
+fn the_parts_left_out_one_by_one_are_silent() {
+    let lists = brands_only();
+    for part in [
+        "abancacuenta",
+        "abancatarjetas",
+        "accountpaypal",
+        "airbnbsupport",
+        "cetelemclientes",
+        "clientescofidis",
+        "clientesnaturgy",
+        "cuentaabanca",
+        "cuentasabanca",
+        "dropboxsupport",
+        "enviosdhlexpress",
+        "hotmailaccount",
+        "hotmailsupport",
+        "hotmailverify",
+        "icloudsecure",
+        "instagramsupport",
+        "instagramverify",
+        "linkedinsupport",
+        "masmovilseguridad",
+        "microsoftaccount",
+        "microsoftsupport",
+        "microsoftverify",
+        "naturgyclientes",
+        "office365support",
+        "paypalsupport",
+        "paypalverify",
+        "renuevamovistar",
+        "securehotmail",
+        "seguroabanca",
+        "soportemicrosoft",
+        "supportlinkedin",
+        "supportmicrosoft",
+        "tarjetasabanca",
+        "verifyhotmail",
+    ] {
+        for host in [format!("{part}.test"), format!("www.{part}.test")] {
+            assert!(!names_a_brand(&host, &lists), "{host}");
+        }
+    }
+    for host in [
+        "verifypaypal.test",
+        "paypalverify24.test",
+        "abancacuentas.test",
+        "cuentacaixabank.test",
+    ] {
+        assert!(names_a_brand(host, &lists), "{host}");
+    }
+}
