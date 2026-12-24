@@ -5,12 +5,14 @@ package io.github.egt17baa.egtkorin.check
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.util.Random
 import java.util.zip.CRC32
 import java.util.zip.DeflaterOutputStream
 
@@ -21,6 +23,18 @@ internal object QrImages {
         payload: String,
         scale: Int = 12,
     ): ByteArray {
+        val code = code(payload, scale)
+        val side = code.width
+        val shot = Bitmap.createBitmap(maxOf(WIDTH, side), maxOf(HEIGHT, side), Bitmap.Config.ARGB_8888)
+        shot.eraseColor(Color.WHITE)
+        Canvas(shot).drawBitmap(code, (shot.width - side) / 2f, (shot.height - side) / 2f, null)
+        return ByteArrayOutputStream().also { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun code(
+        payload: String,
+        scale: Int,
+    ): Bitmap {
         val hints =
             mapOf(
                 EncodeHintType.CHARACTER_SET to "UTF-8",
@@ -33,11 +47,30 @@ internal object QrImages {
             IntArray(side * side) { i ->
                 if (matrix.get(i % side / scale, i / side / scale)) Color.BLACK else Color.WHITE
             }
-        val code = Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
-        val shot = Bitmap.createBitmap(maxOf(WIDTH, side), maxOf(HEIGHT, side), Bitmap.Config.ARGB_8888)
-        shot.eraseColor(Color.WHITE)
-        Canvas(shot).drawBitmap(code, (shot.width - side) / 2f, (shot.height - side) / 2f, null)
-        return ByteArrayOutputStream().also { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * A phone's photo, 12 megapixels in JPEG: a busy background and, on a white card a little turned, [payload] as a
+     * QR code. The same picture every time.
+     */
+    fun photo(payload: String): ByteArray {
+        val random = Random(1)
+        val photo = Bitmap.createBitmap(PHOTO_WIDTH, PHOTO_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(photo)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawColor(Color.rgb(150, 140, 120))
+        repeat(PHOTO_SHAPES) {
+            val tone = 90 + random.nextInt(100)
+            paint.color = Color.rgb(tone, tone - random.nextInt(30), tone - random.nextInt(60))
+            val x = random.nextInt(PHOTO_WIDTH).toFloat()
+            val y = random.nextInt(PHOTO_HEIGHT).toFloat()
+            canvas.drawCircle(x, y, 20f + random.nextInt(120), paint)
+        }
+        val code = code(payload, scale = 24)
+        canvas.rotate(PHOTO_TURN, PHOTO_WIDTH / 2f, PHOTO_HEIGHT / 2f)
+        canvas.drawBitmap(code, (PHOTO_WIDTH - code.width) / 2f, (PHOTO_HEIGHT - code.height) / 2f, paint)
+        return ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
     /** A valid black PNG of [side] x [side] pixels, one bit each: a few hundred KiB for 20 000 x 20 000. */
@@ -89,5 +122,9 @@ internal object QrImages {
 
     private const val WIDTH = 1080
     private const val HEIGHT = 2340
+    private const val PHOTO_WIDTH = 4000
+    private const val PHOTO_HEIGHT = 3000
+    private const val PHOTO_SHAPES = 3000
+    private const val PHOTO_TURN = 7f
     private val SIGNATURE = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10) // 0x89 P N G CR LF SUB LF
 }

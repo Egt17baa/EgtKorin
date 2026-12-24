@@ -262,6 +262,25 @@ class QrEndToEndTest {
         }
     }
 
+    /**
+     * The ordinary time of a phone's photo with a code, from the call to its text: first with `:analyzer` not started,
+     * then with it up. Logged, with no limit of its own (the read has its budget).
+     */
+    @Test
+    fun ordinary_photo_time_is_measured() {
+        val photo = putLarge("doc-photo", QrImages.photo(CheckEndToEndTest.LISTED))
+        awaitNoAnalyzer()
+        val times =
+            List(PHOTO_READS) {
+                val start = SystemClock.elapsedRealtime()
+                val read = read(photo)
+                val took = SystemClock.elapsedRealtime() - start
+                assertEquals("the photo's code after $took ms", QrRead.Text(CheckEndToEndTest.LISTED), read)
+                took
+            }
+        passed("photo_qr_ms=${times.joinToString(",")}")
+    }
+
     // ---- steps ----
 
     private fun read(uri: Uri): QrRead = runBlocking { graph.qrReader.read(uri) }
@@ -475,6 +494,7 @@ class QrEndToEndTest {
         const val REST_SAMPLES = 3
         const val SAMPLE_MS = 100L
         const val MAX_OVER_REST_KB = 128L * 1024
+        const val PHOTO_READS = 5
         const val TILES = 5
         const val CONFIRM_POLL_MS = 700L
         val PHOTO = Regex("photo|image|screenshot|media item|foto|imagen", RegexOption.IGNORE_CASE)

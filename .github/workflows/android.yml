@@ -1490,9 +1490,11 @@ jobs:
           e2e_run "QR of an image end to end (Plan 5c Task 24)" "$qr_test" -e e2eListsKey "$lists_key"
           require_passed QrEndToEndTest qr_screenshot_from_picker_is_read hostile_images_never_crash \
             analyzer_killed_mid_qr_is_unreadable_not_a_crash analyzer_killed_by_qr_next_file_analysis_is_complete \
-            qr_behind_file_analysis_is_busy_within_bound analyzer_peak_memory_during_qr_decode_is_bounded
+            qr_behind_file_analysis_is_busy_within_bound analyzer_peak_memory_during_qr_decode_is_bounded \
+            ordinary_photo_time_is_measured
           checker_measure 'analyzer memory .*' 'nothing is marked here'
           checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
+          checker_measure 'photo_qr_ms=[0-9,]+' 'nothing is marked here'
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
