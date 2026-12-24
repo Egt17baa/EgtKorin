@@ -254,6 +254,7 @@ class PickedResultScreenTest {
                 analysed = 1,
                 results = listOf(moved, failed),
                 moved = setOf(moved.uri),
+                rows = mapOf(moved.uri to "id"),
                 said =
                     mapOf(
                         failed.uri to
@@ -273,7 +274,8 @@ class PickedResultScreenTest {
     @Test
     fun a_moved_file_whose_provider_did_not_answer_says_to_delete_it_there() {
         val left = result(1, FileVerdict.KNOWN_MALWARE).copy(sourceLeft = true)
-        show(PickedResultState(total = 1, analysed = 1, results = listOf(left), moved = setOf(left.uri)))
+        val row = mapOf(left.uri to "id")
+        show(PickedResultState(total = 1, analysed = 1, results = listOf(left), moved = setOf(left.uri), rows = row))
         lazy("está en la cuarentena, pero puede que siga también en la app de la que viene.", substring = true)
         assertEquals("one sentence, not two", 0, count("EgtKorin no puede borrar este archivo"))
         assertEquals(0, count("Mover a cuarentena"))

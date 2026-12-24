@@ -50,6 +50,8 @@ data class PickedResultState(
     val saidLate: List<Said<MoveMessage>> = emptyList(),
     /** The files moved to the quarantine from this screen. */
     val moved: Set<Uri> = emptySet(),
+    /** The quarantine rows of [moved] that are still held: only of those does a card say where the file is. */
+    val rows: Map<Uri, String> = emptyMap(),
     /** The installed hash list's generation and the sources its signed manifest names (Task 23b). */
     val hashKnown: HashSources = HashSources(),
     /** The hash list generation installed when this batch began (`generated_at`); null: none, or not read. */
@@ -62,6 +64,18 @@ data class PickedResultState(
         file: PickedFile,
         message: MoveMessage,
     ) = copy(saidLate = saidLate.saying(file, message, MoveMessage::isSuccess))
+
+    /** The quarantine rows that something here says are held. */
+    internal val saidHeld: Set<String>
+        get() = (rows.values + (said.values + late).mapNotNull { it.heldAs }).toSet()
+
+    /** Row [id] is not held any more: nothing says that it is. */
+    internal fun withoutHeld(id: String) =
+        copy(
+            said = said.filterValues { it.heldAs != id },
+            saidLate = saidLate.filterNot { it.message.heldAs == id },
+            rows = rows.filterValues { it != id },
+        )
 
     /** The file that the card of [uri] is about. */
     internal fun fileOf(uri: Uri): PickedFile {
@@ -101,6 +115,8 @@ class PickedResultViewModel(
     private val log: (String, Throwable?) -> Unit = ::safeLog,
     /** The installed hash list's generation and the sources its signed manifest names (Task 23b, M-4). */
     private val hashSources: Flow<HashSources> = flowOf(HashSources()),
+    /** Whether a file just moved is still in the quarantine: what says so goes when it is not. */
+    private val held: HeldFiles = HeldFiles.ALWAYS,
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
@@ -109,6 +125,7 @@ class PickedResultViewModel(
     private var batch: Job? = null
 
     init {
+        scope.launch { held.follow(log, { state.value.saidHeld }, ::notHeld) }
         scope.launch { scans.results.collect { b -> updateBatch(b.id) { it.copy(results = b.files) } } }
         scope.launch {
             hashSources
@@ -190,15 +207,20 @@ class PickedResultViewModel(
             val message = MoveMessage(name, outcome)
             mutableState.update {
                 if (it.batch == shown.batch) {
-                    val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
                     val late = it.saidLate.without(key)
-                    it.copy(moving = null, said = it.said + (uri to message), saidLate = late, moved = moved)
+                    val answered = it.copy(moving = null, said = it.said + (uri to message), saidLate = late)
+                    val row = message.heldAs
+                    if (row == null) answered else answered.copy(moved = it.moved + uri, rows = it.rows + (uri to row))
                 } else {
                     it.sayingLate(key, message)
                 }
             }
+            // It may have been restored or deleted before this answer came.
+            if (outcome is FileMoveOutcome.Moved) held.lookOnce(outcome.id, log, ::notHeld)
         }
     }
+
+    private fun notHeld(id: String) = mutableState.update { it.withoutHeld(id) }
 
     /** [change] applied only while the batch shown is still [batch]. */
     private fun updateBatch(
@@ -229,9 +251,10 @@ class PickedResultViewModel(
         fun factory(
             scans: () -> PickedScans,
             hashSources: () -> Flow<HashSources>,
+            held: () -> HeldFiles,
         ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { PickedResultViewModel(scans(), hashSources = hashSources()) }
+                initializer { PickedResultViewModel(scans(), hashSources = hashSources(), held = held()) }
             }
     }
 }

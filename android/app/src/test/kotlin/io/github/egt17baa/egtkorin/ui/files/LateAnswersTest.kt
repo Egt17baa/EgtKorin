@@ -126,7 +126,10 @@ class LateAnswersTest {
         }
 
     /** The model of the picked files [a] and [b]; a move of one waits for [answer]. */
-    private fun picked(answer: CompletableDeferred<MoveResult>): PickedResultViewModel {
+    private fun picked(
+        answer: CompletableDeferred<MoveResult>,
+        held: HeldFiles = HeldFiles.ALWAYS,
+    ): PickedResultViewModel {
         documents.named = { checkNotNull(it.lastPathSegment) }
         for (uri in listOf(a, b)) {
             val name = documents.named(uri)
@@ -137,14 +140,14 @@ class LateAnswersTest {
                 engine = engine,
                 gate = ProviderGate(documents, File(tmp.root, "picked")),
                 hold = { _, _, _, _, _ ->
-                    held++
+                    this.held++
                     answer.await()
                 },
                 discard = { true },
                 markTold = {},
                 isDocumentUri = { true },
             )
-        return PickedResultViewModel(scans, Dispatchers.Default, log).also { closing += it::close }
+        return PickedResultViewModel(scans, Dispatchers.Default, log, held = held).also { closing += it::close }
     }
 
     private fun PickedResultViewModel.shows(uri: Uri): Boolean {
@@ -207,6 +210,83 @@ class LateAnswersTest {
         )
         begin.countDown()
         await("b scanned") { vm.shows(b) }
+    }
+
+    // --- A file said to be in the quarantine that is not there any more ---
+
+    /** The quarantine rows that are held now; each change of them is told. */
+    private val inQuarantine = MutableStateFlow(setOf("id"))
+    private val watched = HeldFiles(inQuarantine) { it in inQuarantine.value }
+
+    @Test
+    fun a_picked_file_that_left_the_quarantine_is_not_said_to_be_there() {
+        val vm = picked(CompletableDeferred(MoveResult.Moved("id")), watched)
+        rule.setContent { AuroraTheme { PickedResultRoute(vm) {} } }
+        vm.scan(listOf(a))
+        await("a scanned") { vm.shows(a) }
+        vm.move(a)
+        waitDrawn(IN_QUARANTINE)
+        vm.dismissMessage(a)
+        rule.waitForIdle()
+        assertTrue("closed, its card still says it", drawn(IN_QUARANTINE))
+
+        inQuarantine.value = emptySet()
+        rule.waitUntil(WAIT_MS) { !drawn(IN_QUARANTINE) }
+        assertTrue("its card stays", drawn("a"))
+        assertFalse(drawn("Mover a cuarentena"))
+    }
+
+    @Test
+    fun what_was_said_of_a_moved_file_goes_with_it_wherever_it_is_said() {
+        val vm = picked(CompletableDeferred(MoveResult.Moved("id", sourceLeft = true)), watched)
+        vm.scan(listOf(a))
+        await("a scanned") { vm.shows(a) }
+        vm.move(a)
+        await("said") { a in vm.state.value.said }
+        vm.scan(listOf(b))
+        assertEquals(1, vm.state.value.late.size)
+        inQuarantine.value = emptySet()
+        await("gone") {
+            vm.state.value.late
+                .isEmpty()
+        }
+
+        for (late in listOf(false, true)) {
+            for (before in listOf(false, true)) {
+                inQuarantine.value = setOf("id")
+                row(path).value = old
+                val answer = CompletableDeferred<MoveResult?>()
+                val sources = FileDetailSources(::row, { _, _ -> answer.await() }, held = watched)
+                val details = FileDetailViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+                details.show(path)
+                details.move()
+                if (late) details.show("/storage/emulated/0/Download/none")
+                // It left before the answer came, or after.
+                if (before) inQuarantine.value = emptySet()
+                answer.complete(MoveResult.Moved("id"))
+                val state = details.state.value
+                val messages = state.late() + listOfNotNull(state.shownMessage)
+                assertEquals("late $late", !before, messages.isNotEmpty())
+                inQuarantine.value = emptySet()
+                val end = details.state.value
+                assertNull("late $late", end.outcome)
+                assertTrue("late $late", end.late().isEmpty())
+            }
+        }
+    }
+
+    private fun FileDetailState.late() = late
+
+    /** What did not say that the file is held stays, and so does what is said of another one. */
+    @Test
+    fun only_what_says_that_the_file_is_held_goes_with_it() {
+        inQuarantine.value = setOf("id", "other")
+        val failed = MoveMessage(isolated("f"), FileMoveOutcome.NotMoved(MoveFailure.OTHER))
+        val other = MoveMessage(isolated("o"), FileMoveOutcome.Moved("other"))
+        val mine = MoveMessage(isolated("m"), FileMoveOutcome.Moved("id"))
+        val said = listOf(failed, other, mine).map { Said(it.name, it) }
+        assertEquals(listOf(failed, other), FileDetailState(saidLate = said).withoutHeld("id").late)
+        assertEquals(listOf(failed, other), PickedResultState(saidLate = said).withoutHeld("id").late)
     }
 
     private fun waitDrawn(text: String) = rule.waitUntil(WAIT_MS) { drawn(text) }
@@ -677,6 +757,7 @@ class LateAnswersTest {
     private companion object {
         const val WAIT_MS = 20_000L
         const val TAPS = 2_000
+        const val IN_QUARANTINE = "está ahora en la cuarentena."
 
         /** Enough for what should not come to have come. */
         const val SETTLE_MS = 100L

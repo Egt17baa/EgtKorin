@@ -160,6 +160,10 @@ class ShareActivity : ComponentActivity() {
         PickedResultViewModel.factory(
             { overrides?.scans?.invoke(this) ?: graphScans() },
             { overrides?.hashSources?.invoke() ?: (application as EgtKorinApplication).graph.knownMatchSources() },
+            {
+                overrides?.let { HeldFiles.ALWAYS }
+                    ?: HeldFiles.of((application as EgtKorinApplication).graph.db.quarantine())
+            },
         )
     }
     private val check by viewModels<CheckViewModel> { CheckEntry.factory(application) }

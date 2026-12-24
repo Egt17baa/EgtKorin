@@ -61,7 +61,9 @@ fun PickedResultScreen(
         }
         items(state.results, key = { it.uri.toString() }) { result ->
             val uri = result.uri
-            val shown = PickedMove(state.said[uri], uri in state.moved, state.moving != null) { actions.onDismiss(uri) }
+            val moved = uri in state.moved
+            val shown =
+                PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null) { actions.onDismiss(uri) }
             PickedCard(result, state.hashSources, shown) { actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
@@ -85,6 +87,8 @@ private fun Scanning() {
 private class PickedMove(
     val said: MoveMessage?,
     val moved: Boolean,
+    /** Moved, and still in the quarantine. */
+    val held: Boolean,
     /** A move of any file is in flight: no button works. */
     val moving: Boolean,
     val onDismiss: () -> Unit,
@@ -185,8 +189,8 @@ private fun WhatToDo(
 ) {
     if (verdict == FileVerdict.KNOWN_MALWARE || verdict == FileVerdict.RISK) {
         if (move.moved) {
-            // Once its message is closed, the card still says where the file is.
-            if (move.said == null) NoticeCard(movedNotice(result))
+            // Once its message is closed, the card still says where the file is, while it is there.
+            if (move.said == null && move.held) NoticeCard(movedNotice(result))
         } else if (result.canMove) {
             MoveButton(enabled = !move.moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))

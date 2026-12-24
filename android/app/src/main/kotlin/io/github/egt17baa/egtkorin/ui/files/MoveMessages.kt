@@ -7,8 +7,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineDao
+import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.MessageCard
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.onEach
 
 /** What «Mover a cuarentena» did. */
 sealed interface FileMoveOutcome {
@@ -71,6 +79,54 @@ internal fun <M> List<Said<M>>.saying(
 
 /** This list without what was said of [file]. */
 internal fun <M> List<Said<M>>.without(file: Any): List<Said<M>> = filterNot { it.file == file }
+
+/** The row that [this] says is in the quarantine; null: it says so of none. */
+internal val MoveMessage.heldAs: String? get() = (outcome as? FileMoveOutcome.Moved)?.id
+
+/**
+ * Whether a file said to be in the quarantine still is: [changes] tells that some row changed (Room: may throw), and
+ * [isHeld] reads one row now, so an answer that comes before its change is not taken for a file that left.
+ */
+class HeldFiles(
+    private val changes: Flow<Any?>,
+    private val isHeld: suspend (String) -> Boolean,
+) {
+    /** At each change, calls [gone] with each of the rows [said] that is not held any more. */
+    suspend fun follow(
+        log: (String, Throwable?) -> Unit,
+        said: () -> Set<String>,
+        gone: (String) -> Unit,
+    ) = changes
+        .onEach { look(said(), gone) }
+        .retryWithBackoff { e -> log("held files unreadable", e) }
+        .collect()
+
+    /** The same of row [id], now. If it cannot be read, what was said stays until the next change. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the store throws.
+    suspend fun lookOnce(
+        id: String,
+        log: (String, Throwable?) -> Unit,
+        gone: (String) -> Unit,
+    ) = try {
+        look(setOf(id), gone)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("held file unreadable", e)
+    }
+
+    private suspend fun look(
+        said: Set<String>,
+        gone: (String) -> Unit,
+    ) = said.filterNot { isHeld(it) }.forEach(gone)
+
+    companion object {
+        /** Nothing ever leaves (tests). */
+        val ALWAYS = HeldFiles(emptyFlow()) { true }
+
+        fun of(dao: QuarantineDao) = HeldFiles(dao.observeAll()) { dao.get(it)?.state == QuarantineState.HELD }
+    }
+}
 
 /** The sentence of [message], which names its file. */
 @Composable

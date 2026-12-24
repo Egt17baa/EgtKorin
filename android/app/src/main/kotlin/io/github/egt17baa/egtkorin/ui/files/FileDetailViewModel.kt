@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /** Where the file details read from (the app graph's; tests pass their own). */
+@Suppress("LongParameterList") // One source per thing that it shows.
 class FileDetailSources(
     /** The stored row of a path (Room): may throw. */
     val row: (String) -> Flow<FileScanResultEntity?>,
@@ -53,6 +54,8 @@ class FileDetailSources(
      * M-4); a failure: none.
      */
     val hashSources: Flow<HashSources> = flowOf(HashSources()),
+    /** Whether a file just moved is still in the quarantine: its message goes when it is not. */
+    val held: HeldFiles = HeldFiles.ALWAYS,
 )
 
 data class FileDetailState(
@@ -146,6 +149,17 @@ data class FileDetailState(
         }
     }
 
+    /** The quarantine rows that some message here says are held. */
+    internal val saidHeld: Set<String>
+        get() = (late.mapNotNull { it.heldAs } + listOfNotNull((outcome as? FileMoveOutcome.Moved)?.id)).toSet()
+
+    /** Row [id] is not held any more: nothing says that it is. */
+    internal fun withoutHeld(id: String): FileDetailState =
+        copy(
+            outcome = outcome.takeUnless { it is FileMoveOutcome.Moved && it.id == id },
+            saidLate = saidLate.filterNot { it.message.heldAs == id },
+        )
+
     private companion object {
         fun nameOf(row: FileScanResultEntity): String = FileTexts.messageName(File(row.path).name)
 
@@ -187,6 +201,7 @@ class FileDetailViewModel(
     private var following: Job? = null
 
     init {
+        scope.launch { sources.held.follow(log, { state.value.saidHeld }, ::notHeld) }
         // Decisions-7 §19.3 4b: the sheet decides what a row may say with the version now, as the list does.
         scope.launch {
             sources.analyzerVersion
@@ -246,6 +261,8 @@ class FileDetailViewModel(
             }
     }
 
+    private fun notHeld(id: String) = mutableState.update { it.withoutHeld(id) }
+
     /** The tracker names, once: a failure is logged and the ids are shown. */
     @Suppress("TooGenericExceptionCaught") // The tracker document is optional: its ids stand in.
     private fun readTrackers(path: String) {
@@ -285,6 +302,8 @@ class FileDetailViewModel(
                     FileMoveOutcome.Unknown
                 }
             mutableState.update { it.answered(row, outcome) }
+            // It may have been restored or deleted before this answer came.
+            if (outcome is FileMoveOutcome.Moved) sources.held.lookOnce(outcome.id, log, ::notHeld)
         }
     }
 

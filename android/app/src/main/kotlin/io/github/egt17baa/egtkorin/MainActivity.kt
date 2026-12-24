@@ -45,6 +45,7 @@ import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.HeldFiles
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
@@ -147,6 +148,7 @@ class MainActivity :
                 graph.analyzerVersionNow(),
                 graph.hashListAt(),
                 graph.knownMatchSources(),
+                HeldFiles.of(graph.db.quarantine()),
             )
         }
     }
@@ -170,7 +172,7 @@ class MainActivity :
             PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
                 DocumentsContract.isDocumentUri(this, uri)
             }
-        }, graph::knownMatchSources)
+        }, graph::knownMatchSources, { HeldFiles.of(graph.db.quarantine()) })
     }
 
     /** The live camera scan (Plan 5c Task 21b): one implementation, started only by «Escanear QR». */

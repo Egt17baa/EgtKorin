@@ -2276,10 +2276,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     contenido o no se sabe su tamaño) y `other` (causa desconocida).
   - **Sin estados a medias en el proceso vivo**: cada operación corre en `NonCancellable` (quien llama puede irse,
     la operación termina), y una excepción que no es de E/S (un fallo de Room, un error) se resuelve en el momento con
-    las reglas del arranque antes de devolver un resultado o relanzarla. Tras confirmarse (fila `DELETING`), una restauración nunca acaba en excepción: lo que
-    queda se reintenta una vez y, si vuelve a fallar, lo termina el arranque siguiente; el resultado es `Restored`.
-    Quien llama a `restoreTo` borra el documento **solo** si se llegó a abrir para escribir (`DocumentWrite.opened`) y
-    `restoreTo` devolvió un `Kept` o `NeedsSaveAs`; nunca ante una excepción.
+    las reglas del arranque antes de devolver un resultado o relanzarla; si la fila sigue a medias, se pasa una vez la
+    recuperación entera, sin bucle. Lo que se pida después de un archivo a medias lo resuelve primero; si no se puede,
+    o si eso termina una restauración anterior, la respuesta es «no se ha podido confirmar». Tras confirmarse (fila
+    `DELETING`), una restauración nunca acaba en excepción: lo que queda se reintenta una vez y, si vuelve a fallar, lo
+    termina el arranque siguiente; el resultado es `Restored`. Quien llama a `restoreTo` borra el documento **solo** si
+    se llegó a abrir para escribir (`DocumentWrite.opened`) y `restoreTo` devolvió un `Kept` o `NeedsSaveAs`; nunca
+    ante una excepción.
   - **«Guardar como»** (tarea 24; `files/SaveAsRestore`, `AppGraph.saveAsRestore`): el «Restaurar» confirmado de un
     archivo elegido abre `ACTION_CREATE_DOCUMENT` con el nombre del proveedor (sin caracteres de control ni de
     dirección, entero). **El selector puede devolver un documento que ya existe** (en DocumentsUI el usuario toca un
@@ -2291,38 +2294,49 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     truncado: cuenta como escribir), `written`, antes del primer byte. Cada escritura del diario se sincroniza, se
     renombra y se sincroniza la carpeta, para que la marca sobreviva a un corte de corriente. La primera llamada del
     proceso (y la pantalla de la cuarentena al abrirse y antes de cada borrado) lo repasa: fila aún `HELD` y entrada
-    `written` ⇒ la restauración no se confirmó y lo que EgtKorin escribió se borra; fila `HELD` sin `written`
-    (también `opening`: la apertura pudo fallar) ⇒ EgtKorin no escribió en él y se deja; fila `DELETING` o ya sin
-    fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). En el proceso vivo vale lo mismo: solo se borra un
+    `written` ⇒ la restauración no se confirmó y **se mira qué hay en el documento**: la copia entera ⇒ se termina la
+    restauración; un comienzo estricto de la copia (también 0 bytes) ⇒ se borra; otra cosa ⇒ es del usuario, se deja y
+    el archivo sigue también en la cuarentena. Se compara byte a byte (60 s) y, justo antes de borrar, el tamaño y la
+    fecha que da el proveedor deben ser los de antes de leerlo. Si no se puede leer, el proveedor no da la fecha o
+    entrega menos bytes de los que declara, no se borra y se dice (`quarantine_save_as_left_behind`); fila `HELD` sin
+    `written` (también `opening`: la apertura pudo fallar) ⇒ EgtKorin no escribió en él y se deja; fila `DELETING` o ya
+    sin fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). En el proceso vivo vale lo mismo: solo se borra un
     documento que esta restauración llegó a abrir para escribir. Así, una restauración que para sin escribir (id no
     válido, diario no escrito, `not_held`, `hash_mismatch`, `document_not_empty`, apertura fallida) puede dejar en la
-    carpeta elegida el documento vacío que creó el selector: no se puede distinguir de un documento vacío del
-    usuario, y no se borra. Un documento escrito que no es el restaurado y no se puede borrar se le dice al usuario
-    por su nombre (`quarantine_save_as_left_behind`, en plural por restauraciones). El documento se abre con `"wt"`
-    y, si el proveedor no lo admite (`IllegalArgumentException`, `UnsupportedOperationException` o
-    `FileNotFoundException`), con `"w"` (M-c): su tamaño era 0, y se vuelve a leer entero antes de dar nada por
-    restaurado. Queda una ventana mínima entre la consulta del tamaño y la apertura (riesgo residual: SAF no ofrece
-    «abrir si está vacío»).
+    carpeta elegida el documento vacío que creó el selector: no se puede distinguir de un documento vacío del usuario,
+    y no se borra. Un documento escrito que no es el restaurado y no se puede borrar se le dice al usuario por su
+    nombre (`quarantine_save_as_left_behind`, en plural por restauraciones). El documento se abre con `"wt"` y, si el
+    proveedor no lo admite (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con
+    `"w"` (M-c): su tamaño era 0, y se vuelve a leer entero antes de dar nada por restaurado. Queda una ventana mínima
+    entre la consulta del tamaño y la apertura (riesgo residual: SAF no ofrece «abrir si está vacío»).
     **Nunca bajo el cerrojo de la cuarentena** (revisión de la tarea 24, I1: el proveedor del documento es el de
     cualquier app que el selector ofrezca): `restoreTo` (1) bajo el cerrojo comprueba el hash de `.q` y pasa la fila
     a `RESTORING` sin destino (ninguna otra operación la toca entonces, y la recuperación de este mismo proceso la
     salta); (2) sin el cerrojo escribe y relee el documento en hilos propios (`files/BoundedCalls`, como mucho 2, con
     `CancellationSignal` y 300 s; pasado el plazo se abandona ⇒ `Kept(other)`, nunca `Restored`); (3) bajo el cerrojo
     otra vez confirma (`DELETING`) solo si se releyó entero, y si no vuelve a `HELD`. Si el proceso muere en (2), el
-    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias si
-    estaba marcado `written`; si no, lo deja.
+    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario mira el documento, como arriba, si estaba
+    marcado `written`; si no, lo deja.
     El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
     proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
-  - **Al arrancar** (`EgtKorinApplication.onCreate` ⇒ `AppGraph.recoverQuarantine()`, en segundo plano, solo en el
-    proceso de la app y solo si existe la carpeta): `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original
-    entero ⇒ se termina el borrado; `.q` correcto sin original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`. Una `.q` que ya
-    no da su hash se borra solo si el original sigue entero; si no, se queda `HELD` (puede ser lo único que queda;
-    restaurarla dice `hash_mismatch`). `RESTORING`: destino con el hash ⇒ se termina; si no, se borra el destino solo
-    si su identidad es la guardada, y vuelve a `HELD`. `DELETING` ⇒ se termina (con destino: se anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se
-    toca el archivo). Todo `.part` sin fila `MOVING` se
-    borra; una `.q` sin fila no se borra nunca. Lo que no se puede leer ahora espera al arranque siguiente. Un corte
-    entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie borra (aceptado, [S8]).
+  - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
+    `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
+    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin
+    original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`. Una `.q` que ya no da su hash se borra solo si el original sigue
+    entero; si no, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: con
+    un destino que aún es el archivo creado (dispositivo e inodo), **decide su contenido** frente a `.q`: igual ⇒ se
+    termina la restauración; un comienzo estricto (también 0 bytes) ⇒ se borra y vuelve a `HELD`; otra cosa ⇒ lo cambió
+    el usuario: se deja y vuelve a `HELD`, los dos guardados; si no se puede leer, se deja. Justo antes de borrar, aquí
+    y en el original de un `MOVING`, se vuelve a mirar la identidad entera (con tamaño y fecha): si algo escribió
+    mientras tanto, no se borra. Entre esa mirada y el borrado queda una ventana mínima (Linux no ofrece «borrar si no
+    ha cambiado»). `DELETING` ⇒ se termina (con destino: se anotan `restored_files` y, si el archivo aún da su hash, su
+    fila; nunca se toca el archivo). Todo `.part` sin fila `MOVING` se borra; una `.q` sin fila no se borra nunca. Lo
+    que no se puede leer ahora espera a la vez siguiente. Nunca toca una operación en curso: todas tienen el cerrojo, y
+    un «Guardar como» que escribe sin él está apuntado (`savingAs`). Mientras una fila no listada siga ahí, la pantalla
+    nunca dice que la cuarentena está vacía; si quedó a medias, dice cuántas (`quarantine_unfinished`), y no lo dice de
+    una operación en curso. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
+    borra (aceptado, [S8]).
 - **«Analizar archivo» y «Compartir con EgtKorin»** (tarea 24; spec Plan 5b §5.8; `files/PickedScans`,
   `ui/files/ShareActivity`, `PickedResultScreen`): el selector del sistema (`ACTION_OPEN_DOCUMENT`, `*/*`, varios) y
   la actividad de compartir, sin ningún permiso de almacenamiento. Resultados de una sola vez, solo en memoria: no
@@ -2334,8 +2348,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
 - **Lo que se dice de un archivo lleva su nombre y nunca sale dentro de la tarjeta de otro** (`PickedResultViewModel`,
   `FileDetailViewModel`, `QuarantineViewModel`, `MoveMessages`; textos del dictamen de 2026-12-24). El nombre se toma al
-  pedir la acción y pasa por una sola función, `FileTexts.messageName`: sin controles ni marcas de dirección, con las
-  comillas cambiadas por `'`, cortado por el medio (se ve la extensión) y con la dirección aislada. Cada lista de
+  pedir la acción y pasa por una sola función, `FileTexts.messageName`: sin controles, marcas de dirección ni caracteres
+  que no se ven, sin marcas combinables al principio, con las comillas y lo que se les parece (también `>>`) cambiadas
+  por `'`, cortado por el medio (se ve la extensión) y con la dirección aislada. Cada lista de
   resultados lleva el número de su tanda; una tanda nueva quita en el acto las tarjetas de la anterior. En la ficha, el
   mensaje va con la fila (hash, tamaño, fecha, inodo) por la que se pidió. Si la respuesta llega con otro archivo en
   pantalla, o el usuario pasa a otro sin cerrar el mensaje, se dice aparte, bajo «Sobre un archivo que pediste mover
@@ -2343,7 +2358,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   amontonen (`saying`, en `MoveMessages`), de lo que salió bien (borrado, restaurado, movido) se queda solo lo último;
   un fallo, un «no se ha podido confirmar» o un movido que puede seguir también en su app de origen se quedan, uno por
   archivo, hasta que el usuario los cierra o el mismo archivo tiene otra respuesta: lo que sale bien con un archivo
-  nunca quita el fallo de otro. El archivo se distingue por su fila o su documento, no por su nombre. Se quedan también
+  nunca quita el fallo de otro. El archivo se distingue por su fila, o por su documento y su contenido, no por su
+  nombre. Un «está en la cuarentena» desaparece en cuanto su fila deja de estar `HELD` (`HeldFiles`): en la ficha, en
+  los mensajes tardíos y en la tarjeta de un archivo elegido. Se quedan también
   al girar el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al
   mover, borrar o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha
   podido confirmar, no que el archivo siga donde estaba o en la cuarentena.
@@ -2359,9 +2376,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia.
   «Mover a cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin
   copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). Si dice que
-  no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si no contesta o falla, la
-  copia se queda en la cuarentena y la pantalla dice que se borre desde su app. Un proveedor colgado nunca retiene el
-  cerrojo de la cuarentena ni la cola de capturas automáticas.
+  no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si la cuarentena falla al
+  guardarla o al borrarla otra vez, se dice que no se ha podido confirmar, nunca que el documento sobra (puede ser el
+  único); si el proveedor no contesta o falla, la copia se queda en la cuarentena y la pantalla dice que se borre desde
+  su app. Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un
