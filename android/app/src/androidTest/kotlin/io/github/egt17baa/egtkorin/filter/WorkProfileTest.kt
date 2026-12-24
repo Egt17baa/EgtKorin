@@ -15,6 +15,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.UUID
 
 /**
  * What EgtKorin, installed in the main profile, sees of a work profile: whether the filter blocks a listed name that
@@ -22,7 +23,9 @@ import java.io.File
  * be read. A measurement: it logs one `work_profile …` line and requires none of the answers. A step that fails is
  * noted there (`failed=…`) and what hangs on it is `unknown`; an image that makes no profile is logged as
  * `work_profile unavailable: …`. The shell makes the profile, puts the helper app (e2e-writer.apk, `-e e2eProfileApk
- * <device path>`) in it alone, and removes it: the one thing required is that no profile is left behind. CI runs it
+ * <device path>`) in it alone, and removes it: the one thing required is that no profile of its own is left behind.
+ * It never removes one that it did not make: only the id that this run created, and those with a name that this test
+ * wrote down before it made them (each run has its own, so that a profile left by a cut run is told apart). CI runs it
  * alone, last.
  */
 @RunWith(AndroidJUnit4::class)
@@ -31,14 +34,21 @@ class WorkProfileTest {
     private val graph = (context.applicationContext as EgtKorinApplication).graph
     private val failed = mutableListOf<String>()
 
+    /** The names of the profiles this test made and did not see gone yet, one per line, kept over a cut run. */
+    private val named = File(context.noBackupFilesDir, "e2e-work-profiles")
+    private val name = "$NAME-${UUID.randomUUID().toString().take(NAME_CHARS)}"
+    private var created: String? = null
+
     @Test
     fun what_is_seen_of_a_work_profile_is_measured() {
         val apk = InstrumentationRegistry.getArguments().getString(APK_ARGUMENT).orEmpty()
         assumeTrue("CI step `-e $APK_ARGUMENT <device path>` only", apk.isNotEmpty())
         var seen = "unavailable: not made"
         try {
-            val made = step("create") { E2e.shellWithErrors("pm create-user --profileOf 0 --managed $NAME").trim() }
+            named.appendText("$name\n")
+            val made = step("create") { E2e.shellWithErrors("pm create-user --profileOf 0 --managed $name").trim() }
             val user = CREATED.find(made.orEmpty())?.groupValues?.get(1)
+            created = user
             seen = if (user == null) "unavailable: ${made?.lineSequence()?.firstOrNull()}" else measure(user, apk)
         } finally {
             val notes = if (failed.isEmpty()) "" else " failed=${failed.joinToString("; ")}"
@@ -62,17 +72,24 @@ class WorkProfileTest {
             null
         }
 
-    /** Removes every profile that this test made (by its name, also of a cut run) and requires that none is left. */
+    /**
+     * Removes the profile that this run created (by its id) and those of its own earlier runs (by the names in
+     * [named]), and requires that none is left. Another one is only noted, whatever its name.
+     */
     private fun requireNoProfileLeft() {
+        val names = if (named.exists()) named.readLines().filter { it.isNotEmpty() }.toSet() else emptySet()
         var users = ""
-        E2e.waitUntil("no profile $NAME left", WAIT_MS, REMOVE_POLL_MS, diagnose = { users }) {
+        E2e.waitUntil("no profile of this test left", WAIT_MS, REMOVE_POLL_MS, diagnose = { users }) {
             users = E2e.shellWithErrors("pm list users")
             val all = USER.findAll(users).map { it.groupValues[1] to it.groupValues[2] }.toList()
-            val left = all.filter { (_, name) -> name == NAME }.map { (user, _) -> user }
+            val left = all.filter { (user, name) -> user == created || name in names }.map { (user, _) -> user }
             for (user in left) E2e.log("work profile removed: ${E2e.shellWithErrors("pm remove-user $user").trim()}")
             // The main user must be in the list: one that could not be read is not one without the profile.
             left.isEmpty() && all.any { (user, _) -> user == "0" }
         }
+        named.delete()
+        val others = users.lines().filter { ":$NAME" in it }
+        if (others.isNotEmpty()) E2e.log("work profile not of this test's record, left alone: $others")
     }
 
     private fun measure(
@@ -149,6 +166,7 @@ class WorkProfileTest {
         const val HELPER = "io.github.egt17baa.e2ewriter"
         const val FILE = "egtkorin-e2e-profile.txt"
         const val NAME = "egtkorin-e2e"
+        const val NAME_CHARS = 8
         const val WAIT_MS = 60_000L
         const val REMOVE_POLL_MS = 2_000L
         const val NOTE_CHARS = 200
