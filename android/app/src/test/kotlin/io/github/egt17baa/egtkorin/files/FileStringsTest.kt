@@ -427,6 +427,11 @@ class FileStringsTest {
         assertEquals("restored", english["files_restored_name_suffix"])
         val limit = spanish.getValue("files_honest_limit")
         assertTrue("Un archivo nuevo puede ser peligroso aunque aquí no aparezca." in limit)
+        // What only the hash and the name are looked at for, and what is not analysed at all.
+        assertTrue("los archivos de más de 256 MB solo se comprueban el hash y el nombre" in limit)
+        assertTrue("de los de más de 4 GB, solo el nombre" in limit)
+        assertTrue("Los archivos de más de 256 MB que elijas o compartas tú no se analizan." in limit)
+        assertTrue("si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar" in limit)
     }
 
     /** Only the exact hash match and what is built on it may say «malware». */

@@ -543,6 +543,7 @@ class AppDetailScreenTest {
         show(scanRow(pkg, trackers = listOf("admob")))
         text("EgtKorin ha encontrado el código de estos SDK dentro de la app.", substring = true)
         text("No cambian el nivel de riesgo.", substring = true)
+        text("la app puede llevar otros que no se muestran aquí.", substring = true)
     }
 
     @Test

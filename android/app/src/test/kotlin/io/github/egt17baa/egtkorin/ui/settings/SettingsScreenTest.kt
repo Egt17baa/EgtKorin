@@ -93,6 +93,11 @@ class SettingsScreenTest {
         rule.onNodeWithText("«DNS privado: Automático»", substring = true).assertExists()
         rule
             .onNodeWithText(
+                "El filtro tampoco ve las conexiones que una app abre directamente a una dirección IP, sin " +
+                    "preguntar por ningún nombre, así que no las bloquea.",
+            ).assertExists()
+        rule
+            .onNodeWithText(
                 "El filtro mira el nombre que pide cada app, no los alias (CNAME) que haya detrás. Si un nombre " +
                     "que no coincide con las listas lleva a otro que sí, no lo bloquea.",
             ).assertExists()
@@ -105,6 +110,7 @@ class SettingsScreenTest {
             listOf(
                 "filter_limits_title",
                 "filter_limits",
+                "filter_limits_direct_ip",
                 "filter_limits_cname",
                 "filter_limits_private_dns",
             )

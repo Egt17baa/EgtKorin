@@ -71,6 +71,11 @@ class AppScanSettingsScreenTest {
                     "al momento de una app nueva. La revisa cuando abres EgtKorin o en la revisión de apps de cada " +
                     "15 minutos, que Android puede retrasar.",
             ).assertExists()
+        rule
+            .onNodeWithText(
+                "EgtKorin solo reconoce los rastreadores de su lista. Que una app no muestre ninguno no quiere " +
+                    "decir que no los lleve.",
+            ).assertExists()
     }
 
     @Test

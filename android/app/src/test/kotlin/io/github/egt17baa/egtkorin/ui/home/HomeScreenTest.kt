@@ -317,6 +317,19 @@ class HomeScreenTest {
         assertEquals(FilterCategory.PHISHING to false, changed)
     }
 
+    /** Counsel's words, under the modules: what blocking ads and trackers may break, and where to allow it. */
+    @Test
+    fun `what blocking ads and trackers may break is said under the modules`() {
+        show(state())
+        rule
+            .onNodeWithText(
+                "Bloquear anuncios y rastreadores puede hacer que alguna app o web no funcione bien. Si te pasa, " +
+                    "mira en «Registro de bloqueos» qué se ha bloqueado como anuncio o rastreador y pulsa «Permitir " +
+                    "este dominio».",
+            ).performScrollTo()
+            .assertExists()
+    }
+
     @Test
     fun `pause buttons while filtering, resume while paused`() {
         var paused: Long? = null

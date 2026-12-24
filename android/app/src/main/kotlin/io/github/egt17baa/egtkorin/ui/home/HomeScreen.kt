@@ -197,6 +197,12 @@ private fun HomeContent(
         filesBusy = state.filesBusy,
         onToggle = actions.onModule,
     )
+    // Under the grid: each tile is a whole switch, with no room for a sentence.
+    Text(
+        stringResource(R.string.ads_trackers_side_effects),
+        color = LocalAuroraColors.current.onBase,
+        style = MaterialTheme.typography.bodyMedium,
+    )
     // Plan 5c Task 22: beside the Antiphishing module (a switch), the checker is a screen of its own.
     LinkCard(stringResource(R.string.check_title)) { actions.onOpen(Route.Check) }
 }

@@ -91,6 +91,7 @@
     <string name="module_malware_sites">Malware sites</string>
     <string name="open_settings">Settings</string>
     <string name="open_log">Block log</string>
+    <string name="ads_trackers_side_effects">Blocking ads and trackers can stop some apps or websites from working properly. If that happens, look in «Block log» for what was blocked as an ad or tracker and tap «Allow this domain».</string>
     <string name="open_allow_list">Exceptions</string>
     <string name="navigate_back">Back</string>
     <string name="action_clear_log">Clear log</string>
@@ -131,6 +132,7 @@
     <string name="upstream_operator">Carrier (your network’s DNS)</string>
     <string name="filter_limits_title">What the filter does not cover</string>
     <string name="filter_limits">The filter only sees the DNS queries that Android sends through the system. It does not filter apps or browsers that use their own encrypted DNS (such as the «secure DNS» of some browsers), apps that query a fixed DNS server directly, or DNS queries over TCP.</string>
+    <string name="filter_limits_direct_ip">The filter also does not see connections that an app opens straight to an IP address, without asking for any name, so it does not block them.</string>
     <string name="filter_limits_cname">The filter looks at the name each app asks for, not at the aliases (CNAME) behind it. If a name that does not match the lists leads to one that does, it is not blocked.</string>
     <string name="filter_limits_private_dns">While the filter is on, Android sends DNS queries to EgtKorin instead of using «Private DNS: Automatic», and EgtKorin forwards them unencrypted to the outgoing DNS you choose here.</string>
     <string name="settings_updates">List updates</string>
@@ -214,6 +216,7 @@
     <string name="apps_settings_system_detail">When on, their permissions and code are checked too, as for the other apps.</string>
     <string name="apps_limits_title">What the app antivirus does not cover</string>
     <string name="apps_limits_new_app">If neither the filter nor the real-time watching of Downloads is running, EgtKorin does not find out about a new app at once. It checks it when you open EgtKorin or in the app check every 15 minutes, which Android may delay.</string>
+    <string name="apps_limits_trackers">EgtKorin only recognises the trackers in its list. If an app shows none, that does not mean it has none.</string>
     <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
     <string name="apps_shield_threat">Attention: some apps match the known-malware list</string>
     <string name="apps_shield_threat_detail">Apps that match the known-malware list: %1$d. Open them to see the details.</string>
@@ -273,7 +276,7 @@
     <string name="apps_trusted_note">You trust this app: you will get no risk alerts about it. If it matches known malware, EgtKorin will still show it.</string>
     <string name="apps_trackers_title">Trackers</string>
     <string name="apps_tracker_line">%1$s SDK (%2$s)</string>
-    <string name="apps_trackers_note">EgtKorin found the code of these SDKs inside the app. That does not show what data the app sends, or whether it sends any. They do not change the risk level.</string>
+    <string name="apps_trackers_note">EgtKorin found the code of these SDKs inside the app. That does not show what data the app sends, or whether it sends any. They do not change the risk level. EgtKorin only recognises the SDKs in its list: the app may include others that are not shown here.</string>
     <string name="apps_tracker_category_ads">advertising</string>
     <string name="apps_tracker_category_analytics">analytics</string>
     <string name="apps_tracker_category_crash">crash reporting</string>
@@ -403,7 +406,7 @@
     <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
     <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
-    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder and, if they exist on the phone, a few messaging document folders; Android may delay the 15-minute check. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. It cannot see inside the private folders of other apps, and some formats (RAR, 7z, tar, gzip and old Office documents) are only compared by their hash.</string>
+    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder and, if they exist on the phone, a few messaging document folders; Android may delay the 15-minute check. Even in real time, in a few uncommon cases a new or changed file waits until that check; and if Android closes EgtKorin, nothing is watched until it starts again, even if its notification is still showing. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. EgtKorin cannot see inside the private folders of other apps. For some formats (RAR, 7z, tar, gzip and old Office documents) and for files larger than 256 MB, only the hash and the name are checked; for files larger than 4 GB, only the name. Files larger than 256 MB that you choose or share yourself are not scanned.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
     <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files; to move to its quarantine, by itself, one that matches the known-malware list; to move a risky file there when you ask it to; and to put back in its folder what you restore. You can restore anything that is moved. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” and “Share with EgtKorin” with the files you choose.</string>
     <string name="files_tab">Files</string>

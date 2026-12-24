@@ -64,6 +64,7 @@ private fun AppScanLimits() {
     GlassCard {
         SectionTitle(stringResource(R.string.apps_limits_title))
         Text(stringResource(R.string.apps_limits_new_app), color = text, style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.apps_limits_trackers), color = text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
