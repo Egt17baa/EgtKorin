@@ -1756,7 +1756,7 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 | `copies`    | solo en `phishing` y `malware`, y obligatorio en ellos: lista (puede ser vacía) de `id` distintos de **otras** fuentes del fichero que esta copia o que la copian. A efectos de corroboración la relación es simétrica: si A nombra a B, ni A corrobora a B ni B a A. Un `id` que no existe es error 1 |
 | `c02b_basis` | solo en `phishing` y `malware`, y obligatorio en ellos: la base C0.2.b de la fuente, un objeto con exactamente `via` (`"source-filter"` o `"channel"`; `"one-by-one"` es error 1: enmienda 70, no hay conjunto revisado en la V1), `date` (`AAAA-MM-DD`), `ref` (la ficha o el dictamen), `definition_sha256` (64 hex en minúsculas) y `measured` (el informe de la medición). `definition_sha256` es el SHA-256 de la **definición** de la fuente: su entrada sin `c02b_basis`, en JSON canónico (claves ordenadas, sin espacios, UTF-8; `fetch_sources.definition_sha256`). Si la definición cambia (`url`, `format`, `kind`…) sin una medición nueva, `scripts/test_data_files.py` falla (`danger_source_changed_without_new_measurement`, director §66.3.4); `korin lists build` solo comprueba su forma |
 | `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
-| `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`); los valores, en FP-6 |
+| `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`) |
 | `exclude_apps` | opcional, solo con `format: "hashes-csv"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`. Fichero ausente o sin nombres: error 2, salvo con `--hold <id>:exclude_unreadable` |
 | `max_entry_age_days` | solo con `format: "suricata-et"`, el único formato con fecha por entrada: entero de 1 a 546 (los 18 meses más cortos posibles), y la regla con `updated_at` de hace más días se filtra. Solo **acorta** la ventana fija de 18 meses de `suricata-et`, nunca la alarga (decisión del director §118, I-2). En otro formato, o fuera de ese rango, es error 1 (también para `scripts/fetch_sources.py`) |
 
@@ -1788,8 +1788,9 @@ de la cabecera `Last-Modified`. Si la consulta falla, vale la fecha que anotó l
 día (`FUTURE_MARGIN_DAYS`, por las zonas horarias) no se cree: cuenta como consulta fallida, y una fecha futura en
 el `source-counts.json` anterior se descarta. Solo una fuente cuyo host no tiene
 API y cuya respuesta no trae `Last-Modified` es `"no_date"`. Se **retiene** (`holds()`) una fuente sin cambios en
-origen durante más de 180 días (`STALE_SOURCE_DAYS`) o fechada en el futuro (`stale`), y una `"no_date"` (`stale_unknown`); hasta que la Tarea FP-3 pase las
-retenciones a `korin lists build --hold`, una fuente retenida hace salir la descarga con 1 (no se compila nada).
+origen durante más de 180 días (`STALE_SOURCE_DAYS`) o fechada en el futuro (`stale`), y una `"no_date"` (`stale_unknown`). Con `--holds-out <fichero>`, como en `lists.yml`, las
+retenciones se escriben ahí, una `<id>:<motivo>` por línea, la descarga sigue y la compilación las recibe con
+`--hold`; sin esa opción, una fuente de peligro retenida hace salir la descarga con 1 (no se compila nada).
 `lists.yml` copia el fichero a `<out>/upstream.json` y `scripts/publish_lists.py` lo publica como
 `source-counts.json` (`{"version":1,"sources":{"<id>":{"upstream_changed_at":…}}}`), que la ejecución siguiente
 descarga y pasa como `--previous-counts`.
@@ -1993,7 +1994,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     regla 5 nunca se desactiva (`fuentes-de-datos.md` §10.2, condición 7).
   - **Naturaleza de la fuente (regla 6; Tarea FP-2).** Una entrada de una fuente `confirmed` entra sola. Una de
     una fuente `community` entra solo si otra fuente de `phishing` o `malware`, que no está en su relación
-    `copies` (en ningún sentido) y que no está retenida (la Tarea FP-3 llena las retenidas con `--hold`; una
+    `copies` (en ningún sentido) y que no está retenida (las retenidas llegan con `--hold`; una
     fuente retenida no corrobora nada, director §65.4), lista el mismo nombre o una entrada de sufijo que lo
     cubre. Una entrada de sufijo (bloquea todos los subdominios) solo la respalda una entrada de sufijo de la otra
     fuente, del mismo nombre o de un padre; una entrada exacta respalda solo ese nombre (revisión de FP-2, m-5). Las entradas de la otra fuente cuentan tal como se leyeron (tras su `exclude`, antes de sus reglas).
@@ -2021,7 +2022,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     fuentes-de-datos.md, condición 6>`, o `popularity pending: rule 5 did not run; this build is never
     published`. La última línea de toda compilación correcta es `publishable true` o `publishable false` (esta
     con `--popularity-pending`): `publish_lists.py` solo publica un `build.out` con la línea `publishable true` y
-    ninguna otra línea `publishable` (en `--dry-run` lo dice y sigue). El informe completo es de la Tarea FP-3.
+    ninguna otra línea `publishable` (en `--dry-run` lo dice y sigue). El informe completo, con nombres, es el de `--fp-report`, solo en local.
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
   `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl`, con `id` = `kind`. Las fuentes
   de cada lista aparecen en el orden de `sources.json` y la propia al final. Nombre del fichero:
@@ -2374,9 +2375,9 @@ termina con una línea `error: …` en stderr y código 1.
 
 `data/trackers.json` es una lista propia del proyecto (no copiada de terceros). El núcleo **no** la
 incluye en el binario: `korin scan` solo la carga con `--trackers <f>`; sin esa opción la base de
-firmas está vacía y `apk.trackers` es siempre `[]`. **El plan 3 (la app) debe empaquetar
-`data/trackers.json` y cargarla** con `TrackerDb::from_json`; si no, la app nunca detectará
-rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas reglas:
+firmas está vacía y `apk.trackers` es siempre `[]`. La app la lleva dentro del APK, byte a byte, como
+el recurso `trackers.json` (`android/app/build.gradle.kts`), y la carga con `TrackerDb::from_json`.
+`TrackerDb::from_json` la rechaza entera si no cumple todas estas reglas:
 
 ```json
 {
@@ -3334,12 +3335,13 @@ directorio, un socket) o uno que no se puede duplicar da `unreadable`. Resultado
 motor, con la lista `hashes` **opcional**: sin ella el hash se calcula igual, `known` es `false` y el resultado es
 parcial con `no_hash_list`). El JSON se lee con campos y tipos exactos y con los invariantes de arriba; un JSON que
 no casa o una `KorinException` dan «sin hash» con `engine_unavailable` (`unreadable` si el tipo es `IO`), nunca un
-hash. Un documento elegido que no admite `lseek` (una tubería) se copia a `cacheDir/scan-<uuid>.tmp` (como mucho
-256 MiB) y se hashea y analiza la copia; si el proveedor declaró su tamaño (`OpenableColumns.SIZE`) y la tubería da
-otro, la copia se rechaza (revisión de la Tarea 11, m2). Si la tubería pasa de 256 MiB, se descarta la copia, se
-vuelve a abrir el URI y se pasa la tubería a `nativeHashFd`; ese archivo no se analiza (`structure_too_large`, lo
-mismo que contestaría el analizador) y, si su tamaño declarado no casa con lo hasheado o su proveedor falló
-(`checkError()` tras el hash, Tarea 16), no tiene hash (`unreadable`). Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
+hash. Un documento que la persona elige o comparte, venga como venga, se copia antes a un fichero privado de
+`cacheDir/picked` (`files/ProviderGate`, como mucho 256 MiB), y solo se hashea y analiza esa copia. Si pasa de
+256 MiB, si no da los bytes que declaró su proveedor (`OpenableColumns.SIZE`) o si el proveedor falla
+(`checkError()`), la copia falla y el archivo **ni se hashea ni se analiza**: «No se pudo analizar» (`unreadable`).
+Solo un archivo del almacenamiento de más de 256 MiB, que la app abre ella misma por su ruta, tiene hash sin
+análisis (`structure_too_large`, lo mismo que contestaría el analizador).
+Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
 
 `nativeAnalyzeFileFd(scan, fd, budgetMs)` es el **paso 2 de un archivo**, que la app solo llama en el
 proceso aislado `:analyzer` (`FileAnalyzerService.analyzeFile`): `analyze_file` (ver «Análisis de
