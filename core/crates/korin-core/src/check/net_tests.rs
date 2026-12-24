@@ -906,48 +906,82 @@ fn beside(c: char) -> impl Iterator<Item = String> {
     inside.chain(between).chain(around)
 }
 
-/// The third judge. With `whole`, over every code point; without, over a part of everything.
-fn every_place_of_a_listed_name(whole: bool) {
-    let every: Vec<char> = ('\0'..=char::MAX)
+/// Runs every frame, and only then fails if any did: what one misses does not hide what another does.
+fn all_frames(frames: &[&dyn Fn()]) {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let runs = frames
+        .iter()
+        .map(|frame| catch_unwind(AssertUnwindSafe(frame)));
+    let failed = runs.filter(Result::is_err).count();
+    assert!(failed == 0, "{failed} of {} frames failed", frames.len());
+}
+
+/// Every code point that is not a letter or a digit of ASCII, or without `whole` some of them.
+fn every_sign(whole: bool) -> Vec<char> {
+    ('\0'..=char::MAX)
         .filter(|c| !c.is_ascii_alphanumeric())
         .filter(|&c| whole || c < '\u{100}' || u32::from(c).is_multiple_of(2_999))
-        .collect();
+        .collect()
+}
+
+/// The places of a text and of a code, and whether each is of a code.
+fn every_place() -> Vec<(&'static str, bool)> {
+    let texts = TEXTS.iter();
+    let texts = texts.flat_map(|text| [(*text, false), (*text, true)]);
+    texts
+        .chain(CODES.iter().map(|code| (*code, true)))
+        .collect()
+}
+
+/// Every way of [`NAMES`] to write a name.
+fn every_writing() -> Vec<&'static str> {
+    let names = NAMES.iter();
+    names.flat_map(|(_, all)| all.iter().copied()).collect()
+}
+
+/// The third judge. With `whole`, over every code point; without, over a part of everything.
+fn every_place_of_a_listed_name(whole: bool) {
+    all_frames(&[
+        &|| beside_a_listed_name(whole),
+        &|| every_sign_in_turns(whole),
+        &|| every_place_and_code(whole),
+    ]);
+}
+
+fn beside_a_listed_name(whole: bool) {
     let judge = Judge::new();
-    in_parallel(&every, |&c| {
+    in_parallel(&every_sign(whole), |&c| {
         for text in beside(c) {
             judge.see(&text, false);
             judge.see(&text, true);
         }
     });
     judge.done("beside a listed name");
+}
 
-    // Each code point in a few places, one after another; the places, the names and the codes turn.
+/// Each code point in a few places, one after another; the places, the names and the codes turn.
+fn every_sign_in_turns(whole: bool) {
     let judge = Judge::new();
-    let places: Vec<(&str, bool)> = TEXTS
-        .iter()
-        .flat_map(|text| [(*text, false), (*text, true)])
-        .chain(CODES.iter().map(|code| (*code, true)))
-        .collect();
-    let writings: Vec<(&str, &str)> = NAMES
-        .iter()
-        .flat_map(|(_, all)| all.iter().map(|written| (*written, *written)))
-        .collect();
-    in_parallel(&every, |&c| {
+    let (places, writings) = (every_place(), every_writing());
+    in_parallel(&every_sign(whole), |&c| {
         for (n, (place, code)) in places.iter().enumerate() {
             let turn = n + u32::from(c) as usize;
             if !turn.is_multiple_of(7) {
                 continue;
             }
-            let (_, name) = writings[turn / 7 % writings.len()];
+            let name = writings[turn / 7 % writings.len()];
             if is_side(c, name) {
                 judge.see(&place.replace("{}", &format!("{c}{name}{c}")), *code);
             }
         }
     });
     judge.done("every sign, in turns");
+}
 
-    // A sign of each kind with each place, each name, each code and each break.
+/// A sign of each kind with each place, each name, each code and each break.
+fn every_place_and_code(whole: bool) {
     let judge = Judge::new();
+    let (places, writings) = (every_place(), every_writing());
     let mut signs: Vec<char> = (' '..='~').filter(|c| !c.is_ascii_alphanumeric()).collect();
     signs.extend("\0\t\n\r\u{B}\u{85}\u{A0}\u{AD}\u{AA}\u{B4}\u{B7}\u{F1}\u{301}\u{2026}".chars());
     signs
@@ -956,7 +990,7 @@ fn every_place_of_a_listed_name(whole: bool) {
     let cases: Vec<(usize, char)> = signs.into_iter().enumerate().collect();
     in_parallel(&cases, |&(n, c)| {
         for (m, (place, code)) in places.iter().enumerate() {
-            for (k, (_, name)) in writings.iter().enumerate() {
+            for (k, name) in writings.iter().enumerate() {
                 if !is_side(c, name) || !(whole || (n + m + k).is_multiple_of(29)) {
                     continue;
                 }
@@ -1023,11 +1057,16 @@ fn a_listed_name_in_any_place_is_never_a_good_result() {
 #[test]
 #[ignore = "every code point: run in release"]
 fn a_listed_name_in_every_place_is_never_a_good_result() {
-    every_place_of_a_listed_name(true);
-    any_mix_of_writings(3_000_000);
-    for (in_escapes, is_dense) in FRAMES {
-        breaks_anywhere(3_000_000, in_escapes, is_dense);
-    }
+    let [a, b, c, d] = FRAMES;
+    let breaks = |(in_escapes, is_dense)| breaks_anywhere(3_000_000, in_escapes, is_dense);
+    all_frames(&[
+        &|| every_place_of_a_listed_name(true),
+        &|| any_mix_of_writings(3_000_000),
+        &|| breaks(a),
+        &|| breaks(b),
+        &|| breaks(c),
+        &|| breaks(d),
+    ]);
 }
 
 /// A generator with a fixed seed.
@@ -1222,6 +1261,19 @@ impl Entries {
         let danger = danger.collect();
         let never = (0..random.below(4)).map(|_| random.of(&POOL)).collect();
         Entries { danger, never }
+    }
+
+    /// These lists as the build leaves them, and how many of the first `malware` entries are left: an
+    /// entry with its subdomains above a name that is never blocked is in no list.
+    fn as_built(self, malware: usize) -> (Entries, usize) {
+        let Entries { danger, never } = self;
+        let is_kept = |(entry, kind): &(&str, MatchKind)| {
+            let below = format!(".{entry}");
+            *kind != MatchKind::Suffix || !never.iter().any(|name| name.ends_with(&below))
+        };
+        let malware = danger[..malware].iter().filter(|e| is_kept(e)).count();
+        let danger = danger.iter().copied().filter(is_kept).collect();
+        (Entries { danger, never }, malware)
     }
 
     /// The longest entry decides, and one that is never blocked wins over one as long as it. An entry
@@ -1722,6 +1774,63 @@ fn each_reader_of_the_model_reads_as_its_source_says() {
     assert_eq!(python_quoted("a= \t\r\nb \nc=\rd"), "ab \ncd\n");
 }
 
+/// An entry with its subdomains above a name that is never blocked is in no list that the build makes,
+/// so the lists at random have none; the ones here do, and each name is what its longest entry says.
+#[test]
+fn an_entry_above_a_name_that_is_never_blocked_is_only_in_a_fixed_row() {
+    let mut dropped = 0;
+    for seed in 1..2_000_u64 {
+        let mut random = Random(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        let drawn = Entries::any(&mut random);
+        let all = drawn.danger.len();
+        let first = drawn.danger[0];
+        let (built, malware) = drawn.as_built(1);
+        for (entry, kind) in &built.danger {
+            let below = format!(".{entry}");
+            let is_above = built.never.iter().any(|name| name.ends_with(&below));
+            assert!(!is_above || *kind == MatchKind::Exact, "{entry:?}");
+        }
+        assert!(malware == 0 || built.danger[0] == first);
+        dropped += all - built.danger.len();
+    }
+    assert!(dropped > 100, "{dropped} dropped");
+
+    let entries = Entries {
+        danger: vec![("phish.test", MatchKind::Suffix)],
+        never: vec!["good.phish.test"],
+    };
+    let lists = lists_of(&entries.danger, &[], &entries.never);
+    for (name, is_danger) in [
+        ("phish.test", true),
+        ("7ood.phish.test", true),
+        ("good.phish.test", false),
+        ("x.good.phish.test", false),
+    ] {
+        assert_eq!(entries.is_danger(name), is_danger, "{name:?}");
+        for text in [
+            format!("https://{name}/"),
+            format!("https://a.test/?text={name}"),
+        ] {
+            assert_eq!(model_opens(&entries, &text, true), is_danger, "{text:?}");
+            assert_eq!(is_good(&qr(&lists, &text)), !is_danger, "{text:?}");
+            assert_eq!(is_good(&pasted(&lists, &text)), !is_danger, "{text:?}");
+        }
+    }
+}
+
+/// A frame that fails does not stop the ones after it, and the whole fails.
+#[test]
+fn every_frame_runs_although_one_fails() {
+    let ran = std::cell::Cell::new(0);
+    let run = |fails: bool| {
+        ran.set(ran.get() + 1);
+        assert!(!fails, "as asked");
+    };
+    let all = || all_frames(&[&|| run(true), &|| run(false), &|| run(false)]);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(all)).is_err());
+    assert_eq!(ran.get(), 3);
+}
+
 /// Which of `texts`, in a QR code, are a good result with `phish.test` in a danger list.
 fn good_codes(texts: &[&'static str]) -> Vec<&'static str> {
     let listed = lists(&["phish.test"], MatchKind::Suffix);
@@ -1878,7 +1987,8 @@ fn breaks_anywhere(count: u64, in_escapes: bool, is_dense: bool) {
     in_parallel(&blocks, |block| {
         let mut random = Random((block + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
         let entries = Entries::any(&mut random);
-        let (malware, phishing) = entries.danger.split_at(random.below(2));
+        let (entries, malware) = entries.as_built(random.below(2));
+        let (malware, phishing) = entries.danger.split_at(malware);
         let lists = lists_of(phishing, malware, &entries.never);
         let asked = Lists {
             is_listed: &|name| lists.is_danger_entry(name),
@@ -1997,9 +2107,9 @@ fn a_name_with_breaks_anywhere_is_never_a_good_result() {
     ] {
         assert_eq!(model_opens(&entries, text, true), opens, "{text:?}");
     }
-    for (in_escapes, is_dense) in FRAMES {
-        breaks_anywhere(20_000, in_escapes, is_dense);
-    }
+    let [a, b, c, d] = FRAMES;
+    let breaks = |(in_escapes, is_dense)| breaks_anywhere(20_000, in_escapes, is_dense);
+    all_frames(&[&|| breaks(a), &|| breaks(b), &|| breaks(c), &|| breaks(d)]);
 }
 
 /// What the net asks, of a name and the same with `www.`, which are one site in the danger lists.
