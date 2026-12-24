@@ -14,6 +14,8 @@ import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -203,6 +205,26 @@ class CheckViewModelTest {
         vm.checkText("y")
         vm.copyClean(danger)
         assertEquals(1, copied.size)
+        assertFalse(vm.state.value.copied)
+    }
+
+    /** The second guard: a result of another text that some event left in the state is not drawn, nor copied from. */
+    @Test
+    fun copy_clean_copies_nothing_of_a_result_of_another_text() {
+        val copied = mutableListOf<String>()
+        val clean = link(cleanStatus = "cleaned", cleanUrl = "https://ejemplo.test/a", removed = listOf("utm_source"))
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(clean)), null)
+        val vm = fakes.vm(copy = { copied += it })
+        vm.checkText("x")
+        // No event leaves such a state: it is written behind the model's back.
+        val field = CheckViewModel::class.java.getDeclaredField("mutableState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (field.get(vm) as MutableStateFlow<CheckUiState>).update { it.copy(text = "y") }
+        assertTrue(vm.state.value.view is CheckView.Result)
+
+        vm.copyClean(clean)
+
+        assertTrue(copied.isEmpty())
         assertFalse(vm.state.value.copied)
     }
 

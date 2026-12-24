@@ -182,6 +182,22 @@ class PackageWatchTest {
             assertEquals(1, receivers())
         }
 
+    /** The second service starts the waits again: the first one's do not go on beside them. */
+    @Test
+    fun a_second_service_does_not_double_the_tries() =
+        runTest {
+            val refusing = Refusing(failures = Int.MAX_VALUE)
+            val watch = watch(refusing)
+            watch.hold(files)
+            pass(PackageWatch.RETRY_MS[0] - 1)
+            watch.hold(filter)
+            assertEquals(2, refusing.asked)
+            pass(PackageWatch.RETRY_MS[0] - 1)
+            assertEquals("the first wait was cancelled", 2, refusing.asked)
+            pass(PackageWatch.RETRY_MS.sum() * 10)
+            assertEquals(2 + PackageWatch.RETRY_MS.size, refusing.asked)
+        }
+
     @Test
     fun with_no_service_left_nothing_is_tried() =
         runTest {
