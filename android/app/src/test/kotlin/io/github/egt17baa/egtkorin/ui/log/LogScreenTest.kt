@@ -158,7 +158,7 @@ class LogScreenTest {
         rule.onAllNodesWithText("Permitido").assertCountEquals(1)
         rule.onNodeWithText("Permitir este dominio").performClick()
         assertTrue("nothing before the confirmation", granted.isEmpty())
-        rule.onNodeWithText("evil.example está en una lista de phishing", substring = true).assertExists()
+        rule.onNodeWithText("evil.example coincide con una lista de phishing", substring = true).assertExists()
         rule.onNodeWithText("Cerrar").performClick()
         assertTrue(granted.isEmpty())
         rule.onNodeWithText("Permitir este dominio").performClick()
@@ -180,7 +180,7 @@ class LogScreenTest {
         }
 
         rule.onNodeWithText("Permitir este dominio").performClick()
-        rule.onNodeWithText("worse.example está en una lista de malware conocido", substring = true).assertExists()
+        rule.onNodeWithText("worse.example coincide con una lista de malware conocido", substring = true).assertExists()
         rule.onNodeWithText("phishing", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Permitir de todos modos").performClick()
         assertEquals(listOf("worse.example" to FilterCategory.MALWARE), granted)

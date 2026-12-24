@@ -50,12 +50,12 @@
     <string name="action_pause_until">Until resumed</string>
     <string name="action_resume">Resume</string>
     <string name="action_allow_domain">Allow this domain</string>
-    <string name="danger_title_phishing">Site blocked: it is in a phishing list</string>
-    <string name="danger_title_malware">Site blocked: it is in a known-malware list</string>
-    <string name="danger_text">Blocked because it is in one of EgtKorin\'s lists: %1$s</string>
+    <string name="danger_title_phishing">Site blocked: it matches a phishing list</string>
+    <string name="danger_title_malware">Site blocked: it matches a known-malware list</string>
+    <string name="danger_text">Blocked because it matches one of EgtKorin\'s lists: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
-    <string name="danger_not_allowable">It can\'t be allowed from here: it is on a phishing or malware list.</string>
-    <string name="danger_summary">Sites blocked because they are in one of EgtKorin\'s lists: %1$s</string>
+    <string name="danger_not_allowable">It can\'t be allowed from here: it matches a phishing or malware list.</string>
+    <string name="danger_summary">Sites blocked because they match one of EgtKorin\'s lists: %1$s</string>
     <!-- Plan 5c Task FP-5a: counsel's round 3, §5.1, literal. Text only: the app sends nothing. -->
     <string name="fp_report_where">Think this is a mistake? If you open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you what the published lists show and, when possible, which sources it comes from and where to ask for a correction.</string>
 
@@ -107,12 +107,12 @@
     <string name="allow_domain_description">Allow this domain: %1$s</string>
     <string name="load_failed">The data could not be read.</string>
     <string name="allow_hint">Domains that are not blocked as ads or trackers (nor their subdomains). An exception added here does not let a phishing or malware domain through; that can only be allowed from its block in the log, after confirming it.</string>
-    <string name="allow_not_applying">Does not apply: the domain is on a malware or phishing list.</string>
+    <string name="allow_not_applying">Does not apply: the domain matches a malware or phishing list.</string>
     <string name="allow_may_not_apply">May not apply: it covers ads and trackers only.</string>
-    <string name="allow_covers">Lets through what is blocked as: %1$s. Its subdomains may still be blocked as phishing or malware.</string>
+    <string name="allow_covers">Lets through what is blocked as: %1$s. Its subdomains, and the same name with or without «www.», may still be blocked as phishing or malware.</string>
     <string name="allow_danger_title">Allow a dangerous domain?</string>
-    <string name="allow_danger_text_phishing">%1$s is on a phishing list: it may be a fake page made to steal your passwords, data or money. If you allow it, EgtKorin will stop blocking it as phishing in all your apps; its subdomains may still be blocked. You can remove the permission in Exceptions.</string>
-    <string name="allow_danger_text_malware">%1$s is on a known-malware list: it may serve harmful programs or files. If you allow it, EgtKorin will stop blocking it as malware in all your apps; its subdomains may still be blocked. You can remove the permission in Exceptions.</string>
+    <string name="allow_danger_text_phishing">%1$s matches a phishing list: it may be a fake page made to steal your passwords, data or money. If you allow it, EgtKorin will stop blocking it as phishing in all your apps; its subdomains, and the same name with or without «www.», may still be blocked. You can remove the permission in Exceptions.</string>
+    <string name="allow_danger_text_malware">%1$s matches a known-malware list: it may serve harmful programs or files. If you allow it, EgtKorin will stop blocking it as malware in all your apps; its subdomains, and the same name with or without «www.», may still be blocked. You can remove the permission in Exceptions.</string>
     <string name="allow_danger_confirm">Allow anyway</string>
     <string name="allow_input">Domain</string>
     <string name="action_add">Add</string>
@@ -604,7 +604,7 @@
     <string name="check_list_sources">List sources: %1$s · lists of %2$s</string>
     <string name="check_list_sources_date_only">Lists of %1$s</string>
     <string name="check_allowed_by_user">You allowed this domain in the filter, so the filter does not block it. The result of this check does not change.</string>
-    <string name="check_rectify">This result repeats the data of a third-party list; EgtKorin has not assessed the website. If the source removes the domain, EgtKorin stops including it in the next publication of its lists.</string>
+    <string name="check_rectify">This result repeats the data of a third-party list; EgtKorin has not assessed the website. If the source removes the matching entry, EgtKorin stops including it in the next publication of its lists.</string>
     <string name="check_copy_clean_link">Copy clean link</string>
     <string name="check_clean_explainer">Copies the link without its tracking parameters (%1$s). Removing them does not make the link more trustworthy or change the result.</string>
     <string name="check_copied">Link copied</string>

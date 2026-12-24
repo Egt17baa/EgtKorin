@@ -87,7 +87,7 @@ class FilterNotificationsTest {
         val lines = bigText(posted().single()).lines()
         assertEquals(
             listOf(
-                "Blocked because it is in one of EgtKorin's lists: evil.example (app: Browser)",
+                "Blocked because it matches one of EgtKorin's lists: evil.example (app: Browser)",
                 "List sources: CERT Polska and Example Feed · lists of ${Formats.date(GENERATED_AT)}",
                 NOT_ALLOWABLE_THEN_REPORT_WHERE,
             ),
@@ -132,7 +132,7 @@ class FilterNotificationsTest {
         val old = bigText(checkNotNull(shadowOf(manager).getNotification(0x1234)))
         assertEquals(
             listOf(
-                "Blocked because it is in one of EgtKorin's lists: old.example",
+                "Blocked because it matches one of EgtKorin's lists: old.example",
                 NOT_ALLOWABLE_THEN_REPORT_WHERE,
             ),
             old.lines(),
@@ -468,7 +468,7 @@ class FilterNotificationsTest {
 
         /** The alert's last line: why it cannot be allowed from here, then counsel's text of 2026-12-20 (English). */
         const val NOT_ALLOWABLE_THEN_REPORT_WHERE =
-            "It can't be allowed from here: it is on a phishing or malware list. Think this is a mistake? If you " +
+            "It can't be allowed from here: it matches a phishing or malware list. Think this is a mistake? If you " +
                 "open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you what the " +
                 "published lists show and, when possible, which sources it comes from and where to ask for a " +
                 "correction."

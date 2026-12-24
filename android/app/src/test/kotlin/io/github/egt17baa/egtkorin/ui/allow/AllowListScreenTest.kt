@@ -99,7 +99,8 @@ class AllowListScreenTest {
         rule
             .onNodeWithText(
                 "Deja pasar lo bloqueado como: Anuncios, Rastreadores, Malware. " +
-                    "Sus subdominios pueden seguir bloqueados como phishing o malware.",
+                    "Sus subdominios, y el mismo nombre con o sin «www.», pueden seguir bloqueados como phishing o " +
+                    "malware.",
             ).assertExists()
         rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(0)
     }

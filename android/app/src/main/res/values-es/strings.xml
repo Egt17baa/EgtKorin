@@ -50,12 +50,12 @@
     <string name="action_pause_until">Hasta reactivar</string>
     <string name="action_resume">Reanudar</string>
     <string name="action_allow_domain">Permitir este dominio</string>
-    <string name="danger_title_phishing">Web bloqueada: figura en una lista de phishing</string>
-    <string name="danger_title_malware">Web bloqueada: figura en una lista de malware conocido</string>
-    <string name="danger_text">Bloqueada porque figura en una lista de EgtKorin: %1$s</string>
+    <string name="danger_title_phishing">Web bloqueada: coincide con una lista de phishing</string>
+    <string name="danger_title_malware">Web bloqueada: coincide con una lista de malware conocido</string>
+    <string name="danger_text">Bloqueada porque coincide con una lista de EgtKorin: %1$s</string>
     <string name="danger_from_app">%1$s (app: %2$s)</string>
-    <string name="danger_not_allowable">No se puede permitir desde aquí: está en una lista de phishing o malware.</string>
-    <string name="danger_summary">Webs bloqueadas porque figuran en una lista de EgtKorin: %1$s</string>
+    <string name="danger_not_allowable">No se puede permitir desde aquí: coincide con una lista de phishing o malware.</string>
+    <string name="danger_summary">Webs bloqueadas porque coinciden con una lista de EgtKorin: %1$s</string>
     <!-- Plan 5c Task FP-5a: counsel's round 3, §5.1, literal. Text only: the app sends nothing. -->
     <string name="fp_report_where">¿Crees que es un error? Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá lo que consta en las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección.</string>
 
@@ -107,12 +107,12 @@
     <string name="allow_domain_description">Permitir este dominio: %1$s</string>
     <string name="load_failed">No se pudieron leer los datos.</string>
     <string name="allow_hint">Dominios que no se bloquean como anuncios ni rastreadores (ni sus subdominios). Una excepción añadida aquí no deja pasar un dominio de phishing o malware; eso solo se puede permitir desde su bloqueo en el registro, confirmándolo.</string>
-    <string name="allow_not_applying">No se aplica: el dominio está en una lista de malware o phishing.</string>
+    <string name="allow_not_applying">No se aplica: el dominio coincide con una lista de malware o phishing.</string>
     <string name="allow_may_not_apply">Puede no aplicarse: solo cubre anuncios y rastreadores.</string>
-    <string name="allow_covers">Deja pasar lo bloqueado como: %1$s. Sus subdominios pueden seguir bloqueados como phishing o malware.</string>
+    <string name="allow_covers">Deja pasar lo bloqueado como: %1$s. Sus subdominios, y el mismo nombre con o sin «www.», pueden seguir bloqueados como phishing o malware.</string>
     <string name="allow_danger_title">¿Permitir un dominio peligroso?</string>
-    <string name="allow_danger_text_phishing">%1$s está en una lista de phishing: puede ser una página falsa hecha para robarte contraseñas, datos o dinero. Si lo permites, EgtKorin dejará de bloquearlo como phishing en todas tus apps; sus subdominios pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
-    <string name="allow_danger_text_malware">%1$s está en una lista de malware conocido: puede servir programas o archivos dañinos. Si lo permites, EgtKorin dejará de bloquearlo como malware en todas tus apps; sus subdominios pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
+    <string name="allow_danger_text_phishing">%1$s coincide con una lista de phishing: puede ser una página falsa hecha para robarte contraseñas, datos o dinero. Si lo permites, EgtKorin dejará de bloquearlo como phishing en todas tus apps; sus subdominios, y el mismo nombre con o sin «www.», pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
+    <string name="allow_danger_text_malware">%1$s coincide con una lista de malware conocido: puede servir programas o archivos dañinos. Si lo permites, EgtKorin dejará de bloquearlo como malware en todas tus apps; sus subdominios, y el mismo nombre con o sin «www.», pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
     <string name="allow_danger_confirm">Permitir de todos modos</string>
     <string name="allow_input">Dominio</string>
     <string name="action_add">Añadir</string>
@@ -610,7 +610,7 @@
     <string name="check_list_sources">Fuentes de la lista: %1$s · listas del %2$s</string>
     <string name="check_list_sources_date_only">Listas del %1$s</string>
     <string name="check_allowed_by_user">Tú permitiste este dominio en el filtro, así que el filtro no lo bloquea. El resultado de esta comprobación no cambia.</string>
-    <string name="check_rectify">Este resultado repite el dato de una lista de terceros; EgtKorin no ha valorado la web. Si la fuente retira el dominio, EgtKorin deja de incluirlo en la siguiente publicación de sus listas.</string>
+    <string name="check_rectify">Este resultado repite el dato de una lista de terceros; EgtKorin no ha valorado la web. Si la fuente retira la entrada que coincide, EgtKorin deja de incluirla en la siguiente publicación de sus listas.</string>
     <string name="check_copy_clean_link">Copiar enlace limpio</string>
     <string name="check_clean_explainer">Copia el enlace sin sus parámetros de rastreo (%1$s). Quitarlos no hace el enlace más fiable ni cambia el resultado.</string>
     <string name="check_copied">Enlace copiado</string>
