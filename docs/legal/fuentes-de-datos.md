@@ -278,8 +278,9 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   (también publicada en `https://perflyst.github.io/PiHoleBlocklist/android-tracking.txt`; se usa
   la de `raw.githubusercontent.com` para no añadir un host), formato `domains`, sin clave.
 - **Licencia:** `MIT`.
-- **Condiciones:** aviso MIT completo en `NOTICE`; incluye subdominios de Facebook/Instagram que
-  pueden afectar a esas apps: se documenta en la app y el usuario puede permitirlos.
+- **Condiciones:** aviso MIT completo en `NOTICE`; puede bloquear nombres que alguna app o web necesita para funcionar: la app lo dice con una frase general, sin nombrar
+  a ninguna empresa (`ads_trackers_side_effects`), y el usuario puede permitir el dominio desde el registro (condición
+  sustituida por el abogado el 2026-12-24).
 - **Atribución.** Manifiesto: `name: "Perflyst PiHoleBlocklist (Android Tracking)"`,
   `license: "MIT"`. `NOTICE`:
   `- Perflyst PiHoleBlocklist: android-tracking.txt, SessionReplay.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist`
