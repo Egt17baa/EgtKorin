@@ -23,7 +23,7 @@ L21	signup	Gimnasio Fornibrazo: ¡bienvenido! Tu matrícula está confirmada. Ho
 L22	signup	Tiendolo: has confirmado tu correo. Ya puedes guardar productos en tu lista. https://tiendolo.test/lista
 L23	signup	Caja Tejar: alta en banca digital completada. Si no la has solicitado tú, llama a tu oficina.
 L24	signup	Biblioteca municipal de Valdemorzuna: tu carné está activo. Reserva libros en https://biblioteca-valdemorzuna.test/catalogo
-L25	signup	Asociación vecinal del barrio Quejigal: inscripción abierta para la excursión del sábado. Apúntate en https://formularios.encuestalia.test/excursion
+L25	signup	Asociación vecinal del barrio Robledaluz: inscripción abierta para la excursión del sábado. Apúntate en https://formularios.encuestalia.test/excursion
 L26	appointment	Saludara: le recordamos su cita con medicina de familia el 12/01 a las 10:20 en su centro de salud. Para anular: https://saludara.test/citas
 L27	appointment	Clínica dental Dentilvia: cita mañana a las 17:00. Responda SI para confirmar.
 L28	appointment	Taller Pistónico: su coche estará listo el jueves. Pase a recogerlo a partir de las 16:00.
@@ -148,7 +148,7 @@ LB44	licence	Reconocimientos Rotondix: su renovación está tramitada. Recibirá
 LB45	licence	Autoescuela Glorietix: ya puede recoger su carnet de conducir provisional. Horario en https://glorietix.test/horario
 LB46	licence	Autoescuela Glorietix: has aprobado. Tu permiso de conducir estará en la app en unos días. Consulta tu nota en https://glorietix.test/notas
 LB47	licence	Autoescuela Glorietix: para matricularte en el permiso C debes presentar tu carnet de conducir en vigor. https://glorietix.test/matricula
-LB48	traffic	Buzón Rodavio: ha recibido una notificación en su dirección electrónica. Consúltela con su certificado en https://buzonrodavio.test/acceso
+LB48	traffic	Buzón Vialtruno: ha recibido una notificación en su dirección electrónica. Consúltela con su certificado en https://buzonvialtruno.test/acceso
 LB49	traffic	Ayuntamiento de Valdemorzuna: su vehículo 0000 BBB ha sido denunciado. Dispone de 20 días para pagar el importe reducido o presentar alegaciones. https://valdemorzuna.test/multas
 LB50	traffic	Ayuntamiento de Villatrunza: puede abonar la denuncia con reducción del 50% en los 20 días siguientes a la notificación. Sede: https://villatrunza.test/multas
 LB51	traffic	Recaudación comarcal: recibo de la denuncia 5512, importe reducido hasta el día 20. Formas de pago en https://recaudacion-comarca.test/pagos
@@ -171,7 +171,7 @@ LB68	service	Seguro médico Salvianda: su tarjeta digital está lista. Verifique
 LB69	service	Internet Rapidalvo: confirme sus datos de contacto para la instalación del martes en https://instalaciones-fibra.test/r/55
 LB70	service	Biblioteca de Villatrunza: tu carné caduca este mes. Renueva en el mostrador o en https://biblioteca-villatrunza.test/carne
 LB71	service	Gimnasio Fornibrazo: actualiza tus datos y tu foto para el nuevo acceso. https://fornibrazo.test/perfil
-LB72	service	Asociación Quejigal: si cambiaste de casa, actualice sus datos en https://formularios-socios.test/quejigal
+LB72	service	Asociación Robledaluz: si cambiaste de casa, actualice sus datos en https://formularios-socios.test/robledaluz
 LB73	licence	Coches Rodalvino: tu permiso de conducir ha caducado. Cuando lo tengas renovado, valida de nuevo tu permiso de conducir en https://rodalvino.test/perfil
 LB74	licence	Coches Rodalvino: verifica tu carnet de conducir y tu foto para empezar a usar los coches. https://rodalvino.test/alta
 LB75	licence	Coches Rodalvino: no hemos podido verificar tu carnet de conducir. Vuelve a subir la foto en https://documentos-alta.test/rodalvino
