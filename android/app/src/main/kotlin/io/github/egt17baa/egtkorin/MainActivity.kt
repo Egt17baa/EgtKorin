@@ -158,6 +158,8 @@ class MainActivity :
                 delete = graph.quarantine::delete,
                 saveAs = graph.saveAsRestore::restore,
                 settle = graph.saveAsRestore::settle,
+                recover = { graph.quarantine.recover() },
+                unfinished = graph.quarantine::unfinished,
             )
         }
     }

@@ -33,7 +33,8 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
  * «Restaurar» and «Borrar», both [ConfirmedButton]s (obscured touches refused, CRY-020; a confirmation every time:
  * `quarantine_confirm_restore_match` for a match, `quarantine_confirm_restore` otherwise, and
  * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
- * tap here [N15]: an alert only highlights its row. The honest limit is always on screen.
+ * tap here [N15]: an alert only highlights its row. The honest limit is always on screen. It says that it is empty only
+ * when there is no row at all: one left half way is not listed, and is counted instead.
  */
 @Composable
 fun QuarantineScreen(
@@ -49,7 +50,8 @@ fun QuarantineScreen(
             item { MessageCard(leftBehindText(state.leftBehind), actions.onDismissLeftBehind) }
         }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
-        if (state.loaded && !state.unreadable && state.items.isEmpty()) {
+        if (state.unfinished > 0) item { NoticeCard(unfinishedText(state.unfinished)) }
+        if (state.loaded && !state.unreadable && state.isEmpty) {
             item { NoticeCard(stringResource(R.string.quarantine_empty)) }
         }
         items(state.items, key = { it.id }) { item ->
@@ -133,6 +135,10 @@ fun restoreConfirmation(item: QuarantineItem): Int {
         else -> R.string.quarantine_confirm_restore
     }
 }
+
+/** Files that are not in the list and whose operation did not end: how many, never where they are. */
+@Composable
+private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quarantine_unfinished, n, n)
 
 /** Task 15 M-a: documents that are not a restored file and are still there, one per restore; the user deletes them. */
 @Composable

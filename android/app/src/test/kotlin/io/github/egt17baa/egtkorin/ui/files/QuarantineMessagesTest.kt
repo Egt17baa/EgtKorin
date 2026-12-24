@@ -242,6 +242,85 @@ class QuarantineMessagesTest {
         }
     }
 
+    // --- What an operation left half way ---
+
+    /** A quarantine whose [rows] are as given; [recover] is what each recovery does, and [left] what it leaves. */
+    private fun halfWay(
+        rows: MutableStateFlow<List<QuarantineEntity>>,
+        left: () -> Int,
+        recover: () -> Unit,
+    ): QuarantineViewModel {
+        val sources =
+            QuarantineSources(
+                rows = rows,
+                restore = { error("made up") },
+                delete = { false },
+                recover = { recover() },
+                unfinished = { left() },
+            )
+        return QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+    }
+
+    @Test
+    fun opening_the_quarantine_recovers_once_each_time_and_so_does_a_failure() {
+        var recoveries = 0
+        val vm = halfWay(MutableStateFlow(listOf(held(ONE))), { 0 }) { recoveries++ }
+        vm.show(null)
+        assertEquals(1, recoveries)
+        vm.show(null)
+        assertEquals(2, recoveries)
+        vm.restore(ONE)
+        assertEquals("a restore that threw", 3, recoveries)
+        vm.delete(ONE)
+        assertEquals("one that was answered", 3, recoveries)
+
+        var failures = 0
+        val failing =
+            halfWay(MutableStateFlow(listOf(held(ONE))), { 0 }) {
+                failures++
+                error("made up")
+            }
+        failing.show(null)
+        assertEquals("no loop", 1, failures)
+        assertEquals("the list is still shown", 1, failing.state.value.items.size)
+    }
+
+    @Test
+    fun a_row_left_half_way_is_counted_and_the_quarantine_is_not_said_to_be_empty() {
+        val shown = MutableStateFlow(QuarantineScreenState())
+        rule.setContent { AuroraTheme { QuarantineScreen(shown.collectAsState().value) } }
+
+        fun draw(vm: QuarantineViewModel) {
+            shown.value = vm.state.value
+            rule.waitForIdle()
+        }
+        val states = listOf(QuarantineState.MOVING, QuarantineState.RESTORING, QuarantineState.DELETING)
+        for (state in states) {
+            val rows = MutableStateFlow(listOf(held(ONE).copy(state = state)))
+            var left = 1
+            val vm = halfWay(rows, { left }) {}
+            vm.show(null)
+            draw(vm)
+            assertTrue("$state", drawn("EgtKorin tiene 1 archivo con una operación sin terminar. Lo intentará"))
+            assertFalse("$state", drawn(EMPTY))
+            rows.value += held(TWO).copy(state = state)
+            left = 2
+            vm.show(null)
+            draw(vm)
+            assertTrue("$state", drawn("EgtKorin tiene 2 archivos con una operación sin terminar."))
+
+            // In flight: neither one nor the other.
+            left = 0
+            vm.show(null)
+            draw(vm)
+            assertFalse("$state", drawn("sin terminar") || drawn(EMPTY))
+
+            rows.value = emptyList()
+            draw(vm)
+            assertTrue("$state", drawn(EMPTY))
+        }
+    }
+
     // --- Messages do not pile up ---
 
     /** A quarantine with [MANY] files of one same name; a delete of one of [failing] says that it could not. */
@@ -299,6 +378,7 @@ class QuarantineMessagesTest {
 
     private companion object {
         const val WAIT_MS = 20_000L
+        const val EMPTY = "La cuarentena está vacía."
         const val HASH_CHARS = 64
         val X = isolated("x.apk")
 

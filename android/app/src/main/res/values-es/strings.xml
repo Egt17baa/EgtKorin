@@ -545,6 +545,11 @@
     <string name="files_detail_not_found">Este archivo no tiene resultado. Puede que se haya movido o borrado.</string>
     <string name="files_action_view_quarantine">Ver en la cuarentena</string>
     <string name="quarantine_empty">La cuarentena está vacía.</string>
+    <plurals name="quarantine_unfinished">
+        <item quantity="one">EgtKorin tiene %1$d archivo con una operación sin terminar. Lo intentará de nuevo cuando vuelvas a abrir esta pantalla.</item>
+        <item quantity="many">EgtKorin tiene %1$d archivos con una operación sin terminar. Lo intentará de nuevo cuando vuelvas a abrir esta pantalla.</item>
+        <item quantity="other">EgtKorin tiene %1$d archivos con una operación sin terminar. Lo intentará de nuevo cuando vuelvas a abrir esta pantalla.</item>
+    </plurals>
     <string name="quarantine_unreadable">No se pudo leer la cuarentena; se vuelve a intentar.</string>
     <string name="quarantine_item_folder">Desde: %1$s</string>
     <string name="quarantine_item_picked">Archivo elegido o compartido, sin carpeta.</string>

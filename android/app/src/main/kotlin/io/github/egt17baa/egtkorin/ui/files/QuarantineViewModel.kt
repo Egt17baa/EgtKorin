@@ -31,8 +31,10 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Where the quarantine screen reads from and what it may do (the app graph's `Quarantine`; tests pass their own). */
+@Suppress("LongParameterList") // One function per thing that it may do.
 class QuarantineSources(
     /** Every quarantine row (Room): may throw. Only `HELD` rows are shown. */
     val rows: Flow<List<QuarantineEntity>>,
@@ -47,6 +49,10 @@ class QuarantineSources(
     val saveAs: suspend (String, Uri) -> SaveAsOutcome = { _, _ -> SaveAsOutcome(null, null, emptyList()) },
     /** `SaveAsRestore.settle`: what a dead process left of a «Guardar como»; the documents that could not go. */
     val settle: suspend () -> List<String> = { emptyList() },
+    /** `Quarantine.recover`: finishes or undoes what an operation left half way. */
+    val recover: suspend () -> Unit = {},
+    /** `Quarantine.unfinished`: how many rows are still half way, with no operation in flight. */
+    val unfinished: suspend () -> Int = { 0 },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -71,6 +77,9 @@ data class QuarantineItem(
 sealed interface QuarantineMessage {
     /** Done as asked: only the latest one is kept. Anything else is shown until dismissed. */
     val isSuccess: Boolean get() = this is Restored || this is Deleted
+
+    /** It threw: something may be left half way. */
+    val isUnknown: Boolean get() = this is DeleteUnknown || this is RestoreUnknown
 
     data class Restored(
         val name: String,
@@ -109,6 +118,10 @@ sealed interface QuarantineMessage {
 data class QuarantineScreenState(
     val loaded: Boolean = false,
     val items: List<QuarantineItem> = emptyList(),
+    /** There are rows that are not listed, of an operation in flight or half way: the quarantine is not empty. */
+    val pending: Boolean = false,
+    /** How many of them are half way, after the recovery and with no operation in flight. */
+    val unfinished: Int = 0,
     /** The held file an alert asked for: highlighted, nothing else ([N15]); null if none or not held. */
     val highlight: String? = null,
     /** A restore or delete is in flight: every button is disabled. */
@@ -123,6 +136,9 @@ data class QuarantineScreenState(
     val leftBehind: List<String> = emptyList(),
 ) {
     val messages: List<QuarantineMessage> get() = said.map { it.message }
+
+    /** No row at all, listed or not. */
+    val isEmpty: Boolean get() = items.isEmpty() && !pending
 }
 
 class QuarantineActions(
@@ -155,8 +171,14 @@ class QuarantineViewModel(
     @Volatile
     private var asked: String? = null
 
+    /** The recovery ran since this model was made: what is half way now is unfinished. */
+    @Volatile
+    private var recovered = false
+    private val counts = AtomicInteger()
+    private var opened = false
+
     init {
-        scope.launch { settle() }
+        scope.launch { recover() }
         scope.launch {
             sources.rows
                 .retryWithBackoff { e ->
@@ -165,18 +187,31 @@ class QuarantineViewModel(
                 }.collect { rows ->
                     val items = rows.filter { it.state == QuarantineState.HELD }.map(::item)
                     mutableState.update { s ->
-                        s.copy(loaded = true, items = items, unreadable = false, highlight = highlightIn(items))
+                        s.copy(
+                            loaded = true,
+                            items = items,
+                            pending = items.size < rows.size,
+                            unfinished = if (items.size < rows.size) s.unfinished else 0,
+                            unreadable = false,
+                            highlight = highlightIn(items),
+                        )
                     }
+                    // Apart: it waits for the operation in flight, and the list does not.
+                    scope.launch { count() }
                 }
         }
     }
 
     /**
      * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. A
-     * message, or the answer still to come of another held file, stays: it names its file.
+     * message, or the answer still to come of another held file, stays: it names its file. What was left half way is
+     * tried again, once each time.
      */
     fun show(id: String?) {
         asked = id
+        // The first opening made this model, and its recovery is running.
+        if (opened) scope.launch { recover() }
+        opened = true
         mutableState.update { it.copy(highlight = highlightIn(it.items)) }
     }
 
@@ -240,6 +275,36 @@ class QuarantineViewModel(
 
     fun dismissLeftBehind() = mutableState.update { it.copy(leftBehind = emptyList()) }
 
+    /** What an operation left half way, then its «Guardar como» documents, and how many are left even so. Once. */
+    @Suppress("TooGenericExceptionCaught") // It is tried again when the quarantine is opened again.
+    private suspend fun recover() {
+        try {
+            sources.recover()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("quarantine: not recovered", e)
+        }
+        recovered = true
+        count()
+        settle()
+    }
+
+    /** Asks how many rows are half way; an answer that another question has overtaken is dropped. */
+    @Suppress("TooGenericExceptionCaught") // Not known: the number said before stays, and «empty» is not said.
+    private suspend fun count() {
+        val mine = counts.incrementAndGet()
+        if (!recovered) return
+        try {
+            val unfinished = if (state.value.pending) sources.unfinished() else 0
+            mutableState.update { if (counts.get() == mine) it.copy(unfinished = unfinished) else it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("quarantine: unfinished operations not counted", e)
+        }
+    }
+
     @Suppress("TooGenericExceptionCaught") // Settling again later is all a failure here asks for.
     private suspend fun settle() {
         try {
@@ -302,6 +367,7 @@ class QuarantineViewModel(
             mutableState.update {
                 it.copy(busy = false, said = it.said.saying(id, message, QuarantineMessage::isSuccess))
             }
+            if (message.isUnknown) recover() else count()
         }
     }
 

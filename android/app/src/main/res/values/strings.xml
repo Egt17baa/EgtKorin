@@ -540,6 +540,10 @@
     <string name="files_detail_not_found">This file has no result. It may have been moved or deleted.</string>
     <string name="files_action_view_quarantine">See it in the quarantine</string>
     <string name="quarantine_empty">The quarantine is empty.</string>
+    <plurals name="quarantine_unfinished">
+        <item quantity="one">EgtKorin has %1$d file with an unfinished operation. It will try again when you open this screen again.</item>
+        <item quantity="other">EgtKorin has %1$d files with an unfinished operation. It will try again when you open this screen again.</item>
+    </plurals>
     <string name="quarantine_unreadable">The quarantine could not be read; trying again.</string>
     <string name="quarantine_item_folder">From: %1$s</string>
     <string name="quarantine_item_picked">Chosen or shared file, with no folder.</string>
