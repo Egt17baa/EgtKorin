@@ -14,7 +14,12 @@ import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -329,6 +334,65 @@ class LinkCheckerTest {
         val native = FakeCheckNative()
         native.onCheck = { throw KorinException("text longer than 64 KiB", KorinErrorKind.LIMIT) }
         assertEquals(CheckResult.Refused(Refusal.TOO_LONG), runBlocking { checker(native).checkText("x") })
+    }
+
+    /** The person leaves twice: the check under way ends by itself, the one that waited never opens. */
+    @Test
+    fun a_check_left_while_it_waits_never_opens() {
+        val native = FakeCheckNative()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        native.onCheck = {
+            started.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+        val checker = checker(native)
+        runBlocking(Dispatchers.Default) {
+            val first = launch { checker.checkText("a.test") }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            first.cancelAndJoin()
+            val second = launch(start = CoroutineStart.UNDISPATCHED) { checker.checkText("b.test") }
+            delay(200)
+            second.cancelAndJoin()
+            release.countDown()
+            assertTrue(checker.checkText("c.test") is CheckResult.Done)
+        }
+        assertEquals(listOf("a.test", "c.test"), native.texts)
+        assertEquals(listOf(1L, 2L), native.closed)
+    }
+
+    /** What the engine still owes to a check that was left is not taken out of the next one's time. */
+    @Test
+    fun the_time_of_a_check_starts_when_the_one_before_ends() {
+        val native = FakeCheckNative()
+        val started = CountDownLatch(1)
+        native.onCheck = {
+            val first = started.count == 1L
+            started.countDown()
+            Thread.sleep(if (first) 1_500 else 1_200)
+        }
+        val checker = checker(native, waitMs = 2_000)
+        val result =
+            runBlocking(Dispatchers.Default) {
+                val left = launch { checker.checkText("a.test") }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                left.cancelAndJoin()
+                checker.checkText("b.test")
+            }
+        assertTrue("$result", result is CheckResult.Done)
+    }
+
+    /** Behind an engine that never answers nobody waits for ever. */
+    @Test
+    fun a_check_behind_one_that_never_ends_is_timed_out_and_never_opens() {
+        val native = FakeCheckNative()
+        val release = CountDownLatch(1)
+        native.onCheck = { release.await(10, TimeUnit.SECONDS) }
+        val checker = checker(native, waitMs = 200)
+        val results = runBlocking { List(2) { checker.checkText("x.test") } }
+        assertEquals(List(2) { CheckResult.Refused(Refusal.TIMED_OUT) }, results)
+        assertEquals(1, native.configs.size)
+        release.countDown()
     }
 
     @Test

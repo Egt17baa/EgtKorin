@@ -1322,7 +1322,8 @@ para no quitar tiempo a las tarjetas) y el final. Cuando ha pasado, lo que queda
 elementos que quedan salen sin comprobar con `time_limit`, y el informe también lleva `time_limit`: nunca es completo. `more` no cuenta lo
 que no se leyó. No lo mira la clasificación de un QR: reparte en campos como mucho 4 096 bytes, dentro ya del
 plazo, y no busca nada en ellos. La espera de la app (3 000 + 2 000 ms, Tarea 20)
-cubre apertura, comprobación y cierre; la apertura con listas de tamaño real tiene su propia cota
+cubre apertura, comprobación y cierre, y cuenta desde que le toca a esa comprobación (van de una en una; esperar el
+turno tiene la misma cota, aparte): una comprobación que la persona dejó a medias no quita tiempo a la siguiente; la apertura con listas de tamaño real tiene su propia cota
 (≤ 2 000 ms, Tarea 24).
 
 ### Informe

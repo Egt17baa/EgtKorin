@@ -19,6 +19,7 @@ import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,7 @@ import java.io.InputStream
 /** The engine's budget for one check (docs/formats.md, «Plazo y apertura»): it starts inside the check call. */
 const val CHECK_BUDGET_MS = 3_000L
 
-/** How long the app waits for open, check and close together: the budget and 2 000 ms for the rest. */
+/** How long the app waits for open, check and close together, once its turn came: the budget and 2 000 ms more. */
 const val CHECK_WAIT_MS = CHECK_BUDGET_MS + 2_000L
 
 /** The largest text the engine checks: 65 536 bytes of UTF-8 (more is refused, never cut). */
@@ -96,8 +97,10 @@ class ApkCheckerAssets(
  * user's exceptions and the assets **of that moment**, checks, and closes it in `finally`: nothing is kept between
  * checks, and nothing of the text is stored or logged. It does not look at the filter's settings: it works with the
  * filter off or a category switched off (§11 bis.3). Checks run one at a time on [dispatcher] (the lists, the
- * exceptions and the assets are read on [io]); the caller waits at most [waitMs] ([CHECK_WAIT_MS]) and then gets
- * [Refusal.TIMED_OUT], while the check left behind still closes its context when the engine returns.
+ * exceptions and the assets are read on [io]); the caller waits at most [waitMs] ([CHECK_WAIT_MS]) for its check, from
+ * the moment its turn comes, and at most as long again for that turn, and then gets [Refusal.TIMED_OUT]. A check left
+ * behind (out of time, or its caller was cancelled) never opens a context if it had not; once in the engine nothing
+ * stops it before its own budget ([CHECK_BUDGET_MS]), and it still closes its context.
  */
 @Suppress("LongParameterList") // Each is one source of the check's moment, or a wait the tests shorten.
 class LinkChecker(
@@ -138,10 +141,22 @@ class LinkChecker(
         run: (Long) -> String,
     ): CheckResult {
         if (utf8Bytes(input) > maxBytes) return CheckResult.Refused(Refusal.TOO_LONG)
-        val job = scope.async { serial.withLock { runContained(run) } }
-        val result = withTimeoutOrNull(waitMs) { job.await() }
-        if (result == null) job.cancel() // not started yet: it never opens; started: it finishes and closes
-        return result ?: CheckResult.Refused(Refusal.TIMED_OUT)
+        val turn = CompletableDeferred<Unit>()
+        val job =
+            scope.async {
+                serial.withLock {
+                    turn.complete(Unit)
+                    runContained(run)
+                }
+            }
+        try {
+            // Apart, so that what the engine still owes to a check that was left is not taken out of this one's time.
+            val started = withTimeoutOrNull(waitMs) { turn.await() } != null
+            val result = if (started) withTimeoutOrNull(waitMs) { job.await() } else null
+            return result ?: CheckResult.Refused(Refusal.TIMED_OUT)
+        } finally {
+            job.cancel() // done: nothing; not opened yet: it never opens; in the engine: it finishes and closes
+        }
     }
 
     @Suppress("TooGenericExceptionCaught") // Whatever the engine or a store throws is a failed check, never a result.
