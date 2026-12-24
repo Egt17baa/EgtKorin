@@ -1775,7 +1775,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `RECONCILE` hacen lo mismo y **nunca reconcilian**: en el arranque de la secuencia guardada,
     `changedSince(secuencia)` y `scanPackages(nombres)` (si la lectura falla, se registra y la secuencia se queda);
     en otro arranque, solo un ancla nueva y el arranque, en una escritura, sin analizar nada (lo que falta es de la
-    primera pasada); no se aplica la regla de 24 h; y después la repuntuación de las capacidades activas. Así abrir la
+    primera pasada), salvo con la primera pasada en pausa: entonces, antes de esa escritura, `scanPackages` de las apps
+    instaladas o actualizadas desde la pausa (`lastUpdateTime`), porque una app nueva no es parte de lo que se pausó y
+    la pasada puede no seguir nunca; no se aplica la regla de 24 h; y después la repuntuación de las capacidades activas. Así abrir la
     app sigue viendo una app instalada hace un minuto. **Un cursor ilegible no es la ventana**: `CHANGES` y
     `RECONCILE` reconcilian como fuera de ella (si no, un cursor que nunca se pudiera leer pararía toda
     reconciliación).

@@ -91,7 +91,13 @@ private class AppsDouble(
     var changed: (Int) -> ChangedPackages? = { null }
     var caps = ActiveCapabilities(emptySet(), emptySet(), emptySet())
 
-    override fun summaries(): List<AppSummary> = error("the runner never lists the apps")
+    /** Only the paused window on another boot lists the apps. */
+    var installed: (() -> List<AppSummary>)? = null
+
+    override fun summaries(): List<AppSummary> {
+        calls += "summaries"
+        return checkNotNull(installed) { "the runner does not list the apps here" }()
+    }
 
     override fun capabilities(): ActiveCapabilities = caps
 
@@ -379,6 +385,11 @@ class ScanModeRunnerTest {
 
     // ---- CHANGES and RECONCILE before the first scan (director decisions 4, Task 11 fix round 1) ----
 
+    private fun app(
+        name: String,
+        updated: Long,
+    ) = AppSummary(name, 1L, updated, listOf("/data/app/$name/base.apk"), system = false)
+
     /** The first scan not done yet, the cursor readable: "the window". */
     private fun firstScanPending(
         sequence: Int? = null,
@@ -418,6 +429,44 @@ class ScanModeRunnerTest {
             apps.changed = { null }
             assertTrue(runner.run(ScanMode.CHANGES))
             assertEquals("null: nothing changed", listOf("changedSince(9)"), calls)
+        }
+
+    /**
+     * Paused by the person, a new app is still looked at: on this boot Android names it, and after a restart it is one
+     * installed or updated since the pause. Never the apps that were there: those wait for «Reanudar».
+     */
+    @Test
+    fun a_new_app_is_scanned_after_a_restart_while_the_first_scan_is_paused() =
+        runTest {
+            for (mode in listOf(ScanMode.CHANGES, ScanMode.RECONCILE)) {
+                calls.clear()
+                queue.scanned.clear()
+                val paused = now - DAY
+                cursor.state.value = ScanCursor(sequence = 7, bootCount = 4, firstScanPausedMs = paused)
+                apps.changed = { ChangedPackages(3, listOf("named by Android at every start")) }
+                apps.installed = { listOf(app("old", paused - 1), app("new", paused), app("later", now)) }
+
+                assertTrue(runner.run(mode))
+
+                assertEquals(listOf(listOf("new", "later") to false), queue.scanned)
+                val order = listOf("changedSince(0)", "summaries", "scan", "write")
+                assertEquals("the anchor read first and kept last", order, calls)
+                assertEquals(ScanCursor(sequence = 3, bootCount = 5, firstScanPausedMs = paused), cursor.state.value)
+            }
+        }
+
+    @Test
+    fun a_new_app_that_could_not_be_scanned_in_the_pause_is_tried_again() =
+        runTest {
+            cursor.state.value = ScanCursor(sequence = 7, bootCount = 4, firstScanPausedMs = now - DAY)
+            apps.changed = { ChangedPackages(3, emptyList()) }
+            apps.installed = { listOf(app("new", now)) }
+            queue.failure = IllegalStateException("room failed")
+            val before = cursor.state.value
+
+            assertFalse(runner.run(ScanMode.CHANGES))
+
+            assertEquals(before, cursor.state.value)
         }
 
     @Test

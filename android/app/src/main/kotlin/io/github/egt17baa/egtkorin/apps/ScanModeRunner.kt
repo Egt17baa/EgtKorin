@@ -104,9 +104,10 @@ class ScanModeRunner(
 
     /**
      * `CHANGES` and `RECONCILE` in the window: never a reconcile, and no daily rule. On the stored sequence's boot, the
-     * changed packages (a read that fails is logged and keeps the sequence); on another boot only a new anchor and the
-     * boot count, in one write, and nothing scanned: what is not scanned yet belongs to the first pass. Then the
-     * re-score of the apps with an active capability.
+     * changed packages (a read that fails is logged and keeps the sequence); on another boot a new anchor and the boot
+     * count, in one write, and nothing scanned: what is not scanned yet belongs to the first pass. But a pass that the
+     * person paused may never go on, and a new app is not part of what was paused: then the apps installed or updated
+     * since the pause are scanned, before that write. Then the re-score of the apps with an active capability.
      */
     private suspend fun beforeFirstScan(stored: ScanCursor) {
         val boot = apps.bootCount()
@@ -115,6 +116,10 @@ class ScanModeRunner(
             scanChanged(sequence)
         } else {
             val anchor = apps.anchor()
+            stored.firstScanPausedMs?.let { paused ->
+                val names = apps.summaries().filter { it.lastUpdateTime >= paused }.map { it.packageName }
+                if (names.isNotEmpty()) scanner.scanPackages(names)
+            }
             write { it.copy(sequence = anchor, bootCount = boot) }
         }
         rescoreActive()
