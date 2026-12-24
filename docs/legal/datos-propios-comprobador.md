@@ -33,7 +33,10 @@
        responden servidores de nombres que están bajo un dominio oficial de la marca, o los mismos servidores propios del
        titular que responden un dominio oficial; o un certificado de los registros públicos de certificados, emitido
        para el titular o con un dominio oficial como nombre principal, cubre a la vez un dominio oficial y el dominio.
-       No valen los servidores ni los certificados que un proveedor comparte entre clientes. La fila dice qué registro es;
+       No valen los servidores ni los certificados que un proveedor comparte entre clientes. La fila dice qué registro es.
+       No basta con que el registro del dominio delegue en los servidores del titular: tienen que responder por la zona,
+       porque quien registra un dominio elige a qué servidores apunta. Si el dominio no tiene web propia, la página de la fila
+       es la del titular, y la prueba es la respuesta de los servidores en la fecha indicada;
      - **verificación indirecta**, cuando la página de inicio pide una verificación anti-bots y no hay otra página
        legible: el dominio sirve en `/.well-known/security.txt` una línea que nombra al titular, que la fila cita
        literal. Cada dominio verificado así se contrasta además con una pasada de cobertura sobre la lista de
@@ -290,7 +293,6 @@
 | `facebook` | `supportfacebook.com` | <https://www.facebook.com/> | 2026-12-24 | la zona de supportfacebook.com la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
 | `facebook` | `facebooksupport.net` | <https://facebooksupport.net/> | 2026-12-24 | la zona la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com; además, redirige a www.facebook.com/help |
 | `facebook` | `facebooksupport.org` | <https://www.facebook.com/> | 2026-12-24 | la zona de facebooksupport.org la responden a, b, c y d.ns.facebook.com, los mismos que responden facebook.com |
-| `facebook` | `supportfacebook.net` | <https://www.facebook.com/> | 2026-12-24 | el registro de supportfacebook.net la delega en a, b, c y d.ns.facebook.com, los mismos que responden facebook.com; sin web en la fecha |
 | `instagram` | `instagram.com` | <https://www.instagram.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `whatsapp` | `whatsapp.com` | <https://www.whatsapp.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título; «© WhatsApp LLC» |
 | `tiktok` | `tiktok.com` | <https://www.tiktok.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -646,7 +648,7 @@
 | `movistar` | `movistar.com.ve` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.ve |
 | `netflix` | `netflix.shop` | <https://www.netflix.com/> | 2026-12-22 | la página del titular en www.netflix.com contiene la dirección https://netflix.shop/ |
 | `netflix` | `netflix.net` | <https://jobs.netflix.com/> | 2026-12-22 | la página del titular en jobs.netflix.com enlaza a explore.jobs.netflix.net |
-| `netflix` | `accountnetflix.com` | <https://accountnetflix.com/> | 2026-12-24 | la zona la responden, entre otros, r1 y r2.ns.netflix.net; además, redirige a www.netflix.com |
+| `netflix` | `accountnetflix.com` | <https://accountnetflix.com/> | 2026-12-24 | la zona la responden servidores bajo netflix.net, dominio oficial (r1 a r6.ns.netflix.net); además, redirige a www.netflix.com |
 | `octopus-energy` | `octopusenergy.co.jp` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.co.jp/ |
 | `octopus-energy` | `octopusenergy.com` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.com/ |
 | `octopus-energy` | `octopusenergy.de` | <https://octopusenergy.es/> | 2026-12-22 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.de/ |

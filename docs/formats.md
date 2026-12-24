@@ -646,8 +646,8 @@ en este orden:
   `microsoftsecure`, `microsoftsupport`, `microsoftverify`, `naturgyclientes`, `office365support`,
   `particularesabanca`, `paypalaccount`, `paypalsecure`, `paypalsupport`, `paypalverify`, `renuevamovistar`,
   `repsolfacturas`, `santandercuenta`, `securefacebook`, `securehotmail`, `securemicrosoft`, `securepaypal`,
-  `seguridadsantander`, `seguroabanca`, `soportemicrosoft`, `supportinstagram`, `supportlinkedin`,
-  `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`, `verifyhotmail`, `verifyinstagram`,
+  `seguridadsantander`, `seguroabanca`, `soportemicrosoft`, `supportfacebook`, `supportinstagram`,
+  `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`, `verifyhotmail`, `verifyinstagram`,
   `verifypaypal`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`, `whatsappsupport`, `whatsappverify`
   (solo la forma escrita aquí: en el otro orden, si no está también aquí, sí dan señal). Todos esos nombres,
   si son falsos, no se ven por este motivo; tampoco `dgt` pegado a una palabra (`dgtmulta.test`,

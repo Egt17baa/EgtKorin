@@ -803,6 +803,7 @@ const NOT_JOINED_PARTS: &[&str] = &[
     "seguridadsantander",
     "seguroabanca",
     "soportemicrosoft",
+    "supportfacebook",
     "supportinstagram",
     "supportlinkedin",
     "supportmicrosoft",
