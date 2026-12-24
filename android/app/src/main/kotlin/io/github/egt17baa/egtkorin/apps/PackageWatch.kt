@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
  * watch's service starts a little later, and an install in between must be heard.
  *
  * [startCollector] runs before the receiver is registered: an event that nobody collects is lost.
+ *
+ * A registration that fails is tried again after each of [RETRY_MS] while a service still holds it.
  */
 class PackageWatch(
     private val context: Context,
@@ -29,6 +31,7 @@ class PackageWatch(
     private val holders = mutableSetOf<Any>()
     private var receiver: PackageChangeReceiver? = null
     private var removal: Job? = null
+    private var retry: Job? = null
 
     /** [holder] runs from now on; again, for one that already holds it, only tries a registration that failed. */
     @Synchronized
@@ -37,9 +40,29 @@ class PackageWatch(
         removal?.cancel()
         removal = null
         if (receiver != null) return
+        retry?.cancel()
+        register(failed = 0)
+    }
+
+    /** With the lock held. [failed]: how many of the [RETRY_MS] were already waited for. */
+    private fun register(failed: Int) {
         contained("collector", startCollector)
         val new = PackageChangeReceiver(onEvent)
-        if (contained("registration") { PackageChangeReceiver.register(context, new) }) receiver = new
+        if (contained("registration") { PackageChangeReceiver.register(context, new) }) {
+            receiver = new
+            return
+        }
+        val wait = RETRY_MS.getOrNull(failed) ?: return
+        retry =
+            scope.launch {
+                delay(wait)
+                registerIfHeld(failed + 1)
+            }
+    }
+
+    @Synchronized
+    private fun registerIfHeld(failed: Int) {
+        if (receiver == null && holders.isNotEmpty()) register(failed)
     }
 
     /** [holder] ended; one that does not hold it changes nothing. */
@@ -78,5 +101,11 @@ class PackageWatch(
     companion object {
         /** More than Android gives a service to enter the foreground (some ten seconds). */
         const val HANDOVER_MS = 15_000L
+
+        /**
+         * The waits before each new try of a registration that failed, then none: the next service to start tries
+         * again. Waits of a coroutine, which do not wake a phone that sleeps.
+         */
+        internal val RETRY_MS = listOf(5_000L, 30_000L, 120_000L, 600_000L)
     }
 }

@@ -1859,7 +1859,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `PackageWatch` arranca antes el colector que entrega `packageEvents` a la cola (ya suscrito cuando se registra el
     receptor: un evento sin colector se pierde), también en un proceso que Android rehace sin abrir ninguna pantalla.
     Lo quita 15 s (`HANDOVER_MS`) después de que acabe el último servicio, si no ha llegado otro: al apagar el filtro,
-    el servicio de la vigilancia empieza un poco después, y lo instalado entre medias también se oye. Se registra con
+    el servicio de la vigilancia empieza un poco después, y lo instalado entre medias también se oye. Si Android niega el
+    registro, se prueba otra vez a los 5 s, 30 s, 2 min y 10 min (`RETRY_MS`) mientras siga alguno de los servicios, y
+    después solo cuando arranque otro; mientras tanto los cambios los ve la vuelta `CHANGES`. Se registra con
     `RECEIVER_NOT_EXPORTED` siempre (`ContextCompat.registerReceiver`; son difusiones protegidas del sistema). `onReceive`
     solo llama a `AppGraph.emitPackageEvent`, sin E/S ni `goAsync`, y contiene sus excepciones:
     `PACKAGE_ADDED` y `PACKAGE_REPLACED` ⇒ `Changed`, `PACKAGE_FULLY_REMOVED` ⇒ `Removed`; un `PACKAGE_ADDED` con

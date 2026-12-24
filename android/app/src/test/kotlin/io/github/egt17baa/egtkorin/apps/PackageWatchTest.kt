@@ -3,8 +3,13 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -123,6 +128,70 @@ class PackageWatchTest {
             watch.release(filter)
             pass(PackageWatch.HANDOVER_MS + 1)
             assertEquals(1, receivers())
+        }
+
+    /** The application with [failures] registrations that Android refuses first. */
+    private inner class Refusing(
+        var failures: Int,
+    ) : ContextWrapper(context) {
+        var asked = 0
+
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?,
+            filter: IntentFilter?,
+            permission: String?,
+            scheduler: Handler?,
+            flags: Int,
+        ): Intent? {
+            asked++
+            check(failures-- <= 0) { "refused" }
+            return super.registerReceiver(receiver, filter, permission, scheduler, flags)
+        }
+    }
+
+    private fun TestScope.watch(on: Context) = PackageWatch(on, backgroundScope, {}) { log += it.packageName }
+
+    @Test
+    fun a_refused_registration_is_tried_again_while_a_service_runs() =
+        runTest {
+            val refusing = Refusing(failures = 2)
+            val watch = watch(refusing)
+            watch.hold(files)
+            assertEquals(0, receivers())
+            pass(PackageWatch.RETRY_MS[0] + 1)
+            assertEquals(0, receivers())
+            pass(PackageWatch.RETRY_MS[1] + 1)
+            assertEquals(1, receivers())
+            install("one")
+            assertEquals(listOf("one"), events())
+            pass(PackageWatch.RETRY_MS.sum())
+            assertEquals("no more once it is in place", 3, refusing.asked)
+        }
+
+    @Test
+    fun the_tries_are_few_wait_longer_each_time_and_start_again_with_the_next_service() =
+        runTest {
+            assertEquals(PackageWatch.RETRY_MS.sorted().distinct(), PackageWatch.RETRY_MS)
+            val refusing = Refusing(failures = Int.MAX_VALUE)
+            val watch = watch(refusing)
+            watch.hold(files)
+            pass(PackageWatch.RETRY_MS.sum() * 10)
+            assertEquals(1 + PackageWatch.RETRY_MS.size, refusing.asked)
+            refusing.failures = 0
+            watch.hold(filter)
+            assertEquals(1, receivers())
+        }
+
+    @Test
+    fun with_no_service_left_nothing_is_tried() =
+        runTest {
+            val refusing = Refusing(failures = 1)
+            val watch = watch(refusing)
+            watch.hold(files)
+            watch.release(files)
+            pass(PackageWatch.RETRY_MS.sum() + PackageWatch.HANDOVER_MS)
+            assertEquals(1, refusing.asked)
+            assertEquals(0, receivers())
         }
 
     @Test
