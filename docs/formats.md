@@ -619,8 +619,8 @@ en este orden:
   (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto solo
   una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras detrás o sin ellas
   (`ejemploverifica24.test`). Solo cuentan los tokens de **6** caracteres o más, y entre los más cortos
-  `bbva`, `bizum`, `dgt` y `seur`, que son uno de los nombres de la marca (`names` o `names_cased`) escrito
-  sin espacios. Nunca por parecido, y nunca en la ruta. Las palabras: `acceso`, `accesos`, `account`,
+  `bbva`, `bizum` y `seur`, que son uno de los nombres de la marca (`names` o `names_cased`) escrito sin
+  espacios. Nunca por parecido, y nunca en la ruta. Las palabras: `acceso`, `accesos`, `account`,
   `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`, `aduanas`, `atencion`, `aviso`, `avisos`,
   `bloqueo`, `clave`, `claves`, `cliente`, `clientes`, `confirma`, `confirmar`, `cuenta`, `cuentas`,
   `datos`, `denuncia`, `denuncias`, `desbloqueo`, `devolucion`, `devoluciones`, `entrega`, `entregas`,
@@ -638,16 +638,17 @@ en este orden:
   `twitter`, `vodafone`. Partes que tampoco dan señal, porque ese nombre ya lo tiene alguien, que puede ser
   la propia marca, con web o sin ella: `abancacuenta`, `abancatarjetas`, `accountpaypal`, `aduanascorreos`,
   `airbnbsupport`, `cetelemclientes`, `clientesantander`, `clientescofidis`, `clientesnaturgy`,
-  `cuentaabanca`, `cuentasabanca`, `dgtsupport`, `dropboxsupport`, `enviosdhlexpress`, `facturawhatsapp`,
+  `cuentaabanca`, `cuentasabanca`, `dropboxsupport`, `enviosdhlexpress`, `facturawhatsapp`,
   `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`, `instagramsupport`,
   `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`, `microsoftsupport`,
-  `microsoftverify`, `naturgyclientes`, `notificacionesdgt`, `office365support`, `paypalsupport`,
-  `paypalverify`, `renuevamovistar`, `santandercuenta`, `securehotmail`, `seguridadsantander`,
-  `seguroabanca`, `soportemicrosoft`, `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `tramitedgt`,
-  `verificawhatsapp`, `verifyhotmail`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`,
-  `whatsappverify` (solo la forma escrita aquí: en el otro orden, si no está también aquí, sí dan señal).
-  Todos esos nombres, si son falsos, no se ven por este motivo; tampoco se ve el nombre en medio, ni pegado
-  a una palabra que no está en la lista.
+  `microsoftverify`, `naturgyclientes`, `office365support`, `paypalsupport`, `paypalverify`,
+  `renuevamovistar`, `santandercuenta`, `securehotmail`, `seguridadsantander`, `seguroabanca`,
+  `soportemicrosoft`, `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`,
+  `verifyhotmail`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`, `whatsappverify` (solo la forma
+  escrita aquí: en el otro orden, si no está también aquí, sí dan señal). Todos esos nombres, si son falsos,
+  no se ven por este motivo; tampoco `dgt` pegado a una palabra (`dgtmulta.test`, `multasdgt.test`), porque
+  sus tres letras están en los nombres de varios sitios que no son de la marca; tampoco se ve el nombre en
+  medio, ni pegado a una palabra que no está en la lista.
   Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es

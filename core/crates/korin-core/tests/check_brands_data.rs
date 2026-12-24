@@ -197,7 +197,6 @@ const JOINED: &[&str] = &[
     "correosexpress",
     "cttexpress",
     "deutschebank",
-    "dgt",
     "dhlexpress",
     "dhlparcel",
     "docusign",
@@ -291,6 +290,9 @@ fn joined_names_that_are_left_out_are_silent() {
         "sepeinfo.test",
         "vodafoneclientes.test",
         "ayudafacebook.test",
+        "multasdgt.test",
+        "dgtmulta.test",
+        "sededgt24.test",
     ] {
         assert!(!names_a_brand(host, &lists), "{host}");
     }
@@ -321,7 +323,6 @@ fn the_parts_left_out_one_by_one_are_silent() {
         "clientesnaturgy",
         "cuentaabanca",
         "cuentasabanca",
-        "dgtsupport",
         "dropboxsupport",
         "enviosdhlexpress",
         "facturawhatsapp",
@@ -337,7 +338,6 @@ fn the_parts_left_out_one_by_one_are_silent() {
         "microsoftsupport",
         "microsoftverify",
         "naturgyclientes",
-        "notificacionesdgt",
         "office365support",
         "paypalsupport",
         "paypalverify",
@@ -350,7 +350,6 @@ fn the_parts_left_out_one_by_one_are_silent() {
         "supportlinkedin",
         "supportmicrosoft",
         "tarjetasabanca",
-        "tramitedgt",
         "verificawhatsapp",
         "verifyhotmail",
         "whatsappaccount",
@@ -374,7 +373,6 @@ fn the_parts_left_out_one_by_one_are_silent() {
         "bbvaseguridad24.test",
         "pagosbizum.test",
         "seurentrega.test",
-        "multasdgt.test",
         "soportewhatsapp.test",
     ] {
         assert!(names_a_brand(host, &lists), "{host}");

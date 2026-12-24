@@ -722,7 +722,7 @@ const MIN_JOINED_TOKEN_CHARS: usize = 6;
 
 /// The shorter tokens that are read joined to a word: the names they make with [`JOINED_WORDS`]
 /// were looked for one by one.
-const SHORT_JOINED_TOKENS: &[&str] = &["bbva", "bizum", "dgt", "seur"];
+const SHORT_JOINED_TOKENS: &[&str] = &["bbva", "bizum", "seur"];
 
 /// Tokens that are never read joined to a word: as ordinary words, places and surnames, or in names
 /// of many kinds, they are at an end of names that have nothing to do with the brand.
@@ -765,7 +765,6 @@ const NOT_JOINED_PARTS: &[&str] = &[
     "clientesnaturgy",
     "cuentaabanca",
     "cuentasabanca",
-    "dgtsupport",
     "dropboxsupport",
     "enviosdhlexpress",
     "facturawhatsapp",
@@ -781,7 +780,6 @@ const NOT_JOINED_PARTS: &[&str] = &[
     "microsoftsupport",
     "microsoftverify",
     "naturgyclientes",
-    "notificacionesdgt",
     "office365support",
     "paypalsupport",
     "paypalverify",
@@ -794,7 +792,6 @@ const NOT_JOINED_PARTS: &[&str] = &[
     "supportlinkedin",
     "supportmicrosoft",
     "tarjetasabanca",
-    "tramitedgt",
     "verificawhatsapp",
     "verifyhotmail",
     "whatsappaccount",
