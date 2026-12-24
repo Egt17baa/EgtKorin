@@ -50,6 +50,28 @@ data class MoveMessage(
     val outcome: FileMoveOutcome,
 )
 
+/** All of it done; a file that may also still be in the app it comes from is left for the user to see to. */
+internal val MoveMessage.isSuccess: Boolean get() = outcome is FileMoveOutcome.Moved && !outcome.sourceLeft
+
+/** [message], said of [file]: whatever tells that file from any other, never its name alone. */
+data class Said<out M>(
+    val file: Any,
+    val message: M,
+)
+
+/**
+ * This list with [message] of [file] at its end, in the place of the older one of the same file. A success also takes
+ * the place of the earlier successes; anything else stays until it is closed or its own file has a new answer.
+ */
+internal fun <M> List<Said<M>>.saying(
+    file: Any,
+    message: M,
+    isSuccess: (M) -> Boolean,
+): List<Said<M>> = without(file).filterNot { isSuccess(message) && isSuccess(it.message) } + Said(file, message)
+
+/** This list without what was said of [file]. */
+internal fun <M> List<Said<M>>.without(file: Any): List<Said<M>> = filterNot { it.file == file }
+
 /** The sentence of [message], which names its file. */
 @Composable
 internal fun moveSentence(message: MoveMessage): String {
@@ -68,5 +90,5 @@ internal fun LazyListScope.lateMoves(
     }
 }
 
-/** This list without [closed] itself: an equal message of another move stays. */
-internal fun List<MoveMessage>.closing(closed: MoveMessage): List<MoveMessage> = filterNot { it === closed }
+/** This list without [closed] itself: an equal message of another file stays. */
+internal fun <M> List<Said<M>>.closing(closed: M): List<Said<M>> = filterNot { it.message === closed }

@@ -46,8 +46,8 @@ data class PickedResultState(
     val moving: Uri? = null,
     /** What the last move of each file shown did, drawn with its own card, until the user closes it. */
     val said: Map<Uri, MoveMessage> = emptyMap(),
-    /** What the moves of files of earlier batches did, by their names, until the user closes them. */
-    val late: List<MoveMessage> = emptyList(),
+    /** What the moves of earlier batches did: the latest of each file, of the successes only the last ([saying]). */
+    val saidLate: List<Said<MoveMessage>> = emptyList(),
     /** The files moved to the quarantine from this screen. */
     val moved: Set<Uri> = emptySet(),
     /** The installed hash list's generation and the sources its signed manifest names (Task 23b). */
@@ -55,6 +55,14 @@ data class PickedResultState(
     /** The hash list generation installed when this batch began (`generated_at`); null: none, or not read. */
     val batchListAt: Long? = null,
 ) {
+    /** The messages of [saidLate], by their files' names. */
+    val late: List<MoveMessage> get() = saidLate.map { it.message }
+
+    internal fun sayingLate(
+        uri: Uri,
+        message: MoveMessage,
+    ) = copy(saidLate = saidLate.saying(uri, message, MoveMessage::isSuccess))
+
     /**
      * What a known match names as its list's sources: those of the installed generation only if the batch's matches
      * were made with it (review M-4); empty: none known, the sentence without them (Task 23b).
@@ -118,7 +126,10 @@ class PickedResultViewModel(
                         scanning = true,
                         total = total,
                         hashKnown = it.hashKnown,
-                        late = it.late + it.said.values,
+                        saidLate =
+                            it.said.entries
+                                .fold(it) { all, (uri, message) -> all.sayingLate(uri, message) }
+                                .saidLate,
                     )
                 }.batch
         batch =
@@ -167,9 +178,10 @@ class PickedResultViewModel(
             mutableState.update {
                 if (it.batch == shown.batch) {
                     val moved = if (outcome is FileMoveOutcome.Moved) it.moved + uri else it.moved
-                    it.copy(moving = null, said = it.said + (uri to message), moved = moved)
+                    val late = it.saidLate.without(uri)
+                    it.copy(moving = null, said = it.said + (uri to message), saidLate = late, moved = moved)
                 } else {
-                    it.copy(late = it.late + message)
+                    it.sayingLate(uri, message)
                 }
             }
         }
@@ -194,7 +206,7 @@ class PickedResultViewModel(
 
     fun dismissMessage(uri: Uri) = mutableState.update { it.copy(said = it.said - uri) }
 
-    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(late = it.late.closing(message)) }
+    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(saidLate = it.saidLate.closing(message)) }
 
     fun close() = scope.cancel()
 

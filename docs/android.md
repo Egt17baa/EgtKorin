@@ -2339,11 +2339,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   resultados lleva el número de su tanda; una tanda nueva quita en el acto las tarjetas de la anterior. En la ficha, el
   mensaje va con la fila (hash, tamaño, fecha, inodo) por la que se pidió. Si la respuesta llega con otro archivo en
   pantalla, o el usuario pasa a otro sin cerrar el mensaje, se dice aparte, bajo «Sobre un archivo que pediste mover
-  antes». En la cuarentena cada mensaje nombra su archivo, también si se abrió el aviso de otro. Ningún mensaje quita a
-  otro, salvo que se pida mover otra vez el mismo archivo; se quedan hasta que el usuario los cierra, también al girar
-  el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al mover, borrar
-  o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha podido confirmar,
-  no que el archivo siga donde estaba o en la cuarentena.
+  antes». En la cuarentena cada mensaje nombra su archivo, también si se abrió el aviso de otro. Para que no se
+  amontonen (`saying`, en `MoveMessages`), de lo que salió bien (borrado, restaurado, movido) se queda solo lo último;
+  un fallo, un «no se ha podido confirmar» o un movido que puede seguir también en su app de origen se quedan, uno por
+  archivo, hasta que el usuario los cierra o el mismo archivo tiene otra respuesta: lo que sale bien con un archivo
+  nunca quita el fallo de otro. El archivo se distingue por su fila o su documento, no por su nombre. Se quedan también
+  al girar el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al
+  mover, borrar o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha
+  podido confirmar, no que el archivo siga donde estaba o en la cuarentena.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
   `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
   tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el

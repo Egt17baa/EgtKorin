@@ -752,7 +752,7 @@ class FilesScreensTest {
         showQuarantine(
             QuarantineScreenState(
                 loaded = true,
-                messages = listOf(QuarantineMessage.Kept("factura.pdf", RestoreResult.Kept.FOLDER_UNAVAILABLE)),
+                said = listOf(Said(id, QuarantineMessage.Kept("factura.pdf", RestoreResult.Kept.FOLDER_UNAVAILABLE))),
             ),
         )
         lazy("factura.pdf")

@@ -65,8 +65,8 @@ data class FileDetailState(
     val moving: Boolean = false,
     /** What the last move did, of [about]; the screen draws [shownOutcome]. */
     val outcome: FileMoveOutcome? = null,
-    /** The answers of files not shown now, by their names, until the user closes them. */
-    val late: List<MoveMessage> = emptyList(),
+    /** The answers of files not shown now: the latest of each one, and of the successes only the last ([saying]). */
+    val saidLate: List<Said<MoveMessage>> = emptyList(),
     /** The row that [moving] or [outcome] is about, as it was when the move was asked. */
     val about: FileScanResultEntity? = null,
     /** [about]'s row went: the next one at this path is another file. */
@@ -88,6 +88,9 @@ data class FileDetailState(
     /** [outcome] while the row shown (or gone) is the file that it is about: never beside another one at its path. */
     val shownOutcome: FileMoveOutcome?
         get() = outcome.takeIf { row == null || (about != null && sameFile(row, about)) }
+
+    /** The messages of [saidLate], by their files' names. */
+    val late: List<MoveMessage> get() = saidLate.map { it.message }
 
     /** [shownOutcome] with the name that its file had when the move was asked. */
     val shownMessage: MoveMessage?
@@ -120,9 +123,14 @@ data class FileDetailState(
 
     /** Nothing is asked nor said beside the file shown; an answer that the user did not close goes to [late]. */
     internal fun forgotten(): FileDetailState {
-        val open = outcome?.let { said -> about?.let { MoveMessage(nameOf(it), said) } }
-        return copy(moving = false, outcome = null, about = null, left = false, late = late + listOfNotNull(open))
+        val saidLate = if (outcome != null && about != null) sayingLate(about, outcome) else saidLate
+        return copy(moving = false, outcome = null, about = null, left = false, saidLate = saidLate)
     }
+
+    private fun sayingLate(
+        of: FileScanResultEntity,
+        said: FileMoveOutcome,
+    ) = saidLate.saying(of.identity(), MoveMessage(nameOf(of), said), MoveMessage::isSuccess)
 
     /** The move of [asked] ended in [said]: beside it if it is the file shown, else in [late]. */
     internal fun answered(
@@ -132,23 +140,22 @@ data class FileDetailState(
         val waiting = this.asked
         val rest = if (waiting[asked.path] === asked) waiting - asked.path else waiting
         return if (moving && about === asked) {
-            copy(moving = false, outcome = said, asked = rest)
+            copy(moving = false, outcome = said, asked = rest, saidLate = saidLate.without(asked.identity()))
         } else {
-            copy(late = late + MoveMessage(nameOf(asked), said), asked = rest)
+            copy(saidLate = sayingLate(asked, said), asked = rest)
         }
     }
 
     private companion object {
         fun nameOf(row: FileScanResultEntity): String = FileTexts.messageName(File(row.path).name)
 
-        /** The same content in the same file: a second download of the same content is another file. */
+        /** The content and the file: a second download of the same content is another file. */
+        fun FileScanResultEntity.identity(): List<Any?> = listOf(path, sha256, size, mtimeMs, dev, ino)
+
         fun sameFile(
             a: FileScanResultEntity,
             b: FileScanResultEntity,
-        ): Boolean {
-            val content = a.path == b.path && a.sha256 == b.sha256 && a.size == b.size
-            return content && a.mtimeMs == b.mtimeMs && a.dev == b.dev && a.ino == b.ino
-        }
+        ): Boolean = a.identity() == b.identity()
     }
 }
 
@@ -222,7 +229,7 @@ class FileDetailViewModel(
                 moving = path in it.asked,
                 about = it.asked[path],
                 asked = it.asked,
-                late = it.forgotten().late,
+                saidLate = it.forgotten().saidLate,
             )
         }
         following =
@@ -280,7 +287,7 @@ class FileDetailViewModel(
 
     fun dismissMessage() = mutableState.update { it.copy(outcome = null) }
 
-    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(late = it.late.closing(message)) }
+    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(saidLate = it.saidLate.closing(message)) }
 
     fun close() = scope.cancel()
 

@@ -595,7 +595,7 @@ class FilesViewModelsTest {
             vm.delete(id)
             testScheduler.advanceUntilIdle()
             val name = FileTexts.messageName("facturaexe.pdf")
-            assertEquals(listOf(restored, QuarantineMessage.Deleted(name)), vm.state.value.messages)
+            assertEquals(listOf(QuarantineMessage.Deleted(name)), vm.state.value.messages)
             vm.close()
 
             val kept = quarantine(rows, RestoreResult.Kept(RestoreResult.Kept.NO_PERMISSION), false, testScheduler)
@@ -605,7 +605,7 @@ class FilesViewModelsTest {
             assertEquals(listOf(noPermission), kept.state.value.messages)
             kept.delete(id)
             testScheduler.advanceUntilIdle()
-            assertEquals(listOf(noPermission, QuarantineMessage.DeleteFailed(name)), kept.state.value.messages)
+            assertEquals(listOf(QuarantineMessage.DeleteFailed(name)), kept.state.value.messages)
             kept.close()
         }
 }

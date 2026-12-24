@@ -67,8 +67,11 @@ data class QuarantineItem(
     val messageName: String = name,
 )
 
-/** What a restore or a delete did, of a file that it names: shown until dismissed. */
+/** What a restore or a delete did, of a file that it names. */
 sealed interface QuarantineMessage {
+    /** Done as asked: only the latest one is kept. Anything else is shown until dismissed. */
+    val isSuccess: Boolean get() = this is Restored || this is Deleted
+
     data class Restored(
         val name: String,
     ) : QuarantineMessage
@@ -110,15 +113,17 @@ data class QuarantineScreenState(
     val highlight: String? = null,
     /** A restore or delete is in flight: every button is disabled. */
     val busy: Boolean = false,
-    /** One per answer, in their order, each until the user closes it. */
-    val messages: List<QuarantineMessage> = emptyList(),
+    /** The latest answer of each file, by its row's id, in their order; of the successes only the last ([saying]). */
+    val said: List<Said<QuarantineMessage>> = emptyList(),
     val unreadable: Boolean = false,
     /**
      * Documents of a «Guardar como» that are not a restored file (a kept restore, or one cut by a dead process) and
      * could not be deleted: their names, said until dismissed (Task 15 M-a).
      */
     val leftBehind: List<String> = emptyList(),
-)
+) {
+    val messages: List<QuarantineMessage> get() = said.map { it.message }
+}
 
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
@@ -197,8 +202,8 @@ class QuarantineViewModel(
 
     /**
      * «Restaurar» of a picked file, confirmed on this screen, into [document], the one the user created with «Guardar
-     * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that is not the restored
-     * file and could not be deleted is said ([QuarantineScreenState.leftBehind]).
+     * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that is not the
+     * restored file and could not be deleted is said ([QuarantineScreenState.leftBehind]).
      */
     fun saveAs(
         id: String,
@@ -251,8 +256,7 @@ class QuarantineViewModel(
         mutableState.update { it.copy(leftBehind = it.leftBehind + names.map(FileTexts::shownName)) }
     }
 
-    fun dismissMessage(message: QuarantineMessage) =
-        mutableState.update { it.copy(messages = it.messages.filterNot { said -> said === message }) }
+    fun dismissMessage(message: QuarantineMessage) = mutableState.update { it.copy(said = it.said.closing(message)) }
 
     /** The name of a file that is not in the list, or whose list was not read yet («Guardar como» after a restart). */
     @Suppress("TooGenericExceptionCaught") // Without its name the message is still said.
@@ -295,7 +299,9 @@ class QuarantineViewModel(
                         QuarantineMessage.RestoreUnknown(name)
                     }
                 }
-            mutableState.update { it.copy(busy = false, messages = it.messages + message) }
+            mutableState.update {
+                it.copy(busy = false, said = it.said.saying(id, message, QuarantineMessage::isSuccess))
+            }
         }
     }
 

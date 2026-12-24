@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
+import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.ui.QuarantineRoute
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * What the quarantine screen says of a restore or a delete: always of its own file, by its name, however late it comes;
+ * what is not known is said as such; and only the latest success is kept, while a failure stays until it is closed.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "es")
+class QuarantineMessagesTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val log = RecordingLog()
+    private val closing = mutableListOf<() -> Unit>()
+    private val a = Uri.parse("content://provider/document/a")
+
+    @After
+    fun closeAll() = closing.forEach { it() }
+
+    private fun drawn(text: String): Boolean {
+        val nodes = rule.onAllNodesWithText(text, substring = true)
+        return nodes.fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun waitDrawn(text: String) = rule.waitUntil(WAIT_MS) { drawn(text) }
+
+    private fun held(id: String) =
+        QuarantineEntity(
+            id = id,
+            storedName = "$id.q",
+            originalName = "$id.apk",
+            originalDir = "/storage/emulated/0/Download",
+            origin = QuarantineOrigin.PATH,
+            addedMs = 1,
+            reason = QuarantineReason.KNOWN_MALWARE,
+            findings = emptyList(),
+            sha256 = "a".repeat(HASH_CHARS),
+            size = 1,
+            state = QuarantineState.HELD,
+            restoreTarget = null,
+            restoreDev = null,
+            restoreIno = null,
+            alertedKind = null,
+        )
+
+    private fun quarantine(
+        deleted: CompletableDeferred<Boolean> = CompletableDeferred(),
+        restored: CompletableDeferred<RestoreResult> = CompletableDeferred(),
+    ): QuarantineViewModel {
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(held(ONE), held(TWO))),
+                restore = { restored.await() },
+                delete = { deleted.await() },
+            )
+        return QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+    }
+
+    @Test
+    fun a_late_answer_of_a_held_file_names_it_with_another_alerts_file_on_screen() {
+        for (from in listOf(null, ONE, TWO)) {
+            for (gone in listOf(true, false)) {
+                val deleted = CompletableDeferred<Boolean>()
+                val vm = quarantine(deleted = deleted)
+                vm.show(from)
+                vm.delete(ONE)
+                vm.show(TWO)
+                deleted.complete(gone)
+                assertEquals(TWO, vm.state.value.highlight)
+                val said = if (gone) QuarantineMessage.Deleted(ONE_APK) else QuarantineMessage.DeleteFailed(ONE_APK)
+                assertEquals("from $from, deleted $gone", listOf(said), vm.state.value.messages)
+                assertFalse(vm.state.value.busy)
+            }
+        }
+        val restored = CompletableDeferred<RestoreResult>()
+        val vm = quarantine(restored = restored)
+        vm.restore(ONE)
+        vm.show(TWO)
+        restored.complete(RestoreResult.Kept(RestoreResult.Kept.OTHER))
+        val kept = QuarantineMessage.Kept(ONE_APK, RestoreResult.Kept.OTHER)
+        assertEquals(listOf(kept), vm.state.value.messages)
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
+        rule.waitForIdle()
+        assertTrue("its name is the title", drawn(ONE_APK) && drawn("No restaurado."))
+    }
+
+    /** «Guardar como» may answer in a new process, before the list was read: its file is named all the same. */
+    @Test
+    fun an_answer_before_the_list_was_read_names_its_file() {
+        var reads = 0
+        val sources =
+            QuarantineSources(
+                // The list's own read never answers; the one for the name does.
+                rows = flow { if (reads++ == 0) awaitCancellation() else emit(listOf(held(ONE))) },
+                restore = { error("not used") },
+                delete = { error("not used") },
+                saveAs = { _, _ -> SaveAsOutcome(null, null, emptyList()) },
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+        vm.saveAs(ONE, a)
+        assertEquals(listOf(QuarantineMessage.RestoreUnknown(ONE_APK)), vm.state.value.messages)
+    }
+
+    /** Two answers, of two files: a success does not take the place of a failure; a delete that threw is not known. */
+    @Test
+    fun two_answers_of_held_files_are_both_said_until_closed() {
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(held(ONE), held(TWO))),
+                restore = { RestoreResult.NeedsSaveAs },
+                delete = { if (it == ONE) error("made up") else true },
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+        vm.delete(ONE)
+        vm.delete(TWO)
+        vm.show(null)
+        val deleted = QuarantineMessage.Deleted(isolated("$TWO.apk"))
+        assertEquals(listOf(QuarantineMessage.DeleteUnknown(ONE_APK), deleted), vm.state.value.messages)
+        vm.dismissMessage(
+            vm.state.value.messages
+                .first(),
+        )
+        assertEquals(listOf(deleted), vm.state.value.messages)
+    }
+
+    /** A restore that threw may have written the file: it is said as not known, never as «still held». */
+    @Test
+    fun a_restore_that_threw_is_not_known_on_either_way() {
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(held(ONE), held(TWO))),
+                restore = { error("made up") },
+                delete = { error("not used") },
+                saveAs = { id, _ ->
+                    if (id == ONE) error("made up") else SaveAsOutcome(null, null, listOf("half.apk"))
+                },
+            )
+        val asked =
+            listOf<Pair<String, QuarantineViewModel.() -> Unit>>(
+                ONE to { restore(ONE) },
+                ONE to { saveAs(ONE, a) },
+                TWO to { saveAs(TWO, a) },
+            )
+        val shown = MutableStateFlow(QuarantineScreenState())
+        rule.setContent { AuroraTheme { QuarantineScreen(shown.collectAsState().value) } }
+        for ((id, ask) in asked) {
+            val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+            vm.ask()
+            shown.value = vm.state.value.copy(items = emptyList())
+            rule.waitForIdle()
+            assertTrue(id, drawn("no ha podido confirmar si «${isolated("$id.apk")}» se ha restaurado."))
+            assertFalse(id, drawn("No restaurado"))
+            assertEquals("the incomplete copy is still said", id == TWO, drawn("half.apk"))
+            assertFalse(vm.state.value.busy)
+        }
+    }
+
+    /** What the store answered is said as it answered, and a cancellation is no message. */
+    @Test
+    fun an_answered_restore_keeps_its_sentence_and_a_cancelled_one_says_nothing() {
+        val answers = listOf(RestoreResult.Kept(RestoreResult.Kept.OTHER), RestoreResult.NeedsSaveAs)
+        for (answer in answers) {
+            val sources =
+                QuarantineSources(
+                    rows = MutableStateFlow(listOf(held(ONE))),
+                    restore = { throw CancellationException("made up") },
+                    delete = { error("not used") },
+                    saveAs = { _, _ -> SaveAsOutcome(answer, null, emptyList()) },
+                )
+            val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+            vm.saveAs(ONE, a)
+            val kept = listOf(QuarantineMessage.Kept(ONE_APK, RestoreResult.Kept.OTHER))
+            assertEquals("$answer", kept, vm.state.value.messages)
+            vm.restore(ONE)
+            assertEquals("$answer", kept, vm.state.value.messages)
+        }
+    }
+
+    @Test
+    fun a_late_failure_of_a_held_file_is_said_with_another_alerts_file_on_screen() {
+        val deleted = CompletableDeferred<Boolean>()
+        val vm = quarantine(deleted = deleted)
+        vm.show(ONE)
+        vm.delete(ONE)
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
+        rule.waitForIdle()
+        deleted.complete(false)
+        waitDrawn("No se pudo borrar «$ONE_APK». Si sigue en la cuarentena, inténtalo de nuevo.")
+    }
+
+    /** On the one screen where it was asked the answer is always said, an alert's file highlighted or not. */
+    @Test
+    fun an_answer_asked_on_this_very_screen_is_said() {
+        val vm = quarantine(deleted = CompletableDeferred(true))
+        vm.show(TWO)
+        vm.delete(ONE)
+        assertEquals(listOf(QuarantineMessage.Deleted(ONE_APK)), vm.state.value.messages)
+    }
+
+    /** The list, or the alert of the same file: the answer is still of what is shown. */
+    @Test
+    fun a_late_answer_of_a_held_file_is_said_on_the_list_and_on_its_own_alert() {
+        for (to in listOf(null, ONE)) {
+            val deleted = CompletableDeferred<Boolean>()
+            val vm = quarantine(deleted = deleted)
+            vm.delete(ONE)
+            vm.show(to)
+            deleted.complete(false)
+            assertEquals("$to", listOf(QuarantineMessage.DeleteFailed(ONE_APK)), vm.state.value.messages)
+        }
+    }
+
+    // --- Messages do not pile up ---
+
+    /** A quarantine with [MANY] files of one same name; a delete of one of [failing] says that it could not. */
+    private fun many(failing: MutableSet<String>): QuarantineViewModel {
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(MANY.map { held(it).copy(originalName = "x.apk") }),
+                restore = { if (it in failing) error("made up") else RestoreResult.Restored("/made/up/$it.apk") },
+                delete = { it !in failing },
+            )
+        return QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+    }
+
+    @Test
+    fun ten_deletes_leave_one_card() {
+        val vm = many(mutableSetOf())
+        MANY.take(10).forEach(vm::delete)
+        assertEquals(listOf(QuarantineMessage.Deleted(X)), vm.state.value.messages)
+        vm.restore(MANY[10])
+        val restored = QuarantineMessage.Restored(isolated("${MANY[10]}.apk"))
+        assertEquals("the latest success", listOf(restored), vm.state.value.messages)
+    }
+
+    @Test
+    fun a_failure_stays_after_ten_successes_until_closed() {
+        val vm = many(mutableSetOf(MANY[0], MANY[1]))
+        vm.delete(MANY[0])
+        vm.restore(MANY[1])
+        MANY.drop(2).take(10).forEach(vm::delete)
+        val failed = QuarantineMessage.DeleteFailed(X)
+        val unknown = QuarantineMessage.RestoreUnknown(X)
+        assertEquals(listOf(failed, unknown, QuarantineMessage.Deleted(X)), vm.state.value.messages)
+        vm.dismissMessage(
+            vm.state.value.messages
+                .first(),
+        )
+        assertEquals(listOf(unknown, QuarantineMessage.Deleted(X)), vm.state.value.messages)
+    }
+
+    /** One per file, not per name: the failures of two files of one name are two. */
+    @Test
+    fun a_new_answer_on_a_held_file_replaces_its_older_one_only() {
+        val failing = mutableSetOf(MANY[0], MANY[1])
+        val vm = many(failing)
+        vm.delete(MANY[0])
+        vm.delete(MANY[1])
+        val failed = QuarantineMessage.DeleteFailed(X)
+        assertEquals(listOf(failed, failed), vm.state.value.messages)
+        vm.restore(MANY[0])
+        assertEquals(listOf(failed, QuarantineMessage.RestoreUnknown(X)), vm.state.value.messages)
+        failing.clear()
+        vm.delete(MANY[0])
+        assertEquals(listOf(failed, QuarantineMessage.Deleted(X)), vm.state.value.messages)
+    }
+
+    private companion object {
+        const val WAIT_MS = 20_000L
+        const val HASH_CHARS = 64
+        val X = isolated("x.apk")
+
+        /** Ids of held files. */
+        val MANY = (10..22).map { "${it}3e4567-e89b-12d3-a456-426614174000" }
+
+        fun isolated(name: String) = "\u2068$name\u2069"
+
+        const val ONE = "123e4567-e89b-12d3-a456-426614174000"
+        val ONE_APK = isolated("$ONE.apk")
+        const val TWO = "223e4567-e89b-12d3-a456-426614174000"
+    }
+}
