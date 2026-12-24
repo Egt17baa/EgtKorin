@@ -7,6 +7,7 @@ use korin_core::dns::{
     servfail_ctx, servfail_response, wrap_upstream, wrap_upstream_ctx,
 };
 use korin_core::filter::{DomainSet, MatchKind};
+use proptest::prelude::*;
 
 #[path = "support/dns.rs"]
 mod dns_support;
@@ -729,5 +730,144 @@ fn exception_covers_only_its_granted_categories() {
         // A grant for malware or phishing alone does not cover the ad.
         e.set_allow_entries(vec![AllowEntry::new("x.ok.com", &[cat])]);
         assert_eq!(e.handle(&q, &up).decision, Decision::Blocked(Category::Ads));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A name and the same name with one `www.` before it are one site in the danger lists
+// ---------------------------------------------------------------------------
+
+const DANGER: [Category; 2] = [Category::Malware, Category::Phishing];
+
+/// An engine with these exact entries in the list of `cat`.
+fn with_exact(cat: Category, entries: &[&str]) -> DnsEngine {
+    let mut e = engine();
+    e.set_list(cat, exact(entries));
+    e
+}
+
+#[test]
+fn a_danger_entry_covers_its_www_pair_both_ways() {
+    for cat in DANGER {
+        // The depth is the one of the name without `www.`.
+        let e = with_exact(cat, &["phish.test"]);
+        assert_eq!(e.blocking_entry("phish.test"), Some((cat, 2)));
+        assert_eq!(e.blocking_entry("www.phish.test"), Some((cat, 2)));
+        let e = with_exact(cat, &["www.phish.test"]);
+        assert_eq!(e.blocking_entry("www.phish.test"), Some((cat, 3)));
+        assert_eq!(e.blocking_entry("phish.test"), Some((cat, 2)));
+        let up = Fake::ok();
+        let r = e.handle(&build_query_v4("phish.test", 1), &up);
+        assert_eq!((r.decision, up.calls.get()), (Decision::Blocked(cat), 0));
+        // No other subdomain.
+        for e in [
+            with_exact(cat, &["phish.test"]),
+            with_exact(cat, &["www.phish.test"]),
+        ] {
+            for other in ["mail.phish.test", "www2.phish.test", "a.www.phish.test"] {
+                assert_eq!(e.blocking_entry(other), None, "{other}");
+            }
+        }
+    }
+    // A suffix entry has its pair too, and only the name itself of it.
+    let mut e = engine();
+    e.set_list(Category::Phishing, set(&["www.phish.test"]));
+    let phishing = |depth| Some((Category::Phishing, depth));
+    assert_eq!(e.blocking_entry("phish.test"), phishing(2));
+    assert_eq!(e.blocking_entry("a.www.phish.test"), phishing(3));
+    assert_eq!(e.blocking_entry("a.phish.test"), None);
+}
+
+#[test]
+fn the_www_pair_takes_one_www_and_leaves_two_labels() {
+    let entry = |entry, name| with_exact(Category::Phishing, &[entry]).blocking_entry(name);
+    // Two `www.` are another name, both ways.
+    assert_eq!(entry("phish.test", "www.www.phish.test"), None);
+    assert_eq!(entry("www.phish.test", "www.www.phish.test"), None);
+    assert_eq!(entry("www.www.phish.test", "www.phish.test"), None);
+    assert_eq!(entry("www.www.phish.test", "phish.test"), None);
+    // `www.com` is a site called `www`, not `com` with `www.`.
+    assert_eq!(entry("com", "www.com"), None);
+    assert_eq!(entry("www.com", "com"), None);
+    let www = Some((Category::Phishing, 2));
+    assert_eq!(entry("www.com", "www.www.com"), www);
+    assert_eq!(entry("www.www.com", "www.com"), www);
+    // Only a whole label.
+    assert_eq!(entry("phish.test", "wwwphish.test"), None);
+    assert_eq!(entry("phish.test", "www-phish.test"), None);
+}
+
+#[test]
+fn trackers_and_ads_have_no_www_pair() {
+    for cat in [Category::Trackers, Category::Ads] {
+        let e = with_exact(cat, &["ads.test"]);
+        assert_eq!(e.blocking_entry("ads.test"), Some((cat, 2)));
+        assert_eq!(e.blocking_entry("www.ads.test"), None);
+        let e = with_exact(cat, &["www.ads.test"]);
+        assert_eq!(e.blocking_entry("ads.test"), None);
+    }
+}
+
+#[test]
+fn an_exception_works_on_the_www_pair() {
+    let blocked = |entry: &str, allowed: &str, name: &str| {
+        let mut e = with_exact(Category::Phishing, &[entry]);
+        e.set_allow_entries(granted(&[allowed]));
+        e.blocking_entry(name).is_some()
+    };
+    // The name without `www.`, for both.
+    assert!(!blocked("phish.test", "phish.test", "phish.test"));
+    assert!(!blocked("phish.test", "phish.test", "www.phish.test"));
+    // `www.` alone: the other one stays as it was.
+    assert!(!blocked("phish.test", "www.phish.test", "www.phish.test"));
+    assert!(blocked("phish.test", "www.phish.test", "phish.test"));
+    // The name that only its pair blocks. The entry itself is deeper, so it stays, as before.
+    assert!(!blocked("www.phish.test", "phish.test", "phish.test"));
+    assert!(blocked("www.phish.test", "phish.test", "www.phish.test"));
+    // A parent is not enough, and neither is one that was not granted for the list.
+    assert!(blocked("a.phish.test", "phish.test", "www.a.phish.test"));
+    let mut e = with_exact(Category::Phishing, &["phish.test"]);
+    e.set_allowlist(vec!["phish.test".to_string()]);
+    assert!(e.blocking_entry("www.phish.test").is_some());
+}
+
+proptest! {
+    /// The rule written from its definition, over names of few letters so that they meet: a pair is
+    /// blocked, nothing else changes, and no name passes that its own entry blocked.
+    #[test]
+    fn the_www_pair_agrees_with_its_definition(
+        entries in prop::collection::vec(("(www\\.){0,2}[ab](\\.[ab]){0,2}", any::<bool>()), 0..5),
+        allowed in prop::collection::vec("(www\\.){0,2}[ab](\\.[ab]){1,2}", 0..3),
+        name in "(www\\.){0,3}[ab](\\.[ab]){0,3}",
+    ) {
+        let labels = |n: &str| n.split('.').count();
+        let is_under = |n: &str, parent: &str| {
+            n == parent || (labels(parent) > 1 && n.ends_with(&format!(".{parent}")))
+        };
+        let is_pair = |long: &str, short: &str| {
+            let twice = short.strip_prefix("www.").is_some_and(|rest| labels(rest) > 1);
+            long == format!("www.{short}") && labels(short) > 1 && !twice
+        };
+        let own = entries.iter().filter(|(e, suffix)| name == *e || (*suffix && is_under(&name, e)));
+        let own = own.map(|(e, _)| labels(e)).max();
+        let pair = entries.iter().filter(|(e, _)| is_pair(&name, e) || is_pair(e, &name));
+        let pair = pair.map(|(e, _)| labels(e).min(labels(&name))).max();
+        let allow = allowed.iter().filter(|a| is_under(&name, a)).map(|a| labels(a)).max();
+        let blocked = |depth: Option<usize>| depth.filter(|&d| allow.is_none_or(|a| a < d));
+
+        let kind = |suffix: &bool| if *suffix { MatchKind::Suffix } else { MatchKind::Exact };
+        let list = DomainSet::build(entries.iter().map(|(e, s)| (e.clone(), kind(s)))).unwrap();
+        let mut e = engine();
+        e.set_list(Category::Phishing, list.clone());
+        let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
+        e.set_allow_entries(granted(&allowed));
+        let got = e.blocking_entry(&name).map(|(_, depth)| usize::from(depth));
+        prop_assert_eq!(got, blocked(own.max(pair)), "{}", name);
+        prop_assert!(blocked(own).is_none() || got.is_some());
+
+        let mut e = engine();
+        e.set_list(Category::Trackers, list);
+        let got = e.blocking_entry(&name).map(|(_, depth)| usize::from(depth));
+        prop_assert_eq!(got, own, "{}", name);
     }
 }

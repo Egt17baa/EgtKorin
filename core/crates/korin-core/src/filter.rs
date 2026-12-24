@@ -15,6 +15,7 @@
 
 use crate::domain::{name_and_parents, normalize};
 use crate::siphash::siphash24;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 const MAGIC: &[u8; 4] = b"KFL2";
@@ -82,6 +83,21 @@ fn label_count(normalized: &str) -> usize {
 
 fn depth(labels: usize) -> u8 {
     u8::try_from(labels).unwrap_or(u8::MAX)
+}
+
+/// The name that is the same site as the normalised `name` in the danger lists: without its `www.`,
+/// or with one before it. What is after that one `www.` has at least two labels (`www.com` is not
+/// `com`) and no other `www.` of its own, so the pair of the pair is `name` again. `None` if it has
+/// no pair.
+#[must_use]
+pub fn www_pair(name: &str) -> Option<Cow<'_, str>> {
+    let bare = |name| str::strip_prefix(name, "www.").filter(|rest| rest.contains('.'));
+    match bare(name) {
+        Some(rest) => bare(rest).is_none().then_some(Cow::Borrowed(rest)),
+        None => name
+            .contains('.')
+            .then(|| Cow::Owned(format!("www.{name}"))),
+    }
 }
 
 impl DomainSet {
@@ -271,6 +287,23 @@ impl DomainSet {
             }
         }
         None
+    }
+
+    /// Whether the [`www_pair`] of the already normalised name `q` is itself an entry of either kind,
+    /// as the label count of the shorter name of the two, the one without `www.`: whoever allows
+    /// that one allows both. For the danger lists only. A name that is not normalised gives an
+    /// unspecified result (never a panic).
+    pub fn matches_www_pair(&self, q: &str) -> Option<u8> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let pair = www_pair(q)?;
+        let labels = label_count(&pair);
+        if labels > usize::from(self.max_labels) {
+            return None;
+        }
+        let h = siphash24(&self.key, pair.as_bytes());
+        (self.contains(h | 1) || self.contains(h & !1)).then(|| depth(labels.min(label_count(q))))
     }
 
     /// Matches only the proper parents of an already normalised name `q` and returns the label

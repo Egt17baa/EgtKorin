@@ -363,6 +363,17 @@ def read_canaries(path=CANARIES_FILE):
 
 # --- The rules -------------------------------------------------------------------------------------------------------
 
+def www_pair(name):
+    """The name that is the same site as `name` in the danger lists (korin-core's `www_pair`): without its `www.`, or
+    with one before it. The rest has two labels at least and no other `www.` of its own. None if there is none."""
+    def bare(n):
+        return n[4:] if n.startswith("www.") and "." in n[4:] else None
+    rest = bare(name)
+    if rest is not None:
+        return rest if bare(rest) is None else None
+    return "www." + name if "." in name else None
+
+
 class Rules:
     """Rules 1, 1b, 2, 3, 4, 5 and 7 of the danger kinds, in that order (rule 6 depends on the other sources)."""
 
@@ -430,7 +441,12 @@ class Rules:
                 and labels[-2] in self.cc2)
 
     def rule(self, name, suffix=False):
-        """The first rule that removes the entry, or None if it stays."""
+        """The first rule that removes the entry, or None if it stays. The engine blocks its pair with `www.` too, so
+        the entry also goes out by what the rules say of that name (as an exact entry), as korin's `danger_removal`."""
+        pair = www_pair(name)
+        return self._own_rule(name, suffix) or (pair and self._own_rule(pair, False))
+
+    def _own_rule(self, name, suffix):
         r = self.registrable(name)
         if r is None:
             return "1b" if is_ip_literal(name) else "1"
@@ -451,9 +467,9 @@ class Rules:
         return None
 
     def rule7_lines(self, name, suffix=False):
-        """The lines of rule 7 an entry would list again: the name or a parent, and with a suffix entry every line
+        """The lines of rule 7 an entry would list again: the name, its pair with `www.` or a parent, and with a suffix entry every line
         under it (decisions-7 §116), as korin's `rule7_relisted` counts them."""
-        out = {n for n in [name] + proper_parents(name) if n in self.false_positives}
+        out = {n for n in [name, www_pair(name)] + proper_parents(name) if n in self.false_positives}
         if suffix and name in self.fp_parents:
             out |= {n for n in self.false_positives if n.endswith("." + name)}
         return out

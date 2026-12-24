@@ -12,7 +12,7 @@
 
 use korin_core::check::{HostKind, PublicSuffixes, parse_brands, parse_host};
 use korin_core::domain::normalize;
-use korin_core::filter::MatchKind;
+use korin_core::filter::{MatchKind, www_pair};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// One entry of a source, already normalised (ASCII, lowercase, no final dot).
@@ -328,7 +328,25 @@ pub struct Removal {
 }
 
 /// [`danger_rule`] with what matched (plan 5c Task FP-3).
+///
+/// The engine blocks a name and the same name with one `www.` as one site, so an entry also goes out
+/// if rule 1, 1b, 2, 3, 5 or 7 removes its [`www_pair`]: without this, a withdrawal of one of the two
+/// names would leave it blocked by the other. The pair is only that name, never its subdomains, so it
+/// is judged as an exact entry. Rule 4 has the same registrable domain in both, and rule 6 asks who
+/// lists the entry itself.
 pub fn danger_removal(
+    ctx: &FpContext,
+    entry: &Entry,
+    corroborated: Option<&dyn Fn(&Entry) -> bool>,
+) -> Option<Removal> {
+    own_removal(ctx, entry, corroborated).or_else(|| {
+        let pair = www_pair(&entry.0)?.into_owned();
+        own_removal(ctx, &(pair, MatchKind::Exact), None).filter(|r| r.rule != FpRule::Restricted)
+    })
+}
+
+/// [`danger_removal`] of the entry alone, without its pair.
+fn own_removal(
     ctx: &FpContext,
     entry: &Entry,
     corroborated: Option<&dyn Fn(&Entry) -> bool>,
@@ -714,7 +732,7 @@ pub fn check_rule7_names(data: &FpData) -> Result<(), String> {
 
 /// The names of rule 7 that a source lists today (amendment 73, §95.4: the line holds, and the
 /// build counts it). A source outside the line's fourth field lists a line's name when one of its
-/// entries is that name or is under it; any source, fourth field or not, lists it with a suffix
+/// entries is that name, its [`www_pair`], or is under it; any source, fourth field or not, lists it with a suffix
 /// entry above it (decisions-7 §116: rule 7 removes that entry too). `sources` are the danger
 /// sources the control ran on today (`(id, entries)`). Name → the ids that re-list it: the names
 /// go only to the local report (R-143); the build's output carries the total.
@@ -730,7 +748,9 @@ pub fn rule7_relisted(
             if *kind == MatchKind::Suffix {
                 suffixes.insert(name.as_str());
             }
-            for n in std::iter::once(name.as_str()).chain(proper_parents(name)) {
+            let pair = www_pair(name);
+            let names = std::iter::once(name.as_str()).chain(proper_parents(name));
+            for n in names.chain(pair.as_deref()) {
                 if new_for(n) {
                     out.entry(n.to_owned())
                         .or_default()
@@ -1164,8 +1184,11 @@ mod tests {
                 Some(FpRule::SuffixOrPlatform),
                 "{name}"
             );
-            // An exact entry of the parent blocks only the parent itself: it stays.
-            assert_eq!(danger_rule(&c, &exact(name), None), None, "{name}");
+            // An exact entry of the parent blocks only the parent itself: it stays, unless a wildcard
+            // makes its pair with `www.` a suffix.
+            let is_wildcard = ["region.nube.test", "zona.test"].contains(&name);
+            let want = is_wildcard.then_some(FpRule::SuffixOrPlatform);
+            assert_eq!(danger_rule(&c, &exact(name), None), want, "{name}");
         }
         // A name beside or under them has nothing shared below it.
         for name in [
@@ -1181,12 +1204,12 @@ mod tests {
 
     #[test]
     fn suffix_entry_parent_of_protected_name_is_removed() {
-        let c = ctx(|d| d.never_block = set(&["www.empresa.test"]));
+        let c = ctx(|d| d.never_block = set(&["login.empresa.test"]));
         assert_eq!(
             danger_rule(&c, &suffix("empresa.test"), None),
             Some(FpRule::Protected)
         );
-        // An exact entry of the parent blocks only the parent itself: it stays.
+        // An exact entry of the parent blocks only the parent and its `www.`: it stays.
         assert_eq!(danger_rule(&c, &exact("empresa.test"), None), None);
     }
 
@@ -1928,6 +1951,85 @@ mod tests {
         ] {
             assert_eq!(danger_rule(&c, &kept, None), None, "{kept:?}");
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The engine blocks a name and the same name with one `www.` as one site: an entry goes out if
+    // its pair would by rule 1, 1b, 2, 3, 5 or 7.
+    // -----------------------------------------------------------------------------------------
+
+    #[test]
+    fn a_withdrawal_takes_out_the_www_pair_both_ways() {
+        for line in ["empresa.test", "www.empresa.test"] {
+            let c = ctx(|d| d.false_positives = rule7(&[(line, &["cert-polska"])]));
+            for name in ["empresa.test", "www.empresa.test"] {
+                for e in [exact(name), suffix(name)] {
+                    let r = danger_removal(&c, &e, None).unwrap();
+                    let got = (r.rule, r.matched.as_str());
+                    assert_eq!(got, (FpRule::FalsePositive, line), "{e:?}");
+                }
+            }
+            assert_eq!(danger_rule(&c, &exact("www.otra.test"), None), None);
+        }
+        // Only the pair: another subdomain of the name stays.
+        let c = ctx(|d| d.false_positives = rule7(&[("www.empresa.test", &["cert-polska"])]));
+        assert_eq!(danger_rule(&c, &exact("mail.empresa.test"), None), None);
+    }
+
+    #[test]
+    fn a_rule_on_the_www_pair_removes_the_entry() {
+        let mut c = ctx(|d| {
+            d.never_block = set(&["www.nunca.test"]);
+            d.brand_official = set(&["www.marca.test"]);
+            d.exact_user_content = set(&["fotos.test", "www.sitios.test"]);
+            d.hosting = set(&["plataforma.test", "www.casa.test"]);
+            d.tenancy = set(&["inquilinos.test"]);
+        });
+        c.popular.add("www.visitada.test", 5_000);
+        for (name, rule, pair) in [
+            ("nunca.test", FpRule::Protected, "www.nunca.test"),
+            ("marca.test", FpRule::Protected, "www.marca.test"),
+            ("www.fotos.test", FpRule::ExactUserContent, "fotos.test"),
+            ("sitios.test", FpRule::ExactUserContent, "www.sitios.test"),
+            (
+                "www.plataforma.test",
+                FpRule::SuffixOrPlatform,
+                "plataforma.test",
+            ),
+            ("casa.test", FpRule::SuffixOrPlatform, "www.casa.test"),
+            (
+                "www.inquilinos.test",
+                FpRule::SuffixOrPlatform,
+                "inquilinos.test",
+            ),
+            ("www.github.io", FpRule::SuffixOrPlatform, "github.io"),
+            ("visitada.test", FpRule::Popular, "www.visitada.test"),
+        ] {
+            let r = danger_removal(&c, &exact(name), None).expect(name);
+            assert_eq!((r.rule, r.matched.as_str()), (rule, pair), "{name}");
+        }
+        // The alarm of the source counts the popularity of the pair.
+        let r = danger_removal(&c, &exact("visitada.test"), None).unwrap();
+        assert_eq!((r.rank, r.chain_rank), (Some(5_000), Some(5_000)));
+        // Any other subdomain is no pair, and rule 6 does not ask for the pair.
+        for name in ["mail.visitada.test", "ana.fotos.test", "malo.test"] {
+            assert_eq!(danger_rule(&c, &exact(name), None), None, "{name}");
+        }
+        let only = |e: &Entry| e.0 == "malo.test";
+        assert_eq!(danger_rule(&c, &exact("malo.test"), Some(&only)), None);
+        // Group (c) has no pairs.
+        assert_eq!(group_c_rule(&c, &exact("marca.test")), None);
+    }
+
+    #[test]
+    fn an_entry_whose_www_pair_is_a_rule7_name_is_counted_as_relisted() {
+        let lines = rule7(&[("www.empresa.test", &["cert-polska"])]);
+        let entries = [exact("empresa.test"), exact("otra.test")];
+        let got = rule7_relisted(&lines, &[("nueva", &entries[..])]);
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["www.empresa.test"]);
+        assert!(rule7_relisted(&lines, &[("cert-polska", &entries[..])]).is_empty());
+        let other = [exact("mail.empresa.test")];
+        assert!(rule7_relisted(&lines, &[("nueva", &other[..])]).is_empty());
     }
 
     #[test]

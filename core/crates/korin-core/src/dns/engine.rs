@@ -10,6 +10,11 @@
 //! whenever it matches, but a malware or phishing block it is granted for only when it is at least
 //! as specific (has at least as many labels) as the blocking entry: allowing `example.com` does not
 //! unblock `c2.example.com` listed as malware, while allowing `c2.example.com` does.
+//!
+//! In the malware and phishing lists, a name and the same name with one `www.` before it are one
+//! site ([`www_pair`](crate::filter::www_pair)): an entry for one also blocks the other, but none of
+//! its other subdomains. Such a block is as specific as the name without `www.`, so allowing that
+//! name allows both. Trackers and ads have no pairs.
 
 use std::collections::HashMap;
 
@@ -36,6 +41,11 @@ const PRIORITY: [Category; 4] = [
     Category::Trackers,
     Category::Ads,
 ];
+
+/// A list of dangerous names, where a name and the same with `www.` are one site.
+fn is_danger(cat: Category) -> bool {
+    matches!(cat, Category::Malware | Category::Phishing)
+}
 
 fn idx(cat: Category) -> usize {
     match cat {
@@ -228,9 +238,9 @@ impl DnsEngine {
 
     /// Every block of the normalised name `name` that no allowlist entry overrides, in priority
     /// order (malware, phishing, trackers, ads): each category whose list matches `name`, with the
-    /// label count of the most specific matching entry of that list, unless an entry granted for
-    /// that category overrides it (see the module documentation). Empty if the filter lets `name`
-    /// through. A name that is not normalised gives an unspecified result (never a panic).
+    /// label count of the most specific matching entry of that list (for one that matches as the
+    /// `www.` pair of `name`, of the name of the two without `www.`), unless an entry granted for that
+    /// category overrides it (see the module documentation). Empty if the filter lets `name` through. A name that is not normalised gives an unspecified result (never a panic).
     ///
     /// The link checker needs all of them: a user's exception lets a name through the filter only
     /// if it overrides every one (spec 5c §11 bis.3).
@@ -239,14 +249,14 @@ impl DnsEngine {
         name: &'a str,
     ) -> impl Iterator<Item = (Category, u8)> + 'a {
         PRIORITY.into_iter().filter_map(move |cat| {
-            let block = self.sets[idx(cat)].matches_normalized(name)?;
+            let set = &self.sets[idx(cat)];
+            let own = set.matches_normalized(name);
+            let pair = is_danger(cat).then(|| set.matches_www_pair(name)).flatten();
+            // The most specific of both: a pair never makes a block easier to override.
+            let block = own.max(pair)?;
             // Only an entry granted for this category may override its block.
             let allow = self.allow_depth(name, bit(cat));
-            let overridden = match (allow, cat) {
-                (None, _) => false,
-                (Some(a), Category::Malware | Category::Phishing) => a >= block,
-                (Some(_), Category::Trackers | Category::Ads) => true,
-            };
+            let overridden = allow.is_some_and(|a| !is_danger(cat) || a >= block);
             (!overridden).then_some((cat, block))
         })
     }

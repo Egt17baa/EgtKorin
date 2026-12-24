@@ -58,6 +58,22 @@ Para un nombre consultado normalizado `q` con `L` etiquetas:
 El resultado es el número de etiquetas de la coincidencia más específica (la primera encontrada,
 de `q` hacia sus padres), que el motor usa para la precedencia frente a la lista blanca.
 
+**La pareja con `www.`, solo en las listas de peligro** (`phishing` y `malware`; nunca en `ads` ni
+`trackers`): un nombre y el mismo con un solo `www.` delante son un único sitio. La lista publicada no
+cambia; lo hace el motor (`www_pair` y `matches_www_pair` en `filter.rs`, `blocking_entries` en
+`dns/engine.rs`):
+
+- La pareja de `www.N` es `N`, y la de `N` es `www.N`. `N` tiene al menos dos etiquetas (`www.com` no es
+  la pareja de `com`) y no empieza a su vez por otro `www.` así (`www.www.phish.test` no tiene pareja).
+- `q` también queda bloqueado si su pareja **es** una entrada, exacta o de sufijo. Un padre de la pareja
+  no cuenta, y ningún otro subdominio tampoco: con `phish.test` como entrada exacta, `mail.phish.test` pasa.
+  Es un límite a propósito: puede ser el correo o la tienda de una web pirateada, o el cliente de una
+  plataforma que nadie tiene apuntada.
+- La coincidencia por la pareja vale las etiquetas del nombre **sin** `www.`, y si `q` coincide además por
+  sí mismo cuenta la más específica de las dos. Así, un permiso o un nombre de nunca bloquear sobre `N`
+  vale también para `www.N` cuando la entrada es `N`. Una entrada `www.N` sigue bloqueando `www.N` aunque
+  se permita `N`, y permitir `www.N` no permite `N`, como en cualquier otro nombre y su padre.
+
 El comprobador de enlaces añade dos búsquedas más sobre el mismo conjunto (§ Comprobador: contexto de
 listas), con `q` también normalizado:
 
@@ -462,13 +478,13 @@ Las piezas se citan por nombre de función, que no se mueve al cambiar el ficher
   registrable («Control de falsos positivos»). Los tipos de «Precaución»
   (`shorteners`, `hosting`, `psl`) no pasan por ella (`finish` los lleva a `caution_entries`;
   «Compilación de listas», «Tipos de Precaución»).
-- **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:212-220`,
-  `allow_depth`; `:237-252`, `blocking_entries`; `:262-264`, `blocking_entry`; `:267-276`, `decide`):
+- **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:222-230`,
+  `allow_depth`; `:247-262`, `blocking_entries`; `:272-274`, `blocking_entry`; `:277-286`, `decide`):
   cada nombre de nunca bloquear que cabe en el tope se envía como permiso de todas las categorías
   (`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt:65`, el primero en
   `:129`) y casa con su nombre y **todos sus subdominios**. Contra `ads`/`trackers` siempre gana
-  (`engine.rs:248`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
-  entrada que bloquea (`engine.rs:247`): `google.com` no tapa una entrada de phishing
+  (`engine.rs:259`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
+  entrada que bloquea (`engine.rs:259`): `google.com` no tapa una entrada de phishing
   `sites.google.com`.
 - Por tanto nunca bloquear **no da «Peligro» ni lo quita** en un subdominio más profundo listado, y
   **no dice nada** de una página bajo el host de una plataforma grande: eso es la sección de sitios
@@ -1930,6 +1946,14 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     sufijo público, una plataforma o un nombre protegido ya se rechaza, y una entrada sobre uno ya se quita). Solo
     las entradas de **sufijo** que cubren el nombre: una entrada exacta sobre el padre o sobre un hermano se queda.
     Levantar la línea, si la reclamación no tenía fundamento, lo decide el proyecto, nunca la compilación.
+    **La pareja con `www.`** (KFL2, «Búsqueda»): como el motor bloquea un nombre y el mismo con `www.` como un único
+    sitio, la entrada que ninguna regla quita sale también si la regla 1, 1b, 2, 3, 5 o 7 quitaría su pareja, mirada
+    como entrada exacta. Se cuenta en esa regla y, en `matched`, va lo que tocó a la pareja. Así, la retirada de `N` o
+    de `www.N` saca a los dos. Un sufijo de una regla comodín también cuenta: con `*.zona.test` en la PSL,
+    `www.zona.test` es un sufijo público y la entrada exacta `zona.test` sale. La regla 6 mira solo la entrada, y el
+    grupo (c) no tiene parejas. Lo mismo hacen never-block en la unión (solo en los tipos de peligro), el recuento de
+    nombres vueltos a listar, la comprobación de las listas ya compiladas (la pareja de un sufijo público o de una
+    plataforma como entrada ⇒ no se publica nada) y la puerta de salida (`cross_check_sources.py gate`).
   - **Popularidad (regla 5; Tarea FP-2; director §64.6, §65.2, §66.2, §69.2, §69.5).** Solo en los tipos de
     peligro, **nunca** en `ads`, `trackers` ni `shorteners` (les quitaría un 36 %). Entrada: o los siete
     `--popularity*` o `--popularity-pending`; ninguno, los dos o uno de los siete solo es error 1 (la regla 5 no
@@ -2008,8 +2032,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   comentarios es error 1 (apagaría toda protección, también la regla 3 del control de falsos positivos). Tras normalizar y deduplicar, se elimina toda entrada
   (exacta o sufijo) cuyo nombre esté protegido y toda entrada de **sufijo** que sea padre de un
   nombre protegido: la regla `||example.com^` desaparece entera si `www.example.com` está protegido,
-  así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. No se
-  aplica a `hashes`.
+  así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. En `phishing`
+  y `malware` se elimina además la entrada cuya pareja con `www.` esté protegida. No se aplica a
+  `hashes`.
 - **Hashes.** `parse_hash_lines` (KHS1, arriba); el SHA-256 del fichero vacío se descarta y cuenta
   en `skipped`, también en la línea de su fuente: nunca es una entrada válida, así que una fuente cuya
   única fila válida es ese hash no tiene entradas válidas y la compilación se niega (código 2, como

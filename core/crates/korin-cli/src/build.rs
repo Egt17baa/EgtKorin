@@ -9,7 +9,7 @@
 //! `docs/formats.md`, section «Compilación de listas».
 
 use korin_core::check::kps1_from_psl_dat;
-use korin_core::filter::{DomainSet, MatchKind};
+use korin_core::filter::{DomainSet, MatchKind, www_pair};
 use korin_core::hashset::{
     EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_csv_excluding,
     parse_hash_lines, sha256_reader,
@@ -17,6 +17,7 @@ use korin_core::hashset::{
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -2658,19 +2659,25 @@ fn proper_parents(name: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Removes every entry whose name is protected and every suffix entry that
-/// is a parent of a protected name. Returns the unique remaining entries and
+/// is a parent of a protected name; in a danger kind, also every entry whose
+/// pair with `www.` is protected, which the engine would block by it. Returns the unique remaining entries and
 /// the number of unique entries removed.
 fn apply_never_block(
+    kind: ListKind,
     entries: Vec<(String, MatchKind)>,
     protected: &HashSet<String>,
 ) -> (Vec<(String, MatchKind)>, usize) {
     let covering: HashSet<&str> = protected.iter().flat_map(|p| proper_parents(p)).collect();
     let unique: HashSet<(String, MatchKind)> = entries.into_iter().collect();
     let total = unique.len();
+    let is_pair_protected = |name: &str| {
+        is_danger(kind) && www_pair(name).is_some_and(|pair| protected.contains(&*pair))
+    };
     let kept: Vec<(String, MatchKind)> = unique
         .into_iter()
         .filter(|(name, kind)| {
             !(protected.contains(name)
+                || is_pair_protected(name)
                 || (*kind == MatchKind::Suffix && covering.contains(name.as_str())))
         })
         .collect();
@@ -2682,8 +2689,8 @@ fn apply_never_block(
 // Check of the compiled danger lists
 // ---------------------------------------------------------------------------
 
-/// The names a danger source lists that are public suffixes by a rule of this build's list, taken
-/// before any rule of the control removes anything. A wildcard rule (`*.name`) has no finite list
+/// The names a danger source lists, and their pairs with `www.`, that are public suffixes by a rule
+/// of this build's list, taken before any rule of the control removes anything. A wildcard rule (`*.name`) has no finite list
 /// of names, and a compiled list holds only keyed hashes: these are the names to ask for under it.
 /// Empty without a usable public suffix list ([`apply_fp`] fails that build).
 fn suffixes_in_danger_sources(inputs: &HashMap<ListKind, KindInput>) -> HashSet<String> {
@@ -2699,8 +2706,10 @@ fn suffixes_in_danger_sources(inputs: &HashMap<ListKind, KindInput>) -> HashSet<
         .filter(|(kind, _)| is_danger(**kind))
         .flat_map(|(_, i)| &i.foreign)
         .flat_map(|(_, entries)| entries)
-        .filter(|(name, _)| psl.is_known_suffix(name))
-        .map(|(name, _)| name.clone())
+        .flat_map(|(name, _)| [Some(Cow::from(name)), www_pair(name)])
+        .flatten()
+        .filter(|name| psl.is_known_suffix(name))
+        .map(Cow::into_owned)
         .collect()
 }
 
@@ -2722,7 +2731,8 @@ fn kps1_suffix_names(kps1: &str) -> impl Iterator<Item = &str> {
 /// Asks each compiled danger list, read back from the bytes to be written, for every public suffix
 /// of the list built with it, for `suffixes_read` ([`suffixes_in_danger_sources`]) and for every
 /// name of `platforms`. A name that is itself an entry, exact or suffix, would reach the sites of
-/// everyone under it, so the build fails. It does not rely on the control or on the order of its
+/// everyone under it, so the build fails; and so does one whose pair with `www.` is an entry, since
+/// the engine would block it too. It does not rely on the control or on the order of its
 /// rules. The error is a public log line: it has counts, never a name.
 fn check_danger_lists(
     built: &[Built],
@@ -2757,6 +2767,7 @@ fn check_danger_lists(
                 // The most specific match comes first: with all the labels, it is the name itself.
                 let labels = n.split('.').count();
                 set.matches_normalized(n).map(usize::from) == Some(labels)
+                    || set.matches_www_pair(n).is_some()
             })
             .count();
         if hits > 0 {
@@ -2866,7 +2877,7 @@ fn finish(
             .map_err(|e| input_err(kind, &e.to_string()))?;
         (bytes, set.len(), input.skipped + dropped, 0, "khs")
     } else {
-        let (kept, removed) = apply_never_block(input.domains, protected);
+        let (kept, removed) = apply_never_block(kind, input.domains, protected);
         if dump {
             dumped_text = Some(dump_text(&kept));
         }
@@ -2943,10 +2954,11 @@ fn reuse_previous(
     };
     // Defence in depth: with the same entries never-block holds already; a
     // protected name matching here could only be a crafted collision.
-    if protected
-        .iter()
-        .any(|p| set.matches_normalized(p).is_some())
-    {
+    let is_hit = |p: &String| {
+        set.matches_normalized(p).is_some()
+            || (is_danger(kind) && set.matches_www_pair(p).is_some())
+    };
+    if protected.iter().any(is_hit) {
         eprintln!("warning: {id}: previous key matches a never-block name; new key");
         return None;
     }
@@ -3995,6 +4007,59 @@ mod tests {
         assert!(check_danger_lists(&alone, &read, &platforms).is_err());
     }
 
+    /// The engine would block the shared name by its pair with `www.`.
+    #[test]
+    fn compiled_danger_list_with_the_www_pair_of_a_shared_name_fails() {
+        let names = |n: &[&str]| -> HashSet<String> { n.iter().map(|s| (*s).to_owned()).collect() };
+        let read = names(&["www.zona.test"]);
+        let platforms = names(&["plataforma.test", "www.casa.test"]);
+        let check = |name: &str, how| {
+            let built = [compiled(ListKind::Phishing, &[(name, how)]), compiled_psl()];
+            check_danger_lists(&built, &read, &platforms)
+        };
+        for how in [MatchKind::Exact, MatchKind::Suffix] {
+            for pair in [
+                "www.sufijo.test",
+                "zona.test",
+                "www.plataforma.test",
+                "casa.test",
+            ] {
+                let e = check(pair, how).unwrap_err();
+                assert!(e.message().contains("danger list: phishing 1; nothing"));
+                assert!(!e.message().contains(pair), "{}", e.message());
+            }
+            for clean in ["mail.sufijo.test", "www.www.sufijo.test", "www.test"] {
+                assert!(check(clean, how).is_ok(), "{clean}");
+            }
+        }
+    }
+
+    #[test]
+    fn never_block_takes_out_the_www_pair_only_in_the_danger_kinds() {
+        let entries = [
+            "nunca.test",
+            "www.nunca.test",
+            "otra.test",
+            "www.otra.test",
+            "mail.otra.test",
+        ];
+        let entries = entries.map(|n| (n.to_owned(), MatchKind::Exact)).to_vec();
+        let protected: HashSet<String> = ["nunca.test", "www.otra.test"].map(str::to_owned).into();
+        let kept = |kind| {
+            let (kept, removed) = apply_never_block(kind, entries.clone(), &protected);
+            let mut kept: Vec<String> = kept.into_iter().map(|(n, _)| n).collect();
+            kept.sort_unstable();
+            (kept, removed)
+        };
+        for kind in [ListKind::Phishing, ListKind::Malware] {
+            assert_eq!(kept(kind), (vec!["mail.otra.test".to_owned()], 4));
+        }
+        for kind in [ListKind::Ads, ListKind::Trackers] {
+            let want = ["mail.otra.test", "otra.test", "www.nunca.test"];
+            assert_eq!(kept(kind), (want.map(str::to_owned).to_vec(), 2));
+        }
+    }
+
     #[test]
     fn suffixes_of_a_wildcard_are_taken_from_the_danger_sources() {
         let entry = |n: &str| (n.to_owned(), MatchKind::Exact);
@@ -4015,12 +4080,14 @@ mod tests {
                     "libre.zona.test",
                     "propio.comodin",
                     "a.b.comodin",
+                    // The rule `*.zona.test` makes its pair, `www.zona.test`, a suffix.
+                    "zona.test",
                 ]),
             ),
             (ListKind::Phishing, source(&["otro.comodin", "malo.test"])),
             (ListKind::Ads, source(&["tercero.comodin"])),
         ]);
-        let want: HashSet<String> = ["cliente.zona.test", "otro.comodin"]
+        let want: HashSet<String> = ["cliente.zona.test", "www.zona.test", "otro.comodin"]
             .map(str::to_owned)
             .into();
         assert_eq!(suffixes_in_danger_sources(&inputs), want);

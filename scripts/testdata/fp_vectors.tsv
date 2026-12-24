@@ -9,6 +9,8 @@
 # Vector lines: <entry><TAB><kind><TAB><expected rule>. `||name^` is a suffix entry, any other a name entry.
 # Expected: 1, 1b, 2, 3, 4, 5, 7 (danger kinds; rule 6 depends on the other sources, never on the name), c1, c3 (group (c)), or - (kept). Other kinds are never touched.
 # A cc2 rule needs the PSL to list <label>.<cc>: without it R is edu.zz itself and nothing is above it (kept).
+# In the danger kinds, a name and the same with one `www.` before it are one site: what rule 1, 1b, 2, 3, 5 or 7 says of
+# one takes out both.
 # Invented names (.test, .example, .zz) except the public-platform names the plan itself cites.
 @psl	com
 @psl	es
@@ -39,6 +41,7 @@
 @restricted	cc2:edu
 @restricted	cc2:ac
 @false-positive	retirado.test
+@false-positive	www.retirada.test
 @popular	popular.test
 @popular	www.famosa.test
 @popular	pages.dev
@@ -46,6 +49,9 @@ com	phishing	1
 ||gob.es^	phishing	1
 github.io	phishing	1
 pages.dev	phishing	1
+www.pages.dev	phishing	1
+www.github.io	malware	1
+www.www.pages.dev	phishing	-
 firebaseio.com	malware	1
 storage.googleapis.com	phishing	1
 evil.pages.dev	phishing	-
@@ -58,17 +64,20 @@ x.github.io	phishing	-
 0x7f.1	malware	1b
 2130706433	phishing	1b
 sites.google.com	phishing	2
+www.sites.google.com	phishing	2
 x.sites.google.com	phishing	-
 www.empresa.test	phishing	3
 a.www.empresa.test	phishing	3
 ||empresa.test^	phishing	3
-empresa.test	phishing	-
+empresa.test	phishing	3
+mail.empresa.test	phishing	-
 marca.test	phishing	3
 login.marca.test	malware	3
 ||marca.test^	phishing	3
 marca-login.test	phishing	-
 ||marca2.test^	phishing	3
-marca2.test	phishing	-
+marca2.test	phishing	3
+mail.marca2.test	phishing	-
 x.gov	phishing	4
 ayto.gob.es	phishing	4
 uni.ac.uk	phishing	4
@@ -82,6 +91,9 @@ a.b.edu.zz	phishing	-
 retirado.test	phishing	7
 a.retirado.test	phishing	7
 noretirado.test	phishing	-
+retirada.test	phishing	7
+||retirada.test^	malware	7
+mail.retirada.test	phishing	-
 evil.example	phishing	-
 com	ads	c1
 github.io	trackers	c1
@@ -98,6 +110,8 @@ www.empresa.test	ads	-
 23.109.87.170	ads	-
 sites.google.com	shorteners	-
 retirado.test	trackers	-
+retirada.test	trackers	-
+www.pages.dev	ads	-
 com	hosting	-
 pages.dev	hosting	-
 www.empresa.test	hosting	-

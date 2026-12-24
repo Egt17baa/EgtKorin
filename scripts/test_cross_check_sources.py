@@ -87,7 +87,8 @@ class OutputGate(unittest.TestCase):
         parents = ["casa.test", "nube.test", "region.nube.test", "uno.test", "tres.test"]
         over = dict(psl_dat=psl, hosting={"blogs.uno.test"}, exact_user_content={"fotos.tres.test"})
         self.assertEqual(self.rules_of(["||%s^" % p for p in parents], **over), {(p, "1") for p in parents})
-        self.assertEqual(self.rules_of(parents, **over), set())
+        # The rule `*.region.nube.test` makes `www.region.nube.test`, the pair of that name, a suffix.
+        self.assertEqual(self.rules_of(parents, **over), {("region.nube.test", "1")})
         self.assertEqual(self.rules_of(["||otra.test^", "||ana.blogs.uno.test^", "||ana.fotos.tres.test^"], **over), set())
 
     def test_output_gate_catches_rule_1b(self):
@@ -125,6 +126,17 @@ class OutputGate(unittest.TestCase):
         self.assertEqual(rules.rule("b.empresa.test", True), "7")
         self.assertEqual(rules.rule("empresa.test", True), "7")
         self.assertIsNone(rules.rule("empresa.test", False))
+
+    def test_the_www_pair_of_a_withdrawn_name_is_a_line_listed_again(self):
+        rules = ccs.Rules(ccs.read_psl(FIXTURE_PSL), false_positives={"www.empresa.test"})
+        self.assertEqual(rules.rule7_lines("empresa.test"), {"www.empresa.test"})
+        self.assertEqual(rules.rule7_lines("mail.empresa.test"), set())
+
+    def test_www_pair_is_the_engines(self):
+        for name, pair in (("a.test", "www.a.test"), ("www.a.test", "a.test"), ("www.www.a.test", None),
+                           ("www.com", "www.www.com"), ("www.www.com", "www.com"), ("com", None),
+                           ("wwwa.test", "www.wwwa.test")):
+            self.assertEqual(ccs.www_pair(name), pair, name)
 
     def test_output_gate_agrees_with_fp_vectors(self):
         # The shared vectors of FP-1 (also read by korin-cli's fp_vectors_tsv_agrees): the danger kinds.
