@@ -1179,7 +1179,7 @@ fn analyze_app_fds_reply_parses() {
     assert_eq!(
         text,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":4,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
+            r#"{{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
         )
     );
     assert_eq!(
@@ -1245,7 +1245,7 @@ fn app_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""app""#),
-        ("analyzer", "4"),
+        ("analyzer", "5"),
         ("trackers", r#"["fake","other-2"]"#),
         ("issues", r#"["not_zip"]"#),
         ("dex_bytes", "10"),
@@ -1282,7 +1282,7 @@ fn parse_accepts_a_valid_reply() {
     );
     // Canonical: whitespace and field order are not kept.
     let spaced = br#" { "dex_bytes" : 10 , "issues":["not_zip"], "trackers":["fake","other-2"],
-        "analyzer":4, "kind":"app", "v":1 } "#;
+        "analyzer":5, "kind":"app", "v":1 } "#;
     assert_eq!(
         parse_analysis(spaced, "app"),
         Ok(String::from_utf8(app_reply(&[])).expect("utf-8"))
@@ -1298,7 +1298,7 @@ fn parse_rejects_unknown_field() {
         "{e}"
     );
     // A missing field, a repeated one, a wrong type.
-    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":4,"trackers":[],"issues":[]}"#);
+    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":5,"trackers":[],"issues":[]}"#);
     assert!(e.contains("missing field `dex_bytes`"), "{e}");
     let mut twice = app_reply(&[]);
     twice.pop();
@@ -1364,8 +1364,9 @@ fn parse_rejects_wrong_kind() {
 fn parse_rejects_wrong_analyzer_version() {
     // "1": a reply of the analyzer before Task 29 (Rust audit I2); "2": one
     // before the final wave's fail-closed rules (engine audit F1–F4); "3":
-    // one before the floor of decisions-7 §42.1 (the app's `read_empty`).
-    for v in ["0", "1", "2", "3", "5", "4294967295"] {
+    // one before the floor of decisions-7 §42.1 (the app's `read_empty`);
+    // "4": one that took a disk image for a file read whole.
+    for v in ["0", "1", "2", "3", "4", "6", "4294967295"] {
         assert_eq!(
             parse_err(&app_reply(&[("analyzer", v)])),
             "analyzer version mismatch"
@@ -2181,7 +2182,7 @@ fn file_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""file""#),
-        ("analyzer", "4"),
+        ("analyzer", "5"),
         ("format", r#""apk""#),
         ("findings", r#"[{"code":"embedded_executable","path":"a.zip!/b"},{"code":"double_extension","path":""}]"#),
         ("entries", entries.as_str()),
@@ -2383,7 +2384,7 @@ fn analyze_fd_of_pipe_is_unreadable() {
     let reply = analyze_file_fd(id, reader.as_fd(), FILE_BUDGET_MS).expect("analyze");
     assert_eq!(
         String::from_utf8(reply.clone()).expect("utf-8"),
-        r#"{"v":1,"kind":"file","analyzer":4,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"{"v":1,"kind":"file","analyzer":5,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
         panic!("{}", String::from_utf8_lossy(&reply));
@@ -2855,11 +2856,11 @@ fn parse_file_rejects_unknown_code() {
         assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
     }
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":4,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":5,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
     );
     assert!(e.contains("missing field `format`"), "{e}");
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":4,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":5,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
     );
     assert!(e.contains("missing field `apk`"), "{e}");
     // An app reply may not carry file fields.

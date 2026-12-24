@@ -293,7 +293,7 @@ pub fn check_reply_len(len: usize) -> Result<(), ReplyError> {
 }
 
 /// The reply of the tracker step (`nativeAnalyzeAppFds`): compact JSON
-/// `{"v":1,"kind":"app","analyzer":4,"trackers":[…],"issues":[…],"dex_bytes":n}`.
+/// `{"v":1,"kind":"app","analyzer":5,"trackers":[…],"issues":[…],"dex_bytes":n}`.
 pub fn encode_app_reply(t: &AppTrackers) -> Vec<u8> {
     let issues: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
     app_json(&t.trackers, &issues, t.dex_bytes_read).into_bytes()
@@ -378,7 +378,7 @@ fn json_len(value: &impl Serialize) -> usize {
 const RESULT_LIMIT: &str = "result_limit";
 
 /// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
-/// JSON `{"v":1,"kind":"file","analyzer":4,"format":…,"findings":[…],
+/// JSON `{"v":1,"kind":"file","analyzer":5,"format":…,"findings":[…],
 /// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
 /// always one that [`parse_reply`] accepts.
 ///
