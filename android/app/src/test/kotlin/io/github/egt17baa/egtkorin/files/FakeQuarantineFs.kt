@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import java.io.File
+import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -172,6 +174,49 @@ class FakeQuarantineFs(
     /** Runs before [identity] reads what a path names: the file can change in place here. */
     var beforeIdentity: (File) -> Unit = {}
 
+    /** The step of a restored file that fails, once: [Fails.at] and what the person does to the file right then. */
+    var failsOnce: Fails? = null
+
+    /** What fails: the copy half way, the close with every byte written, the sync, or the first read back. */
+    enum class Step { WRITE, CLOSE, SYNC, READ_BACK }
+
+    class Fails(
+        val at: Step,
+        val file: File,
+        val then: (File) -> Unit = {},
+    )
+
+    private fun fails(
+        step: Step,
+        f: File,
+    ): Boolean {
+        val now = failsOnce?.takeIf { it.at == step && it.file == f } ?: return false
+        failsOnce = null
+        now.then(f)
+        return true
+    }
+
+    /** The stream of a restored file, whose write or close may fail ([failsOnce]). */
+    private inner class Restoring(
+        private val f: File,
+        out: OutputStream,
+    ) : FilterOutputStream(out) {
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            val cut = failsOnce?.let { it.at == Step.WRITE && it.file == f } == true
+            out.write(b, off, if (cut) minOf(len, PARTIAL_BYTES) else len)
+            if (cut && fails(Step.WRITE, f)) throw IOException("cut half way")
+        }
+
+        override fun close() {
+            super.close()
+            if (fails(Step.CLOSE, f)) throw IOException("not closed")
+        }
+    }
+
     override fun copyToPart(
         from: ParcelFileDescriptor,
         part: File,
@@ -190,6 +235,7 @@ class FakeQuarantineFs(
 
     override fun sync(f: File) {
         check(f.exists()) { "sync of a missing file" }
+        if (fails(Step.SYNC, f)) throw QuarantineFsException(FsFailure.OTHER, "not synced")
         cutter.step("sync")
     }
 
@@ -221,7 +267,7 @@ class FakeQuarantineFs(
         beforeCreate(f)
         val out = Files.newOutputStream(f.toPath(), StandardOpenOption.CREATE_NEW)
         cutter.step("createExclusive")
-        return out
+        return Restoring(f, out)
     }
 
     override fun mkdirs(dir: File): Boolean {
@@ -275,7 +321,7 @@ class FakeQuarantineFs(
     }
 
     override fun hash(f: File): String? {
-        val h = AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
+        val h = if (fails(Step.READ_BACK, f)) null else AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
         cutter.step("hash")
         return h
     }

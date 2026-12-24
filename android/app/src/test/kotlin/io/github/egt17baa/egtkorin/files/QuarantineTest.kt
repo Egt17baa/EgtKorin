@@ -402,7 +402,7 @@ class QuarantineTest {
         }
 
     @Test
-    fun `restore_cut_after_each_step_recovers - one full copy, at most an empty file of ours besides`() =
+    fun `restore_cut_after_each_step_recovers - restored whole, or held and what it left is told`() =
         runBlocking {
             var n = 1
             while (true) {
@@ -419,17 +419,22 @@ class QuarantineTest {
                         false
                     }
                 cutter.disarm()
-                quarantine().recover()
+                val left = f.parentFile!!.listFiles()!!.associate { it.name to it.readText() }
+                val next = quarantine()
+                next.recover()
+                next.recover(telling = true)
                 assertSettled()
-                val inFolder = f.parentFile!!.listFiles()!!.toList()
-                val full = inFolder.count { it.readText() == CONTENT }
-                val onlyOursOrEmpty = inFolder.all { it.readText() == CONTENT || it.length() == 0L }
-                assertTrue("cut after restore step $n: $inFolder", onlyOursOrEmpty)
-                assertEquals("cut after restore step $n", 1, full + copiesInQuarantine())
-                if (full == 1) {
-                    val path = inFolder.first { it.readText() == CONTENT }.path
-                    assertNotNull(restored.get(path))
-                    assertNotNull(results.get(path))
+                val at = "cut after restore step $n: $left"
+                val now = f.parentFile!!.listFiles()!!.associate { it.name to it.readText() }
+                assertEquals("$at: a recovery touches nothing outside", left, now)
+                assertTrue(at, left.values.all { it == CONTENT || it.isEmpty() })
+                if (copiesInQuarantine() == 0) {
+                    assertEquals(at, mapOf(f.name to CONTENT), now)
+                    assertNotNull(at, restored.get(f.path))
+                    assertNotNull(at, results.get(f.path))
+                    assertTrue(at, next.takeLeftBehind().isEmpty())
+                } else {
+                    assertEquals(at, left.keys.toList(), next.takeLeftBehind())
                 }
                 if (done) break
                 n++
@@ -471,7 +476,9 @@ class QuarantineTest {
             } catch (_: Cut) {
                 cutter.disarm()
             }
-            quarantine().recover()
+            val screen = quarantine()
+            screen.recover(telling = true)
+            assertEquals(listOf(f.name), screen.takeLeftBehind())
             assertTrue(f.exists())
             assertEquals(0L, f.length())
             assertEquals(QuarantineState.HELD, dao.get(id)!!.state)

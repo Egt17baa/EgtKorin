@@ -321,6 +321,78 @@ class QuarantineMessagesTest {
         }
     }
 
+    // --- What a restore left outside ---
+
+    /** Whatever the screen asks: opening it, a restore, a delete or a «Guardar como», answered or not, says it. */
+    @Test
+    fun a_file_left_outside_is_said_whoever_found_it_and_once() {
+        val left = mutableListOf("at-start.apk")
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(listOf(held(ONE), held(TWO))),
+                restore = {
+                    left += "restore.apk"
+                    if (it == ONE) error("made up") else RestoreResult.Kept(RestoreResult.Kept.OTHER)
+                },
+                delete = {
+                    left += "delete.apk"
+                    true
+                },
+                saveAs = { _, _ ->
+                    left += "earlier.apk"
+                    SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null, listOf("document.apk"))
+                },
+                recover = { error("made up") },
+                takeLeftBehind = { left.toList().also { left.clear() } },
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+
+        fun said(vararg names: String) {
+            assertEquals(names.toList(), vm.state.value.leftBehind)
+            vm.dismissLeftBehind()
+        }
+        said("at-start.apk")
+        vm.restore(TWO)
+        said("restore.apk")
+        vm.restore(ONE)
+        said("restore.apk")
+        vm.delete(ONE)
+        said("delete.apk")
+        vm.saveAs(TWO, a)
+        said("document.apk", "earlier.apk")
+        vm.show(null)
+        assertTrue(
+            vm.state.value.leftBehind
+                .isEmpty(),
+        )
+    }
+
+    /** The card stays until it is closed, and the file may have left the quarantine by then: it does not say. */
+    @Test
+    fun the_card_of_a_file_left_outside_stays_true_when_the_quarantine_is_empty() {
+        val rows = MutableStateFlow(listOf(held(ONE)))
+        val left = mutableListOf("a.apk")
+        val sources =
+            QuarantineSources(
+                rows = rows,
+                restore = {
+                    rows.value = emptyList()
+                    RestoreResult.Restored("/made/up/again.apk")
+                },
+                delete = { error("not used") },
+                takeLeftBehind = { left.toList().also { left.clear() } },
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
+        waitDrawn("En la carpeta de destino puede haber quedado una copia, quizá incompleta")
+        assertTrue(drawn("comprobar o borrar: a.apk."))
+        vm.restore(ONE)
+        waitDrawn("Restaurado como")
+        assertTrue("the quarantine is empty", vm.state.value.isEmpty)
+        assertTrue(drawn("comprobar o borrar: a.apk."))
+        assertFalse(drawn("sigue en la cuarentena"))
+    }
+
     // --- Messages do not pile up ---
 
     /** A quarantine with [MANY] files of one same name; a delete of one of [failing] says that it could not. */

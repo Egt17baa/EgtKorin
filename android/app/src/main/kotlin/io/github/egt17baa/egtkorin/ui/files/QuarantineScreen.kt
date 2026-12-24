@@ -140,7 +140,7 @@ fun restoreConfirmation(item: QuarantineItem): Int {
 @Composable
 private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quarantine_unfinished, n, n)
 
-/** Task 15 M-a: documents that are not a restored file and are still there, one per restore; the user deletes them. */
+/** Task 15 M-a: files and documents that a restore may have left outside, one per restore; the user deletes them. */
 @Composable
 private fun leftBehindText(names: List<String>): String {
     val joined = names.joinToString(", ")

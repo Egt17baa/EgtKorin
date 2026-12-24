@@ -49,10 +49,12 @@ class QuarantineSources(
     val saveAs: suspend (String, Uri) -> SaveAsOutcome = { _, _ -> SaveAsOutcome(null, null, emptyList()) },
     /** `SaveAsRestore.settle`: what a dead process left of a «Guardar como»; the documents that could not go. */
     val settle: suspend () -> List<String> = { emptyList() },
-    /** `Quarantine.recover`: finishes or undoes what an operation left half way. */
+    /** `Quarantine.recover`, telling: finishes or undoes what an operation left half way, for [takeLeftBehind]. */
     val recover: suspend () -> Unit = {},
     /** `Quarantine.unfinished`: how many rows are still half way, with no operation in flight. */
     val unfinished: suspend () -> Int = { 0 },
+    /** `Quarantine.takeLeftBehind`: the files that a restore may have left outside and nobody has been told of yet. */
+    val takeLeftBehind: () -> List<String> = { emptyList() },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -130,8 +132,8 @@ data class QuarantineScreenState(
     val said: List<Said<QuarantineMessage>> = emptyList(),
     val unreadable: Boolean = false,
     /**
-     * Documents of a «Guardar como» that are not a restored file (a kept restore, or one cut by a dead process) and
-     * could not be deleted: their names, said until dismissed (Task 15 M-a).
+     * What restores that did not end may have left outside, a file in its folder or a document of «Guardar como»: their
+     * names, one per restore, said until dismissed (Task 15 M-a).
      */
     val leftBehind: List<String> = emptyList(),
 ) {
@@ -237,8 +239,8 @@ class QuarantineViewModel(
 
     /**
      * «Restaurar» of a picked file, confirmed on this screen, into [document], the one the user created with «Guardar
-     * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that is not the
-     * restored file and could not be deleted is said ([QuarantineScreenState.leftBehind]).
+     * como». A restore that threw is not known ([QuarantineMessage.RestoreUnknown]); a document that may not be the
+     * restored file and is still there is said ([QuarantineScreenState.leftBehind]).
      */
     fun saveAs(
         id: String,
@@ -285,6 +287,7 @@ class QuarantineViewModel(
         } catch (e: Exception) {
             log("quarantine: not recovered", e)
         }
+        addLeftBehind(sources.takeLeftBehind())
         recovered = true
         count()
         settle()
@@ -364,6 +367,7 @@ class QuarantineViewModel(
                         QuarantineMessage.RestoreUnknown(name)
                     }
                 }
+            addLeftBehind(sources.takeLeftBehind())
             mutableState.update {
                 it.copy(busy = false, said = it.said.saying(id, message, QuarantineMessage::isSuccess))
             }
