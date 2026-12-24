@@ -977,7 +977,7 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 
 | Forma | Ejemplo |
 |---|---|
-| un escape cortado: un `=`, un final de línea tras él y, después, dos cifras hexadecimales o el escape de otro final (`=0A`, `=0D`). Entre medias, y entre las dos cifras, puede haber más `=` (y `%`), más finales, espacios, tabuladores, caracteres de control y `\` (también `%5C`); solo espacios entre las dos cifras no valen (`Total =⏎8 euros`). El `=` puede estar escrito como otro escape (`=3D`, `%3D`, `%253D`), y entonces basta un pliegue detrás; también el final de línea, pero como `%0A`, `%0D` o `\n` no cuenta si no hay otro. No lo es el nombre de una propiedad al principio de su línea (`=⏎BDAY:`, tras el último `=` de una foto) | `=70=⏎=68`, `Total =⏎82 euros` |
+| un escape cortado: un `=`, un final de línea tras él y, después, dos cifras hexadecimales o el escape de otro final (`=0A`, `=0D`). Entre medias, y entre las dos cifras, puede haber más `=` (y `%`, pero solo tras un final de línea: `Hola =%⏎82 euros` vale), más finales, espacios, tabuladores, caracteres de control y `\` (también `%5C`); solo espacios entre las dos cifras no valen (`Total =⏎8 euros`). El `=` puede estar escrito como otro escape (`=3D`, `%3D`, `%253D`), y entonces basta un pliegue detrás; también el final de línea, pero como `%0A`, `%0D` o `\n` no cuenta si no hay otro. No lo es el nombre de una propiedad al principio de su línea (`=⏎BDAY:`, tras el último `=` de una foto) | `=70=⏎=68`, `Total =⏎82 euros` |
 | `QUOTED-PRINTABLE` a la vista | `NOTE;ENCODING=QUOTED-PRINTABLE:=48` |
 | una tarjeta (`BEGIN:V` a la vista) que no empieza el contenido con una línea entera, tras espacios y una marca BOM, o con un pliegue detrás de esa línea | `Hola⏎BEGIN:VCARD⏎…` |
 | una tarjeta con una cabecera (lo que va antes de los primeros `:` de una línea, sin sus pliegues) que lleva un carácter de control, `\`, `^` o un número impar de comillas | `URL;X-A="a:b":…` |
@@ -986,6 +986,9 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 | una tarjeta con un `FN` cuyo valor empieza por `=`, lo declare o no | `FN:=61=62` |
 | una tarjeta que declara base64 en algo que no es `PHOTO`, `LOGO`, `SOUND` ni `KEY`, o en una de ellas con un valor que lleva otra cosa que caracteres de base64 | `NOTE;ENCODING=B:SG9sYQ==` |
 | un lugar (`geo:`) con un final de línea dentro | `geo:1,2⏎Hola` |
+
+Límite: un escape que solo sale tras tres lecturas seguidas (`https://a.test/phish=%0A%3D0A2Etest`,
+`https://a.test/phish.␍=0A =20test`) no es una de estas formas; ninguno de los lectores mirados lo abre así.
 
 «A la vista» es sin los caracteres hasta el espacio ni los de U+007F a U+009F, sin distinguir mayúsculas y con las
 cuatro letras que Java toma por una de ASCII (`İ`, `ı`, `ſ` y el signo kelvin). El coste se acepta: los contactos con
@@ -997,29 +1000,36 @@ lleva `charset=` (`NOTE:https://tienda.test/?charset=utf-8&b=1`), uno cuya prime
 **Una dirección declarada** es la de `URL:`, `URI:` y `URLTO:`, la de cada `URL:` de un `MEBKM:` o un `MECARD:`, la
 del `URL` de un contacto o de un evento y un contenido que es solo una dirección. Cada una se juzga como la da cada
 lector de su forma a quien la abre: sin los tabuladores ni los finales de línea, que un navegador quita; en una
-tarjeta, con sus pliegues y con un `\n` escrito como final de línea; en `MEBKM:` y `MECARD:`, sin las `\`, que en un
-`URL:` suelto se quedan; y con `http://` delante si no tiene esquema. Su host, el que abre un navegador, tiene que ser
-el de un elemento del informe, y si lleva un usuario delante de su `@`, ese elemento tiene que llevar `userinfo` o ser
-`danger`. Si no, los `issues` llevan `unparsable`: `URL:https://banco.test⏎x@otro.test/`,
-`URL:banco.test @3232235777/`, `URL:192.168.1.1`, `URL:router/`. No cuentan, porque la persona escribió otra cosa que
-una web:
+tarjeta, con sus pliegues (también los de una línea que empieza por un espacio tras un `N` o un `ADR` con más líneas,
+que los contactos de Android leen como una propiedad) y con un `\n` escrito como final de línea; en `MEBKM:` y
+`MECARD:`, sin las `\`, que en un `URL:` suelto se quedan; y con `http://` delante si no tiene esquema. Su host, el
+que abre un navegador, tiene que ser el de un elemento del informe, y si lleva un usuario delante de su `@`, ese
+elemento tiene que llevar `userinfo` o ser `danger`. Si no, los `issues` llevan `unparsable`:
+`URL:https://banco.test⏎x@otro.test/`, `URL:banco.test @3232235777/`, `URL:192.168.1.1`, `URL:router/`. No cuentan,
+porque la persona escribió otra cosa que una web:
 
 - en un contacto, el usuario de lo que es solo un correo (`URL:ana.ruiz@correo.test`), si no se lee como un nombre con
   un sufijo conocido (`URL:banco.test@otro.test` sí cuenta). El dominio del correo tiene su elemento como siempre;
 - en un contacto o en un evento, un host sin punto que no es una dirección IP: `n/a`, `-`, `@taller`, `router/`. Puede
   salir `empty` y completo.
 
-Coste aceptado: una dirección IP escrita como sea en uno de esos campos, también un número solo
-(`URL:600123123`, que un navegador abre como `35.197.38.243`), un correo en un `URL:` suelto y
-`URL;VALUE=uri:tienda.test:8443`, del que un lector da solo `8443`, salen sin comprobar del todo.
+Coste aceptado: una dirección IP sin esquema, escrita como sea, en uno de esos campos, también un número solo
+(`URL:600123123`, que un navegador abre como `35.197.38.243`; con esquema, `URL:http://192.168.1.1/` es `caution` y
+completo), un correo en un `URL:` suelto y `URL;VALUE=uri:tienda.test:8443`, del que un lector da solo `8443`, salen
+sin comprobar del todo.
 
 **Un enlace escrito en un texto de un código** (`http://` o `https://`, hasta el final de su host) tiene que cumplir lo
 mismo, sin esas dos excepciones, en las líneas y los campos de cada lector: `NOTE:https:https://ana@otro.test/`, o
 `DESCRIPTION:https://otro.test\.banco.test/`, donde un navegador acaba el host en la `\`. En un texto pegado no se mira.
+Un `MECARD:`, `MEBKM:`, `MATMSG:` o `WIFI:` sin el campo que ZXing le pide (`N:`, `URL:`, `TO:` o `S:`, no vacío y acabado
+en `;`), o cuyo nombre no empieza el contenido en mayúsculas, es para él un texto, y se mira también entero:
+`MECARD:URL:https://otro.test\.banco.test/;;`. Coste aceptado: un `MECARD:` sin nombre en el que un correo sigue a la web
+(`MECARD:URL:https://taller.test;EMAIL:ana@taller.test;;`) sale sin comprobar del todo.
 Límites: tras la `@`, un host acaba en el primer signo que no lleva ningún nombre (de `https://a.test;b.test/`,
 `a.test`), aunque un lector lo enseñe entero, y cada trozo tiene su elemento; el nombre de un wifi con `'` o un carácter
 invisible dentro de un host no se abre en ningún sitio; y el `+` del texto de un `sms:`, que un lector toma por un
-espacio, se queda como está (un nombre de una lista a su lado se dice igual).
+espacio, se queda como está (un nombre de una lista a su lado se dice igual); y un `MATMSG:` cuyo `TO:` no es un correo,
+o un `MEBKM:` cuyo `URL:` no es una dirección, que ZXing también enseña enteros, se miran solo campo por campo.
 
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
 anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como
