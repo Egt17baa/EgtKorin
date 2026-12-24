@@ -100,8 +100,9 @@ de ese día (no publicado, §10.7) y de la decisión del usuario de ese día (fi
 §9); `echap-stalkerware-hashes` lee solo la columna `SHA256` de un CSV (formato `hashes-csv`, `docs/formats.md`).
 Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
 2026-12-11 y de las decisiones del titular y del director del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
-Ninguna tiene aún entrada en `data/sources.json`: la añade la tarea del Plan 5c que la activa, con su fila del §5, y
-solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`, `suricata-et`, `hashes-text`,
+De ellas, las admitidas tienen ya su entrada en `data/sources.json` (comprobado el 2026-12-24), con su fila del §5; las
+que quedan fuera de la V1 no la tienen, ni `unicode-confusables`, que es un dato del motor. Una fuente de peligro solo
+entra tras su medición (§1.5). Formatos y tipos nuevos (`psl`, `suricata-et`, `hashes-text`,
 `echap-websites`, `crux-csv`; `shorteners`, `hosting`, `psl`, `popularity`) los define el Plan 5c en `docs/formats.md`.
 `crux-top-1m` (tarea FP-2 del Plan 5c, paso 6) es la lista de popularidad de la regla 5: su tipo propio, `popularity`,
 nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
