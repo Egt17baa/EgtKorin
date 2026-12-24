@@ -35,6 +35,7 @@ class CheckViewModelTest {
     val tmp = TemporaryFolder()
 
     private val fakes = CheckFakes()
+    private val done = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
 
     @Test
     fun check_text_shows_the_result_and_keeps_only_memory() {
@@ -283,6 +284,145 @@ class CheckViewModelTest {
         val shown = vm.state.value
         vm.leave()
         assertEquals(shown, vm.state.value)
+    }
+
+    /** A model whose answers wait: [answers] by the text asked, even after its request is told to stop. */
+    private fun waiting(answers: Map<String, CompletableDeferred<CheckResult>>): CheckViewModel {
+        val call: suspend (String) -> CheckResult = { withContext(NonCancellable) { answers.getValue(it).await() } }
+        return CheckViewModel(
+            checkTextCall = call,
+            checkQrCall = call,
+            readQr = { QrRead.Text(answers.getValue(it.toString()).await().let { _ -> "qr" }) },
+            dispatcher = Dispatchers.Unconfined,
+            io = Dispatchers.Unconfined,
+        )
+    }
+
+    /** Invariant 1: «Sin coincidencias» of A is never beside B, whatever put B in the input. */
+    @Test
+    fun a_text_that_changes_during_a_check_drops_it_and_its_late_answer() {
+        val image = "content://media/picked/1"
+        val asks =
+            mapOf<String, (CheckViewModel) -> Unit>(
+                "text" to { it.checkText("a") },
+                "shared" to { it.checkShared("a") },
+                "qr" to { it.onLiveScan(LiveQrResult.Text("a")) },
+                "image" to { it.checkImage(Uri.parse(image)) },
+            )
+        val changes =
+            mapOf<String, (CheckViewModel) -> Unit>(
+                "typed" to { it.setText("b") },
+                "pasted" to { it.paste { "b" } },
+            )
+        for ((ask, start) in asks) {
+            for ((change, put) in changes) {
+                val late = CompletableDeferred<CheckResult>()
+                val vm = waiting(listOf("a", "qr", image).associateWith { late })
+                start(vm)
+                assertTrue(ask, vm.state.value.busy)
+
+                put(vm)
+                val changed = vm.state.value
+                assertEquals("$ask, $change", CheckUiState(text = "b"), changed)
+                late.complete(done)
+
+                assertEquals("$ask, $change: a late answer", changed, vm.state.value)
+            }
+        }
+    }
+
+    @Test
+    fun a_text_that_changes_after_the_answer_takes_the_result_away_even_back_to_the_same() {
+        fakes.textResult = done
+        val changes =
+            mapOf<String, (CheckViewModel) -> Unit>(
+                "typed" to { it.setText("b") },
+                "pasted" to { it.paste { "b" } },
+                "cleared" to { it.setText("") },
+            )
+        for ((change, put) in changes) {
+            val vm = fakes.vm()
+            vm.setText("a")
+            vm.checkText("a")
+            assertTrue(vm.state.value.shown is CheckView.Result)
+
+            put(vm)
+            assertNull(change, vm.state.value.view)
+            vm.setText("a")
+            assertNull("$change, and back: it is checked again only when asked", vm.state.value.view)
+        }
+    }
+
+    @Test
+    fun the_same_text_again_changes_nothing() {
+        fakes.textResult = done
+        val vm = fakes.vm()
+        vm.checkText("a")
+        val shown = vm.state.value
+        vm.setText("a")
+        vm.paste { "a" }
+        assertEquals(shown, vm.state.value)
+
+        val late = CompletableDeferred<CheckResult>()
+        val busy = waiting(mapOf("a" to late))
+        busy.checkText("a")
+        busy.setText("a")
+        assertTrue(busy.state.value.busy)
+        late.complete(done)
+        assertTrue(busy.state.value.shown is CheckView.Result)
+    }
+
+    /** A shared text over a result: from the first moment neither the old text nor its result is there. */
+    @Test
+    fun a_shared_text_over_a_result_takes_both_away() {
+        val late = CompletableDeferred<CheckResult>()
+        val vm = waiting(mapOf("a" to CompletableDeferred(done), "b" to late))
+        vm.checkText("a")
+        assertTrue(vm.state.value.shown is CheckView.Result)
+
+        vm.checkShared("b")
+        assertEquals(CheckUiState(text = "b", busy = true), vm.state.value)
+        late.complete(done)
+        assertEquals("b", (vm.state.value.shown as CheckView.Result).input)
+
+        vm.checkShared("x".repeat(65_537))
+        val refused = CheckUiState(view = CheckView.Refused(Refusal.TOO_LONG))
+        assertEquals("not beside the old text", refused, vm.state.value)
+    }
+
+    /** A code's result judges the code: the text typed before is not left above it. */
+    @Test
+    fun a_code_that_is_read_takes_the_typed_text_away() {
+        fakes.qrResult = done
+        fakes.read = QrRead.Text("https://ejemplo.test/qr")
+        val reads =
+            listOf<(CheckViewModel) -> Unit>(
+                { it.onLiveScan(LiveQrResult.Text("https://ejemplo.test/qr")) },
+                { it.checkImage(Uri.parse("content://media/picked/1")) },
+            )
+        for (read in reads) {
+            val vm = fakes.vm()
+            vm.setText("a")
+            read(vm)
+            assertEquals("", vm.state.value.text)
+            assertEquals("https://ejemplo.test/qr", (vm.state.value.shown as CheckView.Result).content)
+        }
+        // With no code read there is no result, and the text stays.
+        fakes.read = QrRead.NoCode
+        val vm = fakes.vm()
+        vm.setText("a")
+        vm.checkImage(Uri.parse("content://media/picked/1"))
+        assertEquals(CheckUiState(text = "a", view = CheckView.ImageNotRead(QrRead.NoCode)), vm.state.value)
+    }
+
+    /** The second guard, in the state itself: whatever event was missed, a result of A is not shown with B. */
+    @Test
+    fun a_result_is_shown_only_with_the_text_that_it_judges() {
+        val result = CheckView.Result(outcome(CheckLevel.NO_MATCH), input = "a")
+        assertEquals(result, CheckUiState(text = "a", view = result).shown)
+        for (other in listOf("", "b", "a ", "A")) assertNull(other, CheckUiState(text = other, view = result).shown)
+        val refused = CheckView.Refused(Refusal.TOO_LONG)
+        assertEquals(refused, CheckUiState(text = "b", view = refused).shown)
     }
 
     @Test

@@ -60,11 +60,15 @@ data class ListSources(
 
 /** What the screen shows below the input: a result, or why there is none. Never a level without a check. */
 sealed interface CheckView {
-    /** A check's [outcome]; [content] is the QR's text it checked (null for a typed or pasted text). */
+    /**
+     * A check's [outcome], with the exact text that it judges: [input], as it was in the field, or [content], a QR's
+     * text (null for a typed, pasted or shared one), and then the field was emptied ([input] is empty).
+     */
     data class Result(
         val outcome: CheckOutcome,
         val sources: ListSources = ListSources(),
         val content: String? = null,
+        val input: String = "",
     ) : CheckView
 
     /** The check did not run (too long, no engine, too slow, failed). */
@@ -97,13 +101,20 @@ data class CheckUiState(
     val view: CheckView? = null,
     val copied: Boolean = false,
     val cameraAskAgain: Boolean = true,
-)
+) {
+    /**
+     * What the screen draws of [view]: a result only while the field holds the very text that it judges. Every change
+     * of the text already takes [view] away; this holds whatever event is missed.
+     */
+    val shown: CheckView? get() = view.takeUnless { it is CheckView.Result && it.input != text }
+}
 
 /**
  * The screen «Comprobar enlace, mensaje o QR» (Plan 5c Task 22). It checks a text ([checkText]), an image's QR
  * ([checkImage]) or the camera's ([onLiveScan]); a QR text read either way goes to the same `checkQr` and gives the
  * same state. Nothing is stored or logged; the clipboard is written only by [copyClean], on a tap. A result that
- * comes after a newer request changes nothing.
+ * comes after a newer request changes nothing, and a result is never beside a text that it does not judge: any change
+ * of the text stops the work and takes the result away.
  */
 @Suppress("LongParameterList", "TooManyFunctions") // Its sources and dispatchers; one function per input.
 class CheckViewModel internal constructor(
@@ -132,38 +143,42 @@ class CheckViewModel internal constructor(
     /** The request shown: a later one replaces it. */
     private var request = 0
 
-    fun setText(text: String) = mutableState.update { it.copy(text = text) }
+    /** Puts [text] in the input. The same one changes nothing; another one stops the work and takes the result away. */
+    fun setText(text: String) {
+        if (text == mutableState.value.text) return
+        job?.cancel()
+        ++request
+        mutableState.update { it.copy(text = text, busy = false, view = null, copied = false) }
+    }
 
     /** «Pegar»: [read] (the clipboard, read only on this tap) off the main thread; its text replaces the input's. */
     fun paste(read: () -> String?) {
         scope.launch { withContext(io) { read() }?.let(::setText) }
     }
 
-    /** Checks [text] (refused, never cut, over 65 536 bytes). */
-    fun checkText(text: String) = launchRequest { checkTextCall(text).let { shown(it, null) } }
+    /** Checks [text], which is then the input's (refused, never cut, over 65 536 bytes). */
+    fun checkText(text: String) = launchRequest(text) { result(checkTextCall(text), text) }
 
     /**
      * A text another app gave (Task 23: «Compartir», «Comprobar con EgtKorin»), untrusted and of any size: measured
      * and checked off the main thread. Over [MAX_CHECK_TEXT_BYTES] it is refused (`check_too_long`), never cut and
-     * never put in the input; otherwise it fills the input and is checked like a typed one.
+     * never put in the input; otherwise it fills the input and is checked like a typed one. The text that was there
+     * goes at once.
      */
     fun checkShared(text: String) =
-        launchRequest {
+        launchRequest("") {
             if (!withContext(io) { fitsCheck(text) }) {
                 CheckView.Refused(Refusal.TOO_LONG)
             } else {
-                setText(text)
-                shown(withContext(io) { checkTextCall(text) }, null)
+                fill(text)
+                result(withContext(io) { checkTextCall(text) }, text)
             }
         }
 
     /** Reads the QR of the image at [uri] in `:analyzer`, and checks its text if there is one. */
     fun checkImage(uri: Uri) =
         launchRequest {
-            val read = readQr(uri)
-            // Left or replaced while it was read: its text is not checked.
-            currentCoroutineContext().ensureActive()
-            when (read) {
+            when (val read = readQr(uri)) {
                 is QrRead.Text -> checkedQr(read.payload)
                 else -> CheckView.ImageNotRead(read)
             }
@@ -196,22 +211,33 @@ class CheckViewModel internal constructor(
 
     /** Copies [link]'s clean form, only if the result shown offers it ([CheckTexts.showsCopyClean]). */
     fun copyClean(link: CheckedLink) {
-        val result = mutableState.value.view as? CheckView.Result ?: return
+        val result = mutableState.value.shown as? CheckView.Result ?: return
         val url = link.cleanUrl
         if (link !in result.outcome.links || url == null || !CheckTexts.showsCopyClean(result.outcome, link)) return
         copy(url)
         mutableState.update { it.copy(copied = true) }
     }
 
-    private suspend fun checkedQr(payload: String): CheckView = shown(checkQrCall(payload), payload)
+    /** The result judges the code: a text typed before is not left above it. */
+    private suspend fun checkedQr(payload: String): CheckView {
+        fill("")
+        return result(checkQrCall(payload), "", payload)
+    }
 
-    private suspend fun shown(
+    /** The running request puts [text] in the input; one that was left or replaced stops here, and checks nothing. */
+    private suspend fun fill(text: String) {
+        currentCoroutineContext().ensureActive()
+        mutableState.update { it.copy(text = text) }
+    }
+
+    private suspend fun result(
         result: CheckResult,
-        content: String?,
+        input: String,
+        content: String? = null,
     ): CheckView =
         when (result) {
             is CheckResult.Refused -> CheckView.Refused(result.why)
-            is CheckResult.Done -> CheckView.Result(result.outcome, sources(result), content)
+            is CheckResult.Done -> CheckView.Result(result.outcome, sources(result), content, input)
         }
 
     /** The names of the lists a «Peligro» came from, through [listsForSources] only (never the installed ones). */
@@ -235,11 +261,17 @@ class CheckViewModel internal constructor(
         }
     }
 
-    /** Runs [work] as the request shown: the earlier one is cancelled, and a late answer changes nothing. */
-    private fun launchRequest(work: suspend () -> CheckView) {
+    /**
+     * Runs [work] as the request shown: the earlier one is cancelled, and a late answer changes nothing. [text], if
+     * given, is the input's from now on.
+     */
+    private fun launchRequest(
+        text: String? = null,
+        work: suspend () -> CheckView,
+    ) {
         job?.cancel()
         val mine = ++request
-        mutableState.update { it.copy(busy = true, view = null, copied = false) }
+        mutableState.update { it.copy(text = text ?: it.text, busy = true, view = null, copied = false) }
         job =
             scope.launch {
                 val view =

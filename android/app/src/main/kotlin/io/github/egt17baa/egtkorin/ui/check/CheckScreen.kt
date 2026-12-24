@@ -119,7 +119,7 @@ fun CheckScreen(
         ) {
             Input(state, actions)
             if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-            when (val view = state.view) {
+            when (val view = state.shown) {
                 null -> Unit
                 is CheckView.Result -> Result(view, state.copied, actions.onCopyClean)
                 is CheckView.Refused -> Notice(stringResource(CheckTexts.refusal(view.why)))
@@ -534,7 +534,7 @@ private fun CheckRouteContent(
     val actions =
         CheckActions(
             onText = vm::setText,
-            onCheck = { vm.checkText(state.text) },
+            onCheck = { vm.checkText(vm.state.value.text) },
             onPaste = { vm.paste { clipboardText(context.getSystemService(ClipboardManager::class.java)) } },
             onPickImage = {
                 val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

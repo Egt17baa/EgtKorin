@@ -377,7 +377,7 @@ internal class CheckUi(
     /** On the main thread: the view and the busy flag of the checker's model in [activity]. */
     private fun viewOf(activity: ComponentActivity): Pair<CheckView?, Boolean> {
         val state = ViewModelProvider(activity)[CheckViewModel::class.java].state.value
-        return state.view to state.busy
+        return state.shown to state.busy
     }
 
     /**
