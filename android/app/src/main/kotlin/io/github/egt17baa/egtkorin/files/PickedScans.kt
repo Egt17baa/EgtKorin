@@ -123,12 +123,14 @@ class PickedScans internal constructor(
      * «Mover a cuarentena» of [uri], on the user's tap: only a result of [batch] (the one of [results]) that offers it;
      * copied and hashed again, it is held only with the hash analysed ([MoveResult.Changed] if not), then its provider
      * is asked to delete the document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
+     * Null: the quarantine threw while it took the copy in, or while it gave it up again, and nobody knows whether it
+     * is held; the document is then still in its app, and is never said to be spare.
      */
     @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
     suspend fun move(
         uri: Uri,
         batch: Int = results.value.id,
-    ): MoveResult =
+    ): MoveResult? =
         serial {
             val now = results.value.takeIf { it.id == batch } ?: return@serial NOT_OFFERED
             val shown = now.files.firstOrNull { it.uri == uri && it.canMove } ?: return@serial NOT_OFFERED
@@ -150,7 +152,7 @@ class PickedScans internal constructor(
         sha: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
-    ): MoveResult {
+    ): MoveResult? {
         val staged =
             try {
                 gate.stage(uri, fileBudgetMs)
@@ -176,32 +178,33 @@ class PickedScans internal constructor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // The quarantine settles its own failures; any other is «not moved».
+    @Suppress("TooGenericExceptionCaught") // The quarantine settles what it can; what it throws is not known.
     private suspend fun holdSafely(
         file: OpenedFile,
         uri: Uri,
         sha: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
-    ): MoveResult =
+    ): MoveResult? =
         try {
             hold(file, FileSource.Picked(uri), sha, reason, findings)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             safeLog("picked: move failed", e)
-            MoveResult.NotMoved(MoveFailure.OTHER)
+            null
         }
 
     /**
      * The copy is held: now, outside the quarantine's lock, the provider deletes the document. Refused: the copy goes
-     * again and the file was not moved. No answer in time: the copy stays and the user deletes the document.
+     * again and the file was not moved; if that throws, null: the document may be the only one left. No answer in time:
+     * the copy stays and the user deletes the document.
      */
-    @Suppress("TooGenericExceptionCaught") // A copy that cannot go again stays held, said like an unanswered delete.
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // One exit per answer that leaves the document alone.
     private suspend fun release(
         uri: Uri,
         held: MoveResult.Moved,
-    ): MoveResult {
+    ): MoveResult? {
         val deletion = gate.delete(uri, callBudgetMs)
         if (deletion == Deletion.REFUSED) {
             val gone =
@@ -211,7 +214,7 @@ class PickedScans internal constructor(
                     throw e
                 } catch (e: Exception) {
                     safeLog("picked: the held copy was not deleted again", e)
-                    false
+                    return null
                 }
             if (gone) return MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
         }

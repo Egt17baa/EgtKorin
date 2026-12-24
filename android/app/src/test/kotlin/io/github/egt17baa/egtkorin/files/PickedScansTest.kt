@@ -396,6 +396,36 @@ class PickedScansTest {
             assertNothingStored()
         }
 
+    /**
+     * The quarantine throws while it takes the copy in, or while it gives it up again because the provider refused the
+     * delete: nobody knows, and the user is never told to delete the document, which may be the only one left.
+     */
+    @Test
+    fun a_quarantine_that_throws_is_not_known_and_the_document_is_not_spare() =
+        runBlocking {
+            for (holds in listOf(false, true)) {
+                val uri = document(1)
+                known += sha("content 1")
+                calls.deleteAnswer = false
+                val scans =
+                    PickedScans(
+                        engine,
+                        gate,
+                        { _, _, _, _, _ -> if (holds) MoveResult.Moved("id") else error("made up") },
+                        { error("made up") },
+                        {},
+                        { true },
+                    )
+                scans.scan(listOf(uri))
+
+                assertNull("holds $holds", scans.move(uri))
+                val shown = scans.shown().single()
+                assertFalse("holds $holds", shown.sourceLeft)
+                assertTrue("its card does not send the user to delete it", shown.canMove)
+                assertTrue(uri in calls.documents)
+            }
+        }
+
     @Test
     fun a_document_that_changed_after_its_scan_is_not_moved() =
         runBlocking {
