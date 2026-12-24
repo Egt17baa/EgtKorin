@@ -1,7 +1,7 @@
 {
   "version": 1,
   "brands": [
-    {"id": "correos", "tokens": ["correos"], "domains": ["correos.es", "correos.com"], "homonyms": ["correos.cl", "correos.go.cr", "correos.gob.gt", "correos.gob.bo"], "names_cased": ["Correos"]},
+    {"id": "correos", "tokens": ["correos"], "domains": ["correos.es", "correos.com", "correosaduanas.es"], "homonyms": ["correos.cl", "correos.go.cr", "correos.gob.gt", "correos.gob.bo"], "names_cased": ["Correos"]},
     {"id": "correos-express", "tokens": ["correosexpress"], "domains": ["correosexpress.es", "correosexpress.com", "correosexpress.pt"], "names": ["Correos Express"]},
     {"id": "seur", "tokens": ["seur"], "domains": ["seur.com"], "names": ["SEUR"]},
     {"id": "mrw", "tokens": ["mrw", "mrwenvios", "mrwespana"], "domains": ["mrw.es"], "names": ["MRW"]},
@@ -68,7 +68,7 @@
     {"id": "policia-nacional", "tokens": ["policianacional"], "domains": ["policia.es"], "homonyms": ["policianacional.gob.hn", "policianacional.gov.py"], "names_cased": ["Policía Nacional"]},
     {"id": "guardia-civil", "tokens": ["guardiacivil"], "domains": ["guardiacivil.es", "guardiacivil.sede.gob.es"], "names_cased": ["Guardia Civil"]},
     {"id": "mossos", "tokens": ["mossosdesquadra"], "domains": ["gencat.cat"], "names": ["Mossos d'Esquadra"]},
-    {"id": "endesa", "tokens": ["endesa"], "domains": ["endesa.com", "endesa.es", "endesa.pt"], "names": ["Endesa"]},
+    {"id": "endesa", "tokens": ["endesa"], "domains": ["endesa.com", "endesa.es", "endesa.pt", "endesaclientes.com", "endesaclientes.pt"], "names": ["Endesa"]},
     {"id": "naturgy", "tokens": ["naturgy"], "domains": ["naturgy.es", "naturgy.com", "naturgy.com.ar", "naturgy.com.br", "naturgy.com.mx", "naturgy.com.pa"], "names": ["Naturgy"]},
     {"id": "repsol", "tokens": ["repsol"], "domains": ["repsol.es", "repsol.com", "repsol.com.mx", "repsol.pe", "repsol.pt"], "names": ["Repsol"]},
     {"id": "totalenergies", "tokens": ["totalenergies"], "domains": ["totalenergies.es"], "names": ["TotalEnergies"]},

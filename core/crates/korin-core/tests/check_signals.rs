@@ -1342,3 +1342,102 @@ fn host_that_is_a_public_suffix_compares_no_label() {
     let f = findings("https://blogspot.com/", &lists);
     assert!(has(&f, SignalCode::BrandInDomain), "{f:?}");
 }
+
+// --- a brand joined to a word -------------------------------------------------------------------
+
+/// `ejemplo` and `ejm` are written as names; `ejmtienda` is a token that is no name.
+const GLUED_BRANDS: &str = r#"{"version":1,"brands":[
+  {"id":"ejemplo","tokens":["ejemplo","ejm","ejmtienda","ejemplonorte"],
+   "domains":["ejemplo.test","ejemploclientes.test"],"homonyms":["webejemplo.test"],
+   "names":["Éjemplo","Ejemplo Norte"],"names_cased":["EJM"]}]}"#;
+
+fn glued_lists() -> CheckLists {
+    Data {
+        brands: GLUED_BRANDS.as_bytes().to_vec(),
+        ..Data::default()
+    }
+    .load()
+}
+
+#[test]
+fn a_brand_joined_to_a_listed_word_is_in_the_domain() {
+    let lists = glued_lists();
+    for (host, shown) in [
+        ("ejemplopago.test", "ejemplopago"),
+        ("pagoejemplo.test", "pagoejemplo"),
+        ("EjemploPago.test", "ejemplopago"),
+        ("ejemploverifica24.test", "ejemploverifica24"),
+        ("verifica24ejemplo.test", "verifica24ejemplo"),
+        ("ejemplopagoseguro.test", "ejemplopagoseguro"),
+        ("ejemploweboficial.test", "ejemploweboficial"),
+        ("es-ejemplopago.test", "es-ejemplopago"),
+        ("ejemplopago.cuenta.test", "ejemplopago"),
+        ("ejemplonorteaviso.test", "ejemplonorteaviso"),
+        ("ejmmulta.test", "ejmmulta"),
+        ("avisoejm.test", "avisoejm"),
+    ] {
+        let f = findings(&format!("https://{host}/"), &lists);
+        assert_eq!(codes(&f), [SignalCode::BrandInDomain], "{host}: {f:?}");
+        assert_eq!(part(&f, SignalCode::BrandInDomain), shown, "{host}");
+    }
+}
+
+#[test]
+fn a_brand_joined_to_anything_else_is_silent() {
+    let lists = glued_lists();
+    for host in [
+        // No listed word, or something more than listed words.
+        "ejemplos.test",
+        "contraejemplos.test",
+        "ejemplopan.test",
+        "ejemplopagopan.test",
+        "ejemplo24.test",
+        "24ejemplo.test",
+        "ejemplo24pago.test",
+        "ejemplopagox.test",
+        // Not at an end.
+        "pagoejemplopago.test",
+        // Words that known sites join to a name.
+        "ejemploonline.test",
+        "ejemploapp.test",
+        "ejemplonet.test",
+        "loginejemplo.test",
+        // Three characters: only words that ask, and all of them.
+        "ejmweb.test",
+        "infoejm.test",
+        "ejmpagoweb.test",
+        // A token that is no name of the brand.
+        "ejmtiendapago.test",
+        // Official, or a homonym, and what is under them.
+        "ejemploclientes.test",
+        "www.ejemploclientes.test",
+        "webejemplo.test",
+        // Never by likeness.
+        "ejernplopago.test",
+        "ej\u{435}mplopago.test",
+        // Words alone.
+        "pagoweb.test",
+    ] {
+        let f = findings(&format!("https://{host}/"), &lists);
+        assert!(!has(&f, SignalCode::BrandInDomain), "{host}: {f:?}");
+        assert!(!has(&f, SignalCode::ConfusableBrand), "{host}: {f:?}");
+    }
+    // The public suffix is never compared, and the path is not read.
+    for link in [
+        "https://otra.test/ejemplopago",
+        "https://otra.test/?ejemplopago",
+    ] {
+        assert!(codes(&findings(link, &lists)).is_empty(), "{link}");
+    }
+    // A brand with no name has no joined form.
+    let f = findings("https://ejemplopago.test/", &FULL);
+    assert!(codes(&f).is_empty(), "{f:?}");
+}
+
+/// The whole part comes first, and a brand gives one signal.
+#[test]
+fn a_joined_brand_gives_one_signal_and_the_whole_part_first() {
+    let f = findings("https://ejemplopago.ejemplo-x.test/", &glued_lists());
+    assert_eq!(codes(&f), [SignalCode::BrandInDomain]);
+    assert_eq!(part(&f, SignalCode::BrandInDomain), "ejemplo-x");
+}

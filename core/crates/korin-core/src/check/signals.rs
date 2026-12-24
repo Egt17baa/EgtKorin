@@ -602,7 +602,9 @@ impl Analyzer for LettersAnalyzer {
 /// The brands of `marcas.json` (§63.5.6). For each brand whose official domains and homonyms
 /// (director §100.3) neither are the host nor have it under them:
 /// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
-///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens;
+///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens; or
+///   if a token that is a name of the brand is at one end of such a part and the rest is only words
+///   of a closed list ([`joined_brands`]);
 /// - otherwise [`SignalCode::ConfusableBrand`] if the [`skeleton`] of a token of at least
 ///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
 ///   as shown. A 3-character token is never a look-alike (director §100.2).
@@ -629,6 +631,150 @@ where
         }
     }
     parts
+}
+
+/// Words that ask for something, for [`joined_brands`]: a closed list, compiled into the engine.
+/// A word that some much visited site joins to a name of `marcas.json` is not here.
+const ASKING_WORDS: &[&str] = &[
+    "acceso",
+    "accesos",
+    "account",
+    "activacion",
+    "activar",
+    "actualiza",
+    "actualizar",
+    "aduana",
+    "aduanas",
+    "aviso",
+    "avisos",
+    "ayuda",
+    "bloqueo",
+    "clave",
+    "claves",
+    "cliente",
+    "clientes",
+    "confirma",
+    "confirmar",
+    "cuenta",
+    "cuentas",
+    "datos",
+    "denuncia",
+    "denuncias",
+    "desbloqueo",
+    "devolucion",
+    "devoluciones",
+    "entrega",
+    "entregas",
+    "envio",
+    "envios",
+    "factura",
+    "facturas",
+    "identidad",
+    "incidencia",
+    "incidencias",
+    "multa",
+    "multas",
+    "notificacion",
+    "notificaciones",
+    "pagar",
+    "pago",
+    "pagos",
+    "paquete",
+    "paquetes",
+    "reactivar",
+    "recibo",
+    "recibos",
+    "reembolso",
+    "reembolsos",
+    "renovacion",
+    "renovar",
+    "renueva",
+    "sancion",
+    "sanciones",
+    "secure",
+    "seguimiento",
+    "segura",
+    "seguridad",
+    "seguro",
+    "soporte",
+    "support",
+    "tarjeta",
+    "tarjetas",
+    "tasas",
+    "tramite",
+    "tramites",
+    "valida",
+    "validacion",
+    "validar",
+    "verifica",
+    "verificacion",
+    "verificar",
+    "verify",
+];
+
+/// Words that ask for nothing, for [`joined_brands`]: only beside a token of at least
+/// [`MIN_LOOKALIKE_TOKEN_CHARS`].
+const NEUTRAL_WORDS: &[&str] = &[
+    "atencion",
+    "espana",
+    "info",
+    "movil",
+    "oficial",
+    "particulares",
+    "portal",
+    "sede",
+    "web",
+];
+
+/// The splits of `part` in two where one side is only words of `lists`, one or more, each with any
+/// ASCII digits after it (`pago`, `pagoseguro24`): the other side of each split, not empty.
+fn beside_words<'a>(part: &'a str, lists: &[&[&str]]) -> Vec<&'a str> {
+    let bytes = part.as_bytes();
+    let n = bytes.len();
+    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+    let words = || lists.iter().flat_map(|l| l.iter()).map(|w| w.as_bytes());
+    // `starts[i]`: `part[i..]` is words. `after[i]`: it is what may follow a word (nothing,
+    // digits, more words).
+    let (mut starts, mut after) = (vec![false; n + 1], vec![false; n + 1]);
+    after[n] = true;
+    for i in (0..n).rev() {
+        starts[i] = words().any(|w| bytes[i..].starts_with(w) && after[i + w.len()]);
+        after[i] = starts[i] || (digit(i) && after[i + 1]);
+    }
+    // `ends[i]`: `part[..i]` is words.
+    let mut ends = vec![false; n + 1];
+    for i in 1..=n {
+        ends[i] = (digit(i - 1) && ends[i - 1])
+            || words().any(|w| bytes[..i].ends_with(w) && (i == w.len() || ends[i - w.len()]));
+    }
+    (1..n)
+        .flat_map(|i| {
+            let before = starts[i].then(|| part.get(..i)).flatten();
+            let rest = ends[i].then(|| part.get(i..)).flatten();
+            [before, rest]
+        })
+        .flatten()
+        .collect()
+}
+
+/// What each part of a label ([`boundary_parts`]) has at one end when the rest of it is only words
+/// of [`ASKING_WORDS`] or, if what is left has at least [`MIN_LOOKALIKE_TOKEN_CHARS`] bytes, also
+/// of [`NEUTRAL_WORDS`]; mapped to the leftmost label it comes from.
+fn joined_brands<'a>(labels: &[&'a str]) -> HashMap<&'a str, &'a str> {
+    let mut found = HashMap::new();
+    for &label in labels {
+        for part in label.split('-') {
+            for rest in beside_words(part, &[ASKING_WORDS]) {
+                found.entry(rest).or_insert(label);
+            }
+            for rest in beside_words(part, &[ASKING_WORDS, NEUTRAL_WORDS]) {
+                if rest.len() >= MIN_LOOKALIKE_TOKEN_CHARS {
+                    found.entry(rest).or_insert(label);
+                }
+            }
+        }
+    }
+    found
 }
 
 /// The skeleton of every ASCII character, from [`skeleton`].
@@ -714,7 +860,7 @@ impl Analyzer for BrandAnalyzer {
         if out.missing(lists, ListSlot::Brands) {
             return;
         }
-        let Some(brands) = lists.brands() else {
+        let (Some(brands), Some(names)) = (lists.brands(), lists.brand_names()) else {
             return;
         };
         let psl = lists.psl();
@@ -723,13 +869,21 @@ impl Analyzer for BrandAnalyzer {
         // name (review N1). An ASCII label is the same in both forms.
         let labels = brand_labels(host, psl);
         let plain = boundary_parts(labels.iter().map(|&l| (l, l)));
+        let joined = joined_brands(&labels);
         // The skeletons of the labels as shown; computed only if a brand needs them.
         let mut look_alikes: Option<HashMap<String, &str>> = None;
-        for brand in brands {
+        for (index, brand) in brands.iter().enumerate() {
             if is_official(brand, &host.ascii, psl) || is_homonym(brand, &host.ascii, psl) {
                 continue;
             }
-            if let Some(label) = brand.tokens.iter().find_map(|t| plain.get(t.as_str())) {
+            let whole = brand.tokens.iter().find_map(|t| plain.get(t.as_str()));
+            let label = whole.or_else(|| {
+                names
+                    .named_tokens(index)
+                    .iter()
+                    .find_map(|t| joined.get(t.as_str()))
+            });
+            if let Some(label) = label {
                 out.signal(SignalCode::BrandInDomain, label);
                 continue;
             }

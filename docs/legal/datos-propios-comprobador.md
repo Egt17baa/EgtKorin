@@ -97,6 +97,7 @@
 |---|---|---|---|---|
 | `correos` | `correos.es` | <https://www.correos.es/es/es/particulares> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `correos` | `correos.com` | <https://www.correos.com/> | 2026-12-22 | web corporativa del grupo (sala de prensa, transparencia), enlaza a correos.es |
+| `correos` | `correosaduanas.es` | <https://www.correos.es/es/es/herramientas/correos-aduanas> | 2026-12-24 | la página del titular en www.correos.es, título «Realiza tus gestiones aduaneras con Correos Aduanas», enlaza a www.correosaduanas.es |
 | `correos-express` | `correosexpress.es` | <https://www.correosexpress.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `correos-express` | `correosexpress.com` | <https://www.correosexpress.es/> | 2026-12-22 | la página de inicio del titular en www.correosexpress.es declara la dirección https://s.correosexpress.com; además, www.correosexpress.com redirige a www.correosexpress.es |
 | `seur` | `seur.com` | <https://www.seur.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «Copyright © SEUR» |
@@ -329,6 +330,8 @@
 | `endesa` | `endesa.com` | <https://www.endesa.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («Endesa: …») |
 | `endesa` | `endesa.es` | <https://www.endesa.com/content/endesa-com/es/politica-cookies> | 2026-12-22 | la página del titular en www.endesa.com enlaza a citaprevia.endesa.es |
 | `endesa` | `endesa.pt` | <https://www.endesa.com/content/endesa-com/es/politica-cookies> | 2026-12-22 | la página del titular en www.endesa.com enlaza a www.endesa.pt |
+| `endesa` | `endesaclientes.com` | <https://www.endesa.com/> | 2026-12-24 | la página del titular en www.endesa.com enlaza a www.endesaclientes.com |
+| `endesa` | `endesaclientes.pt` | <https://www.endesa.pt/> | 2026-12-24 | la página del titular en www.endesa.pt enlaza a www.endesaclientes.pt |
 | `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-22 | redirige a www.naturgy.es/hogar, con la marca en el título («… \| Naturgy») |
 | `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
 | `naturgy` | `naturgy.com.ar` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.ar como su sitio en ese país |

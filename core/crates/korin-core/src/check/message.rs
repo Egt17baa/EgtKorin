@@ -98,6 +98,9 @@ pub(crate) struct BrandNames {
     skeletons: HashSet<String>,
     /// [`collapse`] of every token of at least [`MIN_LOOKALIKE_TOKEN_CHARS`].
     collapsed: HashSet<String>,
+    /// For each brand, in order, its tokens that are one of its names written without spaces: the
+    /// only ones that count when joined to a word in a domain (see `signals`).
+    named_tokens: Vec<Vec<String>>,
 }
 
 impl BrandNames {
@@ -129,8 +132,30 @@ impl BrandNames {
                     out.collapsed.insert(collapse(t));
                 }
             }
+            let joined: HashSet<String> = b
+                .names
+                .iter()
+                .chain(&b.names_cased)
+                .map(|name| {
+                    words(name)
+                        .map(|r| fold_for_match(name.get(r).unwrap_or_default()))
+                        .collect()
+                })
+                .collect();
+            out.named_tokens.push(
+                b.tokens
+                    .iter()
+                    .filter(|t| joined.contains(&fold_for_match(t)))
+                    .cloned()
+                    .collect(),
+            );
         }
         out
+    }
+
+    /// The tokens of the brand at `brand` in `marcas.json` that are one of its names.
+    pub(crate) fn named_tokens(&self, brand: usize) -> &[String] {
+        self.named_tokens.get(brand).map_or(&[], Vec::as_slice)
     }
 
     /// A piece of a path is a token, or written like one (see the [module](self)).

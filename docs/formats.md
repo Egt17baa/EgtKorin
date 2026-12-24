@@ -614,7 +614,27 @@ en este orden:
 - **Marca** (§63.5.6). Para cada marca cuyo dominio oficial o cuyo homónimo (`homonyms`) no es el
   host ni lo tiene debajo (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
   host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
-  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no). Nunca se mira la forma
+  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no).
+  También `brand_in_domain`, con el mismo texto, si el nombre va **pegado** a palabras conocidas
+  (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto
+  solo una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras
+  detrás o sin ellas (`ejemploverifica24.test`). Solo cuentan los tokens que son uno de los nombres
+  de la marca (`names` o `names_cased`) escrito sin espacios; un token de 3 caracteres solo con
+  palabras que piden algo. Nunca por parecido, y nunca en la ruta. Palabras que piden algo:
+  `acceso`, `accesos`, `account`, `activacion`, `activar`, `actualiza`, `actualizar`, `aduana`,
+  `aduanas`, `aviso`, `avisos`, `ayuda`, `bloqueo`, `clave`, `claves`, `cliente`, `clientes`,
+  `confirma`, `confirmar`, `cuenta`, `cuentas`, `datos`, `denuncia`, `denuncias`, `desbloqueo`,
+  `devolucion`, `devoluciones`, `entrega`, `entregas`, `envio`, `envios`, `factura`, `facturas`,
+  `identidad`, `incidencia`, `incidencias`, `multa`, `multas`, `notificacion`, `notificaciones`,
+  `pagar`, `pago`, `pagos`, `paquete`, `paquetes`, `reactivar`, `recibo`, `recibos`, `reembolso`,
+  `reembolsos`, `renovacion`, `renovar`, `renueva`, `sancion`, `sanciones`, `secure`, `seguimiento`,
+  `segura`, `seguridad`, `seguro`, `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`,
+  `tramites`, `valida`, `validacion`, `validar`, `verifica`, `verificacion`, `verificar`, `verify`.
+  Palabras neutras (solo con tokens de 4 caracteres o más): `atencion`, `espana`, `info`, `movil`,
+  `oficial`, `particulares`, `portal`, `sede`, `web`. No está ninguna palabra que un sitio muy
+  visitado que no es oficial de la marca lleve pegada a su nombre (`online`, `app`, `net`,
+  `login`…): esos nombres falsos no se ven. Tampoco se ve el nombre en medio, ni pegado a una
+  palabra que no está en la lista. Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
   igual en las dos formas. Con la PSL, el token solo se compara con las etiquetas del dominio
