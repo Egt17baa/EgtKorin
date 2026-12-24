@@ -750,7 +750,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     entregado` (§113.2; nunca `entregar` suelto: «vamos a entregar tu paquete» es corriente);
   - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
-    `caducada`;
+    `caducada`. `tarjeta` no cuenta si lo que la sigue, sin más que blancos en medio, dice que no es de
+    pago (lista cerrada: `de residente`, `regalo`, `de transporte`, `de socio`, `de fidelidad`,
+    `de puntos`, `SIM`, `de embarque`): «su tarjeta de residente caduca» es un aviso corriente de un
+    ayuntamiento;
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`,
     `importe reducido`; B `pendiente`, `pendientes`, `pague`, `abone`, `liquide`, `reclame`,
     `evite el recargo`. No `paga`: es también un nombre y el «tú» de las tiendas («paga en 3 plazos,

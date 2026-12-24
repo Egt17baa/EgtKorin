@@ -1882,6 +1882,51 @@ fn messages_told_apart_by_nothing_in_their_words() {
     }
 }
 
+/// `account`: «tarjeta» does not count when the words right after it make it a card that is not for
+/// paying (a closed list), with nothing but blanks between them.
+#[test]
+fn a_card_that_is_not_for_paying_is_no_account() {
+    for kind in [
+        "de residente",
+        "regalo",
+        "de transporte",
+        "de socio",
+        "de fidelidad",
+        "de puntos",
+        "SIM",
+        "de embarque",
+    ] {
+        for text in [
+            format!("Su tarjeta {kind} caduca el 31/12. https://otra.test/x"),
+            format!(
+                "TARJETA\u{200B} {} CADUCADA https://otra.test/x",
+                kind.to_uppercase()
+            ),
+        ] {
+            let report = check_default(&text);
+            assert_eq!(ask(&report, "otra.test"), None, "{text}");
+        }
+    }
+    for text in [
+        "Su tarjeta caduca hoy https://otra.test/x",
+        "Su tarjeta de crédito caduca hoy https://otra.test/x",
+        "Su tarjeta de débito de residente caduca hoy https://otra.test/x",
+        "Su tarjeta, regalo aparte, caduca hoy https://otra.test/x",
+        "Su tarjeta (SIM) caduca hoy https://otra.test/x",
+        "Su tarjeta https://otra.test/x SIM caduca hoy",
+        "Su tarjeta de transporte y su tarjeta caducada https://otra.test/x",
+        "Su cuenta y su tarjeta SIM están: acceso bloqueado https://otra.test/x",
+        "Su tarjeta de socios caduca hoy https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("account"),
+            "{text}"
+        );
+    }
+}
+
 /// A hangul filler shows as blank: between two words it separates them like a space, so it never
 /// joins them into one word that matches nothing. Inside a word it splits the word too: a limit
 /// for list R (formats.md), never a joined pair.

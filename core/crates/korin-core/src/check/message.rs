@@ -333,6 +333,27 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
     out
 });
 
+/// The words that, right after «tarjeta», make it a card that is not for paying: it is then no word
+/// of [`AskClass::Account`] («su tarjeta de residente caduca» is a town hall's ordinary notice).
+const NOT_A_PAYMENT_CARD: [&str; 8] = [
+    "de residente",
+    "regalo",
+    "de transporte",
+    "de socio",
+    "de fidelidad",
+    "de puntos",
+    "sim",
+    "de embarque",
+];
+
+/// [`NOT_A_PAYMENT_CARD`], each phrase as its folded words.
+static NOT_A_PAYMENT_CARD_WORDS: LazyLock<Vec<Vec<String>>> = LazyLock::new(|| {
+    NOT_A_PAYMENT_CARD
+        .iter()
+        .map(|p| p.split(' ').map(fold_for_match).collect())
+        .collect()
+});
+
 /// Blank inside a line, for [`ends_sentence`]: a space, a tab, `\r`, a hangul filler or a
 /// character that does not show ([`is_invisible_in_text`]).
 fn is_line_blank(c: char) -> bool {
@@ -397,6 +418,22 @@ fn asks_of(
             seen
         })
         .collect();
+    // The word at `i` is «tarjeta» and the next ones, with only blanks between them, are of
+    // `NOT_A_PAYMENT_CARD`.
+    let not_for_paying = |i: usize| {
+        folded[i] == "tarjeta"
+            && NOT_A_PAYMENT_CARD_WORDS.iter().any(|kind| {
+                let last = i + kind.len();
+                folded.get(i + 1..=last) == Some(kind.as_slice())
+                    && sentence[i] == sentence[last]
+                    && segment[i] == segment[last]
+                    && (i..last).all(|k| {
+                        masked
+                            .get(ranges[k].end..ranges[k + 1].start)
+                            .is_some_and(|gap| gap.chars().all(|c| c == '\n' || is_line_blank(c)))
+                    })
+            })
+    };
     // (sentence, class) ⇒ [column A seen, column B seen].
     let mut columns: HashMap<(usize, AskClass), [bool; 2]> = HashMap::new();
     for (i, first) in folded.iter().enumerate() {
@@ -408,6 +445,7 @@ fn asks_of(
             if folded.get(i..=last) != Some(w.words.as_slice())
                 || sentence[i] != sentence[last]
                 || segment[i] != segment[last]
+                || (w.class == AskClass::Account && !w.column_b && not_for_paying(i))
             {
                 continue;
             }
