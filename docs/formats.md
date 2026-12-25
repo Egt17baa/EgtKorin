@@ -1423,10 +1423,10 @@ Siempre estas claves, en este orden, y ninguna más:
     aunque ningún navegador lo abra. Es una duda, en cambio, si lo que falla son sus letras y acaba como un
     nombre (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección
     IPv6 (`https://[::01.2.3.4]`), si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él
-    (`|` y U+0301), o si, sin un blanco, tiene un `%XX` que solo lo es al cambiar sus caracteres (`https://b％2Etest`,
-    con U+FF05): algún navegador abre uno así. Una `/`, `\`, `?` o `#` codificada es del texto si hay un blanco antes
-    de la última `@` (`https://b.test%20%23rebajas%20@tienda` solo da `https://b.test`). Si el propio enlace no se
-    pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
+    (`|` y U+0301), o si, sin un blanco, tiene un `%XX` que solo lo es al cambiar sus caracteres y da un signo de un
+    nombre (`https://b％2Etest`, con U+FF05): algún navegador abre uno así. Una `/`, `\`, `?` o `#` codificada es del
+    texto si hay un blanco antes de la última `@` (`https://b.test%20%23rebajas%20@tienda` solo da `https://b.test`). Si
+    el propio enlace no se pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
   - **Límites.** No tienen tarjeta ni duda:
     - un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con seguimiento);
     - una dirección tras otras palabras o signos: `?text=Mira%20https%3A%2F%2Fb.test`, corriente en los botones de
@@ -1545,10 +1545,13 @@ Siempre estas claves, en este orden, y ninguna más:
     En esos mismos dos sitios es una duda, sin tarjeta, **un host con un escape que solo está tras el cambio de UTS-46**: un `%` y
     dos cifras hexadecimales, y al menos uno de los tres signos escrito con otro carácter. Chromium hace de `％` (U+FF05) y
     de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. No lo es un
-    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`). Un salto no es un espacio: un navegador lo quita, y
-    un porcentaje en la línea que sigue a un enlace es también una duda si sin los saltos, y antes del primer espacio, le siguen
-    dos signos que valen como cifras hexadecimales (`https://tienda.test⏎50％de descuento`, `https://tienda.test⏎50％⏎30日`),
-    aunque nadie abra nada ahí.
+    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`). Solo cuenta un escape que da un punto o
+    un signo que puede ir en un nombre, también si un navegador lo cambia o lo quita. Un `!` o un espacio (`％21`, `％20`) no lo
+    son: Chromium abre un host así, pero solo puede tenerlo quien ya tiene el nombre de su derecha, y de
+    `https://good.test @co％21to.c.test/x` se dice `c.test` o el informe no es completo. Un salto no es un espacio, porque un
+    navegador lo quita. Aun así, un porcentaje en la línea que sigue a un enlace no dice nada si lo que va detrás no da un
+    signo de un nombre (`https://tienda.test⏎50％de descuento`, `https://tienda.test⏎80％⏎ABC`), y es una duda si lo da,
+    aunque nadie abra nada ahí: en `https://tienda.test⏎50％⏎30日` el escape `％30` es un `0`.
     Quedan estos enlaces de los que ninguna tarjeta dice el host que se
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;

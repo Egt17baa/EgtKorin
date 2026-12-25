@@ -376,6 +376,7 @@ fn a_host_with_an_escape_that_is_there_after_the_change_is_a_doubt() {
     for value in [
         "https://b.test 50\u{FF05}de descuento",
         "https://b.test Rebajas 50\u{FF05}",
+        "https://b.test Rebajas 20\u{FF05}50\u{FF05} hoy",
         "https://b.test+50\u{FF05}+de+descuento",
     ] {
         let link = format!("https://a.test/r?u={}", escaped(value, 1));

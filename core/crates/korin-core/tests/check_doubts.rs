@@ -1222,6 +1222,8 @@ fn a_host_with_a_changed_percent_sign_that_no_card_shows_is_never_clean() {
     for link in [
         "https://tienda.test 50\u{FF05}de descuento",
         "https://tienda.test Ana @tienda 50\u{FF05}de descuento",
+        // A letter for who reads the escape, but no browser opens a host with a blank.
+        "https://tienda.test Ana @tienda 20\u{FF05}50\u{FF05} de descuento",
     ] {
         for r in [text(&clean, link), qr(&clean, link)] {
             assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");
@@ -1230,6 +1232,110 @@ fn a_host_with_a_changed_percent_sign_that_no_card_shows_is_never_clean() {
     for lines in ["50\u{FF05}de descuento", "Rebajas 50\u{FF05}"] {
         for r in [text(&clean, lines), qr(&clean, lines)] {
             assert_eq!((r.level, r.complete()), (Empty, true), "{lines:?}: {r:#?}");
+        }
+    }
+}
+
+/// A percentage in the line after a link is no escape of a host when the sign that it would give is none that a
+/// name can have. One that is a letter, a figure or a dot is a doubt, also if a browser drops it or changes it.
+#[test]
+fn a_percentage_in_the_line_after_a_link_is_no_host() {
+    let clean = lists(&[]);
+    for lines in [
+        "https://tienda.test\n50\u{FF05}de descuento",
+        "https://shop.test\n全品50\u{FF05}\n12月25日まで",
+        "https://tienda.test\n80\u{FF05}\nABC",
+        "https://tienda.test\n全场80\u{FF05}\nABC",
+    ] {
+        let r = text(&clean, lines);
+        assert_eq!(
+            (r.level, r.complete()),
+            (NoMatch, true),
+            "{lines:?}: {r:#?}"
+        );
+    }
+    for lines in [
+        // `0`: nobody opens it, and it may be a host.
+        "https://tienda.test\n50\u{FF05}\n30日",
+        "https://ana maria@0x7f00000\u{FF05}31/",
+        "https://good.test @corto.te\u{FF05}E2\u{FF05}80\u{FF05}8Bst/x",
+        "https://good.test @corto\u{FF05}C3\u{FF05}B1test/x",
+        "https://good.test @corto\u{FF05}D7\u{FF05}90test/x",
+        "https://good.test @corto\u{FF05}E3\u{FF05}80\u{FF05}82test/x",
+        "https://good.test @corto\u{FF05}20\u{FF05}2Etest/x",
+    ] {
+        let r = text(&clean, lines);
+        assert!(!r.complete(), "{lines:?}: {r:#?}");
+    }
+}
+
+/// Chromium opens a host with one of these signs too, and who owns `z.test` can have it. It is a doubt, or a
+/// card is of the name that somebody owns.
+#[test]
+fn a_changed_escape_of_a_sign_under_a_name_of_somebody_does_not_go_unseen() {
+    let every = [
+        lists(&[]),
+        lists(&["z.test"]),
+        lists_with_shortener("z.test"),
+    ];
+    for sign in " !\"$&'()*+,;=`{}~".bytes() {
+        for name in [
+            format!("co\u{FF05}{sign:02X}to.z.test"),
+            format!("\u{FF05}{sign:02X}corto.z.test"),
+            format!("corto\u{FE6A}{sign:02X}.z.test"),
+        ] {
+            for link in [
+                format!("https://{name}/x"),
+                format!("https://good.test @{name}/x"),
+                format!("https://good.test\n@{name}/x"),
+                format!("https:\n{name}/x"),
+                format!("Hola\nhttps:\n{name}/x"),
+                format!("{name}/x"),
+                format!("https://a.test/r?u=https://{name}/x"),
+                format!("https://a.test/r?u=https%3A%2F%2F{name}%2Fx"),
+                format!("https://a.test/r?u=https%3A%2F%2Fgood.test%20@{name}%2Fx"),
+            ] {
+                let mecard = format!("MECARD:N:Ana;URL:{link};;");
+                for lists in &every {
+                    for r in [text(lists, &link), qr(lists, &link), qr(lists, &mecard)] {
+                        let is_said = r.items.iter().any(|item| {
+                            let host = item.host.as_deref().unwrap_or_default();
+                            host.ends_with("z.test")
+                        });
+                        assert!(!r.complete() || is_said, "{link:?}: {r:#?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Each of these escapes is read alone, and a text may be full of them.
+#[test]
+fn a_text_full_of_changed_escapes_takes_little_work() {
+    let clean = lists(&[]);
+    let size = CheckLimits::default().text_bytes;
+    for escape in ["\u{FF05}20", "\u{FF05}E2\u{FF05}80\u{FF05}8B"] {
+        for start in ["", "https:\n", "https://good.test\n@"] {
+            let full = |size: usize| {
+                let times = (size - start.len()) / escape.len();
+                format!("{start}{}", escape.repeat(times))
+            };
+            let best = |text: &str| {
+                let time = || {
+                    let begun = Instant::now();
+                    let _ = check_text(
+                        &clean,
+                        text,
+                        begun + Duration::from_secs(3600),
+                        &CheckLimits::default(),
+                    );
+                    begun.elapsed()
+                };
+                (0..3).map(|_| time()).min().expect("three times")
+            };
+            let (short, long) = (best(&full(size / 8)), best(&full(size)));
+            assert!(long < short * 24, "{start:?}: {short:?}, then {long:?}");
         }
     }
 }

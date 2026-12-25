@@ -347,9 +347,49 @@ pub(crate) fn has_ipv6_shape(host_port: &str) -> bool {
 
 /// `host` has an escape that is only there after the change of UTS-46: with its `%XX` read once and each
 /// character mapped, as in [`has_ipv6_shape`]. [`parse_host`] refuses it, and Chromium reads that escape:
-/// `corto\u{FF05}2Etest` is `corto.test`.
+/// `corto\u{FF05}2Etest` is `corto.test`. Only one that gives a dot or a sign that [`parse_host`] takes inside a
+/// name counts: `50\u{FF05}de descuento` without its space is no host.
 pub(crate) fn has_mapped_escape(host: &str) -> bool {
-    with_mapped_escapes(&decoded_host(host)).is_some()
+    let Some((text, mapped)) = mapped_escapes(&decoded_host(host)) else {
+        return false;
+    };
+    let mut at = 0;
+    while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
+        // The escapes that follow one another, which may be one character together.
+        let escapes = std::iter::successors(Some(0), |from| Some(from + 3));
+        let escapes = escapes.take_while(|from| rest.get(*from..).and_then(escape_len).is_some());
+        let len = 3 * escapes.count();
+        let bytes = percent_decode(rest.get(..len).unwrap_or_default().as_bytes());
+        let mut from = at;
+        for chunk in bytes.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                let end = from + 3 * c.len_utf8();
+                let is_mapped =
+                    mapped.partition_point(|m| *m < from) < mapped.partition_point(|m| *m < end);
+                if is_mapped && is_taken_in_a_name(c) {
+                    return true;
+                }
+                from = end;
+            }
+            from += 3 * chunk.invalid().len();
+        }
+        at += len;
+        // Up to the next escape.
+        let rest = text.get(at..).unwrap_or_default();
+        at += rest
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| *c == '%')
+            .map_or(rest.len(), |(at, _)| at);
+    }
+    false
+}
+
+/// `c` is a dot, or [`parse_host`] takes it between two letters of a script written from left to right or of
+/// one written from right to left, also if it drops it or changes it.
+fn is_taken_in_a_name(c: char) -> bool {
+    let is_taken = |probe: String| parse_host(&probe).is_ok();
+    is_full_stop(c) || is_taken(format!("a{c}b")) || is_taken(format!("\u{5D0}{c}\u{5D1}"))
 }
 
 /// `text` with the signs of each escape that is only there after the change of UTS-46 in ASCII: a `%` and
@@ -357,10 +397,16 @@ pub(crate) fn has_mapped_escape(host: &str) -> bool {
 /// `\u{FE6A}73`). `None` if there is none. What a reader may drop among them stays; what the change drops
 /// goes. Linear: what is looked at after a `%` ends at the next one.
 pub(crate) fn with_mapped_escapes(text: &str) -> Option<String> {
+    mapped_escapes(text).map(|(text, _)| text)
+}
+
+/// [`with_mapped_escapes`], and where each of those escapes is in it.
+fn mapped_escapes(text: &str) -> Option<(String, Vec<usize>)> {
     if text.is_ascii() {
         return None;
     }
     let mut out = String::new();
+    let mut places = Vec::new();
     let mut done = 0;
     let mut chars = text.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -385,6 +431,7 @@ pub(crate) fn with_mapped_escapes(text: &str) -> Option<String> {
             if digits >= 2 {
                 if is_mapped {
                     out.push_str(text.get(done..at).unwrap_or_default());
+                    places.push(out.len());
                     out.push_str(&escape);
                     done = next + c.len_utf8();
                 }
@@ -395,7 +442,7 @@ pub(crate) fn with_mapped_escapes(text: &str) -> Option<String> {
             }
         }
     }
-    (done > 0).then(|| out + text.get(done..).unwrap_or_default())
+    (done > 0).then(|| (out + text.get(done..).unwrap_or_default(), places))
 }
 
 /// The characters that UTS-46 reads as a `%`, and itself.
