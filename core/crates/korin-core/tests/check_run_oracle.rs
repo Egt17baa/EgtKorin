@@ -17,8 +17,8 @@ use korin_core::filter::MatchKind;
 #[path = "support/check_oracle.rs"]
 mod check_oracle;
 use check_oracle::{
-    Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_no_suffix, host_of, is_unseen,
-    lists, path_fault, right_of, www_pair_of,
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_card_of, has_no_suffix, host_of,
+    is_unseen, lists, path_fault, right_of, www_pair_of,
 };
 
 /// Where the character is written.
@@ -335,6 +335,58 @@ fn a_host_that_no_list_can_have_is_only_never_good() {
         );
         assert_eq!(faults(name, frame, &[&listed], &clean), [], "{name:?}");
     }
+}
+
+/// A sign that ends the text is no part of the name in the card, as in every card (`\u{AB}https://…\u{BB}`): with it,
+/// the host ends in a suffix that no list has. The card has to be there.
+#[test]
+fn a_sign_at_the_end_of_the_text_is_not_asked_in_the_card() {
+    let clean = lists([]);
+    let frame = Frame {
+        before: "",
+        scheme: "https://",
+        user: "banco.test\t@\n",
+        after: "",
+    };
+    // With the last one, which the standard refuses, the report is a doubt too.
+    for (sign, level) in [
+        ("\u{BB}", Level::NoMatch),
+        ("\u{201D}", Level::NoMatch),
+        ("\u{300D}", Level::Unchecked),
+    ] {
+        let name = format!("corto.test{sign}");
+        assert_eq!(faults(&name, frame, &[], &clean), [], "{name}");
+        let mut report = check(&clean, &frame.text(&name));
+        assert_eq!(
+            (report.level, report.complete()),
+            (level, level == Level::NoMatch),
+            "{report:#?}"
+        );
+        assert!(has_card_of(&name, frame, &report), "{report:#?}");
+        // Without that card, or with something after the name, it is a fault.
+        report
+            .items
+            .retain(|item| item.host.as_deref() != Some("corto.test"));
+        assert!(
+            !report.items.is_empty() && !has_card_of(&name, frame, &report),
+            "{name}"
+        );
+        let after = Frame {
+            after: "/acceso",
+            ..frame
+        };
+        let report = check(&clean, &frame.text("corto.test"));
+        assert!(!has_card_of(&name, after, &report), "{name}");
+        // The sign ends the name, and is not the whole of it.
+        assert!(!has_card_of(sign, frame, &report), "{sign}");
+    }
+    let report = check(&clean, &frame.text("ple\u{BB}"));
+    let has_card = report
+        .items
+        .iter()
+        .any(|item| item.host.as_deref() == Some("ple"));
+    assert!(!report.complete() || has_card, "{report:#?}");
+    assert_eq!(faults("ple\u{BB}", frame, &[], &clean), []);
 }
 
 /// A host that the standard refuses and that some browser opens is no good result after a user with breaks

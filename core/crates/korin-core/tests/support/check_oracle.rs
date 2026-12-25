@@ -24,7 +24,7 @@
 //!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
 //!   is another word. Across the lines of any other text only the first half does. When they are
 //!   in the user before the name, the host that a browser opens has a card, or the result is not
-//!   good ([`Fault::NotShown`]).
+//!   good ([`Fault::NotShown`]). The signs that end the text are no part of it ([`has_card_of`]).
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`, not `ph5%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
@@ -399,6 +399,11 @@ fn is_mark(c: char) -> bool {
         | '\u{FE20}'..='\u{FE2F}')
 }
 
+/// A full stop, as a browser reads it in a host.
+fn is_dot(c: char) -> bool {
+    matches!(c, '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}')
+}
+
 /// A browser reads `c` inside a name as something else, or drops it.
 pub fn is_remapped(c: char) -> bool {
     let probe = format!("a{c}b");
@@ -445,6 +450,18 @@ pub fn www_pair_of(host: &str) -> Option<String> {
 pub fn has_no_suffix(host: &str) -> bool {
     let last = host.rsplit('.').next().unwrap_or_default();
     last.starts_with('-') || last.ends_with('-')
+}
+
+/// A card of `report` has the host of `name` in `frame`. At the end of the text, also without the signs
+/// that end its last label: a closing quote is no part of a name (`«https://tienda.test»`), and no suffix
+/// has one.
+pub fn has_card_of(name: &str, frame: Frame, report: &CheckReport) -> bool {
+    let is_shown = |name: &str| {
+        let host = parse_host(name).ok().map(|host| host.ascii);
+        host.is_some() && report.items.iter().any(|item| item.host == host)
+    };
+    let is_sign = |c: char| !(c.is_alphanumeric() || is_mark(c) || is_dot(c));
+    is_shown(name) || frame.after.is_empty() && is_shown(name.trim_end_matches(is_sign))
 }
 
 /// The ways the check of `name` in `frame` breaks the rule. `listed` holds each reading asked
@@ -524,11 +541,9 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     // The host after a user with breaks, in a text with no space. More of it may be glued after it.
     let opens = frame.user.ends_with(is_break) && frame.is_link() && !cut;
     let one_link = !text.contains(' ') && matches!(frame.after, "" | "/acceso");
-    if opens && one_link && is_good(&report) {
-        let host = parse_host(name).ok().map(|host| host.ascii);
-        if host.is_some() && report.items.iter().all(|item| item.host != host) {
-            out.push(Fault::NotShown);
-        }
+    let is_host = parse_host(name).is_ok();
+    if opens && one_link && is_good(&report) && is_host && !has_card_of(name, frame, &report) {
+        out.push(Fault::NotShown);
     }
     if !cut && is_good(&report) && name.contains(HIDDEN_DOTS) && !name.starts_with(HIDDEN_DOTS) {
         // With its dot written, it is a name with a suffix.
