@@ -2621,8 +2621,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     no se olvida. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
     montar, una carpeta ilegible o un acceso perdido a mitad no olvidan nada.
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
-    `restored_files` hasta el siguiente arranque; mientras una fila `DELETING` la nombre con ese hash
-    (`Quarantine.isCommittedRestore`), la cola la lee como cualquier otra y no la vuelve a mover a cuarentena. Una fila
+    `restored_files` hasta el siguiente arranque; mientras una fila `DELETING` de una coincidencia conocida
+    la nombre con ese hash (`Quarantine.isCommittedRestore`; restaurar un riesgo no exime, como en I4), la cola la lee como cualquier otra y no la vuelve a mover a cuarentena. Una fila
     que espera no saca ningún archivo del análisis: lo que dejó fuera una restauración cortada (`RESTORING`) se analiza
     y, si es malware conocido, se mueve por el camino de siempre. Solo si la restauración está escribiendo ahora mismo en
     este proceso, la cola espera a que acabe (`Quarantine.awaitRestore`) y entonces lee el archivo: nunca lo salta.

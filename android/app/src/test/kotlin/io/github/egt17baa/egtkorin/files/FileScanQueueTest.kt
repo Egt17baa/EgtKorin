@@ -469,6 +469,22 @@ class FileScanQueueTest {
         // the next start, and its row stays DELETING with that target: the queue must not move it back. It is
         // read like any other file all the same: a pass never leaves it out in silence.
         val target = knownMalware("Download/back.apk")
+        unfinishedRestore(target, QuarantineReason.KNOWN_MALWARE)
+
+        scan(target)
+
+        assertTrue("a file the user just restored was moved again", target.exists())
+        assertTrue("left out in silence", target.path in engine.opens)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(target)?.verdict)
+        assertNull("no failed move is told", row(target)?.moveFailure)
+        assertEquals(1, quarantined().size)
+    }
+
+    /** The row of a restore into [target] that was committed, and whose end is missing. */
+    private fun unfinishedRestore(
+        target: File,
+        reason: QuarantineReason,
+    ) {
         runBlocking {
             qdao.upsert(
                 QuarantineEntity(
@@ -478,7 +494,7 @@ class FileScanQueueTest {
                     originalDir = target.parent,
                     origin = io.github.egt17baa.egtkorin.data.QuarantineOrigin.PATH,
                     addedMs = 1,
-                    reason = QuarantineReason.KNOWN_MALWARE,
+                    reason = reason,
                     findings = emptyList(),
                     sha256 = sha(target),
                     size = target.length(),
@@ -490,14 +506,18 @@ class FileScanQueueTest {
                 ),
             )
         }
+    }
+
+    /** Audit I4: who restored a risk accepted the risk, not a known match, also while the restore's end is missing. */
+    @Test
+    fun target_of_an_unfinished_restore_of_a_risk_is_moved_as_any_known_match() {
+        val target = knownMalware("Download/back.apk")
+        unfinishedRestore(target, QuarantineReason.RISK_BY_USER)
 
         scan(target)
 
-        assertTrue("a file the user just restored was moved again", target.exists())
-        assertTrue("left out in silence", target.path in engine.opens)
-        assertEquals(FileVerdict.KNOWN_MALWARE, row(target)?.verdict)
-        assertNull("no failed move is told", row(target)?.moveFailure)
-        assertEquals(1, quarantined().size)
+        assertFalse("a known match was left in its place", target.exists())
+        assertEquals(1, quarantined().count { it.state == QuarantineState.HELD })
     }
 
     /** A pass that meets a file being restored now waits for it: read once it is whole, and never moved back. */
@@ -523,6 +543,32 @@ class FileScanQueueTest {
         assertTrue("left out", f.path in engine.opens)
         assertTrue("moved back", f.exists())
         assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertTrue(quarantined().isEmpty())
+    }
+
+    /** The same when a new list knows a stored hash of that path: the match waits for the restore too. */
+    @Test
+    fun a_file_being_restored_now_is_waited_for_by_a_new_list_too() {
+        val f = knownMalware("Download/evil.apk")
+        scan(f)
+        assertFalse(f.exists())
+        // What the path held before, stored with a hash that the new list knows.
+        results.rows.value += f.path to row(f.path, FileVerdict.NO_MATCH, sha256 = quarantined().single().sha256)
+        listAt = LIST_AT + 1
+        engine.opens.clear()
+        val quarantine = quarantine()
+        val q = queue(quarantine = quarantine)
+        cutter.pauseAt = "row ${QuarantineState.DELETING}"
+        runBlocking {
+            val restore = async(Dispatchers.IO) { quarantine.restore(quarantined().single().id) }
+            withTimeout(TIMEOUT_MS) { cutter.paused.await() }
+            assertTrue(f.exists())
+            q.rematchStored()
+            assertTrue("read before the restore ended", quarantined().isEmpty())
+            assertEquals(RestoreResult.Restored(f.path), restore.await())
+        }
+        assertTrue("left out", f.path in engine.opens)
+        assertTrue("moved back", f.exists())
         assertTrue(quarantined().isEmpty())
     }
 

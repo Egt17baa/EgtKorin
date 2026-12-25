@@ -313,15 +313,18 @@ class Quarantine(
     }
 
     /**
-     * Whether the user restored [sha256] to [path] and only the end of it is missing (Task 15 M-e: `restored_files` may
-     * not have it yet): the queue reads that file and never moves it back.
+     * Whether the user restored [sha256] to [path] as a known match and only the end of it is missing (Task 15 M-e:
+     * `restored_files` may not have it yet): the queue reads that file and never moves it back. A restore for any other
+     * reason exempts no known match (audit I4, as [FileScanRules.restoredMatch]).
      */
     suspend fun isCommittedRestore(
         path: String,
         sha256: String,
     ): Boolean =
         dao.inState(listOf(QuarantineState.DELETING)).any {
-            it.restoreTarget == path && it.sha256.equals(sha256, ignoreCase = true)
+            it.reason == QuarantineReason.KNOWN_MALWARE &&
+                it.restoreTarget == path &&
+                it.sha256.equals(sha256, ignoreCase = true)
         }
 
     /** Records [kind] (null: nothing) as posted for [id]'s row; no other column changes (spec §5.2 point 3). */
