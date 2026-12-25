@@ -551,7 +551,7 @@ Una marca sin `names` ni `names_cased` no se reconoce en el texto de un mensaje 
 sirviendo para el host). Un nombre de solo dígitos (`112`) o de letras sin mayúscula (CJK) solo cabe en
 `names`.
 
-Los errores dan el índice de la marca (desde 0), nunca su contenido. Los topes de 32 tokens y 64
+Los errores dan el índice de la marca (desde 0), nunca su contenido. Los topes de 32 tokens y 256
 dominios por marca no son cifras del plan: acotan el trabajo del analizador de marcas por enlace.
 
 ### Parámetros de rastreo
@@ -713,8 +713,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   blanco: separan palabras como un espacio (una palabra acaba en uno y `fold_for_match` lo lee como
   espacio), así que «paquete<U+3164>retenido» son dos palabras y casa. Límite para la lista R: uno
   dentro de una palabra («paq<U+3164>uete») la parte y no casa; se prefirió a unir dos palabras.
-  Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
-  junto a él puede mostrar una dirección distinta de la comprobada; 5c no añade señal por ello. Un nombre de `n` palabras casa con `n` palabras seguidas
+  Límite para la lista R (§106.1, sin medir): un control de dirección (`U+202E`…) en la ruta de un enlace, o
+  separado de él por un espacio, puede mostrar una dirección distinta de la comprobada, y 5c no lo dice. En el
+  host de un enlace o pegado a él, delante o detrás, la dirección no está escrita de forma sencilla y el
+  informe nunca es completo. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
   palabras en el texto tienen que estarlo.
