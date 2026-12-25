@@ -1495,6 +1495,9 @@ Siempre estas claves, en este orden, y ninguna más:
     compara sin los signos que una tarjeta tampoco lleva ahí (`https://tienda.test⏎(@ana)`). Si no lo es, los
     `issues` del informe llevan `unparsable`: de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
+    Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: Chromium
+    abre algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
+    Sin una `@`, que la norma lo rechace no añade ninguna duda (`https://tienda.test⏎100%`, en un texto).
     En un texto con espacios, la regla solo vale si ese host es una dirección IP, escrita como sea
     (`Entra en https://banco.test⇥@⏎0x7f.1`). **Una dirección IPv6** se reconoce por su forma: entre los
     corchetes hay `::` o seis `:` o más, y solo los signos que puede llevar una (cifras hexadecimales, `:`, `.` y `x`). Se

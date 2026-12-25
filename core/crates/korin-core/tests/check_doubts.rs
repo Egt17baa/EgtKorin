@@ -951,6 +951,13 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
         "https://banco.test\t@\n3232235777/",
         "https://banco.test\t@\n[::1]/",
         "https:\\\n[::1]/",
+        // The standard refuses these hosts, and a browser opens the first four.
+        "https://banco.test\t@\nxn--a/",
+        "https://banco.test\t@\nx.xn--a/",
+        "https://banco.test\t@\n%20a/",
+        "Web:https://banco.test\t@\n\u{BB}",
+        "https://banco.test\t@\ne%es/",
+        "https://banco.test\t@\n",
     ] {
         for r in [text(&clean, link), qr(&clean, link)] {
             assert!(!r.complete() && r.level != NoMatch, "{link:?}: {r:#?}");
@@ -994,6 +1001,8 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
         "https://banco.test/\n@tienda",
         "https://banco.test\nGracias",
         "https://banco.test\notra.test",
+        // With no `@`, what no browser opens is no doubt.
+        "https://banco.test\n100%",
     ] {
         let r = text(&clean, link);
         assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");

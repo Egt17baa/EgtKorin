@@ -295,8 +295,7 @@ pub(crate) struct Scan {
     /// The hosts that a browser opens for the links of the text with a tab or a line break, when none of
     /// them is inside the host ([`Joined::opened`]), and the addresses in numbers that it may open, also with
     /// a break inside ([`Joined::opened_ipv6`]) or with none at all ([`Joined::addresses_anywhere`]). `None`:
-    /// it is too long, or it is an IPv6 address by its shape and cannot be read. The check is not complete if
-    /// no card shows one of them.
+    /// it cannot be read. The check is not complete if no card shows one of them.
     pub(crate) opened: Vec<Option<String>>,
     /// The addresses written inside the links ([`Scan::look_inside`]).
     pub(crate) inside: Vec<Inside>,
@@ -454,14 +453,16 @@ impl Joined {
     }
 
     /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
-    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read. At the
-    /// end of the text it is without the signs that no card has there. Without `one` the text is one of a
-    /// message with spaces, and only an IP address, however it is written, is said: it may be any server,
-    /// and in a line of a message a user or a name that no suffix ends is an ordinary word. An address in
-    /// brackets is not said here: see [`Joined::opened_ipv6`].
+    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it cannot be read: it is too long
+    /// or no DNS name, or, after a user, [`parse_host`] refuses it for any other reason. At the end of the
+    /// text it is without the signs that no card has there. Without `one` the text is one of a message with
+    /// spaces, and only an IP address, however it is written, is said: it may be any server, and in a line of
+    /// a message a user or a name that no suffix ends is an ordinary word. An address in brackets is not said
+    /// here: see [`Joined::opened_ipv6`].
     fn opened(&self, part: &Range<usize>, one: bool) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
-        let from = written.rfind('@').map_or(0, |at| at + 1);
+        let user = written.rfind('@');
+        let from = user.map_or(0, |at| at + 1);
         let mut name = written.get(from..)?;
         if part.end == self.text.len() && name.len() <= MAX_HOST_INPUT_BYTES {
             name = without_end_signs(name);
@@ -489,6 +490,8 @@ impl Joined {
         match parse_host(name) {
             Ok(host) if one || host.kind != HostKind::Domain => Some(Some(host.ascii)),
             Err(UrlError::TooLong | UrlError::BadHost) if one => Some(None),
+            // After a user, whatever the standard refuses: a browser opens some of it (`xn--a`).
+            Err(_) if one && user.is_some() => Some(None),
             _ => None,
         }
     }
