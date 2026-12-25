@@ -14,12 +14,12 @@
 //!   or a messaging app links, whatever is glued to it. With its host listed, the result is
 //!   «Peligro». So is what follows a sign or an escape inside the name ([`right_of`]). Of a host that
 //!   no list can have ([`has_no_suffix`], [`has_open_end`]), it is only never good.
-//! - **Clean only from the whole** ([`Fault::CleanPiece`]): with nothing listed, no item that says
-//!   «Sin coincidencias» ends at a valid escape or at a sign UTS-46 maps or ignores. When the
-//!   escapes make the whole no host for the URL Standard, nobody opens it and its pieces are
-//!   ordinary; but if an escape that hides a character of a name was cut, the result is not
-//!   complete. A piece may start after an ignored sign where the script changes, if a card says the whole
-//!   host ([`starts_where_the_script_changes`]).
+//! - **Clean only from the whole** ([`Fault::CleanPiece`]): with nothing listed, no item that a person
+//!   reads as «Sin coincidencias» ends at a valid escape or at a sign UTS-46 maps or ignores. The app
+//!   writes that on a card with no issue in a report with none of its own: any issue of the report is
+//!   said on every card, and the one of another card is not. When the escapes make the whole no host
+//!   for the URL Standard, nobody opens it and its pieces are ordinary; but if an escape that hides a
+//!   character of a name was cut, the result is not complete.
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
 //!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
@@ -571,7 +571,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     if !cut && is_good(&report) && has_broken_percent(name, frame) {
         out.push(Fault::Unreadable);
     }
-    if has_clean_piece(name, frame, &report, clean) {
+    if has_clean_piece(name, frame, &report) {
         out.push(Fault::CleanPiece);
     }
     out.dedup();
@@ -631,11 +631,6 @@ fn has_broken_percent(name: &str, frame: Frame) -> bool {
     false
 }
 
-/// A browser drops `c` from a name.
-fn is_ignored(c: char) -> bool {
-    parse_host(&format!("a{c}b")).is_ok_and(|host| host.ascii == "ab")
-}
-
 /// Some letters of the scripts written without spaces: Thai, Lao, Myanmar, Hangul, Khmer, the ones of Japanese,
 /// and Han.
 fn is_spaceless(c: char) -> bool {
@@ -647,33 +642,6 @@ fn is_spaceless(c: char) -> bool {
             | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// The piece `part`, at `from` in `text`, starts where a name goes on in a script written without spaces, with
-/// ignored signs just before: `看ish.test` in `ph\u{AD}看ish.test`. Without the signs the check cuts the name in the
-/// same place (`ph看ish.test`), so the sign hides nothing.
-fn starts_where_the_script_changes(
-    text: &str,
-    from: usize,
-    part: &str,
-    clean: &CheckLists,
-) -> bool {
-    let before = text.get(..from).unwrap_or_default();
-    let name = before.trim_end_matches(is_ignored);
-    let last = name.chars().next_back();
-    let is_spaced =
-        |c: char| (c.is_alphanumeric() || is_mark(c) || "-_".contains(c)) && !is_spaceless(c);
-    let without = |text: &str| -> String { text.chars().filter(|c| !is_ignored(*c)).collect() };
-    let part_without = without(part);
-    let is_cut_too = || {
-        let report = check(clean, &without(text));
-        let mut items = report.items.iter();
-        items.any(|item| item.level == Level::NoMatch && host_part(&item.text) == part_without)
-    };
-    name.len() < before.len()
-        && last.is_some_and(is_spaced)
-        && part.starts_with(is_spaceless)
-        && is_cut_too()
-}
-
 /// The host and the port of the item `text`.
 fn host_part(text: &str) -> &str {
     let part = text.trim_start_matches("https://");
@@ -682,26 +650,14 @@ fn host_part(text: &str) -> &str {
     part.rsplit('@').next().unwrap_or_default()
 }
 
-/// A card of `report` says the whole host of `name` in `frame`, or of `name` with what is glued to it, which is
-/// what a browser opens for the text.
-fn has_whole_card(name: &str, frame: Frame, report: &CheckReport) -> bool {
-    let end = |c: char| c.is_whitespace() || "/?#:".contains(c);
-    let glued = frame.after.split(end).next().unwrap_or_default();
-    [String::new(), glued.to_string()].iter().any(|glued| {
-        let host = parse_host(&frame.host(&format!("{name}{glued}"))).ok();
-        host.is_some_and(|host| {
-            let mut items = report.items.iter();
-            items.any(|item| item.host.as_ref() == Some(&host.ascii))
-        })
-    })
-}
-
-/// An item of `report` says «Sin coincidencias» about a piece of the host part of the text of `name` in `frame`
-/// cut at a mark where nothing may be cut.
-pub fn has_clean_piece(name: &str, frame: Frame, report: &CheckReport, clean: &CheckLists) -> bool {
+/// A person reads «Sin coincidencias» on the card of `report` about a piece of the host part of the text of `name`
+/// in `frame` cut at a mark where nothing may be cut: neither the report nor the card has an issue.
+pub fn has_clean_piece(name: &str, frame: Frame, report: &CheckReport) -> bool {
+    if !report.issues.is_empty() {
+        return false;
+    }
     let text = frame.text(name);
     let text = text.as_str();
-    let is_whole_said = has_whole_card(name, frame, report);
     let authority = frame.before.len() + frame.scheme.len();
     let host_end = text
         .get(authority..)
@@ -727,7 +683,7 @@ pub fn has_clean_piece(name: &str, frame: Frame, report: &CheckReport, clean: &C
     report
         .items
         .iter()
-        .filter(|i| i.level == Level::NoMatch)
+        .filter(|i| i.level == Level::NoMatch && i.issues.is_empty())
         .any(|item| {
             let part = host_part(&item.text);
             let mut places = text.match_indices(part).peekable();
@@ -735,15 +691,9 @@ pub fn has_clean_piece(name: &str, frame: Frame, report: &CheckReport, clean: &C
                 && places.peek().is_some()
                 && places.all(|(from, _)| {
                     let to = from + part.len();
-                    let ends_at_a_mark = |m: &Mark| m.start <= to && to < m.end;
-                    if is_whole_said
-                        && !marks.iter().any(|m| m.whole && ends_at_a_mark(m))
-                        && starts_where_the_script_changes(text, from, part, clean)
-                    {
-                        return false;
-                    }
                     marks.iter().filter(|m| m.whole).any(|m| {
-                        let at_mark = (m.start < from && from <= m.end) || ends_at_a_mark(m);
+                        let at_mark =
+                            (m.start < from && from <= m.end) || (m.start <= to && to < m.end);
                         let (start, end) = stretch(m);
                         // An escape no host can hold: nobody opens the whole.
                         let no_host = marks

@@ -408,10 +408,10 @@ fn a_sign_at_the_end_of_the_text_that_is_letters_is_asked_in_the_card() {
     assert_eq!(faults(name, frame, &[], &clean), []);
 }
 
-/// An ignored sign where the script changes hides nothing: the name is cut there without it too, and a card says
-/// the whole host. Without that card, or with the cut in another place, a clean piece is a fault.
+/// A clean card of a piece is a fault if a person reads «Sin coincidencias» on it: the report has no issue of its
+/// own, nor has the card. It is one too if the only issue is of another card.
 #[test]
-fn a_piece_after_an_ignored_sign_is_clean_only_where_the_script_changes() {
+fn a_clean_piece_is_a_fault_if_nothing_is_said_against_it() {
     let clean = lists([]);
     for (scheme, sign) in [
         ("https://", '\u{AD}'),
@@ -424,30 +424,31 @@ fn a_piece_after_an_ignored_sign_is_clean_only_where_the_script_changes() {
             user: "",
             after: " hoy",
         };
-        let is_fault =
-            |name: &str, report: &CheckReport| has_clean_piece(name, frame, report, &clean);
         let name = format!("ph{sign}\u{770B}ish.test");
-        let host = host_of(&name, frame, clean.psl().expect("the PSL loads"));
+        let is_fault = |report: &CheckReport| has_clean_piece(&name, frame, report);
         let report = check(&clean, &frame.text(&name));
         let mut pieces = report.items.iter();
         let piece = pieces.position(|item| item.text == "\u{770B}ish.test");
         let piece = piece.expect("the piece has a card");
         assert_eq!(report.items[piece].level, Level::NoMatch, "{report:#?}");
-        assert!(!report.complete() && host.is_some(), "{report:#?}");
+        assert_eq!(report.issues, [IssueCode::Unparsable], "{report:#?}");
+        assert!(!is_fault(&report), "{report:#?}");
         assert_eq!(faults(&name, frame, &[], &clean), [], "{name:?}");
 
-        let mut no_whole = report.clone();
-        no_whole.items.retain(|item| item.host != host);
-        assert!(no_whole.items.len() < report.items.len(), "{report:#?}");
-        assert!(is_fault(&name, &no_whole), "{no_whole:#?}");
-
-        // The same card where the script does not change: the sign is one letter further.
-        let name = format!("phi{sign}sh\u{770B}.test");
-        let mut further = check(&clean, &frame.text(&name));
-        let mut card = report.items[piece].clone();
-        card.text = "sh\u{770B}.test".into();
-        further.items.push(card);
-        assert!(is_fault(&name, &further), "{further:#?}");
+        let mut unsaid = report.clone();
+        unsaid.issues.clear();
+        assert!(is_fault(&unsaid), "{unsaid:#?}");
+        // With its own issue the card says it.
+        let mut said = unsaid.clone();
+        said.items[piece].issues.push(IssueCode::Unparsable);
+        assert!(!is_fault(&said), "{said:#?}");
+        // The one of another card says nothing of this one.
+        let mut other = unsaid.items[piece].clone();
+        other.text = "https://otra.test".into();
+        other.level = Level::Unchecked;
+        other.issues.push(IssueCode::Unparsable);
+        unsaid.items.push(other);
+        assert!(is_fault(&unsaid), "{unsaid:#?}");
     }
 }
 
