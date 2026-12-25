@@ -325,11 +325,7 @@ pub(crate) fn has_ipv6_shape(host_port: &str) -> bool {
     let mut has_escape = false;
     for c in decoded.chars() {
         let from = mapped.len();
-        if c.is_ascii() {
-            mapped.push(c);
-        } else {
-            mapped.push_str(&idna::domain_to_unicode(c.encode_utf8(&mut [0; 4])).0);
-        }
+        mapped.push_str(&mapped_char(c));
         let new = mapped.get(from..).unwrap_or_default();
         has_escape |= new.contains('%');
         if new.contains(']') {
@@ -347,6 +343,72 @@ pub(crate) fn has_ipv6_shape(host_port: &str) -> bool {
     };
     let inner = inner.split(']').next().unwrap_or_default();
     inner.chars().all(is_sign) && (inner.contains("::") || inner.matches(':').count() >= 6)
+}
+
+/// `host` has an escape that is only there after the change of UTS-46: with its `%XX` read once and each
+/// character mapped, as in [`has_ipv6_shape`]. [`parse_host`] refuses it, and Chromium reads that escape:
+/// `corto\u{FF05}2Etest` is `corto.test`.
+pub(crate) fn has_mapped_escape(host: &str) -> bool {
+    with_mapped_escapes(&decoded_host(host)).is_some()
+}
+
+/// `text` with the signs of each escape that is only there after the change of UTS-46 in ASCII: a `%` and
+/// two hexadecimal digits, at least one of the three written with another character (`\u{FF05}73`,
+/// `\u{FE6A}73`). `None` if there is none. What a reader may drop among them stays; what the change drops
+/// goes. Linear: what is looked at after a `%` ends at the next one.
+pub(crate) fn with_mapped_escapes(text: &str) -> Option<String> {
+    if text.is_ascii() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut done = 0;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if !is_percent(c) {
+            continue;
+        }
+        let mut escape = String::from('%');
+        let mut digits = 0;
+        let mut is_mapped = c != '%';
+        for (next, c) in chars.clone() {
+            if c.is_ascii_control() {
+                escape.push(c);
+                continue;
+            }
+            if is_percent(c) {
+                break;
+            }
+            let mapped = mapped_char(c);
+            digits += mapped.chars().take_while(char::is_ascii_hexdigit).count();
+            is_mapped |= !c.is_ascii() && !mapped.is_empty();
+            escape.push_str(&mapped);
+            if digits >= 2 {
+                if is_mapped {
+                    out.push_str(text.get(done..at).unwrap_or_default());
+                    out.push_str(&escape);
+                    done = next + c.len_utf8();
+                }
+                break;
+            }
+            if !mapped.chars().all(|c| c.is_ascii_hexdigit()) {
+                break;
+            }
+        }
+    }
+    (done > 0).then(|| out + text.get(done..).unwrap_or_default())
+}
+
+/// The characters that UTS-46 reads as a `%`, and itself.
+fn is_percent(c: char) -> bool {
+    matches!(c, '%' | '\u{FF05}' | '\u{FE6A}')
+}
+
+/// `c` as UTS-46 maps it alone.
+fn mapped_char(c: char) -> String {
+    if c.is_ascii() {
+        return c.to_string();
+    }
+    idna::domain_to_unicode(c.encode_utf8(&mut [0; 4])).0
 }
 
 /// [`has_ipv6_shape`] for the host of a link.

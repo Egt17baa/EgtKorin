@@ -1150,6 +1150,90 @@ fn an_address_in_numbers_after_a_user_with_a_space_or_a_line_is_never_clean() {
     }
 }
 
+/// Chromium makes a `\u{FF05}` or a `\u{FE6A}` a `%`, and only then reads the escape: a listed name written
+/// with one is never behind a complete report, wherever it is.
+#[test]
+fn a_listed_name_with_a_changed_percent_sign_is_never_a_complete_report() {
+    let listed = lists(&["phish.test", "127.0.0.1"]);
+    for name in [
+        "phish.te\u{FF05}73t",
+        "phish.te\u{FE6A}73t",
+        "phish\u{FF05}2Etest",
+        "phish.te\u{FF05}\u{FF17}\u{FF13}t",
+        "phish.te\u{FF05}\u{AD}73t",
+        "phish.te\u{FF05}\u{2466}3t",
+        "phish.te%EF%BC%8573t",
+        "\u{FF05}70hish.test",
+    ] {
+        for before in [
+            "",
+            "Entra en ",
+            "https://",
+            "Entra en https://",
+            "https://good.test @",
+            "https://good.test\n@",
+            "Hola\nhttps:\n",
+            "https://zz.test/r?u=https://",
+            "https://zz.test/r?u=https%3A%2F%2F",
+        ] {
+            for after in ["", "/x", " hoy"] {
+                let link = format!("{before}{name}{after}");
+                let mecard = format!("MECARD:N:Ana;URL:{link};;");
+                let note = format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nNOTE:{link}\nEND:VCARD");
+                for r in [
+                    text(&listed, &link),
+                    qr(&listed, &link),
+                    qr(&listed, &mecard),
+                    qr(&listed, &note),
+                ] {
+                    assert!(!r.complete() || r.level == Danger, "{link:?}: {r:#?}");
+                }
+            }
+        }
+    }
+}
+
+/// And of a name in no danger list, the host that a browser opens after a user, which no card shows, is a
+/// doubt when it has one of these signs and no blank.
+#[test]
+fn a_host_with_a_changed_percent_sign_that_no_card_shows_is_never_clean() {
+    let clean = lists(&[]);
+    for link in [
+        "https://good.test @corto\u{FF05}2Etest/x",
+        "https://good.test @corto.te\u{FE6A}73t/x",
+        "https://good.test @corto.te\u{FF05}\u{FF17}\u{FF13}t:80/x",
+        "https://good.test @corto\u{FF05}2Etest",
+        "https://good.test\n@corto\u{FF05}2Etest/x",
+        "https://corto\u{FF05}2Etest/x",
+        "Hola\nhttps:\ncorto\u{FF05}2Etest/x",
+        "https://ana maria@0x7f00000\u{FF05}31/",
+        "https://good.test @127.0.0.\u{FF05}31/x",
+    ] {
+        let mecard = format!("MECARD:N:Ana;URL:{link};;");
+        for r in [text(&clean, link), qr(&clean, link), qr(&clean, &mecard)] {
+            assert_eq!(
+                (r.level, r.complete()),
+                (Unchecked, false),
+                "{link:?}: {r:#?}"
+            );
+        }
+    }
+    // A percentage is one.
+    for link in [
+        "https://tienda.test 50\u{FF05}de descuento",
+        "https://tienda.test Ana @tienda 50\u{FF05}de descuento",
+    ] {
+        for r in [text(&clean, link), qr(&clean, link)] {
+            assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");
+        }
+    }
+    for lines in ["50\u{FF05}de descuento", "Rebajas 50\u{FF05}"] {
+        for r in [text(&clean, lines), qr(&clean, lines)] {
+            assert_eq!((r.level, r.complete()), (Empty, true), "{lines:?}: {r:#?}");
+        }
+    }
+}
+
 /// A link that is too long to read stays a doubt when an address in brackets starts it, also if a card is
 /// of that address.
 #[test]

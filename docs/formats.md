@@ -1520,6 +1520,10 @@ Siempre estas claves, en este orden, y ninguna más:
     `0x`, y cuyo primer byte va de 1 a 223, donde puede haber un servidor (`https://banco.test seguro@0x7f000001/`,
     `Hola⏎http:⏎0x7f000001/`). Una hora, una fecha corta y un color de seis cifras caen en `0.0.0.0/8` (`@10:30`,
     `@24/12`, `@0xFF00FF/negro`).
+    En esos mismos dos sitios es una duda, sin tarjeta, **un host con un escape que solo está tras el cambio de UTS-46**: un `%` y
+    dos cifras hexadecimales, y al menos uno de los tres signos escrito con otro carácter. Chromium hace de `％` (U+FF05) y
+    de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. No lo es un
+    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`).
     Quedan estos enlaces de los que ninguna tarjeta dice el host que se
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
@@ -1534,7 +1538,7 @@ Siempre estas claves, en este orden, y ninguna más:
       `https://banco.test⏎http:⏎93.184.216.34`. Una lista de una web y sus servidores se escribe igual;
     - en cualquier texto, también en un QR, un host sin punto tras un usuario con espacios (`https://ana maria@banco/`) o tras
       una línea (`Hola⏎http:⏎banco/`). Solo existe dentro de una red privada;
-    - una dirección IPv6 o un número tras un usuario con espacios, si el texto no empieza por el enlace:
+    - una dirección IPv6, un número o un nombre con `％` tras un usuario con espacios, si el texto no empieza por el enlace:
       `Entra en https://ana maria@[::1]/`. En estos cuatro, un programa que hace enlaces de un texto se para en el espacio o
       en el salto: solo llega quien lo copia y lo pega;
     - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
@@ -1606,6 +1610,8 @@ Siempre estas claves, en este orden, y ninguna más:
     escape y entre los de un mismo carácter (`%E3⏎%80%82` es un punto). Es siempre otra lectura, además de la de
     quien corta el texto en la línea: de `phish.test%⏎30` lee `phish.test0` y `phish.test%`, con el nombre a la
     vista. En los demás sitios separan, porque sin ellos la línea siguiente quedaría pegada al nombre.
+  - Un escape con un signo que UTS-46 cambia (`phish.te％73t`, con U+FF05) se lee también con sus signos en ASCII, como hace
+    Chromium. Es una lectura más, y solo la tiene un texto con uno de esos escapes.
   - **`\uXXXX` en un QR no se descodifica**: gastaría el doble de lecturas. En su lugar, un QR con `\`, `u` y
     cuatro cifras hexadecimales en cualquiera de sus lecturas, también con tabuladores, saltos de línea u otras
     `\` entre medias, nunca es completo (`unparsable`), haya o no un nombre de la lista. Por eso sale sin comprobar

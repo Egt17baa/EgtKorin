@@ -30,7 +30,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::clock::Clock;
-use super::url::parse_host;
+use super::url::{parse_host, with_mapped_escapes};
 
 /// Questions of one check, at most. A long ordinary text needs a fifth.
 const QUESTIONS: usize = 100_000;
@@ -431,6 +431,8 @@ fn read_char(c: char) -> String {
 /// an escape from being read: at the end of a name, the next line would be glued to it. And always in
 /// another reading: `phish.test%` and `30` in two lines are `phish.test0` for who drops the break, and
 /// `phish.test%` for who cuts the text at the line.
+///
+/// And an escape with a sign that the Standard changes (`\u{FF05}73`) is written in ASCII in one more reading.
 fn readings(text: &str, code: bool) -> Vec<String> {
     let has_breaks = text.contains(BREAKS);
     if code {
@@ -441,6 +443,8 @@ fn readings(text: &str, code: bool) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
+    // Chromium reads the escapes that are there once `\u{FF05}` is a `%`.
+    out.extend(with_mapped_escapes(text));
     if text.contains('%') {
         out.push(decoded(text, '%', false));
         if has_breaks {

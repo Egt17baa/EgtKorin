@@ -141,8 +141,8 @@ use crate::check::readings::{
 use crate::check::run::parse_item;
 use crate::check::signals::IssueCode;
 use crate::check::url::{
-    HostKind, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape, is_full_stop,
-    parse_host, rejected_host,
+    HostKind, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape, has_mapped_escape,
+    is_full_stop, parse_host, rejected_host,
 };
 
 /// Where an item was found.
@@ -496,7 +496,8 @@ impl Joined {
         }
     }
 
-    /// The addresses in numbers ([`ipv6_of`], [`ipv4_of`]) that a browser may open for a part of the text
+    /// The addresses in numbers ([`ipv6_of`], [`ipv4_of`]), and the hosts with an escape that nobody reads
+    /// here ([`has_mapped_escape`], as `None`), that a browser may open for a part of the text
     /// that is no [`HostPart`]:
     /// - after a user with a space, when the text starts with a scheme of the web: `https://ana maria@[::1]/`
     ///   is an address of `[::1]`, and its card is of `ana`;
@@ -511,7 +512,13 @@ impl Joined {
             let (part, after) = rest.split_at(rest.find(is_end).unwrap_or(rest.len()));
             let from = part.rfind('@').map_or(0, |at| at + 1);
             let host_port = part.get(from..).unwrap_or_default();
-            out.extend(ipv6_of(host_port).or_else(|| ipv4_of(host_port, after).map(Some)));
+            // Nobody reads its name here, and Chromium does.
+            let is_mapped = || {
+                let host = host_port.split(':').next().unwrap_or_default();
+                !host.contains(char::is_whitespace) && has_mapped_escape(host)
+            };
+            let address = ipv6_of(host_port).or_else(|| ipv4_of(host_port, after).map(Some));
+            out.extend(address.or_else(|| is_mapped().then_some(None)));
         };
         if let Some(scheme) = http_prefix_len(text, true) {
             add(text.get(scheme..).unwrap_or_default(), &is_separator);

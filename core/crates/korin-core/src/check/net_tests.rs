@@ -2223,3 +2223,35 @@ fn a_card_says_both_names_of_a_www_pair() {
     let text = "https://phish.test/?u=www.mail.phish.test";
     assert_eq!(issues(&lists, text), [IssueCode::Unparsable]);
 }
+
+/// The signs of an escape that is only there after the change of UTS-46 are written in ASCII, and no other.
+#[test]
+fn an_escape_with_a_changed_sign_is_written_in_ascii() {
+    for (text, read) in [
+        ("te\u{FF05}73t", Some("te%73t")),
+        ("te\u{FE6A}73t", Some("te%73t")),
+        ("te%\u{FF17}\u{FF13}t", Some("te%73t")),
+        (
+            "te\u{FF05}\u{AD}7\u{2462}t \u{FF13}",
+            Some("te%73t \u{FF13}"),
+        ),
+        ("te\u{FF05}7\n3t", Some("te%7\n3t")),
+        (
+            "\u{FF05}\u{FF05}73%2E\u{FF05}",
+            Some("\u{FF05}%73%2E\u{FF05}"),
+        ),
+        // Two digits in one character.
+        ("te\u{FF05}\u{2473}t", Some("te%20t")),
+        ("te%2573t\u{F1}", None),
+        ("te%73t\u{F1}", None),
+        ("50\u{FF05} de", None),
+        ("50\u{FF05}", None),
+        ("te\u{FF05}7", None),
+        ("te%73t", None),
+    ] {
+        assert_eq!(with_mapped_escapes(text).as_deref(), read, "{text:?}");
+    }
+    // No other character is a `%` for the Standard, alone or with others.
+    let signs = ('\u{80}'..=char::MAX).filter(|c| read_char(*c).contains('%'));
+    assert_eq!(signs.collect::<String>(), "\u{FE6A}\u{FF05}");
+}
