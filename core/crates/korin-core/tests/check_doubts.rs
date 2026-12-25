@@ -1236,6 +1236,65 @@ fn a_host_with_a_changed_percent_sign_that_no_card_shows_is_never_clean() {
     }
 }
 
+/// A doubt about the whole text is said by the report itself, also if the card of another link has the same one:
+/// a second link that nobody can read must not make the card of the first one better.
+#[test]
+fn a_link_that_nobody_can_read_takes_no_doubt_of_the_whole_text_away() {
+    let clean = lists(&[]);
+    let unread = "https://xn--a.test/";
+    for (code, content) in [
+        // A host that a browser opens and no card shows.
+        (false, "https://banco.test\t@\n0x7f.1/ y "),
+        (true, "https://banco.test\t@\n0x7f.1/ y "),
+        (false, "https://banco.test @corto\u{FF05}2Etest/x y "),
+        // An address that a code declares.
+        (true, "MECARD:N:Ana;URL:banco.test\t@\t3232235777/;NOTE:"),
+        // A link of its texts, as who shows them has it.
+        (
+            true,
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nNOTE:https://banco.test https:https://ana@otro.test/a ",
+        ),
+        // Two readings of the lines of a card.
+        (
+            true,
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nNOTE:Entra en\n banco.test y ",
+        ),
+        // An address inside a link.
+        (
+            false,
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test,x.z.test y ",
+        ),
+        (
+            true,
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test,x.z.test y ",
+        ),
+    ] {
+        for link in ["https://otra.test/", unread] {
+            let whole = format!("{content}{link}");
+            let whole = whole.as_str();
+            let r = if code {
+                qr(&clean, whole)
+            } else {
+                text(&clean, whole)
+            };
+            assert!(
+                r.issues.contains(&IssueCode::Unparsable),
+                "{whole:?}: {r:#?}"
+            );
+            assert!(!r.complete() && r.level != NoMatch, "{whole:?}: {r:#?}");
+            let mut items = r.items.iter();
+            assert!(items.any(|item| item.level == NoMatch), "{whole:?}: {r:#?}");
+        }
+    }
+    // The doubt of an item that has its card is of that card alone.
+    let r = text(&clean, &format!("https://banco.test/ y {unread}"));
+    assert_eq!(
+        (r.issues.as_slice(), r.complete()),
+        (&[][..], false),
+        "{r:#?}"
+    );
+}
+
 /// A percentage in the line after a link is no escape of a host when the sign that it would give is none that a
 /// name can have. One that is a letter, a figure or a dot is a doubt, also if a browser drops it or changes it.
 #[test]

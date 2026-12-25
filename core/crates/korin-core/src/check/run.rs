@@ -63,8 +63,9 @@
 //!   items'). [`CheckReport::complete`] is «every address is written plainly»
 //!   (`check::gate`), «no listed name is in view that no card names» (`check::net`) and «no doubt was ever noted» (`check::doubts`): more items
 //!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
-//!   deadline… A doubt whose card is hidden is in the report's own issues. So nothing unknown, old,
-//!   incomplete or unverifiable is ever [`Level::NoMatch`].
+//!   deadline… A doubt whose card is hidden is in the report's own issues, and so is one that is of no
+//!   item, whatever the cards say. So nothing unknown, old, incomplete or unverifiable is ever
+//!   [`Level::NoMatch`].
 //! - **Notes** ([`CheckReport::notes`], plan 5c Task FP-7): what the context did not look at by
 //!   design, [`CheckLists::notes`]. Every report of the context has them, whatever its level; they
 //!   are not issues and never change the level or `complete`.
@@ -393,7 +394,7 @@ fn run(
     let is_shown =
         |host: &Option<String>| host.is_some() && items.iter().any(|item| item.host == *host);
     if !scan.opened.iter().all(is_shown) {
-        doubts.note_item(&[IssueCode::Unparsable]);
+        doubts.note(IssueCode::Unparsable);
     }
     let is_declared_told = |declared: &Declared| {
         let url = match parse_url(&declared.address, limits) {
@@ -417,7 +418,7 @@ fn run(
         )
     };
     if !received.declared.iter().all(is_declared_told) {
-        doubts.note_item(&[IssueCode::Unparsable]);
+        doubts.note(IssueCode::Unparsable);
     }
     let are_links_told = received.linked.iter().all(is_linked_told);
     // What is hidden comes after the cards, so that a slow password takes no time from them. It is
@@ -433,7 +434,7 @@ fn run(
         // It may be the link that no card tells.
         doubts.note(IssueCode::WifiPasswordHoldsAddress);
     } else if !are_links_told {
-        doubts.note_item(&[IssueCode::Unparsable]);
+        doubts.note(IssueCode::Unparsable);
     }
     if clock.is_late() {
         doubts.note(IssueCode::TimeLimit);
@@ -459,7 +460,7 @@ fn run(
         let own = msg.map(|m| m.for_item(inside.item));
         let (cards, is_whole) = cards_inside(inside, &items, shown, lists, limits, own.as_ref());
         if !is_whole {
-            doubts.note_item(&[IssueCode::Unparsable]);
+            doubts.note(IssueCode::Unparsable);
         }
         for (item, all) in cards {
             doubts.note_item(&item.issues);

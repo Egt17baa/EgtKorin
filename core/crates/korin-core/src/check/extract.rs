@@ -917,7 +917,7 @@ impl Scan {
             hosts.collect()
         };
         if names(self) != names(&other) {
-            self.doubts.note_item(&[IssueCode::Unparsable]);
+            self.doubts.note(IssueCode::Unparsable);
         }
         let mut stretch = self.asked.last().map_or(0, |asked| asked.stretch);
         for raw in other.extracted.items {
