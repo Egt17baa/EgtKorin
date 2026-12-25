@@ -24,6 +24,10 @@
 //!   (`…?u=https%3A%2F%2Fb.example中.a.example`). If that gives another host that may be a site, or one under a
 //!   known suffix that nobody can read, it is a doubt, and the host that was cut has no clean card
 //!   ([`Inside::cut`]). If not (`…b.example请看`), what follows is the text around the link, however long it is.
+//! - **A tab or a line break** ends the link too, and a browser goes on over it. A mail, a telephone or a word is
+//!   written in the next line like the rest of a name, so this is no doubt. But an address that goes up to the
+//!   break has no clean card if the next line starts with a dot or a hyphen (`…b.example⏎.a.example`), or if its
+//!   host is no whole name (`…b.exam⏎ple`).
 //! - A bare name (`?u=b.example`) is no address here, nor is one inside another that is itself encoded.
 
 use std::collections::HashMap;
@@ -56,8 +60,8 @@ pub(crate) struct Inside {
     /// The addresses, with their user and their port, in the order of the link. The same host and port
     /// once, unless only one has a user.
     pub(crate) found: Vec<ParsedUrl>,
-    /// The addresses whose host the end of the link cuts in the text: they are a piece of another one, so
-    /// nothing good is said of them.
+    /// The addresses whose host the end of the link cuts in the text: they are a piece of another one, or may be
+    /// one, so nothing good is said of them.
     pub(crate) cut: Vec<ParsedUrl>,
     /// The end of the link cuts one of its addresses.
     pub(crate) is_cut: bool,
@@ -65,11 +69,32 @@ pub(crate) struct Inside {
     pub(crate) doubt: bool,
 }
 
-/// What is inside `link`, the item `item`: `None` if there is nothing. `glued` is what follows it in the text
-/// up to the first blank, or up to a sign that ends a host however many times the value is read.
+/// What follows a link in its text.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct After<'a> {
+    /// Up to the first blank, or up to a sign that ends a host however many times the value is read. Nothing if
+    /// a blank ends the link.
+    pub(crate) glued: &'a str,
+    /// The line after it.
+    pub(crate) next_line: NextLine,
+}
+
+/// The line right after a link that a tab or a line break ends.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum NextLine {
+    /// There is none, or it starts with a blank.
+    #[default]
+    Nothing,
+    /// It starts with a dot or a hyphen, so the name before may go on in it.
+    GoesOn,
+    /// It starts with anything else.
+    Other,
+}
+
+/// What is inside `link`, the item `item`: `None` if there is nothing. `after` is what follows it in the text.
 pub(crate) fn inside(
     link: &str,
-    glued: &str,
+    after: After,
     item: usize,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
@@ -93,7 +118,7 @@ pub(crate) fn inside(
         limits: *limits,
         is_glued: false,
     };
-    let read_on = (!glued.is_empty()).then(|| format!("{link}{glued}"));
+    let read_on = (!after.glued.is_empty()).then(|| format!("{link}{}", after.glued));
     if !out.doubt {
         let mut values = 0;
         // The values of the link start at the same places in the longer one, in the same order.
@@ -118,11 +143,14 @@ pub(crate) fn inside(
             let longer = longer.filter(|longer| longer.len() > value.len());
             match longer.map(|longer| sites_of(longer, base, &reader.glued())) {
                 Some(longer) if longer.are_of_another(&sites, psl) => out.add_cut(sites, longer),
+                _ if after.next_line != NextLine::Nothing && is_open(link, value, base) => {
+                    out.add_up_to_a_break(sites, after.next_line, psl);
+                }
                 _ => out.add(sites),
             }
         }
     }
-    (out.doubt || !out.found.is_empty()).then_some(out)
+    (out.doubt || !out.found.is_empty() || !out.cut.is_empty()).then_some(out)
 }
 
 impl Inside {
@@ -147,6 +175,32 @@ impl Inside {
             .extend(pieces.filter(|url| !longer.has_host_of(url)));
         self.add(longer);
     }
+
+    /// Adds `sites`, of an address that goes up to a break of the text, with `next` after it. A piece of a name is
+    /// no doubt there, and nothing good is said of it.
+    fn add_up_to_a_break(
+        &mut self,
+        mut sites: Sites,
+        next: NextLine,
+        psl: Option<&PublicSuffixes>,
+    ) {
+        self.doubt |= sites.found.len() > 1;
+        let is_piece = |url: &mut ParsedUrl| next == NextLine::GoesOn || !is_site(url, psl);
+        let pieces: Vec<ParsedUrl> = sites.found.extract_if(.., is_piece).collect();
+        self.is_cut |= !pieces.is_empty();
+        self.cut.extend(pieces);
+        self.add(sites);
+    }
+}
+
+/// The host of the address that `value` is goes up to the end of `link`, all the times that it is read.
+fn is_open(link: &str, value: &str, base: Option<&str>) -> bool {
+    let ends_there = |text: String| {
+        let longer = format!("{text}x");
+        let len = |text| address_of(text, base).map(|(_, authority)| authority.len());
+        len(&text) < len(&longer) || len(&text).is_none()
+    };
+    link.ends_with(value) && readings(value).all(ends_there)
 }
 
 /// How an address is read.

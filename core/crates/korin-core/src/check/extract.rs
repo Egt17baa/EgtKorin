@@ -132,14 +132,14 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use crate::check::clock::Clock;
 use crate::check::doubts::Doubts;
 use crate::check::gate::Gate;
-use crate::check::inside::{Inside, inside};
+use crate::check::inside::{After, Inside, NextLine, inside};
 use crate::check::limits::{CheckLimits, MAX_HOST_INPUT_BYTES, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
 use crate::check::readings::{
     Budget, Found, Piece, RunKind, hidden_dot_name, holds_a_name, kind_of_run, pieces, readings,
 };
 use crate::check::run::parse_item;
-use crate::check::signals::IssueCode;
+use crate::check::signals::{IssueCode, cut};
 use crate::check::url::{
     HostKind, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape, has_mapped_escape,
     is_full_stop, parse_host, rejected_host,
@@ -275,6 +275,9 @@ pub(crate) struct Asked {
     pub(crate) stretch: usize,
 }
 
+/// Bytes of the line after a link that are looked at to know how it starts.
+const LINE_START_BYTES: usize = 256;
+
 /// Where a link ends in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LinkEnd {
@@ -287,17 +290,30 @@ pub(crate) struct LinkEnd {
 }
 
 impl LinkEnd {
-    /// What follows the item in `text` up to the first blank or the first sign that ends a host; nothing if a
-    /// blank cut the link.
-    fn glued(self, text: &str) -> &str {
-        let next = text.get(self.cut..).and_then(|rest| rest.chars().next());
-        if next.is_none_or(char::is_whitespace) {
-            return "";
-        }
-        let after = text.get(self.trimmed..).unwrap_or_default();
+    /// What follows the item in `text`, up to the first blank or the first sign that ends a host.
+    fn after(self, text: &str) -> After<'_> {
+        let mut after = After::default();
         let is_end = |c: char| c.is_whitespace() || is_separator(c);
-        let end = after.find(is_end).unwrap_or(after.len());
-        after.get(..end).unwrap_or_default()
+        let rest = text.get(self.trimmed..).unwrap_or_default();
+        let next = text.get(self.cut..).and_then(|rest| rest.chars().next());
+        if next.is_some_and(|c| !c.is_whitespace()) {
+            let end = rest.find(is_end).unwrap_or(rest.len());
+            after.glued = rest.get(..end).unwrap_or_default();
+        } else if rest.starts_with(is_break) {
+            let line = cut(rest.trim_start_matches(is_break), LINE_START_BYTES);
+            let line = decoded_host(line.split(is_end).next().unwrap_or_default());
+            let line = line.trim_start_matches(is_ignored);
+            let name = line.trim_start_matches(|c| is_dot(c) || c == '-');
+            after.next_line = if name.is_empty() {
+                // A hyphen alone starts a point of a list.
+                NextLine::Nothing
+            } else if name.len() < line.len() {
+                NextLine::GoesOn
+            } else {
+                NextLine::Other
+            };
+        }
+        after
     }
 }
 
@@ -774,7 +790,7 @@ impl Scan {
         let joined = address.then(|| Joined::new(text.trim()).text);
         let joined = joined.filter(|text| web_scheme(text).is_some());
         self.inside = match joined {
-            Some(link) => inside(&link, "", 0, psl, limits, clock)
+            Some(link) => inside(&link, After::default(), 0, psl, limits, clock)
                 .into_iter()
                 .collect(),
             None => {
@@ -782,13 +798,13 @@ impl Scan {
                 let links = self.extracted.items.iter().enumerate();
                 for (at, item) in links.filter(|(_, item)| item.source == ItemSource::Link) {
                     let ends = self.ends.iter().filter(|end| end.item == at);
-                    let mut glued: BTreeSet<&str> = ends.map(|end| end.glued(text)).collect();
-                    if glued.is_empty() {
-                        glued.insert("");
+                    let mut after: BTreeSet<After> = ends.map(|end| end.after(text)).collect();
+                    if after.is_empty() {
+                        after.insert(After::default());
                     }
-                    let found = glued
+                    let found = after
                         .into_iter()
-                        .filter_map(|glued| inside(&item.text, glued, at, psl, limits, clock));
+                        .filter_map(|after| inside(&item.text, after, at, psl, limits, clock));
                     // Where the link is not cut in an address it says the same everywhere.
                     let mut is_whole_said = false;
                     out.extend(found.filter(|inside| {

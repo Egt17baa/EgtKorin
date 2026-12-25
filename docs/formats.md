@@ -1447,9 +1447,14 @@ Siempre estas claves, en este orden, y ninguna más:
     En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
     completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
 
-    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite:
-    `https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test` puede salir limpio con la tarjeta de `https://b.test`, y quien copie las dos
-    líneas abre `b.test.c.test`.
+    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite. Si la dirección llega hasta él y
+    la línea siguiente empieza por un punto o un guion (`https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test`), o si lo de
+    antes no es un nombre entero con un sufijo de la lista (`…b.te⏎st`), no hay tarjeta con `nomatch` de lo que va antes.
+    **Pero no es una duda**: el informe puede salir completo, con la tarjeta del enlace, sin decir que quien copie las dos
+    líneas abre `b.test.c.test`. Una palabra, un correo o un teléfono en la línea siguiente se escriben igual que el
+    resto de un nombre. En los demás casos la tarjeta de lo que va antes se queda: con otro nombre en la línea siguiente
+    (`…b.test⏎c.test`), que son dos nombres, y con el punto antes del salto (`…b.test.⏎c.test`), que acaba una frase. Un
+    guion pegado a una palabra (`⏎-Ana`) también quita la tarjeta.
 
     Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
     lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin

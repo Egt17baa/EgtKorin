@@ -16,7 +16,7 @@ fn hosts(link: &str) -> (Vec<String>, bool) {
 fn hosts_with(psl: Option<&PublicSuffixes>, link: &str) -> (Vec<String>, bool) {
     let found = inside(
         link,
-        "",
+        After::default(),
         0,
         psl,
         &CheckLimits::default(),
@@ -731,6 +731,61 @@ fn a_break_in_the_address_of_a_code_does_not_cut_what_is_inside() {
     let report = pasted(&clean, text);
     assert_eq!(cards(&report), [("https://b.test", Level::NoMatch, vec![])]);
     assert!(report.complete());
+}
+
+/// Who copies two lines of a message opens them as one address. Nothing good is said of an address that goes up
+/// to the end of the first one if the next one starts like the rest of a name, or if it is no whole name.
+#[test]
+fn an_address_that_goes_on_in_the_next_line_has_no_clean_card() {
+    let clean = lists(&["phish.test"], MatchKind::Exact);
+    let link = "https://a.test/r?u=https%3A%2F%2F";
+    let is_said = |text: &str, card: &str| {
+        let report = pasted(&clean, text);
+        assert!(report.complete(), "{text:?}");
+        report.items.iter().any(|item| item.text == card)
+    };
+    for next in [
+        ".z.test",
+        ".z.test/x",
+        "-x.z.test/x",
+        "\u{ad}.z.test",
+        "。z.test",
+        "-Ana",
+    ] {
+        for gap in ["\n", "\r\n", "\t", "\n\n"] {
+            let text = format!("{link}b.test{gap}{next}");
+            let report = pasted(&clean, &text);
+            let is_clean = |text: &str| report.items.iter().any(|item| item.text == text);
+            assert!(!is_clean("https://b.test"), "{text:?}");
+        }
+    }
+    for (first, next) in [("b.te", "st"), ("b.te", "st/x"), ("b", "ank.test")] {
+        let text = format!("{link}{first}\n{next}");
+        assert!(!is_said(&text, &format!("https://{first}")), "{text:?}");
+    }
+    for next in [
+        "Gracias",
+        "z.test",
+        "www.z.test/x",
+        "ana@z.test",
+        "600111222",
+        "https://z.test",
+        "- Ana",
+        "...",
+        " .z.test",
+        "",
+    ] {
+        let text = format!("{link}b.test\n{next}");
+        assert!(is_said(&text, "https://b.test"), "{text:?}");
+    }
+    // The name ends before the line does.
+    for end in ["/", "%2Fx", "&a=1", " "] {
+        let text = format!("{link}b.test{end}\n.z.test");
+        assert!(is_said(&text, "https://b.test"), "{text:?}");
+    }
+    // What is bad stays said.
+    let report = pasted(&clean, &format!("{link}phish.test\n.z.test"));
+    assert_eq!(report.level, Level::Danger);
 }
 
 /// The cards take no doubt away: a listed name in view is still one, whatever they say, and a written
