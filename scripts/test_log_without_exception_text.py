@@ -23,20 +23,23 @@ ALIAS = re.compile(r"\bandroid\.util\.Log\s+as\b|\btypealias\s+\w+\s*=\s*[\w.]*\
                    r"|\bimport\s+(?:static\s+)?android\.util\.Log\.")
 PRINTED = re.compile(r"\bprintStackTrace\b|\bstackTraceToString\b|\bgetStackTraceString\b")
 CAUGHT = re.compile(r"\bcatch\s*\(\s*(?:@\w+(?:\([^)]*\))?\s*)?(?:final\s+)?(?:(\w+)\s*:|[\w.|\s]+?\s(\w+)\s*\))"
-                    r"|\bCoroutineExceptionHandler\s*\{\s*\w+\s*,\s*(\w+)|\b(\w+)\s*:\s*(?:Throwable|\w*Exception|\w*Error)\b")
+                    r"|\bCoroutineExceptionHandler\s*\{\s*\w+\s*,\s*(\w+)|\b(\w+)\s*:\s*(?:Throwable|\w*Exception|\w*Error)\b"
+                    r"|\bonFailure\s*\{\s*(\w+)\s*->")
+# A value that keeps the text of an exception, to be said later.
+KEPT = r"\bva[lr]\s+(\w+)\s*(?::\s*\w+\??\s*)?=\s*%s\s*\??\.\s*(?:cause\s*\??\.\s*)?(?:message|localizedMessage|toString)\b"
 TEXT = re.compile(r"\.\s*(?:message|localizedMessage|getMessage|getLocalizedMessage)\b")
 # What of a caught [name] may be in a message: its class, one of our own fields, or what a function makes of it.
-OWN = r"(?:\s*\??\.\s*cause)*\s*\??\.\s*(?:javaClass|kind|errno|failure)\b"
+OWN = r"(?:\s*\??\.\s*cause)*\s*\??\.\s*(?:javaClass|kind|errno|failure)\b|\s*::\s*class\b"
 IN_LITERAL = re.compile(r"\$\{([^{}]*)\}|\$(\w+)")
 
 
 def says(name, code, raw):
     """Whether the argument [code] ([raw] with its literals) turns the throwable [name] into text."""
     code = re.sub(r"^\w+\s*=\s*(?!=)", "", code)
-    if code == name:
+    if re.fullmatch(r"%s(?:\s*\??\.\s*cause)?" % re.escape(name), code):
         return False
     parts = [code] + [m.group(1) or m.group(2) or "" for m in IN_LITERAL.finditer(raw)]
-    whole = re.compile(r"(?<![\w.])(?<!\w\()%s\b(?!%s)" % (re.escape(name), OWN))
+    whole = re.compile(r"(?<![\w.])(?:(?<!\w\()|(?<=format\())%s\b(?!%s)" % (re.escape(name), OWN))
     return any(whole.search(part) for part in parts)
 
 
@@ -102,14 +105,16 @@ def check(files):
         if name == DOOR:
             continue
         code = code_of(text)
-        caught = {n for m in CAUGHT.finditer(code) for n in m.groups() if n}
+        caught = {n for m in CAUGHT.finditer(code) for n in m.groups() if n} - {"_"}
+        kept = {m.group(1) for n in caught for m in re.finditer(KEPT % re.escape(n), code)}
         for m in LOG.finditer(code):
             args = arguments(code, text, m.end())
             if len(args) > 2 or (len(args) == 2 and args[1][0] in caught):
                 found.append("%s: Log called with a throwable (use safeLog)" % name)
         for m in ANY_LOG.finditer(code):
             args = arguments(code, text, m.end())
-            if any(TEXT.search(raw) or any(says(n, arg, raw) for n in caught) for arg, raw in args):
+            if any(TEXT.search(raw) or any(says(n, arg, raw) for n in caught)
+                   or any(arg == n or says(n, arg, raw) for n in kept) for arg, raw in args):
                 found.append("%s: the text of an exception in a log message" % name)
         if ALIAS.search(code):
             found.append("%s: an alias of android.util.Log" % name)
@@ -146,13 +151,21 @@ class LogWithoutExceptionTextTest(unittest.TestCase):
 
     def test_an_exception_whole_in_a_message_fails(self):
         for said in ('"failed: $e"', '"failed: ${e}"', '"failed: ${e.toString()}"', '"failed: ${e.cause}"',
-                     '"failed: ${e.cause?.toString()}"', '"failed: " + e', 'e.toString()', '"$e.kind"'):
+                     '"failed: ${e.cause?.toString()}"', '"failed: " + e', 'e.toString()', '"$e.kind"', '"%s".format(e)'):
             self.assertEqual(len(one("try { a() } catch (e: Exception) { safeLog(%s) }" % said)), 1, said)
+        self.assertEqual(len(one('a.onFailure { e -> safeLog("failed: $e") }')), 1)
+        for said in ('m', '"failed: $m"', '"failed: " + m'):
+            text = "try { a() } catch (e: Exception) { val m = e.message; safeLog(%s) }" % said
+            self.assertEqual(len(one(text)), 1, said)
 
     def test_its_class_or_our_own_field_passes(self):
         for said in ('"failed: ${e.javaClass.name}"', '"failed (${e.cause?.javaClass?.simpleName})"', '"failed: ${e.kind}"',
-                     '"failed${why(e)}"', '"failed, e or not", e', '"failed", e = e', '"$each"'):
+                     '"failed${why(e)}"', '"failed, e or not", e', '"failed", e = e', '"$each"', '"failed", e.cause',
+                     '"failed: ${e::class.simpleName}"'):
             self.assertEqual(one("try { a() } catch (e: Exception) { safeLog(%s) }" % said), [], said)
+
+    def test_a_name_that_is_not_kept_is_none(self):
+        self.assertEqual(one('try { a() } catch (_: Exception) { safeLog("a " + l.joinToString("_")) }'), [])
 
     def test_an_alias_or_a_whole_print_fails(self):
         self.assertEqual(len(one("import android.util.Log as L\n")), 1)
