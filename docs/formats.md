@@ -847,12 +847,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
   Actualice la tarjeta» no tiene par). `expected` nunca está vacío: si la regla no da ningún código
   del mensaje, lleva las señales que la fila da de verdad (S23: `brand_in_domain`).
-- **Límite: redirección abierta en un dominio oficial** (revisión m-8, lista R). El comprobador no
-  sigue redirecciones: un enlace a un dominio oficial de la marca que firma
-  («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese
-  enlace (solo `asks_action` o una señal del host pueden darse). Tampoco se ve en el enlace que un sitio
-  oficial lleve por sí mismo a otra dirección. Señal futura posible, no hecha: un
-  parámetro de consulta cuyo valor es una URL de otro dominio.
+- **Una redirección abierta en un dominio oficial**: un enlace a un dominio oficial de la marca que firma
+  («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese enlace, pero
+  no las de la dirección que lleva dentro, que tiene su tarjeta (§ Informe, «Una dirección escrita dentro de
+  un enlace»). El comprobador no abre ningún enlace: adónde lleva uno que no lo dice escrito no lo sabe.
 - **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal de
   marca; sin `shorteners` o `hosting`, su problema.
 
@@ -1347,7 +1345,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
-| `items` | los elementos, en el orden del texto |
+| `items` | los elementos, en el orden del texto; tras ellos, las otras lecturas que dicen algo y las direcciones escritas dentro de los enlaces |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
 
 - **`qr`**: `kind` (§ Contenido de un QR); `fields`, un objeto cuyas claves son las de `QrSummary.fields`
@@ -1373,6 +1371,27 @@ Siempre estas claves, en este orden, y ninguna más:
   limpieza del enlace (§ Limpieza del enlace): `status`, `url` (solo con `cleaned`) y `removed`.
 - **Un dominio suelto o de correo** se comprueba sin esquema propio, nunca como un enlace `http://`
   (arrastre 4), y su `clean` es `not_applicable`.
+- **Una dirección escrita dentro de un enlace** (`https://a.test/r?u=https%3A%2F%2Fb.test%2Fx`, en botones de
+  compartir, entradas con cuenta, correos con seguimiento) tiene su propia tarjeta (`check::inside`).
+  - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`: lo que sigue a un `=`
+    (hasta el siguiente `&` o `#`), lo que sigue a una `/`, la consulta entera o el fragmento entero, si,
+    leyendo sus `%XX` hasta tres veces, empieza por `http://` o `https://`, o por `//` justo tras el `=`. `\`
+    vale como `/`, y los tabuladores, los saltos y los blancos de delante no cuentan, como en un navegador.
+  - **Qué dice la tarjeta.** `text` es solo el esquema y el host (`https://b.test`): nadie sabe dónde acaba su
+    ruta. `source` es `link` y `clean`, `not_applicable`. Lleva todas las señales de ese host, de su usuario y
+    de su puerto, y las del mensaje, menos `http`: nadie pidió abrir esa. No hay tarjeta si su dominio
+    registrable es el del propio enlace, ni si otra tarjeta del mismo host ya dice lo mismo.
+  - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
+    codificar en la ruta el informe sigue sin ser completo, y un nombre de una lista a la vista también.
+  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; un host demasiado largo o que
+    no es un nombre; y un host que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos
+    tarjetas). Uno que ningún navegador abre no dice nada. Si el propio enlace no se pudo leer, no hay
+    tarjeta con `nomatch` de lo que lleva dentro.
+  - **Límites.** No tienen tarjeta un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con
+    seguimiento), una dirección tras otras palabras (`?text=Mira%20https%3A%2F%2Fb.test`), una con una sola
+    barra (`/https:/b.test`), una codificada más de tres veces, ni la que va codificada dentro de otra que
+    también lo está. Un nombre de una lista de peligro que esté a la vista en ellas sigue impidiendo que el
+    informe sea completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
 - **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
   con UTS-46, como lee un navegador el host de un enlace. **Una mala noticia puede venir de cualquier
   lectura; una buena, solo del nombre entero.** Ni un escape válido (`%` y dos cifras hexadecimales) ni un

@@ -132,6 +132,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use crate::check::clock::Clock;
 use crate::check::doubts::Doubts;
 use crate::check::gate::Gate;
+use crate::check::inside::{Inside, inside};
 use crate::check::limits::{CheckLimits, MAX_HOST_INPUT_BYTES, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
 use crate::check::readings::{
@@ -295,6 +296,8 @@ pub(crate) struct Scan {
     /// when none of them is inside the host (`None`: it is too long to read). The check is not
     /// complete if no card shows one of them.
     pub(crate) opened: Vec<Option<String>>,
+    /// The addresses written inside the links ([`Scan::look_inside`]).
+    pub(crate) inside: Vec<Inside>,
     /// What was not searched, or not kept: no PSL, more items than the limit, more readings than
     /// `asked` holds or some over the bounds.
     pub(crate) doubts: Doubts,
@@ -642,6 +645,29 @@ fn is_cut(
 }
 
 impl Scan {
+    /// Looks for the addresses written inside the links among the items, or, with `address`, inside
+    /// `text`, which is one address: its tabs and line breaks are not there for who opens it.
+    pub(crate) fn look_inside(
+        &mut self,
+        text: &str,
+        address: bool,
+        limits: &CheckLimits,
+        clock: &mut Clock,
+    ) {
+        let joined = address.then(|| Joined::new(text.trim()).text);
+        let joined = joined.filter(|text| web_scheme(text).is_some());
+        self.inside = match joined {
+            Some(link) => inside(&link, 0, limits, clock).into_iter().collect(),
+            None => {
+                let links = self.extracted.items.iter().enumerate();
+                let links = links.filter(|(_, item)| item.source == ItemSource::Link);
+                links
+                    .filter_map(|(at, item)| inside(&item.text, at, limits, clock))
+                    .collect()
+            }
+        };
+    }
+
     /// Adds the names across the tabs and line breaks of `text`, which a browser removes from an
     /// address. All of them are looked up in the danger lists ([`Scan::asked`]). One that they cut
     /// in a host, after a scheme or `www.`, is also an item that nobody can read, of the same
@@ -743,6 +769,7 @@ impl Scan {
         }));
         self.extracted.more += other.extracted.more;
         self.opened.extend(other.opened);
+        self.inside.extend(other.inside);
         self.doubts.add(other.doubts);
         self.gate.add(other.gate);
     }
@@ -862,6 +889,7 @@ pub(crate) fn scan_values(
         if value.read == QrRead::Unjudged {
             scan.gate = Gate::unjudged();
         }
+        scan.look_inside(&value.text, address, limits, clock);
         scan.join_breaks(&value.text, address, psl, limits, clock);
         all.append(scan, limits);
     }
@@ -1087,6 +1115,7 @@ fn scan(
         unread: out.unread,
         in_path: out.in_path,
         opened: Vec::new(),
+        inside: Vec::new(),
         asked: out.asked,
         doubts,
     }

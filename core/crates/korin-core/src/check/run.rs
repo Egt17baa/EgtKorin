@@ -45,6 +45,10 @@
 //! - **The path of an address without a scheme.** An item in it that cannot be read is left out: it
 //!   says nothing about the address. A listed name in it is still found, a link that is too long is
 //!   always said, and a word before a slash (`Oferta/`) is no address.
+//! - **Inside a link.** An address written in the path, the query or the fragment of a link
+//!   (`check::inside`) has its own card after all the others, with its scheme and its host and every signal
+//!   but the one of `http`; or it is a doubt. It is looked at once everything else has been said, and takes
+//!   no doubt away.
 //! - **Deadline.** It is looked at while the text is searched and judged, before each item and each
 //!   other reading, and at the end. Once it has passed, the search stops, every item left is
 //!   reported unchecked with [`IssueCode::TimeLimit`], and the report gets
@@ -80,6 +84,7 @@ use super::extract::{
 };
 use super::form::{Declared, declared_addresses, linked_addresses};
 use super::gate::{Complete, Gate};
+use super::inside::Inside;
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
@@ -116,7 +121,8 @@ pub struct CheckReport {
     pub more: usize,
     /// The QR code's content, for [`check_qr`] only.
     pub qr: Option<QrReport>,
-    /// The items, in text order.
+    /// The items, in text order; then the other readings that say something, and the addresses written
+    /// inside the links.
     pub items: Vec<ItemReport>,
     /// The context's notes ([`CheckLists::notes`]): `no_list:malware` when the installed manifest
     /// does not name `malware` (plan 5c Task FP-7). Never an issue.
@@ -191,6 +197,7 @@ pub fn check_text(
     let mut scan = extract_with_spans(text, lists.psl(), limits, &mut clock);
     // Past the deadline no item is read, so the context says nothing.
     let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
+    scan.look_inside(text, false, limits, &mut clock);
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
     let received = Received {
         texts: Texts {
@@ -436,8 +443,104 @@ fn run(
     if net.asked() {
         doubts.note_item(&danger_list_issues(lists));
     }
+    // What is written inside the links comes after everything else has been said, so that it takes no
+    // doubt away: the ones above do not know of its cards.
+    let shown = items.len();
+    for inside in &scan.inside {
+        if clock.is_late() {
+            doubts.note(IssueCode::TimeLimit);
+            break;
+        }
+        let own = msg.map(|m| m.for_item(inside.item));
+        let (cards, is_whole) = cards_inside(inside, &items, shown, lists, limits, own.as_ref());
+        if !is_whole {
+            doubts.note_item(&[IssueCode::Unparsable]);
+        }
+        for (item, all) in cards {
+            doubts.note_item(&item.issues);
+            signals.extend(all);
+            items.push(item);
+        }
+    }
     let (more, read) = (extracted.more, (&scan.gate, &net));
     assemble(items, &signals, more, qr, read, doubts, lists.notes())
+}
+
+/// Addresses inside one link that have a card, at most.
+const MAX_INSIDE: usize = 4;
+
+/// The cards of the addresses `inside` a link, and whether they are all it holds. None for the site of
+/// the link itself, nor for a host whose card, among `items`, says the same. The first `shown` of
+/// `items` are of the text: if none of them is of the link, nobody could read it, and nothing good is
+/// said of what is inside.
+fn cards_inside(
+    inside: &Inside,
+    items: &[ItemReport],
+    shown: usize,
+    lists: &CheckLists,
+    limits: &CheckLimits,
+    msg: Option<&MessageContext>,
+) -> (Vec<(ItemReport, Vec<Signal>)>, bool) {
+    let link = inside.link.clone().map(|url| CheckedItem::new(url, lists));
+    let host_of = |item: &CheckedItem| item.url.host.as_ref().map(|host| host.ascii.clone());
+    let own = link.as_ref().and_then(host_of);
+    let mut of_text = items.iter().take(shown);
+    let is_read = own.is_some() && of_text.any(|item| item.host == own);
+    let mut cards: Vec<(ItemReport, Vec<Signal>)> = Vec::new();
+    for url in &inside.found {
+        let item = CheckedItem::new(url.clone(), lists);
+        let is_own_site = link.as_ref().is_some_and(|link| {
+            host_of(&item) == own
+                || (item.registrable.is_some() && item.registrable == link.registrable)
+        });
+        if is_own_site {
+            continue;
+        }
+        if cards.len() == MAX_INSIDE {
+            return (cards, false);
+        }
+        let (item, all) = card_inside(url, lists, limits, msg);
+        let is_said = |other: &ItemReport| {
+            let has = |signal: &Signal| other.signals.iter().any(|own| own.code == signal.code);
+            other.host == item.host && all.iter().all(has)
+        };
+        let is_known = items
+            .iter()
+            .chain(cards.iter().map(|card| &card.0))
+            .any(is_said);
+        if !is_known && (is_read || item.level != Level::NoMatch) {
+            cards.push((item, all));
+        }
+    }
+    (cards, !inside.doubt)
+}
+
+/// The card of `url`, an address inside a link: its scheme and its host. Every signal but the one of
+/// `http`, which nobody asked the person to open.
+fn card_inside(
+    url: &ParsedUrl,
+    lists: &CheckLists,
+    limits: &CheckLimits,
+    msg: Option<&MessageContext>,
+) -> (ItemReport, Vec<Signal>) {
+    let scheme = if url.scheme == Scheme::Http {
+        "http"
+    } else {
+        "https"
+    };
+    let host = url.host.as_ref().map_or("", |host| host.ascii.as_str());
+    let raw = RawItem {
+        text: format!("{scheme}://{host}"),
+        source: ItemSource::Link,
+    };
+    let url = ParsedUrl {
+        scheme: Scheme::Https,
+        ..url.clone()
+    };
+    let (mut item, all) = check_item(&raw, url, lists, limits, msg);
+    // Nobody copies a part of a link.
+    item.clean = CleanOutcome::NotApplicable;
+    (item, all)
 }
 
 /// One of `items` is of the host that a browser opens for `url`, and warns of its user if it `has_user`; or

@@ -536,6 +536,33 @@ fn each_link_and_its_destination_say_what_the_list_has() {
     );
 }
 
+/// A card of an address inside a link warns only of what the same address does in its place.
+#[test]
+fn an_address_inside_a_link_says_what_it_says_alone() {
+    let lists = corpus_lists();
+    let texts = nested().into_iter().map(|row| row[2].clone());
+    let legit = legit().into_iter().map(|row| row[2].clone());
+    let scam = scam().into_iter().map(|row| row[3].clone());
+    let mut cards = 0;
+    for text in texts.chain(legit).chain(scam) {
+        for item in check(&text, &lists).items {
+            let Some(start) = text.find("http").filter(|_| !text.contains(&item.text)) else {
+                continue;
+            };
+            let link = text[start..].split_whitespace().next().unwrap_or_default();
+            let alone = codes(&check(&text.replace(link, &item.text), &lists));
+            let inside = item.signals.iter().map(|signal| signal.code.code());
+            // The port is not written in the card.
+            let new: Vec<&str> = inside
+                .filter(|code| *code != "port" && !alone.contains(code))
+                .collect();
+            assert!(new.is_empty(), "{text}: {} {new:?}", item.text);
+            cards += 1;
+        }
+    }
+    assert!(cards > 40, "{cards} cards");
+}
+
 #[test]
 fn the_list_has_enough_shapes_and_only_made_up_names() {
     let rows = nested();

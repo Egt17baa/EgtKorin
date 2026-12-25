@@ -9,12 +9,12 @@ N07	share	https://mensajea.test/send?text=https://revista-norte.test%20Mira	http
 N08	share	https://pajaros.test/intent/publicar?url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&text=Feria%20del%20libro&via=revista	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
 N09	share	https://enlazados.test/shareArticle?mini=true&url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&title=Feria	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
 N10	share	https://tablones.test/pin/create/button/?url=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41&media=https%3A%2F%2Fimg.tiendamar.test%2Fazul.jpg	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
-N11	share	https://charlas.test/share/url?url=https%3A%2F%2Fcorto.test%2Fx7Yq	https://corto.test/x7Yq	nomatch	caution shortener
+N11	share	https://charlas.test/share/url?url=https%3A%2F%2Fcorto.test%2Fx7Yq	https://corto.test/x7Yq	caution shortener	caution shortener
 N12	share	https://foro.test/submit?url=https://revista-norte.test/cultura/feria-del-libro&title=Feria	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
 N13	login	https://cuentas.mitienda.test/login?continue=https%3A%2F%2Fcorreo.mitienda.test%2Fbandeja	https://correo.mitienda.test/bandeja	nomatch	nomatch
 N14	login	https://acceso.universidad.test/cas/login?service=https%3A%2F%2Fcampus.aulavirtual.test%2Flogin%2Findex.php	https://campus.aulavirtual.test/login/index.php	nomatch	nomatch
 N15	login	https://identidad.test/oauth2/authorize?client_id=77&redirect_uri=https%3A%2F%2Fapp.gastos.test%2Fcallback&response_type=code&scope=openid	https://app.gastos.test/callback	nomatch	nomatch
-N16	login	https://identidad.test/oauth2/authorize?client_id=77&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&response_type=code	http://localhost:8080/callback	nomatch	caution http port
+N16	login	https://identidad.test/oauth2/authorize?client_id=77&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&response_type=code	http://localhost:8080/callback	caution port	caution http port
 N17	login	https://sso.empresa.test/adfs/ls/?wa=wsignin1.0&wtrealm=https%3A%2F%2Fintranet.empresa.test%2F&wctx=rm	https://intranet.empresa.test/	nomatch	nomatch
 N18	login	https://sso.empresa.test/saml?RelayState=https%3A%2F%2Fnominas-online.test%2Finicio	https://nominas-online.test/inicio	nomatch	nomatch
 N19	login	https://foro.test/entrar?next=//foro.test/perfil	https://foro.test/perfil	nomatch	nomatch
@@ -70,7 +70,7 @@ N68	payment	https://pasarela.test/3ds?termUrl=https%3A%2F%2Fhooks.pasarela.test%
 N69	payment	https://pagos.ayto-ejemplo.test/recibo?url_ok=https%3A%2F%2Fsede.ayto-ejemplo.test%2Ffin	https://sede.ayto-ejemplo.test/fin	nomatch	nomatch
 N70	survey	https://encuestas.test/r/ABC12?origen=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
 N71	survey	https://encuestas.test/jfe/form/SV_1?Q_Redirect=https%3A%2F%2Fpanel-opinion.test%2Ffin%3Fid%3D3	https://panel-opinion.test/fin?id=3	nomatch	nomatch
-N72	survey	https://encuestas.test/s/fin?salida=https%3A%2F%2Fformularios.encuestalia.test%2Ff%2F22	https://formularios.encuestalia.test/f/22	nomatch	caution user_content_host
+N72	survey	https://encuestas.test/s/fin?salida=https%3A%2F%2Fformularios.encuestalia.test%2Ff%2F22	https://formularios.encuestalia.test/f/22	caution user_content_host	caution user_content_host
 N73	app	https://abreapp.test/?link=https%3A%2F%2Ftiendamar.test%2Fapp%2Fpedido%2F9&apn=test.tiendamar&ofl=https%3A%2F%2Ftiendamar.test%2Fdescarga	https://tiendamar.test/app/pedido/9	nomatch	nomatch
 N74	app	https://abreapp.test/abc?af_dp=tiendamar%3A%2F%2Fpedido%2F9&af_web_dp=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
 N75	app	https://abreapp.test/abc?$fallback_url=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.tiendamar	https://tienda-apps.test/details?id=test.tiendamar	nomatch	nomatch
@@ -78,9 +78,9 @@ N76	app	https://reuniones.test/launch#url=https%3A%2F%2Fzona7.reuniones.test%2Fj
 N77	app	https://calendario.test/render?action=TEMPLATE&text=Cita&location=https%3A%2F%2Fvideollamada.test%2Fabc-defg&dates=20250101	https://videollamada.test/abc-defg	nomatch	nomatch
 N78	app	https://calendario.test/r?cid=webcal%3A%2F%2Fagenda.club-rio.test%2Fa.ics	https://agenda.club-rio.test/a.ics	nomatch	nomatch
 N79	social	https://l.redsocial.test/l.php?u=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro%3Ffbclid%3DIwAR0&h=AT0	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
-N80	social	https://enlazados.test/redir/redirect?url=https%3A%2F%2Fana-portfolio.webfacil.test%2F&urlhash=xy	https://ana-portfolio.webfacil.test/	nomatch	caution hosting
-N81	social	https://videos.test/redirect?event=desc&q=https%3A%2F%2Fcorto.test%2Foferta	https://corto.test/oferta	nomatch	caution shortener
-N82	social	https://videos.test/redirect?q=http%3A%2F%2Fwww.club-rio.test%3A8080%2Fsocios	http://www.club-rio.test:8080/socios	nomatch	caution http port
+N80	social	https://enlazados.test/redir/redirect?url=https%3A%2F%2Fana-portfolio.webfacil.test%2F&urlhash=xy	https://ana-portfolio.webfacil.test/	caution hosting	caution hosting
+N81	social	https://videos.test/redirect?event=desc&q=https%3A%2F%2Fcorto.test%2Foferta	https://corto.test/oferta	caution shortener	caution shortener
+N82	social	https://videos.test/redirect?q=http%3A%2F%2Fwww.club-rio.test%3A8080%2Fsocios	http://www.club-rio.test:8080/socios	caution port	caution http port
 N83	social	https://foro.test/proxy.php?link=https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
 N84	delivery	https://avisos.bultrek.test/r?u=https%3A%2F%2Fbultrek.test%2Fs%2F7781AX	https://bultrek.test/s/7781AX	nomatch	nomatch
 N85	delivery	https://clic.boletines.test/x?u=https%3A%2F%2Fbultrek.test%2Fs%2F7781AX	https://bultrek.test/s/7781AX	nomatch	nomatch
@@ -90,11 +90,11 @@ N88	mail	https://clic.boletines.test/r?https%3A%2F%2Ftiendamar.test%2Fnovedades	
 N89	share	https://lectura.test/add?url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&title=Feria&logo=https%3A%2F%2Fimg.fotos-libres.test%2Fl.png&back=https%3A%2F%2Fforo.test%2Fx&ref=https%3A%2F%2Fredsocial.test%2Fy	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
 N90	login	https://acceso.universidad.test/login?url=https://revistas-cientificas.test/doi/10.1/x	https://revistas-cientificas.test/doi/10.1/x	unchecked incomplete unparsable	nomatch
 N91	login	https://biblioteca.universidad.test/login?qurl=https%3A%2F%2Frevistas-cientificas.test%2Fdoi%2F10.1%2Fx	https://revistas-cientificas.test/doi/10.1/x	nomatch	nomatch
-N92	sender	Bultrek: tu paquete sale hoy. Punto de recogida: https://bultrek.test/salir?a=https%3A%2F%2Frecogida-barrio.test%2Fpunto%2F5	Bultrek: tu paquete sale hoy. Punto de recogida: https://recogida-barrio.test/punto/5	nomatch	caution brand_named_elsewhere
+N92	sender	Bultrek: tu paquete sale hoy. Punto de recogida: https://bultrek.test/salir?a=https%3A%2F%2Frecogida-barrio.test%2Fpunto%2F5	Bultrek: tu paquete sale hoy. Punto de recogida: https://recogida-barrio.test/punto/5	caution brand_named_elsewhere	caution brand_named_elsewhere
 N93	sender	Bultrek: tu paquete sale hoy. Detalle: https://avisos.bultrek.test/r?u=https%3A%2F%2Fbultrek.test%2Fs%2F77	Bultrek: tu paquete sale hoy. Detalle: https://bultrek.test/s/77	nomatch	nomatch
-N94	sender	Banco Lindera: cuéntanos qué tal en https://bancolindera.test/r?u=https%3A%2F%2Fencuestas.test%2Fs%2F8	Banco Lindera: cuéntanos qué tal en https://encuestas.test/s/8	nomatch	caution brand_named_elsewhere
+N94	sender	Banco Lindera: cuéntanos qué tal en https://bancolindera.test/r?u=https%3A%2F%2Fencuestas.test%2Fs%2F8	Banco Lindera: cuéntanos qué tal en https://encuestas.test/s/8	caution brand_named_elsewhere	caution brand_named_elsewhere
 N95	sender	Banco Lindera: cuéntanos qué tal en https://encuestas.test/s/8?volver=https%3A%2F%2Fbancolindera.test%2Fgracias	Banco Lindera: cuéntanos qué tal en https://bancolindera.test/gracias	caution brand_named_elsewhere	nomatch
 N96	sender	Luzaria: tu factura de mayo en https://luzaria.test/entrar?next=https%3A%2F%2Fclientes.luzaria.test%2Ffacturas	Luzaria: tu factura de mayo en https://clientes.luzaria.test/facturas	nomatch	nomatch
 N97	sender	Tiendolo: tu pedido 77 en https://clic.boletines.test/x?u=https%3A%2F%2Ftiendolo.test%2Fpedido%2F77	Tiendolo: tu pedido 77 en https://tiendolo.test/pedido/77	caution brand_named_elsewhere	nomatch
 N98	sender	Hola, soy Ana. Te paso el libro: https://buscador.test/url?q=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	Hola, soy Ana. Te paso el libro: https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
-N99	sender	Ondalia: descarga la app en https://ondalia.test/app?ir=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.ondalia	Ondalia: descarga la app en https://tienda-apps.test/details?id=test.ondalia	nomatch	caution brand_named_elsewhere
+N99	sender	Ondalia: descarga la app en https://ondalia.test/app?ir=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.ondalia	Ondalia: descarga la app en https://tienda-apps.test/details?id=test.ondalia	caution brand_named_elsewhere	caution brand_named_elsewhere
