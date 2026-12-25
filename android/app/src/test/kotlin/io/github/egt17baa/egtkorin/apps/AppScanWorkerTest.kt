@@ -412,7 +412,7 @@ class AppScanWorkerTest {
             assertEquals(AppScanWorker.NOTIFICATION_ID, update.notificationId)
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, update.foregroundServiceType)
         }
-        // Director decisions 6 §8: the entry into the foreground and every update are shown at once, not after
+        // The entry into the foreground and every update are shown at once, not after
         // Android 12+'s deferral of about 10 s.
         for (foreground in Doubles.foregrounds) {
             assertEquals(Notification.FOREGROUND_SERVICE_IMMEDIATE, foreground.notification.foregroundServiceBehavior())

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Checks on lists kept in the docs: the manual-check list of `docs/android.md` has its nine Plan 5b lines, and the
 pendientes file of Plan 5b holds every parked row of the final review's three triage tables; and the legal register
-keeps out what director ruling §76 and the round-3 texts keep out (unpublished opinions, a human promise in §4.7); and
+keeps out what the round-3 texts and an earlier decision keep out (unpublished opinions, a human promise in §4.7); and
 the runbook of the false-positive channel (Plan 5c Task FP-5d) carries counsel's texts word for word."""
 import datetime
 import re
@@ -77,14 +77,14 @@ class ManualChecklist(unittest.TestCase):
             missing_lines("sin sección")
 
 
-# Every parked id of the three triage tables of the final review (final-review-ci/-core/-android.md), plus the
-# director's parked items (decisions 6 §19.2). Written from the tables, not from the file under test.
+# Every parked id of the three triage tables of the final review (CI, core, Android), plus the
+# project's parked items. Written from the tables, not from the file under test.
 HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
          "Cerrado",
-         # decisions-7 §56.1: B-7 blocks the 5b close; its rows live in the b7-saveas round
+         # B-7 blocks the 5b close; its rows live in the b7-saveas round
          "FIX-IN-5B (ronda B-7")
 EXPECTED_IDS = (
-    # decisions 6 §19.2
+    # the project's parked items
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
     # CI table: the CAN-WAIT and MUST rows with a home, and the new minors parked from the review
     + ["CI-P%02d" % n for n in range(1, 19) if n != 2] + ["CI-N%d" % n for n in range(3, 6)]
@@ -93,7 +93,7 @@ EXPECTED_IDS = (
     + ["CORE-N1", "CORE-N2"]
     # android table: its CAN-WAIT rows in order, plus the new minors parked from the review
     + ["AND-P%02d" % n for n in range(1, 27)] + ["AND-N1", "AND-N2", "AND-N3", "AND-N4"]
-    # re-triage of 2026-12-17 (retriage-pendientes.md): the two untracked minors of Task 17+18
+    # re-triage of 2026-12-17: the two untracked minors of Task 17+18
     + ["T1718-M2", "T1718-M7"]
     # every Minor of the 2026-12-17 audits (section 7 of the file): stale trust, silent stop and cost, verdict seam,
     # general CI/lists/legal, general Android, general core
@@ -103,30 +103,31 @@ EXPECTED_IDS = (
     + ["GCI-M%d" % n for n in range(1, 8)]
     + ["GAN-M%d" % n for n in range(1, 11)]
     + ["GCO-M%d" % n for n in range(1, 7)]
-    # review of the final-wave CI lane (review-ci-lane.md): its parked minor
+    # review of the final-wave CI lane: its parked minor
     + ["RCI-M7"]
-    # reviews of the final-wave engine and Android C lanes (review-engine.md m1-m7 and its accepted limit,
-    # review-andc.md M7): section 8 of the file
+    # reviews of the final-wave engine and Android C lanes (engine m1-m7 and its accepted limit,
+    # Android C M7): section 8 of the file
     + ["REN-M%d" % n for n in range(1, 8)] + ["REN-L1", "RAC-M7"]
-    # re-review 3 of the final-wave CI lane (rereview-ci-lane-3.md): build.out is not signed
+    # re-review 3 of the final-wave CI lane: build.out is not signed
     + ["RCI3-M1"]
-    # closing round (decisions 7 §48, F4 M-6): the R-116 limit and the rows parked in section 10 of the file
+    # closing round (F4 M-6): the limit of the watch after Android closes the app and the rows parked in section 10 of
+    # the file
     + ["R-116", "DNH-I1", "DNH-I2"] + ["DNH-M%d" % n for n in range(1, 8)]
     + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
-    # lane B review (decisions-7 §50.3, §50.5): the two texts that go back to the lawyer
+    # lane B review: the two texts that go back to the lawyer
     + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2", "B7-M2", "B7-M3", "B7-N1"]
-    # lawyer packet gaps (decisions-7 §55.2, §55.3): the nine Minors of the 2026-12-12 opinion never applied and
+    # lawyer packet gaps: the nine Minors of the 2026-12-12 opinion never applied and
     # files_issue_manifest (§5.3), parked to the final legal batch in section 11 of the file
     + ["DIC-M%d" % n for n in (1, 2, 3, 4, 5, 6, 8, 9, 10)] + ["LEG-S53"]
-    # orders table (decisions-7 §55.6): director orders with no commit and no row, section 12 of the file
+    # orders table: orders with no commit and no row, section 12 of the file
     + ["ORD-1703", "ORD-1904", "ORD-4405", "ORD-4605"]
-    # B-1 (decisions-7 §56.3): the privacy policy carries the README's two corrections before V1, section 13
+    # B-1: the privacy policy carries the README's two corrections before V1, section 13
     + ["PRIV-1"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
-# None is left in the final wave: the 15 «FIX-IN-5B (final wave)» rows are Cerrado (2026-12-19, director §59.4).
+# None is left in the final wave: the 15 «FIX-IN-5B (final wave)» rows are Cerrado (2026-12-19).
 FIX_IN_5B = ()
-# Review of the final-wave CI lane, I-2 (controller ruling, invariant #1): audit minors raised to Important and fixed
+# Review of the final-wave CI lane, I-2 (invariant #1): audit minors raised to Important and fixed
 # by the lane named in the row; all four are Cerrado now (see FINAL_WAVE_CLOSED), so none is left to name here.
 RAISED = {}
 # Rows whose fix is in the tree: the home names the commit and the test that proves it.
@@ -138,7 +139,7 @@ FINAL_WAVE_CLOSED = (
 )
 IMPORTANT_CLOSED = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25", "GAN-M1", "GAN-M2", "GAN-M3", "AST-M5")
 CLOSED = ("AND-P08", "CORE-P05", "P6-07", "DNH-M3", "DIC-M3") + tuple(FINAL_WAVE_CLOSED)
-# decisions-7 §56.1: B-7 blocked the 5b close; these rows were fixed in the b7-saveas round and are now closed.
+# B-7 blocked the 5b close; these rows were fixed in the b7-saveas round and are now closed.
 B7 = ("DNH-M3", "DIC-M3")
 
 
@@ -219,7 +220,7 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
         for i in CLOSED:
             self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
-        # A row closed in the final wave names its commit and its test (director §59.4); none is left waiting.
+        # A row closed in the final wave names its commit and its test; none is left waiting.
         for i in FINAL_WAVE_CLOSED:
             self.assertRegex(found[i], r"^Cerrado \(2026-12-19: [0-9a-f]{7}.*; prueba .+\)$", i)
         self.assertEqual([], sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (final wave)")))
@@ -281,7 +282,7 @@ class PendientesPlan5b(unittest.TestCase):
             problems(good + "| CI-P01 | x | y | Plan 6 |\n")
 
 
-# Director ruling §76 (2026-12-20): these opinions name third parties with a judgement and are never committed, whole
+# These opinions name third parties with a judgement and are never committed, whole
 # or redacted; their conclusions and conditions are in docs/legal/fuentes-de-datos.md §10. They are matched by file
 # name and by the SHA-256 of the private originals (hard-coded here, so the test never needs .superpowers/).
 UNPUBLISHED_OPINION_PATTERNS = ("*c02-tres-fuentes*", "*c02-ronda2*", "*residuo-tranco*",
@@ -292,12 +293,12 @@ UNPUBLISHED_OPINION_SHA256 = frozenset({
     "386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74",  # dictamen-c02-tres-fuentes.md
     "24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc",  # dictamen-c02-ronda2.md
     "260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0",  # dictamen-residuo-tranco.md
-    # «Reverificación: Phishing.Database como fuente de EgtKorin» (2026-12-06), out of the tree on 2026-12-20 (§76)
+    # «Reverificación: Phishing.Database como fuente de EgtKorin» (2026-12-06), out of the tree on 2026-12-20
     "4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c",
     # «Revisión del "Dictamen sobre las fuentes de datos de EgtKorin"» (2026-12-20), frozen at this hash; an addendum
     # is a new private file with its own row in §10.7
     "e471e0baed189de53251e7437971def6d366f844b2364dce7847376ec1c6cade",
-    # out of the tree on 2026-12-22 (§76, §138): the titles of their rows in §10.7, in the same order
+    # out of the tree on 2026-12-22: the titles of their rows in §10.7, in the same order
     "f96d85f8dde117ab2a0a4f3a29aab19e471bc73743714741332ade36e1943b48",
     "1c64f6d944e2bad06dfea51d938c801a5447a68af2719a3c7bc652fe612923c9",
     "6c3c270122dc126e43164530202c181bdf455f61a9dcc0e76e7bc291e3e86d32",
@@ -340,7 +341,7 @@ def wrong_app_item(section):
 
 
 def human_promises(item):
-    """What item 7 must not say: a promise of a human confirmation to whoever reports an app (director §69.1)."""
+    """What item 7 must not say: a promise of a human confirmation to whoever reports an app."""
     low = item.lower()
     return [bad for bad in ("si se confirma", "hashes-allow.txt") if bad in low]
 
@@ -395,8 +396,8 @@ RUNBOOK = ROOT / "docs" / "legal" / "falsos-positivos.md"
 CHECKER_OPINION = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-del-comprobador.md"
 
 
-# Counsel's definition of a formal claim (lane L §1, with §10.1(k)), copied word for word: FP-5d copies it literally
-# into the runbook, and without it the mailbox would be a removal button (R-136; amendment 70).
+# Counsel's definition of a formal claim, copied word for word: FP-5d copies it literally
+# into the runbook, and without it the mailbox would be a removal button (amendment 70).
 COUNSEL_FORMAL_CLAIM = (
     '**Reclamación formal.** Cuenta como reclamación formal, y solo ella, el mensaje que cumple **todos** '
     'estos requisitos: 1. **Por dónde.** Llega por escrito al buzón seguridad.egt17baa@gmail.com. Un '
@@ -435,7 +436,7 @@ COUNSEL_FORMAL_CLAIM = (
     'identidad, se pide solo lo imprescindible para resolverlas (art. 12.6 RGPD).'
 )
 
-# Counsel's paragraph on the channel's personal data (M-13; lane L §2.C), word for word.
+# Counsel's paragraph on the channel's personal data (M-13), word for word.
 COUNSEL_DATA_PROTECTION = (
     '**Datos personales del canal.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto: '
     'seguridad.egt17baa@gmail.com. Finalidad: responder a los avisos de falsos positivos y a las '
@@ -452,7 +453,7 @@ COUNSEL_DATA_PROTECTION = (
     'Española de Protección de Datos (aepd.es).'
 )
 
-# Counsel's «Registro» (lane L §10.1(b), still in force after §13 and §17), word for word.
+# Counsel's «Registro», word for word.
 COUNSEL_REGISTER = (
     '**Registro.** El motivo de cada línea de la regla 7 y el enlace al caso no se guardan en el '
     'repositorio: viven solo en el buzón seguridad.egt17baa@gmail.com, con la referencia de la línea como '
@@ -560,8 +561,8 @@ class FalsePositiveRunbook(unittest.TestCase):
                          fixed_form(self.text, "- <AAAA-MM-DD> · nombres vueltos a listar"))
 
     def test_fp_runbook_promises_no_term_and_gives_no_cause(self):
-        # The 7 days are the scheduling of a session and of the watchdog, said once, inside counsel's procedure
-        # (§95.4.4, §96.3); no other sentence carries a term. No line of rule 7 is quoted, so no cause is paired.
+        # The 7 days are the scheduling of a session and of the watchdog, said once, inside counsel's procedure;
+        # no other sentence carries a term. No line of rule 7 is quoted, so no cause is paired.
         self.assertEqual(1, self.flat.count("7 días"))
         self.assertIn("que cero y pasan 7 días sin constancia, el proceso automático lo dice", self.flat)
         for bad in ("siete días", "en un plazo de", "nos comprometemos", "<via-formal>"):
@@ -579,7 +580,7 @@ class FalsePositiveRunbook(unittest.TestCase):
         self.assertNotIn(COUNSEL_FORMAL_CLAIM, unquoted(self.text.replace("**Con qué base.**", "**Base.**")))
 
     def test_fuentes_4_2_says_one_reference_form(self):
-        # Counsel's text (j) (lane L §10.1; amendment 73), in FP-5d's commit.
+        # Counsel's text (j) (amendment 73), in FP-5d's commit.
         self.assertIn("referencia, sin datos personales; la referencia es la misma para toda retirada y no dice su "
                       "motivo;", flat(legal_section("## 4. ")))
 
@@ -601,7 +602,7 @@ def gate_item(item_id):
 
 
 class ReleaseGateV1(unittest.TestCase):
-    """Plan 5c Task FP-6 Step 5 (decisions-7 §64.6, §66.3.1, §88.1, §88.4, §120.1): the V1 gate of the
+    """Plan 5c Task FP-6 Step 5: the V1 gate of the
     false-positive control, seven items, the fork-workflow setting and one open question. An item may be closed
     when met, like every other gate item, but then it carries its evidence (release_gate.py)."""
 
@@ -658,7 +659,7 @@ class ReleaseGateV1(unittest.TestCase):
 
     def test_release_gate_has_monthly_review_start_item(self):
         self.item("FP6-MONTHLY-REVIEW", "revisión mensual sin el titular", "sesión del proyecto programada",
-                  "vigilante de FP-5b", "procedimiento privado del director", "registro")
+                  "vigilante de FP-5b", "procedimiento privado del proyecto", "registro")
         self.assertNotIn("reclamación formal", gate_item("FP6-MONTHLY-REVIEW")["what"])
 
     def test_release_gate_has_ci_output_tests_item(self):
@@ -670,7 +671,7 @@ class ReleaseGateV1(unittest.TestCase):
                   "MALWARE_WITHDRAWAL_NOTE", "category_without_a_list_is_not_shown_as_protecting")
 
     def test_release_gate_quotes_the_phrase_of_the_note_in_force(self):
-        # Director §138.2 (a): the phrase the gate item quotes is in both notes, so the rule can never be met by looking
+        # The phrase the gate item quotes is in both notes, so the rule can never be met by looking
         # for a phrase nobody publishes.
         sys.path.insert(0, str(ROOT / "scripts"))
         import publish_lists as pl
@@ -681,7 +682,7 @@ class ReleaseGateV1(unittest.TestCase):
             self.assertIn("and the app says so", note)
 
     def test_release_gate_has_shrink_floor_open_question(self):
-        self.item("FP6-SHRINK-FLOOR", "Pregunta abierta", "merma y de suelo", "sin --previous", "el director la cierre")
+        self.item("FP6-SHRINK-FLOOR", "Pregunta abierta", "merma y de suelo", "sin --previous", "el proyecto la cierre")
 
     def test_gate_item_self_test(self):
         with self.assertRaises(AssertionError):
@@ -689,19 +690,19 @@ class ReleaseGateV1(unittest.TestCase):
 
 
 FP_SECTION_NEEDLES = (
-    # Method and order of the rules (§64.6), rule 1b included.
+    # Method and order of the rules, rule 1b included.
     "Entero en la compilación del canal", "no da nada", "fallo cerrado", "| 1 |", "| 1b |", "| 2 |", "| 3 |",
     "| 4 |", "| 5 |", "| 6 |", "| 7 |",
-    # The values written in data/sources.json and how fp_alarm was obtained (§120.4).
+    # The values written in data/sources.json and how fp_alarm was obtained.
     "262 148", "`max_growth` **0,5**", "`max_removed_top10k` **10**", "`max_removed_share` **0,006**",
     "máx(10; 2 × medido + 5)", "máx(0,005; 2 × medido, redondeado al alza a la milésima)",
     # The dry run, in totals.
     "**130 972**", "**380**", "regla 5: 374", "**0,29 %**", "**0** problemas",
-    # The five sources out of V1; malware without any source (R-137; amendment 70). Their status, never a reason.
+    # The five sources out of V1; malware without any source (amendment 70). Their status, never a reason.
     "`shadowwhisperer-malware`", "`shadowwhisperer-scam`", "`infinitytec-scams`", "`durablenapkin-scam`", "`nocoin`",
     "Por decisión del proyecto sobre su propio producto, no entran en la V1",
     "El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de dominios de malware",
-    # R-133, said as it is (§69.2), and the accepted cost of rule 5 on cert-polska.
+    # Said as it is, and the accepted cost of rule 5 on cert-polska.
     "Lo que ningún control quita", "**CrUX no ve 46, y a 39 no los quita ninguna regla**",
     "**La protección principal es medir cada fuente antes de admitirla y la regla 6, no la regla 5.**",
     # Counsel's lote 5c final, point 4: totals next to a source's name are no assessment of it.
@@ -726,12 +727,12 @@ class FalsePositiveControlDoc(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_section_never_says_rule_5_prevents_a_repeat(self):
-        # §69.2: no document may say that rule 5 is what keeps the 2026-12-20 defect from returning.
+        # No document may say that rule 5 is what keeps the 2026-12-20 defect from returning.
         for bad in ("gracias a la regla 5", "la regla 5 impide", "la regla 5 evita"):
             self.assertNotIn(bad, self.flat.lower())
 
     def test_section_names_no_domain(self):
-        # Totals only (R-143, §75.3): every backticked token with a dot is a file of the repository.
+        # Totals only: every backticked token with a dot is a file of the repository.
         tokens = [t for t in re.findall(r"`([^`]*)`", self.section) if "." in t]
         self.assertEqual([t for t in tokens if not re.search(r"\.(md|txt|json|toml|tsv|yml|py)$", t)], [])
         # Any label.label outside the backticked file names, whatever its suffix (review of FP-6, m-5); numbers such

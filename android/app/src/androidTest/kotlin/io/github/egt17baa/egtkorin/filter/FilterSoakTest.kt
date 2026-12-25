@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [JAVA_GROWTH_MAX]. Parameters and bounds: docs/android.md, "Pruebas en el emulador".
  *
  * The lists are the large ones CI pushes to the device (`-e e2eBigLists`; half as much again as the published ones):
- * the APK of the `emulator` job carries only small test lists (director §131.3).
+ * the APK of the `emulator` job carries only small test lists.
  */
 @RunWith(AndroidJUnit4::class)
 class FilterSoakTest {

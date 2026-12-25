@@ -84,7 +84,7 @@ class FilesViewModelsTest {
         }
 
     /**
-     * Decisions-7 §43.4 (D-4): the files read empty are never among the listed rows (the failures and the bad
+     * D-4: the files read empty are never among the listed rows (the failures and the bad
      * news): they are kept apart, by name. A read of 0 bytes beside a failure is a failure and stays listed.
      */
     @Test
@@ -145,7 +145,7 @@ class FilesViewModelsTest {
         }
 
     /**
-     * Decisions-7 §17 V1: a «Sin coincidencias» of another analyzer version (or with the current one unreadable) is
+     * A «Sin coincidencias» of another analyzer version (or with the current one unreadable) is
      * neither listed nor counted as «Sin coincidencias»: it waits for its read, and the screen says so.
      */
     @Test
@@ -178,7 +178,7 @@ class FilesViewModelsTest {
         }
 
     /**
-     * Decisions-7 §23.6: bad news is never hidden by «pending». A «Sin coincidencias» APK with reasons of another
+     * Bad news is never hidden by «pending». A «Sin coincidencias» APK with reasons of another
      * analyzer version stays listed, marked pending, with no level shown as current; it still counts as pending.
      */
     @Test
@@ -203,7 +203,7 @@ class FilesViewModelsTest {
         }
 
     /**
-     * GAP-2 (director decisions-7 §48.2): a complete «Sin coincidencias» whose hashes were compared with an older hash
+     * GAP-2: a complete «Sin coincidencias» whose hashes were compared with an older hash
      * list than the one installed now (or with none) is never counted as «Sin coincidencias»: it is counted apart. An
      * APK with reasons among them stays listed with its level, never only counted. With no list installed, or one
      * that cannot be read, no row is «Sin coincidencias» and the screen is told there is no list.
@@ -388,7 +388,7 @@ class FilesViewModelsTest {
         log,
     )
 
-    /** Decisions-7 §19.3 4b: the sheet follows the analyzer's version; a failing read is unknown, then read again. */
+    /** The sheet follows the analyzer's version; a failing read is unknown, then read again. */
     @Test
     fun detail_follows_the_analyzer_version_and_reads_it_again_after_a_failure() =
         runTest {

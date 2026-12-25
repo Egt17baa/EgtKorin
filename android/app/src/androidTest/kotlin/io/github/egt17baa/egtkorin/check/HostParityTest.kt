@@ -79,7 +79,7 @@ class HostParityTest {
         assertTrue("too few compared: $counts", counts.getOrDefault(HostParity.SAME, 0) >= MIN_COMPARED)
         // Both are looked at before either fails: a clean one is the worse news.
         assertNeverClean(opened + openedWithOtherBrackets())
-        assertEquals("differences: to the director, with these links: $different", 0, different.size)
+        assertEquals("differences: for review, with these links: $different", 0, different.size)
         E2e.log(
             "HostParityTest passed engine_host_equals_chromium_url_parser: $counts webview=$version " +
                 "(API ${Build.VERSION.SDK_INT})",

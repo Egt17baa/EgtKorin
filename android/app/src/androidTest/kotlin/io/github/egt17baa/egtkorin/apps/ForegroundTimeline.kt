@@ -10,8 +10,8 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The foreground state of the `FULL` runs of [AppScanWorkerEndToEndTest], as seen from outside the app (director
- * decisions 6 §2, Task 6d). Two sources, each with its own times:
+ * The foreground state of the `FULL` runs of [AppScanWorkerEndToEndTest], as seen from outside the app
+ * (Task 6d). Two sources, each with its own times:
  * - [poll], called by the test at each look (and [enqueued] at each later «Analizar ahora»): the state of **every**
  *   `FULL` work (the replaced ones too) and the notification with id [AppScanWorker.NOTIFICATION_ID] (its flags and
  *   post time, or its absence);
@@ -19,8 +19,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   `SystemForegroundService` (there or not, in the foreground or not, with which id) and for the isolated analyzer
  *   (`FileAnalyzerService`: bound while its record is there). A sample counts from the start to the end of its call.
  *
- * Nothing here asserts: [violations] applies the five rules of director decisions 6 §3.2 ([ForegroundRules]),
- * [shape] classifies what was seen (readings (i), (ii), (iii) of director decisions 5 §1) and [lines] prints it, the
+ * Nothing here asserts: [violations] applies the five rules of [ForegroundRules],
+ * [shape] classifies what was seen (readings (i), (ii), (iii)) and [lines] prints it, the
  * changes only, with times from [enqueueAtMs].
  */
 internal class ForegroundTimeline(
@@ -66,7 +66,7 @@ internal class ForegroundTimeline(
 
     /**
      * One look of the test: every `FULL` work and the id-3 notification (tag null), or its absence. [atMs] is the
-     * time taken **before** the work states were read (director decisions 6 §3.2): a look's state is never newer
+     * time taken **before** the work states were read: a look's state is never newer
      * than its stamp, so a window that ends at it cannot take in a sample from after the work ended.
      */
     fun poll(

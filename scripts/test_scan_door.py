@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The narrow door of the live camera QR scan (Plan 5c Task 21b, director decisions-7 §87.2, §92): which files may
+"""The narrow door of the live camera QR scan (Plan 5c Task 21b): which files may
 name the camera library and its capture activity, the dependency pins, the R8 rule, the derivation note and the
 camera texts as counsel read them. Reads the repository's files; standard library only."""
 import re
@@ -19,7 +19,7 @@ METADATA = ROOT / "android" / "gradle" / "verification-metadata.xml"
 CATALOG = ROOT / "android" / "gradle" / "libs.versions.toml"
 BUILD = APP / "build.gradle.kts"
 PROGUARD = APP / "proguard-rules.pro"
-# Counsel's reading lives outside the repository (the director's notes): here, or in the checkout a worktree is under.
+# Counsel's reading lives outside the repository (private notes): here, or in the checkout a worktree is under.
 LEGAL_TEXTS = next((d / ".superpowers" / "director" / "textos-lane-L.md" for d in (ROOT, *ROOT.parents)
                     if (d / ".superpowers" / "director" / "textos-lane-L.md").exists()), ROOT / "absent")
 NS = "{https://schema.gradle.org/dependency-verification}"
@@ -129,7 +129,7 @@ class CameraTexts(unittest.TestCase):
             "check_camera_rationale_not_now", "check_qr_no_camera_permission", "check_qr_camera_failed",
             "check_qr_not_read", "check_camera_privacy")
 
-    # Counsel's reading (textos-lane-L.md, L.1), byte for byte: values-es, then values. A changed letter counts as a
+    # Counsel's reading, byte for byte: values-es, then values. A changed letter counts as a
     # text counsel has not read (Task 21b review M-4), so the expected lines live here and the check runs in CI.
     ES = (
         '    <string name="check_qr_scan">Escanear QR</string>',

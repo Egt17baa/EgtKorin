@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""scripts/engine_smoke.sh is red unless every test of EngineSmokeTest ran and passed (Plan 5c Task 24, decisions-7
-§131.3). Run with a stand-in for adb that prints what `am instrument -r` would."""
+"""scripts/engine_smoke.sh is red unless every test of EngineSmokeTest ran and passed (Plan 5c Task 24).
+Run with a stand-in for adb that prints what `am instrument -r` would."""
 import os
 import re
 import subprocess

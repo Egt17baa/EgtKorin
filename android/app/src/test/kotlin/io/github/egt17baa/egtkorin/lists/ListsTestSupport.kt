@@ -46,7 +46,7 @@ internal fun magicOf(kind: String): String =
         else -> "KFL2"
     }
 
-/** The list kinds the engine knows (docs/formats.md, «Manifiesto firmado»); any other is ignored whole (§99). */
+/** The list kinds the engine knows (docs/formats.md, «Manifiesto firmado»); any other is ignored whole. */
 internal val ENGINE_KINDS = setOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
 
 /** Signs manifests with a throwaway Ed25519 key (JDK), in the exact format the engine verifies. */
@@ -223,7 +223,7 @@ internal open class FakeEngine(
     private fun info(json: String): String {
         val root = MiniJson.parse(json) as Map<*, *>
         val unix = Instant.parse(root["generated_at"] as String).epochSecond
-        // As the engine (§99): an entry of a kind it does not know is left out of `lists` and only counted.
+        // As the engine: an entry of a kind it does not know is left out of `lists` and only counted.
         val entries = (root["lists"] as List<*>).map { it as Map<*, *> }
         val (known, unknown) = entries.partition { it["kind"] in ENGINE_KINDS }
         val lists =

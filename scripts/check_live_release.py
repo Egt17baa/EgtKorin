@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The check of the live release at the start of every run of the lists pipeline (plan 5c Task FP-4; decisions-7
-§66.3.6).
+"""The check of the live release at the start of every run of the lists pipeline (plan 5c Task FP-4).
 
 `check`: reads the published `lists-current` (the assets the step downloads: manifest.json and the lists, read with
 scripts/fp_triage.py's reader) and looks up the day's references in each danger list: never-block and the official
 brand domains (rule 3), the public suffixes and the platform apexes (rule 1), the popularity list when there is one
 (rule 5) and the canaries. A match goes to the run summary and, through the build's report, to the release notes
-(`notes`), as kind, rule and the first 12 hex of the name's SHA-256, never the name (amendment 70, R-143); and a
+(`notes`), as kind, rule and the first 12 hex of the name's SHA-256, never the name (amendment 70); and a
 publishing run replaces the lists (never the dry run, nor a run that fails later: what it prints does not say «this
 run», review of FP-4, M-6). It never deletes a published asset, never disables a workflow and never fails the run:
 a new switch would be one more thing to attack. A release that cannot be read is said so, and the run goes on.

@@ -11,7 +11,7 @@ on:
   push:
     branches: ['**']
   pull_request:
-  # Task 6d (director decisions 6 §2): a manual run may add the foreground stress of the emulator job. Off by
+  # Task 6d: a manual run may add the foreground stress of the emulator job. Off by
   # default; push and pull_request runs never set it, so their jobs are unchanged.
   workflow_dispatch:
     inputs:
@@ -387,7 +387,7 @@ jobs:
             echo "ok assets/$f"
           done
       # Every source of the bundled lists snapshot under an attribution licence (CC-BY-4.0) has its repository in
-      # NOTICE (Plan 5b Task 7c, director N15): pins every build from 7c on, also against a later removal of the block.
+      # NOTICE (Plan 5b Task 7c): pins every build from 7c on, also against a later removal of the block.
       - name: NOTICE covers the bundled lists snapshot (release APK)
         run: |
           set -euo pipefail
@@ -414,7 +414,7 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
-      # Director decisions-7 §29.2: the instrumented test APK too, for the `overdue` job (its own emulator).
+      # The instrumented test APK too, for the `overdue` job (its own emulator).
       - name: upload debug test APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -496,7 +496,7 @@ jobs:
           python3 scripts/fetch_snapshot.py --public data/keys/lists.pub \
             --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot" \
             --lock android/lists-snapshot.lock
-      # Plan 5b Task 7c (director N15): NOTICE attributes every attribution-licence source of the snapshot.
+      # Plan 5b Task 7c: NOTICE attributes every attribution-licence source of the snapshot.
       - name: NOTICE covers the lists snapshot
         run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/snapshot/manifest.json" --notice NOTICE
       # --no-build-cache: the second build must not reuse the first one's outputs.
@@ -555,15 +555,15 @@ jobs:
     runs-on: ubuntu-latest
     # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
     # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
-    # Row 8's step 0 (director decisions-7 §22.2) added about 75 minutes: 150 became 240. It is gone; §25.4's look
-    # phase (bursts judged by the lower file system, about 40 minutes), §26.3's probe on two builds and §26.5's card
-    # observation (46 minutes of forced idle, about 70 minutes) take its place.
-    # §26.5's overdue observation moved to its own job (overdue, below; decisions-7 §29.2).
+    # Row 8's step 0 added about 75 minutes: 150 became 240. It is gone; the look
+    # phase (bursts judged by the lower file system, about 40 minutes), the non-UTF-8 name's probe on two builds and the
+    # card's observation (46 minutes of forced idle, about 70 minutes) take its place.
+    # The overdue observation moved to its own job (overdue, below).
     timeout-minutes: ${{ inputs.foreground_stress && 300 || 240 }}
     strategy:
       fail-fast: false
       matrix:
-        # `camera` is the smoke test's back camera (Plan 5c Task 24, decisions-7 §87.4, §89.4): `emulated` on the rows
+        # `camera` is the smoke test's back camera (Plan 5c Task 24): `emulated` on the rows
         # that carry a release gate and on 37.2, `virtualscene` (with a fabricated QR on its wall) on 37.0, and `none`
         # on 36, the row without a camera. The other emulator starts keep the action's defaults.
         include:
@@ -582,10 +582,10 @@ jobs:
             target: google_apis_ps16k
             page-size: "16384"
             camera: emulated
-          # Android 15 and 16. Director decisions 7 §16.3: the same emulator suite as 34 (every step of smoke.sh, the
-          # fault check, the real-time proof matrix), no longer the two trigger tests alone (decisions 6 §14, I4).
+          # Android 15 and 16. The same emulator suite as 34 (every step of smoke.sh, the
+          # fault check, the real-time proof matrix), no longer the two trigger tests alone (I4).
           # The trigger line they log (smoke.sh, «file watch triggers») still decides RealtimeSupport.MEASURED_SDKS
-          # (§15: FileObserver seen ⇒ listed). Not yet in main's required checks: the owner's setting (V1 PR).
+          # (FileObserver seen ⇒ listed). Not yet in main's required checks: the owner's setting (V1 PR).
           - api-level: "35"
             target: google_apis
             page-size: "4096"
@@ -595,7 +595,7 @@ jobs:
             page-size: "4096"
             camera: none
     steps:
-      # Director decisions-7 §29.2: when the job started, so scripts/realtime_matrix.sh can end before the job's limit
+      # When the job started, so scripts/realtime_matrix.sh can end before the job's limit
       # and the artifact step still runs.
       - name: job clock
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -654,7 +654,7 @@ jobs:
             --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
-      # Plan 5c Task 24 (decisions-7 §38.5, §68.2): the lists of this job's APKs and tests are made here, in this run,
+      # Plan 5c Task 24: the lists of this job's APKs and tests are made here, in this run,
       # dated now and signed with a throwaway key, so no test depends on a publication or on how many days passed since.
       # The key replaces the project's only in this job's checkout: its APKs are installed on this emulator and thrown
       # away (the APKs that leave CI come from the other jobs, with the real key and the published lists). The large
@@ -671,7 +671,7 @@ jobs:
             --entries 636906 --out "$RUNNER_TEMP/e2e-big-lists"
           rm "$RUNNER_TEMP/e2e-lists.key"
           cp "$RUNNER_TEMP/e2e-lists.pub" data/keys/lists.pub
-      # Director decisions-7 §26.3 (R-108): first the debug APK made not debuggable (CheckJNI off, as in what ships),
+      # First the debug APK made not debuggable (CheckJNI off, as in what ships),
       # kept aside for the real-time matrix's non-UTF-8 name probe; then the debug APK and its test APK as always.
       - name: build debug APK and instrumented test APK
         id: apks
@@ -738,7 +738,7 @@ jobs:
           stream="$RUNNER_TEMP/logcat-stream.log"
           adb logcat -b main -b system -b crash -b events > "$stream" 2>/dev/null &
           stream_pid=$!
-          # Director decisions-7 §83.4 (run 50588155448, API 34): a failed check no longer ends the step. It is
+          # Run 50588155448, API 34: a failed check no longer ends the step. It is
           # recorded here and the later checks still run; on_exit names every failed check and ends the step red. A
           # failed check with a green step is the defect (scripts/test_smoke_failed_checks.py).
           failed_checks=()
@@ -753,10 +753,10 @@ jobs:
             echo "::error::API ${sdk:-unknown}: $n failed check$([ "$n" -eq 1 ] || echo s): $joined"
             echo "- failed checks, API ${sdk:-unknown} ($n): $joined" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           }
-          # On every exit, green or red (review-mx2 m3: most red paths exit without dump_failure): the §18.3 count in
-          # the job summary (foreign_anr_summary, once; defined below, before any test runs), then every failed check
-          # (§83.4), then the stub and the stream stopped. The script's rc is kept as it was, except that a failed
-          # check makes a green end red.
+          # On every exit, green or red (review-mx2 m3: most red paths exit without dump_failure): the foreign «isn't
+          # responding» count in the job summary (foreign_anr_summary, once; defined below, before any test runs), then
+          # every failed check, then the stub and the stream stopped. The script's rc is kept as it was, except that a
+          # failed check makes a green end red.
           on_exit() {
             local rc=$?
             if declare -F foreign_anr_summary > /dev/null; then foreign_anr_summary || true; fi
@@ -792,7 +792,7 @@ jobs:
           live_scan_test="$pkg.check.LiveScanEndToEndTest"
           checker_tests="$check_test,$qr_test,$old_lists_test,$parity_test,$check_cost_test,$filter_cost_test,$live_scan_test"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-          # Plan 5c Task 24 (decisions-7 §87.4): the camera this row was started with, and what the image makes of it.
+          # Plan 5c Task 24: the camera this row was started with, and what the image makes of it.
           camera_any="$(adb shell pm has-feature android.hardware.camera.any 2>/dev/null | tr -d '\r' || true)"
           camera_devices="$(adb shell dumpsys media.camera 2>/dev/null | tr -d '\r' \
             | sed -n 's/^ *Number of camera devices: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p || true)"
@@ -802,7 +802,7 @@ jobs:
           # Plan 5b Task 27: «Acceso a todos los archivos» (an app op; Android 14+ only, so no pm grant of the old
           # storage permissions). The file tests check it; the no-access and 5a-install runs deny it for their run.
           adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
-          # Director decisions 6 §14 (I4): «Tiempo real» only on the SDKs RealtimeSupport lists, from these jobs'
+          # I4: «Tiempo real» only on the SDKs RealtimeSupport lists, from these jobs'
           # measurements. The debug build's flag force-realtime (read when the app's process makes its watch, so armed
           # before any run; never used up) lets every image measure the triggers and run the watch's own tests; the
           # trigger tests and the version check then hold the list to the measurement.
@@ -831,11 +831,11 @@ jobs:
             adb shell dumpsys connectivity | grep -iE 'vpn|dns' | head -n 60 || true
             echo "--- e2e DNS stub log"
             tail -n 50 "$RUNNER_TEMP/e2e-stub.log" || true
-            # Director decisions 6 §4.1: the kernel log (low-memory kills), read-only diagnostics here.
+            # The kernel log (low-memory kills), read-only diagnostics here.
             echo "--- kernel log (su 0 dmesg, last 300 lines)"
             adb shell su 0 dmesg 2>&1 | tail -n 300 || echo "(su 0 dmesg not available on this image)"
           }
-          # Director decisions 6 §4 (Task 6d) and Task 7 (n-2, o-3): how each emulator test step ended is also read
+          # Task 6d and Task 7 (n-2, o-3): how each emulator test step ended is also read
           # from the log lines it added. Before a step the log buffers are set to 16 MiB and read back (review 2 m-f);
           # in the stress the kernel log is kept too (su 0 dmesg). After it, a sync line is logged and, once the
           # streamed log holds it, scripts/e2e_faults.py reads the window from the previous window's end to here: a
@@ -878,11 +878,11 @@ jobs:
             count_foreign_anr
             adb logcat -c || true
           }
-          # Director decisions 7 §18.3: a system «isn't responding» dialog of ANOTHER package (the launcher on API 35,
+          # A system «isn't responding» dialog of ANOTHER package (the launcher on API 35,
           # run 50203408560) that the e2e helper closed before it retried a UI step once (E2e.ForeignAnrGuard; never
           # for our packages, at most once per test). Counted from the log before each clear and put in the job
           # summary at the end (or at a failure), so that the rate per version can be seen: more than one run in three
-          # on a version goes to the director (an app that starves the launcher would look the same).
+          # on a version goes for review (an app that starves the launcher would look the same).
           foreign_anr_count=0
           foreign_anr_seen=""
           foreign_anr_said=0
@@ -900,11 +900,11 @@ jobs:
             count_foreign_anr
             echo "system ANR dialogs of another package closed (step retried once) on API $sdk: $foreign_anr_count" \
               "${foreign_anr_seen:+($foreign_anr_seen)}"
-            echo "- system ANR dialogs of another package closed and the step retried (§18.3), API $sdk:" \
+            echo "- system ANR dialogs of another package closed and the step retried, API $sdk:" \
               "$foreign_anr_count${foreign_anr_seen:+ ($foreign_anr_seen)}" >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$foreign_anr_seen" ]; then
               echo "::warning::API $sdk: a system ANR dialog of another package over a UI step ($foreign_anr_seen);" \
-                "more than one run in three on a version goes to the director (decisions 7 §18.3)"
+                "more than one run in three on a version goes for review"
             fi
           }
           # Sets every buffer to 16 MiB and reads the sizes back; false when one did not take.
@@ -989,7 +989,7 @@ jobs:
             fi
             echo "fault check cost on API $sdk: $check_ms ms for a $step_ms ms step ($pct %)"
             if [ "$pct" -gt "$check_cost_max" ]; then check_cost_max="$pct"; fi
-            # The warning rule (decisions 6 §17; scripts/e2e_faults.py cost_warns): more than 10 s in a step, or more
+            # The warning rule (scripts/e2e_faults.py cost_warns): more than 10 s in a step, or more
             # than 10 % of a step longer than 60 s.
             # The helper only advises: whatever it does, the verdict above is not touched.
             cost_rule="$(python3 -I scripts/e2e_faults.py cost --check-ms "$check_ms" --step-ms "$step_ms" || true)"
@@ -1006,8 +1006,7 @@ jobs:
             grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$1" \
               && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
           }
-          # Prints the run's output and its measurements; a failed check (with the app's logs) unless it passed
-          # (§83.4).
+          # Prints the run's output and its measurements; a failed check (with the app's logs) unless it passed.
           check_run() {
             printf '%s\n' "$2"
             # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
@@ -1020,8 +1019,8 @@ jobs:
               return 1
             fi
           }
-          # check_run, then the fault lines of the step (director decisions 6 §4.2): red even if its tests passed. The
-          # fault lines are read whatever the run said, so the next step's window starts where this one ended (§83.4).
+          # check_run, then the fault lines of the step: red even if its tests passed. The
+          # fault lines are read whatever the run said, so the next step's window starts where this one ended.
           # $1 the step's name, $2 the snapshot before it, $3 its output.
           check_step() {
             local dumped=0
@@ -1149,7 +1148,7 @@ jobs:
           # filter Active, and the target installed again while it is (from the APK pushed above, readable by the
           # shell user). Each FULL run reads every app again (rooted-looking images: full analysis of every app).
           # Task 6d round 3 (review m3): the stress counts are whole numbers, with at least one stress run. Either may
-          # be 0 (director decisions 6 §10: a replace-only stress is runs 0, replace runs 30).
+          # be 0 (a replace-only stress is runs 0, replace runs 30).
           if [ "$stress" = "true" ]; then
             if ! [[ "$FOREGROUND_STRESS_RUNS" =~ ^[0-9]+$ && "$FOREGROUND_REPLACE_RUNS" =~ ^[0-9]+$ ]] \
               || [ $((10#$FOREGROUND_STRESS_RUNS + 10#$FOREGROUND_REPLACE_RUNS)) -lt 1 ]; then
@@ -1167,7 +1166,7 @@ jobs:
           echo "EgtKorin warnings naming UPDATE_APP_OPS_STATS: $(adb logcat -d -s EgtKorin:W | grep -c UPDATE_APP_OPS_STATS || true)"
           # Task 6d round 3 (review m2): in the manual stress, a red run here is recorded and the stress loop still
           # runs (the job fails at its end); on push and pull_request it fails the job at once, as before. A fault
-          # line of the app or :analyzer makes it red even when it passed (review 2 I1; director decisions 6 §4).
+          # line of the app or :analyzer makes it red even when it passed (review 2 I1).
           first_red=0
           first_killed=0
           if [ "$stress" = "true" ]; then
@@ -1197,15 +1196,15 @@ jobs:
             done
           fi
           first_memory="$(adb logcat -d -s EgtKorinE2E:I | grep -F ' memory [-] ' || true)"
-          # Task 6d (director decisions 6 §2), manual input only: the worker class FOREGROUND_STRESS_RUNS times in this
+          # Task 6d, manual input only: the worker class FOREGROUND_STRESS_RUNS times in this
           # emulator session, then its directed reproduction (a FULL run replaced while it runs) FOREGROUND_REPLACE_RUNS
           # times. Each run is tagged (-e e2eRunTag); its foreground shapes are counted (2 per class run, one per FULL
           # test; 1 per replace run: review m7) and its memory lines kept. A red run does not stop the loop: its
           # output, timelines and the system's view are printed, and the job fails at the end. A run with a fault line
           # of the app or :analyzer (crash, «Fatal signal», ANR, tombstone) not declared by a test is red even when it
           # passed. A run whose main process the system killed (a reported crash, no fault line, and low-memory kill
-          # evidence naming the main process, from logcat or su 0 dmesg; director decisions 6 §4.1) is counted apart:
-          # not red, but a dispatch with any killed run goes to the director before it closes. A death without that
+          # evidence naming the main process, from logcat or su 0 dmesg) is counted apart:
+          # not red, but a dispatch with any killed run goes for review before it closes. A death without that
           # evidence, or on an image without su 0 dmesg, is red; so is a run whose log buffers stayed below 16 MiB.
           if [ "$stress" = "true" ]; then
             shapes="$RUNNER_TEMP/foreground-shapes.txt"
@@ -1261,17 +1260,17 @@ jobs:
               "$killed runs killed by the system"
             total=$((1 + FOREGROUND_STRESS_RUNS + FOREGROUND_REPLACE_RUNS))
             echo "foreground stress on API $sdk: $red red, $killed killed, of $total runs (the first, unstressed, included)"
-            # Director decisions 6 §5: whether the two log sources worked on this image.
+            # Whether the two log sources worked on this image.
             echo "foreground stress on API $sdk: su 0 dmesg $([ "$kernel_ok" -eq 1 ] && echo "worked (non-empty kernel log)" \
               || echo "did NOT work (every death red)"); logcat -G 16M read back at 16 MiB in" \
               "$((buffers_steps - buffers_short)) of $buffers_steps steps"
             # Task 7 (o-4): the stress's verdict, also in the job summary. Runs killed by the system are not red, but a
-            # stress with any of them is not green either: the job fails with that reason, for the director (director
-            # decisions 6 §4.1), so it never reads as a pass.
+            # stress with any of them is not green either: the job fails with that reason, for review,
+            # so it never reads as a pass.
             if [ "$red" -ne 0 ]; then
               stress_verdict="RED: $red red and $killed killed of $total runs"
             elif [ "$killed" -ne 0 ]; then
-              stress_verdict="NOT GREEN: $killed of $total runs killed by the system, none red (to the director)"
+              stress_verdict="NOT GREEN: $killed of $total runs killed by the system, none red (for review)"
             else
               stress_verdict="green: $total runs, none red, none killed"
             fi
@@ -1283,8 +1282,8 @@ jobs:
               echo "::error::foreground stress: $red red of $total runs on API $sdk"
               fail_check "foreground stress: $red red"
             elif [ "$killed" -ne 0 ]; then
-              echo "::error::foreground stress NOT GREEN: $killed runs killed by the system on API $sdk, none red: to" \
-                "the director before the dispatch closes (director decisions 6 §4.1)"
+              echo "::error::foreground stress NOT GREEN: $killed runs killed by the system on API $sdk, none red: for" \
+                "review before the dispatch closes"
               fail_check "foreground stress: $killed killed"
             fi
           fi
@@ -1404,8 +1403,8 @@ jobs:
             filter_on_one_ongoing_notification filter_off_watch_service_notification \
             realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy \
             stat_reads_back_a_known_mtime_on_shared_storage
-          # Director decisions 6 §14, §15: what each trigger saw decides RealtimeSupport.MEASURED_SDKS; in the job
-          # summary on every API (decisions 7 §16.3: the measurement once kept by the 35/36 measure-only runs).
+          # What each trigger saw decides RealtimeSupport.MEASURED_SDKS; in the job
+          # summary on every API (the measurement once kept by the 35/36 measure-only runs).
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           triggers="$({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' <<<"$logged" || true; } \
             | sort -u | tr '\n' ' ')"
@@ -1452,9 +1451,9 @@ jobs:
           corpus_on_device=/data/local/tmp/egtkorin-host-corpus.tsv
           adb push core/crates/korin-core/tests/data/host_corpus.tsv "$corpus_on_device" \
             || fail_check "push of the host corpus"
-          # The lines of the last run that match $1, in the log and in the job summary; a warning for each that goes to
-          # the director ($2, a pattern). What was measured does not decide the step; nothing measured does (no line at
-          # all: director §131.5). One measurement in each call: two in one would hide that one of them is missing.
+          # The lines of the last run that match $1, in the log and in the job summary; a warning for each that goes
+          # for review ($2, a pattern). What was measured does not decide the step; nothing measured does (no line at
+          # all). One measurement in each call: two in one would hide that one of them is missing.
           checker_measure() {
             local lines bad
             lines="$({ adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE "$1" || true; })"
@@ -1465,7 +1464,7 @@ jobs:
             fi
             while IFS= read -r line; do echo "- link checker, API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done <<<"$lines"
             bad="$({ grep -E "$2" <<<"$lines" || true; } | { grep -v 'case=control shows_text=yes' || true; })"
-            [ -z "$bad" ] || echo "::warning::API $sdk, to the director: ${bad//$'\n'/; }"
+            [ -z "$bad" ] || echo "::warning::API $sdk, for review: ${bad//$'\n'/; }"
           }
           # The image and the screen of each thumbnail control that did not show its text (made-up texts; the tests keep
           # them on the device only then), into the folder this job uploads with the real-time matrix. Images only, and
@@ -1509,7 +1508,7 @@ jobs:
           require_passed FilterCostTest filter_load_with_enlarged_ads_and_trackers_is_bounded
           checker_measure 'FilterCostTest (cost|peak_mib).*' 'to_director=yes'
           adb shell rm -rf "$big_on_device" "$corpus_on_device" || true
-          # «Escanear QR» (§87.4). A change of CAMERA ends the app's process, so each state of the permission is a run of
+          # «Escanear QR». A change of CAMERA ends the app's process, so each state of the permission is a run of
           # its own: never asked, refused for good (user-fixed), granted. The row without a camera has the button too
           # (camera.any), so it asks as well; only «refused for good» is left to the rows with one.
           camera_permission=android.permission.CAMERA
@@ -1556,7 +1555,7 @@ jobs:
           fi
           keep_recents_controls
           camera_state ask
-          # Director decisions 6 §11, §14, §16 (I2; re-reviews of 27+28 N1, N6, N7, N8): a FULL app scan started or
+          # I2; re-reviews of 27+28 N1, N6, N7, N8: a FULL app scan started or
           # replaced while the app is in the back and the filter off. Driven from here, outside any instrumentation (an
           # instrumented process may start a foreground service from the background because the shell started it):
           # the app process only, the test APK not running, the app really in the back. The debug build's
@@ -1568,12 +1567,12 @@ jobs:
           # END removes the hold and turns the module off again. Why Android allowed the foreground start is read from
           # dumpsys activity services each second, or from ActivityManager's «Background started FGS» line.
           # bg_case <replace|start> <granted|revoked> leaves its reasons for red in bg_fail.
-          # - VPN consent granted (§16 a): OP_ACTIVATE_VPN with a held foreground is the accepted pass. Red: nothing
+          # - VPN consent granted: OP_ACTIVATE_VPN with a held foreground is the accepted pass. Red: nothing
           #   to replace, no handover, not SUCCEEDED, neither a held foreground (with the worker's trace for that id)
           #   nor «refused», a foreground lost, no code read, an exemption that is not the app's own, or a fault.
-          # - Consent revoked (§16 b, the last step): pass = a held foreground allowed by another legitimate code, or
+          # - Consent revoked (the last step): pass = a held foreground allowed by another legitimate code, or
           #   «refused» logged and the scan SUCCEEDED (the receiver waits for a rescheduled run to finish too), with
-          #   the fault check clean. Neither ⇒ Important, to the director, no re-run.
+          #   the fault check clean. Neither ⇒ Important, for review, no re-run.
           # A code not seen so far (PROC_STATE_TOP, DENIED, OP_ACTIVATE_VPN) is reported, never failed.
           bg_case() {
             local kind="$1" vpn="$2" action
@@ -1695,7 +1694,7 @@ jobs:
             grep -qF 'filter_off=true' <<<"$bg_done" || add_fail "the filter was not off"
             grep -qE 'end=SUCCEEDED( |$)' <<<"$bg_done" || add_fail "the new work did not end SUCCEEDED"
             case "$bg_outcome" in
-              neither) add_fail "neither foreground nor refused (Important, to the director)" ;;
+              neither) add_fail "neither foreground nor refused (Important, for review)" ;;
               foreground-lost) add_fail "the new work entered the foreground and lost it before its end (Important)" ;;
               foreground+refused) add_fail "the new work both entered the foreground and logged «refused»" ;;
             esac
@@ -1714,8 +1713,8 @@ jobs:
               case "$code" in
                 PROC_STATE_TOP | DENIED | OP_ACTIVATE_VPN) ;;
                 *)
-                  echo "::warning::foreground start allow code $code on API $sdk, not seen so far (to the director)"
-                  echo "- API $sdk: foreground start allow code $code, not seen so far (to the director)" \
+                  echo "::warning::foreground start allow code $code on API $sdk, not seen so far (for review)"
+                  echo "- API $sdk: foreground start allow code $code, not seen so far (for review)" \
                     >> "$GITHUB_STEP_SUMMARY"
                   ;;
               esac
@@ -1732,12 +1731,12 @@ jobs:
           # Task 28 (Task 19's device items): the module on, real time, the filter off (boot-prepare's settings), for
           # the sticky restart and then the boot.
           e2e_run "boot, prepare (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
-          # Director decisions 6 §14: the sticky restart. The app opened (am instrument stopped it), FileWatchService
+          # The sticky restart. The app opened (am instrument stopped it), FileWatchService
           # in the foreground, the app sent to the back; the main process killed (kill -9, declared as a kill of main
           # first); whether the service comes back in a new process is read here, then checked by its run.
           clear_log
           prepare_step "$step_before"
-          # §83.4: only the kill and its check need the service up and one pid; without them both are skipped (a failed
+          # Only the kill and its check need the service up and one pid; without them both are skipped (a failed
           # check) and the later batches run.
           # Review H-7 m-3: a skip before the kill reads this step's window here, so a fault in it (a crash when the app
           # opened) is this step's and not the next one's.
@@ -1879,9 +1878,9 @@ jobs:
           e2e_run "boot, check (Plan 5b Task 28)" "$watch_test#boot_starts_watch_service_on_this_sdk" \
             -e e2eWatchPhase boot-check -e e2eBootService "$boot_service" -e e2eBootSeconds "$boot_seconds"
           require_passed WatchEndToEndTest boot_starts_watch_service_on_this_sdk
-          # Director decisions 6 §16 (b), run last: the background start and replace again with the VPN consent
+          # Run last: the background start and replace again with the VPN consent
           # revoked (appops ACTIVATE_VPN default: VpnService.prepare asks again), then the consent restored. A scan
-          # that neither enters the foreground nor finishes is red: Important, to the director, no re-run.
+          # that neither enters the foreground nor finishes is red: Important, for review, no re-run.
           adb shell appops set "$pkg" ACTIVATE_VPN default
           echo "VPN consent revoked for the background app scan on API $sdk: $(adb shell appops get "$pkg" \
             ACTIVATE_VPN | tr -d '\r')"
@@ -1924,7 +1923,7 @@ jobs:
           echo "fault check on API $sdk: largest cost $check_cost_max % of a step"
           if [ "$check_cost_warns" -gt 0 ]; then
             echo "::warning::the fault check took more than 10 s in $check_cost_warns step(s), or more than 10 % of a" \
-              "step longer than 60 s, on API $sdk: to the director (director decisions 6 §17)"
+              "step longer than 60 s, on API $sdk: for review"
           fi
           foreign_anr_summary
           EOF
@@ -1982,19 +1981,19 @@ jobs:
             -camera-back ${{ matrix.camera }} -camera-front none
             ${{ matrix.camera == 'virtualscene' && format('-virtualscene-poster wall={0}/qr-poster.png', runner.temp) || '' }}
           script: bash ${{ runner.temp }}/smoke.sh
-      # Director decisions 7 §12.2, close item R15 (owner: «Has todo lo posible para que esté protegido "en tiempo
+      # Close item R15 (owner: «Has todo lo posible para que esté protegido "en tiempo
       # real"»): the real-time proof matrix, twelve ways a file arrives, each written by another app (e2e-writer.apk),
       # on a fresh boot of the same image with a clean install, so that nothing the smoke test left (its
       # force-realtime flag, its settings and rows) counts. It runs even when the smoke test failed, so the table is always there. scripts/realtime_matrix.sh
       # writes the table (row × pass/fail, ms, the trigger that sees each arrival alone) to the job summary and to
       # the artifact below, and fails the job on any red row: «Tiempo real» is claimed on a version only on a green
-      # column. A row «not judged» (decisions-7 §45.3) is neither: it leaves the step green and is named in the table
-      # for the director, so the close table is read row by row, never from the job's status. Row 11 waits for the
-      # watch lane's round 3 (§12.3) and is red until it merges.
+      # column. A row «not judged» is neither: it leaves the step green and is named in the table
+      # for review, so the close table is read row by row, never from the job's status. Row 11 waits for the
+      # watch lane's round 3 and is red until it merges.
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
         if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
-        # Director decisions-7 §29.2: the script ends by itself before the job's limit (its start, JOB_START_EPOCH, plus
+        # The script ends by itself before the job's limit (its start, JOB_START_EPOCH, plus
         # this limit, less a margin), so the table is written and uploaded whatever happened before.
         env:
           JOB_LIMIT_MIN: ${{ inputs.foreground_stress && 300 || 240 }}
@@ -2008,7 +2007,7 @@ jobs:
           disable-animations: true
           script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix ${{ runner.temp }}/not-debuggable/app-debug.apk
       - name: upload real-time matrix table
-        # Whatever the outcome (§29.2): a red or cut matrix is the evidence.
+        # Whatever the outcome: a red or cut matrix is the evidence.
         if: ${{ always() && steps.realtime_matrix.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2017,11 +2016,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation (about 70 minutes: the Files card under
+  # The `overdue` observation (about 70 minutes: the Files card under
   # «Tiempo real», after 46 minutes of forced idle, and how long its gap takes to clear) in its own job, on API 34 and
   # 37.2 only, with the debug APK and its test APK from the build job. scripts/look_overdue.sh ends before the job's
   # limit and fails when the observation did not run, or when the card read overdue within a minute after a 15-minute
-  # check that ran (decisions-7 §38.1, R-115); the artifact is uploaded whatever the outcome.
+  # check that ran; the artifact is uploaded whatever the outcome.
   overdue:
     name: overdue observation (${{ matrix.api-level }}, ${{ matrix.target }})
     needs: build
@@ -2067,7 +2066,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: overdue observation (API ${{ matrix.api-level }}, ${{ matrix.target }}, §26.5)
+      - name: overdue observation (API ${{ matrix.api-level }}, ${{ matrix.target }})
         id: overdue
         env:
           JOB_LIMIT_MIN: "120"
@@ -2079,7 +2078,7 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
-          # Plan 5c Task 24 (director §131.3): first EngineSmokeTest, on the only APK of CI's emulators with the project's
+          # Plan 5c Task 24: first EngineSmokeTest, on the only APK of CI's emulators with the project's
           # key and the published lists. One line: the action runs each line in a shell of its own, and either red is red.
           script: rc=0; bash scripts/engine_smoke.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; exit $rc
       - name: upload overdue observation

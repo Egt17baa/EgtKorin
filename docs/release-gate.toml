@@ -114,56 +114,56 @@ source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-06); 2026-
 closed = false
 evidence = ""
 
-# Plan 5c, tarea FP-6 (paso 5): la puerta de la V1 del control de falsos positivos (decisiones 7 §64.6, §66.3.1,
-# §65.3, §70.4, §80.5, §88.1, §88.4, §120.1). Cada elemento sigue abierto hasta cumplirse; FP6-SHRINK-FLOOR es una
-# pregunta abierta que solo cierra el director.
+# Plan 5c, tarea FP-6 (paso 5): la puerta de la V1 del control de falsos positivos.
+# Cada elemento sigue abierto hasta cumplirse; FP6-SHRINK-FLOOR es una
+# pregunta abierta que solo cierra el proyecto.
 
 [[item]]
 id = "FP6-CONTROL"
 what = "Control de falsos positivos en la cabeza de la V1: el ensayo lists-dry-run.yml (tarea 0e) sobre esa cabeza compila SIN --popularity-pending (la regla 5 corre con CrUX) y su informe da 0 en la puerta de salida (cross_check_sources.py gate: problems=0)"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (1)); decisiones 7 §66.3.1, §81.3.5"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (1))"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-LISTS-YML"
 what = "lists.yml sigue desactivado hasta que el commit que lo reactiva contiene el control de falsos positivos: el titular lo activa solo tras el merge del PR de la V1, y la primera ejecución tras activarlo da 0 en la puerta de salida y en los canarios"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (2)); decisiones 7 §66.3.1"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (2))"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-LISTS-NEVER-BLOCK"
 what = "lists.yml se activa solo sobre una cabeza de main cuyo data/never-block.txt lleva la excepción del servicio de contraseñas filtradas (api.pwnedpasswords.com). Si hay que activarlo antes, ese cambio llega primero a main"
-source = "decisiones 7 §140.7"
+source = "decisión del proyecto"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-FORK-APPROVAL"
 what = "Antes de activar lists.yml, se lee por la API de GitHub el ajuste del repositorio que exige aprobación para los flujos de forks. Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto. Cualquier otro valor, o no poder leerlo, impide activar lists.yml. La evidencia es la respuesta de la API, con su fecha"
-source = "decisiones 7 §120.1 (puerta de la V1, elemento nuevo)"
+source = "decisión del proyecto (puerta de la V1, elemento nuevo)"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-FIRST-REPORT"
 what = "Primer ejercicio del canal de avisos, después del merge (los flujos de incidencias corren solo desde main): el proyecto abre un aviso de prueba y el flujo de FP-5b lo contesta y lo cierra solo; y el flujo comenta T7 en ese aviso ya cerrado y bloqueado (defecto: una negativa; hasta verlo, R2 no promete la respuesta en el aviso)"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (3), enmienda 73); decisiones 7 §65.3"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (3), enmienda 73)"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-FORMAL-ROUTE"
 what = "Vía formal, en el mismo primer ejercicio: el proyecto manda un mensaje de prueba a FORMAL_ROUTE y el titular dice que lo vio (defecto: no llegó al buzón que lee), y la respuesta automática recibida es igual, letra por letra, al texto 2.A de docs/legal/falsos-positivos.md"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (4)); decisiones 7 §70.4"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (4))"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-MONTHLY-REVIEW"
-what = "Arranque de la revisión mensual sin el titular: una sesión del proyecto programada, aprobada una vez por el titular en el PR de la V1, o el aviso del vigilante de FP-5b si no corre. El texto de la sesión programada incluye el procedimiento privado del director y la sesión puede leer el registro"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (5)); decisiones 7 §80.5; revisión de FP-5d (I-2)"
+what = "Arranque de la revisión mensual sin el titular: una sesión del proyecto programada, aprobada una vez por el titular en el PR de la V1, o el aviso del vigilante de FP-5b si no corre. El texto de la sesión programada incluye el procedimiento privado del proyecto y la sesión puede leer el registro"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (5)); revisión de FP-5d (I-2)"
 closed = false
 evidence = ""
 
@@ -176,22 +176,22 @@ evidence = ""
 
 [[item]]
 id = "FP6-CI-OUTPUT-TESTS"
-what = "Las dos pruebas de R-143, no_upload_artifact_path_holds_fp_report_or_dumps y ci_output_of_fp_control_names_no_domain, en verde en la cabeza de la V1"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (6)); R-143"
+what = "Las dos pruebas, no_upload_artifact_path_holds_fp_report_or_dumps y ci_output_of_fp_control_names_no_domain, en verde en la cabeza de la V1"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (6))"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-WITHDRAWAL-NOTE"
-what = "Regla m2: ninguna publicación lleva la frase «y la app lo indica» de la nota sobre la lista malware (MALWARE_WITHDRAWAL_NOTE) desde una cabeza en la que la prueba de FP-7 category_without_a_list_is_not_shown_as_protecting no esté en verde; el director lo comprueba antes de dar su palabra para cualquier publicación manual, también antes de la V1"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (7), enmienda 71); decisiones 7 §88.4"
+what = "Regla m2: ninguna publicación lleva la frase «y la app lo indica» de la nota sobre la lista malware (MALWARE_WITHDRAWAL_NOTE) desde una cabeza en la que la prueba de FP-7 category_without_a_list_is_not_shown_as_protecting no esté en verde; el proyecto lo comprueba antes de dar su palabra para cualquier publicación manual, también antes de la V1"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (7), enmienda 71)"
 closed = false
 evidence = ""
 
 [[item]]
 id = "FP6-SHRINK-FLOOR"
-what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de merma y de suelo contra la última publicación (la prueba en seco compila sin --previous: el manifiesto publicado no tiene un build.out utilizable), así que la primera publicación real tras la V1 es su primera ejecución. Sigue en la lista hasta que el director la cierre"
-source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5, pregunta abierta); decisiones 7 §88.1"
+what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de merma y de suelo contra la última publicación (la prueba en seco compila sin --previous: el manifiesto publicado no tiene un build.out utilizable), así que la primera publicación real tras la V1 es su primera ejecución. Sigue en la lista hasta que el proyecto la cierre"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5, pregunta abierta)"
 closed = false
 evidence = ""
 

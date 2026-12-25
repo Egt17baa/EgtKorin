@@ -134,7 +134,7 @@ class AnalyzerClient(
     ): QrCall = decodeQr(fd, budgetMs, remainingMs, QR_QUEUE_WAIT_MS)
 
     /**
-     * The QR codes of one image (Plan 5c Task 21, §63.4, decisions-7 §64.2), within the read's one deadline
+     * The QR codes of one image (Plan 5c Task 21), within the read's one deadline
      * ([remainingMs], from the tap: Task 21 review I-2). The call's budget is at most [budgetMs] and never past what
      * the deadline leaves once the client's own margin is kept, so the client's last wait (budget plus margin) ends
      * by the deadline; the queue, the bind and the version check are paid out of it, each waiting at most what is left
@@ -397,7 +397,7 @@ class AnalyzerClient(
     }
 }
 
-/** How long a QR read waits for the call lock (a file analysis in progress) before it is [QrCall.Busy] (§63.4). */
+/** How long a QR read waits for the call lock (a file analysis in progress) before it is [QrCall.Busy]. */
 const val QR_QUEUE_WAIT_MS = 5_000L
 
 /** How a QR read through the analyzer ended: [Done] with the call's outcome, or [Busy] (never bound, nothing read). */

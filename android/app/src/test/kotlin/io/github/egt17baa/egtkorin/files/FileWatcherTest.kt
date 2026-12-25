@@ -112,14 +112,14 @@ class FileWatcherTest {
             )
         w.start()
 
-        // Other names than the burst's: a CREATE on a name heard closed, no end between, is a loss of its own (§40.1).
+        // Other names than the burst's: a CREATE on a name heard closed, no end between, is a loss of its own.
         repeat(100) { event(download, FileObserver.CLOSE_WRITE, "closed$it.bin") }
         assertEquals(0, overflows)
 
         repeat(FileWatcher.BURST_EVENTS) { event(download, FileObserver.CREATE, "f$it.bin") }
         assertEquals(1, overflows)
 
-        // After a pause the count starts again (§26.4: a run of events delivered back to back).
+        // After a pause the count starts again (a run of events delivered back to back).
         nowNs += 2_000_000_000L
         repeat(100) { event(download, FileObserver.CLOSE_WRITE, "g$it.bin") }
         assertEquals(1, overflows)
@@ -151,7 +151,7 @@ class FileWatcherTest {
     }
 
     /**
-     * Director decisions-7 §11 (backstop): «complete» needs a clean full re-walk at most two periods old by the
+     * Backstop: «complete» needs a clean full re-walk at most two periods old by the
      * monotonic clock; older ⇒ not complete, until a clean re-walk.
      */
     @Test
@@ -186,7 +186,7 @@ class FileWatcherTest {
     }
 
     /**
-     * Director decisions-7 §11 (backstop): a folder that slipped in without an event is watched by the next refresh,
+     * Backstop: a folder that slipped in without an event is watched by the next refresh,
      * and a recovery scan is asked for, which hands on the files written into it before its watch.
      */
     @Test
@@ -678,7 +678,7 @@ class FileWatcherTest {
     }
 
     /**
-     * Review NR-1 (director decisions-7 §11, files): a created folder that already holds a closed file (an archive
+     * Review NR-1 (files): a created folder that already holds a closed file (an archive
      * unpacked into `Download`) raises no `CLOSE_WRITE` for it once watched: its files are handed on after its watch
      * starts.
      */
@@ -762,7 +762,7 @@ class FileWatcherTest {
     }
 
     /**
-     * Director decisions-7 §12.3: the second trigger listens to the whole external Files collection, not only the
+     * The second trigger listens to the whole external Files collection, not only the
      * downloads: a change to any file (a document a messaging app saved, an image) asks for a recovery scan.
      */
     @Test

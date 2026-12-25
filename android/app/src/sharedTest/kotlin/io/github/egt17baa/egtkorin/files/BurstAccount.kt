@@ -12,7 +12,7 @@ package io.github.egt17baa.egtkorin.files
  * - [waiting]: `FileScanQueue.waiting`, what the queue was offered and has not taken yet.
  * - [running], [done], [total]: `FileScanQueue.progress`, the call that holds the queue now.
  * - [whole]: the burst's files **analysed whole**, each counted once: a `COMPLETE` row with the size and the SHA-256
- *   of the bytes written, or a held quarantine row with the same (director decisions 7 §13.2, §18.2). A row of any
+ *   of the bytes written, or a held quarantine row with the same. A row of any
  *   other status, or of other bytes (run 50203408560: `COMPLETE`, size 0, against 32 bytes on disk), is not reached.
  * - [present]: the burst's files with a stored row of any status or held, whole or not. Only logged: the rows present
  *   but not whole are the ones a breach names (`stale=`).
@@ -29,10 +29,10 @@ data class BurstPoll(
 )
 
 /**
- * Row 8's check of Invariant 1 (director decisions 7 §13.1; re-review I-3): «Tiempo real» is never shown, past the
+ * Row 8's check of Invariant 1 (re-review I-3): «Tiempo real» is never shown, past the
  * debounce grace, while a written file is neither analysed whole, nor waiting in the queue, nor in the queue's hand.
  * A file counts as reached only by its whole row ([BurstPoll.whole]): a row that merely exists, for other bytes, is
- * outside (§18.2; accounting case (d)).
+ * outside (accounting case (d)).
  *
  * - **In hand** is `total - done` of the running call (`FileScanProgress.kt:6-8`). It is per call, not per batch
  *   (`FileScanQueue.kt:185-197`): a drain batch (at most [drainBatch]) or any other call, a recovery pass or the retry

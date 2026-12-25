@@ -9,7 +9,7 @@
 - **Destinatario:** Egt17baa, titular de EgtKorin (GPL-3.0-only, gratuito, sin ánimo de lucro, publicado en GitHub).
 - **Regla del titular:** «no quiero que me demanden». Ante la duda, la redacción más prudente o el rechazo.
 - **Antecedentes:** dictamen `2026-12-12-revision-final-plan-5b.md` (C1, I1, I2, I3; lo llamo «el dictamen»);
-  decisiones del director 6, §18; informe del implementador `task-29-android-report.md`; informe de fuentes
+  informe del implementador `task-29-android-report.md`; informe de fuentes
   primarias sobre *stalkerware* (scratchpad de la sesión, 2026-12-12).
 - **Método:** se han leído los valores actuales de cada clave en `values/strings.xml` y `values-es/strings.xml`, el
   diff de esos ficheros, `AppAlerts.kt`, `AppDetailScreen.kt` (diff), la ficha de Echap en

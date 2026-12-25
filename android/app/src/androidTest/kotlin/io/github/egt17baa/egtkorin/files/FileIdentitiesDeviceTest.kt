@@ -19,7 +19,7 @@ import java.io.FileInputStream
 import java.io.RandomAccessFile
 
 /**
- * Director decisions-7 §48.5 (the device proof §3 R6 asked for): [FileIdentities.of], the production conversion of a
+ * The device proof of [FileIdentities.of], the production conversion of a
  * real `StructStat`, on a real file of the device. Every JVM test of the skip decision builds its identities another
  * way (`FakeQuarantineFs.identityOf`, NIO), so with `of` wrong they would all still pass.
  *

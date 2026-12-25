@@ -535,7 +535,7 @@ indique otra cosa.
 - [ ] `docs/superpowers/plans/2026-12-10-plan-5b-antimalware-de-archivos.md:102` (plan en curso): nota fechada
   «desde el 2026-12-11, cabecera `GPL-3.0-only` + línea del §7». Los planes cerrados y las reglas de
   `docs/superpowers/handoff/` se quedan como historia.
-- [ ] `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/global-constraints.md` y `common-rules.md`
+- [ ] un documento privado y `common-rules.md`
   (no versionados, pero los leen los subagentes): regla de cabecera nueva.
 - [ ] `docs/legal/fuentes-de-datos.md`: nota fechada en la línea 3 («Proyecto: EgtKorin (Apache-2.0)» ⇒
   «código GPL-3.0-only desde 2026-12-11; datos propios Apache-2.0») y remisión a este dictamen en el §1.1.

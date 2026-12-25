@@ -407,12 +407,12 @@ class ListLicencesTests(Base):
         self.assertNothingWritten()
 
     def test_refuse_copyleft_fails_the_build_while_the_apk_release_does_not_attach_sources(self):
-        # Review 13 m-r1-1: until the APK release attaches the source assets (R-145, Task 25 Step 4), a copyleft list
+        # Review 13 m-r1-1: until the APK release attaches the source assets (Task 25 Step 4), a copyleft list
         # in the APK would make «su fuente se adjunta» false; the Gradle build passes --refuse-copyleft.
         make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE})
         code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal), "--refuse-copyleft")
         self.assertEqual(code, 1)
-        self.assertIn("R-145", err)
+        self.assertIn("does not attach their source assets yet", err)
         self.assertIn("trackers", err)
         self.assertNothingWritten()
         self.assertFalse(self.legal.exists())
@@ -464,7 +464,7 @@ class ListLicencesTests(Base):
 class CautionKindsTests(Base):
     """Plan 5c Task 11: a snapshot with the caution kinds of the link checker (shorteners, hosting, psl) verifies with
     korin and is written whole; an entry of a kind this version does not know is neither fetched nor written
-    (director §99.4: ignored whole; the app ignores it too)."""
+    (ignored whole; the app ignores it too)."""
 
     CAUTION = {"ads-aaaaaaaaaaaaaaaa.kfl": b"ads list\n", "shorteners-bbbbbbbbbbbbbbbb.kfl": b"shorteners list\n",
                "hosting-cccccccccccccccc.kfl": b"hosting list\n", "psl-dddddddddddddddd.kps": b"KPS1\ncom\n"}

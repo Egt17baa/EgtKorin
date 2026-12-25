@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Re-review 2 of look, m-1, as director decisions-7 §33.1 now says: the set of names whose `CREATE` was heard and that
+ * Re-review 2 of look, m-1: the set of names whose `CREATE` was heard and that
  * were never written is bounded ([LookGate.MAX_NAMES]); a name pushed out of it is counted, and is then any other name:
  * a walk looks it up, never silently kept back. Red with the bound removed (G7) or with the eviction not counted.
  */

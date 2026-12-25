@@ -268,7 +268,7 @@ class FilterNotifications internal constructor(
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion(CHANNEL_STATUS, null))
                 // The foreground service's notification (startForeground): shown at once, not after Android 12+'s
-                // deferral of about 10 s (director decisions 6 §8), whether or not this state has actions.
+                // deferral of about 10 s, whether or not this state has actions.
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         when (state) {
             is FilterState.Active -> pauseActions().forEach(builder::addAction)

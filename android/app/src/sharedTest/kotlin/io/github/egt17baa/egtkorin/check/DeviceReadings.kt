@@ -197,7 +197,7 @@ internal class Gray(
 
 /**
  * When a picture of the screen may be what a thumbnail is compared with: a node exists before its text is drawn, and a
- * picture taken in between shows the start-up icon or nothing (director §172.3).
+ * picture taken in between shows the start-up icon or nothing.
  */
 internal object DrawnScreen {
     /** A text of the screen: whether it is [content] (not one of the app's fixed ones) and its own [lines]. */

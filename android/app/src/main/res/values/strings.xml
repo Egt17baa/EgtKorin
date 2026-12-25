@@ -86,7 +86,7 @@
     <string name="state_failed">The protection status could not be read.</string>
     <string name="module_status_not_ready">Not available yet</string>
     <string name="module_status_lists_not_current">Lists not up to date</string>
-    <!-- Plan 5c Task FP-7 (ModuleStatus.NoList): the card's status instead of «Activo» when the installed manifest names no list for it; counsel's text (lane L, L.2). -->
+    <!-- Plan 5c Task FP-7 (ModuleStatus.NoList): the card's status instead of «Activo» when the installed manifest names no list for it; counsel's text. -->
     <string name="module_status_no_list">No list available</string>
     <string name="module_malware_sites">Malware sites</string>
     <string name="open_settings">Settings</string>
@@ -292,7 +292,7 @@
     <string name="apps_action_accessibility_settings">Open accessibility settings</string>
     <string name="apps_action_uninstall">Uninstall</string>
     <string name="apps_uninstall_note">EgtKorin uninstalls nothing by itself: Android will ask you to confirm.</string>
-    <!-- Task 29, legal opinion C1 (Option A) and director decisions 6 §18: before the system's uninstall dialog of a
+    <!-- Task 29, legal opinion C1 (Option A): before the system's uninstall dialog of a
          known match. -->
     <string name="apps_uninstall_safety_title">Before you remove it</string>
     <string name="apps_uninstall_safety">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge. If you think someone installed it to watch you, bear in mind that they may notice that you uninstall it. In an emergency, call your local emergency number (112 in the EU). If you fear for your safety, before you uninstall it, ask for help from another device you trust and, with that help, decide how to change your passwords. Uninstalling it may erase evidence: if you are thinking of reporting it, first ask for advice on how to keep the evidence (for example, screenshots and the app\'s name). In Spain, 016 helps victims of violence against women: it is free and confidential, and its phone line is open 24 hours. It also answers on WhatsApp at 600 000 016 (messages only). Calls and messages may stay on the phone you use to make them. For cybersecurity questions, there is INCIBE\'s 017, every day from 8:00 to 23:00.</string>
@@ -726,6 +726,6 @@
     <string name="check_qr_unavailable">The QR code cannot be read right now. Try again in a moment.</string>
     <string name="check_qr_busy">The QR code could not be read now because EgtKorin is analysing a file. Try again in a moment.</string>
     <string name="check_qr_photo_tips">To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections.</string>
-    <!-- Plan 5c Tasks FP-7 and 22 (amendment 66, §94.1; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (lane L, L.2; Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
+    <!-- Plan 5c Tasks FP-7 and 22 (amendment 66; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">No list available: %1$s</string>
 </resources>

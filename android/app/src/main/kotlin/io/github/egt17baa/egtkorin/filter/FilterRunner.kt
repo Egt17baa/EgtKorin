@@ -339,7 +339,7 @@ class FilterRunner(
 
     /**
      * [inputs] without the lists in [unusable] or [deferred] (forgetting the ones no longer in the inputs), and without
-     * a kept copy past the stale threshold (FP-7 round 2, director §121.2: [usableKept]).
+     * a kept copy past the stale threshold (FP-7 round 2: [usableKept]).
      */
     private fun usable(inputs: FilterInputs): FilterInputs {
         val lists = inputs.lists ?: return inputs.also { forgetLists(emptySet()) }
@@ -362,7 +362,7 @@ class FilterRunner(
     }
 
     /**
-     * FP-7 round 2 (director §121.2): once a kept copy the filter loaded is past the stale threshold ([usableKept]),
+     * FP-7 round 2: once a kept copy the filter loaded is past the stale threshold ([usableKept]),
      * the filter reloads without it at once, in place, not at the next switch. Its kind was missing all along.
      */
     private fun dropStaleKept() {

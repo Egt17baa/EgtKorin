@@ -6,7 +6,7 @@
 # Columns: <verdict><TAB><retirada_lines><TAB><retirada_relisted><TAB><retirada_relisted_since or null><TAB><the
 # report lines, joined by " | ">. Verdict `ok`: the lines are korin's for those values and publish_lists.py
 # writes those values. Verdict `refused`: publish_lists.py refuses the report (nothing published); korin never
-# writes it. Totals and one date only: never a name (R-143).
+# writes it. Totals and one date only: never a name.
 ok	0	0	null	retirada_lines 0 | retirada_relisted 0 | retirada_relisted_since none
 ok	5	0	null	retirada_lines 5 | retirada_relisted 0 | retirada_relisted_since none
 ok	5	2	2026-12-18	retirada_lines 5 | retirada_relisted 2 | retirada_relisted_since 2026-12-18

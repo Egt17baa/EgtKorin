@@ -5,7 +5,7 @@
 must-have shorteners, never-block's additions, the cross-check and the measurement, and the gate's place in
 lists.yml and lists-dry-run.yml.
 
-R-143: a failing assertion here never prints a name of fp0_regression.tsv, only its truncated SHA-256 (the logs of
+A failing assertion here never prints a name of fp0_regression.tsv, only its truncated SHA-256 (the logs of
 the `scripts` job are public)."""
 import io
 import json
@@ -103,7 +103,7 @@ class OutputGate(unittest.TestCase):
                          {("login.protegido.test", "3"), ("protegido.test", "3"), ("marca.test", "3")})
 
     def test_official_brand_domain_in_a_danger_list_fails_the_gate(self):
-        # Director §100: no official brand domain in a danger list of the snapshot, as itself or a subdomain.
+        # No official brand domain in a danger list of the snapshot, as itself or a subdomain.
         self.assertEqual(self.rules_of(["www.marca.test"]), {("www.marca.test", "3")})
 
     def test_output_gate_catches_rule_4(self):
@@ -117,7 +117,7 @@ class OutputGate(unittest.TestCase):
         self.assertEqual(self.rules_of(["a.retirado.test", "noretirado.test"]), {("a.retirado.test", "7")})
 
     def test_output_gate_catches_rule_7_suffix_above_withdrawn_name(self):
-        # Decisions-7 §116 (FP-5c; korin's fp.rs, `rule7_parents`): a suffix entry above a line of rule 7 would block
+        # FP-5c; korin's fp.rs, `rule7_parents`: a suffix entry above a line of rule 7 would block
         # the withdrawn name again, so it goes too; an exact entry on the parent stays, as in korin.
         fps = {"sub.empresa.test"}
         self.assertEqual(self.rules_of(["||empresa.test^"], false_positives=fps), {("empresa.test", "7")})
@@ -256,7 +256,7 @@ class GateCommand(unittest.TestCase):
         rc, out = run_gate_cli(self.dir, ["estafa.test", "login.protegido.test"], pending=True)
         self.assertEqual(rc, 1, out)
         self.assertIn("gate-hit phishing rule=3 sha256=%s" % ccs.sha12("login.protegido.test"), out)
-        self.assertNotIn("protegido", out)  # R-143: kind, rule and truncated SHA-256, never the name
+        self.assertNotIn("protegido", out)  # only kind, rule and truncated SHA-256, never the name
         self.assertIn("gate failed problems=1", out)
         rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
         self.assertEqual(rc, 0, out)
@@ -398,7 +398,7 @@ class Fp0Regression(unittest.TestCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], "name\texpected_rule\tcrux_2026_11")
         self.assertNotIn("#", text)
-        self.assertEqual(len(lines) - 1, 90)  # FP-0 §0.1 (37) and §0.3 (53), never its appendix A
+        self.assertEqual(len(lines) - 1, 90)  # FP-0: 37 and 53, never its appendix A
         names = set()
         for line in lines[1:]:
             name, rule, crux = line.split("\t")
@@ -415,7 +415,7 @@ class Fp0Regression(unittest.TestCase):
 
     def test_fp0_regression_vectors_each_removed_by_its_rule(self):
         # The repository's own data and the real PSL's rules, with a fabricated popularity file holding every name
-        # (the real CrUX does not see 39 of them: crux_2026_11 keeps that limit of R-133 in view).
+        # (the real CrUX does not see 39 of them: crux_2026_11 keeps that limit in view).
         rows = ccs.read_regression()
         c = repo_context()
         rules = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=[n for n, _, _ in rows], **c)
@@ -429,10 +429,10 @@ class Fp0Regression(unittest.TestCase):
         crux = {}
         for _, _, c2 in rows:
             crux[c2] = crux.get(c2, 0) + 1
-        self.assertEqual(crux, {"1": 7, "5": 44, "none": 39})  # FP-0b §4.1, without the tenancy file
+        self.assertEqual(crux, {"1": 7, "5": 44, "none": 39})  # FP-0b, without the tenancy file
 
     def test_every_fixed_canary_is_removed_by_a_rule(self):
-        # A canary is a sample of what the control removes, never a forbidden name of its own (§64.6).
+        # A canary is a sample of what the control removes, never a forbidden name of its own.
         c = repo_context()
         rules = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=None, **c)
         self.assertEqual([n for n in ccs.read_canaries() if rules.rule(n) is None], [])
@@ -442,7 +442,7 @@ def never_block_text():
     return (DATA / "never-block.txt").read_text(encoding="utf-8")
 
 
-# data/never-block.txt before FP-4: grouped under one comment each. Every other line is an addition (§64.3).
+# data/never-block.txt before FP-4: grouped under one comment each. Every other line is an addition.
 NEVER_BLOCK_BEFORE_FP4 = {
     "github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
     "raw.githubusercontent.com", "dns.quad9.net", "one.one.one.one", "cloudflare-dns.com", "f-droid.org",
@@ -462,10 +462,10 @@ def additions(text):
 
 
 def registrable_addition_problems(text, psl):
-    """The additions that are a registrable domain of their own without `# director §<n>` on the line before."""
+    """The additions that are a registrable domain of their own without `# reviewed` on the line before."""
     rules = ccs.Rules(psl)
     return [n for n, before in additions(text)
-            if rules.registrable(n) == n and not re.match(r"#.*\bdirector §[0-9]+", before)]
+            if rules.registrable(n) == n and not re.match(r"#.*\breviewed\b", before)]
 
 
 class NeverBlock(unittest.TestCase):
@@ -483,12 +483,12 @@ class NeverBlock(unittest.TestCase):
         bad = never_block_text() + "nuevo.example\n"
         self.assertEqual([n for n, b in additions(bad) if not b.startswith("#")], ["nuevo.example"])
 
-    def test_registrable_never_block_addition_has_director_mark(self):
+    def test_registrable_never_block_addition_has_reviewed_mark(self):
         psl = ccs.read_psl(REAL_PSL)
         self.assertEqual(registrable_addition_problems(never_block_text(), psl), [])
         bad = never_block_text() + "# a reason\nplay.googleapis.com\n# a reason\nsub.example.com\n"
         self.assertEqual(registrable_addition_problems(bad, psl), ["play.googleapis.com"])
-        ok = never_block_text() + "# a reason; director §101\nplay.googleapis.com\n"
+        ok = never_block_text() + "# a reason; reviewed\nplay.googleapis.com\n"
         self.assertEqual(registrable_addition_problems(ok, psl), [])
 
 
@@ -509,7 +509,7 @@ class Cross(unittest.TestCase):
 
 
 class AdsAndTrackersCross(unittest.TestCase):
-    """Director's decision §123 (D3): the build applies the normal subtraction (never-block), and the exit gate checks
+    """D3: the build applies the normal subtraction (never-block), and the exit gate checks
     that the published ads and trackers lists do not cross never-block, the brands' official domains or
     APP_AND_SYSTEM_HOSTS: no entry is one of those names, and no suffix entry is over one (it would block it)."""
 
@@ -558,7 +558,7 @@ class AdsAndTrackersCross(unittest.TestCase):
         self.assertIn("gate-hit trackers rule=never-block sha256=%s" % ccs.sha12("protegido.test"), out)
         self.assertIn("gate-hit trackers rule=app-and-system sha256=%s" % ccs.sha12("github.com"), out)
         for name in ("marca", "protegido", "github"):
-            self.assertNotIn(name, out)  # R-143: kind, set and truncated SHA-256, never the name
+            self.assertNotIn(name, out)  # only kind, set and truncated SHA-256, never the name
         self.assertIn("gate failed problems=3", out)
         # A published ads or trackers list without its dump fails closed.
         Path(self.dir, "dump", "trackers.txt").unlink()
@@ -567,7 +567,7 @@ class AdsAndTrackersCross(unittest.TestCase):
         self.assertIn("gate-dump missing trackers", out)
 
     def test_a_name_of_the_exceptions_file_published_in_ads_or_trackers_fails_the_gate(self):
-        # Director §126: no name of the exceptions file is an entry (name or suffix entry of that name) of the
+        # No name of the exceptions file is an entry (name or suffix entry of that name) of the
         # published ads or trackers; a more specific entry is no hit, and danger kinds are not read for it.
         write_manifest(Path(self.dir, "manifest.json"), ("phishing", "shorteners", "hosting", "ads", "trackers"))
         ok = {"ads": ["x.excepcion.test", "anuncio.test"], "trackers": ["||px.excepcion.test^"]}
@@ -624,7 +624,7 @@ class Measure(unittest.TestCase):
         self.assertIsNone(r["union_rule5"])
 
     def test_measure_counts_a_suffix_above_a_rule_7_line_as_relisted(self):
-        # Review of FP-4, M-3 (decisions-7 §116; korin's `rule7_relisted`): a suffix entry above a line of rule 7
+        # Review of FP-4, M-3 (korin's `rule7_relisted`): a suffix entry above a line of rule 7
         # lists it again; the report names the line, never the entry above it.
         c = fixture_context(false_positives={"sub.empresa.test", "retirado.test"})
         ctx = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=None, **c)
@@ -724,7 +724,7 @@ class Workflows(unittest.TestCase):
                 self.assertNotEqual(form(step_text("lists.yml", "build lists")), form(bad), (other, new))
 
     def test_recovery_publish_still_runs_the_fp_gate(self):
-        # §66.3.2: `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.
+        # `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.
         text = (WORKFLOWS / "lists.yml").read_text(encoding="utf-8")
         users = [n for n in step_names("lists.yml") if "INPUT_BOOTSTRAP" in step_text("lists.yml", n)]
         self.assertEqual(users, ["previous manifest"])

@@ -122,7 +122,7 @@ class HomeScreenTest {
 
     private val withoutMalware = setOf("ads", "trackers", "phishing", "hashes")
 
-    /** The line, formatted from the resources (§94.1: the test never repeats the literal). */
+    /** The line, formatted from the resources (the test never repeats the literal). */
     private fun noListLine(): String = str(R.string.shield_detail_no_list, str(R.string.module_malware_sites))
 
     /**
@@ -152,7 +152,7 @@ class HomeScreenTest {
 
     /**
      * FP-7 fix round 1, m-1 (L.2: the line on Home «siempre que falte»): with a threat found and the filter on, the
-     * detail still carries «Sin lista disponible: Webs de malware» and the phishing list's scope (§94.4, C1).
+     * detail still carries «Sin lista disponible: Webs de malware» and the phishing list's scope (C1).
      */
     @Test
     fun threat_with_the_filter_on_carries_the_line_and_the_phishing_scope() {
@@ -200,7 +200,7 @@ class HomeScreenTest {
         rule.onNodeWithText(noListLine()).assertDoesNotExist()
     }
 
-    /** §94.4: the shield's detail shows the phishing list's scope, on a protected and on a partial shield. */
+    /** The shield's detail shows the phishing list's scope, on a protected and on a partial shield. */
     @Test
     fun shield_detail_shows_phishing_scope() {
         show(state(FilterState.Active(setOf(FilterCategory.PHISHING)), categories = all - FilterCategory.PHISHING))
@@ -236,7 +236,7 @@ class HomeScreenTest {
     }
 
     /**
-     * Review N-1 (decisions-7 §6.2): the Antivirus and Files tiles on old lists say «Listas no al día» too, after
+     * Review N-1: the Antivirus and Files tiles on old lists say «Listas no al día» too, after
      * their own line, on screen and in their TalkBack text. No new text.
      */
     @Test

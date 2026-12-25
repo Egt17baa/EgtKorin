@@ -268,7 +268,7 @@
       "c02b_basis": {
         "via": "channel",
         "date": "2026-12-20",
-        "ref": "fuentes-de-datos.md \u00a710.9 (totales); decisions-7 \u00a766.2, \u00a7120.4; FP-0",
+        "ref": "fuentes-de-datos.md \u00a710.9 (totales); FP-0",
         "definition_sha256": "b90100eb0fb72dae82a2b6f8581b334ff453b4b029b1850aea9cc4a6a06b2d4b",
         "measured": "fp0-medicion.md \u00a72\u2013\u00a74 (totales); fp0b-crux.md; FP-6 Paso 3, CrUX 2026-11 (totales)"
       }

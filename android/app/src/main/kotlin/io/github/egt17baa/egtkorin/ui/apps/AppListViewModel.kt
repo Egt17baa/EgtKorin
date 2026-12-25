@@ -40,8 +40,8 @@ data class AppRow(
     val trusted: Boolean,
     val system: Boolean,
     /**
-     * No level, because the analysis could not read a fact that would change it (general audit A-I3, decisions-7
-     * §9.2, [io.github.egt17baa.egtkorin.apps.undetermined]): shown as «Riesgo sin determinar», never as a level.
+     * No level, because the analysis could not read a fact that would change it (general audit A-I3,
+     * [io.github.egt17baa.egtkorin.apps.undetermined]): shown as «Riesgo sin determinar», never as a level.
      */
     val undetermined: Boolean = false,
 )

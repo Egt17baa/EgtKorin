@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §44 (full run 093ad8b), the harness round: what the judges (look_rows.py, look_oracle.py)
+"""Full run 093ad8b, the harness round: what the judges (look_rows.py, look_oracle.py)
 make of the new lines, and where each fix lives in the instrumented tests and the other app (they run on a device
 only). realtime_matrix.sh itself is run whole in test_realtime_matrix_hz.py.
 
-- arrivals: `unknown` reads «not judged», never «unexplained» (§44.5);
+- arrivals: `unknown` reads «not judged», never «unexplained»;
 - frozen prefix: a handshake between the two writes; fewer than 400 of 500 stats between them is «not established»,
-  which §45.5 makes «not judged», not red; a frozen prefix found stays red (H-C);
-- §45.5: the row kept on every version, 0 COMPLETE rows with size 0 in every dump (`complete-empty`);
-- media-reads: a read that failed after the row was found is a fact only with a passing control (n-4, §44.5);
+  which is «not judged», not red; a frozen prefix found stays red (H-C);
+- The row kept on every version, 0 COMPLETE rows with size 0 in every dump (`complete-empty`);
+- media-reads: a read that failed after the row was found is a fact only with a passing control (n-4);
 - H-A: a trace that lost its head leaves only its trace-based parts «not judged»;
 - H-D: the twin-first phase in a folder of its own, its cleanup checked;
-- §44.2: the racy retry of `analyzer_died` declared (at most two deaths for a fresh file), and its note."""
+- The racy retry of `analyzer_died` declared (at most two deaths for a fresh file), and its note."""
 import contextlib
 import io
 import re
@@ -40,14 +40,14 @@ CONTROL = next(ln for ln in all_green().splitlines() if ln.startswith("rt8 look 
 
 
 class ArrivalsWordingTest(unittest.TestCase):
-    """§44.5: a case whose trace was not whole has no count: «not judged», not «unexplained arrivals»."""
+    """A case whose trace was not whole has no count: «not judged», not «unexplained arrivals»."""
 
     def test_unknown_reads_not_judged(self):
         text = all_green().replace("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0",
                                    "rt8 look arrivals case=writers config=both unexplained_events=unknown "
                                    "stored_file=unknown")
         lost = text + "rt8 look trace_parts case=writers config=both judged=no reason=log_lost\n"
-        self.assertEqual("fail", verdicts(text)["arrivals"].result)  # §41 m-B: no whole trace, no evidence of 0
+        self.assertEqual("fail", verdicts(text)["arrivals"].result)  # m-B: no whole trace, no evidence of 0
         r = verdicts(lost)["arrivals"]
         # Fix round 1 (review M-2): a count lost with the trace's head (H-A) is «not judged» as a result, not a red.
         self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
@@ -84,7 +84,7 @@ class ArrivalsWordingTest(unittest.TestCase):
 
 class FrozenHandshakeTest(unittest.TestCase):
     """H-C: the 200 ms wait becomes a handshake (first write, the looker's stat, its answer, second write); a try
-    with fewer than 400 of 500 stats between the writes is «not established». §45.5: that is «not judged»
+    with fewer than 400 of 500 stats between the writes is «not established». That is «not judged»
     (`result=not_judged`), never red and never green; a frozen prefix found stays red."""
 
     @staticmethod
@@ -117,7 +117,7 @@ class FrozenHandshakeTest(unittest.TestCase):
         self.assertEqual("fail", r.result)
 
     def test_no_prefix_line_at_all_is_not_run_and_red(self):
-        """Fix round 1 (review M-3): no try said its two-write files, so the handshake never ran (§45.2)."""
+        """Fix round 1 (review M-3): no try said its two-write files, so the handshake never ran."""
         text = all_green().replace(TRY, TRY.split(" prefix=")[0].replace("rt8 look pc app_running=no",
                                                                           "rt8 look pc app_running=no"))
         text = "\n".join(ln for ln in text.splitlines() if not ln.startswith("rt8 look pc app_running=")) + "\n"
@@ -161,7 +161,7 @@ class FrozenHandshakeTest(unittest.TestCase):
 
 
 class NotJudgedTableTest(unittest.TestCase):
-    """§45.3, §45.5: a row «not judged» is marked as such in the table and named for the director; it does not turn
+    """A row «not judged» is marked as such in the table and named for review; it does not turn
     the column red, and it is not a pass."""
 
     def test_the_table_marks_it_and_names_it(self):
@@ -179,8 +179,8 @@ class NotJudgedTableTest(unittest.TestCase):
             (Path(d) / "j.txt").write_text("", encoding="utf-8")
             done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| not judged (decisions-7 §45.3) |", rows["frozen-prefix"])
-        self.assertIn("Not judged, for the director to rule (decisions-7 §45.3): frozen-prefix", done.stdout)
+        self.assertIn("| not judged |", rows["frozen-prefix"])
+        self.assertIn("Not judged, for review: frozen-prefix", done.stdout)
         self.assertNotIn("Reds not predicted", done.stdout)
         self.assertNotIn("Column green:", done.stdout)
         self.assertIn("Column green but for the rows not judged (frozen-prefix)", done.stdout)
@@ -188,7 +188,7 @@ class NotJudgedTableTest(unittest.TestCase):
 
 
 class CompleteEmptyTest(unittest.TestCase):
-    """§45.5: the row kept on every version is the count the director ran on 093ad8b: 0 COMPLETE rows with size 0 in
+    """The row kept on every version is the count run on 093ad8b: 0 COMPLETE rows with size 0 in
     every rows dump of the run (`complete-empty`)."""
 
     LINE = "rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0"
@@ -208,7 +208,7 @@ class CompleteEmptyTest(unittest.TestCase):
         self.assertIn("d/f.txt", r.reason)
 
     def test_no_rows_or_an_unproven_dump_is_not_run(self):
-        """Fix round 1 (review I-3): a failed run-as pull is no evidence of 0. Director decisions-7 §57.3 H1: the proof
+        """Fix round 1 (review I-3): a failed run-as pull is no evidence of 0. The proof
         is the count the case logged; an empty dump whose case logged more rows, or none, is not run (an empty dump
         whose case logged 0 is run: test_hfix.H1DumpCountTest)."""
         unproven = "unproven_dumps=1 unproven_dumps_all=look-writers-both.rows:logged=none/pulled=0"
@@ -281,7 +281,7 @@ class MediaControlTest(unittest.TestCase):
         self.assertEqual("pass", r.result, r.reason)
 
     def test_without_a_passing_control_it_is_not_judged(self):
-        # Director decisions-7 §53.3: never red, never green without the control.
+        # Never red, never green without the control.
         for control in (CONTROL.replace("control=passed", "control=failed"), ""):
             r = self.row(all_green().replace(CONTROL, control))
             self.assertEqual(("not_judged", "not_judged"), (r.result, r.red), control)
@@ -344,7 +344,7 @@ class TwinFirstFolderTest(unittest.TestCase):
         self.assertRegex(LOOK, r'private fun twinFolder\(dir: File\): File = File\(dir\.path \+ "-tw"\)')
 
     def test_the_cleanup_is_checked_and_removes_by_inode(self):
-        """§57.3 H4: the shell's try stays (removal by inode) and is logged whole; the leftover is judged by the
+        """The shell's try stays (removal by inode) and is logged whole; the leftover is judged by the
         script on what root sees (test_hfix.H4TwinCleanupRunTest), and the main phase is a run of its own."""
         clean = LOOK[LOOK.index("    private fun cleanTwinFolder("):LOOK.index("    private class ShownLog(")]
         self.assertIn("TWIN_CLEANUP", clean)
@@ -360,7 +360,7 @@ class TwinFirstFolderTest(unittest.TestCase):
 
 
 class RacyRetryTest(unittest.TestCase):
-    """§44.2: a result read inside the racy window is not trusted; `analyzer_died` gets no exception. At most one
+    """A result read inside the racy window is not trusted; `analyzer_died` gets no exception. At most one
     more death of the analyzer per freshly written file: the test declares at most 2 and asserts no third once the
     row is skippable; the note at FileScanQueue.kt says so."""
 
@@ -409,7 +409,7 @@ class RacyRetryTest(unittest.TestCase):
         self.assertNotRegex(note, r"retried only once the file or the analyzer changes:")
 
     def test_the_note_says_the_stop_holds_for_a_risk_row_kept_by_the_death(self):
-        """Coordinator, with lane A's GAP-1 (director §48): a RISK row kept through an analyzer death (a not-COMPLETE
+        """Coordinator, with lane A's GAP-1: a RISK row kept through an analyzer death (a not-COMPLETE
         re-read of the same bytes carries the old risk, PARTIAL) stops a third death the same way."""
         note = QUEUE[QUEUE.index("A FAILED row by `analyzer_died`"):QUEUE.index("- **A short read**")]
         flat = " ".join(ln.lstrip(" *") for ln in note.splitlines())

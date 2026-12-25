@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §43.6, a fact for the harness lane: «no frozen prefix» was never established. In the positive
+"""A fact for the harness lane: «no frozen prefix» was never established. In the positive
 control a second looker stats each two-write file after its first write; a file whose size through the mount is above
 0 and below its size on the lower file system after its writer closed is a frozen prefix: logged, the row
-`frozen-prefix` red, to the director."""
+`frozen-prefix` red, for review."""
 import sys
 import unittest
 from pathlib import Path
@@ -59,7 +59,7 @@ class RowTest(unittest.TestCase):
         text = all_green().replace(PC, PC.replace(" frozen=0", " frozen=1") + " frozen_all=d/two/p-7.txt:20/40")
         r = self.row(text)
         self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
-        self.assertIn("to the director", r.reason)
+        self.assertIn("for review", r.reason)
         self.assertIn("d/two/p-7.txt:20/40", r.reason)
 
     def test_a_frozen_file_on_the_first_try_still_counts_when_the_control_was_repeated(self):
@@ -77,10 +77,10 @@ class RowTest(unittest.TestCase):
         «no frozen prefix» is as unestablished as before."""
         none = TRY.replace(",between=" + lr._field("prefix", TRY).split("between=")[1].split(",")[0], ",between=0")
         r = self.row(all_green().replace(TRY, none))
-        # Director decisions-7 §45.5: «not established» is «not judged», neither red nor green.
+        # «not established» is «not judged», neither red nor green.
         self.assertEqual("not_judged", r.result)
         self.assertIn("not established", r.reason)
-        # Review hz M-3: no prefix= at all, the handshake never ran (§45.2): not run, red.
+        # Review hz M-3: no prefix= at all, the handshake never ran: not run, red.
         r = self.row(all_green().replace(TRY, TRY.split(" prefix=")[0]))
         self.assertEqual("fail", r.result)
         self.assertIn("not run", r.reason)
@@ -92,7 +92,7 @@ class RowTest(unittest.TestCase):
 
 class WriterTest(unittest.TestCase):
     def test_a_second_looker_stats_each_two_write_file_between_its_writes(self):
-        """§44.5 H-C: no longer at its first MODIFY with a 200 ms wait; a handshake (test_hz_harness pins it)."""
+        """No longer at its first MODIFY with a 200 ms wait; a handshake (test_hz_harness pins it)."""
         looker = WRITER[WRITER.index("    private static final class PrefixLooker {"):]
         looker = looker[:looker.index("\n    }\n")]
         self.assertIn("Os.stat(", looker)
@@ -115,7 +115,7 @@ class ScriptTest(unittest.TestCase):
         self.assertIn(" frozen=1 ", pc)
         self.assertRegex(pc, r"frozen_all=Download/egtkorin-look-pc-7-1/two/p-0.txt:2/3")
         self.assertIn("rt8 look pc frozen_prefix=1 to_the_director=yes", look)
-        self.assertRegex(out["rows.txt"], r"LookOracleTest row=frozen-prefix result=fail .*to the director")
+        self.assertRegex(out["rows.txt"], r"LookOracleTest row=frozen-prefix result=fail .*for review")
         self.assertIn("::error::look on API 34: 1 frozen prefix file(s) in the positive control", out["stdout"])
 
     def test_with_none_the_row_passes_and_the_second_lookers_facts_are_kept(self):

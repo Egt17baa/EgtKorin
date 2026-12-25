@@ -119,7 +119,7 @@ class AlertSweeperTest : AppScannerFixture() {
         }
 
     /**
-     * Director decisions-7 §83.2, the slow path of a sweep's post: the system lists the alert only a moment after
+     * The slow path of a sweep's post: the system lists the alert only a moment after
      * `notify`, so the sweep that posted it writes no mark and leaves it pending. The next sweep finds it listed and
      * writes the mark without posting it again: one `notify`, the same notification, no second sound.
      */
@@ -306,7 +306,7 @@ class AlertSweeperTest : AppScannerFixture() {
             assertEquals(listOf("r", "mark r null", "p", "mark p KNOWN_MALWARE"), asked)
         }
 
-    // ---- the first sweep after an upgrade from schema 2 (director ruling B2; review T4-M4) ----
+    // ---- the first sweep after an upgrade from schema 2 (review T4-M4) ----
 
     /** Version-2 rows migrated by MIGRATION_2_3 and a sweeper over the real DAOs. */
     private fun upgraded(): AlertSweeper {

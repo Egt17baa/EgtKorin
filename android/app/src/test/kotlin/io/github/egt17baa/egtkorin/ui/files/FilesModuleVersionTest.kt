@@ -33,7 +33,7 @@ import java.io.File
 import java.io.IOException
 
 /**
- * The file module and the analyzer's version (decisions-7 §17 V1, §19): a stored result backs a positive only at the
+ * The file module and the analyzer's version: a stored result backs a positive only at the
  * current version; a version that cannot be read is an analyzer not answering.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,7 +74,7 @@ class FilesModuleVersionTest {
         return seen
     }
 
-    // --- Decisions-7 §17 V1: a row backs a positive only at the current analyzer version ---
+    // --- A row backs a positive only at the current analyzer version ---
 
     private val declaredLimit =
         storedRow("/s/Download/app.apk", status = FileStatus.PARTIAL).copy(issues = listOf("hash_only_format"))
@@ -107,7 +107,7 @@ class FilesModuleVersionTest {
         }
 
     /**
-     * Decisions-7 §19.3 4a: an analyzer that cannot say its version is not answering. The module does not protect,
+     * An analyzer that cannot say its version is not answering. The module does not protect,
      * whatever rows exist (none, current ones), with the existing kind and text; `ANALYZER_UPDATED` stays for «version
      * read, older rows».
      */
@@ -199,7 +199,7 @@ class FilesModuleVersionTest {
             assertTrue(seen.last().listPending)
         }
 
-    // --- Decisions-7 §19.2: rows of a volume that is away ---
+    // --- Rows of a volume that is away ---
 
     private val primary = "/storage/emulated/0"
     private val card = "/storage/1234-5678"
@@ -262,7 +262,7 @@ class FilesModuleVersionTest {
             assertFalse(seen.last().notificationsAllowed)
         }
 
-    /** Decisions-7 §23.1: the card's word follows the version of the last complete pass, read from the cursor. */
+    /** The card's word follows the version of the last complete pass, read from the cursor. */
     @Test
     fun the_last_complete_pass_backs_the_word_only_at_the_current_version() =
         runTest {
@@ -275,7 +275,7 @@ class FilesModuleVersionTest {
         }
 
     /**
-     * Decisions-7 §43.3 (I-3): the stored files read empty are counted, and while there is one the last complete
+     * I-3: the stored files read empty are counted, and while there is one the last complete
      * pass does not back the bare word; the word comes back when none is left. A row with another issue too is a
      * failure, not a file read empty.
      */
@@ -301,8 +301,8 @@ class FilesModuleVersionTest {
         }
 
     /**
-     * Re-review m-5 of §43: the files read empty of a volume that is away are still stored, so they are counted and
-     * the bare word does not come back over the pass that read them (§43.3: «while rows read empty are stored»).
+     * Re-review m-5: the files read empty of a volume that is away are still stored, so they are counted and
+     * the bare word does not come back over the pass that read them («while rows read empty are stored»).
      */
     @Test
     fun files_read_empty_on_a_card_that_is_away_are_counted_and_keep_the_bare_word_away() =

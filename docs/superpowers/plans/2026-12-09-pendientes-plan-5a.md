@@ -12,7 +12,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
 - **El veredicto por hash debe sobrevivir a un fallo del análisis de rastreadores.** Hoy una sola llamada
   `nativeScanApp` devuelve las dos cosas, así que un fallo del análisis de rastreadores pierde también el veredicto
   por hash. 17c-A (A1, A2) cierra las dos formas conocidas de provocarlo (directorio central sin tope y reservas
-  grandes que abortan), no la clase. Informe: `rust.md` (I1, M3) y `director-decisions-8.md`. Coste abierto: una forma
+  grandes que abortan), no la clase. Informe: `rust.md` (I1, M3) y la decisión del proyecto. Coste abierto: una forma
   de fallo aún no conocida puede dar «No se pudo analizar» en una app cuyo hash sí coincide. **Primera tarea del Plan
   5b**, con un diseño del director.
 - **Rust M1: campo extra «Unicode Path» del ZIP.** El lector y el recorrido del Plan 4 comparten el código; se arregla
@@ -41,17 +41,17 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   - **El mensaje de la memoria agotada al cargar la lista de hashes.** Si no se puede reservar memoria para la copia,
     el motor da `TooLarge` y a través de JNI sale como `invalid list …: set has more than u32::MAX hashes`
     (`docs/formats.md`, «KHS1: conjunto de hashes SHA-256 de malware»); el texto dice una causa que no fue. Informe:
-    `director-decisions-8.md` (17c-A M1). Lo que queda tras B2 (`d964b2d`): ese fallo al abrir ya no se guarda contra
+    17c-A M1. Lo que queda tras B2 (`d964b2d`): ese fallo al abrir ya no se guarda contra
     ninguna app; queda el texto engañoso.
   - **El paso de carga del actualizador** (`ListsUpdater`) convierte una lista ilegible en `BAD_FILE` (final review
     lista #14, `final-review-R5.md`), y falta el accesorio de recuperación con el tamaño correcto y un hash erróneo
     (lista #15). Coste abierto: una lista ilegible se cuenta como un fichero malo, y la rama de recuperación
     descrita no se prueba con un caso así.
 - **Columnas enum de Room**: una fila con un valor desconocido lanza una excepción al leerla (revisión de la Tarea 10,
-  punto 3). Informe: `director-decisions-6.md`. Coste abierto: bajo, porque solo esta app escribe esas celdas y
+  punto 3). Coste abierto: bajo, porque solo esta app escribe esas celdas y
   Android no permite bajar de versión; un arreglo correcto necesita tres conversores y una regla del escáner.
 - **Filas de 15e**, si la lista de «Comprobaciones manuales pendientes» muestra alguna. Informe:
-  `director-decisions-6.md` (15e). Coste abierto: el de cada fila que la lista manual muestre.
+  15e. Coste abierto: el de cada fila que la lista manual muestre.
 - **Redacción de `docs/formats.md`, «Tope de la búsqueda del directorio»:** dice que el peor archivo que se deja abrir
   tarda «unos 0,1 s»; con rangos que no se solapan se midieron 152–197 ms. Informe: `task-17cA-rereview.md`. Coste
   abierto: una cifra imprecisa en la documentación; el comportamiento es correcto.
@@ -59,19 +59,19 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
 - **Los archivos ZIP anidados de `walk_zip` comparten la búsqueda del localizador ZIP64 de la biblioteca `zip`.** El
   análisis de una app rechaza antes de abrirlo un archivo con el localizador desplazado (`docs/formats.md`, «ZIP64 con
   el localizador desplazado»); el recorrido de ZIP anidados de `korin scan`, en memoria y acotado por el tamaño de la
-  entrada, sí hace esa búsqueda. Informe: `progress.md` (Tarea 1, «walk_zip nested») y `director-decisions-1.md`
+  entrada, sí hace esa búsqueda. Informe: `progress.md` (Tarea 1, «walk_zip nested») y la decisión del proyecto
   (otras preocupaciones, 4). Coste abierto: tiempo y memoria de esa búsqueda, acotados solo por el tamaño de la
   entrada anidada.
 - **Un plazo para una app entera.** Hoy el motor aplica 90 s y 512 MiB de DEX por llamada de análisis, y una app
   usa una llamada por cada 64 archivos: unos 4 × 90 s y 4 × 512 MiB para una app con 256 archivos. Informe:
-  `director-decisions-4.md` («reconsiderar … para el Plan 5b, que toca los límites del análisis») y
+  la decisión del proyecto («reconsiderar … para el Plan 5b, que toca los límites del análisis») y
   `final-review-R5.md` (F1b). Coste abierto: una app hostil con 256 archivos retiene la cola unos 6 minutos en cada
   reintento diario, y «Pausar» espera como mucho una llamada; se dirá en el informe de cierre al usuario.
 - **Capacidades desconocidas, mostradas en la ficha.** Cuando falla la lectura de una capacidad (accesibilidad,
   administrador de dispositivo, acceso a notificaciones), el análisis la trata como apagada y la pantalla no dice
   nada («capacidades desconocidas ⇒ ningún bloque», `docs/android.md`). Propuesta: una línea neutra en la ficha, del
   tipo «EgtKorin no pudo leer…». Es un texto nuevo: **necesita la lectura del abogado digital** antes de escribirse.
-  Informe: `director-decisions-1.md` (otras preocupaciones, 5) y `final-review-R5.md` (F1d, lista #4). Coste abierto:
+  Informe: la decisión del proyecto (otras preocupaciones, 5) y `final-review-R5.md` (F1d, lista #4). Coste abierto:
   al usuario no se le dice que un dato no se pudo leer; el veredicto está protegido por la retención (nunca baja ni se
   reescribe por un dato que no se pudo leer).
 - **Proceso muerto entre la escritura de la fila y el aviso** (cierra la misma clase que «El veredicto por hash debe
@@ -80,7 +80,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   cancela, pero no si se mata el proceso entre las dos cosas: la fila dice «malware conocido» o «riesgo alto», nunca se
   publicó el aviso, y `AlertPolicy` solo avisa al cambiar, así que no avisará jamás; lo mismo al borrar deja un aviso
   de una app que ya no está. Necesita una marca guardada de «avisado», es decir, un cambio del esquema de Room.
-  Informe: `director-decisions-10.md` («A related gap I record now»). Coste abierto: la ficha y el escudo siguen
+  Informe: la decisión del proyecto («A related gap I record now»). Coste abierto: la ficha y el escudo siguen
   mostrando el veredicto, pero ese aviso concreto no llega.
 - **`lists.yml` depende de Python 3.12 para fallar cuando no corre ninguna prueba.** El paso
   `python3 -m unittest scripts/test_data_files.py` falla sin pruebas solo porque `unittest` de Python 3.12 o posterior
@@ -103,7 +103,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
     imágenes).
 - **Dependencias: ktlint-gradle 15.0.0 en la auditoría previa del Plan 5b.** Disparador fijo (`docs/android.md`,
   «Revisiones pendientes (disparadores)»): a partir del 2026-12-22 se actualiza el plugin y se quita el ajuste del motor
-  si ya no hace falta. Informe: `director-decisions-2.md` (se aplazó hasta esa fecha) y `final-review-R5.md` (lista #6).
+  si ya no hace falta. Informe: la decisión del proyecto (se aplazó hasta esa fecha) y `final-review-R5.md` (lista #6).
   Coste abierto: se queda en 14.2.0 hasta entonces.
 
 ## Plan 6 (publicación)
@@ -126,7 +126,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   alias o una clave explícita en un mapa de flujo, p. ej. `{*k:actions/checkout@v4}`, no se lee, y la ejecución sale
   en verde. Opciones: un analizador YAML como dependencia fijada del script, o un linter que ya lo tenga; y exigir
   revisión obligatoria sobre `.github/` en la rama por defecto, que es el control real contra un cambio hostil y no
-  cuesta código. Informe: `task-WD-review.md` (N1 de la re-revisión) y `director-decisions-10.md` («W-D re-review, N1»).
+  cuesta código. Informe: `task-WD-review.md` (N1 de la re-revisión) y la decisión del proyecto («W-D re-review, N1»).
   Aceptado como Minor; los dos tests marcados como fallos esperados pasan a «éxito inesperado» el día que un
   analizador sustituya al lector. Coste abierto: una acción escondida a propósito tras una indirección de YAML no se
   comprueba (sus fijaciones ni sus avisos); ya ocurría antes del Plan 5a con cada forma que el script no leía, ahora
@@ -134,18 +134,18 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   analizador propio de GitHub la forma de clave explícita.
 - **El job `core-arm64`, si se hubiera retirado** (A4): está y es verde, así que no hay trabajo.
 - **`armeabi-v7a` (armv7, 32 bits) nunca se ejecutó.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A
-  (`director-decisions-8.md`, A4). Coste abierto: un fallo propio de 32 bits (las reservas de M3 son el caso conocido)
+  (A4). Coste abierto: un fallo propio de 32 bits (las reservas de M3 son el caso conocido)
   solo aparecería en un móvil.
-- **Un móvil arm64 real.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A (`director-decisions-8.md`, A4). El
+- **Un móvil arm64 real.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A (A4). El
   job `core-arm64` es Linux, no Android: no ejecuta el motor dentro de una app ni con el cargador de Android. Coste
   abierto: «arm64 en Android» sigue sin haberse ejecutado nunca. En ese móvil hay que **medir también el rendimiento del
-  SHA-256** (hashes por segundo): se debía antes de cualquier versión y nunca se ha medido (`director-decisions-2.md`,
-  punto 4; `final-review-R5.md`, F1e).
+  SHA-256** (hashes por segundo): se debía antes de cualquier versión y nunca se ha medido
+  (punto 4; `final-review-R5.md`, F1e).
 
 ## Lista de la revisión final
 
 Quedó cerrada en la ola de correcciones de la revisión final del Plan 5a: cada punto se corrigió, está en este fichero
-con su plan o se descartó con su motivo (`director-decisions-10.md`, §2). Ya no vive en `progress.md`. Las líneas de
+con su plan o se descartó con su motivo. Ya no vive en `progress.md`. Las líneas de
 `docs/android.md` que pasaban del ancho se reflujaron en un solo commit (`docs(android): reflow prose to the line
 width`).
 

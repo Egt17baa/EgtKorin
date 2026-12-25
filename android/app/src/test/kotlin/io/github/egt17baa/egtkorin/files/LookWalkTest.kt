@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §25.3.4 for the watcher's own walks: a walk does not look up the names of a folder that changed
+ * The watcher's own walks: a walk does not look up the names of a folder that changed
  * within X; they are typed X after the listing (a later step, counted as a walk, so the watch is not complete
  * meanwhile), and the files of a folder just created or moved in are handed on then.
  */

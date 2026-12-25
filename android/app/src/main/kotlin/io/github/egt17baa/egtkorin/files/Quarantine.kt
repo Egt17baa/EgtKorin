@@ -143,7 +143,7 @@ class Quarantine(
     /** Where «Guardar como» writes into the user's document: another app's provider, never under [lock]. */
     private val foreign: BoundedCalls = BoundedCalls(FOREIGN_THREADS, "egtkorin-save-as"),
     private val saveBudgetMs: Long = SAVE_BUDGET_MS,
-    /** Told the path of each committed restore: the file scan queue reads it once (decisions-7 §16.1 point 3). */
+    /** Told the path of each committed restore: the file scan queue reads it once. */
     private val onRestored: (String) -> Unit = {},
 ) {
     private val lock = Mutex()
@@ -865,13 +865,13 @@ class Quarantine(
         }
         dao.delete(row.id)
         restoringNow = null
-        // Decisions-7 §16.1, re-review m-A: the read is asked for once the restore is done (no longer in flight,
+        // Re-review m-A: the read is asked for once the restore is done (no longer in flight,
         // which the queue waits for); the row alone carries the need if this offer is lost.
         onRestored(target.path)
     }
 
     /**
-     * The result row of a restored path [S10], with only what the restore knows (decisions-7 §16.1): the hash, the
+     * The result row of a restored path [S10], with only what the restore knows: the hash, the
      * verdict the reason gives and the held findings (bad news, which may be old), the restored file's size and mtime
      * ([stamp]; -1 when unread, never a made-up value: audit M2), and the mark of the alert it would merit, so nothing
      * is posted for it (Task 17's ledger also skips paths in `restored_files`). Not known, so not claimed: the row is

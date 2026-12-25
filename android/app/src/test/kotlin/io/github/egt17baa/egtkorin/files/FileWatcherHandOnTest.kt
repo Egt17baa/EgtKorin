@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * The files of a folder moved in, handed on by [FileWatcher] (director decisions-7 §22.1, §24; review C-1): an entry
+ * The files of a folder moved in, handed on by [FileWatcher] (review C-1): an entry
  * that cannot be handed on and is not established gone is a loss, never silence.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -45,7 +45,7 @@ class FileWatcherHandOnTest {
     ) = observers.getValue(dir).invoke(mask, name)
 
     /**
-     * Director decisions-7 §38.3 (a): one trace line per new folder, the ms from its folder's event to its observer
+     * One trace line per new folder, the ms from its folder's event to its observer
      * started (a hand-off that waits shows in it).
      */
     @Test
@@ -75,7 +75,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Director decisions-7 §40.1 (R-108): a `CREATE` on a name that already has a file by what was heard, with no
+     * A `CREATE` on a name that already has a file by what was heard, with no
      * `DELETE` or `MOVED_FROM` since, is an arrival one file cannot explain: a loss (a recovery is asked for), judged
      * at the event with no lookup. With an end heard between, it is a new file: no loss.
      */
@@ -102,7 +102,7 @@ class FileWatcherHandOnTest {
         assertEquals("no end between: one file cannot explain it", 1, overflows)
     }
 
-    /** The watch of [download] whose listing adds [extra] names (one that does not open: a non-UTF-8 name, §38.2). */
+    /** The watch of [download] whose listing adds [extra] names (one that does not open: a non-UTF-8 name). */
     private class Listed(
         val watcher: FileWatcher,
         var extra: List<String>,
@@ -132,7 +132,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * §40.1 rule 2: a name a listing counted unread is settled only by a listing. A twin that then opens under that
+     * A name a listing counted unread is settled only by a listing. A twin that then opens under that
      * name (its `CREATE`, `MODIFY` and close heard) settles nothing: each event asks for a recovery, and the watch
      * stays not complete until a listing finds the name once and it opens.
      */
@@ -171,7 +171,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * §40.1 rule 2: a heard `DELETE` on a name a listing counted unread (it may be the twin that went) settles nothing:
+     * A heard `DELETE` on a name a listing counted unread (it may be the twin that went) settles nothing:
      * it asks for a recovery, and the watch stays not complete until a listing without the unreadable entry.
      */
     @Test
@@ -201,7 +201,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails, §26.6) is
+     * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails) is
      * not handed on; that is a loss, so a recovery is asked for, never silence.
      */
     @Test
@@ -216,7 +216,7 @@ class FileWatcherHandOnTest {
                 { offered += it },
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
-                // Its one lookup (§26.6) fails: its type is unknown to this process.
+                // Its one lookup fails: its type is unknown to this process.
                 typeOf = { f -> if (f.name == "doc.pdf") EntryType.UNKNOWN else FileStamps.entry(f) },
                 looks = quietLooks(),
             )
@@ -233,7 +233,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Decisions-7 §24.3: a name a moved-in folder's listing returns but `lstat` calls gone, and that a second listing
+     * A name a moved-in folder's listing returns but `lstat` calls gone, and that a second listing
      * still returns, is not handed on and is a loss, never silence.
      */
     @Test
@@ -265,7 +265,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Director decisions-7 §38.2 (R-108): two entries with the same name in a moved-in folder's listing (one of them is
+     * Two entries with the same name in a moved-in folder's listing (one of them is
      * not the file it names) are a loss, never silence; the file the name opens is handed on once.
      */
     @Test
@@ -296,7 +296,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * §38.2 at the walk's own listing: a name of a watched folder that does not open and is still listed when the
+     * At the walk's own listing: a name of a watched folder that does not open and is still listed when the
      * folder is listed once more (a name that is not UTF-8, or a folder this process cannot address), or a name listed
      * twice, leaves the watch not complete until a re-walk that finds none.
      */
@@ -323,7 +323,7 @@ class FileWatcherHandOnTest {
         w.refresh()
         assertTrue("a name listed twice", !w.live.value.complete)
 
-        // §40.1 rule 2: only a listing that started after the doubt settles it.
+        // Only a listing that started after the doubt settles it.
         extra = emptyList()
         w.refresh()
         assertTrue("listed once in the instant of the doubt: not settled", !w.live.value.complete)
@@ -334,7 +334,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Director decisions-7 §40.3 m-1 (the review's mutant P4): the walk step deferred by X (§25.3.4: the folder changed
+     * The review's mutant P4: the walk step deferred by X (the folder changed
      * within X, so its names are typed later) drops the coverage too when one of those names does not open and is
      * still listed, or is listed twice. With neither, the watch is complete once the step has run.
      */
@@ -369,7 +369,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Director decisions-7 §41.2 m-1 (the review's revert M11): a folder watched only now is listed again once its
+     * The review's revert M11: a folder watched only now is listed again once its
      * watch is committed, and only the names the walk had not typed are typed then. Two equal names that came between
      * the two listings open as one file, so nothing but «listed twice» says one of them is unread: the watch is not
      * complete.
@@ -397,13 +397,13 @@ class FileWatcherHandOnTest {
             w.start()
             assertEquals("$case: the walk's listing and the re-list", 2, listings)
             assertEquals("$case: complete only when no name is listed twice", case == "once", w.live.value.complete)
-            // §41 minors m-A (2): the listing that saw the name twice says so in the debug trace, so the matrix reads
+            // Minor m-A (2): the listing that saw the name twice says so in the debug trace, so the matrix reads
             // «a listing saw it» and not a later event on the doubted name as «a rule saw it».
             assertEquals("$case: traced", case == "twice", TestHooks.traced("rt8 watch unread dir=${dir.path}"))
         }
     }
 
-    /** §41 minors m-A (2): the same for the walk's own listing of a folder (no lookup: the listing is in hand). */
+    /** Minor m-A (2): the same for the walk's own listing of a folder (no lookup: the listing is in hand). */
     @Test
     fun a_name_the_walks_listing_has_twice_is_traced_as_unread() {
         val dir = tmp.newFolder("walk-twice", "Download")
@@ -423,7 +423,7 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Rereview I-1 (decisions-7 §26.1): a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
+     * Rereview I-1: a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
      * then fails to list again, is not handed on and is a loss, never silence.
      */
     @Test
@@ -460,8 +460,8 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Rereview I-1 (N10): a subfolder of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails,
-     * §26.6) is neither watched nor listed, and none of its files is handed on: a loss.
+     * Rereview I-1 (N10): a subfolder of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails)
+     * is neither watched nor listed, and none of its files is handed on: a loss.
      */
     @Test
     fun a_moved_in_subfolder_that_does_not_stat_is_a_loss() {
@@ -475,7 +475,7 @@ class FileWatcherHandOnTest {
                 { offered += it },
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
-                // Its one lookup (§26.6) fails: its type is unknown to this process.
+                // Its one lookup fails: its type is unknown to this process.
                 typeOf = { f -> if (f.name == "sub") EntryType.UNKNOWN else FileStamps.entry(f) },
                 looks = quietLooks(),
             )

@@ -50,7 +50,7 @@ class RecoveryScanTest {
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
 
-    /** The gate every pass of a test shares (§40.1: a doubt outlives a pass); null: a new quiet one per pass. */
+    /** The gate every pass of a test shares (a doubt outlives a pass); null: a new quiet one per pass. */
     private var gate: LookGate? = null
 
     @Before
@@ -302,7 +302,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Director decisions-7 §22.1: a pass that could not read everything is not a complete pass, so it cannot end a
+     * A pass that could not read everything is not a complete pass, so it cannot end a
      * loss. A folder (or a root) that cannot be listed, or access lost by the end, counts as unread.
      */
     @Test
@@ -324,7 +324,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Review C-1 (§22.1, Invariant 1): an entry the pass could not stamp is read without following a link. A regular
+     * Review C-1 (Invariant 1): an entry the pass could not stamp is read without following a link. A regular
      * file there, a folder, or an entry whose type cannot be read was not compared: unread, so the pass is not clean.
      * A dangling link or a name gone since the listing is silent.
      */
@@ -353,7 +353,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Rereview I-1, decisions-7 §24.1: an entry whose type read fails for real (not through the injected type): its
+     * Rereview I-1: an entry whose type read fails for real (not through the injected type): its
      * `lstat` fails with ENOTDIR (a child of a regular file), so it is unknown, never gone: unread.
      */
     @Test
@@ -369,7 +369,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Decisions-7 §24.3 (rereview m-3): a name the listing returns but `lstat` calls gone is a contradiction, not an
+     * Rereview m-3: a name the listing returns but `lstat` calls gone is a contradiction, not an
      * absence (a name this process cannot address, such as bytes that are not UTF-8, would be skipped for good). The
      * folder is listed once more: still listed ⇒ unknown, so unread; gone between the two looks ⇒ gone.
      */
@@ -385,7 +385,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of them
+     * Two entries with the same name in one listing count one unread (one of them
      * is not the file it names: on Android 14/15 a name that is not UTF-8 is listed as a valid-looking one, which may
      * be another file's); the file the name opens is still compared. Two equal names that do not open count one too.
      */
@@ -405,7 +405,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Director decisions-7 §43.6 (D-6): the doubt of a name listed twice lives in memory only (`Arrivals.doubted`,
+     * D-6: the doubt of a name listed twice lives in memory only (`Arrivals.doubted`,
      * through the gate), and a process restart loses it. It is rebuilt, not lost: the recovery of the new process's
      * start, with a gate that has heard and doubted nothing, lists the folder, finds the two equal names and counts
      * the name unread again (so the watch stays delayed), although its file has a stored row and is not changed. The
@@ -444,7 +444,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Director decisions-7 §40.1 rule 2: a name a listing counted unread or duplicate is settled only by a listing that
+     * A name a listing counted unread or duplicate is settled only by a listing that
      * finds it once and opens it, or does not find it. A later pass that lists it once but may not look it up (a
      * `MODIFY` inside the quiet time) settles nothing: it still counts unread. Then one that looks and opens it does.
      */
@@ -472,7 +472,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * §40.1 rule 2: a listing that did not start after the doubt (here the same instant) may not have had the other
+     * A listing that did not start after the doubt (here the same instant) may not have had the other
      * entry: the name it has once, and that opens, is not settled and still counts unread; a later one settles it.
      */
     @Test
@@ -489,7 +489,7 @@ class RecoveryScanTest {
         assertEquals("a later listing: settled", 0, run().unread)
     }
 
-    /** §40.1 rule 2: a later listing without the name settles it (none there). */
+    /** A later listing without the name settles it (none there). */
     @Test
     fun a_doubted_name_a_later_listing_lacks_is_settled() {
         var now = 1_000L
@@ -507,7 +507,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Rereview I-1 (decisions-7 §26.1): a name the listing returns but `lstat` calls gone, whose folder then fails to
+     * Rereview I-1: a name the listing returns but `lstat` calls gone, whose folder then fails to
      * list again, is unknown, never gone: unread.
      */
     @Test
@@ -521,7 +521,7 @@ class RecoveryScanTest {
     }
 
     /**
-     * Decisions-7 §24.4 (rereview m-2): an entry a pass could not read is named, at each such pass, in the debug trace
+     * Rereview m-2: an entry a pass could not read is named, at each such pass, in the debug trace
      * (its path, never in a release log), so a file that never stamps can be found.
      */
     @Test

@@ -27,11 +27,11 @@ data class RecoveryResult(
 fun interface FileOffers {
     fun offer(path: String): Boolean
 
-    /** Paths taken by [offer] and then thrown away unscanned (decisions-7 §31.2, R-112): each is a loss. */
+    /** Paths taken by [offer] and then thrown away unscanned: each is a loss. */
     val losses: Flow<Unit> get() = emptyFlow()
 
     /**
-     * Director decisions-7 §40.1 (R-108): an arrival whose first look found the file the stored row already describes
+     * An arrival whose first look found the file the stored row already describes
      * (one file cannot explain it): each is a loss.
      */
     val unexplained: Flow<Unit> get() = emptyFlow()
@@ -71,15 +71,15 @@ class RecoveryScan(
     private val emulated: (File) -> Boolean = { false },
     /** Tests only: what a listed entry is without following a link; with [stamp], it stands in for [look]. */
     private val entry: ((File) -> EntryType)? = null,
-    /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
+    /** When a name may be looked up; the process's own in the app. */
     private val looks: LookGate = LookGate.process,
     /**
-     * The 15-minute check (§29.4): a pass not timed by the writer. It looks up no unwritten name either (§35.1), but
-     * it looks up an unvouched one, once, and settles it (§35.2).
+     * The 15-minute check: a pass not timed by the writer. It looks up no unwritten name either, but
+     * it looks up an unvouched one, once, and settles it.
      */
     private val periodic: Boolean = false,
     /**
-     * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
+     * A listed entry read once: its type, without following a link, and its stamp when it
      * is a regular file ([FileStamps.look], one `lstat`). Null: [FileStamps.look], or the tests' [stamp] and [entry].
      */
     look: ((File) -> Looked)? = null,
@@ -101,7 +101,7 @@ class RecoveryScan(
     /** Re-review m-3: when (by the gate's clock) each folder's listing of this pass started (cleared per pass). */
     private val listingStarts = java.util.concurrent.ConcurrentHashMap<File, Long>()
 
-    /** How many listings' starts are kept (§36.4 m-4: the running pass's only). */
+    /** How many listings' starts are kept (the running pass's only). */
     internal val listingsKept: Int
         get() = listingStarts.size
 
@@ -113,7 +113,7 @@ class RecoveryScan(
 
     suspend fun run(): RecoveryResult {
         if (!Absence.granted(access)) return RecoveryResult(0, 0, unread = 1)
-        // §36.4 m-4: the starts of the last pass's listings are not this pass's.
+        // The starts of the last pass's listings are not this pass's.
         listingStarts.clear()
         val startedAt = clock()
         val run = ++runs
@@ -150,7 +150,7 @@ class RecoveryScan(
                     Offered.NONE -> Unit
                 }
             }
-            // A folder that could not be listed hid its files from this pass (director decisions-7 §22.1).
+            // A folder that could not be listed hid its files from this pass.
             unread += listings.values.count { it == null }
             forgotten += forget(root, seen, startedAt)
         }
@@ -164,7 +164,7 @@ class RecoveryScan(
         run: Int,
         result: RecoveryResult,
     ): RecoveryResult {
-        // Every build: how many could not be read, never which (the paths are in the debug trace only, §24.4).
+        // Every build: how many could not be read, never which (the paths are in the debug trace only).
         if (result.unread > 0) {
             safeLog("file recovery: ${result.unread} entries or folders could not be read; the watch stays delayed")
         }
@@ -219,7 +219,7 @@ class RecoveryScan(
         val started = listingStarts[dir]
         noteListed(dir, listing)
         awaitLook(dir)
-        // Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of
+        // Two entries with the same name in one listing count one unread (one of
         // them is not the file it names); the file the name opens is still compared, once.
         val twice =
             names
@@ -230,18 +230,18 @@ class RecoveryScan(
         for (f in names.distinct().sorted().map { File(dir, it) }) {
             val duplicate = f.name in twice
             if (duplicate) unknown += unread(f, DUPLICATE)
-            // §33.1, §35.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and
+            // A name with a MODIFY inside the quiet time (the watch reads it after), or created and
             // never written nor closed (empty by the kernel's word), is not looked up.
             if (!looks.mayLookAgain(f.path, periodic)) {
                 unknown += notLookedAt(f, duplicate)
                 continue
             }
-            // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
+            // Listed, yet gone: a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
             // looks is gone.
-            // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
+            // One lookup: the type and, for a regular file, the stamp the comparison uses.
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
-            // §35.2: the 15-minute check's one look settles an unvouched name (read empty: unwritten again).
+            // The 15-minute check's one look settles an unvouched name (read empty: unwritten again).
             if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
             unknown += settleOpened(f, looked.type, started, duplicate)
             when (looked.type) {
@@ -249,7 +249,7 @@ class RecoveryScan(
 
                 EntryType.LINK -> if (leadsToFolder(f)) dirs += f else others += f to looked
 
-                // A name listed twice counted its one unread already (§38.2).
+                // A name listed twice counted its one unread already.
                 EntryType.UNKNOWN, EntryType.GONE -> if (!duplicate) unknown += unopened(f, looked.type) { again }
 
                 EntryType.OTHER, EntryType.REGULAR -> others += f to looked
@@ -258,14 +258,14 @@ class RecoveryScan(
         return Triple(dirs, others, unknown)
     }
 
-    /** Whether the link [f] leads to a folder: its one more lookup, through the link, traced (§40.2). */
+    /** Whether the link [f] leads to a folder: its one more lookup, through the link, traced. */
     private fun leadsToFolder(f: File): Boolean {
         FileStamps.lookup("follow", f.path)
         return contained("stat") { f.isDirectory } == true
     }
 
     /**
-     * §40.1 rule 2: a name this listing has once and does not look up (the gate holds the lookup back). If a listing
+     * A name this listing has once and does not look up (the gate holds the lookup back). If a listing
      * doubted it, it is not settled: still unread (1); else nothing (0). A [duplicate] counted its one unread already.
      */
     private fun notLookedAt(
@@ -274,7 +274,7 @@ class RecoveryScan(
     ): Int = if (!duplicate && looks.arrivals.doubtful(file.path)) unread(file, DOUBTED) else 0
 
     /**
-     * §40.1: a name listed once that opened (of [type]) settles a doubt raised before its listing started
+     * A name listed once that opened (of [type]) settles a doubt raised before its listing started
      * ([listedAtMs]; only a listing settles one, and a listing whose start is not known settles nothing). A doubt that
      * is left (the listing did not start after it) still counts unread (1). A name that did not open, or listed twice
      * ([duplicate]), is counted by its own branch (0 here).
@@ -291,7 +291,7 @@ class RecoveryScan(
     }
 
     /**
-     * §32.1: what the gate heard of a name before its listing of [dir] started, and that listing no longer has, goes
+     * What the gate heard of a name before its listing of [dir] started, and that listing no longer has, goes
      * (re-review m-3). A listing whose start is not known forgets nothing.
      */
     private fun noteListed(
@@ -303,7 +303,7 @@ class RecoveryScan(
     }
 
     /**
-     * Director decisions-7 §25.3.4: [dir] was just listed; its names are looked up only once they may be, at once when
+     * [dir] was just listed; its names are looked up only once they may be, at once when
      * it had not changed for X, else X after the listing.
      */
     private suspend fun awaitLook(dir: File) {
@@ -315,7 +315,7 @@ class RecoveryScan(
     }
 
     /**
-     * An entry this pass could not read (decisions-7 §24.4): named with its [type] in the debug trace only (a path is
+     * An entry this pass could not read: named with its [type] in the debug trace only (a path is
      * never written to a release log); counted once, as 1.
      */
     private fun unread(
@@ -324,9 +324,9 @@ class RecoveryScan(
     ): Int = unread(file, type.name)
 
     /**
-     * A listed name that did not open (decisions-7 §24.3, §38.2): of unknown type, unread; gone to `lstat`, its folder
+     * A listed name that did not open: of unknown type, unread; gone to `lstat`, its folder
      * listed once more ([again], once per folder pass; null: that listing failed): still listed there, or that listing
-     * failed, unread; no longer listed, gone (0). Never gone without that proof. §40.1 narrows §38.2: once counted
+     * failed, unread; no longer listed, gone (0). Never gone without that proof. Once counted
      * unread ([unread] doubts it), the name is settled only by a listing, never by a heard `DELETE` or `MOVED_FROM`.
      */
     private fun unopened(
@@ -335,13 +335,13 @@ class RecoveryScan(
         again: () -> List<String>?,
     ): Int = if (type == EntryType.GONE && again()?.contains(file.name) == false) 0 else unread(file, type)
 
-    /** [unread] with its reason as traced: a type, [DUPLICATE] (a name listed twice, §38.2) or [DOUBTED]. */
+    /** [unread] with its reason as traced: a type, [DUPLICATE] (a name listed twice) or [DOUBTED]. */
     private fun unread(
         file: File,
         type: String,
     ): Int {
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs unread type=$type path=${file.path}")
-        // §40.1: doubtful until a listing of its folder settles it; any event on it is a loss meanwhile.
+        // Doubtful until a listing of its folder settles it; any event on it is a loss meanwhile.
         looks.arrivals.doubt(file.path)
         return 1
     }
@@ -373,7 +373,7 @@ class RecoveryScan(
         listAt: Long?,
         run: Int,
     ): Boolean? {
-        // The stamp of the walk's one lookup (§26.6); a link's, through the link.
+        // The stamp of the walk's one lookup; a link's, through the link.
         val now = looked.stamp ?: if (looked.type == EntryType.LINK) contained("stamp") { followStamp(file) } else null
         if (now == null) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
@@ -410,14 +410,14 @@ class RecoveryScan(
     }
 
     /**
-     * Debug builds only (row 8 of the real-time matrix, director decisions-7 §18.1): each row of size 0 under the
+     * Debug builds only (row 8 of the real-time matrix): each row of size 0 under the
      * roots of the last run, with its file as this process sees it now: `stat` of the path, then `fstat` of a
      * descriptor and the bytes it reads.
      */
     suspend fun traceZeroRows() {
         if (!TestHooks.TRACING) return
         for (root in lastRoots) {
-            // §25.3.6: the trace looks up no name of a folder that changed within X (it is skipped, not awaited).
+            // The trace looks up no name of a folder that changed within X (it is skipped, not awaited).
             val zero = results.under(root.dir.path).filter { it.size == 0L && mayTrace(File(it.path)) }
             for (row in zero) {
                 val file = File(row.path)
@@ -439,7 +439,7 @@ class RecoveryScan(
         }
     }
 
-    /** Whether the debug trace may look up [file]: not empty-open, and its folder quiet for X (§25.3.6). */
+    /** Whether the debug trace may look up [file]: not empty-open, and its folder quiet for X. */
     private fun mayTrace(file: File): Boolean {
         val folder = file.parentFile ?: return false
         val now = looks.now()
@@ -492,10 +492,10 @@ class RecoveryScan(
         }
 
     private companion object {
-        /** The trace reason of a name listed twice in one listing (§38.2). */
+        /** The trace reason of a name listed twice in one listing. */
         const val DUPLICATE = "DUPLICATE"
 
-        /** As traced: a name a listing doubted, listed once by this pass and not settled by it (§40.1 rule 2). */
+        /** As traced: a name a listing doubted, listed once by this pass and not settled by it. */
         const val DOUBTED = "DOUBTED"
     }
 }

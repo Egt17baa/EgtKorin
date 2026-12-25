@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §22.1 (W1, W2): after any possible loss (the debouncer's cap, an inotify burst, a refused
+ * W1, W2: after any possible loss (the debouncer's cap, an inotify burst, a refused
  * offer, a stamp that could not be read), the watch is not complete until a recovery scan that started after the last
  * loss has ended with nothing refused; a folder walk does not clear it. The screen state is read inside each recovery
  * pass, at its listing of `Download` (the recovery held mid-walk), and «Tiempo real» must come back after that pass.
@@ -47,13 +47,13 @@ class WatchLossTest {
     private val observers = mutableMapOf<File, (Int, String?) -> Unit>()
     private val offered = mutableListOf<String>()
 
-    /** What the queue says it threw away after taking it (decisions-7 §31.2, R-112). */
+    /** What the queue says it threw away after taking it. */
     private val queueLosses = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
-    /** What the queue says one file cannot explain (decisions-7 §40.1, R-108: an arrival that found the twin's row). */
+    /** What the queue says one file cannot explain (an arrival that found the twin's row). */
     private val queueUnexplained = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
-    /** The gate's clock: the test's virtual time once a host is [started] (§40.1: a doubt is settled by time). */
+    /** The gate's clock: the test's virtual time once a host is [started] (a doubt is settled by time). */
     private var gateClock: () -> Long = { 0L }
 
     /** One gate for the watch and its recovery, as the process has. */
@@ -105,7 +105,7 @@ class WatchLossTest {
     }
 
     /**
-     * T-W1a (row8-report «CI trace analysis» §4, API 34 lines 19722–19725): an inotify burst asks for a recovery; that
+     * T-W1a (API 34 lines 19722–19725): an inotify burst asks for a recovery; that
      * recovery's folder walk ends clean, but until the recovery itself has compared every file and ended, the watch is
      * not complete. Then «Tiempo real» comes back.
      */
@@ -131,7 +131,7 @@ class WatchLossTest {
         }
 
     /**
-     * T-W1b (row8-report §5): a debouncer drop that arrives after a recovery started (after its listing): that pass
+     * T-W1b: a debouncer drop that arrives after a recovery started (after its listing): that pass
      * does not clear it, and the next pass, which started after the drop, reads not complete (not only «behind») until
      * it has ended. Then «Tiempo real» comes back and every dropped file was offered.
      */
@@ -161,7 +161,7 @@ class WatchLossTest {
         }
 
     /**
-     * Decisions-7 §31.2 (R-112): a batch the queue took and then threw away unscanned (the access unreadable at that
+     * A batch the queue took and then threw away unscanned (the access unreadable at that
      * moment) is a loss: the watch is behind, never «Tiempo real», until a recovery that started after it ended, and
      * that recovery offers the thrown-away file again.
      */
@@ -186,7 +186,7 @@ class WatchLossTest {
         }
 
     /**
-     * Director decisions-7 §40.1 (R-108, the twin): an arrival whose first look found the file the stored row already
+     * The twin: an arrival whose first look found the file the stored row already
      * describes, which the queue reports, is a loss: never «Tiempo real» until a recovery (whose listing shows the
      * duplicate) that started after it ended.
      */
@@ -283,7 +283,7 @@ class WatchLossTest {
         }
 
     /**
-     * T-W2 at the host (§22.1): the debouncer's stamp of a written file that is there cannot be read once. That is a
+     * T-W2 at the host: the debouncer's stamp of a written file that is there cannot be read once. That is a
      * loss: the watch is behind (not complete) until a recovery, which offers the file; then «Tiempo real» comes back.
      */
     @Test

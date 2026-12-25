@@ -17,7 +17,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * Director decisions-7 §25.3.4 and §33.1 for the recovery scan (start, loss, MediaStore, the 15-minute check): the
+ * The recovery scan (start, loss, MediaStore, the 15-minute check): the
  * names of a folder that changed within X are looked up X after its listing, never before; a file created and never
  * written is looked up only by the periodic check; a name with a MODIFY within the quiet time by none.
  */
@@ -99,7 +99,7 @@ class LookRecoveryTest {
         }
 
     /**
-     * Director decisions-7 §33.1, §35.1: a file whose CREATE was heard, never written nor closed, is empty by the
+     * A file whose CREATE was heard, never written nor closed, is empty by the
      * kernel's word: no recovery looks it up (nor counts it unread), the periodic check included (m-4); its close lets
      * them.
      */
@@ -123,7 +123,7 @@ class LookRecoveryTest {
             assertEquals(listOf(f.path), offered)
         }
 
-    /** §33.1: a recovery, periodic or not, skips a name with a MODIFY within the quiet time; the watch reads it. */
+    /** A recovery, periodic or not, skips a name with a MODIFY within the quiet time; the watch reads it. */
     @Test
     fun a_name_modified_within_the_quiet_time_is_not_looked_up_by_a_recovery() =
         runTest {
@@ -148,9 +148,9 @@ class LookRecoveryTest {
         }
 
     /**
-     * §31.1, §36.2: moved in since its CREATE (a MOVED_TO reaches the gate), the file is offered by a recovery and is
-     * «may have been written»: its zero-byte read is §19.1's failure row (ModifyReadsEmptyTest), no longer a normal
-     * row.
+     * Moved in since its CREATE (a MOVED_TO reaches the gate), the file is offered by a recovery and is
+     * «may have been written»: its zero-byte read is the unreadable failure row (ModifyReadsEmptyTest), no longer a
+     * normal row.
      */
     @Test
     fun a_move_in_is_offered_by_a_recovery_and_may_have_been_written() =

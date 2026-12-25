@@ -597,7 +597,7 @@ class QuarantineTest {
             assertNull(restored.get(f.path)!!.dev)
         }
 
-    /** Decisions-7 §16.1: a restore writes only what it knows, and asks for one read of the file at commit. */
+    /** A restore writes only what it knows, and asks for one read of the file at commit. */
     @Test
     fun `restore_writes_row_with_restored_stamp_and_mark`() =
         runBlocking {

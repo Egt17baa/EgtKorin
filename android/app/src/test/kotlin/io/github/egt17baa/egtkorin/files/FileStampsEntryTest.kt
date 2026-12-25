@@ -9,7 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * Rereview m-3 (director decisions-7 §26): a name the platform cannot turn into a path (here an unpaired surrogate,
+ * Rereview m-3: a name the platform cannot turn into a path (here an unpaired surrogate,
  * which the file-name charset cannot encode) is UNKNOWN, never a crash of the walk that asked and never GONE.
  */
 class FileStampsEntryTest {

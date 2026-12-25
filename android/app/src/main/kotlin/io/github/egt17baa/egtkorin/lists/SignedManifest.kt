@@ -12,7 +12,7 @@ internal data class SignedList(
 
 /**
  * The parts of a verified manifest the updater needs. [ignored] counts the entries of a kind this version does not
- * know (director §99): the engine's `ignored`, plus any such entry it still listed. They are never downloaded,
+ * know: the engine's `ignored`, plus any such entry it still listed. They are never downloaded,
  * loaded or installed. [withheld]: the known kinds the channel withheld in that publication (FP-3, FP-7), never also
  * in [lists]; a fault, never «this generation does not carry that kind».
  */
@@ -33,7 +33,7 @@ internal data class SignedManifest(
          * enforces before signing; refusing anything else here means no signed name reaches the file system
          * unchecked). The engine leaves out an entry of a kind it does not know and counts it in `ignored`
          * (absent in an older engine: 0); one it still lists anyway is skipped here too, whole, without reading
-         * any other field of it (director §99), and counted with them. A known kind stays strict. `withheld` (FP-3,
+         * any other field of it, and counted with them. A known kind stays strict. `withheld` (FP-3,
          * FP-7; absent in an older engine: none) is an array of kind names: one this version does not know is dropped,
          * as the engine does; a repeated kind, or one also in `lists`, is refused.
          */

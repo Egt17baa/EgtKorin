@@ -45,7 +45,7 @@ class FileDetailSources(
     val moveByUser: suspend (path: String, sha256: String) -> MoveResult?,
     /** `trackerSignatures.entries()`, the names of an APK file's trackers: may throw (the ids are shown then). */
     val trackers: () -> Map<String, TrackerInfo> = { emptyMap() },
-    /** The analyzer's version now (decisions-7 §19.3 4b); a failure is unknown meanwhile, and read again. */
+    /** The analyzer's version now; a failure is unknown meanwhile, and read again. */
     val analyzerVersion: Flow<Int?> = flowOf(null),
     /** `generated_at` of the hash list installed now (GAP-2); none or a failure: unknown meanwhile, and read again. */
     val hashListAt: Flow<Long?> = flowOf(null),
@@ -202,7 +202,7 @@ class FileDetailViewModel(
 
     init {
         scope.launch { sources.held.follow(log, { state.value.saidHeld }, ::notHeld) }
-        // Decisions-7 §19.3 4b: the sheet decides what a row may say with the version now, as the list does.
+        // The sheet decides what a row may say with the version now, as the list does.
         scope.launch {
             sources.analyzerVersion
                 .unknownWhileFailing(log)

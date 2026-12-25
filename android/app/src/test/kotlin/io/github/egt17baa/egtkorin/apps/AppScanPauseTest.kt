@@ -16,7 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
-/** «Pausar», «Reanudar» and «Analizar ahora» without WorkManager (director decisions 4, Task 11 fix round 1, C). */
+/** «Pausar», «Reanudar» and «Analizar ahora» without WorkManager (Task 11 fix round 1, C). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppScanPauseTest {
     private val calls = mutableListOf<String>()

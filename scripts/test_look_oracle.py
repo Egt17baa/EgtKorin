@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests for look_oracle.py (director decisions-7 §25.4, R16): made-up listings of the lower file system, of the
+"""Tests for look_oracle.py (R16): made-up listings of the lower file system, of the
 FUSE view, of EgtKorin's rows and of the test looker's events."""
 import contextlib
 import io
@@ -98,7 +98,7 @@ class LineTest(unittest.TestCase):
 
 
 class PositiveControlTest(unittest.TestCase):
-    """§27.3: the positive control proves the oracle on the device: green only when it sees a stuck file."""
+    """The positive control proves the oracle on the device: green only when it sees a stuck file."""
 
     def test_a_stuck_file_makes_the_positive_control_green(self):
         lower = {"d/f1": (32, A), "d/f2": (32, A)}
@@ -166,7 +166,7 @@ class MainExitTest(unittest.TestCase):
 
 
 class DiffListTest(unittest.TestCase):
-    """§29.1: the line lists every differing file (stuck, row differs or missing) when there are few, so a red can be
+    """The line lists every differing file (stuck, row differs or missing) when there are few, so a red can be
     told predicted or not; past DIFF_ALL_MAX it says `diff_all=over`."""
 
     def test_every_differing_file_is_listed(self):
@@ -186,7 +186,7 @@ class DiffListTest(unittest.TestCase):
 
 
 class StuckNotCompleteTest(unittest.TestCase):
-    """§36.2 (`stuck_watched`): every file the oracle proves stuck must have a row that is not COMPLETE; files under
+    """`stuck_watched`: every file the oracle proves stuck must have a row that is not COMPLETE; files under
     the folder named by --apart (renamed after its files were written) are listed apart and not judged."""
 
     LOWER = {"d/a": (32, A), "d/b": (32, A), "d/renamed/c": (32, A), "d/ok": (32, A)}

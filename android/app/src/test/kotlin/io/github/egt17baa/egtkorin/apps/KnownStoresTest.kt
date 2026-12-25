@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The installer-name rule of director decisions 8, §1 (CRY-016): a pure function of the install source. */
+/** The installer-name rule (CRY-016): a pure function of the install source. */
 class KnownStoresTest {
     private val play = "com.android.vending"
     private val fdroid = "org.fdroid.fdroid"

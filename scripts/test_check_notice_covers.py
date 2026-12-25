@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests for check_notice_covers.py (Plan 5b Task 7c, director ruling N15)."""
+"""Tests for check_notice_covers.py (Plan 5b Task 7c)."""
 import contextlib
 import io
 import json

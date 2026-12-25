@@ -28,7 +28,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * walked (it is never read whole, nor sorted). Each is said by [truncated], read once the sequence is consumed. The
  * walk asks [walk]'s `active` before each entry and each folder, so a stopped run stops listing at once.
  *
- * Names are looked up only when [looks] allows it (director decisions-7 §25.3.4): the names of a folder that changed
+ * Names are looked up only when [looks] allows it: the names of a folder that changed
  * within X are read X after its listing ([sleep] waits on the walk's own thread, which the runner runs on I/O).
  *
  * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a name that
@@ -52,7 +52,7 @@ class FullScanWalker(
     private val readAttributes: (File) -> BasicFileAttributes = {
         Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
     },
-    /** When a listed name may be looked up (§25.3.4): a folder changed within X has its names read X after listing. */
+    /** When a listed name may be looked up: a folder changed within X has its names read X after listing. */
     private val looks: LookGate = LookGate.process,
     /** Waits that long, in ms, on the walk's own thread (tests advance a clock). */
     private val sleep: (Long) -> Unit = Thread::sleep,
@@ -139,12 +139,12 @@ class FullScanWalker(
             truncated = true
             return
         }
-        // §25.3.4: the names of a folder that changed within X are looked up X after its listing, not before.
+        // The names of a folder that changed within X are looked up X after its listing, not before.
         val wait = looks.namesSafeAt(dir, listedAt) - looks.now()
         if (wait > 0) sleep(wait)
         if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
-        // Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of
+        // Two entries with the same name in one listing count one unread (one of
         // them is not the file it names); the file the name opens is walked once.
         val distinct = names.distinct()
         if (distinct.size < names.size) {
@@ -210,7 +210,7 @@ class FullScanWalker(
             return
         }
         val child = File(again.dir, name)
-        // Decisions-7 §30.3 (c9adc81 changed): a name read empty and open is looked up too, once per pass, as every
+        // C9adc81 changed: a name read empty and open is looked up too, once per pass, as every
         // name the walk reaches: a pass that skipped a file it knows is there could not be called complete.
         val attributes = attributes(again, name, child) ?: return
         when {
@@ -260,7 +260,7 @@ class FullScanWalker(
     /**
      * [child]'s own attributes, never through a link. Null when they cannot be read: silently when it vanished since
      * its folder was listed (its [name] is no longer in the folder's proof listing, [again]), else said by [unlisted]
-     * (§38.2: a name a listing gave that cannot be opened is unread, never gone).
+     * (a name a listing gave that cannot be opened is unread, never gone).
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not walked», never a failed pass.
     private fun attributes(

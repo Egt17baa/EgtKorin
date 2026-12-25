@@ -12,7 +12,7 @@ data class WatchedRoot(
 
 /**
  * What is watched (spec Plan 5b §5.4, «Qué se vigila»): `Download` of the primary shared storage, two levels deep, and
- * the folders of [MESSAGING] that exist (director decisions-7 §12.3). A folder that does not exist, or cannot be read
+ * the folders of [MESSAGING] that exist. A folder that does not exist, or cannot be read
  * ([roots]' `exists`), is not watched. At most [MAX_DIRS] folders: the rest go to the 15-minute check
  * ([WatchCoverage.overflow]).
  *
@@ -37,8 +37,8 @@ object WatchedFolders {
     val KNOWN_SUBFOLDERS: List<String> = listOf("Telegram", "Signal")
 
     /**
-     * Folders watched when they exist, relative to the primary storage (depth 0): the messaging candidates of the plan
-     * (director decisions-7 §12.3), by path only.
+     * Folders watched when they exist, relative to the primary storage (depth 0): the messaging candidates of the plan,
+     * by path only.
      */
     val MESSAGING: List<String> =
         listOf(
@@ -62,8 +62,8 @@ object WatchedFolders {
     fun required(primary: File): List<WatchedRoot> = listOf(WatchedRoot(File(primary, DOWNLOADS), DOWNLOADS_DEPTH))
 
     /**
-     * The messaging folders that [exists] says are there now: the watch reads them again at every walk (review NR3-1,
-     * director decisions-7 §15.1), so one that appears is watched and one that is gone is no gap.
+     * The messaging folders that [exists] says are there now: the watch reads them again at every walk (review NR3-1),
+     * so one that appears is watched and one that is gone is no gap.
      */
     fun messaging(
         primary: File,

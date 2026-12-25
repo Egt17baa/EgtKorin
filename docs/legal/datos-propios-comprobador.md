@@ -29,7 +29,7 @@
      - el dominio sirve la web de la propia marca;
      - una página o dirección del titular, bajo un dominio ya oficial, lleva al dominio: lo lista o lo enlaza como sitio
        del titular, redirige a él, o carga o declara direcciones que están bajo él;
-     - un **registro público de infraestructura que controla el titular** (director §133.3): la zona del dominio la
+     - un **registro público de infraestructura que controla el titular**: la zona del dominio la
        responden servidores de nombres que están bajo un dominio oficial de la marca, o los mismos servidores propios del
        titular que responden un dominio oficial; o un certificado de los registros públicos de certificados, emitido
        para el titular o con un dominio oficial como nombre principal, cubre a la vez un dominio oficial y el dominio.
@@ -48,7 +48,7 @@
      Que el dominio sirva, por https y sin redirección a otro dominio, el mismo **fichero de asociación de
      aplicaciones** (`/.well-known/assetlinks.json` o `apple-app-site-association`) que un dominio oficial **no basta
      por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con uno de los registros
-     públicos de infraestructura de arriba, y la fila dice los dos (director §129.4 y §133.6).
+     públicos de infraestructura de arriba, y la fila dice los dos.
    - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
      proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
      mensual.
@@ -79,7 +79,7 @@
    página pública del registro. La fila dice de qué tipo se trata y solo qué se vio. Un nombre que figura en una fuente
    de acortadores o de alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial,
    salvo que sea un sitio propio del titular cuya función no es alojar páginas, ficheros ni enlaces cortos de otros; en
-   ese caso su fila lo dice (director §132.2 y §133.4). Bajo un homónimo, esa marca no da señal por el nombre del
+   ese caso su fila lo dice. Bajo un homónimo, esa marca no da señal por el nombre del
    dominio; un homónimo nunca es oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no
    es ninguna valoración de nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
@@ -89,7 +89,7 @@
    oficiales, en texto; ningún logotipo, emblema, escudo, color ni icono, ni aquí ni en la app, que nunca habla en
    nombre de una entidad. Cuando un titular publica su propia lista de webs, sus dominios entran con esa página como
    fuente: para Google, todos los de su lista de dominios de búsqueda (`www.google.com/supported_domains`; el
-   lector admite 256 dominios por marca, director §128.2). Un servicio que forma parte de una administración figura con el dominio registrable de
+   lector admite 256 dominios por marca). Un servicio que forma parte de una administración figura con el dominio registrable de
    esa administración (`gencat.cat`, `comunidad.madrid`), salvo que ese dominio aloje páginas de terceros.
 9. **Petición de una entidad para salir de la lista:** por la vía formal del punto 7; se estudia, sin retirada
    previa, porque esta lista no es una lista de peligro: protege a la entidad y a quien recibe sus mensajes.

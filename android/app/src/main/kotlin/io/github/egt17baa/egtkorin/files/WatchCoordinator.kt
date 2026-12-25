@@ -33,7 +33,7 @@ interface WatchRun {
     fun refresh() = Unit
 }
 
-/** What `FileWatchService`'s ongoing notification says (decisions-7 §30.1): true in every state the service runs. */
+/** What `FileWatchService`'s ongoing notification says: true in every state the service runs. */
 enum class ServiceNotice { WATCHING, ACCESS_UNKNOWN, STOPPED_PERIODIC_ON, STOPPED }
 
 /** Starts `FileWatchService`; throws when Android refuses (`ForegroundServiceStartNotAllowedException`). */
@@ -58,8 +58,8 @@ interface PeriodicCheck {
  * longer be read** stops the watchers at once through [StorageAccessMonitor.onRevoked] (`StorageAccess.check`; the
  * coverage is then none and the mode no longer real time); while it cannot be read the owner is not decided again
  * ([evaluate] waits for a read, so who owns the watch and whether its service is wanted stay as they were: the
- * service is kept, with no watcher, and its notification says the access could not be read, [serviceNotice],
- * decisions-7 §30.1; the next read that succeeds, at the latest the 15-minute check's, decides again and starts the
+ * service is kept, with no watcher, and its notification says the access could not be read, [serviceNotice];
+ * the next read that succeeds, at the latest the 15-minute check's, decides again and starts the
  * watchers) and the services that announce themselves, and decides with [WatchPlan.owner]:
  *
  * - **FILTER**: the running VPN service ([filterAttached]) hosts the watch ([newRun]) and its ongoing notification says
@@ -127,7 +127,7 @@ class WatchCoordinator(
     private val noticeState = MutableStateFlow(ServiceNotice.STOPPED)
 
     /**
-     * What `FileWatchService`'s ongoing notification says now (decisions-7 §30.1, re-review NI-2): [ServiceNotice.WATCHING]
+     * What `FileWatchService`'s ongoing notification says now (re-review NI-2): [ServiceNotice.WATCHING]
      * only while the service hosts a run that watches `Download`; [ServiceNotice.ACCESS_UNKNOWN] while the last read of
      * the access failed; otherwise stopped, with the 15-minute check said only while it is known to be enqueued.
      */
@@ -269,7 +269,7 @@ class WatchCoordinator(
     private fun evaluate() {
         val s = current ?: return
         // Unknown: the owner is not decided again until the next read (the watchers were stopped by onRevoked; the
-        // service, if it runs, is kept and says the access could not be read: [publishNotice], decisions-7 §30.1).
+        // service, if it runs, is kept and says the access could not be read: [publishNotice]).
         val granted = accessNow ?: return
         val stuck = filters.isNotEmpty() && filters.values.all { it.stuck }
         val owner =
@@ -323,7 +323,7 @@ class WatchCoordinator(
     }
 
     /**
-     * Decisions-7 §30.1: the service's notification is true in every state the service runs. «Revisando…» only while
+     * The service's notification is true in every state the service runs. «Revisando…» only while
      * the service hosts a run that watches `Download` (review m-2 of lane 2); an access whose last read failed says so
      * (the watchers were stopped by [StorageAccessMonitor.onRevoked], and the service is kept: Android may refuse to
      * start it again from the background); any other state (not attached yet, a run that could not start, watches
@@ -333,7 +333,7 @@ class WatchCoordinator(
         // m-2 of lane 2: the text names `Download`; only a required root (`Download`) is ever missing, so a run that
         // watches only a messaging folder while `Download` is missing does not say «Revisando… Descargas».
         fun downloadsWatched(c: WatchCoverage) = c.watched.isNotEmpty() && c.missing.isEmpty()
-        // Lane B review m4 (director §52): the filter's suffix names `Download` too, under the same condition.
+        // Lane B review m4: the filter's suffix names `Download` too, under the same condition.
         filterHostingState.value = runHolder == WatchOwner.FILTER && downloadsWatched(coverageState.value)
         noticeState.value =
             when {
@@ -366,7 +366,7 @@ class WatchCoordinator(
             if (!coverageState.value.complete) run?.let { contained("watch refresh") { it.refresh() } }
             return
         }
-        // R-111 (director decisions-7 §33.3): the old run's observers are stopped before the new run creates any. The
+        // The old run's observers are stopped before the new run creates any. The
         // platform shares one inotify descriptor per process; in the other order every folder would go deaf at once.
         stopRun()
         val next = holder?.let { contained("watch start") { newRun() } }

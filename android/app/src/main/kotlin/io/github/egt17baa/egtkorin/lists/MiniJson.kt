@@ -23,7 +23,7 @@ internal object MiniJson {
 
     /**
      * Whether every surrogate in [s] is paired, as `serde_json` (the engine) requires: a `\u` escape can name half a
-     * pair, which is not a Unicode string (decisions-7 §18.4).
+     * pair, which is not a Unicode string.
      */
     private fun paired(s: CharSequence): Boolean {
         var k = 0

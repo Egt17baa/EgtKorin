@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Only the process named exactly as the package is the app (Plan 5c Task 21b, director decisions-7 §87.2.1): in
+ * Only the process named exactly as the package is the app (Plan 5c Task 21b): in
  * `:scan`, `:analyzer` (either of its names) or any other process the application does nothing and has no graph.
  */
 @RunWith(RobolectricTestRunner::class)

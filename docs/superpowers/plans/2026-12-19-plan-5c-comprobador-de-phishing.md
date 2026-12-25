@@ -33,21 +33,21 @@ sanitizador, la aprobó el titular el 2026-12-18; §13.5, el QR con la cámara, 
 2026-12-11 (las trece, con su decisión del titular del 2026-12-11), no publicados (`docs/legal/fuentes-de-datos.md`
 §10.7); sus condiciones están en ese documento (§4.1, §4.2, §4.8, §10.1 y §11). Reglas de datos:
 `docs/legal/fuentes-de-datos.md`. Invariante y lista
-adversarial: `.superpowers/director/arquitectura.md`. Deuda con casa en el 5c:
+adversarial: un documento privado. Deuda con casa en el 5c:
 `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md` (5C-01, 5C-02, CORE-P06, CORE-P08, CORE-P09, CORE-P28;
-CORE-P05 ya está cerrada). Riesgos: `.superpowers/director/registro-de-riesgos.md` (R-20 a R-24, R-127 a R-137). Nueva
+CORE-P05 ya está cerrada). Riesgos: un documento privado (R-20 a R-24, R-127 a R-137). Nueva
 C0.2 y veredicto de ScamSniffer, NetAPI y AdGuard: dictamen del abogado del 2026-12-20. Lista de popularidad (CrUX),
 reglas 1 a 7, canal de avisos y apps de monitorización: segundo dictamen del 2026-12-20. **Enmienda 69 (§76): esos dos
 dictámenes y el de Tranco no se suben nunca**; su parte pública está en `docs/legal/fuentes-de-datos.md` §10 (Tarea 1)
-y el texto entero solo en `.superpowers/director/` (ignorado por git). La tercera ronda se retiró del árbol el
+y el texto entero solo en un documento privado (ignorado por git). La tercera ronda se retiró del árbol el
 2026-12-22 y tampoco se publica (§10.7 del mismo documento). Quien ejecute una tarea lee también la sección de la spec y
 del dictamen que cita.
 
-**Enmienda del 2026-12-20 (vinculante):** dictamen del director `decisions-7.md` §63 sobre este plan (1f375ae) y la
+**Enmienda del 2026-12-20 (vinculante):** la decisión del proyecto sobre este plan (1f375ae) y la
 respuesta del titular **O2** «Sí, retenerla» (una fuente cuya licencia no se puede comprobar durante 14 días seguidos
 se retiene hasta revisarla, con el suelo por tipo del §63.3).
 
-**Enmienda 64 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §64 sobre la enmienda c948d3d, el
+**Enmienda 64 (2026-12-20, vinculante):** la decisión del proyecto sobre la enmienda c948d3d, el
 dictamen del abogado sobre C0.2 y cuatro órdenes del titular que **sustituyen a la respuesta O1** («Dejarlas fuera de la
 V1»); la primera, resumida; las otras tres, literales:
 - el titular pidió un dictamen sobre tres fuentes (estado: `docs/legal/fuentes-de-datos.md`; cita retirada de aquí el 2026-12-22);
@@ -61,7 +61,7 @@ dictamen); NetAPI **fuera para siempre**, como fuente de amenazas y como lista d
 falsos positivos** en el canal (Tareas FP-1 a FP-6, §64.6): **la precisión va antes que la cobertura** en toda lista
 de peligro. Las Notas al director dicen dónde quedó cada punto.
 
-**Enmienda 65 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §65 (segundo dictamen del abogado,
+**Enmienda 65 (2026-12-20, vinculante):** la decisión del proyecto (segundo dictamen del abogado,
 apps de monitorización, canal de avisos totalmente automático, lectura de la enmienda 64) y §66 (medición FP-0,
 retirada de la lista `malware` publicada, fallo fuente por fuente, prevención). Decisiones del titular del 2026-12-20,
 literales:
@@ -79,7 +79,7 @@ de peligro queda solo `cert-polska` (`confirmed`); `shadowwhisperer-malware`, `s
 FP-2 a FP-4 y FP-6). `lists.yml` sigue **desactivado** hasta que el control esté en el mismo commit que lo reactive
 (elemento de la puerta de salida, FP-6). La retirada en `main` (§66.1) la lleva el coordinador fuera de este plan.
 
-**Enmienda 66 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §69 (tercera ronda del abogado, no
+**Enmienda 66 (2026-12-20, vinculante):** la decisión del proyecto (tercera ronda del abogado, no
 publicada: `docs/legal/fuentes-de-datos.md` §10.7; FP-0b; categoría sin lista; enmienda 65 aceptada con la guarda de (i)
 y la condición de (j)) y §70 (PR #4, las respuestas del titular). Respuestas y orden del titular del 2026-12-20,
 literales:
@@ -96,32 +96,32 @@ faltar por no nombrarla el manifiesto firmado instalado, y entonces se dice en l
 22); nuevas Tareas 0c (traer `main` tras el PR #4) y 0d (`EngineSmokeTest` sin contar listas). Las Notas al director
 dicen dónde quedó cada punto.
 
-**Enmienda 67 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §72 (enmienda 66 aprobada con cuatro
+**Enmienda 67 (2026-12-20, vinculante):** la decisión del proyecto (enmienda 66 aprobada con cuatro
 cambios): todo lector del manifiesto acepta `withheld` (FP-3, FP-5b, FP-7); las retenciones se dividen por motivo y
 una sospecha sobre los datos de hoy que dejaría un tipo bajo su suelo **hace fallar la compilación** en vez de dejar
 el tipo fuera (FP-3); un conjunto revisado que cambia arriba **ya no retiene** la fuente: una marca por entrada
 revisada (FP-2, Tarea 16; revoca la decisión (e)); el merge de `main` se comprueba antes de guardarse y se revisa por
 su `--stat` (Tarea 0c).
 
-**Enmienda 68 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §73.3 (enmienda 67 aprobada con tres
+**Enmienda 68 (2026-12-20, vinculante):** la decisión del proyecto (enmienda 67 aprobada con tres
 correcciones de una línea): la marca cubre la entrada y su línea (FP-2); las seis entradas de esa revisión no
 llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo de la revisión una a una no se sube
 (Tarea 16); y una frase en el manual (FP-5d).
 
-**Enmienda 69 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §75.3 y §76.
+**Enmienda 69 (2026-12-20, vinculante):** la decisión del proyecto.
 `dictamen-c02-tres-fuentes.md`, `dictamen-c02-ronda2.md` y `dictamen-residuo-tranco.md` **no se suben nunca, ni
 enteros ni tachados** (nombran a terceros con un juicio); la tercera ronda se retiró del árbol el 2026-12-22. Lo que
 el público necesita va a `docs/legal/fuentes-de-datos.md`: **§10** (C0.2 literal, condiciones de CrUX, regla de las
 apps de monitorización sin nombrar vendedores, veredictos con totales, condiciones de Tranco y una nota con los
 dictámenes no publicados y su SHA-256), **§11** (fichas de las fuentes nuevas) y **§12** (método de los datos
 propios). **Correspondencia en todo el plan:** una cita «dictamen del abogado §x», «dictamen de C0.2 §x» o
-«segundo dictamen §x» se **lee** en `.superpowers/director/dictamen-c02-tres-fuentes.md` o
-`.superpowers/director/dictamen-c02-ronda2.md` (solo una sesión privada) y lo que se **escribe** en el repositorio
+«segundo dictamen §x» se **lee** en un documento privado o
+un documento privado (solo una sesión privada) y lo que se **escribe** en el repositorio
 remite a la sección de `fuentes-de-datos.md` que se nombra junto a la cita (§10 si no se nombra otra). Nuevas reglas
 fijas en las Restricciones globales.
 
-**Enmienda 70 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §80 sobre la revisión del abogado de
-`fuentes-de-datos.md` (`.superpowers/director/dictamen-revision-fuentes-2026-12-20.md`: **privada, no se sube nunca**,
+**Enmienda 70 (2026-12-20, vinculante):** la decisión del proyecto sobre la revisión del abogado de
+`fuentes-de-datos.md` (un documento privado: **privada, no se sube nunca**,
 §76; del repositorio y de este plan solo pueden salir los textos de sustitución de su columna «Corrección», y el de
 M-17 sin nombres). Decisiones del titular del 2026-12-20, literales:
 - D1 (uBlock `badware` en la V1): «Fuera de la V1»;
@@ -142,14 +142,14 @@ para un tipo de peligro; **lo que la CI imprime o sube es publicación** (R-143)
 reclamación formal vale contra toda fuente y no caduca (R-136); la revisión de los avisos que siguen listados es
 **mensual**; nuevas **Tarea 1b** (correcciones de `fuentes-de-datos.md`, dos commits; puede empezar ya) y **Tarea
 23b** (la frase de coincidencia nombra las fuentes del manifiesto, R-144). Tarea 0d-bis **hecha** (6bc26e9, 4ecfcfe).
-**Correcciones del director, §81 (aprobada con ocho):** el commit 2 de la Tarea 1b se sube cuando exista; `check_echap`
+**Correcciones del proyecto (aprobada con ocho):** el commit 2 de la Tarea 1b se sube cuando exista; `check_echap`
 conserva las comprobaciones de hoy que valen para `hashes`; la referencia pública de una línea por reclamación formal
 es neutra (`retirada:`) (Enmienda 73, §94.5: la misma forma para toda retirada del proyecto.); un hash truncado no es anonimato; **nueva Tarea 0e** (un flujo de listas solo de prueba en la
 rama, antes de FP-R); el commit 1 de la Tarea 1b saca del árbol el dictamen del 2026-12-06; la Tarea 25 pasa el §76 por
 todos los dictámenes publicados; las fuentes de `hosting` llevan `growth_alarm`.
 Las Notas al director dicen dónde quedó cada punto.
 
-**Enmienda 71 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §87 (el QR con la cámara en directo),
+**Enmienda 71 (2026-12-20, vinculante):** la decisión del proyecto (el QR con la cámara en directo),
 §82.2 (dos condiciones de la Tarea 0e), §85 (la pasada del §76 más ancha), §86.3 (qué significa `fuzz-smoke`) y §88
 (primera ejecución de la Tarea 0e aceptada; puerta Rust local; m2 de FP-R). Decisiones del titular del 2026-12-20,
 literales:
@@ -168,7 +168,7 @@ línea de Permisos de las Restricciones globales, la Tarea 19 (textos del permis
 privacidad), la Tarea 21 Paso 3, la Tarea 22 (botón «Escanear QR» y permiso al tocar), la Tarea 23 (una prueba), la
 Tarea 24 (cámara en el emulador y qué filas la tienen) y la Tarea 25 (puerta de la V1, D1, lista R). **Pliegues:**
 las dos condiciones del §82.2 quedan **registradas y hechas** en la Tarea 0e, cuya primera ejecución aceptó el
-director (§88.1: R-146 cerrado); la pasada del §76 de la Tarea 25 Paso 3 cubre todo `docs/`, `README.md` y `NOTICE`
+director (R-146 cerrado); la pasada del §76 de la Tarea 25 Paso 3 cubre todo `docs/`, `README.md` y `NOTICE`
 (§85.4); **`fuzz-smoke` solo corre con el disparo manual de `core`, nunca en un push** (`core.yml:267`; §86.3,
 R-150), y todo paso o fila del plan que lo nombra se lee así; la **regla m2** (§88.4) entra en FP-7 y en FP-6 Paso 5;
 la **puerta Rust local** (§88.2) entra en las Restricciones globales; la pregunta abierta de la merma y el suelo sin
@@ -176,8 +176,8 @@ la **puerta Rust local** (§88.2) entra en las Restricciones globales; la pregun
 seco (§88.1). **Dos decisiones del coordinador en la revisión de la Tarea 9** (`review-t9.md`): la contraseña wifi
 (`P`) se quita de **toda** la salida de `classify_qr`, en cualquier forma que lleve una marca `WIFI` (Tarea 9), y
 `fields` puede repetir claves, así que el JSON de la Tarea 10 escribe listas y la Tarea 20 lee
-`Map<String, List<String>>`. El diff de esta enmienda va al director antes del merge; las Tareas 9 a 20 no esperan.
-**Correcciones del director, §89 (aprobada con tres):** (1) la spec y el plan públicos no describen la otra app del
+`Map<String, List<String>>`. El diff de esta enmienda va a revisión antes del merge; las Tareas 9 a 20 no esperan.
+**Correcciones del proyecto (aprobada con tres):** (1) la spec y el plan públicos no describen la otra app del
 titular: sus palabras quedan solo en este bloque (y en el §10 de la spec), en lo demás «decisión del titular del
 2026-12-20», y el material de referencia va al prompt privado de la Tarea 21b (la puerta se llama `LiveQrScan`); (2)
 una contraseña wifi quitada que contiene una dirección da el problema sin contenido `wifi_password_holds_address` y el
@@ -185,7 +185,7 @@ resultado nunca es el limpio (Tareas 9, 10, 19, 20, 22); (3) cámara por fila: 3
 `virtualscene`, 36 `none`, en su propio commit (Tarea 24 Paso 0b). Decisiones (s)–(w) confirmadas; (x) aceptada.
 Las Notas al director dicen dónde quedó cada punto.
 
-**Enmienda 72 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §90, a la orden del titular del
+**Enmienda 72 (2026-12-20, vinculante):** la decisión del proyecto, a la orden del titular del
 2026-12-20 de agilizar el proceso agrupando tareas. Cambian **solo** el párrafo «Orden de ejecución y dependencias» y
 el Plan de subidas; **ninguna tarea cambia de contenido**. Resultado: cuatro carriles en paralelo, R (Rust), S
 (scripts, datos, CI y documentos), C (Android) y L (abogado, sin código), cada uno con su orden de tareas; la **Tarea
@@ -194,8 +194,8 @@ crítica; las dependencias del plan, ninguna saltable; los lotes aceptados y rec
 en paralelo (puerta local completa sobre la cabeza integrada antes de cada subida, un titular por fichero común,
 revisión contra la cabeza donde aterriza); y la política de subidas: **una subida lleva todo lo revisado en todos los
 carriles en ese momento** y solo se hace cuando una tarea necesita evidencia que solo da la CI, o en un hito. El
-diff de esta enmienda va al director; lo que no es ambiguo empieza ya (R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L).
-**Correcciones del director, §91 y §92 (aprobada con tres; la Tarea 21b cambia por orden del director):** (1) las
+diff de esta enmienda va a revisión; lo que no es ambiguo empieza ya (R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L).
+**Correcciones del proyecto (aprobada con tres; la Tarea 21b cambia por orden del director):** (1) las
 filas 3 a 5 del Plan de subidas se leen **elemento a elemento**: cada elemento, en la primera subida que lleve la
 tarea que lo produce; una fila se cumple cuando se leyeron todos; cada subida se lee además con lo que corre siempre;
 (2) **un commit cuya subida espera una lectura del abogado no se integra en `plan-5c`**: él y lo construido encima se
@@ -211,7 +211,7 @@ del carril L de los textos de la cámara antes de la 21b**, en lugar de «19 ant
 primera matriz que lleve la 21b y dos elementos más en D1.
 Las Notas al director dicen dónde quedó cada punto.
 
-**Enmienda 73 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §93 (señales del mensaje para las
+**Enmienda 73 (2026-12-20, vinculante):** la decisión del proyecto (señales del mensaje para las
 estafas por SMS) y §94 (fichero del carril L del abogado). Orden del titular del 2026-12-20; se cita solo
 (§95.1): «tenemos que estar preparados para el phishing y las estafas más que nunca, total prioridad en eso por
 favor».
@@ -229,7 +229,7 @@ nada, fuentes de phishing con cobertura española (§93.4, R-154). Del §94: «W
 malware»; un solo código `hosting` con un texto conjunto; «Peligro» dice fuente y fecha (`check_list_sources`, lector
 de la 23b); `lists_phishing_scope` con una prueba que fija las fuentes de phishing; la nota técnica de T7; y el punto
 (5), **pendiente del abogado** (para la subida de FP-5c y FP-5d, no para los carriles). La ruta crítica no cambia.
-**Correcciones del director, §95:** (1) **ningún fichero comprometido escribe el nombre de una entidad real dentro de
+**Correcciones del proyecto:** (1) **ningún fichero comprometido escribe el nombre de una entidad real dentro de
 un mensaje de estafa fabricado** (§95.1): los corpus y la prueba de oro del motor usan marcas inventadas con ficheros
 de marcas de prueba; la prueba de oro sobre los datos reales la mueve `marcas.json` (para cada marca, la redacción del
 titular con su nombre y un parecido de su `token` en un acortador de prueba nunca da `NoMatch`), y una aserción
@@ -246,7 +246,7 @@ público promete los 7 días; límite en la lista R; el texto (d) cambia las ref
 se integra **antes de que empiece FP-1**; (4) **§95.5:** nada entra; `et-open-phishing` se mide primero; el titular **ha
 decidido pedir a INCIBE autorización escrita** (la redacta el abogado, sale del buzón del proyecto; solo vale escrita y
 cubriendo la redistribución en la lista pública firmada y en la app, y la revocación): pendiente, no bloquea nada.
-**Correcciones 2 del director, §96 (73 aprobada; 72, 73 y sus correcciones se integran juntas antes de FP-1):** (1)
+**Correcciones 2 del proyecto (73 aprobada; 72, 73 y sus correcciones se integran juntas antes de FP-1):** (1)
 ningún texto comprometido empareja una entidad o un servicio real con el ejemplo de estafa del titular:
 `must_have_brands_are_in_marcas` sobre `MUST_HAVE_BRANDS`, una lista neutra de ids (Tarea 14); `tr.ee` sigue en los
 acortadores imprescindibles, sin razón al lado; (2) `watchdog_relisted` lee `source-counts.json` por `read_release`
@@ -315,7 +315,7 @@ Las Notas al director dicen dónde quedó cada punto.
   enmienda 71), `com.journeyapps:zxing-android-embedded` **4.3.0** (Tarea 21b), cada una con versión fijada por hash y
   en la vigilancia de vulnerabilidades (`dependencies.yml`, que lee `verification-metadata.xml`). El `core` 3.4.1 que
   trae el POM de 4.3.0 se **fuerza** al pin de C4 (`strictly`, Tarea 21b); ninguna otra pieza que resuelva esa
-  dependencia entra sin pasar por el director (§87.3). **No aprobados y prohibidos sin decisión del usuario:** `url`, `publicsuffix`/`psl`/`addr` (además
+  dependencia entra sin pasar por el director. **No aprobados y prohibidos sin decisión del usuario:** `url`, `publicsuffix`/`psl`/`addr` (además
   el dictamen §4.4 exige uno nominativo: datos MPL dentro de un crate), `unicode-normalization`, `unicode-script`,
   `regex`, cualquier crate YAML, `hickory-dns` (es de la V2), cualquier canario o SIEM local. Usar un crate indirecto
   (p. ej. `icu_*`) directamente lo convierte en directo: prohibido. Una candidata se anota «necesita aprobación del
@@ -532,7 +532,7 @@ Entradas que la spec no nombra y que más morderán a quien use el comprobador; 
    Tarea 22, `camera_error_falls_back_to_picker`; Tarea 24, `camera_held_by_another_app_falls_back_to_picker`,
    `killing_scan_process_mid_scan_keeps_protection_up`.
 
-## Notas al director: cómo quedó cada una (dictamen `decisions-7.md` §63, 2026-12-19; titular O2 y órdenes del 2026-12-20; dictámenes §64, §65, §66, §68.2, §69 y §70)
+## Notas al director: cómo quedó cada una (dictamen del proyecto, 2026-12-19; titular O2 y órdenes del 2026-12-20; dictámenes §64, §65, §66, §68.2, §69 y §70)
 
 Las diez notas de la tabla del §63.1, con su resolución y dónde está en el plan.
 
@@ -593,7 +593,7 @@ Menores, coste de CI, primera matriz con `nonutf8-nd`, o-3, R-04) → Restriccio
 - **§64.1** puntos abiertos: Tarea 0b confirmada; un rojo de la Subida 1 se depura con sus artefactos y va al
   director, **sin segunda ejecución de la matriz sin su palabra** → Plan de subidas. `ANALYZER_REPLY_VERSION = 1` y el
   mapa A–H, confirmados (sin cambios). `HOLD_AFTER_DAYS = 14` fijo → Tarea 18. Coste: además el **pico absoluto de
-  memoria nativa** en MiB sobre el reposo; **más de 96 MiB va al director** con las cifras → Tarea 24 Paso 4. D1 gana
+  memoria nativa** en MiB sobre el reposo; **más de 96 MiB va a revisión** con las cifras → Tarea 24 Paso 4. D1 gana
   **una comprobación cronometrada** con las listas reales en el móvil del titular → Tarea 25 Paso 4.
 - **§64.2** Tarea 21: **C1** (R-134, Importante) ningún resultado de una lectura de QR toca `unavailableStreak` ni
   `pausedUntil`; **C2** `releaseIfIdle()` al acabar la lectura; **C3** dos pasadas de ZXing en el mismo plazo,
@@ -627,10 +627,10 @@ se publica (FP-2); (b) la comprobación de salida de FP-4 es una **segunda imple
 la de Rust, con vectores compartidos; (c) los dominios oficiales de `marcas.json` protegen `ads`/`trackers` en la
 compilación con la semántica de hoy de nunca bloquear (exacto y padres), **sin** copiarlos a `never-block.txt` (lo que
 cubriría en tiempo de ejecución todos sus subdominios contra anuncios y rastreo, `engine.rs:212-232`); **(d), como la
-cambió el director (§65.4):** «no se puede preguntar la fecha hoy» no es «la fuente no tiene fecha»: si la consulta
+cambió el director:** «no se puede preguntar la fecha hoy» no es «la fuente no tiene fecha»: si la consulta
 falla, la compilación usa la fecha anotada en la release anterior (`source-counts.json`, campo `upstream_changed_at`)
 y, sin ella, **falla** (no se publica nada); solo una fuente que de verdad no tiene fecha (ni API de commits ni
-`Last-Modified`) se retiene (FP-2); (e) **revocada por el director (§72.3, enmienda 67)**, y su sustituto (marcas
+`Last-Modified`) se retiene (FP-2); (e) **revocada por el director (enmienda 67)**, y su sustituto (marcas
 por entrada) **retirado con el §72.3 por la enmienda 70** (D1: no hay conjunto revisado en la V1); (f) sin
 cuentas por fuente de la release anterior, la alarma de crecimiento solo aplica el tope absoluto y las notas lo dicen;
 (g) la entrada `publicsuffix-list` pasa de la Tarea 15 a FP-1 y `cross_check_sources.py` de la Tarea 15 a FP-4 (las
@@ -777,7 +777,7 @@ Tarea 1b commit 1; (7) pasada del §76 por personas y proyectos → Tarea 25 Pas
 **Dictamen §87 (enmienda 71, el QR con la cámara)** y su sitio:
 - **Decisión del titular del 2026-12-20** (sus palabras, solo en el bloque «Enmienda 71» de la cabecera y en el §10
   de la spec) → cabecera, spec §1, §3, §4, §8, §9, §10 y §13.5 (historia conservada).
-- **§87.1** `:scan` (ni `:analyzer` ni el principal; si la biblioteca no puede, vuelve al director) → Tarea 21b,
+- **§87.1** `:scan` (ni `:analyzer` ni el principal; si la biblioteca no puede, vuelve a revisión) → Tarea 21b,
   Arquitectura, Restricciones globales (Procesos).
 - **§87.2**, cada condición con sus pruebas (los nombres, en la Tarea 21b y donde se dice):
   (1) solo el principal construye el grafo → Tarea 21b `graph_is_built_only_in_the_main_process`,
@@ -899,7 +899,7 @@ parece una dirección):** la «señal sin contenido» es un problema nuevo del m
 (código `wifi_password_holds_address`, sin `part` ni texto): un problema hace `complete` falso y el nivel nunca es
 `NoMatch` (`Unchecked`, «No se pudo comprobar del todo»; con una «Precaución», `CAUTION_INCOMPLETE`; «Peligro» sigue
 «Peligro»), que es el nivel existente que dice «no comprobado del todo». Tareas 9, 10, 19, 20 (R-04) y 22.
-**Confirmadas por el director (§89.1):** (s), (t), (u), (v), (w); (x) aceptada tal cual (si el gancho de la 4.3.0 no
+**Confirmadas por el director:** (s), (t), (u), (v), (w); (x) aceptada tal cual (si el gancho de la 4.3.0 no
 existe, el informe del Paso 0 lo dice y el director decide qué afirma `camera_held_by_another_app…`).
 
 **Qué espera a quién (enmienda 66; FP-2, FP-3, Tarea 16 y 0c ya no esperan a los cambios del §72):**
@@ -1006,14 +1006,14 @@ ORD-4405 con o-3). Skills: `desarrollo-movil-senior`.
 
 - [ ] **Paso 1: Traer el cierre del 5b** (controlador): `git merge --no-ff fin4` en `plan-5c` (lleva `7d4eecd`). Se
   espera sin conflictos (el 5c solo ha añadido `docs/superpowers/plans/` y `.superpowers/`); un conflicto se para y
-  va al director. Las tareas abiertas en otros worktrees (Tarea 0) se integran después sobre esta base.
+  va a revisión. Las tareas abiertas en otros worktrees (Tarea 0) se integran después sobre esta base.
 - [ ] **Paso 2: Límite 12 para la V1 (primer commit de documentos del 5c).** En `docs/android.md`, punto 12: «solo
   para el cierre del 5b, hasta que el titular lo confirme para la V1 (…)» pasa a «Aceptado para la V1 por el titular
-  el 2026-12-19 (decisiones 7 §63; registro R-101). Sin otra condición; el Plan 6 (lectura por MediaStore) distingue
+  el 2026-12-19 (registro R-101). Sin otra condición; el Plan 6 (lectura por MediaStore) distingue
   los dos casos.». En `informe-cierre.md` §10: la pregunta queda con su respuesta («Respuesta del titular,
   2026-12-19: sí, también para la V1»); en §6 (tabla de clases, columna de aceptación) y §13 (puertas) el 12 deja de
   figurar «hasta que usted responda». Verificar `python3 -m unittest discover -s scripts` (`test_docs_lists`). Commit
-  `docs: limit 12 accepted for V1 (owner, decisions-7 §63)`.
+  `docs: limit 12 accepted for V1 (owner)`.
 - [ ] **Paso 3: o-3, prueba que falla** en `scripts/test_realtime_matrix_h42.py`:
   `nonutf8_first_run_without_its_header_is_log_lost` (traza fabricada en la que falta la primera línea `case=` de la
   **primera** de las dos ejecuciones del caso no UTF-8 y está la de la segunda ⇒ la fila es `result=fail … log_lost` y
@@ -1046,7 +1046,7 @@ titular). Implementa el controlador. Skills: ninguna.
   `NOTICE`, `README.md`, la ficha de `shadowwhisperer-malware` de `docs/legal/fuentes-de-datos.md`,
   `scripts/test_data_files.py`, `scripts/test_fetch_sources.py` y `core/crates/korin-cli/tests/cli.rs`: se resuelven
   **quedándose con la retirada y con el texto del §6.2 del abogado**; cualquier otro conflicto, o uno en `Cargo.lock`,
-  para y va al director (la rama conserva `serde_json` 1.0.157 y `serde` 1.0.230; §70.2).
+  para y va a revisión (la rama conserva `serde_json` 1.0.157 y `serde` 1.0.230; §70.2).
 - [ ] **Paso 3: Verificar antes de guardar el merge:** `python3 -m unittest discover -s scripts` y `cd core && cargo
   test` dan los mismos resultados que antes del merge (lista de pruebas y su estado, guardada antes del Paso 2). Si
   una prueba cambia (p. ej. la cuenta de fuentes de `test_fetch_sources.py` o los tipos esperados de
@@ -1057,7 +1057,7 @@ titular). Implementa el controlador. Skills: ninguna.
 - [ ] **Paso 5: Revisión del merge:** `git diff HEAD^1 HEAD --stat` (lo que el merge trajo a la rama). **Defecto:**
   cualquier fichero fuera de `data/sources.json`, `NOTICE`, `README.md`, `docs/legal/fuentes-de-datos.md`,
   `scripts/test_data_files.py`, `scripts/test_fetch_sources.py` y `core/crates/korin-cli/tests/cli.rs`; en particular
-  un flujo de `.github/workflows/`, `Cargo.lock`, `android/` o `core/**/src`. Un defecto va al director antes de
+  un flujo de `.github/workflows/`, `Cargo.lock`, `android/` o `core/**/src`. Un defecto va a revisión antes de
   subir nada.
 
 ---
@@ -1182,7 +1182,7 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   entra en `data/sources.json` antes de este commit** (las Tareas 15–17 y FP-1 lo citan). Prueba
   `unpublished_opinions_are_not_in_the_repository` (por patrón de nombre, en `scripts/test_docs_lists.py`): **hecha**
   por el implementador de la Tarea 1. Commit `docs(legal): counsel's round 3 unchanged; conclusions of the unpublished
-  opinions in fuentes-de-datos (director §76)`.
+  opinions in fuentes-de-datos`.
 
 - [ ] **Paso 1: Fichas.** Pegar las del dictamen de revisión (cuatro) y redactar las del dictamen de ampliación con
   sus condiciones, más las filas del §2. Echap: la ficha de `echap-stalkerware-websites` cubre **solo** `websites`
@@ -1243,7 +1243,7 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   > medición, la fuente no entra. (Causa del 2026-12-20: las fuentes se aprobaron por su licencia y nadie midió lo que
   > contenían.)
 
-  (c) **§4.7 (apps marcadas por error), texto del director (§69.1: el canal de la V1 cubre solo dominios; sin la
+  (c) **§4.7 (apps marcadas por error), texto del director (el canal de la V1 cubre solo dominios; sin la
   promesa de confirmación humana); lo lee el abogado en la Tarea 19 y su subida espera esa lectura (§70.1):**
 
   > **App marcada por error.** Si desarrollas o distribuyes una app o un archivo que EgtKorin muestra como coincidencia
@@ -1267,7 +1267,7 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
 ### Task 1b: Correcciones de `fuentes-de-datos.md` tras la revisión del abogado (dos commits)
 
 **Por qué (§80.3):** revisión del abogado de `fuentes-de-datos.md` (0 críticos, 6 importantes, 18 menores; privada,
-§76: `.superpowers/director/dictamen-revision-fuentes-2026-12-20.md`) y decisiones D1–D6 del titular. Carril de
+§76: un documento privado) y decisiones D1–D6 del titular. Carril de
 documentos; **puede empezar ya**. Se copian **solo** los textos de sustitución entre comillas de su columna
 «Corrección»; **nunca** su columna «Problema» ni su anexo, ni en el documento, ni en un mensaje de commit, ni en un
 informe. Donde la revisión da un número de línea, el implementador busca el texto (las líneas son de `4b58757`).
@@ -1295,7 +1295,7 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
   - `scamsniffer-domains`, fila del §10.5 y ficha (M-15, D3): texto vigente en la ficha.
   - Ficha `blocklistproject` (M-15): texto vigente en la ficha.
   - Commit `docs(legal): neutral wording on third-party sources and the 2026-12-06 opinion out of the tree (counsel's
-    re-review I-5, M-15; director §81.4)`.
+    re-review I-5, M-15)`.
 - [ ] **Paso 2: Commit 2.** Cada punto con el texto de la revisión, literal:
   - **I-1 (D1):** fila del §2 de `ublock-badware`: veredicto «**fuera de la V1** (2026-12-20)»; su ficha y su fila del
     §10.5: texto vigente en la ficha; se quita del §10.8 el texto «Malware (`malware`)». (La línea de uBlock de
@@ -2035,7 +2035,7 @@ letra de la posición `len/2` (contando desde 0) escrita tres veces (`paquetix` 
     nivel `nomatch`), `scam_corpus_rows_carry_their_expected_codes` (§96.1.4: cada código de la columna `expected` está
     en algún elemento del mensaje; en el commit 2, los de las filas con `brand_named_elsewhere` o `brand_in_path`; en el
     commit 3, todos), `corpus_exceptions_each_name_a_director_ruling` (cada fila de `sms_corpus_exceptions.tsv`
-    lleva `director §<n>`; sin ella, roja), `corpus_sizes_meet_the_floor` (≥ 60 legítimos y ≥ 40 de estafa, ≥ 5 por
+    lleva `reviewed`; sin ella, roja), `corpus_sizes_meet_the_floor` (≥ 60 legítimos y ≥ 40 de estafa, ≥ 5 por
     clase).
   - Commit 3: `asks_action_delivery_pair_in_one_sentence`, `asks_action_each_class_has_its_case`,
     `asks_action_words_in_different_sentences_are_silent`, `asks_action_never_without_a_link`,
@@ -2050,10 +2050,10 @@ letra de la posición `len/2` (contando desde 0) escrita tres veces (`paquetix` 
   en un elemento cuyo host es oficial de una marca nombrada**; todo `part` ≤ `CheckLimits::part_bytes`.
 - [ ] **Paso 4: Verificar** la puerta Rust local (Restricciones globales) con el tercer cronómetro; **la puerta de los
   corpus** (§93.2): 0 señales nuevas en los legítimos y ningún `nomatch` en los de estafa. **Cada excepción se lista
-  y va al director**, que la acepta como límite escrito (fila en `sms_corpus_exceptions.tsv` con su `§`) o estrecha la
+  y va a revisión**, que la acepta como límite escrito (fila en `sms_corpus_exceptions.tsv` con su `§`) o estrecha la
   regla. **El revisor (Opus, esfuerzo alto) añade en la revisión diez mensajes legítimos y diez de estafa que el
   implementador no ha visto**, los pasa con el mismo arnés y da el resultado en su informe; un fallo o un acierto de
-  más ahí va al director; después el carril S los añade a los corpus. La puerta corre en el commit 2 (con las dos
+  más ahí va a revisión; después el carril S los añade a los corpus. La puerta corre en el commit 2 (con las dos
   señales) y otra vez en el commit 3.
 - [ ] **Paso 5: Commits** (los tres de arriba; el del carril S con los corpus, aparte).
 
@@ -2265,7 +2265,7 @@ en mayúsculas); entre ellas, las de `MUST_HAVE_BRANDS = ("correos", "seur", "mr
 `must_have_brands_are_in_marcas` en la 10b); **ningún dominio oficial puede estar en `data/acortadores.txt`,
 `data/alojamientos.txt` ni `data/alojamientos-exactos.txt`** (§96.1.5, prueba `brand_domain_is_not_a_shortener_or_hosting_entry`); `data/acortadores.txt` con los **diez imprescindibles** de FP-4 (`bit.ly`, `tinyurl.com`, `t.co`,
 `goo.gl`, `ow.ly`, `is.gd`, `cutt.ly`, `rebrand.ly`, `t.ly`, `tr.ee`), cada uno con su página del proveedor (uno sin
-ella va al director, no se deja fuera en silencio). **Commit 2, la ampliación:** marcas **en español primero**, cada
+ella va a revisión, no se deja fuera en silencio). **Commit 2, la ampliación:** marcas **en español primero**, cada
 una con dominios oficiales comprobados en su propia web como ya exige esta tarea: paqueterías, bancos, Agencia
 Tributaria, Seguridad Social, DGT, servicio de empleo, compañías de electricidad, gas y telecomunicaciones, operadores
 de ferrocarril y de aeropuertos, los metros de las grandes ciudades, los servicios de salud autonómicos y los cuerpos
@@ -2333,7 +2333,7 @@ compilación, FP-1; §66.2), todos tratados como sufijos; «cadena» = `E` y sus
 nunca más arriba. Reglas en este orden; una entrada sale por la **primera** que la toca, y esa es la que se anota.
 Una entrada quitada **no da nada** (ni alarma ni «Precaución»): no se convierte en otro tipo. Cada regla tiene una
 prueba en la que solo esa regla quita la entrada (quitar la regla la pone en rojo). FP-0 (la medición del analista)
-no es tarea de este plan; sus cifras llegan con el fallo del director (§65), que da los valores de FP-6.
+no es tarea de este plan; sus cifras llegan con el fallo del director, que da los valores de FP-6.
 **Enmienda 65:** FP-0 está hecha y fallada (§66; solo sus totales entran en el repositorio). Se añaden la Tarea FP-R
 (retiradas de fuentes, primer commit de datos del carril B), FP-5 pasa a ser FP-5a a FP-5d (§65.3) y la Tarea FP-7
 (categoría sin lista, app). Nada de este bloque usa IA («Nada de IA entonces»).
@@ -2345,7 +2345,7 @@ distinguir «la lista no viene en el manifiesto» de «falta».
 
 ### Task FP-R: Fuentes fuera de la V1 y Echap fuera de `malware`
 
-**Spec:** decisions-7 §66.2 (tabla), §65.1 punto 1; regla de las apps de monitorización (`fuentes-de-datos.md` §10; segundo
+**Spec:** la decisión del proyecto (tabla), §65.1 punto 1; regla de las apps de monitorización (`fuentes-de-datos.md` §10; segundo
 dictamen §5, privado); R-132, R-135, R-137; **§80.2.3 (I-3, M-6)**. **Primer commit de
 datos del carril B** (antes de la Tarea 1; no espera a Q2 ni a Q3; **después de la Tarea 0c**, §70.1). **Enmienda 70
 (§80.2.3, §80.4):** aún **no está hecha** (`data/sources.json` tiene las seis entradas) aunque el orden la ponía antes
@@ -2429,7 +2429,7 @@ es la misma.
 
 ### Task FP-1: Dominio registrable con la PSL real; reglas 1, 1b, 2 a 4 y 7; multiinquilino; grupo (c) estático
 
-**Spec:** decisions-7 §64.6 (reglas 1–4, 7; FP-1), §64.3 (AdGuard: PSL real), §66.2 (regla 1b, fichero de
+**Spec:** la decisión del proyecto (reglas 1–4, 7; FP-1), §64.3 (AdGuard: PSL real), §66.2 (regla 1b, fichero de
 multiinquilino), §65.3.5 (formato de la regla 7); dictamen del abogado §5.3.2, §5.3.4, §6 C0.2.c (públicos en `fuentes-de-datos.md`
 §10). Skills: Doctor Rust
 (`doctor-rust`).
@@ -2523,7 +2523,7 @@ hoy de nunca bloquear, **sin** subdominios y sin copiarlos a `never-block.txt`; 
   enmienda 70: `notice_own_data_sentence_covers_every_own_data_file` (cada fichero propio de `data/` casa con un
   patrón de la frase) y `subdomains_only_is_an_unknown_field`.
 - [ ] **Paso 1b: Fichero de multiinquilino, línea a línea.** Partida: el conjunto del director
-  `.superpowers/director/fp0-plataformas-medidas.txt`, **SIN VETAR** (lo midió el analista; no es una lista aprobada).
+  un documento privado, **SIN VETAR** (lo midió el analista; no es una lista aprobada).
   Cada candidato entra solo si la **página propia de la plataforma** (documentación, condiciones o página de
   producto, nunca una lista ajena) muestra que reparte subdominios a clientes distintos; URL y fecha en la línea. En la
   duda, fuera (una línea mala saca de la regla 5 los subdominios de una empresa). No son plataformas, por lo que se ve
@@ -2613,7 +2613,7 @@ compilación falla (`popularity_unusable <motivo>`); el control
 nunca se salta. `--popularity-pending` (decisión (a) de las Notas): la compilación corre sin la regla 5, el
 informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca** publica una compilación así.
 **Valores tras el §66 (FP-R ya quitó seis):** `cert-polska` recibe `confidence: "confirmed"` y `c02b_basis: {"via":
-"channel", "date": <día del commit>, "ref": "decisions-7 §66.2; FP-0", "measured": "fp0-medicion.md §2–§4 (totales)",
+"channel", "date": <día del commit>, "ref": "FP-0", "measured": "fp0-medicion.md §2–§4 (totales)",
 "definition_sha256": …}`; FP-6 completa los valores del director (alarmas).
 
 - [ ] **Paso 1: Pruebas que fallan** (§64.6): `name_within_first_million_is_removed`,
@@ -2678,7 +2678,7 @@ check_notice_covers.py}` y sus pruebas `scripts/test_{fetch_snapshot,check_notic
 // korin build: --hold <id>:<reason> (repeatable; reason: licence|gone|unverified|stale|stale_unknown|exclude_unreadable).
 // The build itself also holds: alarm (fp_alarm passed), growth (growth_alarm passed),
 // suffix_rules (more than 3 suffix rules removed by rule 1 or 5). (Amendment 70: no `over_reviewed_cap`.)
-pub enum HoldClass { Permission, Suspicion }   // amendment 67, director §72.2
+pub enum HoldClass { Permission, Suspicion }   // amendment 67, la decisión del proyecto
 pub fn hold_class(reason: &str) -> HoldClass;
 // Permission | decay: licence, gone, unverified, stale, stale_unknown.
 // Suspicion about today's data: alarm, growth, suffix_rules, exclude_unreadable.
@@ -2724,7 +2724,7 @@ Echap (§65.1 punto 2, hasta que el abogado dictamine su texto):**
 `echap-stalkerware-hashes` gana `"exclude_apps": {"column": "<columna del nombre de la app en samples.csv>",
 "names_from": "<URL de watchware.yaml de Echap>", "names_also": ["Traccar", "Bark"]}`; `fetch_sources.py` baja
 `watchware.yaml` y saca los nombres con un lector de líneas fijo (sin crate ni módulo YAML; el formato se comprueba
-en el fichero real en el Paso 1, y si no hay columna de app en `samples.csv` la tarea para y va al director); la
+en el fichero real en el Paso 1, y si no hay columna de app en `samples.csv` la tarea para y va a revisión); la
 compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres y cuenta las quitadas por app en
 el informe (FP-0 las cuenta); fichero ilegible o con cero nombres ⇒ `--hold
 echap-stalkerware-hashes:exclude_unreadable`. El crecimiento se mide frente
@@ -2827,7 +2827,7 @@ PSL y de las reglas 1, 1b, 2–5 y 7; cualquier resultado ⇒ salida 1, la compi
 que imprime: tipo, regla y SHA-256 truncado; igual los canarios; R-143). `measure` corre solo en local. Con
 `--popularity-pending`, la regla 5 no se comprueba y el informe lo dice. **Nunca bloquear:** se añaden
 `APP_AND_SYSTEM_HOSTS`; cada adición es el host **más estrecho** que cubre la necesidad, justificado en un comentario
-en la línea anterior del propio fichero; una adición que es un dominio registrable lleva `# director §<n>` (va al
+en la línea anterior del propio fichero; una adición que es un dominio registrable lleva `# reviewed` (va al
 director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y rastreo, `engine.rs:212-232`); tope de
 64 KiB.
 
@@ -2846,7 +2846,7 @@ director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y 
   `output_gate_catches_rule_1b`; enmienda 73: `missing_must_have_shortener_fails_the_build_and_publishes_nothing`,
   `must_have_shorteners_include_tr_ee`.
 - [ ] **Paso 2: Verlas fallar.**
-- [ ] **Paso 3: Implementar**; las adiciones registrables a nunca bloquear van al director antes del commit.
+- [ ] **Paso 3: Implementar**; las adiciones registrables a nunca bloquear van a revisión antes del commit.
 - [ ] **Paso 4: Verificar** scripts y Rust; `lists-dry-run.yml` en CI (Tarea 0e) con la puerta en verde.
 - [ ] **Paso 5: Commit** `ci(lists): output gate for the false-positive control and never-block additions`.
 
@@ -3131,7 +3131,7 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
   real: ninguna base provisional de FP-2), `release_gate_has_false_positive_control_item`.
 - [ ] **Paso 2: Escribir** los valores del §65 y la sección de `fuentes-de-datos.md`.
 - [ ] **Paso 3: Ensayo con datos reales:** `lists-dry-run.yml` en CI (Tarea 0e); el resumen por fuente (totales, de la CI) y el
-  `fp-report.tsv` (por nombre, **de una ejecución local**: R-143, enmienda 70) van al director **antes de activar
+  `fp-report.tsv` (por nombre, **de una ejecución local**: R-143, enmienda 70) van a revisión **antes de activar
   ninguna fuente nueva de peligro** (Tarea 15 `et-open-phishing`; `ublock-badware` está fuera de la V1); el director
   da también el tope del grupo `adguard` para cinco secciones (Tarea 17).
 - [ ] **Paso 4: Commit** `docs(legal): false-positive control method, per-source values and V1 gate`.
@@ -3283,7 +3283,7 @@ hueco real. Sin tocar el §64.6 (ninguna fuente nueva de peligro antes del ensay
 carriles S y L empiezan ya un **estudio que no bloquea nada** de fuentes de phishing con cobertura española, entre las
 fichas que ya tiene `fuentes-de-datos.md` y cualquier otra con licencia que permita redistribuir: licencia,
 condiciones, pruebas de falsos positivos por el método de FP-0 y cobertura medida **en privado** contra las direcciones
-de avisos públicos (nunca en el repositorio, R-143). La tabla va al director, que decide en FP-6 (R-154).
+de avisos públicos (nunca en el repositorio, R-143). La tabla va a revisión, que decide en FP-6 (R-154).
 **§95.5 (primera pasada aceptada; nada entra):** `et-open-phishing` se mide primero y el §64.6 sigue. El titular **ha
 decidido pedir a INCIBE autorización escrita**: la petición la redacta el abogado, sale del buzón del proyecto y no
 nombra a ninguna persona salvo que INCIBE lo exija (entonces vuelve al titular); una autorización **solo cuenta si es
@@ -3298,12 +3298,12 @@ lista **en local** los nombres de la regla 7 que volvería a listar (`measure`, 
   la Tarea 1):** la licencia de ET trae una errata y `check_notice_covers.py` busca la redacción correcta de la
   BSD-3; al activar `et-open-phishing` esta tarea **adapta la comprobación** (una excepción nominativa para ese texto,
   con su prueba `et_licence_typo_is_accepted_only_for_et`) **sin alterar el texto de ET** en `NOTICE`. `cross_check_sources.py` sobre
-  `et-open-phishing`: un cruce no vacío va al director antes de seguir. **Enmienda 65:** `et-open-phishing` es una
+  `et-open-phishing`: un cruce no vacío va a revisión antes de seguir. **Enmienda 65:** `et-open-phishing` es una
   fuente de peligro nueva: espera a FP-2 Paso 6 (Q1 «Sí») y a su medición
   `cross_check_sources.py --measure et-open-phishing` con CrUX y con Tranco como segunda referencia (§69.2, §70.4:
   no entra con una medición solo de CrUX), con cada coincidencia de nombre propio entre los 100 000 primeros
   revisada una a una; el informe va a la ficha (fecha y resultado) y su ruta a `c02b_basis.measured` (§66.3.4).
-  **La línea del abogado sobre Tranco ya está dada (director §73.2, §77): sí, con cinco condiciones, y una sexta de
+  **La línea del abogado sobre Tranco ya está dada: sí, con cinco condiciones, y una sexta de
   la enmienda 70 (M-8)** (`fuentes-de-datos.md` §10.6). **Base jurídica:** la excepción de minería de textos y datos
   (art. 4 Directiva (UE) 2019/790; art. 67 RDL 24/2021), que cubre también el derecho *sui generis*:
   a) solo en local, en la máquina de quien mide; nunca en GitHub Actions, en el repositorio, en un artefacto ni en
@@ -3330,7 +3330,7 @@ lista **en local** los nombres de la regla 7 que volvería a listar (`measure`, 
 
 ### Task 16: Fuentes de amenazas
 
-**Spec:** §13.1; ficha `zscaler-iocs`; decisions-7 §64.2 C5, §80.2.1. Skills: `desarrollo-movil-senior`; abogado para la
+**Spec:** §13.1; ficha `zscaler-iocs`; Skills: `desarrollo-movil-senior`; abogado para la
 primera salida de Zscaler. **Enmienda 70 (D1 «Fuera de la V1»):** `ublock-badware` **no entra** (`OUT_OF_V1_SOURCES`,
 FP-R); se van con ella su revisión una a una (antiguo Paso 2b), sus marcas, su anexo y sus puertas (FP-2 Paso 6 y su
 medición), y la salida de reserva del §72.3 deja de hacer falta. `malware` queda sin fuente en la V1.
@@ -3345,7 +3345,7 @@ la CI **no entra** (sin espejo ni copia manual).
 
 - [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; el informe del ensayo de FP-6 está con el
   director; **descarga real de Zscaler (el `zip`) desde la CI** en `lists-dry-run.yml` (Tarea 0e; también nota del
-  implementador de la Tarea 1, enmienda 69); si falla, Zscaler no se añade y va al director.
+  implementador de la Tarea 1, enmienda 69); si falla, Zscaler no se añade y va a revisión.
 - [ ] **Paso 2: Prueba que falla:** `threat_sources_present_with_fichas` (solo `zscaler-iocs`);
   `no_out_of_v1_source_in_sources_json` sigue verde (con `ublock-badware`).
 - [ ] **Paso 3: Medir** (`korin build` local): `entries`/`skipped`. Zscaler: el abogado lee la lista de hashes
@@ -3358,8 +3358,8 @@ la CI **no entra** (sin espejo ni copia manual).
 ### Task 17: Fuentes de anuncios y rastreo
 
 **Spec:** §13.1; fichas `easylist`, `easyprivacy`, las **cinco** `adguard-*` de servidores (enmienda 70, D2), `notrack-trackers`,
-`jcoscia-evasive-ads`, `perflyst-smarttv`; conclusiones del dictamen de C0.2 en la §10 de `fuentes-de-datos.md` (§5.3, §6 C0.2.c); decisions-7 §64.2 C5,
-§64.3, §64.4 (grupo (c)). Skills: `desarrollo-movil-senior`.
+`jcoscia-evasive-ads`, `perflyst-smarttv`; conclusiones del dictamen de C0.2 en la §10 de `fuentes-de-datos.md` (§5.3, §6 C0.2.c); la decisión del proyecto
+  (grupo (c)). Skills: `desarrollo-movil-senior`.
 
 **Ficheros:** `data/sources.json`, `data/never-block.txt` (solo si la medición lo exige), `scripts/test_data_files.py`;
 consume `scripts/cross_check_sources.py` (FP-4) y el grupo (c) de FP-1 y FP-3.
@@ -3378,13 +3378,13 @@ jcoscia (Codeberg) entra solo si la CI la descarga; sin espejo ni copia manual.
 
 - [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; FP-1 y FP-3 hechos; **descarga real de jcoscia desde Codeberg en la CI** (también nota del
   implementador de la Tarea 1, enmienda 69)
-  (`lists-dry-run.yml`, Tarea 0e); si falla, jcoscia no se añade y va al director.
+  (`lists-dry-run.yml`, Tarea 0e); si falla, jcoscia no se añade y va a revisión.
 - [ ] **Paso 2: Prueba que falla:** `ads_tracker_sources_present_with_fichas`;
   `adguard_five_server_sections_only` (enmienda 70: las cinco, todas solo en `ads`/`trackers` y en el grupo
   `adguard`; ninguna `*_firstparty`).
 - [ ] **Paso 3: Medir y cruzar (§63.5.4; `cross_check_sources.py` de FP-4):** `entries`/`skipped` por fuente y
   `scripts/cross_check_sources.py` de las entradas **nuevas** de `ads` y `trackers` contra nunca bloquear, los dominios
-  oficiales de `data/marcas.json` y `APP_AND_SYSTEM_HOSTS`; **un cruce no vacío va al director** antes de seguir (no se
+  oficiales de `data/marcas.json` y `APP_AND_SYSTEM_HOSTS`; **un cruce no vacío va a revisión** antes de seguir (no se
   resuelve en sitio). Revisar que SmartTV no bloquea actualizaciones de firmware (lo que lo haga va a
   `never-block.txt` con las reglas de FP-4: el host más estrecho, justificado en el fichero, y uno registrable va al
   director). Anotar las entradas totales de `ads` y `trackers`
@@ -3397,8 +3397,8 @@ jcoscia (Codeberg) entra solo si la CI la descarga; sin espejo ni copia manual.
 
 ### Task 18: Vigilante de licencias de las fuentes
 
-**Spec:** §13.2 **con la decisión del titular O2 (2026-12-20), que la sustituye en un caso**; dictamen del director
-§63.3, §64.1 (días fijos); pendiente 5C-01; riesgos R-20 y R-131. Skills: `desarrollo-movil-senior` (CI); el abogado
+**Spec:** §13.2 **con la decisión del titular O2 (2026-12-20), que la sustituye en un caso**; dictamen del proyecto
+  (días fijos); pendiente 5C-01; riesgos R-20 y R-131. Skills: `desarrollo-movil-senior` (CI); el abogado
 aprueba las huellas iniciales.
 
 **Ficheros:** crear `scripts/licence_watch.py`, `scripts/test_licence_watch.py`, `docs/legal/huellas-de-licencias.json`,
@@ -3410,7 +3410,7 @@ aprueba las huellas iniciales.
 
 **Interfaces (Produces):**
 ```python
-HOLD_AFTER_DAYS = 14                                              # fixed by the director (§64.1); no lawyer round
+HOLD_AFTER_DAYS = 14                                              # fixed by the director; no lawyer round
 def fingerprint(doc: bytes, extract: str | dict) -> str          # "whole" or {"start": "...", "end": "..."}
 def last_verified(check_json: bytes | None, today: date) -> dict[str, date | None]  # None = never verified
 def check(sources, prints, fetch, today, last_verified) -> Report  # changed, missing, unreachable, held (each with id and why)
@@ -3628,7 +3628,7 @@ pantalla (Tarea 22) pinta solo `CheckHeading`, nunca `CheckLevel` directamente.
 
 ### Task 21: Lectura del QR en el proceso aislado (ZXing)
 
-**Spec:** §5 (imagen, ZXing, límites, excepciones), §8 (ZXing), §11 bis.6; decisions-7 §64.2 (C1–C4); R-134. Skills:
+**Spec:** §5 (imagen, ZXing, límites, excepciones), §8 (ZXing), §11 bis.6; la decisión del proyecto (C1–C4); R-134. Skills:
 `desarrollo-movil-senior`, `seguridad-criptografia-movil`.
 
 **Ficheros:** `android/gradle/libs.versions.toml`, `android/app/build.gradle.kts` (ZXing `core` **3.5.4**, C4),
@@ -3743,7 +3743,7 @@ formato, así que esa prueba pasa a usar `ANALYZER_REPLY_VERSION` y `reply.rs` n
 ### Task 21b: El QR con la cámara, en su propio proceso `:scan` (enmienda 71)
 
 **Por qué:** decisión del titular del 2026-12-20 (sus palabras, en el bloque «Enmienda 71» de la cabecera).
-Dictamen del director `decisions-7.md` §87 (vinculante entero; esta tarea lo lleva) y §89. **Spec:** §13.5 (y §1, §3,
+la decisión del proyecto (vinculante entero; esta tarea lo lleva) y §89. **Spec:** §13.5 (y §1, §3,
 §4, §8, §9, §10 enmendados). Material de referencia que no se publica: el prompt privado de la tarea (nunca en el
 repositorio). **Implementa Opus, esfuerzo alto; revisa Opus, esfuerzo alto.**
 Después de la Tarea 21 y antes de la 22. **Enmienda 72 (§92.4):** empieza tras la Tarea 21 (pin de `core` de C4) y
@@ -3840,7 +3840,7 @@ que se revise, como los permisos.
 androidx.fragment.app.FragmentActivity`, **las dos clases exactas**, ya (sin Gradle local, esperar al rojo cuesta una
 subida), con un comentario; **ningún `-keep` de la biblioteca y ninguna dependencia `androidx.fragment`** (el titular
 no la aprobó). Otra clase ausente de la misma forma (nombrada solo desde el `IntentIntegrator`, que no se usa) la
-decide el coordinador; cualquier otra cosa va al director. **licensee:** si no reconoce el nombre de licencia del POM,
+decide el coordinador; cualquier otra cosa va a revisión. **licensee:** si no reconoce el nombre de licencia del POM,
 `allowDependency("com.journeyapps", "zxing-android-embedded", "4.3.0")` con un comentario (no `allowUrl`).
 **Solo el proceso principal (§87.2.1, en positivo):** `EgtKorinApplication` sustituye `inAnalyzer`
 (`EgtKorinApplication.kt:15, :18, :24`) por `inMainProcess = processNameCheck() == packageName` (con
@@ -3861,14 +3861,14 @@ cuarentena (`:25-29`): es el riesgo real de un segundo proceso. `analyzerProcess
   local: bajar de Maven Central el POM, el `.module` (si existe) y el AAR de 4.3.0, con su SHA-256 (también el
   `.sha1`/`.md5` publicados). Informe: (a) **las dependencias que declara** (POM y `.module`; el coordinador dio
   `core` 3.4.1): **cualquier cosa que no sea `com.google.zxing:core` ni un `androidx.*` que ya esté en el grafo de la
-  release se para y va al director** (el titular aprobó esta pieza, no otras); (b) el `AndroidManifest.xml` del AAR,
+  release se para y va a revisión** (el titular aprobó esta pieza, no otras); (b) el `AndroidManifest.xml` del AAR,
   entero (permisos, `uses-feature` y su `required`, actividades, `screenOrientation`, proveedores), y qué se quita;
   (c) **ninguna biblioteca nativa** (`jni/` ausente del AAR; páginas de 16 KB); (d) licencia del POM y todo
   `LICENSE`/`NOTICE` del AAR (Apache-2.0); (e) **[pista del director, de memoria]** usa la API antigua
   `android.hardware.Camera` (las clases de `classes.jar` lo dicen); (f) que `CaptureManager` deja sustituir el diálogo
   de error (`displayFrameworkBugMessageAndExit` u otro punto, con su visibilidad) y que `Intents.Scan.MIXED_SCAN` y
   `ScanOptions.setBarcodeImageEnabled` existen; (g) OSV de las dos piezas el día del informe. **Si la biblioteca no
-  puede devolver un texto por el resultado de una actividad en otro proceso, vuelve al director; no se pasa al
+  puede devolver un texto por el resultado de una actividad en otro proceso, vuelve a revisión; no se pasa al
   proceso principal** (§87.1).
 - [ ] **Paso 1: Pruebas que fallan** (cada condición del §87.2 con la suya; Robolectric salvo las de `scripts/`):
   - (1) `graph_is_built_only_in_the_main_process` (con el nombre del proceso `<paquete>:scan`,
@@ -3970,7 +3970,7 @@ cuarentena (`:25-29`): es el riesgo real de un segundo proceso. `analyzerProcess
   (Apache-2.0), verificación de dependencias (`verification-metadata.xml` con los hashes de 4.3.0, sin 3.4.1),
   `check_apk_manifest.py` sobre las dos APK, `reproducible` y las pruebas de Robolectric. **El informe da el delta de
   dependencias resuelto en CI** (las entradas nuevas de `verification-metadata.xml`): solo
-  `com.journeyapps:zxing-android-embedded:4.3.0`, con los hashes del §92.1; otra cosa se para y va al director. Los
+  `com.journeyapps:zxing-android-embedded:4.3.0`, con los hashes del §92.1; otra cosa se para y va a revisión. Los
   dos defectos del §92.4 de la primera matriz que lleve esta tarea (un cierre al abrir la captura en una fila con
   cámara; una fila con cámara en la que la cámara sigue abierta tras salir) están en el Plan de subidas.
 - [ ] **Paso 5: Commit** `feat(android): live camera QR scan in its own :scan process behind a narrow door`.
@@ -4215,7 +4215,7 @@ en seco de la Tarea 17))`, anotado en el informe.
   vuelven a apuntar a un `generated_at` de hace **8 días** con `ListsStore.repoint`, como hace `E2eEicarList`
   (`androidTest/…/files/E2eEicarList.kt`), y un enlace limpio muestra «No se pudo comprobar del todo», nunca «Sin
   coincidencias»; restaura al acabar. Es lo que caza un comprobador cableado a un «al día» constante. **Si no puede
-  hacerse sin una segunda compilación del APK, va al director antes de quitarla.**
+  hacerse sin una segunda compilación del APK, va a revisión antes de quitarla.**
 - [ ] **Paso 1c: La cámara de punta a punta (enmienda 71, §87.2, §87.4), `LiveScanEndToEndTest`**, con UiAutomator:
   `camera_granted_reaches_the_capture_screen_in_scan` (`pm grant`; tocar «Escanear QR» ⇒ la actividad de captura
   arriba y su proceso es `<paquete>:scan`, `ps -A -o PID,NAME`, distinto del principal; en las filas con cámara),
@@ -4251,20 +4251,20 @@ en seco de la Tarea 17))`, anotado en el informe.
   fija** (inserción de `\`, `@`, `%xx`, `。`, tabulador, salto de línea, mayúsculas, punto final, dígitos `0x`/octales;
   la semilla se imprime); solo `http`/`https`. Se compara con `items[0].host` del informe de `nativeCheckText` cuando el
   motor da un único elemento cuyo `text` es `x` (los demás se cuentan e imprimen, no se comparan); los dos rechazan ⇒
-  igual; IPv6 se compara sin corchetes. **0 diferencias.** Una diferencia es **Importante** y va al director con el
+  igual; IPv6 se compara sin corchetes. **0 diferencias.** Una diferencia es **Importante** y va a revisión con el
   `x`, los dos hosts y la versión; no se arregla en sitio.
 - [ ] **Paso 4: Listas de tamaño real (§63.5.3, R-130):** `CheckCostTest.open_and_one_check_with_big_lists_are_bounded`
   (listas de `n` entradas): `check_open` ≤ **2 000 ms**, la comprobación (el plazo de 3 000 ms no incluye la apertura,
   Tarea 10) termina sin `time_limit` y en ≤ **3 000 ms**, apertura + comprobación + cierre ≤ **5 000 ms** (la espera de
   la app), y el pico de memoria nativa (`Debug.getNativeHeapAllocatedSize` muestreado) ≤ **3 × bytes de las listas
   cargadas + 32 MiB**; mediana de 5 repeticiones, cada valor anotado por versión. **Además (§64.1):** la prueba anota
-  el **pico absoluto** de memoria nativa en MiB sobre el reposo; **un pico de más de 96 MiB va al director** con las
+  el **pico absoluto** de memoria nativa en MiB sobre el reposo; **un pico de más de 96 MiB va a revisión** con las
   cifras aunque la cota pase (la cota «3 × bytes + 32 MiB» no tiene techo).
   `FilterCostTest.filter_load_with_enlarged_ads_and_trackers_is_bounded`: carga del motor del filtro con `ads` y
   `trackers` del tamaño medido en la Tarea 17 (y `phishing`/`malware` de tamaño `n`): ≤ **5 000 ms** hasta el primer
   `decide` y pico de memoria nativa ≤ **3 × bytes de las listas + 32 MiB**, con el mismo pico absoluto anotado y la
   misma regla de los 96 MiB. Una cota superada **no se afloja en sitio**:
-  va al director con las cifras.
+  va a revisión con las cifras.
 - [ ] **Paso 5: Ejecutar** en CI (cinco versiones); un rojo se trata con `superpowers:systematic-debugging` antes de
   tocar nada.
 - [ ] **Paso 6: Commit** `test(android): link checker end to end, old lists, host parity, cost with real-size lists, live camera scan`.
@@ -4440,7 +4440,7 @@ cabeza integrada** (§90.4). La ejecución de `android` se cancela por id **solo
 `android/`, `core/` ni un activo que la app copia); si no, corre y se lee con la lista del §84.3. Las Subidas 3 a 5
 de la tabla ya no fijan qué lleva cada subida: dicen qué puerta se lee en la primera subida que lleve cada tarea
 (FP-1 a FP-7 y 15–18: la de la fila 3; 19–24, 21b y 23b: la de la fila 4; 25: la de la fila 5).
-**Correcciones del director (§91.1, §92.4):** (1) **la puerta de una fila es una lista, y cada elemento se lee en
+**Correcciones del director:** (1) **la puerta de una fila es una lista, y cada elemento se lee en
 la primera subida que lleve la tarea que lo produce** (la puerta de salida de FP-4, con FP-4; las pruebas de la Tarea
 24, con la 24; el delta de dependencias, con la 21b); el registro de la subida dice qué elementos leyó y cuáles debe
 aún la fila; una fila se cumple solo cuando se leyeron todos. Cada subida se lee además con lo que corre siempre:
@@ -4462,7 +4462,7 @@ fila con cámara en la que la cámara sigue abierta después de salir**.
 
 | Subida | Contenido | Matriz | Puerta |
 |---|---|---|---|
-| 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va al director; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
+| 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va a revisión; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
 | 2 | Tareas 0c (merge de `main` tras el PR #4), 0d (`EngineSmokeTest`), FP-R, 1, 6–14 (fuentes fuera de la V1, la ronda 3 y la §10 de `fuentes-de-datos.md`, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
 | 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists-dry-run.yml` (Tarea 0e) verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
 | 4 | Tareas 19–24, 21b y 23b (textos, app, QR, cámara en `:scan`, pantalla, entradas, frase de coincidencia, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host, costes y la cámara: Paso 0b con la línea `camera=… devices=…` de cada fila, Paso 1c; **defecto: una fila con cámara en la que la captura no la abre**); `check_apk_manifest.py` con `CAMERA` fijado; delta de dependencias solo `zxing-android-embedded` 4.3.0 |

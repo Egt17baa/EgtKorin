@@ -386,7 +386,7 @@ class AppScanEndToEndTest {
         assertEquals("step 2 complete: ${row.trackerIssues}", ScanStatus.COMPLETE, row.status)
         assertEquals("the target's tracker, found in :analyzer", listOf(E2E_TRACKER), row.trackers)
         assertFalse("no pending tracker issue", "pending" in row.trackerIssues)
-        // The identity check and the reply validation hold on a device (decisions-5 §2, Minor 1).
+        // The identity check and the reply validation hold on a device (Minor 1).
         val refused = listOf(TrackerIssue.UNREADABLE, TrackerIssue.INVALID_REPLY).filter { it in row.trackerIssues }
         assertTrue("no unreadable file nor invalid reply on a device: $refused", refused.isEmpty())
     }
@@ -476,7 +476,7 @@ class AppScanEndToEndTest {
 
     /**
      * Channel `app_alerts`, tag = package, id 0x200000, the fixed title, and «Ver detalles» as its only action: no
-     * «Desinstalar» on a notification (Task 29, legal opinion C1 (i), director decisions 6 §18).
+     * «Desinstalar» on a notification (Task 29, legal opinion C1 (i)).
      */
     private fun assertKnownMalwareAlert(
         alert: StatusBarNotification,

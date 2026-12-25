@@ -13,7 +13,7 @@ import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Director decisions-7 §25.3.4 for the weekly pass and «Análisis completo»: the walk does not look up the names of a
+ * The weekly pass and «Análisis completo»: the walk does not look up the names of a
  * folder that changed within X before X after its listing; the names of a folder quiet for X are looked up at once.
  */
 class LookFullScanTest {
@@ -68,7 +68,7 @@ class LookFullScanTest {
     }
 
     /**
-     * Decisions-7 §30.3 (c9adc81 changed): a full pass, weekly or manual, looks at a name read empty and open once per
+     * C9adc81 changed: a full pass, weekly or manual, looks at a name read empty and open once per
      * pass. A pass that skips a file it knows is there has not read everything, and «pass complete» is a positive
      * (Invariant 1); one lookup per pass is not timed by the writer.
      */
@@ -83,10 +83,10 @@ class LookFullScanTest {
                 elapsedMs = { elapsed },
                 wallMs = { 1_000_000L },
                 folderMtimeMs = { 0L },
-                // The CREATE heard here is about [held]'s being open (§31.1), not about the folder's quiet (m-6).
+                // The CREATE heard here is about [held]'s being open, not about the folder's quiet (m-6).
                 eventsWait = false,
             )
-        // §33.1: created and never written (the look round's «empty open» name is now this one).
+        // Created and never written (the look round's «empty open» name is now this one).
         looks.event(held.path, LookGate.Seen.CREATED)
         assertTrue(looks.unwritten(held.path))
 

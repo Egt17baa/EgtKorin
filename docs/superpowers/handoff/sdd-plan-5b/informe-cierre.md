@@ -1,10 +1,10 @@
 # Informe de cierre del Plan 5b
 
 **Para:** el titular. **Estado:** informe final del 2026-12-19, con el resultado de la última ejecución de la CI
-(**50535931966**, sobre el commit `6cc2cd6`, el código de cierre) y los dictámenes del director (decisiones 7, §59 a
-§61). La tabla con todas las pruebas está en `tabla-cierre.md`, en esta misma carpeta.
+(**50535931966**, sobre el commit `6cc2cd6`, el código de cierre) y los dictámenes del director.
+La tabla con todas las pruebas está en `tabla-cierre.md`, en esta misma carpeta.
 
-**Cuándo queda cerrado el 5b** (decisiones 7 §61.4): cuando se haga **un único envío** con los cambios de
+**Cuándo queda cerrado el 5b**: cuando se haga **un único envío** con los cambios de
 documentación y el arreglo del guion de prueba (apartado 4.2), las comprobaciones `core` y `lists` salgan en verde
 sobre ese envío sin que cambie nada de la app, del motor ni de las listas, y no quede ningún fallo Importante abierto.
 Entonces el director responde con una línea. Este informe ya no tiene huecos.
@@ -118,9 +118,9 @@ versiones:
 
 El arreglo va en el guion (no en la app), con una prueba nueva que se pone roja si la prueba y el guion vuelven a usar
 carpetas distintas. **Condición que queda:** en la primera ejecución de la matriz del Plan 5c, este caso tiene que
-salir **verde en la CI en 34 o en 35**; si sale rojo, R-108 se vuelve a abrir y va al director.
+salir **verde en la CI en 34 o en 35**; si sale rojo, R-108 se vuelve a abrir y va a revisión.
 
-## 5. Lo que no tiene prueba todavía, y lo que se decidió (decisiones 7 §59)
+## 5. Lo que no tiene prueba todavía, y lo que se decidió
 
 1. **Prueba de esfuerzo («estrés»).** La prueba de estrés de la CI repite 50 veces el análisis de **apps** en segundo
    plano (`AppScanWorkerEndToEndTest`). Ese código no ha cambiado desde la última vez que se hizo (2026-12-12, sobre
@@ -164,7 +164,7 @@ con su respuesta y la fecha (2026-12-19). Ninguno da un «Sin coincidencias» nu
 M-2. El límite 15 ya tiene la prueba que pedía (la cola del sistema es de 16 384 avisos en las cinco versiones).
 
 **El límite 20 se escribe con la palabra actual del escudo, «Protección activa»** (la lista que usted leyó decía
-«Estás protegido», el texto anterior). Lo que usted aceptó no cambia (decisiones 7 §55.5).
+«Estás protegido», el texto anterior). Lo que usted aceptó no cambia.
 
 ## 7. Qué pasa a los planes siguientes
 
@@ -195,24 +195,24 @@ M-2. El límite 15 ya tiene la prueba que pedía (la cola del sistema es de 16 3
 
 ## 9. Las frases que se le deben (tabla de órdenes, elementos 9 a 21)
 
-9. **(decisiones 1, B2)** Ninguna versión con el esquema 2 de la base de datos se llegó a publicar. Por eso se aceptó
+9. **(B2)** Ninguna versión con el esquema 2 de la base de datos se llegó a publicar. Por eso se aceptó
    que, si en ese esquema una app con aviso se encontró sin permiso de notificaciones, su aviso quede como enviado y
    no salga al dar el permiso: no le puede pasar a nadie. Desde el esquema 3 su decisión 7 se cumple entera.
-10. **(decisiones 5, §2, Menor 8)** Para las apps, si el analizador falla tres veces seguidas en una pasada, el resto
+10. **(Menor 8)** Para las apps, si el analizador falla tres veces seguidas en una pasada, el resto
     de esa pasada solo hace el primer paso y deja el segundo pendiente para la siguiente; una versión nueva del
     analizador los vuelve a intentar. Es una decisión del director sobre un punto que la especificación no cubría;
     usted puede cambiarla.
-11. **(decisiones 6, §4)** La comprobación de fallos del emulador es más estricta: cualquier caída o error que no
+11. La comprobación de fallos del emulador es más estricta: cualquier caída o error que no
     esté declarado de antemano pone la prueba en rojo, y también si falta uno declarado.
-12. **(decisiones 6, §17)** Se arregló un fallo de producto: una lectura incompleta ya no se guarda nunca como
+12. Se arregló un fallo de producto: una lectura incompleta ya no se guarda nunca como
     resultado limpio. Para ello la base de datos pasó a la versión 4 sin dictamen previo; se aceptó después porque no
     había ninguna versión publicada y la migración tiene su prueba.
-13. **(decisiones 6, §19.4.6)** Las otras frases de aquella lista: EgtKorin funciona solo en **Android 14 o
+13. Las otras frases de aquella lista: EgtKorin funciona solo en **Android 14 o
     posterior**, y se quitó el código de las versiones 8 a 13; los nombres de las comprobaciones obligatorias de
     `main` (34, 35, 36, 37.0 y 37.2) se fijan en el Plan 6 (P6-04; hoy las de 35 y 36 no son obligatorias); el plan
     (ii) va después del 5c y antes del Plan 6, y los datos de Echap no se publican hasta cerrarlo; el correo a Echap
     no se envía (usted dijo que no).
-14. **(decisiones 7, §3)** Este informe, con las tablas F3, F7 y R15:
+14. Este informe, con las tablas F3, F7 y R15:
     - **F3** (cada caso de la especificación → su prueba → resultado): `eicar_in_downloads_is_moved_and_alerts_with_sound`,
       `restore_with_taken_name_uses_restaurado_suffix`, `delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm`,
       `docx_with_macro_alerts_risk_and_is_not_moved`, `picked_match_not_moved_nor_counted`,
@@ -234,31 +234,31 @@ M-2. El límite 15 ya tiene la prueba que pedía (la cola del sistema es de 16 3
     - **R15** (matriz de tiempo real): las 14 filas (1 a 12, 3b y 11b) **verdes en las cinco versiones** en `c9fcf0d`.
       En `6cc2cd6`, la configuración que se publica (los dos avisos del sistema a la vez) pasa también; las columnas
       de diagnóstico con un solo aviso salen igual que en `c9fcf0d` (ya conocidas, no son un fallo).
-15. **(decisiones 7, §5.2, b2)** Decisión del director que sigue en vigor: un archivo de un formato que el motor nunca
+15. **(b2)** Decisión del director que sigue en vigor: un archivo de un formato que el motor nunca
     abre por dentro (`.gz`, `.rar`, `.doc` antiguo) sale «Análisis parcial», nunca «Sin coincidencias», pero **no
     baja el escudo**: si lo bajara, casi todos los móviles estarían siempre en «parcial» y un corte de verdad no se
     vería. Usted lo aceptó como límite 16 y puede revertirlo.
-16. **(decisiones 7, §13.2.3)** Ninguna prueba sigue un archivo real desde que llega hasta la cuarentena de una sola
+16. Ninguna prueba sigue un archivo real desde que llega hasta la cuarentena de una sola
     vez: está probado por separado que llega a la cola y se analiza entero, y que una coincidencia va a la cuarentena
     con su aviso (límite 17, aceptado).
-17. **(decisiones 7, §17.3)** Ninguna versión que cambie el analizador, o las reglas de puntuación de una ya publicada,
+17. Ninguna versión que cambie el analizador, o las reglas de puntuación de una ya publicada,
     sale con R-99 o R-100 abiertos. En la práctica los dos se cierran antes de la PR de la V1 (R-99 ya está hecho en
     el 5b; R-100 es del Plan 6).
-18. **(decisiones 7, §20.3)** El motor no cambió entre el commit probado con el fuzz largo y el de cierre:
+18. El motor no cambió entre el commit probado con el fuzz largo y el de cierre:
     `git diff --stat c9fcf0d 6cc2cd6 -- core` sale **vacío**.
-19. **(decisiones 7, §43.6, m-4)** Subir la versión del analizador también hace releer las apps instaladas (R-100,
+19. **(m-4)** Subir la versión del analizador también hace releer las apps instaladas (R-100,
     Plan 6). Es solo un coste.
-20. **(decisiones 7, §48.5)** **No probado en dispositivo** (solo en el ordenador): K-1 (reloj atrasado un año y las
+20. **No probado en dispositivo** (solo en el ordenador): K-1 (reloj atrasado un año y las
     tareas periódicas), F1 (atributos ilegibles del manifiesto de un APK), A-I6 (Android descarta avisos sin decirlo)
     y GCI-I4 (el texto «las listas ya estaban al día»). Ninguno bloquea.
-21. **(decisiones 7, §55.5)** El límite 20 se escribe con «Protección activa» (apartado 6).
+21. El límite 20 se escribe con «Protección activa» (apartado 6).
 
-**Frase extra (decisiones 7, §44.5 y §60.2):** queda una deuda pequeña del banco de pruebas, o-1, o-2 y o-3: la
+**Frase extra:** queda una deuda pequeña del banco de pruebas, o-1, o-2 y o-3: la
 espera de las pruebas de archivos atascados no espera a las carpetas aún diferidas; una línea del registro no está
 fijada por una prueba; y la comprobación de que el registro no perdió su principio no cubre la primera de las dos
 ejecuciones del caso de nombres no UTF-8. Ninguna de las tres puede poner una fila en verde por error.
 
-**«Guardar como» (decisiones 7, §60):**
+**«Guardar como»:**
 - Queda una ventana mínima entre comprobar que el documento elegido está vacío y abrirlo. Es rara, pero puede dañar
   datos, así que tiene su fila (B7-M3): antes de la V1 se prueba en un móvil abrir sin truncar y comprobar el tamaño
   ya abierto; si ningún proveedor lo permite, se le preguntará a usted como límite. No bloquea el cierre: el documento
@@ -270,8 +270,8 @@ ejecuciones del caso de nombres no UTF-8. Ninguna de las tres puede poner una fi
   versión publicada tiene el registro antiguo y las comprobaciones en el móvil empiezan con una instalación limpia.
 
 **Su orden de hoy:** los Menores muy raros no se apuntan, salvo que se puedan explotar, puedan borrar o dañar sus
-datos, dejen cambiar o infectar un archivo sin que se note, o hagan parecer limpio algo peligroso. Se aplica desde hoy
-(decisiones 7 §58.1). Tampoco hay una sección «Uso junto a Clavero» en la documentación pública, como usted pidió. El
+datos, dejen cambiar o infectar un archivo sin que se note, o hagan parecer limpio algo peligroso. Se aplica desde hoy.
+Tampoco hay una sección «Uso junto a Clavero» en la documentación pública, como usted pidió. El
 nombre de Clavero aparece solo como compatibilidad: en un comentario de `data/never-block.txt` y en dos comentarios de
 pruebas de «Guardar como» (`LookOracleTest.kt:163`, `scripts/test_save_as.py:4`).
 
@@ -280,7 +280,7 @@ pruebas de «Guardar como» (`LookOracleTest.kt:163`, `scripts/test_save_as.py:4
 **¿El límite 12 (un archivo que se vacía después de escribirlo queda «parcial»), que aceptó para el cierre del 5b,
 cuenta también como aceptado para la V1?** (Recomendado: sí.)
 
-Respuesta del titular, 2026-12-19: sí, también para la V1 (decisiones 7 §63; registro R-101).
+Respuesta del titular, 2026-12-19: sí, también para la V1 (registro R-101).
 
 ## 11. Lo probado al cierre (ejecución 50535931966, `6cc2cd6`)
 
@@ -303,7 +303,7 @@ Respuesta del titular, 2026-12-19: sí, también para la V1 (decisiones 7 §63; 
 - **Todas las pruebas de emulador terminaron en «failure» en la CI sin ningún fallo del producto**; los rojos se
   juzgaron a mano, fila a fila. Antes de la V1 la matriz tiene que terminar en verde por sí sola en las cinco
   versiones (R-126).
-- **Los tres puntos del apartado 5** ya están dictaminados (decisiones 7 §59): el estrés no se repite para el cierre
+- **Los tres puntos del apartado 5** ya están dictaminados: el estrés no se repite para el cierre
   y queda como puerta de la V1; la prueba común de la «costura» va al Plan 6, antes de la V1; los dictámenes del
   abogado se copian sin cambios al repositorio.
 

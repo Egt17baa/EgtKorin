@@ -13,7 +13,7 @@ import java.nio.file.NotDirectoryException
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * R-111 (director decisions-7 §30.2.2, §33.3): which observer of this process holds each folder's kernel watch. The
+ * Which observer of this process holds each folder's kernel watch. The
  * platform's `FileObserver` shares one inotify descriptor per process: a second observer of a folder (by any path to
  * it) takes the first one's delivery, and stopping either ends the kernel's watch, so the first goes deaf (facts run
  * ff1f9fd, five versions). So a folder is claimed here, under one lock for the whole process, **before** its observer

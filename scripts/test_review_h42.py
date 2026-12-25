@@ -44,7 +44,7 @@ class MediaReadsAnswerTest(unittest.TestCase):
 
     def test_probe_p1_every_query_failed_is_not_green(self):
         """The reviewer's probe P1, on 7b489e7 `(True, '')`."""
-        # §44.5 n-4: with the control passing (without it the row is «not established», not green either).
+        # With the control passing (without it the row is «not established», not green either).
         text = ("rt8 look stuck_watched media_control path=d/ok.txt query_rows=1 id=3 media_size=32 bytes=32 sha=a "
                 "error=- sha_match=yes control=passed\n"
                 + media_line("d/f-1.txt", -1, "none", "SecurityException:no_access") + "\n"
@@ -203,7 +203,7 @@ class TwoComparedTest(unittest.TestCase):
         self.assertEqual("not_judged", got["frozen-prefix"].result)
         self.assertEqual("fail", got["8c"].result)
         got = verdicts(all_green().replace(PC, f_only + " two_compared=0 stuck_two=0"))
-        # Director decisions-7 §45.5: «not established» is «not judged», neither red nor green.
+        # «not established» is «not judged», neither red nor green.
         self.assertEqual("not_judged", got["frozen-prefix"].result)
         self.assertIn("two/ compared 0 of 500", got["frozen-prefix"].reason)
         # 8c rests on the f- files here: a stuck file is a stuck file.

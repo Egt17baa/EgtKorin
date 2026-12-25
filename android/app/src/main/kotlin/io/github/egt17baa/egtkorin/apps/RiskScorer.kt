@@ -67,7 +67,7 @@ enum class RiskReason {
  * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
  * ([RiskScorer.scoreApkFile], and [RiskScorer.scoreInstalled] when one could raise the level); they never count in
  * the score and are never in [reasons], so nothing claims them, and the result is never shown as complete.
- * [undetermined] ([RiskScorer.scoreInstalled] only, decisions-7 §9.2): the level differs with the unknown facts
+ * [undetermined] ([RiskScorer.scoreInstalled] only): the level differs with the unknown facts
  * counted absent and present, so there is no level; [level] and [rule] are then those of the known facts alone, never
  * stored or shown ([Verdicts.decide] gives NOT_RATED).
  */
@@ -138,7 +138,7 @@ object RiskScorer {
     }
 
     /**
-     * The risk of an installed app (general audit A-I3; decisions-7 §9.2, the two-score rule): scored with every
+     * The risk of an installed app (general audit A-I3; the two-score rule): scored with every
      * unknown fact absent and with every one present ([unknownSignalsOf]). The same level both ways: the unknown does
      * not matter, and [score] stands, complete. Different levels: [Risk.undetermined], with [Risk.unknown] listing
      * those signals and [Risk.reasons] the known ones only; not knowing never gives a level, a lower one or an alert.

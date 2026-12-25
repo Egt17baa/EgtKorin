@@ -19,11 +19,11 @@ internal data class RecordedTimeline(
     val endMs: Long get() = endSeenAtMs ?: (polls.lastOrNull()?.atMs ?: 0L)
 
     /**
-     * The window of each work (director decisions 6 §5, §8). It opens at the later of two times: the stamp of the
+     * The window of each work. It opens at the later of two times: the stamp of the
      * first look that saw the work RUNNING, and the start of the work's own first FG3 sample (the first service sample
      * that starts at or after that look and says foreground with id 3; after a replacement, the first one after the gap
      * between works, see [replacementGapMs]). With no such sample ([WorkWindow.firstForegroundMs] null) the work has no
-     * R1 window (it is listed, for R6, but [WorkWindow.fits] no sample: director decisions 6 §12). It closes at the
+     * R1 window (it is listed, for R6, but [WorkWindow.fits] no sample). It closes at the
      * last look (stamped before its query) at which the work is RUNNING. A work has a window only if a look saw its
      * own id-3 notification (posted since the work was first seen).
      *
@@ -60,7 +60,7 @@ internal data class RecordedTimeline(
             }.sortedBy { it.fromMs }
 
     /**
-     * Whether the work [workId] has its own foreground behind it (director decisions 6 §12): an own FG3 sample, found
+     * Whether the work [workId] has its own foreground behind it: an own FG3 sample, found
      * by the rule of [windows], has started, and a later look, stamped at or after the start of that sample, saw the
      * work RUNNING. The replace test replaces a work only once this holds, so that the work's window always reaches
      * its own FG3 and opens there: a work replaced before it (stress 48802279252: the look that showed its
@@ -100,7 +100,7 @@ internal data class RecordedTimeline(
     }
 
     /**
-     * The gap between a replaced work and the next (director decisions 6 §10, approved (a)): the service was still in
+     * The gap between a replaced work and the next (approved (a)): the service was still in
      * the foreground for the earlier work when this one was first seen RUNNING (the last sample that starts before that
      * look says FG3), and the first sample from that look that does not say FG3 starts before this work's own first
      * notification was posted, that is before this work asked for its foreground. That sample is the old work's
@@ -121,7 +121,7 @@ internal data class RecordedTimeline(
 
 /**
  * A work's window. [fromMs]..[toMs] bounds the service samples (R1). The looks that count for R2-R4 are those from
- * the first look that saw the work's own notification ([looksFromMs]) to [toMs], as before decisions 6 §5.
+ * the first look that saw the work's own notification ([looksFromMs]) to [toMs].
  * [firstForegroundMs]: the start of the work's first FG3 sample (null: none, a work that ended with no foreground
  * sample of its own: it gets no R1 window, [fits] no sample, and R6 bounds how long it may have been RUNNING), which
  * R6 bounds.
@@ -145,20 +145,20 @@ internal data class WorkWindow(
 }
 
 /**
- * The five rules of director decisions 6 §3.2 for a `FULL` run's foreground, over a recorded timeline. Pure: the
+ * The five rules for a `FULL` run's foreground, over a recorded timeline. Pure: the
  * self-test (`ForegroundRulesTest`) feeds it made-up timelines. Each violation starts with its rule (`R1`…`R5`).
  *
  * 1. Every service sample wholly inside a work's window says foreground with id 3, and there is at least one. Strict
- *    from the work's own FG3 on (decisions 6 §12, which removed the §11 handover allowance); a work that ended with no
+ *    from the work's own FG3 on (there is no handover allowance); a work that ended with no
  *    foreground sample of its own has no window for R1, and R6 bounds its RUNNING time.
  * 2. A notification with id 3 **and** `FLAG_FOREGROUND_SERVICE` is seen at least once inside a window.
  * 3. A plain id-3 notification only before the first flagged one, only while the service is already foreground (every
  *    sample that starts from its post time until the first flagged look says foreground with id 3, and there is at
  *    least one), and for at most [PLAIN_MAX_MS] from its first sighting (the measured plain window is 20-30 ms: the
- *    platform posts the plain update before the system's own foreground post, director decisions 6 §3.1).
+ *    platform posts the plain update before the system's own foreground post).
  * 4. After the first flagged one, no plain id-3 notification until the work ends.
  * 5. No id-3 notification at the last look, which is at least [TAIL_MS] after the end.
- * 6. (Decisions 6 §8, replacing §5's single bound) Two bounds: the service is foreground with id 3 (its first FG3
+ * 6. Two bounds: the service is foreground with id 3 (its first FG3
  *    sample starts) at most [PROMPT_MS] after the first look that saw the work RUNNING, and the work's first id-3
  *    notification is posted at most [PROMPT_MS] after that. The window opens at the service's FG3, so a late
  *    foreground cannot hide before it, and a notification Android defers (about 10 s) is red here.
@@ -210,7 +210,7 @@ internal object ForegroundRules {
     }
 
     /**
-     * The samples wholly inside [window] that are not FG3. Strict (director decisions 6 §12, which removed the §11
+     * The samples wholly inside [window] that are not FG3. Strict (there is no
      * allowance): from a work's own FG3 to its last look, any other sample is a fault of the product (R1). A window
      * without its own FG3 has no samples ([WorkWindow.fits]).
      */
@@ -257,7 +257,7 @@ internal object ForegroundRules {
     }
 
     /**
-     * Director decisions 6 §12: a work that ended with no foreground sample of its own gets no R1 window, but if it was
+     * A work that ended with no foreground sample of its own gets no R1 window, but if it was
      * RUNNING for more than [PROMPT_MS] (first look to last look) it breaks R6.
      */
     private fun noForeground(window: WorkWindow): List<String> {

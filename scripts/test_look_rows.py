@@ -30,7 +30,7 @@ JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078
           "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=no shown_full=no "
           "pid_end=411")
 
-# §36.2's line (look_oracle.py --stuck-not-complete --apart renamed), all green.
+# The line (look_oracle.py --stuck-not-complete --apart renamed), all green.
 STUCK = ("files=7050 stuck=40 stuck_judged=37 stuck_complete=0 stuck_no_row=0 missing=0 stuck_apart=3 "
          "apart_complete=0 apart_no_row=0 apart_verdict=green verdict=green proven=yes "
          "stuck_all=d/f-1.txt:0/32:FAILED apart_all=d/renamed/f-2.txt:0/32:FAILED")
@@ -53,20 +53,20 @@ def all_green():
             continue
         lines.append(f"rt8 look case={case} config={config} dir=Download/x")
         lines.append(f"look case={case} config={config} {GREEN}")
-    # Director decisions-7 §48.4 (M-10): the «Guardar como» pattern, three bursts of 6 pauses x 20 files.
+    # M-10: the «Guardar como» pattern, three bursts of 6 pauses x 20 files.
     lines.append("rt8 look case=save_as config=both dir=Download/x")
     for burst in (1, 2, 3):
         lines.append(f"rt8 look save_as burst={burst} written=120 pauses=0,1000,2900,3100,5900,6100 reopen_ms=500")
     lines.append(f"look case=save_as config=both {GREEN.replace('files=5000', 'files=360')}")
-    # §53.2: the files whose trace shows an EgtKorin look between the reopen and the first write; the pass settled.
+    # The files whose trace shows an EgtKorin look between the reopen and the first write; the pass settled.
     lines.append("rt8 look save_as in_window=60 files=360 modify_read_empty=0 in_window_by_pause=500:0,1000:0,"
                  "2900:0,3100:20,5900:20,6100:20 gap_ms_by_pause=500:1,1000:501,2900:2401,3100:2601,5900:5401,"
                  "6100:5601")
     # hz fix 2 (Nm-3): the rows the case's own dump holds.
     lines.append("rt8 look save_as dump_rows=360")
     lines.append("rt8 look outcome case=save_as by=stream settled=ok watch=caught_up")
-    # §42.1: §36.2 judged three times (the case folder, `renamed/`, and again by a new process), and the reads
-    # through MediaStore asked from inside an app (§42.2).
+    # The stuck files judged three times (the case folder, `renamed/`, and again by a new process), and the reads
+    # through MediaStore asked from inside an app.
     stuck = STUCK
     lines = [ln if not ln.startswith("look case=stuck_watched config=both ")
              else f"look case=stuck_watched config=both {stuck}" for ln in lines]
@@ -79,12 +79,12 @@ def all_green():
     lines.append("rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true stamped=yes access=yes "
                  "rescanned=7050 pid=911 rows=7050 complete_empty=0")
     # Review h42 I-1, m-7: answers only with no error and a cursor; the push of the paths and the app's own count.
-    # §44.5 n-4: the control query on a file that is not stuck, same process, same query, passed.
+    # The control query on a file that is not stuck, same process, same query, passed.
     lines.append("rt8 look stuck_watched media_control path=d/ok.txt query_rows=1 id=3 media_size=32 bytes=32 "
                  f"sha={'a' * 64} error=- sha_match=yes control=passed")
     lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
                  "push=0 app_asked=40 junit=ok read_failed=0 control=passed")
-    # §45.5: 0 COMPLETE rows with size 0 in every rows dump of the run; §57.3 H1: each dump as many rows as its case
+    # 0 COMPLETE rows with size 0 in every rows dump of the run; each dump as many rows as its case
     # logged.
     lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0 unproven_dumps=0")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
@@ -148,7 +148,7 @@ class OracleCaseTest(unittest.TestCase):
         self.assertEqual("fail", verdicts(text)["t3"].result)
 
     def test_t3_needs_its_outcome_held_or_detected_and_alerted(self):
-        """Director decisions-7 §33.5: complete and silent is a red; quarantined, or (move refused) the detection row
+        """Complete and silent is a red; quarantined, or (move refused) the detection row
         and its alert, is green."""
         t3 = "rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true " \
              "verdict=KNOWN_MALWARE alert=yes held=yes"
@@ -181,7 +181,7 @@ class OracleCaseTest(unittest.TestCase):
             self.assertIn("unproven", rows[rid].reason, rid)
 
     def test_stuck_watched_is_judged_by_its_rows_and_needs_the_positive_control(self):
-        """§36.2: the looker while EgtKorin watches; a stuck file with a COMPLETE row (or none) is a red, not
+        """The looker while EgtKorin watches; a stuck file with a COMPLETE row (or none) is a red, not
         predicted; green only while 8c is proven."""
         stuck_green = STUCK
         text = all_green()
@@ -207,18 +207,18 @@ class OracleCaseTest(unittest.TestCase):
         self.assertIn("[stuck_watched]=", script)
 
     def test_stuck_watched_runs_last_after_the_observers_and_the_probes(self):
-        """§37.4 m-1: only the not-debuggable build's probes (which need every run-as done first) come after it, with
+        """Only the not-debuggable build's probes (which need every run-as done first) come after it, with
         their time kept."""
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
         at = script.index("\nlook_case stuck_watched both")
         for before in ("\nobservers_fact\n", "\nlook_case self_look both\n", "files/realtime-matrix/rows.txt"):
             self.assertLess(script.index(before), at, before)
         self.assertLess(at, script.index("    nonutf8_probe not-debuggable"))
-        # §38.2: only the not-debuggable build's non-UTF-8 case is left after it; its budget is kept.
+        # Only the not-debuggable build's non-UTF-8 case is left after it; its budget is kept.
         self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(case_s\[nonutf8\] \+ \d+\)\)\n")
 
     def test_media_reads_log_the_bytes_read_and_how_the_read_ended_next_to_the_sha_match(self):
-        """§37.4 m-2: step 2's fact is the bytes MediaStore's descriptor served and how the read ended. §42.2: asked
+        """Step 2's fact is the bytes MediaStore's descriptor served and how the read ended. Asked
         from inside an app now (the shell's read found no row for any path); the run is in test_realtime_matrix_h42."""
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
         body = __import__("re").search(r"^media_reads\(\) \{.*?^\}$", script, __import__("re").M | __import__("re").S)
@@ -270,13 +270,13 @@ class MovedFileTest(unittest.TestCase):
         self.assertEqual("fail", verdicts(text)["self-look"].result)
 
     def test_self_look_untested_until_a_file_is_stuck_by_its_own_look(self):
-        """Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck (its stat after
+        """T-evade is tested only on a file its own writer's look left stuck (its stat after
         the close reads 0); none in the tries, or no tries line, is no test of it."""
         tried = "rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com"
         none = "rt8 look self_look tries=2000 stuck=no stat_size=68 file=Download/x/self-look-1999.com"
         r = verdicts(all_green().replace(tried, none))["self-look"]
         self.assertEqual("fail", r.result)
-        self.assertIn("R-107 untested", r.reason)
+        self.assertIn("T-evade untested", r.reason)
         self.assertIn("tries=2000", r.reason)
         self.assertEqual("fail", verdicts(all_green().replace(tried + "\n", ""))["self-look"].result)
         self.assertEqual("pass", verdicts(all_green())["self-look"].result)
@@ -309,7 +309,7 @@ class WritersTest(unittest.TestCase):
 
 
 class PendingTest(unittest.TestCase):
-    """Re-review m-C (decisions-7 §31.4): a MediaStore writer that uses IS_PENDING, as apps normally write through
+    """Re-review m-C: a MediaStore writer that uses IS_PENDING, as apps normally write through
     MediaStore (the file is `.pending-…` until published, then renamed), judged by the oracle like the others: a T1
     row of its own."""
 
@@ -335,7 +335,7 @@ class PendingTest(unittest.TestCase):
 
 
 class PredictedTest(unittest.TestCase):
-    """Director decisions-7 §29.1: each red is marked predicted or not; predicted are t2, t2-media and t2-download at X
+    """Each red is marked predicted or not; predicted are t2, t2-media and t2-download at X
     and X+100 ms (every differing file one of those pauses), and self-look. Nothing is demoted: a predicted red is
     still a fail."""
 
@@ -390,14 +390,14 @@ class PredictedTest(unittest.TestCase):
 
     def test_the_table_marks_each_red_and_names_the_unpredicted(self):
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
-        self.assertIn("predicted (decisions-7 §29.1)", script)
+        self.assertIn("predicted", script)
         self.assertIn("not predicted", script)
         self.assertIn("unpredicted", script)
 
 
 class TableRunTest(unittest.TestCase):
     """The table part of realtime_matrix.sh, run by bash on made-up rows: a row with no line at all is written «not
-    run», every red is marked, and the ones not predicted are named (§29.1). Before, a row with no line ended the script
+    run», every red is marked, and the ones not predicted are named. Before, a row with no line ended the script
     under `set -e -o pipefail` before any table was written."""
 
     def test_the_table_is_written_with_every_red_marked(self):
@@ -415,14 +415,14 @@ class TableRunTest(unittest.TestCase):
         self.assertEqual(1, done.returncode, done.stderr)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
         self.assertIn("| not run | not predicted |", rows["1"])
-        self.assertIn("predicted (decisions-7 §29.1)", rows["t2"])
+        self.assertIn("predicted", rows["t2"])
         self.assertIn("| pass |  |", rows["t0"])
-        self.assertIn("Reds not predicted (to the director by name, decisions-7 §29.1): 1 ", done.stdout)
+        self.assertIn("Reds not predicted (for review by name): 1 ", done.stdout)
 
 
 class ObserverFactTest(unittest.TestCase):
-    """Director decisions-7 §30.2.1, a fact: two FileObservers on one folder in EgtKorin's process, the second stopped;
-    does the first still hear a write? Same folder by one path, then by two. «Does not hear» is a fact for the director
+    """A fact: two FileObservers on one folder in EgtKorin's process, the second stopped;
+    does the first still hear a write? Same folder by one path, then by two. «Does not hear» is a fact for review
     (`result=fact`, `red=fact`), not a red; a case not run, a JUnit failure or a control that heard nothing is."""
 
     def test_the_first_still_hearing_passes(self):
@@ -483,8 +483,8 @@ class ObserverFactTest(unittest.TestCase):
             (Path(d) / "j.txt").write_text("", encoding="utf-8")
             done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| fact (decisions-7 §30.2) |", rows["observers-paths"])
-        self.assertIn("Facts for the director (decisions-7 §30.2): observers-paths", done.stdout)
+        self.assertIn("| fact |", rows["observers-paths"])
+        self.assertIn("Facts for review: observers-paths", done.stdout)
         self.assertNotIn("Reds not predicted", done.stdout)
         self.assertIn("Column green", done.stdout)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
@@ -514,7 +514,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertIn("not run", r.reason)
 
     def test_the_debug_build_and_the_nio_probe_left_the_matrix(self):
-        """§38.2: the debug build's CheckJNI abort is the platform's; the NIO lead failed."""
+        """The debug build's CheckJNI abort is the platform's; the NIO lead failed."""
         self.assertNotIn("nonutf8-debug", lr.ROW_IDS)
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
         for gone in ("nonutf8_probe debug", "nio_probe", "nonutf8-debug", "nio_names"):
@@ -524,7 +524,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertNotIn("nio_names", test)
 
     def test_the_name_is_unread_and_never_real_time_while_it_exists(self):
-        """§38.2: on 14/15 (the shell wrote the name): unread >= 1; «Tiempo real» never shown in the watch, after a
+        """On 14/15 (the shell wrote the name): unread >= 1; «Tiempo real» never shown in the watch, after a
         manual full pass (not complete) and with a clean twin; and the claim was shown before (else not judged)."""
         self.assertEqual("pass", self._nd(all_green()).result)
         for field, bad in (("shown_watch=no", "shown_watch=yes"), ("shown_full=no", "shown_full=yes"),
@@ -538,7 +538,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertEqual("fail", self._nd(all_green().replace(JUDGED, "")).result)
 
     def test_the_twin_is_judged_first_after_and_deleted_from_the_moments_the_director_set(self):
-        """§40.1 (the twin): never «Tiempo real» while the unreadable file exists, with a twin that was there first
+        """The twin: never «Tiempo real» while the unreadable file exists, with a twin that was there first
         (judged from the file's write on, after the 2X grace; the claim shown before, else not judged), with a twin
         made after (from its creation on) and with the twin deleted while the file exists."""
         self.assertEqual("pass", self._nd(all_green()).result)
@@ -563,7 +563,7 @@ class NonUtf8Test(unittest.TestCase):
             self.assertIn(key, r.reason)
 
     def test_the_twin_first_grace_is_4x_and_an_older_grace_is_not_judged_green(self):
-        """§41.1: rule (b) acts at the close + the debounce's two quiet times + the queue, so the twin-first phase
+        """Rule (b) acts at the close + the debounce's two quiet times + the queue, so the twin-first phase
         judges from 4X (12 s) after the write, not 2X. A line with a shorter grace, or none, is red."""
         import re
         root = Path(__file__).resolve().parent.parent
@@ -589,9 +589,9 @@ class NonUtf8Test(unittest.TestCase):
             self.assertIn("grace_first_ms", r.reason)
 
     def test_twin_first_is_green_only_when_a_rule_saw_the_twin_before_any_listing(self):
-        """§41.1: green needs the rule's own line for the twin's folder (`rt8 scan arrival-of-stored-file` or
+        """Green needs the rule's own line for the twin's folder (`rt8 scan arrival-of-stored-file` or
         `rt8 arrival unexplained`), first. A listing that got there first, or no line at all, is the row's own value
-        and red: it comes to the director and is not a product failure by itself."""
+        and red: it comes for review and is not a product failure by itself."""
         for by in ("listing", "none"):
             r = self._nd(all_green().replace(self.ND, self.ND.replace("twin_first_by=rule", f"twin_first_by={by}")))
             self.assertEqual("fail", r.result, by)
@@ -601,7 +601,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertIn("twin_first_by=None", r.reason)
 
     def test_the_twin_first_phase_runs_with_the_mediastore_trigger_off(self):
-        """§41.1: so that a listing cannot get there first, the phase runs with the FileObserver trigger only; the
+        """So that a listing cannot get there first, the phase runs with the FileObserver trigger only; the
         watch has both again for the phases after it."""
         test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
                 "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
@@ -610,7 +610,7 @@ class NonUtf8Test(unittest.TestCase):
             'startWatch("file-observer")', "val first = twinFirst(dir, state, shown)", "startWatch(TRIGGERS_BOTH)",
             "val before = claimShown(state)", "val said = writeNonUtf8(dir)")]
         self.assertEqual(sorted(order), order)
-        # §41 minors m-C: the line says the configuration armed when the unreadable file is written (the hook
+        # Minor m-C: the line says the configuration armed when the unreadable file is written (the hook
         # files' state), not a literal; the row requires it.
         self.assertNotIn("first_triggers=file-observer", body)
         self.assertIn("first_triggers=${first.triggers} ", body)
@@ -621,7 +621,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertIn("hookFile(", armed[:armed.index("\n    }\n")])
 
     def test_twin_first_is_green_only_with_the_file_observer_trigger_alone_armed(self):
-        """§41 minors m-C: `first_triggers` is what the test found armed; with the twin written, anything but
+        """Minor m-C: `first_triggers` is what the test found armed; with the twin written, anything but
         `file-observer` (a MediaStore recovery could list first), or no field, is red."""
         for bad in ("both", "media-store", "walks", ""):
             r = self._nd(all_green().replace(JUDGED, JUDGED.replace("first_triggers=file-observer",
@@ -633,7 +633,7 @@ class NonUtf8Test(unittest.TestCase):
         self.assertIn("first_triggers=None", r.reason)
 
     def test_the_test_judges_the_twin_from_the_moments_the_director_set(self):
-        """§40.1, read in the instrumented test: the twin-first window opens at the unreadable file's write (the
+        """Read in the instrumented test: the twin-first window opens at the unreadable file's write (the
         grace discarded), the twin-after window at the twin's creation and the deleted window at its deletion, with no
         15-minute check asked for before any of them is read."""
         test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
@@ -669,7 +669,7 @@ class NonUtf8Test(unittest.TestCase):
                       script)
 
     def test_where_the_shell_cannot_write_the_name_there_is_nothing_to_judge(self):
-        """36 and later: the mount refuses the name (`shell=-`). Director decisions-7 §98 (1): nothing to judge is not a
+        """36 and later: the mount refuses the name (`shell=-`). Nothing to judge is not a
         pass; the row reads «not judged» (`result=not_judged red=not_judged`), never green, never red."""
         refused = ("build=not-debuggable rt8 look nonutf8 shell=- listed_utf16= alive=yes shown_before=yes "
                    "grace_ms=6000 shown_watch=no full_completed=- shown_full=no twin=- shown_twin=no pid_end=411")
@@ -681,7 +681,7 @@ class NonUtf8Test(unittest.TestCase):
 
 
 class JudgedByRowTest(unittest.TestCase):
-    """Director decisions-7 §98 (2): an EICAR case's folder-oracle summary line (its file quarantined, so `files=0
+    """An EICAR case's folder-oracle summary line (its file quarantined, so `files=0
     verdict=red` by design) names the row that judges it, `judged_by=row:<id>`; the judge is the `row=` table."""
 
     def test_every_eicar_case_names_its_row_and_no_other_case_does(self):
@@ -707,7 +707,7 @@ class JudgedByRowTest(unittest.TestCase):
 
 
 class PremiseTest(unittest.TestCase):
-    """Director decisions-7 §35.1: a close whose look read bytes with no MODIFY and no gap, per way of writing, is red."""
+    """A close whose look read bytes with no MODIFY and no gap, per way of writing, is red."""
 
     def test_each_way_of_writing_has_its_row_from_its_case(self):
         self.assertEqual({"premise-direct": "writers", "premise-media": "writers_media",
@@ -740,7 +740,7 @@ class PremiseTest(unittest.TestCase):
 
 
 class DropperTest(unittest.TestCase):
-    """Director decisions-7 §33.1.4: each dropper row passes only on its own outcome line within its bound."""
+    """Each dropper row passes only on its own outcome line within its bound."""
 
     def test_no_outcome_line_fails(self):
         text = "\n".join(ln for ln in all_green().splitlines() if not ln.startswith("rt8 look dropper_late "))
@@ -764,7 +764,7 @@ class DropperTest(unittest.TestCase):
 
 
 class HeldEmptyTest(unittest.TestCase):
-    """Director decisions-7 §38.3 (a): a file held open and empty for 4 s in a folder older than X, then written. Its
+    """A file held open and empty for 4 s in a folder older than X, then written. Its
     row passes only when the trace shows no look at it before its first MODIFY, and its outcome is a dropper's."""
 
     def test_a_look_before_the_first_modify_fails(self):
@@ -830,7 +830,7 @@ class HeldEmptyTest(unittest.TestCase):
                          self._line(look))
 
     def test_every_kind_of_lookup_by_path_before_the_first_modify_is_counted(self):
-        """§40.2 (review I-2, R-106): the harm is any lookup by path between create and first write, not only a
+        """Review I-2: the harm is any lookup by path between create and first write, not only a
         scan: dropper_late's empty look was a recovery's `lstat`. One line of each kind is one look."""
         kinds = ("rt8 lookup stat", "rt8 lookup lstat", "rt8 lookup entry", "rt8 lookup type", "rt8 lookup deb",
                  "rt8 lookup open", "rt8 lookup follow", "rt8 lookup attributes",
@@ -847,7 +847,7 @@ class HeldEmptyTest(unittest.TestCase):
                              self._line(look), kind)
 
     def test_a_create_that_was_not_heard_fails_the_row(self):
-        """§40.2: without the CREATE heard the gate was never tested, whatever the count says."""
+        """Without the CREATE heard the gate was never tested, whatever the count says."""
         text = all_green().replace(HELD_EMPTY, HELD_EMPTY.replace("create_heard=yes", "create_heard=no"))
         r = verdicts(text)["held-empty"]
         self.assertEqual("fail", r.result)
@@ -866,8 +866,8 @@ class HeldEmptyTest(unittest.TestCase):
                          self._line(look))
 
     def test_the_arrivals_one_file_cannot_explain_are_counted_per_case(self):
-        """§40.1: a fact for every look case, not judged: how many arrivals EgtKorin called unexplained (each costs a
-        recovery), by rule. In a case with no twin, a count above 0 is a false loss to bring to the director."""
+        """A fact for every look case, not judged: how many arrivals EgtKorin called unexplained (each costs a
+        recovery), by rule. In a case with no twin, a count above 0 is a false loss to bring for review."""
         end = "12-18 14:22:09.000   411   430 I EgtKorinE2E: rt8 look end case=held_empty\n"
         look = self._script(
             self.HEAD
@@ -877,7 +877,7 @@ class HeldEmptyTest(unittest.TestCase):
         self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=2 stored_file=1", look)
         self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=0 stored_file=0",
                       self._script(self.HEAD + end))
-        # §41 (review m-B): no end line, the case did not trace to its end: not 0.
+        # Review m-B: no end line, the case did not trace to its end: not 0.
         self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=unknown stored_file=unknown",
                       self._script(self.HEAD))
 
@@ -915,17 +915,17 @@ class BudgetTest(unittest.TestCase):
 
     def test_the_script_guards_every_look_run_with_the_budget(self):
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
-        # §29.2: each case its own budget, and one deadline from the job's start and limit.
+        # Each case its own budget, and one deadline from the job's start and limit.
         self.assertIn("declare -A case_s=(", script)
         self.assertIn('cap="${case_s[$1]:-1200}"', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        # §42: stuck_restart, a look run of its own, is the sixth.
+        # stuck_restart, a look run of its own, is the sixth.
         self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class BudgetGuardRunTest(unittest.TestCase):
-    """Re-review m-D (decisions-7 §31.4): the budget guard run for real. realtime_matrix.sh runs whole with a stand-in
+    """Re-review m-D: the budget guard run for real. realtime_matrix.sh runs whole with a stand-in
     adb (it answers only the version), `timeout` and `sleep`: with the job's time spent, it starts nothing long (no
     instrumentation, no burst, no reboot), logs every look case `not_run reason=budget`, writes a table where every
     row is red, and ends by itself with 1; with time left, each case runs under its own budget."""
@@ -978,13 +978,14 @@ class BudgetGuardRunTest(unittest.TestCase):
         self.assertEqual(1200, budgets["LookOracleTest#writers"])
         self.assertEqual(1800, budgets["LookOracleTest#burst_pending"])
         self.assertEqual(300, budgets["SharedObserverFactTest"])
-        self.assertNotIn("LookOracleTest#nonutf8", budgets, "§38.2: the debug build's probe left the matrix")
+        self.assertNotIn("LookOracleTest#nonutf8", budgets, "The debug build's probe left the matrix")
         self.assertNotIn("LookOracleTest#nio_names", budgets)
         self.assertNotIn("reason=budget", out["look.txt"])
 
 
 class NonUtf8LeftoverTest(unittest.TestCase):
-    """Facts run ff1f9fd: on API 34 and 35 the §24.3 measurement's `rm` through the mount left its non-UTF-8 name in
+    """Facts run ff1f9fd: on API 34 and 35 the folder-mtime measurement's `rm` through the mount left its non-UTF-8 name
+    in
     Download (left=1), and every later start of the debug build aborted listing it, so every look case crashed. A name
     left is removed on the lower file system as root."""
 
@@ -1013,7 +1014,7 @@ class NonUtf8LeftoverTest(unittest.TestCase):
 
 
 class LookAssertOrderTest(unittest.TestCase):
-    """Director decisions-7 §38.5.2 (run 1ea358e: the droppers asserted before they dumped, so their rows files were
+    """Run 1ea358e (the droppers asserted before they dumped, so their rows files were
     empty and the oracle read `row_diff=1`): in LookOracleTest no case asserts before its rows are dumped. A case's
     failures go through `expect` and are asserted by `case()` after its end; only the frame (`case`, `startWatch`,
     `call`, `arm`) and `isdir` (which writes no rows) assert directly; `dumpRows` settles first."""
@@ -1033,7 +1034,7 @@ class LookAssertOrderTest(unittest.TestCase):
         self.assertEqual(set(), asserting - self.ALLOWED)
 
     def test_the_held_cases_dump_their_rows_in_the_finally_before_the_release(self):
-        """§40.3 m-3: in the cases that hold a file open, a body that throws (a DB read, a call to the other app)
+        """In the cases that hold a file open, a body that throws (a DB read, a call to the other app)
         still dumps its rows: `dumpRows` runs in the `finally`, before `release`, and a dump that throws still
         releases."""
         import re
@@ -1054,7 +1055,7 @@ class LookAssertOrderTest(unittest.TestCase):
 
 
 class ClaimReadTest(unittest.TestCase):
-    """Director decisions-7 §38.4 (run 1ea358e, rows 1/3b: «Tiempo real» shown with `cov_complete=false`, the two read
+    """Run 1ea358e (rows 1/3b: «Tiempo real» shown with `cov_complete=false`, the two read
     from two objects; the reason said «shown» with shown=false): before the arrival, RealtimeMatrixTest judges the
     claim and logs its inputs from one read of the Files tab's state, logs the coverage apart, and its reason says
     «not shown» when the claim was not shown."""
@@ -1085,8 +1086,8 @@ class ClaimReadTest(unittest.TestCase):
 
 
 class MediaSamplesTest(unittest.TestCase):
-    """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
-    DownloadManager, which judge little); §38.5.3: DownloadManager's writers sized for an image that downloads one at a
+    """The media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
+    DownloadManager, which judge little); DownloadManager's writers sized for an image that downloads one at a
     time. Counted from LookOracleTest's own constants."""
 
     def test_writers_media_500_or_more_and_writers_download_sized_for_one_at_a_time(self):
@@ -1102,7 +1103,7 @@ class MediaSamplesTest(unittest.TestCase):
             return len(re.search(rf"val {name} = longArrayOf\(([^)]*)\)", src).group(1).split(","))
 
         self.assertGreaterEqual(count("PAUSES") * const("MEDIA_EACH") * 2, 500, "writers_media")
-        # §38.5.3: writers_download is sized to end within its bound on an image that downloads one at a time (the
+        # writers_download is sized to end within its bound on an image that downloads one at a time (the
         # 37 images, run 1ea358e: 369 of 500 in 600 s), with a quarter of the bound to spare; still 200 or more.
         x_ms = int(re.search(r"const val X_MS = ([0-9_]+)L?", (root / "android/app/src/main/kotlin/io/github/egt17baa/"
                                                                 "egtkorin/files/LookGate.kt").read_text(encoding="utf-8"))
@@ -1121,7 +1122,7 @@ class MediaSamplesTest(unittest.TestCase):
         self.assertGreaterEqual(len(pauses) * const("DOWNLOAD_EACH"), 200, "writers_download")
 
     def test_writers_download_stays_at_200_and_logs_its_measured_duration(self):
-        """§40.3 m-2: §33.4's 500 is lifted for DownloadManager only (an image that downloads one at a time cannot do
+        """The 500 is lifted for DownloadManager only (an image that downloads one at a time cannot do
         500 within the bound, and the run must not get longer): 200 stays. The case logs how long its downloads took
         next to the bound, so the margin is seen in every run."""
         import re
@@ -1140,7 +1141,7 @@ class MediaSamplesTest(unittest.TestCase):
 
 
 class RootReadsTest(unittest.TestCase):
-    """Director decisions-7 §33.2 and §33.7: two readings the shell is refused («Permission denied» on all five versions
+    """Two readings the shell is refused («Permission denied» on all five versions
     in facts run ff1f9fd) are made by the host as root: the positive control's looker events (stuck_modify) and the
     kernel's max_queued_events."""
 
@@ -1172,7 +1173,7 @@ class RootReadsTest(unittest.TestCase):
 
 
 class ReserveTest(unittest.TestCase):
-    """Director decisions-7 §39 I-1 (review of the §37 round): a case's RESERVE comes off the time left before the
+    """Review: a case's RESERVE comes off the time left before the
     deadline, never off its own cap: its budget is min(cap, deadline - now - reserve). With the deadline far,
     stuck_watched gets its whole cap; near, the reserve cuts it."""
 
@@ -1221,7 +1222,7 @@ class ReserveTest(unittest.TestCase):
 
 
 class NotRootedTest(unittest.TestCase):
-    """Director decisions-7 §38.5.4 (run 1ea358e: 37.2's writers_download oracle `not_run reason=no_adb_root`, the
+    """Run 1ea358e (37.2's writers_download oracle `not_run reason=no_adb_root`, the
     cause not logged): when the host is not root, what `adb root`, `id -u` and `adb devices` said is in look.txt."""
 
     def test_what_adb_said_is_logged(self):
@@ -1249,8 +1250,8 @@ class NotRootedTest(unittest.TestCase):
 class NonUtf8PidTest(unittest.TestCase):
     """Facts run ff1f9fd: `am instrument -w` stops EgtKorin's process when the instrumentation ends («Killing …: stop
     … due to finished inst»), so a pid read after it is always none and the probe failed on all five versions with
-    the process alive. The pid compared is the one the test logs at its end, in the same process. Director decisions-7
-    §57.3 H4: the case is two runs (two processes), each compared with itself; the main run's pair is said, the
+    the process alive. The pid compared is the one the test logs at its end, in the same process. The case is two runs
+    (two processes), each compared with itself; the main run's pair is said, the
     twin-first run's apart (`twin_pid_*`)."""
 
     def test_the_pid_after_is_the_one_logged_at_the_tests_end(self):
@@ -1294,13 +1295,13 @@ class NonUtf8PidTest(unittest.TestCase):
         self.assertIn("pid_before=411 pid_after=411 ", line)
         self.assertIn(" twin_pid_before=300 twin_pid_after=300", line)
         self.assertIn(" twin_first_by=none ", line)
-        # §38.2: the `rt8 rs unread` lines that name the case's folder, counted (not another folder's).
+        # The `rt8 rs unread` lines that name the case's folder, counted (not another folder's).
         self.assertIn(" unread=2 ", line)
 
 
 class TwinFirstByTest(unittest.TestCase):
-    """§41.1: the script says who saw the twin first in the twin-first folder (`<dir>/tw`), from the trace's order:
-    a §40 rule (`rt8 scan arrival-of-stored-file`, `rt8 arrival unexplained`) or a listing (`rt8 rs unread`,
+    """The script says who saw the twin first in the twin-first folder (`<dir>/tw`), from the trace's order:
+    an arrival rule (`rt8 scan arrival-of-stored-file`, `rt8 arrival unexplained`) or a listing (`rt8 rs unread`,
     `rt8 watch unread`). After a listing doubted the name every event traces `rt8 arrival unexplained` too, so only the
     first line counts."""
 
@@ -1342,7 +1343,7 @@ class TwinFirstByTest(unittest.TestCase):
         return re.search(r" twin_first_by=(\S+)", line).group(1)
 
     def test_who_saw_the_twin_first(self):
-        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # §61: the folder the device test writes (H-D)
+        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # the folder the device test writes (H-D)
         rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
         rule_a = f"rt8 arrival unexplained seen=CREATED path={tw}/x"
         listed = f"rt8 rs unread type=DUPLICATE path={tw}/x"
@@ -1356,20 +1357,20 @@ class TwinFirstByTest(unittest.TestCase):
         other = f"/storage/emulated/0/{self.D}"
         self.assertEqual("none", self._by([f"rt8 rs unread type=GONE path={other}/x",
                                            f"rt8 arrival unexplained seen=CREATED path={other}/stage/deep/tw/x"]))
-        # §61: the pre-H-D folder (`<dir>/tw`) and the twin-first folder's own stage are not the twin-first one.
+        # The pre-H-D folder (`<dir>/tw`) and the twin-first folder's own stage are not the twin-first one.
         self.assertEqual("none", self._by([f"rt8 arrival unexplained seen=CREATED path={other}/tw/x",
                                            f"rt8 watch unread dir={other}/tw",
                                            f"rt8 arrival unexplained seen=CREATED path={other}-tw/stage/deep/tw/x"]))
-        # §41 minors m-A (3): `<dir>/tw/`, not the bare prefix.
+        # Minor m-A (3): `<dir>/tw/`, not the bare prefix.
         self.assertEqual("none", self._by([f"rt8 arrival unexplained seen=CREATED path={tw}x/x",
                                            f"rt8 watch unread dir={tw}x"]))
 
     def test_only_the_judged_window_counts(self):
-        """§41 minors m-A (1): only the trace between the test's marker (logged just before the unreadable file is
+        """Minor m-A (1): only the trace between the test's marker (logged just before the unreadable file is
         written) and the phase's end line (`rt8 look nonutf8 twin_first=`, logged before the clean-up) is read. The
         clean-up's own `DELETE` on a name a walk doubted traces `rt8 arrival unexplained seen=ENDED`: it is no rule
         seeing the twin."""
-        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # §61: the folder the device test writes (H-D)
+        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # the folder the device test writes (H-D)
         ended = f"rt8 arrival unexplained seen=ENDED path={tw}/x"
         rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
         self.assertEqual("none", self._by([], after=[ended]))
@@ -1387,14 +1388,14 @@ class TwinFirstByTest(unittest.TestCase):
         first = first[:first.index("\n    }\n")]
         self.assertIn('log("rt8 look nonutf8 twin_first_write triggers=$armed")\n'
                       "            val said = writeNonUtf8(tw)\n", first)
-        # §44.5 H-D: the twin-first folder is removed, and checked, by the caller after this phase's last line.
+        # The twin-first folder is removed, and checked, by the caller after this phase's last line.
         self.assertLess(first.index('log("rt8 look nonutf8 twin_first=$said'), first.rindex("return TwinFirst(said"))
-        # §57.3 H4: the shell's try is logged there; the script removes the folder as root after the run.
+        # The shell's try is logged there; the script removes the folder as root after the run.
         self.assertLess(test.index("val first = twinFirst(dir, state, shown)"),
                         test.index("cleanTwinFolder(twinFolder(dir))"))
 
     def test_the_script_reads_the_folder_the_test_writes(self):
-        """§61: the twin-first reader looks in the folder the device test writes the twin into. Since H-D the test
+        """The twin-first reader looks in the folder the device test writes the twin into. Since H-D the test
         writes it into `File(twinFolder(dir), "tw")`, with `twinFolder(dir) = File(dir.path + "<suffix>")`; the
         script's window must match that same `<dir><suffix>/tw`, or every run reads `twin_first_by=none`."""
         root = Path(__file__).resolve().parent.parent
@@ -1415,9 +1416,9 @@ class TwinFirstByTest(unittest.TestCase):
 
 
 class ArrivalsRowTest(unittest.TestCase):
-    """§41.2 m-4: every look case with no twin logs how many arrivals EgtKorin called unexplained (each costs a
-    recovery and «Tiempo real» for its pass). A count above 0 there is a false loss: red, and it comes to the
-    director."""
+    """Every look case with no twin logs how many arrivals EgtKorin called unexplained (each costs a
+    recovery and «Tiempo real» for its pass). A count above 0 there is a false loss: red, and it goes
+    for review."""
 
     LINE = "rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0"
 
@@ -1450,7 +1451,7 @@ class ArrivalsRowTest(unittest.TestCase):
             self.assertEqual("fail", r.result, field)
 
     def test_every_case_needs_its_own_line(self):
-        """§41 minors m-B: a case skipped (budget) or whose line is missing has no evidence: the row does not say
+        """Minor m-B: a case skipped (budget) or whose line is missing has no evidence: the row does not say
         «0 in each» for it."""
         for case, config in lr.ORACLE_CASES.values():
             gone = f"rt8 look arrivals case={case} config={config} unexplained_events=0 stored_file=0\n"
@@ -1461,7 +1462,7 @@ class ArrivalsRowTest(unittest.TestCase):
             self.assertIn("no line", r.reason)
 
     def test_a_trace_without_the_cases_own_lines_counts_unknown(self):
-        """§41 minors m-B: an empty trace (logcat failed, or the test died before tracing) is not 0: unless the trace
+        """Minor m-B: an empty trace (logcat failed, or the test died before tracing) is not 0: unless the trace
         holds the case's `rt8 look case=` and `rt8 look end case=` lines, the script writes `unknown`."""
         import os
         import subprocess
@@ -1525,8 +1526,8 @@ class FreshRowsTest(unittest.TestCase):
         judged = {case for case, _ in lr.ORACLE_CASES.values()}
         for case in judged:
             self.assertIn(case, cases)
-            # §40.3 m-3: the cases that hold a file dump in their `finally` (dumpThenRelease).
-            # §42.2 H-2: a case with a looker dumps in `looked`, before the looker stops.
+            # The cases that hold a file dump in their `finally` (dumpThenRelease).
+            # A case with a looker dumps in `looked`, before the looker stops.
             self.assertRegex(cases[case], r"\b(dump(Rows|ThenRelease)?|looked)\(", case)
 
     def test_a_case_starts_with_no_earlier_dump(self):
@@ -1537,7 +1538,7 @@ class FreshRowsTest(unittest.TestCase):
 
 
 class OverdueJobTest(unittest.TestCase):
-    """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
+    """`overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
     outcome; both jobs give their scripts the job's start and limit."""
 
     def test_overdue_has_its_own_job_and_the_uploads_always_run(self):
@@ -1555,7 +1556,7 @@ class OverdueJobTest(unittest.TestCase):
         return wf[start:end]
 
     def test_overdue_really_runs_on_34_and_37_2_in_its_own_job_and_budget(self):
-        """Re-review m-E (decisions-7 §31.4): the observation is not left to what the matrix's budget leaves over. Its
+        """Re-review m-E: the observation is not left to what the matrix's budget leaves over. Its
         job needs only the build, runs on exactly 34 and 37.2, and its own limit and the script's cap hold the whole
         observation (LookOracleTest's three phases) with the emulator's boot."""
         import re
@@ -1632,7 +1633,7 @@ class OverdueJobTest(unittest.TestCase):
                                   env=env, capture_output=True, text=True, timeout=60, check=False)
 
     def test_the_observation_counts_only_with_the_first_full_pass_done(self):
-        """Director decisions-7 §33.7: in ff1f9fd the first full pass was pending throughout, so the card never got to
+        """In ff1f9fd the first full pass was pending throughout, so the card never got to
         show the overdue line. The observation runs after the first pass; without it, the job fails."""
         seen = "I EgtKorinE2E: rt8 look overdue phase=start t_s=1 watch=x\n" \
                "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
@@ -1646,7 +1647,7 @@ class OverdueJobTest(unittest.TestCase):
 
 
     def test_an_observation_with_no_check_seen_or_no_time_is_unjudged_and_fails(self):
-        """R-115: the judgement needs a check that ran and the card's device time; without either, it fails."""
+        """The judgement needs a check that ran and the card's device time; without either, it fails."""
         head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
         tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
         none = self._observed(head + tail)
@@ -1660,7 +1661,7 @@ class OverdueJobTest(unittest.TestCase):
         self.assertIn("unjudged: ", untimed.stdout)
 
     def test_only_a_check_from_before_the_observation_is_unjudged_and_fails(self):
-        """Review m-1 of R-115: the stamp the card already holds when the observation starts is a check from before it
+        """Review m-1: the stamp the card already holds when the observation starts is a check from before it
         (`check_before`), not one that ran during it; with only that, nothing was judged, and the job fails."""
         head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
         tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
@@ -1669,7 +1670,7 @@ class OverdueJobTest(unittest.TestCase):
         self.assertIn("no 15-minute check was seen", before.stdout)
 
     def test_the_device_test_logs_the_stamp_held_at_the_start_as_a_check_before(self):
-        """Review m-1 of R-115: LookOracleTest#overdue logs the stamp held when the observation starts as
+        """Review m-1: LookOracleTest#overdue logs the stamp held when the observation starts as
         `check_before`, and `check_ran` only for a stamp that changed during the observation."""
         root = Path(__file__).resolve().parent.parent
         test = (root / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
@@ -1681,7 +1682,7 @@ class OverdueJobTest(unittest.TestCase):
         self.assertIn("var seenStart = false", body)
 
     def test_the_device_test_logs_the_card_at_each_check_and_polls_fast_after_it(self):
-        """Review m-2 of R-115: each check line carries when it was seen and the card then, from the same snapshot,
+        """Review m-2: each check line carries when it was seen and the card then, from the same snapshot,
         and the idle phase polls at POLL_MS for 70 s after a new stamp, so the minute after a check is observed."""
         root = Path(__file__).resolve().parent.parent
         test = (root / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
@@ -1707,7 +1708,7 @@ class OverdueJobTest(unittest.TestCase):
                 f"gap_text=x notifications=[] el_ms={el_ms}\n")
 
     def test_the_card_overdue_within_a_minute_after_a_check_that_ran_fails_the_job(self):
-        """Director decisions-7 §38.1 (R-115): in 1ea358e the card read «atrasada» 6 s after every 15-minute check
+        """In 1ea358e the card read «atrasada» 6 s after every 15-minute check
         and the job passed. The observation stays, and the job fails when the card reads overdue within a minute
         (device monotonic time) after a check that ran; an overdue card before a check, or long after it, is not."""
         head, tail, ran, card = self._HEAD, self._TAIL, self._ran, self._card
@@ -1724,7 +1725,7 @@ class OverdueJobTest(unittest.TestCase):
             self.assertEqual(0, done.returncode, fine + done.stdout + done.stderr)
 
     def test_a_card_already_overdue_that_stays_overdue_after_a_check_fails_the_job(self):
-        """Review m-2 of R-115: the card's state in the minute after a check is judged, not only its changes. A card
+        """Review m-2: the card's state in the minute after a check is judged, not only its changes. A card
         overdue before the check (legitimately, after the forced idle) that still reads overdue when the check is seen
         logs no new line, and must fail; one that clears with the check passes."""
         head, tail, ran, card = self._HEAD, self._TAIL, self._ran, self._card
@@ -1739,7 +1740,7 @@ class OverdueJobTest(unittest.TestCase):
         self.assertEqual(1, early.returncode, early.stdout)
 
     def test_a_check_with_no_time_or_seen_too_late_is_unjudged_and_fails(self):
-        """Review m-2 of R-115: a check line without the time it was seen and the card then, or seen more than a
+        """Review m-2: a check line without the time it was seen and the card then, or seen more than a
         minute after its stamp (no part of its minute observed), leaves that minute unjudged: the job fails."""
         head, tail = self._HEAD, self._TAIL
         bare = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3\n" + tail)

@@ -314,7 +314,7 @@ class AnalyzerEndToEndTest {
         if (!result.passed) {
             fail(
                 "[B1] unbinding did not end :analyzer within ${AnalyzerHangProbe.GONE_LIMIT_MS} ms of TimedOut on " +
-                    "this image (to the director: the watchdog would be the only kill): ${result.line()}",
+                    "this image (for review: the watchdog would be the only kill): ${result.line()}",
             )
         }
         passed("analyzer_hang_unbind_kills_isolated_process", result.line())
@@ -564,12 +564,12 @@ class AnalyzerEndToEndTest {
     }
 
     /**
-     * Director decisions-7 §83.2: the stored mark of the target's [alert], already up, on either path of the product.
+     * The stored mark of the target's [alert], already up, on either path of the product.
      * Fast: the sweep that posted it found it listed and marked it. Slow (`app alert: not listed by the system yet,
      * left pending`): the system listed it a moment after `notify`, the record stays pending and only the next publish
      * of that kind writes the mark (`AppAlerts.postOrConfirm`). The test then causes that publish, the product's own
      * sweep, and requires the mark and the same notification: same `postTime` and `when`, not posted again. On that
-     * path, no mark or a second post is a product finding (§83.2 point 5), never retried here.
+     * path, no mark or a second post is a product finding, never retried here.
      */
     private fun awaitMark(alert: StatusBarNotification): String {
         // Sweeps run one at a time: once this holds their lock, the sweep that posted the alert has ended.
@@ -592,7 +592,7 @@ class AnalyzerEndToEndTest {
             "alertedKind=$mark postTime=${alert.postTime}->${now?.postTime} " +
                 "when=${alert.notification.`when`}->${now?.notification?.`when`}"
         E2e.log("$TEST mark path=slow $line")
-        val finding = "[§83.2 product finding] slow path, after the next publish"
+        val finding = "[product finding] slow path, after the next publish"
         assertNotNull("$finding: no mark: $line", mark)
         assertNotNull("$finding: the alert is gone: $line", now)
         assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)

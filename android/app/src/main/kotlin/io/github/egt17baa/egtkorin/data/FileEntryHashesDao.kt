@@ -9,7 +9,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 
 /**
- * The entry hashes of the containers (version 6, decisions-7 §6.3, route S; see [FileEntryHashesEntity]). An abstract
+ * The entry hashes of the containers (version 6, route S; see [FileEntryHashesEntity]). An abstract
  * class so the checked [storeComplete] and [hashesOf] are final and the raw queries stay protected.
  */
 @Dao

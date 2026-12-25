@@ -9,10 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Row 8's check of Invariant 1 (`RealtimeMatrixTest.row08_burst_of_5000_files`), on recorded polls (director
- * decisions 7 §13.1 condition 1): a burst lost nothing with a batch in hand (no breach), one file lost with the
+ * Row 8's check of Invariant 1 (`RealtimeMatrixTest.row08_burst_of_5000_files`), on recorded polls:
+ * a burst lost nothing with a batch in hand (no breach), one file lost with the
  * claim shown (breach), one file lost while a call that is not a drain batch holds the queue (breach once the queue
- * is quiet), and (§18.2) a row present for other bytes, the queue quiet, the claim shown (breach).
+ * is quiet), and a row present for other bytes, the queue quiet, the claim shown (breach).
  */
 class BurstAccountTest {
     private fun account() = BurstAccount(EXPECTED, CHECK_FROM_MS, PERSIST_MS, DRAIN_BATCH)
@@ -100,7 +100,7 @@ class BurstAccountTest {
     }
 
     /**
-     * (d) Director decisions 7 §18.2 (run 50203408560, 37.0 and 37.2: 226 of 5 001 rows `COMPLETE`, size 0, against
+     * (d) (run 50203408560, 37.0 and 37.2: 226 of 5 001 rows `COMPLETE`, size 0, against
      * 32 bytes on disk, «Tiempo real» the whole run): every file has a row, but [STALE] of them are of other bytes
      * (another size). With the queue quiet and the claim shown, they are outside: a breach that names them. A row that
      * merely exists is not reached.

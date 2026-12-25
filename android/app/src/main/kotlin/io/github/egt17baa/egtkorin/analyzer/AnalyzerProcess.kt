@@ -7,7 +7,7 @@ import android.os.Process
 /**
  * Version of the AIDL contract (`IFileAnalyzer`), which `protocolVersion()` reports: the client refuses a service that
  * reports another one. 2 since Plan 5c Task 21 (`decodeQr`). Not the engine's `ANALYZER_VERSION` (unchanged, so no
- * stored file is read again; R-99, R-100) nor the reply's format ([ANALYZER_REPLY_VERSION]).
+ * stored file is read again) nor the reply's format ([ANALYZER_REPLY_VERSION]).
  */
 const val ANALYZER_PROTOCOL = 2
 

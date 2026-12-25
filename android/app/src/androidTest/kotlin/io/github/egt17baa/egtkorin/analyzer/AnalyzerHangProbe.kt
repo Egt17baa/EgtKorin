@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
  * - `killed_by`: `unbind` if the pid went before the watchdog's hour (the call's start plus [watchdogLimitMs]; the
  *   watchdog arms itself after the call reached the process, so its real hour is never earlier), `watchdog` if it went
  *   after it, `none` if it never went within the watch. Only `unbind` within [GONE_LIMIT_MS] passes; anything else
- *   fails with this data, for the director (the watchdog would then be the only kill).
+ *   fails with this data, for review (the watchdog would then be the only kill).
  *
  * It reads the processes as the shell user (`ps -A -o PID,UID,NAME`), so it works on every image without root. It
  * requires that no `:analyzer` process exists when it starts (every other client of the analyzer released): a binding
@@ -66,7 +66,7 @@ class AnalyzerHangProbe(
             }
 
         /**
-         * One log line with every measure (the `killed_by=` field is what CI and the director read). Task 7 m4: both
+         * One log line with every measure (the `killed_by=` field is what CI and the reviewer read). Task 7 m4: both
          * times are logged, from the call's start: when the pid was gone (`goneAfterCallMs`) and the earliest hour of
          * the watchdog (`watchdogAfterMs`, the call's start plus its limit). The watchdog arms itself only once the
          * call reached the process, so its real hour is that or later: `unbind` (gone before it) is never a watchdog
@@ -141,7 +141,7 @@ class AnalyzerHangProbe(
     )
 
     companion object {
-        /** The pid must be gone at most this long after TimedOut (the brief: ≤ 5 s). */
+        /** The pid must be gone at most this long after TimedOut (≤ 5 s). */
         const val GONE_LIMIT_MS = 5_000L
         const val POLL_MS = 100L
         const val NO_ANALYZER_TIMEOUT_MS = 10_000L

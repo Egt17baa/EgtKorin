@@ -55,7 +55,7 @@ class StorageAccessMonitor(
 
     private val failedRead = MutableStateFlow(false)
 
-    /** True while the last read failed (decisions-7 §30.1): [state] is then null because of a failure, not unread. */
+    /** True while the last read failed: [state] is then null because of a failure, not unread. */
     val unreadable: StateFlow<Boolean> = failedRead.asStateFlow()
 
     /** [listener] runs, on the checking thread, each time a granted access is lost or can no longer be read. */

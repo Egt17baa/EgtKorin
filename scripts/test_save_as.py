@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §48.4 (M-10), the «Guardar como» pattern: a file created and closed empty, opened later, a
+"""M-10, the «Guardar como» pattern: a file created and closed empty, opened later, a
 pause, then written (how many apps, and Clavero, save to `Download`). First writes 0.5, 1, 2.9, 3.1, 5.9 and 6.1 s
-after the empty close (§53.2), three bursts per version, judged by the lower-layer oracle (size and hash on the lower
+after the empty close, three bursts per version, judged by the lower-layer oracle (size and hash on the lower
 file system against the mount and against EgtKorin's row). A stuck file with EgtKorin on is a PRODUCT red, named so in
-the row (`red=product-harm`) and in the table, to the director; §53.1: a row not the lower file's bytes with no stuck
-file is one too (`red=product-detection`). «Not judged» goes by §45.3.
+the row (`red=product-harm`) and in the table, for review; a row not the lower file's bytes with no stuck
+file is one too (`red=product-detection`). «Not judged» goes.
 
 What the judges make of the lines is tested here; the case and the other app's writer run on a device only, so their
 shape is pinned in their source."""
@@ -52,7 +52,7 @@ class SaveAsRowTest(unittest.TestCase):
         r = row(all_green().replace(ORACLE, STUCK))
         self.assertEqual(("fail", "product-harm"), (r.result, r.red))
         self.assertTrue(r.reason.startswith("PRODUCT red (harm)"), r.reason)
-        self.assertIn("§48.4", r.reason)
+        self.assertIn("for review", r.reason)
         self.assertIn("stuck=2", r.reason)
         self.assertIn("d/b2/s3100-4.txt", r.reason)
 
@@ -70,12 +70,12 @@ class SaveAsRowTest(unittest.TestCase):
                 + " diff_all=d/b1/s2900-3.txt")
 
     def test_a_row_that_is_not_the_lower_files_is_a_product_detection_red(self):
-        """Director decisions-7 §53.1: written, settled, and its row still not the lower file's bytes: EgtKorin
+        """Written, settled, and its row still not the lower file's bytes: EgtKorin
         missed the write."""
         r = row(all_green().replace(ORACLE, self.ROW_DIFF))
         self.assertEqual(("fail", "product-detection"), (r.result, r.red))
         self.assertTrue(r.reason.startswith("PRODUCT red (detection)"), r.reason)
-        self.assertIn("§53.1", r.reason)
+        self.assertIn("for review", r.reason)
         self.assertIn("row_diff=1", r.reason)
 
     def test_a_row_diff_with_the_pass_not_settled_is_not_judged(self):
@@ -111,7 +111,7 @@ class SaveAsRowTest(unittest.TestCase):
         self.assertIn("360", r.reason)
 
     def test_green_with_the_oracle_unproven_is_not_judged(self):
-        # No stuck file seen is no evidence when the positive control saw none on this version either (§45.3).
+        # No stuck file seen is no evidence when the positive control saw none on this version either.
         text = all_green().replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
         self.assertNotEqual("pass", verdicts(text)["8c"].result)
         r = row(text)
@@ -165,8 +165,8 @@ class SaveAsTableTest(unittest.TestCase):
             head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
             done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| PRODUCT red: harm (decisions-7 §48.4, §53.1) |", rows["save-as"])
-        self.assertIn("PRODUCT reds, to the director (decisions-7 §48.4, §53.1): save-as.", done.stdout)
+        self.assertIn("| PRODUCT red: harm |", rows["save-as"])
+        self.assertIn("PRODUCT reds, for review: save-as.", done.stdout)
         self.assertIn("::error::real-time matrix on API 99: PRODUCT reds", done.stdout)
         self.assertIn("Column NOT green", done.stdout)
         self.assertNotIn("Reds not predicted", done.stdout)
@@ -179,14 +179,14 @@ class SaveAsScriptTest(unittest.TestCase):
     def test_the_case_runs_with_a_budget(self):
         self.assertRegex(SCRIPT, r"(?m)^look_case save_as both$")
         self.assertRegex(SCRIPT, r"\[save_as\]=\d+")
-        self.assertRegex(SCRIPT, r'\[save-as\]="[^"]*§48\.4[^"]*"')
+        self.assertRegex(SCRIPT, r'\[save-as\]="[^"]*lower-layer oracle[^"]*"')
 
 
 class SaveAsSourceTest(unittest.TestCase):
     """The case and the other app's writer, which run on a device only."""
 
     def test_the_case_writes_three_bursts_at_the_directors_pauses(self):
-        # §53.2: the first write's time from the empty close, the reopen 500 ms after it.
+        # The first write's time from the empty close, the reopen 500 ms after it.
         self.assertRegex(LOOK, r"val SAVE_AS_PAUSES = longArrayOf\(500, 1_000, 2_900, 3_100, 5_900, 6_100\)")
         self.assertRegex(LOOK, r"const val SAVE_AS_REOPEN_MS = 500L")
         self.assertRegex(LOOK, r"const val SAVE_AS_BURSTS = 3\b")
@@ -210,7 +210,7 @@ class SaveAsSourceTest(unittest.TestCase):
         opened = body.index("(FileOutputStream stream = new FileOutputStream(file))")
         pause = body.index("SystemClock.sleep(Math.max(0L, pause - reopenMs))")
         self.assertNotIn("SystemClock.sleep(pause)", body)
-        # §53.2: the writer says each file's reopen and first write, in the trace, for the window count.
+        # The writer says each file's reopen and first write, in the trace, for the window count.
         self.assertLess(opened, body.index('Log.i(TAG, "rt8 save_as reopen path=" + file.getPath())'))
         self.assertLess(body.index('Log.i(TAG, "rt8 save_as reopen path=" + file.getPath())'), pause)
         self.assertLess(pause, body.index('Log.i(TAG, "rt8 save_as write path=" + file.getPath())'))

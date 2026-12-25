@@ -41,11 +41,11 @@ data class FullScanCursor(
     val truncated: Boolean = false,
     val unlisted: Boolean = false,
     val lastCompleteMs: Long? = null,
-    /** The analyzer version when the pass in progress started (decisions-7 §17 V4); null: none, or unreadable. */
+    /** The analyzer version when the pass in progress started; null: none, or unreadable. */
     val passVersion: Int? = null,
     /**
      * The analyzer version of the last complete pass that ran wholly at one version ([passVersion] at its start and at
-     * its end): every file it reached was read at it or found unchanged at it (decisions-7 §17 V3, V4). Null: none
+     * its end): every file it reached was read at it or found unchanged at it (V4). Null: none
      * known (not stored before this key existed).
      */
     val completeVersion: Int? = null,

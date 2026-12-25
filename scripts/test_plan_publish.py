@@ -105,7 +105,7 @@ class SourcesTest(unittest.TestCase):
                          % hashlib.sha256(MANIFEST).hexdigest())
 
     def test_filtered_field_of_a_suricata_et_source_round_trips(self):
-        # Plan 5c Task 12 (§118, I-1 (c)): korin's --previous-sources reads ` filtered=<k>` back.
+        # Plan 5c Task 12 (I-1 (c)): korin's --previous-sources reads ` filtered=<k>` back.
         report = REPORT + "source et entries=2 skipped=0 filtered=30\n"
         lines, reason = pp.check_sources(pp.stamp(report, MANIFEST), MANIFEST)
         self.assertIsNone(reason)

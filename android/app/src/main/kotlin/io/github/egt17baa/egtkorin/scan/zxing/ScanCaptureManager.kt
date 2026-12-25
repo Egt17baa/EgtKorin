@@ -12,7 +12,7 @@ import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_CAMERA_ERROR
 
 /**
- * The library's [CaptureManager] with its two exits replaced (Plan 5c Task 21b, decisions-7 §92.2.3):
+ * The library's [CaptureManager] with its two exits replaced (Plan 5c Task 21b):
  * - [returnResult] returns only the code's text and its format name. The library's version also puts the raw bytes,
  *   the byte segments and the metadata, and, if asked, writes the frame to a JPEG in the cache first
  *   (`getBarcodeImagePath`): that path is never reached from here, whatever flags were set.

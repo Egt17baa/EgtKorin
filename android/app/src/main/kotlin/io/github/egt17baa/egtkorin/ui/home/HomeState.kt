@@ -86,8 +86,8 @@ enum class ListsGap {
 
 /**
  * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
- * so it was never compared with the list (general audit A-I2), or its level is undetermined (decisions-7 §9.2).
- * [NOTIFICATIONS_OFF]: an app alert cannot be shown (decisions-7 §8, R-90); [NOTIFICATIONS_UNREAD]: whether one can is
+ * so it was never compared with the list (general audit A-I2), or its level is undetermined.
+ * [NOTIFICATIONS_OFF]: an app alert cannot be shown; [NOTIFICATIONS_UNREAD]: whether one can is
  * not known (not read yet, or its read failed: review m1).
  */
 enum class AppsGap {
@@ -312,7 +312,7 @@ data class HomeState(
 
     /**
      * Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]); what is left last is the alerts:
-     * off, or not known: not read yet, or its read failed (decisions-7 §8, R-90; review m1). An unreadable state is
+     * off, or not known: not read yet, or its read failed (review m1). An unreadable state is
      * [Shield.Unknown] and a pending list [Shield.Checking] before this.
      */
     private fun appsGap(): AppsGap? =

@@ -28,7 +28,7 @@ SECRET = "S3CR3T-VALUE-123"
 
 class SharedFixtures(unittest.TestCase):
     def test_sources_shared_fixtures_agree(self):
-        # decisions-7 §18.4: fixtures/json/sources/ is shared with `korin lists build` (build.rs
+        # fixtures/json/sources/ is shared with `korin lists build` (build.rs
         # shared_fixtures_agree): accept-*.json accepted, reject-*.json rejected, by both readers.
         wrong = []
         files = sorted((ROOT / "fixtures" / "json" / "sources").iterdir())
@@ -592,7 +592,7 @@ def danger(**edits):
     entry = {"id": "p", "kind": "phishing", "format": "domains", "url": "https://lists.example/p.txt",
              "archive": None, "auth": None, "max_bytes": 1024, "name": "P", "license": "MIT",
              "legal": "docs/legal/fuentes-de-datos.md#p", "confidence": "confirmed", "copies": [],
-             "c02b_basis": {"via": "channel", "date": "2026-12-20", "ref": "decisions-7 §66.2; FP-0",
+             "c02b_basis": {"via": "channel", "date": "2026-12-20", "ref": "FP-0",
                             "definition_sha256": "0" * 64, "measured": "fp0-medicion.md"}}
     for k, v in edits.items():
         if v is None:
@@ -633,7 +633,7 @@ class FalsePositiveFields(unittest.TestCase):
 
     def test_max_entry_age_needs_a_dated_format(self):
         self.assertTrue(fs.validate_source(danger(max_entry_age_days=540)))
-        # Director's decision §118, I-2: only suricata-et, and only shortening its 18 months (at most 546 days).
+        # I-2: only suricata-et, and only shortening its 18 months (at most 546 days).
         for days in (1, 30, 546):
             self.assertEqual(fs.validate_source(danger(format="suricata-et", max_entry_age_days=days)), [], days)
         for days in (0, 547, 30.0, True, "30", None):
@@ -656,7 +656,7 @@ class FalsePositiveFields(unittest.TestCase):
 
 
 class UpstreamDates(unittest.TestCase):
-    """upstream_changed_at and holds (Plan 5c Task FP-2; decisions-7 §64.6, §65.4)."""
+    """upstream_changed_at and holds (Plan 5c Task FP-2)."""
 
     TODAY = __import__("datetime").date(2026, 12, 20)
 
@@ -819,7 +819,7 @@ names:
 
 
 class AppNames(Base):
-    """exclude_apps (plan 5c Task FP-3; decisions-7 §65.1 point 2): the names file of a hashes-csv source."""
+    """exclude_apps (plan 5c Task FP-3): the names file of a hashes-csv source."""
 
     def test_watchware_reader_reads_names_of_fabricated_file(self):
         self.assertEqual(fs.read_watchware_names(WATCHWARE), ["AppUno", "App Uno Plus", "AppDos"])
@@ -848,7 +848,7 @@ class AppNames(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual((d / "e.apps").read_text(), "AppUno\nApp Uno Plus\nAppDos\n")
         self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
-        # Director §120: the log says the same whether the names file was read or the source is held.
+        # The log says the same whether the names file was read or the source is held.
         self.assertNotIn("app names", out + err)
 
     def test_unreadable_or_empty_names_file_holds_the_source(self):
@@ -860,7 +860,7 @@ class AppNames(Base):
             self.assertEqual((self.tmpdir / "holds.txt").read_text(), "e:exclude_unreadable\n", body)
             self.assertFalse((d / "e.apps").exists())
             self.assertNotIn("w.yaml", out + err)
-            # Director §119 (c): the fetch prints no hold at all (only the build names each held source, with
+            # The fetch prints no hold at all (only the build names each held source, with
             # counsel's T-HOLD-LOG, the same whatever the reason); never why either.
             self.assertNotIn("source e:", out + err)
             self.assertNotIn("not used in this publication", out + err)

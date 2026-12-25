@@ -25,7 +25,7 @@ SOURCE_SUFFIXES = (".kt", ".kts", ".rs", ".py", ".sh", ".yml", ".yaml", ".toml",
 EXCEPTIONS = {
     "data/hashes-allow.txt": "Apache-2.0",  # own data: Apache-2.0 (owner decision 2026-12-11, option A)
     "data/acortadores.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
-    "data/acortadores-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14, director §105.3)
+    "data/acortadores-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/alojamientos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/alojamientos-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/no-precaucion.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
@@ -33,7 +33,7 @@ EXCEPTIONS = {
     "data/sufijos-restringidos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
     "data/falsos-positivos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
     "data/plataformas-multiusuario.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
-    "data/excepciones-anuncios-rastreo.txt": "Apache-2.0",  # own data of group (c) (Plan 5c Task 17, director §126)
+    "data/excepciones-anuncios-rastreo.txt": "Apache-2.0",  # own data of group (c) (Plan 5c Task 17)
     "android/gradlew": None,  # Gradle's files, Apache-2.0, not relicensed
     "android/gradlew.bat": None,
     "android/gradle/wrapper/gradle-wrapper.properties": None,

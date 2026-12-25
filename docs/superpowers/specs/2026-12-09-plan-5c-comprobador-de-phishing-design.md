@@ -14,7 +14,7 @@ escribir o compartir un enlace o un mensaje del que duda, elegir la foto o la ca
 sospechoso o **escanear el QR con la cámara** (enmienda del 2026-12-20, abajo). EgtKorin lo analiza
 **dentro del móvil**, con las fuentes del proyecto, y dice qué nivel de peligro ve y por qué.
 
-**Enmienda del 2026-12-20 (decisión del titular del 2026-12-20; dictamen del director `decisions-7.md` §87;
+**Enmienda del 2026-12-20 (decisión del titular del 2026-12-20; la decisión del proyecto;
 enmienda 71 del plan).** El titular cambia la decisión del 2026-12-09 sobre la cámara y aprueba la dependencia que
 eso necesita; sus palabras están en el §10. Desde ahora el comprobador lee también un QR **con la cámara en directo**, y pide el permiso de cámara **solo
 cuando el usuario toca «Escanear QR»**. La lectura desde una foto o una captura sigue igual. Cómo se hace, en
@@ -58,7 +58,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
      - una dirección muy larga o con muchos subdominios;
      - `http` sin cifrar;
      - esquemas peligrosos (`javascript:`, `data:`, `intent:`, `file:`);
-     - **señales del mensaje** (enmienda del 2026-12-20, §10; dictamen del director §93), que leen el texto entero
+     - **señales del mensaje** (enmienda del 2026-12-20, §10; dictamen del proyecto), que leen el texto entero
        y se ponen en un enlace concreto:
        - el mensaje nombra una marca conocida y el enlace no va a un dominio oficial de una marca que nombra, y
          además la marca abre el mensaje (como remitente), o el enlace es un acortador, un alojamiento o un sitio
@@ -96,7 +96,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   una incidencia, una cuenta o tarjeta bloqueada, un dinero pendiente, una tarjeta sanitaria que caduca), siempre con
   un enlace; las palabras de urgencia solas («urgente», «último aviso») no son señal. *Hasta el 2026-12-20 decía: «No
   juzga el tono de un mensaje («urgente», «tu cuenta se bloqueará»). Con reglas sencillas daría falsos avisos. Queda
-  para un analizador futuro». Lo cambió la orden del titular del 2026-12-20 (§10; dictamen del director §93).*
+  para un analizador futuro». Lo cambió la orden del titular del 2026-12-20 (§10; dictamen del proyecto).*
 - **No usa la cámara por su cuenta**: la cámara se abre solo cuando el usuario toca «Escanear QR», solo para
   leer ese QR y solo mientras se ve la pantalla de captura; nunca en segundo plano (§13.5). *Hasta el 2026-12-20
   decía: «No lee la cámara en directo: el usuario eligió (2026-12-09) leer el QR solo desde una foto o una captura,
@@ -265,7 +265,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   1. desde una foto o una captura, sin permisos; fue lo **elegido por el usuario** el 2026-12-09, y sigue;
   2. también con la cámara en directo: más cómodo, pero añade el permiso de cámara. **Elegido por el titular el
      2026-12-20**, además de la opción 1 (decisión del titular del 2026-12-20, §10). El coste del permiso se acota con un proceso propio y una sola puerta (§13.5).
-- **Dónde se lee el QR de la cámara** (dictamen del director, `decisions-7.md` §87.1):
+- **Dónde se lee el QR de la cámara** (dictamen del director):
   1. en el proceso aislado `:analyzer`: no puede, un proceso aislado no tiene permisos, así que no tiene cámara; y
      el motivo por el que las imágenes van allí (un fichero hostil que leen los códecs nativos del sistema) no vale
      para los fotogramas de la cámara, que son luminancia en bruto de la propia cámara, leída por ZXing (Java);
@@ -305,8 +305,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - «La última versión de zxing-android-embedded sin vulnerabilidades»: la 4.3.0, la última publicada, sin
   vulnerabilidades conocidas en OSV el 2026-12-20, con su `core` forzado a la versión fijada de ZXing.
 
-**Orden del titular del 2026-12-20 sobre las estafas por SMS** (enmienda; dictámenes del director `decisions-7.md`
-§93 y §95), citada solo en esta parte: «tenemos que estar preparados para el phishing y las estafas más que nunca,
+**Orden del titular del 2026-12-20 sobre las estafas por SMS** (enmienda; la decisión del proyecto), citada solo en esta parte: «tenemos que estar preparados para el phishing y las estafas más que nunca,
 total prioridad en eso por favor». La redacción de su ejemplo, un SMS que empieza por el nombre de una paquetería,
 pide actualizar los datos de una entrega y enlaza a un acortador, es la prueba de oro del plan, con marcas y
 acortadores inventados o tomados de los datos (ningún fichero escribe el nombre de una entidad real dentro de un
@@ -440,7 +439,7 @@ El usuario aprobó la propuesta «sanitizador pre-clic» en tres partes:
 3. **V3:** una IA que juzgue el enlace. Lo que diga cuenta como «desconocido», nunca como positivo, y nunca
    visita el enlace.
 
-### 13.5 Lectura del QR con la cámara (decisión del titular del 2026-12-20; dictamen del director `decisions-7.md` §87)
+### 13.5 Lectura del QR con la cámara (decisión del titular del 2026-12-20; la decisión del proyecto)
 
 Decisión del titular del 2026-12-20 (sus palabras, en el §10): el QR también se lee con la cámara, con el permiso
 pedido al usuario, y con la dependencia `zxing-android-embedded` en su última versión sin vulnerabilidades conocidas.
@@ -450,7 +449,7 @@ Cambia la decisión del 2026-12-09 (§3, §4, §8, §9, §10).
 usuario de Android, así que tiene el permiso de cámara) que contiene **solo** la actividad de captura y devuelve
 **un solo texto** por el resultado de la actividad. Ni el proceso aislado `:analyzer` (no tiene permisos y en él
 siguen las imágenes) ni el proceso principal (filtro DNS y vigilancia en tiempo real) tocan la cámara. Si la
-biblioteca no puede funcionar así, se vuelve al director; quien implementa no la pasa al proceso principal por su
+biblioteca no puede funcionar así, se vuelve a revisión; quien implementa no la pasa al proceso principal por su
 cuenta.
 
 **Lo que tiene que cumplir** (cada punto con su prueba, en el plan):
@@ -482,7 +481,7 @@ cuenta.
 `com.google.zxing:core` transitivo (3.4.1) se fuerza a la versión fijada por C4 (3.5.4; la 3.6.0 solo por la regla
 de C4), y la pareja la prueba la prueba de paridad. **Antes de escribir código**, una comprobación previa con
 informe al director: qué dependencias resuelve de verdad (lo que no sea `core` ni un `androidx.*` que ya esté se
-para y va al director: el titular aprobó esta pieza, no otras); el manifiesto de la biblioteca (el manifiesto
+para y va a revisión: el titular aprobó esta pieza, no otras); el manifiesto de la biblioteca (el manifiesto
 final gana **solo** el permiso de cámara, `uses-feature` todos no obligatorios y una actividad, en `:scan`, no
 exportada; lo demás se quita); ninguna biblioteca nativa (páginas de 16 KB); su licencia y su aviso (Apache-2.0: los
 textos de licencias de terceros, la pantalla «Licencias» y `NOTICE`). Las dos piezas entran en la vigilancia de

@@ -51,7 +51,7 @@ sealed interface QrRead {
     /** The isolated analyzer could not be used; the image is **never** decoded in the app instead. */
     data object Unavailable : QrRead
 
-    /** Waited [io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS] behind a file analysis (§63.4). */
+    /** Waited [io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS] behind a file analysis. */
     data object Busy : QrRead
 }
 

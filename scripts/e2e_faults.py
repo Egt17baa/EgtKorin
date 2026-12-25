@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""How an emulator test step ended, read from the logs it added (Task 6d, Task 7; director decisions 6 §4, §5).
+"""How an emulator test step ended, read from the logs it added (Task 6d, Task 7).
 
 `classify` reads the lines of the device log (`adb logcat -b main -b system -b crash -b events`, and in stress mode
 the kernel log, `su 0 dmesg`) that one step added. They come either from two snapshots taken before and after the
@@ -22,8 +22,8 @@ steps' windows follow each other, so the lines written between two steps are rea
   (`e2e-declared-fault process=<main|analyzer|scan> kind=<crash|signal|anr|kill> count=<n> what=<text>`). Per process
   and kind, every fault found must come **after** a declaration with a count left (n-3, o-2), and every declared
   count must be used: an undeclared fault, a fault of another kind or process, a fault before its declaration, and
-  a declared fault that did not happen are all red. A declaration may carry `min=<m>` (director decisions-7 §44.2:
-  a freshly written file that kills the analyzer is read once more when its first read fell in the racy window): then
+  a declared fault that did not happen are all red. A declaration may carry `min=<m>`
+  (a freshly written file that kills the analyzer is read once more when its first read fell in the racy window): then
   at most `count` faults and at least `m` of them;
 - a run that did not pass is green only if it died by a declared `kill` of `main` (the kill between saving and
   alerting, Task 7), with no other fault;
@@ -33,7 +33,7 @@ steps' windows follow each other, so the lines written between two steps are rea
   kernel log on the image, every death is red. A death with no evidence is always red.
 
 Pids are mapped to the app's processes from the process starts and deaths of the whole log up to the step's end.
-A fault line that carries a process name is attributed by that name (director decisions 6 §13): the name in libc's
+A fault line that carries a process name is attributed by that name: the name in libc's
 «Fatal signal … pid N (name)» and the command line in debuggerd's «>>> cmdline <<<». The name the system prints may
 be cut (the last 15 characters of an app process's name, as in «pid 6379 (AnalyzerService)», the isolated analyzer
 of push run 48846651633; the first 15 of a native daemon's, as in «android.hardwar»). It is **ours** when it is one
@@ -46,7 +46,7 @@ decides. A name that is no process's own is no name: a placeholder
 process's («zygote64», «usap64», «app_process64», «main»), or text no process is named (spaces, brackets): a crash of
 ours before or while it is specialised, or with its memory too broken to read its name, prints exactly these. A pid
 reused within the log stays mapped to the app's (n-1), so a line with no readable name fails closed, even next to
-another process's named lines on the same pid (review of 27+28 m1), with one exception (director decisions 6 §18):
+another process's named lines on the same pid (review of 27+28 m1), with one exception:
 tombstoned's «received crash request for pid N» is never attributed alone. N is the crashing thread's id, which is
 the process's pid only for its main thread (34's declared analyzer crash: N was a binder thread of the analyzer, on
 a number that had been main's pid). The line takes the name and pid of its crash's header within PAIR_LINES after it:
@@ -309,7 +309,7 @@ def faults(p, lines, pids):
             continue
         m = p.tombstoned.search(line)
         if m:
-            # Director decisions 6 §18: tombstoned's number is the crashing thread's id (the process's pid only for
+            # Tombstoned's number is the crashing thread's id (the process's pid only for
             # its main thread), and the line names no process. It is attributed by the header of the same crash
             # (debuggerd's): one whose pid or tid is that number, within PAIR_LINES after the line (only forward: a
             # header before it is an earlier crash; Task 29 review m1). Ours ⇒ that process's fault, keyed by its pid
@@ -394,8 +394,8 @@ def kills(p, context, in_window, kernel_news, other):
 
 
 def declared(lines):
-    """The declarations in the lines, in order: (line index, process label, kind, count, min). Director decisions-7
-    §44.2: `min=` makes the count an upper bound (at most `count` faults, at least `min`); without it both are
+    """The declarations in the lines, in order: (line index, process label, kind, count, min). `min=` makes the count an
+    upper bound (at most `count` faults, at least `min`); without it both are
     `count`."""
     out = []
     for i, line in enumerate(lines):
@@ -424,7 +424,7 @@ def match(found, declarations):
             left[slot] -= 1
             if (process, kind) == ("main", "kill"):
                 main_kills += 1
-        # §44.2: a declaration with `min=` needs only that many of its count used.
+        # A declaration with `min=` needs only that many of its count used.
         missing = sum(max(0, floor - (count - left[j])) for j, (_, count, floor) in enumerate(marks))
         if missing:
             problems.append("process %s: %d declared %s fault(s) did not happen" % (process, missing, kind))
@@ -543,7 +543,7 @@ def read_stream(path, start, end):
     return decode(data[:cut]), decode(data[start:cut]), cut
 
 
-# The fault check's cost warning (director decisions 6 §17): warn only when the check takes more than this many
+# The fault check's cost warning: warn only when the check takes more than this many
 # milliseconds in a step, or more than this percentage of a step longer than LONG_STEP_MS. A percentage of a step of
 # under a second is a few fixed seconds, which was accepted, and a warning that fires on every run is ignored.
 COST_WARN_MS = 10_000
@@ -552,7 +552,7 @@ LONG_STEP_MS = 60_000
 
 
 def cost_warns(check_ms, step_ms):
-    """True when the fault check's cost in one step deserves a warning to the director."""
+    """True when the fault check's cost in one step deserves a warning for review."""
     return check_ms > COST_WARN_MS or (step_ms > LONG_STEP_MS and check_ms * 100 > COST_WARN_PCT * step_ms)
 
 

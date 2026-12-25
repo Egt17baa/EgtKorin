@@ -51,7 +51,7 @@ data class ActiveLists(
      */
     val kept: Map<String, File> = emptyMap(),
     /**
-     * FP-7 round 2 (director §121.1, §121.2): for a kind in [kept], the `generated_at` of the signed manifest kept with
+     * FP-7 round 2: for a kind in [kept], the `generated_at` of the signed manifest kept with
      * that copy (`kept-<kind>.manifest.json`), never [generatedAtUnix]. A copy whose date could not be read has none
      * here: its age is unknown, so it is never used ([usableKept]) and its line names no date.
      */
@@ -59,7 +59,7 @@ data class ActiveLists(
 )
 
 /**
- * FP-7 round 2 (director §121.2): the [ActiveLists.kept] copies whose own date ([ActiveLists.keptAt]) is current at
+ * FP-7 round 2: the [ActiveLists.kept] copies whose own date ([ActiveLists.keptAt]) is current at
  * [nowMs] by the app's stale threshold ([ListsAge.isStale], [ListsAge.STALE_AFTER_SECONDS]). Past it, with no date or
  * with one after the clock, a copy is not used; its kind (withheld) is a fault either way.
  */
@@ -186,7 +186,7 @@ internal object ListFileNames {
             "psl" to "kps",
         )
 
-    /** The kinds this version knows; a signed entry of any other kind is ignored whole (director §99). */
+    /** The kinds this version knows; a signed entry of any other kind is ignored whole. */
     val KINDS: Set<String> = EXTENSIONS.keys
 
     private val LIST = Regex("^([a-z]+)-[0-9a-f]{16}\\.(kfl|khs|kps)$")
@@ -589,7 +589,7 @@ class FileListsStore(
 }
 
 /**
- * FP-7 round 2 (director §121.1): the `generated_at` (Unix seconds) of the signed manifest kept beside [copy] for
+ * FP-7 round 2: the `generated_at` (Unix seconds) of the signed manifest kept beside [copy] for
  * [kind] ([ListFileNames.keptManifest]), the one it was verified against at its switch; null if it cannot be read or is
  * not exactly `YYYY-MM-DDTHH:MM:SSZ` (docs/formats.md, «Manifiesto firmado»). Reads a file.
  */

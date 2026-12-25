@@ -21,7 +21,7 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Plan 5c Task 23b (R-144): a known match names the sources the installed signed manifest gives for its `hashes`
+ * Plan 5c Task 23b: a known match names the sources the installed signed manifest gives for its `hashes`
  * list, and only those; with none known, the sentence has no parenthesis. Never a fixed list of names.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -150,7 +150,7 @@ class ManifestSourcesTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.1): a «Peligro» from the copy kept for a withheld kind names the sources and the date
+     * FP-7 round 2: a «Peligro» from the copy kept for a withheld kind names the sources and the date
      * of the signed manifest kept with that copy (`kept-<kind>.manifest.json`), never those of the active generation,
      * whose manifest here gives other sources and another date. No readable date for the copy: no line at all.
      */
@@ -197,7 +197,7 @@ class ManifestSourcesTest {
     }
 
     /**
-     * FP-7 round 3 (review m-r2-1, director §121.1): a withheld kind whose kept copy is no longer loaded (dropped,
+     * FP-7 round 3 (review m-r2-1): a withheld kind whose kept copy is no longer loaded (dropped,
      * stale or never there) takes neither the active generation's sources nor its date: no line at all.
      */
     @Test

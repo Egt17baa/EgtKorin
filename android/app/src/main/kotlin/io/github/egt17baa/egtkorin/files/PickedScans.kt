@@ -78,7 +78,7 @@ class PickedScans internal constructor(
     private val fileBudgetMs: Long = FILE_BUDGET_MS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** The brief's collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
+    /** The collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
     constructor(
         engine: FileScanEngine,
         quarantine: Quarantine,

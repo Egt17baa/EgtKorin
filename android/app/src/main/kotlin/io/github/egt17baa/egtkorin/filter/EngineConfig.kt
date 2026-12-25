@@ -129,7 +129,7 @@ object EngineConfig {
     }
 
     /**
-     * FP-7 (amendment 66, decisions-7 §70.3, the owner's Q4 «Decirlo y seguir»): the categories outside what the
+     * FP-7 (amendment 66, the owner's Q4 «Decirlo y seguir»): the categories outside what the
      * installed generation checks. Only [FilterCategory.MALWARE], and only when a generation is installed, its signed
      * manifest is known not to name `malware` ([ActiveLists.named], never [ActiveLists.files]: a named list the engine
      * refused must stay a fault) and the channel is known not to have withheld it. Anything not known is not scope. A

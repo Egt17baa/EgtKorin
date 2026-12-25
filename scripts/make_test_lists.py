@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The small signed lists folder of the emulator tests (Plan 5c Task 24; director decisions-7 §68.2, §38.5).
+"""The small signed lists folder of the emulator tests (Plan 5c Task 24).
 
 CI makes it in the same run that uses it, signs it with a throwaway key and dates it now, so the tests never depend on
 a publication or on how many days passed; it is never committed. The debug APK of the emulator job is built from it
@@ -10,7 +10,7 @@ through `-PlistsSnapshotDir` (the ordinary verification, against that key), and 
 Lists: `ads` and `trackers` are the project's own (`data/lists`, whose names the filter tests ask for); `phishing` holds
 the made-up `phishing-ejemplo.test`, `shorteners` the made-up `corto.test`, `hosting` and `hashes` made-up entries. No
 `malware`, as in the published release (the manifest does not name it). `psl` is left out: Public Suffix List data is
-always copyleft for the build (`--refuse-copyleft`, R-145), so the test adds its own made-up one on the device
+always copyleft for the build (`--refuse-copyleft`), so the test adds its own made-up one on the device
 (E2eCheckLists.kt).
 
 Usage: make_test_lists.py --korin <cli> --secret <key> --out <dir>. Prints kinds, counts and sizes, never a domain.

@@ -473,7 +473,7 @@ class FileAlertsTest {
     }
 
     /**
-     * Director decisions-7 §83.2, the slow path of a sweep's post: the system lists the alert only a moment after
+     * The slow path of a sweep's post: the system lists the alert only a moment after
      * `notify`, so the sweep that posted it writes no mark and leaves it pending. The next sweep finds it listed and
      * writes the mark without posting it again: one `notify`, the same notification, no second sound.
      */
@@ -696,7 +696,7 @@ class FileAlertsTest {
     }
 
     /**
-     * Review N4 (director decisions-7 §8): the same content whose move failed for another reason is alerted again,
+     * Review N4: the same content whose move failed for another reason is alerted again,
      * with the new reason, though the first alert was seen.
      */
     @Test

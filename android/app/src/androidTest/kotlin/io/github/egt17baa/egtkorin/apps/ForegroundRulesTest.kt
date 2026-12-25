@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The self-test of [ForegroundRules] (director decisions 6 §3.2; review 2 m-b pins the 2 s limit, the 5 s tail, R1's
+ * The self-test of [ForegroundRules] (review 2 m-b pins the 2 s limit, the 5 s tail, R1's
  * «at least one sample» and R3's «only while foreground»): made-up timelines in the shape the e2e test records
  * (a look every 50 ms, back-to-back service samples, a 5 s tail). Red for every fault the rules exist for; green for
  * the four shapes measured red by the old assertion on API 26 (stress run 48708568628: class-11, -20, -22, -42) and for
@@ -20,7 +20,7 @@ class ForegroundRulesTest {
     @Test
     fun never_foreground_is_red() {
         val v = violations(service = { "ABSENT" }, notification = { at -> plain(60).takeIf { at >= 60 } })
-        // No own foreground sample: no R1 window, so R1 reports the missing samples; R6 (director decisions 6 §12)
+        // No own foreground sample: no R1 window, so R1 reports the missing samples; R6
         // because the work was RUNNING for more than 2 s.
         assertRules(v, "R1", "R2", "R3", "R6")
     }
@@ -111,7 +111,7 @@ class ForegroundRulesTest {
         assertRules(violations(service = service, notification = notification, endSeen = false), "R5")
     }
 
-    /** Review 2 m-b: R1's «at least one sample»: a run with no service sample at all is red on R1 (and R6, §12). */
+    /** Review 2 m-b: R1's «at least one sample»: a run with no service sample at all is red on R1 (and R6). */
     @Test
     fun no_service_sample_is_red() {
         val v =
@@ -125,8 +125,8 @@ class ForegroundRulesTest {
 
     /**
      * Review 2 m-b: R3's «only while the service is already foreground». A plain notification for one look (no
-     * duration fault) while the service is still not foreground, then FG3 and the flagged one: R3. (Before decisions
-     * 6 §8 the window opened at the post, and R1 also counted the NOTFG sample; it now opens at the first FG3 sample.)
+     * duration fault) while the service is still not foreground, then FG3 and the flagged one: R3. (Before,
+     * the window opened at the post, and R1 also counted the NOTFG sample; it now opens at the first FG3 sample.)
      */
     @Test
     fun plain_while_the_service_is_not_foreground_is_red() {
@@ -198,11 +198,11 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
-    // ---- the window's start and R6 (director decisions 6 §5, re-anchored on the service by §8) ----
+    // ---- the window's start and R6 (re-anchored on the service) ----
 
     /**
      * The first look (stamped at 20, before its query) returns a notification posted at 87; the service is NOTFG until
-     * then. The window opens at the service's first FG3 sample (100, decisions 6 §8): the NOTFG samples before it do
+     * then. The window opens at the service's first FG3 sample (100): the NOTFG samples before it do
      * not count.
      */
     @Test
@@ -216,8 +216,8 @@ class ForegroundRulesTest {
     }
 
     /**
-     * Decisions 6 §8: the window opens at the service's first FG3 sample (100), not at the notification's post (20).
-     * The NOTFG samples before it do not count, wherever the post falls (red by R1 under §5, which opened the window
+     * The window opens at the service's first FG3 sample (100), not at the notification's post (20).
+     * The NOTFG samples before it do not count, wherever the post falls (red by R1 when the rule opened the window
      * at the post). Logged mutation: the window's start set back to the post ⇒ this test red (R1).
      */
     @Test
@@ -231,7 +231,7 @@ class ForegroundRulesTest {
     }
 
     /**
-     * R6, first bound (§8): the service is foreground (first FG3 sample at 2025) 2005 ms after the first RUNNING look
+     * R6, first bound: the service is foreground (first FG3 sample at 2025) 2005 ms after the first RUNNING look
      * (at 20); the notification follows 5 ms later. Logged mutation: the service bound removed ⇒ this test green.
      */
     @Test
@@ -280,7 +280,7 @@ class ForegroundRulesTest {
     }
 
     /**
-     * R6, second bound (§8): the service is foreground from the sample at 50, and Android defers its notification by
+     * R6, second bound: the service is foreground from the sample at 50, and Android defers its notification by
      * about 10 s (the closing stress on 26000d9, 37.0 and 37.2: ≈10.1 s). Red by R6 alone. Logged mutation: the
      * notification bound removed ⇒ this test green.
      */
@@ -315,7 +315,8 @@ class ForegroundRulesTest {
     /**
      * Push run 48719401178, API 26, `full_scan_runs_as_foreground_work_to_the_end` (offsets from the enqueue, job log
      * L1513-1529): first look +10 returns PLAIN posted +87, ABSENT samples +6, +31, +62, FG3 from +89 to +7188, last
-     * RUNNING look +7170, ABSENT from +7223, SUCCEEDED +7242, end seen +7248. Red by R1 before §5, green now.
+     * RUNNING look +7170, ABSENT from +7223, SUCCEEDED +7242, end seen +7248. Red by R1 when the window opened at the
+     * post, green now.
      */
     @Test
     fun measured_api_26_full_scan_is_green() {
@@ -347,7 +348,7 @@ class ForegroundRulesTest {
     /**
      * Push run 48719401178, API 26, `full_scan_with_the_filter_active_…` (job log L1586-1603): first look +4 returns
      * FG posted +67, ABSENT +1 and +20, NOTFG +48, FG3 from +72 to +7296, last RUNNING look +7216, ABSENT from +7307,
-     * SUCCEEDED +7275, end seen +7324. Red by R1 before §5, green now.
+     * SUCCEEDED +7275, end seen +7324. Red by R1 when the window opened at the post, green now.
      */
     @Test
     fun measured_api_26_filter_active_is_green() {
@@ -376,7 +377,7 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), v)
     }
 
-    // ---- a replaced work (director decisions 6 §10) ----
+    // ---- a replaced work ----
 
     /**
      * Green: the gap between works. `w1` runs (looks to 3020) and is replaced at 3025; `w2` is RUNNING from the look
@@ -398,7 +399,7 @@ class ForegroundRulesTest {
     }
 
     /**
-     * Strict R1 (director decisions 6 §12, which removed the §11 allowance): `w2`'s own FG3 is sampled from 3150 (the
+     * Strict R1 (no handover allowance): `w2`'s own FG3 is sampled from 3150 (the
      * samples before it are the gap between works), then one NOTFG sample 3175..3190, then FG3 again. However short
      * it is, and whatever happened to `w1`, a non-FG3 sample after a work's own FG3 is red. Logged mutation: any
      * tolerance for a short gap ⇒ this test green.
@@ -415,7 +416,7 @@ class ForegroundRulesTest {
         assertTrue(v.single(), v.single().startsWith("R1: 1 of ") && v.single().contains("NOTFG at 3175..3190"))
     }
 
-    // ---- ownForegroundSeen and no own foreground (director decisions 6 §12) ----
+    // ---- ownForegroundSeen and no own foreground ----
 
     /**
      * The first work of the chain, as stress 48802279252 recorded it on API 37.2: looks at +5 (no notification yet)
@@ -470,7 +471,7 @@ class ForegroundRulesTest {
     }
 
     /**
-     * The replaced-too-early shape (look 580 before FG3 608) is no longer a window for R1 (§12: no own foreground
+     * The replaced-too-early shape (look 580 before FG3 608) is no longer a window for R1 (no own foreground
      * sample, no R1 window): the pre-foreground samples are not a fault, and the work ran far less than 2 s. The
      * driver never produces it any more; this pins the window semantics.
      */
@@ -480,7 +481,7 @@ class ForegroundRulesTest {
         assertEquals(emptyList<String>(), ForegroundRules.check(timeline).filter { it.startsWith("R1") })
     }
 
-    /** §12, first side: no own foreground sample and RUNNING for more than 2 s is R6 (and no R1 window for it). */
+    /** First side: no own foreground sample and RUNNING for more than 2 s is R6 (and no R1 window for it). */
     @Test
     fun running_over_two_seconds_without_an_own_foreground_is_red_on_r6() {
         val v = ForegroundRules.check(firstWork(lastLookMs = 2_100, foregroundFromMs = null))
@@ -488,7 +489,7 @@ class ForegroundRulesTest {
         assertTrue(v.toString(), v.any { it.startsWith("R6: work w1: no own foreground sample") })
     }
 
-    /** §12, other side: exactly 2 s RUNNING (5..2005) with no own foreground is not R6 (the bound is «more than»). */
+    /** Other side: exactly 2 s RUNNING (5..2005) with no own foreground is not R6 (the bound is «more than»). */
     @Test
     fun running_two_seconds_without_an_own_foreground_is_not_red_on_r6() {
         val v = ForegroundRules.check(firstWork(lastLookMs = 2_005, foregroundFromMs = null))
@@ -497,7 +498,7 @@ class ForegroundRulesTest {
 
     /**
      * Red, product fault (a), later in the run: `w2` foreground from 3150, then not foreground 6000..6040 while it is
-     * still RUNNING. R1, wherever the gap before it fell (strict after the work's own FG3, §12).
+     * still RUNNING. R1, wherever the gap before it fell (strict after the work's own FG3).
      */
     @Test
     fun new_work_not_foreground_mid_run_is_red() {
@@ -785,7 +786,7 @@ class ForegroundRulesTest {
         const val RUN_MS = 9_000L
         const val REPLACED_AT_MS = 3_025L
 
-        /** Director decisions 6 §3.2, rule 5; a literal, so that a change of [ForegroundRules.TAIL_MS] shows. */
+        /** Rule 5; a literal, so that a change of [ForegroundRules.TAIL_MS] shows. */
         const val RULED_TAIL_MS = 5_000L
         const val FIRST_LOOK_MS = 20L
         const val LOOK_MS = 50L

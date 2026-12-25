@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Synthetic lists of the published lists' real size, for CheckCostTest and FilterCostTest (Plan 5c Task 24 Step 4;
-director decisions-7 §63.5.3, R-130).
+"""Synthetic lists of the published lists' real size, for CheckCostTest and FilterCostTest (Plan 5c Task 24 Step 4).
 
 `make_big_test_lists.py --entries <n> --out <dir>` writes `phishing` and `malware` with <n> made-up names each
 (`d<i>.big.test`), `ads`, `trackers`, `shorteners` and `hosting` with as many as the dry run of Plan 5c

@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * Director decisions-7 §38 item 1 (analysis of run 1ea358e, fact 1a): EICAR's hash in the app's own active `hashes`
+ * Analysis of run 1ea358e, fact 1a: EICAR's hash in the app's own active `hashes`
  * list, for the tests whose oracle needs EgtKorin's queue to match it (T3 and the droppers), **from the test only**.
  *
  * The app's store ([AppGraph.listsStore]) gets a copy of its active generation in a new `gen-<token>` directory, with

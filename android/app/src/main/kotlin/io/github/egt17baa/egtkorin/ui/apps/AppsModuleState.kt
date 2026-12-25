@@ -45,7 +45,7 @@ data class AppsModuleState(
     val knownMalware: Int = 0,
     /** High-risk rows the user does not trust. */
     val high: Int = 0,
-    /** Rows that count as not analysed ([io.github.egt17baa.egtkorin.apps.notAnalysed], decisions-7 §9.2). */
+    /** Rows that count as not analysed ([io.github.egt17baa.egtkorin.apps.notAnalysed]). */
     val failed: Int = 0,
     val root: Set<RootSignal> = emptySet(),
     /**
@@ -55,7 +55,7 @@ data class AppsModuleState(
     val trackerStepStopped: Boolean = false,
     /**
      * An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). Null until
-     * it is read, or when its read failed (decisions-7 §8, R-90): an unread state is not «allowed», and it is a gap
+     * it is read, or when its read failed: an unread state is not «allowed», and it is a gap
      * ([protects]), said as not known (review m1), never as «off».
      */
     val notificationsAllowed: Boolean? = null,
@@ -91,7 +91,7 @@ data class AppsModuleState(
     /**
      * The app scanner backs «Estás protegido»: on, its first scan done, no app it could not analyse (a FAILED row was
      * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), its
-     * state readable, and an app alert can be shown (R-90: with alerts off, or not read yet, a match reaches no one).
+     * state readable, and an app alert can be shown (with alerts off, or not read yet, a match reaches no one).
      */
     val protects: Boolean
         get() =
@@ -195,7 +195,7 @@ private fun stored(
 ): (AppsModuleState) -> AppsModuleState {
     val trustBy = trust.associateBy { it.packageName }
     val standing = rows.map { AlertPolicy.standing(it, isTrusted(it, trustBy[it.packageName])) }
-    // Decisions-7 §9.2: an app with no level, or a level below HIGH, because a fact could not be read: not analysed.
+    // An app with no level, or a level below HIGH, because a fact could not be read: not analysed.
     val failed = rows.count { notAnalysed(it) }
     return {
         it.copy(

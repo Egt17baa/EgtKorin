@@ -7,7 +7,7 @@ Writes <out>/<id> for every source (zip archives are unpacked to one text file).
 Exit 0 if all sources were fetched, 1 otherwise; on failure every file written by
 this run is removed. Standard library only. Never prints URLs, queries or secrets.
 
-With --upstream-out (plan 5c Task FP-2; decisions-7 §64.6, §65.4) it also writes, for every danger source
+With --upstream-out (plan 5c Task FP-2) it also writes, for every danger source
 (phishing, malware), the date its upstream last changed: the GitHub or Codeberg commits API for the file's path,
 else the Last-Modified header; when that lookup fails, the date --previous-counts (the previous release's
 source-counts.json) recorded; with neither, exit 1 (nothing is built). A date after today plus
@@ -15,7 +15,7 @@ FUTURE_MARGIN_DAYS is never trusted (a failed lookup; dropped from --previous-co
 is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days ("stale"), or "no_date" ("stale_unknown"), is
 held (holds()).
 
-A hashes-csv source with exclude_apps (plan 5c Task FP-3; decisions-7 §65.1 point 2) also gets <out>/<id>.apps: the
+A hashes-csv source with exclude_apps (plan 5c Task FP-3) also gets <out>/<id>.apps: the
 app names read from its names_from file (Echap's watchware.yaml) by a fixed line reader (read_watchware_names), one
 per line; `korin lists build` drops every row of those apps and of names_also. A names file that cannot be
 downloaded or read, or that names no app, holds the source ("exclude_unreadable").
@@ -102,7 +102,7 @@ NAMES_MAX_BYTES = 1 << 20
 C02B_FIELDS = {"via", "date", "ref", "definition_sha256", "measured"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-# A danger source whose upstream has not changed for more than this many days is held (decisions-7 §64.6).
+# A danger source whose upstream has not changed for more than this many days is held.
 STALE_SOURCE_DAYS = 180
 FUTURE_MARGIN_DAYS = 1
 GITHUB_API = "https://api.github.com"
@@ -163,13 +163,13 @@ def _date(value):
 
 
 def validate_source(entry):
-    """The false-positive control's fields of one source (Plan 5c Task FP-2; decisions-7 §64.3, §64.6, §66.3.4;
+    """The false-positive control's fields of one source (Plan 5c Task FP-2;
     amendment 70), as `korin lists build` reads them: the list of problems, empty when the entry is valid. A
     danger source (phishing, malware) needs confidence (confirmed or community; heuristic never enters a DNS
     kind), copies (distinct ids of other sources) and c02b_basis (via source-filter or channel, never one-by-one;
     date; ref; definition_sha256; measured; nothing more); any other kind has none of them. max_entry_age_days
     needs a format with a date per entry, which only suricata-et has, and only shortens its 18-month window: a whole
-    number from 1 to ET_MAX_ENTRY_AGE_DAYS (director's decision §118, I-2). Whether a copies id names a source
+    number from 1 to ET_MAX_ENTRY_AGE_DAYS (I-2). Whether a copies id names a source
     of the file is checked by load_sources."""
     sid = entry.get("id", "?")
     problems = []
@@ -224,8 +224,8 @@ def _plain_name(name):
 
 
 def validate_alarms(entry):
-    """growth_alarm, fp_alarm and exclude_apps of one source (plan 5c Task FP-3; decisions-7 §64.6, §65.1 point 2,
-    §65.3.1, §81.3.8), as `korin lists build` reads them: the list of problems, empty when valid. Whether the
+    """growth_alarm, fp_alarm and exclude_apps of one source (plan 5c Task FP-3),
+as `korin lists build` reads them: the list of problems, empty when valid. Whether the
     sources of one growth_alarm group share its limits is checked by load_sources."""
     sid, kind = entry.get("id", "?"), entry.get("kind")
     problems = []
@@ -270,7 +270,7 @@ def validate_alarms(entry):
 
 
 def read_watchware_names(text):
-    """The app names of Echap's watchware.yaml (plan 5c Task FP-3; decisions-7 §65.1 point 2), by a fixed line
+    """The app names of Echap's watchware.yaml (plan 5c Task FP-3), by a fixed line
     reader, never a YAML module: the value of every top-level "- name: X" line and every "  - X" item right under a
     top-level entry's "  names:" line. Quotes around a value are dropped; blank, comment and other lines are
     skipped. Names in order of first appearance, without repeats (case kept)."""
@@ -297,7 +297,7 @@ def read_watchware_names(text):
 
 
 def definition_sha256(entry):
-    """SHA-256 of a source's definition (decisions-7 §66.3.4): its entry of data/sources.json without c02b_basis, as
+    """SHA-256 of a source's definition: its entry of data/sources.json without c02b_basis, as
     canonical JSON (keys sorted, no spaces, UTF-8). A definition changed without a new measurement no longer matches
     the c02b_basis it carries."""
     rest = {k: v for k, v in entry.items() if k != "c02b_basis"}
@@ -306,7 +306,7 @@ def definition_sha256(entry):
 
 
 def load_sources(path, allow_insecure_localhost=False):
-    # Read as `korin lists build` reads it (decisions-7 §18.4, fixtures/json/sources/): UTF-8 without BOM, no
+    # Read as `korin lists build` reads it (fixtures/json/sources/): UTF-8 without BOM, no
     # repeated key, no NaN or Infinity, no number out of a double's range, no lone surrogate (strict_json).
     try:
         doc = strict_json.loads(Path(path).read_bytes())
@@ -531,7 +531,7 @@ def _future(day, today):
 
 
 def upstream_changed_at(entry, fetch, previous, today):
-    """The day the upstream of `entry` last changed (decisions-7 §64.6 and §65.4, decision (d) as changed):
+    """The day the upstream of `entry` last changed (decision (d) as changed):
     the commits API for a GitHub or Codeberg file, else the Last-Modified header of the URL. `fetch(url, head)`
     returns (headers, body) or raises. When the lookup fails, the date `previous` (id -> date, from the previous
     release's source-counts.json) holds for this id, and None without one: the build then fails, nothing is
@@ -558,7 +558,8 @@ def upstream_changed_at(entry, fetch, previous, today):
 
 def holds(sources, fetched, today):
     """id -> "stale" | "stale_unknown" for every danger source held today: unchanged upstream for more than
-    STALE_SOURCE_DAYS days or dated in the future ("stale"), or without any possible date ("stale_unknown", the plan's name; decisions-7 §64.6; §65.4). `fetched`: id -> date or
+    STALE_SOURCE_DAYS days or dated in the future ("stale"), or without any possible date ("stale_unknown", the plan's
+    name). `fetched`: id -> date or
     "no_date" (upstream_changed_at, never None: a source without a date fails the build first). Consumed by Task
     FP-3's `korin lists build --hold`."""
     out = {}
@@ -831,7 +832,7 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                     continue
                 current = s.id + " app names"
                 try:
-                    # Director §120: no line about the names file, read or not, so the log never tells a hold apart.
+                    # No line about the names file, read or not, so the log never tells a hold apart.
                     fetch_app_names(s, out, opener, sleep=sleep, deadline=deadline)
                 except FetchError as e:
                     if not args.holds_out:
@@ -855,7 +856,7 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                 current = "holds"
                 Path(args.holds_out).write_text("".join("%s:%s\n" % kv for kv in sorted(held.items())),
                                                 encoding="utf-8")
-                # Nothing printed (director §119 (c)): the reasons are only in --holds-out, which the CI neither
+                # Nothing printed: the reasons are only in --holds-out, which the CI neither
                 # uploads nor prints, and the build alone names each held source (counsel's T-HOLD-LOG), once and
                 # the same whatever the reason, so no line here tells which holds came from this fetch.
             ok = True

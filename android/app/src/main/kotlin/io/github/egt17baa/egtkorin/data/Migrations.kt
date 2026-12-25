@@ -38,7 +38,7 @@ val MIGRATION_1_2: Migration =
  * their entities, and Room validates the result on open. Every existing row keeps every other column as it was: a
  * row's status, verdict and trackers (a `PARTIAL` row with its trackers pending stays so) are not touched.
  *
- * The mark is back-filled from the verdict (director ruling B2): what version 2 merited, it had already alerted when
+ * The mark is back-filled from the verdict: what version 2 merited, it had already alerted when
  * the verdict changed, so it counts as posted and the first alert sweep after the update does not post it again. The
  * same names as `AlertKind`: a hash match is `KNOWN_MALWARE`, a high score `HIGH_RISK`, anything else nothing.
  */
@@ -129,7 +129,7 @@ val MIGRATION_4_5: Migration =
 
 /**
  * Version 5 to 6 (lane D step 0), both schema changes of Plan 5b's last lane in one step:
- * - `file_entry_hashes` (decisions-7 §6.3, route S): the entry hashes of a container whose analysis was complete, so a
+ * - `file_entry_hashes` (route S): the entry hashes of a container whose analysis was complete, so a
  *   new list can be matched without reading the file. Created empty: no version-5 container has its entries stored, so
  *   each one waits for a read as in version 5 (nothing is rematched on hashes that were never kept).
  * - `allowed_domains.categories` (progress ruling «DNS exception categories»): the categories each exception lets

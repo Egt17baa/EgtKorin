@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] to `MainActivity` with the package
  * in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so [requestOf] trusts neither until
- * they agree. No alert offers «Desinstalar» any more (Task 29, legal opinion C1, director decisions 6 §18): removing an
+ * they agree. No alert offers «Desinstalar» any more (Task 29, legal opinion C1): removing an
  * app that watches someone can be noticed by whoever installed it, so the system's uninstall dialog opens only from
  * the details screen, after «Antes de eliminar». [ACTION_APP_UNINSTALL], which an alert posted by an older version may
  * still carry, only opens the details. The system intents built here are implicit: they are only ever launched

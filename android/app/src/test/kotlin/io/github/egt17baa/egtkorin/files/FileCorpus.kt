@@ -16,11 +16,11 @@ import javax.imageio.ImageIO
 import kotlin.random.Random
 
 /**
- * The ordinary files of the F7 corpus (decisions-7 §46.2), written for the host test [FileCorpusHostTest]: each is a
+ * The ordinary files of the F7 corpus, written for the host test [FileCorpusHostTest]: each is a
  * file an ordinary person has in Descargas, built here so that no binary fixture is committed. [nativeLib] is a real
  * ELF shared library (the host `libkorin_jni.so`), packed as an APK's native library.
  */
-@Suppress("TooManyFunctions") // One writer per kind of file of §46.2.
+@Suppress("TooManyFunctions") // One writer per kind of file.
 internal class FileCorpus(
     private val dir: File,
     private val nativeLib: File,

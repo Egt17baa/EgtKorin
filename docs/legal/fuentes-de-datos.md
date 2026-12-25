@@ -99,7 +99,7 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuyó; salió de 
 de ese día (no publicado, §10.7) y de la decisión del usuario de ese día (ficha en
 §9); `echap-stalkerware-hashes` lee solo la columna `SHA256` de un CSV (formato `hashes-csv`, `docs/formats.md`).
 Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
-2026-12-11 y de las decisiones del titular y del director del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
+2026-12-11 y de las decisiones del titular y del proyecto del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
 De ellas, las admitidas tienen ya su entrada en `data/sources.json` (comprobado el 2026-12-24), con su fila del §5; las
 que quedan fuera de la V1 no la tienen, ni `unicode-confusables`, que es un dato del motor. Una fuente de peligro solo
 entra tras su medición (§1.5). Formatos y tipos nuevos (`psl`, `suricata-et`, `hashes-text`,
@@ -346,7 +346,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   lista con listas públicas de las webs más visitadas: **503 coincidencias entre los 100 000 primeros, 0 legítimas**
   (casi todas son subdominios de clientes de plataformas de alojamiento compartido, que el control de falsos
   positivos trata aparte). Las entradas llevan fecha y caducan a los seis meses aproximadamente. Decisión del
-  director del 2026-12-20. La medición no valora ningún dominio concreto. El control de falsos positivos del §10 se
+  proyecto del 2026-12-20. La medición no valora ningún dominio concreto. El control de falsos positivos del §10 se
   le aplica igual que a toda fuente de peligro.
   Coste de la regla de popularidad (§10.9): la estimación previa era de unas 60 a 100 entradas de más de 131 000; el
   ensayo del 2026-12-20, con el fichero de plataformas de la V1, mide 374 de 130 972, casi todas subdominios de
@@ -553,8 +553,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    no prevé revocación), pero no se descargan más. La revisión semestral incluye el riesgo del
    §4.6.
 
-   **Vigilante de licencias (Plan 5c, tarea 18; spec §13.2 con la decisión O2 del titular del 2026-12-20; dictamen del
-   director §63.3, §64.1 y §119).** Entre revisiones, cada fuente de `data/sources.json` tiene al menos una huella en
+   **Vigilante de licencias (Plan 5c, tarea 18; spec §13.2 con la decisión O2 del titular del
+   2026-12-20).** Entre revisiones, cada fuente de `data/sources.json` tiene al menos una huella en
    `docs/legal/huellas-de-licencias.json`: el SHA-256 de su documento de licencia, entero o de la sección entre dos
    marcas literales (así no cuenta lo demás de un README o de una página). Las huellas iniciales y cada huella nueva
    las aprueba el abogado (`approved`, `by`; las iniciales, el 2026-12-20); si una huella espera su aprobación, o si
@@ -569,10 +569,10 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
      titular y el del dictamen, §2.6 y §5.2.6). El aviso es un `::warning::` del registro y una línea del resumen,
      solo con totales. Pasado ese plazo la fuente se retiene hasta que se revise; la retención acaba con una
      comprobación buena o con el visto del abogado en un *commit* (una aprobación de esa misma huella con fecha
-     posterior a la última comprobación buena; solo cuenta si hay un estado válido, director §119). Esto sustituye,
+     posterior a la última comprobación buena; solo cuenta si hay un estado válido). Esto sustituye,
      para este caso, el «avisa sin detener nada» de la spec §13.2; el motivo es legal (una comprobación de licencia no
      es un resultado de seguridad).
-   - **Estado de las comprobaciones (director §119 (b)).** La fecha de la última comprobación buena de cada fuente
+   - **Estado de las comprobaciones.** La fecha de la última comprobación buena de cada fuente
      (`licence-check.json`) **no se publica**: va en la caché de GitHub Actions, que no es un fichero de la release
      (tampoco es secreta: la puede leer cualquier flujo de este repositorio, también el de una propuesta de cambio cuya
      ejecución se aprueba). La compilación diaria y el vigilante, dos veces por semana,
@@ -592,7 +592,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    - **Suelo por tipo (§63.3.1).** Ninguna retención publica un tipo vacío o mermado: por debajo de su suelo, o con
      todas sus fuentes retenidas, el tipo no se publica y la app dice que falta esa lista, nunca «Sin coincidencias».
    - **Qué es público.** Las notas de la versión, el registro y el resumen de Actions de la compilación nombran cada
-     fuente retenida y cada tipo no publicado con los textos neutros del abogado (`textos-FP-3.md`, T-HOLD-* y
+     fuente retenida y cada tipo no publicado con los textos neutros del abogado (T-HOLD-* y
      T-WITHHELD-1), iguales para todo motivo; la descarga de las fuentes no nombra ninguna retención. El vigilante
      imprime solo totales y su incidencia no nombra ninguna fuente. El motivo de cada retención solo está en
      ficheros de la ejecución que no se imprimen ni se suben, y en una ejecución local con `--details`; el estado de
@@ -642,7 +642,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    recomienda CC0 o PDDL precisamente por esto. **Condición:** la aprobación se mantiene; el
    riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
    declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
-7. **App marcada por error** (dictamen de 2026-12-09, I3; texto del director del 2026-12-20). Es el cauce de
+7. **App marcada por error** (dictamen de 2026-12-09, I3; texto del proyecto del 2026-12-20). Es el cauce de
    rectificación del desarrollador de una app que la pestaña «Apps» muestra como coincidencia con malware conocido (el
    §4.2 cubre los dominios; `README.md` enlaza este apartado):
 
@@ -1017,7 +1017,7 @@ una coincidencia puede ser con el mismo nombre con o sin `www.`.]*
   - (a) **Solo `hashes`.** Los `.txt` mezclan SHA-256 con IP, URL y dominios de webs legítimas
     comprometidas: con `format: "hashes"` solo se extraen SHA-256 (las demás líneas se descartan
     y cuentan como `skipped`); **nunca** se extraen dominios ni URL.
-    Como la mayoría de líneas no son SHA-256, su entrada en `data/sources.json` fija `max_skipped_ratio: 0.9` con `min_entries: 4500` (decisión 7, §14; `docs/formats.md`).
+    Como la mayoría de líneas no son SHA-256, su entrada en `data/sources.json` fija `max_skipped_ratio: 0.9` con `min_entries: 4500` (decisión 7; `docs/formats.md`).
   - (b) Solo coincidencia exacta, y la app nombra las **fuentes de la lista** («fuentes de la lista: ESET,
     Cisco Talos y Echap»), no la de cada hash: KHS1 no guarda de qué fuente viene cada uno, así que no puede decir
     «figura en Cisco Talos IOCs» de un hash concreto (dictamen de 2026-12-09, M2). Sin logotipos ni
@@ -1234,8 +1234,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
   - [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
     en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía
-    (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3; decisiones del
-    director 6 §18). La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,
+    (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3).
+    La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,
     «Antes de eliminar» antes del diálogo del sistema, nada automático). Dueño: el titular (la decisión y el lugar
     del plan) y ese plan (la implementación); su commit de cierre quita esta condición de la lista. Mientras siga
     aquí, `scripts/test_data_files.py` (`EchapVictimSafetyGate`) falla en `main` y en un pull request a `main`.
@@ -1278,7 +1278,7 @@ están aquí. El dictamen de la tercera ronda tampoco se publica (§10.7).
 ### 10.1 C0.2 (texto literal del dictamen del 2026-12-20)
 
 Sustituye a la C0.2 del dictamen del 2026-12-11 y vale para **todas** las fuentes, antiguas y nuevas (decisión del
-director del 2026-12-20). Texto literal:
+proyecto del 2026-12-20). Texto literal:
 
 > **C0.2. Dominios populares, «nunca bloquear» y plataformas.**
 >
@@ -1321,7 +1321,7 @@ Frase clave del dictamen: ninguna fuente que diga de un sitio que es peligroso (
 los excluya con un filtro documentado, verificado por medición, o que el canal aplique una resta de dominios
 populares; la lista de «nunca bloquear» no sustituye a esa resta.
 
-**Cómo se cumple en la V1 (decisión del director del 2026-12-20, después del dictamen).** El canal aplica a toda
+**Cómo se cumple en la V1 (decisión del proyecto del 2026-12-20, después del dictamen).** El canal aplica a toda
 fuente de peligro un control de falsos positivos en la compilación, con reglas fijas por orden: sufijos públicos y
 dominios de plataformas; *hosts* exactos de contenido de usuarios; nombres de «nunca bloquear» y de marcas, con sus
 subdominios; sufijos restringidos de instituciones; popularidad (regla 5: un nombre de la cadena hasta el dominio
@@ -1369,7 +1369,7 @@ medir cada fuente antes de admitirla (§1.5) y la regla de naturaleza de la fuen
      protege `example.org`, y el origen `https://algo.pages.dev` protege solo `algo.pages.dev`, nunca `pages.dev`.
      Pruebas: `crux_www_origin_protects_registrable_domain` y una que compruebe que un subdominio de una plataforma
      no queda protegido por la plataforma.
-  4. **Frescura:** 60 días contados desde el último día del mes del dato (decisión del director; el volcado se
+  4. **Frescura:** 60 días contados desde el último día del mes del dato (decisión del proyecto; el volcado se
      publica el segundo martes de cada mes y `current.csv.gz` no lleva fecha: el mes se lee del último fichero
      `AAAAMM.csv.gz`). Más antiguo: la compilación falla cerrada.
   5. **Tamaño y contenido:** con menos del 90 % de 1 000 000 de orígenes, la compilación falla; y falla también si
@@ -1392,7 +1392,7 @@ medir cada fuente antes de admitirla (§1.5) y la regla de naturaleza de la fuen
 
 ### 10.3 Apps de monitorización
 
-**Regla (dictamen del 2026-12-20, aceptado entero por el director):** una app de monitorización que se anuncia
+**Regla (dictamen del 2026-12-20, aceptado entero por el proyecto):** una app de monitorización que se anuncia
 abiertamente, con usos lícitos (control parental, localización familiar, rastreo de flotas o de dispositivos
 propios, incluido el software libre de uso general), **nunca entra en un tipo de peligro** (`phishing`, `malware`,
 «Riesgo»). Motivo: `malware` es una afirmación de hecho sobre el software (dice que es código malicioso), y la
@@ -1410,7 +1410,7 @@ Lo que se deduce:
    toda app que la fuente clasifica a la vez como *stalkerware* y como *watchware* (si la fuente duda, queda fuera).
 3. Los servidores propios de las apps que la fuente clasifica **solo** como *stalkerware* podrían admitirse en una
    categoría aparte y neutra, nunca en `malware`, con un texto que no nombra a la empresa ni dice *stalkerware*,
-   espía ni malware. Esa categoría **no se construye** en ningún plan salvo decisión del titular (director,
+   espía ni malware. Esa categoría **no se construye** en ningún plan salvo decisión del titular (proyecto,
    2026-12-20). Hasta entonces, ningún dominio de esas fuentes se publica (`echap-stalkerware-domains`, §9, y
    `echap-stalkerware-websites`, §11).
 4. **Hashes de APK** (`echap-stalkerware-hashes`): el texto aprobado atribuye la clasificación a la lista y no
@@ -1638,7 +1638,7 @@ Un tipo de peligro nunca se publica vacío ni mermado por retenciones: por debaj
 permiso o por caducidad deja el tipo fuera (nombrado en el campo `withheld` del manifiesto), y una retención por
 sospecha sobre los datos de hoy hace fallar la compilación.
 
-**Valores de la V1 por fuente de peligro** (decisión del director del 2026-12-20, en `data/sources.json`):
+**Valores de la V1 por fuente de peligro** (decisión del proyecto del 2026-12-20, en `data/sources.json`):
 
 | Fuente | `confidence` | `growth_alarm` | `fp_alarm` |
 |---|---|---|---|
@@ -2035,7 +2035,7 @@ regla de retirada.
   5c, tarea 19, que saca la fuente de su tipo si no cumple; el dictamen del 2026-12-11 recomendaba «Riesgo»).
 - **Licencia:** `GPL-3.0-only`: por GPLv3 §14, a falta de declaración de versión se puede elegir cualquier versión
   publicada, y se elige la 3. Salida GPL-3.0-only con la fuente adjunta.
-- **Subconjunto (decisión del director del 2026-12-20, sobre el dictamen del 2026-12-11, §3.11, y la C0.2.b):**
+- **Subconjunto (decisión del proyecto del 2026-12-20, sobre el dictamen del 2026-12-11, §3.11, y la C0.2.b):**
   - solo reglas puras `||dominio^` **sin** `$doc` ni ningún otro modificador (57 el 2026-12-11); las reglas con
     `$doc` (2 196 reglas de host el 2026-12-20) se descartan y se cuentan;
   - se excluyen todas las reglas con ruta: convertidas en un bloqueo DNS bloquearían todo el *host*;
@@ -2172,7 +2172,7 @@ una de ellas. No es una fuente ni una entrada.
   4. **Plataformas y sufijos:** se descarta toda entrada que sea un sufijo público o el dominio genérico de una
      plataforma de alojamiento; los subdominios concretos se conservan.
   5. **Tope:** una alarma, no un corte. Si el total de las cinco secciones crece más de un 50 % entre dos
-     compilaciones, o pasa del tope que fija el director en FP-6 a la escala de las cinco (unas 4 240 reglas puras el
+     compilaciones, o pasa del tope que fija el proyecto en FP-6 a la escala de las cinco (unas 4 240 reglas puras el
      2026-12-11), la compilación avisa y la fuente se retiene hasta una revisión (por la lógica de suelos de la
      tarea 18; las fuentes retenidas se nombran).
   6. **Reversibilidad:** «Permitir este dominio» siempre visible en el aviso de bloqueo de `ads` y `trackers`.

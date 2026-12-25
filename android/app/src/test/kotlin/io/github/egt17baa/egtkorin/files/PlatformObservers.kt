@@ -6,8 +6,8 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * A fake of the platform's `FileObserver` as facts run ff1f9fd measured it on five versions (director decisions-7
- * §30.2, §33.3): one inotify descriptor per process; a folder (by its inode) has at most one kernel watch, with one
+ * A fake of the platform's `FileObserver` as facts run ff1f9fd measured it on five versions:
+ * one inotify descriptor per process; a folder (by its inode) has at most one kernel watch, with one
  * watch descriptor; an observer started on a folder already watched gets the same descriptor and takes delivery (the
  * newest owns it); stopping any observer removes the kernel watch of its descriptor, whoever owns it then, so every
  * observer of that folder goes deaf. A stop of a descriptor the kernel no longer has does nothing.

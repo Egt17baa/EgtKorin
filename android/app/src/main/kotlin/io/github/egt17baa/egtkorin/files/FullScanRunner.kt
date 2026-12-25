@@ -64,7 +64,7 @@ class FullScanRunner(
     private val clock: () -> Long,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val batch: Int = BATCH,
-    /** The analyzer's version now (decisions-7 §17 V4); null: unreadable. */
+    /** The analyzer's version now; null: unreadable. */
     private val analyzerVersion: () -> Int? = { null },
 ) {
     private val lock = Mutex()
@@ -208,7 +208,7 @@ class FullScanRunner(
         return forgotten
     }
 
-    /** Decisions-7 §17 V4: only a complete pass that ran wholly at one (known) version vouches for that version. */
+    /** Only a complete pass that ran wholly at one (known) version vouches for that version. */
     private fun completeVersion(
         c: FullScanCursor,
         complete: Boolean,
@@ -242,7 +242,7 @@ class FullScanRunner(
 }
 
 /**
- * Decisions-7 §17 V4: whether the full pass is brought forward to the next charging-and-idle window, instead of
+ * Whether the full pass is brought forward to the next charging-and-idle window, instead of
  * waiting for the weekly one.
  */
 object FullScanCatchUp {
@@ -267,7 +267,7 @@ object FullScanCatchUp {
 }
 
 /**
- * Decisions-7 §17 V4, as the app runs it: after every 15-minute check ([afterPeriodicCheck]) the full pass is brought
+ * As the app runs it: after every 15-minute check ([afterPeriodicCheck]) the full pass is brought
  * forward ([enqueue], `files-catch-up`) while [FullScanCatchUp.due]; the brought-forward work ([run]) runs a pass only
  * while it is still due, or goes on with one in progress. With the module off or without access, nothing.
  */

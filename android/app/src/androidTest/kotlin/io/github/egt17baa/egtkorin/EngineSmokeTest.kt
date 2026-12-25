@@ -83,7 +83,7 @@ class EngineSmokeTest {
     }
 
     /**
-     * In the job that installs the APK of the `build` job (scripts/engine_smoke.sh, director §131.3): the keys it
+     * In the job that installs the APK of the `build` job (scripts/engine_smoke.sh): the keys it
      * trusts are the project's own, so the snapshot the test above verifies is a published one, not test lists.
      */
     @Test

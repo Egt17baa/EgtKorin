@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.first
 
 /**
  * What one run of the background app scan does (spec Plan 5a §11 bis). Until the first scan is done, only `FULL` owns
- * the full pass; `CHANGES` and `RECONCILE` then only scan what Android says changed (director decisions 4, Task 11 fix
+ * the full pass; `CHANGES` and `RECONCILE` then only scan what Android says changed (Task 11 fix
  * round 1).
  */
 enum class ScanMode {

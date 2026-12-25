@@ -250,7 +250,7 @@ class AppDetailScreenTest {
     fun partial_app_says_incomplete() {
         show(scanRow(pkg, verdict = AppVerdict.MEDIUM, status = ScanStatus.PARTIAL, failure = ScanFailure.TIME_LIMIT))
 
-        // Decisions-7 §9.2: the level is heard with «Análisis incompleto», in one heading.
+        // The level is heard with «Análisis incompleto», in one heading.
         text("Riesgo medio · Análisis incompleto")
         text("Análisis incompleto: el análisis tardó demasiado")
     }
@@ -342,7 +342,7 @@ class AppDetailScreenTest {
 
     @Test
     fun known_match_uninstall_asks_before_removing_and_only_the_explicit_choice_launches() {
-        // Task 29 (legal opinion C1 (i), director decisions 6 §18): «Antes de eliminar» before the system's dialog.
+        // Task 29 (legal opinion C1 (i)): «Antes de eliminar» before the system's dialog.
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
 
         button("Desinstalar").performClick()
@@ -432,7 +432,7 @@ class AppDetailScreenTest {
 
     @Test
     fun `known match app settings shows before you remove it first and only the explicit choice launches`() {
-        // Director decisions 6 §19.1: the system's app page can uninstall it, so a known match goes through the same
+        // The system's app page can uninstall it, so a known match goes through the same
         // «Antes de eliminar» first, its text unchanged; only «Abrir ajustes de todos modos» opens the settings.
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
 
@@ -648,7 +648,7 @@ class AppDetailScreenTest {
     }
 
     /**
-     * Decisions-7 §9.2 and §9.3, every verdict × status: the first heading is the fixed screen title, never the label;
+     * Every verdict × status: the first heading is the fixed screen title, never the label;
      * the verdict is the next one; a level (or «Riesgo sin determinar») on an analysis that is not COMPLETE is heard
      * with «Análisis incompleto» in the same heading; the label («Segura», chosen by the app's author) is never a
      * heading and is shown, framed as a name, after the verdict.

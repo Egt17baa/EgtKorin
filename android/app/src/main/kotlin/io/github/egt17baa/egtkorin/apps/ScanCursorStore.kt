@@ -27,7 +27,7 @@ import java.io.File
  * may not be in its list. Null once the first scan is done, or the module is switched off.
  * [analyzerVersion]: the engine's `ANALYZER_VERSION` of the last healthy full pass (it ran to its end, its tracker step
  * was not stopped and no call of it found the analyzer unavailable); another version gets the apps left incomplete by
- * a dead or timed-out analyzer analysed again (director decisions 5 §2, Minor 8; decisions 6 §1).
+ * a dead or timed-out analyzer analysed again (Minor 8).
  * [trackerStepStoppedMs]: non-null = the tracker step was stopped (three analyzer failures in a row) and no healthy
  * full pass has ended since; the time of the latest stop. The Apps tab says it exactly then (Tasks 12-13).
  */

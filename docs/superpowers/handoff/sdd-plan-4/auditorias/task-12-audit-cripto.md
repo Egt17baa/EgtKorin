@@ -417,7 +417,7 @@ Migración: ninguna (enum solo en memoria).
 ## Observaciones sin severidad
 
 - **«Operador» con DNS privado en API 37 (verificación pendiente en dispositivo).** La documentación de Android indica que el tráfico al servidor DNS de la propia red local (puerto 53) queda exento de la protección de red local, y la release no declara `ACCESS_LOCAL_NETWORK`.
-  Todas las pruebas en emulador usan la APK debug, que sí lo declara y se lo concede (`E2e.kt:61-117`), así que la ausencia de EPERM en release con un router `192.168.x.x` como resolvedor no está probada (ya consta en `.superpowers/.../task-11-rereview-1.md:71`). Si fallara, «Operador» daría SERVFAIL en Android 17 con Wi-Fi doméstica.
+  Todas las pruebas en emulador usan la APK debug, que sí lo declara y se lo concede (`E2e.kt:61-117`), así que la ausencia de EPERM en release con un router `192.168.x.x` como resolvedor no está probada (ya consta en un documento privado). Si fallara, «Operador» daría SERVFAIL en Android 17 con Wi-Fi doméstica.
 - `ListsUpdater` trata «mismo `generated_at`» como `UpToDate` sin comparar contenido; la regla de «mismo `generated_at` ⇒ mismo SHA-256» solo existe en el build (`_check_pin`). Sin riesgo mientras el único firmante sea el flujo `lists.yml`, que estampa la fecha con `date -u` y publica una vez por ejecución.
 - `BundledLists.installInto` no aplica el techo de 48 h (el de la APK lo garantiza el build con `_check_pin`); asimetría aceptable porque la instantánea ya está firmada por el paquete.
 - `fetch_snapshot.py:_allowed` admite `http://127.0.0.1` también como destino de redirección en uso normal (existe para las pruebas con `--base-url`); el contenido se verifica de todos modos, pero conviene limitarlo a `--base-url` explícito.

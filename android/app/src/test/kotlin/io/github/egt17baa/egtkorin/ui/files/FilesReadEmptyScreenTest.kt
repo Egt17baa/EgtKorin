@@ -41,7 +41,7 @@ internal fun readEmptyRow(name: String): FileRow =
     )
 
 /**
- * Director decisions-7 §43.4 (D-4): how the files read empty are shown. Never among the failures, never titled
+ * D-4: how the files read empty are shown. Never among the failures, never titled
  * «Análisis parcial»; one counted line, last, opens their list; their text asks nothing of the user.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -68,7 +68,7 @@ class FilesReadEmptyScreenTest {
     ) = rule.onAllNodesWithText(value, substring = substring).fetchSemanticsNodes().size
 
     /**
-     * Decisions-7 §43.4 (D-4): the files read empty are one counted line, placed last, that opens their list; each
+     * D-4: the files read empty are one counted line, placed last, that opens their list; each
      * is titled «Leído vacío», never «Análisis parcial», and opens its sheet like any row.
      */
     @Test
@@ -112,7 +112,7 @@ class FilesReadEmptyScreenTest {
     }
 
     /**
-     * Re-review m-6 of §43: the counted line opens its list in place, so it says so: TalkBack hears whether the list
+     * Re-review m-6: the counted line opens its list in place, so it says so: TalkBack hears whether the list
      * is open (its state) and can open or close it (expand and collapse); no «›», which elsewhere opens a screen.
      */
     @Test
@@ -140,7 +140,7 @@ class FilesReadEmptyScreenTest {
         assertFalse("closed again", listed)
     }
 
-    /** Decisions-7 §43.4: one file read empty is counted in the singular; with none there is no line. */
+    /** One file read empty is counted in the singular; with none there is no line. */
     @Test
     fun the_line_of_files_read_empty_counts_one_and_is_absent_with_none() {
         var state by mutableStateOf(FilesListState(loaded = true, readEmpty = listOf(readEmptyRow(".nomedia"))))
@@ -156,7 +156,7 @@ class FilesReadEmptyScreenTest {
     }
 
     /**
-     * Decisions-7 §43.4 (D-4): the sheet of a file read empty is titled «Leído vacío» and says once what was read
+     * D-4: the sheet of a file read empty is titled «Leído vacío» and says once what was read
      * and that nothing is asked; it is never «Análisis parcial» and has no «Lo que no se pudo ver».
      */
     @Test
@@ -176,7 +176,7 @@ class FilesReadEmptyScreenTest {
         }
     }
 
-    /** Decisions-7 §43.4: a read of 0 bytes beside a failure is that failure's row: «Análisis parcial», both said. */
+    /** A read of 0 bytes beside a failure is that failure's row: «Análisis parcial», both said. */
     @Test
     fun the_sheet_of_a_failure_that_also_read_empty_stays_a_partial_analysis() {
         val row =

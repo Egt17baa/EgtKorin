@@ -196,7 +196,7 @@ private fun ImageNotRead(read: QrRead) {
     }
 }
 
-/** Always on screen (spec §2.4): what EgtKorin can and cannot recognise, and the phishing list's scope (§94.4). */
+/** Always on screen (spec §2.4): what EgtKorin can and cannot recognise, and the phishing list's scope. */
 @Composable
 private fun HonestLimit() {
     GlassCard {
@@ -225,7 +225,7 @@ private fun Result(
     if (copied) Notice(stringResource(R.string.check_copied))
 }
 
-/** Amendment 66: with the note `no_list:malware`, under every heading (§94.1). */
+/** Amendment 66: with the note `no_list:malware`, under every heading. */
 @Composable
 private fun NoListNote(outcome: CheckOutcome) {
     if (CheckReportParser.NO_LIST_MALWARE in outcome.notes) {

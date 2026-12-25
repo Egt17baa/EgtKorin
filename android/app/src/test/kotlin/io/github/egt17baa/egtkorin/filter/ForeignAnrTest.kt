@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * When the e2e helper may dismiss a system «isn't responding» dialog and retry a step (director decisions 7 §18.3;
- * run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» over `FileScanEndToEndTest.kt:237`):
+ * When the e2e helper may dismiss a system «isn't responding» dialog and retry a step
+ * (run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» over `FileScanEndToEndTest.kt:237`):
  * only for another package, never for EgtKorin's packages or the e2e helpers, only when the package is known, and at
  * most once per test.
  */

@@ -8,7 +8,7 @@ import io.github.egt17baa.egtkorin.filter.E2e
 import java.io.File
 
 /**
- * The memory of a `FULL` run (director decisions 6 §3.3): the device's free memory when it starts, and the peak PSS
+ * The memory of a `FULL` run: the device's free memory when it starts, and the peak PSS
  * of the app's process and of the isolated analyzer while it runs, sampled every [restMs]. The app's own PSS is read
  * in process ([Debug.getPss]); the analyzer's (another uid) with `dumpsys meminfo <pid>` through the shell, its pid
  * from `ps -A` (process name `<package>:analyzer…`). Nothing here asserts; a `ps -A` it cannot read (no `PID` and

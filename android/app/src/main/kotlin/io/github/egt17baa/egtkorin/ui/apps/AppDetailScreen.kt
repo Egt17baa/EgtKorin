@@ -43,10 +43,10 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * The details of [packageName] (decisions D6, D10 to D12). A state for another package is not shown. Every action
  * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens (resolved to a
  * system app by `SystemScreens`, CRY-017); «Confío en esta app» ignores obscured touches and asks first (CRY-020).
- * For a known match «Desinstalar» opens «Antes de eliminar» first (Task 29, legal opinion C1, director decisions 6
- * §18): whoever installed an app that watches someone may notice it is gone, so the system's dialog opens only after
+ * For a known match «Desinstalar» opens «Antes de eliminar» first (Task 29, legal opinion C1):
+ * whoever installed an app that watches someone may notice it is gone, so the system's dialog opens only after
  * «Desinstalar de todos modos». Lists keep no source per entry, so this is every known match, not only Echap's. The
- * same screen comes before a known match's «Abrir ajustes de la app» (director decisions 6 §19.1): EgtKorin cannot
+ * same screen comes before a known match's «Abrir ajustes de la app»: EgtKorin cannot
  * guard the system's page, which can uninstall the app, but it does not send the user there without the information.
  */
 @Composable
@@ -57,7 +57,7 @@ fun AppDetailScreen(
 ) {
     val mine = state.packageName == packageName && state.loaded
     val row = state.row.takeIf { mine }
-    // Decisions-7 §9.3: a fixed title; the label, chosen by the app's author, is never a heading (AboutCard).
+    // A fixed title; the label, chosen by the app's author, is never a heading (AboutCard).
     SubScreen(stringResource(R.string.apps_detail_title), actions.onBack) {
         if (!mine) return@SubScreen
         state.message?.let { m -> item { MessageCard(stringResource(messageText(m)), actions.onDismiss) } }
@@ -127,7 +127,7 @@ private fun VerdictCard(
             }
 
             else -> {
-                // Decisions-7 §9.2: a level on an analysis that is not complete is never heard alone.
+                // A level on an analysis that is not complete is never heard alone.
                 val title = stringResource(verdictTitle(appRow(row, null)))
                 val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
                 Heading(listOfNotNull(title, partial).joinToString(" · "))
@@ -158,7 +158,7 @@ private fun VerdictCard(
 @Composable
 private fun AboutCard(row: AppScanResultEntity) {
     GlassCard {
-        // Decisions-7 §9.3: the label as the app's name, after the verdict and beside its package, not a heading.
+        // The label as the app's name, after the verdict and beside its package, not a heading.
         Body(stringResource(R.string.apps_label_named, AlertPolicy.label(row.label, row.packageName)))
         val version = row.versionName?.let { AlertPolicy.label(it, row.versionCode.toString()) }
         Body(

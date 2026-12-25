@@ -155,7 +155,7 @@ class EngineConfigTest {
             assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(i))
             assertTrue(FilterCategory.MALWARE in EngineConfig.missing(i))
         }
-        // A withheld kind whose kept copy is installed is still missing (decisions-7 §70.3: a fault, never scope), and
+        // A withheld kind whose kept copy is installed is still missing (a fault, never scope), and
         // the copy still filters (FP-7 fix round 1, C-1: it is kept apart, in ActiveLists.kept).
         val copy = File("/data/lists/gen-0/malware-0123456789abcdef.kfl")
         val keptAt = mapOf("malware" to now / 1000 - 3600)
@@ -168,7 +168,7 @@ class EngineConfigTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.2): the kept copy filters only while its own signed manifest's date is current by the
+     * FP-7 round 2: the kept copy filters only while its own signed manifest's date is current by the
      * app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); one second past it, the engine no longer gets it. Its
      * kind is missing either way.
      */

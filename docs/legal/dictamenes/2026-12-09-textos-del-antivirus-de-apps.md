@@ -177,7 +177,7 @@ externa citada.
 | `apps_count_known_malware` | Coincidencias con malware conocido: %1$d | Known-malware matches: %1$d |
 
   Afecta a `AppStringsTest` (lista de textos que pueden decir «malware») y a la descripción de
-  `docs/android.md`. Lo decide el director (§3 de director-decisions-8).
+  `docs/android.md`. Lo decide el director.
 
 **I2. La app solo se identifica por su etiqueta, que elige el tercero.**
 - **Dónde:** `AppAlerts.kt:135-143` (título y cuerpo del aviso); `AppDetailScreen.kt:46` (título
@@ -354,7 +354,7 @@ manuales de `docs/android.md`. Las citas de normas de la UE no se han podido rel
 - **Alcance:**
   1. los textos definitivos de `values-es/strings.xml` y `values/strings.xml` frente a I1, I2 y
      M1 a M6;
-  2. el texto del director que sustituye a M9 (`director-decisions-8.md`, «17c-C — Texts», C1);
+  2. el texto del director que sustituye a M9 («17c-C — Texts», C1);
   3. la línea del paquete;
   4. una declaración para los usuarios sobre el residuo de la regla del instalador (§1 del «17b
      ruling»);
@@ -410,7 +410,7 @@ Todo lo anterior se ha comprobado leyendo los archivos.
   reconoce», habría afirmado un hecho falso sobre esa app. El del director solo dice lo que
   EgtKorin no ha podido comprobar, y eso es cierto en todos los casos. No califica ni a la app, ni
   a su desarrollador, ni a ninguna tienda.
-- **Cómo se estableció:** leído (`strings.xml:144`, y la regla de `director-decisions-8.md`, «17b
+- **Cómo se estableció:** leído (`strings.xml:144`, y la regla, «17b
   ruling», §1).
 
 ### A.4 La línea del paquete

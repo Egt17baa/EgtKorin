@@ -55,7 +55,7 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The real-time proof matrix (director decisions 7 §12.2, close item R15; owner: «Has todo lo posible para que esté
+ * The real-time proof matrix (close item R15; owner: «Has todo lo posible para que esté
  * protegido "en tiempo real"»): twelve ways a file arrives, each on the real emulator kernel, each written by
  * **another app** (`e2e-writer.apk`, [E2eWriter]; the shell only where CI must act while the app is dead). «Tiempo
  * real» may be claimed on an Android version only when every row of its column passes.
@@ -64,14 +64,14 @@ import java.util.concurrent.CopyOnWriteArrayList
  * `file_scan_results` row whose SHA-256 and size are those of the bytes written, or, when the installed list knows
  * EICAR, a quarantine row with that SHA-256 ([seenAt]; a failed, partial or truncated analysis is never seen). The
  * app's queue reads only the signed lists, so the test cannot give it EICAR without a production change: «in the
- * quarantine» (§12.2) is proven by `FileScanEndToEndTest` on the same images, and here by the hash (controller
- * ruling on review I-2, for the director). (2) the module's state is
+ * quarantine» is proven by `FileScanEndToEndTest` on the same images, and here by the hash (review
+ * I-2). (2) the module's state is
  * **truthful**. The claim checked is the one the user sees, [Claim]: the Files tab's watch line says «Tiempo real»
  * (read from `MainActivity`'s own `HomeViewModel`, through the same predicate the tab draws: REALTIME and not
  * delayed). The claim must be shown before the arrival (the claim under test); a file missed while it was shown the
  * whole time is named an Invariant 1 breach; after the arrival it must be shown again within the bound. The burst
  * (row 8) passes only if every file is analysed whole, and the claim is never shown while a file is neither analysed
- * whole nor in the queue ([BurstAccount]; a row for other bytes is not reached: director decisions 7 §18.2).
+ * whole nor in the queue ([BurstAccount]; a row for other bytes is not reached).
  *
  * The run without `-e e2eMatrixPhase` holds rows 1–8 (with 3b), 11 (with 11b) and 12, with both triggers as shipped
  * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 (with 3b) and 11 (with 11b) with
@@ -85,7 +85,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * configuration, the time in ms, the bound and the claims it saw; CI builds the per-version table from these lines
  * (scripts/realtime_matrix.sh).
  *
- * Rows that wait for the watch lane's round 3 (§12.3) and may be red until it merges: 11 (the messaging folders are
+ * Rows that wait for the watch lane's round 3 and may be red until it merges: 11 (the messaging folders are
  * not watched: `WatchedFolders.MESSAGING` is empty) and, for an arrival that raises no inotify event, the second
  * trigger on the whole Files collection (`DownloadsObserver` listens to Downloads only). They are not weakened.
  */
@@ -185,7 +185,7 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * Row 3b, the ordinary slow download (director decisions 7 §18.2): the file's content arrives in two halves
+     * Row 3b, the ordinary slow download: the file's content arrives in two halves
      * [SLOW_PAUSE_MS] apart, longer than the debounce and the racy window, so the watch may read it before its content
      * is whole. Two files, at once: a real `DownloadManager` download from this test's server, which sends half of
      * the body, pauses, and sends the rest; and EICAR written by the other app through one open stream, half, the
@@ -241,8 +241,8 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * Row 5: `mkdir` and a file at once (unpacking), at depth 1, and with `mkdirs a/b` at depth 2 (director decisions
-     * 7 §12.2): `Download/a/b/depth2.com`, where `a` is the row's own folder (depth 1) and `b` the one below it (depth
+     * Row 5: `mkdir` and a file at once (unpacking), at depth 1, and with `mkdirs a/b` at depth 2:
+     * `Download/a/b/depth2.com`, where `a` is the row's own folder (depth 1) and `b` the one below it (depth
      * 2, the last depth of [WatchedFolders.DOWNLOADS_DEPTH]). One level more is depth 3, outside the watch by design:
      * row 12 asserts that a folder there reads not watched.
      */
@@ -287,7 +287,7 @@ class RealtimeMatrixTest {
             val relative = "Download/${unique(7)}"
             val dir = track(writer.mkdirs(relative))
             awaitWatched(dir)
-            // Director decisions-7 §33.7 (facts run ff1f9fd, 37.2): the delete itself is a change the watch must
+            // Facts run ff1f9fd, 37.2: the delete itself is a change the watch must
             // catch up with (an honest «parcial» meanwhile); the arrival starts once «Tiempo real» is back, bounded.
             deleteAndAwaitBack(dir) { writer.deleteTree(relative) }
             arrive {
@@ -297,13 +297,13 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * Row 8: [BURST] files at once into a watched folder, EICAR last (director decisions 7 §13.1, re-review I-3). It
+     * Row 8: [BURST] files at once into a watched folder, EICAR last (re-review I-3). It
      * passes with all three:
      * - every file analysed whole within [BURST_BOUND_MS];
      * - no breach of Invariant 1 past the debounce grace ([BurstAccount]: «Tiempo real» shown while a file is neither
      *   analysed whole, nor waiting, nor in the queue's hand, on polls [BURST_GRACE_MS] apart; with the queue quiet,
      *   with no subtraction at all). A file is reached only by a row with the size and SHA-256 written (or held with
-     *   the same): a row that merely exists, for other bytes, is outside (director decisions 7 §18.2);
+     *   the same): a row that merely exists, for other bytes, is outside;
      * - «Tiempo real» back at the end.
      *
      * Whether the claim dropped while files waited is logged (`claim_dropped=`), never a failure: a queue that keeps up
@@ -361,7 +361,7 @@ class RealtimeMatrixTest {
     /**
      * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. [last] (EICAR)
      * counts once, by its row or by its quarantine row, never by both (re-review n2). [BurstPoll.whole] counts the
-     * burst's files analysed whole ([expectedBy]: the others, by name), the only ones reached (§18.2);
+     * burst's files analysed whole ([expectedBy]: the others, by name), the only ones reached;
      * [BurstPoll.present] the files with a row of any status, logged.
      */
     private fun burstPoll(
@@ -415,7 +415,7 @@ class RealtimeMatrixTest {
     }
 
     /**
-     * Row 8's step-0 diagnostic ([Row8Probe], director decisions-7 §18.1): each burst file whose row is not whole, and
+     * Row 8's step-0 diagnostic ([Row8Probe]): each burst file whose row is not whole, and
      * three whole ones as a control, read by this process, the shell, the writer and MediaProvider. It logs only; its
      * own failure is the note it returns.
      */
@@ -435,21 +435,21 @@ class RealtimeMatrixTest {
             "probe_failed=${e.javaClass.simpleName}"
         }
 
-    /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
+    /** Row 11: a file into each messaging folder, made by the test before the watch starts. */
     @Test
     fun row11_messaging_folders() =
         row(11, "messaging_folders", ROW_BOUND_MS) {
             val folders = MESSAGING.map { prepareFolder(it) }
             startWatch { first -> assertNoFolderUnwatched(first, folders) }
-            // Director decisions-7 §42.2 H-9 (facts run b26a714, 34 and 35): a recovery that defers a folder changed
-            // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
+            // Facts run b26a714, 34 and 35: a recovery that defers a folder changed
+            // within X reads an honest «parcial» for up to 3 s; the arrival starts once «Tiempo real» is
             // back, bounded, as in row 7. Review h42 m-8: the coverage is read after it, while the watch reads
             // REALTIME, as its message says.
             awaitNoticesHandled()
             val coverage = graph.fileWatch.coverage.value
             val unwatched = folders.filter { it !in coverage.watched || !InotifyProbe.watching(it) }
             assertTrue(
-                "pending the watch lane (§12.3, WatchedFolders.MESSAGING): messaging folders present but not " +
+                "pending the watch lane (WatchedFolders.MESSAGING): messaging folders present but not " +
                     "watched while the watch reads REALTIME: $unwatched",
                 unwatched.isEmpty(),
             )
@@ -457,11 +457,11 @@ class RealtimeMatrixTest {
         }
 
     /**
-     * Row 11b (director decisions 7 §15.3): a messaging folder that did not exist is made while «Tiempo real» is
+     * Row 11b: a messaging folder that did not exist is made while «Tiempo real» is
      * shown, and a file is written into it at once. Row 11 makes its folders before the watch starts; a folder made
      * after the start is this row. Each file must be analysed whole (exact SHA-256 and size) within [ROW_BOUND_MS],
      * with the claim truthful throughout ([Row.arrive]), and the watch's offer trace must name the trigger that saw it
-     * (`trace=` on the row's line). A red row goes to the director, not into a change of the watch (§15.3).
+     * (`trace=` on the row's line). A red row goes for review, not into a change of the watch.
      */
     @Test
     fun row11b_messaging_folder_made_while_watching() =
@@ -471,7 +471,7 @@ class RealtimeMatrixTest {
             val there = roots.filter { it.exists() }
             assertTrue("precondition: messaging folders already there before the row: $there", there.isEmpty())
             startWatch()
-            // §42.2 H-9: as row 11.
+            // As row 11.
             awaitNoticesHandled()
             val files =
                 arrive {
@@ -614,7 +614,7 @@ class RealtimeMatrixTest {
          * action's start, and the watch must read REALTIME again within the bound.
          */
         fun arrive(action: () -> List<File>): List<File> {
-            // Director decisions-7 §33.7 (rows 1 and 3b on 34 in ff1f9fd): every input of the claim, logged. §38.4: the
+            // Rows 1 and 3b on 34 in ff1f9fd: every input of the claim, logged. The
             // claim and its inputs from one read of the Files tab's state; the coverage is another object, read apart.
             val state = home().value.files
             val before = Claim.of(state)
@@ -648,7 +648,7 @@ class RealtimeMatrixTest {
         fun recordClaims(): ClaimLog = ClaimLog().also { claims = it }
 
         /**
-         * Row 7 (director decisions-7 §139.3): [delete] takes the watched [dir] away, and «Tiempo real» is waited for
+         * Row 7: [delete] takes the watched [dir] away, and «Tiempo real» is waited for
          * only after what the watch itself records of it. The claim from before the delete says nothing: in CI round
          * 1 of Plan 5c Task 24 it was read before the watch had heard the delete on 34, 35 and 36. Recorded: [dir]
          * leaves the watch's coverage and the folders of the tab whose claim is read. Handled: the recovery the lost
@@ -704,11 +704,11 @@ class RealtimeMatrixTest {
         }
 
         /**
-         * Row 11, before the notice it sends (director decisions-7 §142.4): that notice, or a late one of MediaStore,
+         * Row 11, before the notice it sends: that notice, or a late one of MediaStore,
          * makes the watch walk its folders again and would mend a folder left out before the row looks. So what is
          * judged is [first], the very state whose «Tiempo real» ended the wait of [startWatch]: claim and folders of
-         * one read. The state only says what the watch believes, so the kernel is asked at once too (§145.7): a
-         * folder it does not watch is deaf (R-111), a red of its own.
+         * one read. The state only says what the watch believes, so the kernel is asked at once too: a
+         * folder it does not watch is deaf, a red of its own.
          */
         fun assertNoFolderUnwatched(
             first: FilesModuleState,
@@ -722,13 +722,13 @@ class RealtimeMatrixTest {
                 unwatched.isEmpty(),
             )
             assertTrue(
-                "«Tiempo real» first shown over messaging folders the kernel does not watch (R-111): $deaf",
+                "«Tiempo real» first shown over messaging folders the kernel does not watch: $deaf",
                 deaf.isEmpty(),
             )
         }
 
         /**
-         * Rows 11 and 11b (§139.3 (f)): a MediaStore notice asks for a recovery 3 s later and marks nothing behind
+         * Rows 11 and 11b: a MediaStore notice asks for a recovery 3 s later and marks nothing behind
          * until then, so with one pending (the folders just made, the row before's clean-up) the claim from before its
          * «parcial» would do. The watch keeps no record of a pending one. So the row sends a notice of its own: the
          * recovery the watch records for it covers every request made before it. Not with the FileObserver alone:
@@ -878,8 +878,8 @@ class RealtimeMatrixTest {
     private fun claimNow(): Claim = Claim.of(home().value.files)
 
     /**
-     * Every input of [Claim.of] as the Files tab's state [f] has it (director decisions-7 §33.7), from that one read
-     * (§38.4: the claim judged and its inputs come from the same object).
+     * Every input of [Claim.of] as the Files tab's state [f] has it, from that one read
+     * (the claim judged and its inputs come from the same object).
      */
     private fun claimInputs(f: FilesModuleState): String {
         val text = runCatching { context.resources.getResourceEntryName(watchText(f)) }.getOrElse { "?" }
@@ -888,7 +888,7 @@ class RealtimeMatrixTest {
             "overdue=${f.periodicOverdue} gap=${f.gap}"
     }
 
-    /** The watcher's coverage now: another object than the Files tab's state, so logged apart from it (§38.4). */
+    /** The watcher's coverage now: another object than the Files tab's state, so logged apart from it. */
     private fun coverageNow(): String =
         graph.fileWatch.coverage.value.let { c ->
             "cov_complete=${c.complete} behind=${c.behind} unlisted=${c.unlisted} stale=${c.stale} " +
@@ -918,14 +918,14 @@ class RealtimeMatrixTest {
     }
 
     /**
-     * Director decisions-7 §27.1: right after a start (a clean install, a boot) the 15-minute check has not run yet,
-     * so its gap shows and no line says «Tiempo real» (§27.2) until its first run. A row waits through that window
+     * Right after a start (a clean install, a boot) the 15-minute check has not run yet,
+     * so its gap shows and no line says «Tiempo real» until its first run. A row waits through that window
      * before it waits for the claim; its length is logged (`start_window_ms=`). A row red for it is a test matter.
      */
     private fun awaitStartWindow() {
         val start = SystemClock.elapsedRealtime()
         E2e.waitUntil(
-            "the 15-minute check's first run after the start (§27.1, the start window)",
+            "the 15-minute check's first run after the start (the start window)",
             START_WINDOW_MS,
             POLL_MS,
             { "gap ${home().value.files.gap}" },
@@ -1253,12 +1253,12 @@ class RealtimeMatrixTest {
 
         /**
          * The bound of one arrival: from the other app's write to the file's row (CI measured the FileObserver path
-         * at 6.0–6.5 s on every SDK: decisions 6 §15). The same as WatchEndToEndTest's trigger window.
+         * at 6.0–6.5 s on every SDK). The same as WatchEndToEndTest's trigger window.
          */
         const val ROW_BOUND_MS = 30_000L
 
         /**
-         * Row 3b: the pause between the two halves of a slow download (director decisions 7 §18.2: 10 s, longer than
+         * Row 3b: the pause between the two halves of a slow download (10 s, longer than
          * the debounce and the racy window).
          */
         const val SLOW_PAUSE_MS = 10_000L
@@ -1291,7 +1291,7 @@ class RealtimeMatrixTest {
         const val DOWNLOAD_TIMEOUT_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
 
-        /** §27.1: the start window, one 15-minute period and a minute; the check normally runs within seconds. */
+        /** The start window, one 15-minute period and a minute; the check normally runs within seconds. */
         const val START_WINDOW_MS = 16 * 60_000L
         const val QUIET_TIMEOUT_MS = 600_000L
         const val QUIET_MS = 60_000L
@@ -1322,8 +1322,8 @@ class RealtimeMatrixTest {
         const val MS_PER_S = 1_000L
 
         /**
-         * The messaging folders of §12.3: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
-         * folder that exists claims nothing about any app (§12.3); these are where the device list expects them.
+         * The messaging folders: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
+         * folder that exists claims nothing about any app; these are where the device list expects them.
          */
         const val ANDROID_MEDIA = "Android/media/"
 

@@ -360,7 +360,7 @@ class ManifestTest(unittest.TestCase):
 
 
 class ScanManifestTest(unittest.TestCase):
-    """Plan 5c Task 21b (amendment 71, director decisions-7 §87.2 and §92.3): the camera capture in its own `:scan`
+    """Plan 5c Task 21b (amendment 71): the camera capture in its own `:scan`
     process, the processes pinned, the camera features never required and pinned exactly."""
 
     def errors_with(self, needle, t):

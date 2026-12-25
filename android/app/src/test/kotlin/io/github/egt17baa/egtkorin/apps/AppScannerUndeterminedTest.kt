@@ -16,7 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Decisions-7 §9.2 (two-score rule) through the scanner: on a first scan, a fact whose read failed and whose presence
+ * The two-score rule through the scanner: on a first scan, a fact whose read failed and whose presence
  * would raise the level leaves the app undetermined: no level stored or shown, listed, no alert, not complete, and its
  * facts are read again by the next pass; where it would not raise the level, the level stands. The hold is unchanged.
  */
@@ -218,7 +218,7 @@ class AppScannerUndeterminedTest : AppScannerFixture() {
         }
 
     /**
-     * Review I1, decisions-7 §9.2 rulings 2 and 3: a MEDIUM (M2) whose facts become unread, with LOW and HIGH (H1)
+     * Review I1: a MEDIUM (M2) whose facts become unread, with LOW and HIGH (H1)
      * both possible, keeps its level (never lowered by not knowing) but counts as an app that could not be analysed.
      */
     @Test

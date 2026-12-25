@@ -198,7 +198,7 @@ distintos para la misma entrada, el flujo falla. Así una entrada que se poda y 
   que se quiera.
 - **Al integrar la rama**, todos los commits de la lista tienen que seguir existiendo en el repositorio de GitHub.
   Un *squash merge* que borra la rama los pierde y el flujo fallaría en el checkout. Hay que integrar con un merge
-  que conserve los commits, o antes sustituir la lista por commits alcanzables desde `main` (lo decide el director
+  que conserve los commits, o antes sustituir la lista por commits alcanzables desde `main` (se decide
   al cerrar la rama).
 
 ### Restricciones sobre módulos de AGP 9.5.3 (temporales)
@@ -977,8 +977,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   posterior al comienzo, la primera pasada consta como hecha y se escribieron filas, y que el proceso de la app
   (`pidof`) es el mismo del comienzo. Las dos notificaciones de servicio en primer plano de la app (la del
   análisis, id 3, y la de estado del filtro, id 1) piden mostrarse en el acto (`FOREGROUND_SERVICE_IMMEDIATE`).
-  Sin eso, desde Android 12 el sistema las retrasa unos 10 s. La prueba exige dos plazos (decisiones del director
-  6 §8): el servicio en primer plano ≤ 2 s después de verse el trabajo `RUNNING`, y la notificación ≤ 2 s después
+  Sin eso, desde Android 12 el sistema las retrasa unos 10 s. La prueba exige dos plazos:
+  el servicio en primer plano ≤ 2 s después de verse el trabajo `RUNNING`, y la notificación ≤ 2 s después
   de eso. Lo mismo con el filtro DNS «Activo» (como en `FilterEndToEndTest`:
   `appops … ACTIVATE_VPN allow` y `graph.filter.start()`), y además que el filtro no salió de «Activo» en ningún
   momento de la pasada. Y con el filtro «Activo», tras dejar terminar lo que el módulo encoló al encenderse (y la
@@ -1017,7 +1017,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `analyzer_hang_unbind_kills_isolated_process` (con `AnalyzerHangProbe`, compartida con la tarea 27): la variante
     «hang» con 5 s de presupuesto: el resultado es `TimedOut`, nunca `Died`, y el pid de `:analyzer` desaparece como
     mucho 5 s después; registra `killed_by=unbind|watchdog|none` según se fuera antes o después de la hora del vigilante
-    (inicio + presupuesto + 15 + 15 s). Si en una imagen desenlazar no lo mata, falla con esos datos y va al director
+    (inicio + presupuesto + 15 + 15 s). Si en una imagen desenlazar no lo mata, falla con esos datos y va a revisión
     [B1]; la CI imprime el `killed_by` de cada API;
   - `analyzer_watchdog_kills_a_hung_call_nothing_unbinds` (tarea 3 M4): un enlace propio de la prueba que nunca se
     suelta; `protocolVersion()` abre el motor en el proceso aislado, y la llamada colgada acaba con `DeadObjectException`
@@ -1114,18 +1114,18 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
   `watch-only-file-observer` y `watch-only-media-store` dejan un solo disparador (se leen al crear el anfitrión de la
   vigilancia; la prueba apaga y enciende el tiempo real para crear uno nuevo), `force-no-realtime` fuerza «sin tiempo
-  real» y `force-realtime` permite el tiempo real en un SDK que `RealtimeSupport` aún no lista, para poder medirlo
-  (decisiones del director 6 §14). Las dos se leen al crear el coordinador, así que la CI las arma con `run-as` antes de
+  real» y `force-realtime` permite el tiempo real en un SDK que `RealtimeSupport` aún no lista, para poder medirlo.
+  Las dos se leen al crear el coordinador, así que la CI las arma con `run-as` antes de
   las ejecuciones (`force-realtime` desde el principio, en todas las imágenes); `force-no-realtime` gana. La ejecución
   sin fase comprueba:
   - `shell_write_seen_by_file_observer_within_30s` y `shell_write_media_store_measured`: cada una registra
     `trigger=<nombre> sdk=<n> seen=<bool> ms=<n>` (la fila llega a Room en 30 s o no). La de `FileObserver` es una
-    aserción dura en cada SDK de `RealtimeSupport.MEASURED_SDKS`, en cada push: un fallo es rojo y va al director,
-    sin repetir (decisiones del director 6 §15). La de MediaStore es solo una medida: una escritura del shell no pasa
+    aserción dura en cada SDK de `RealtimeSupport.MEASURED_SDKS`, en cada push: un fallo es rojo y va a revisión,
+    sin repetir. La de MediaStore es solo una medida: una escritura del shell no pasa
     por MediaStore, así que mide al indexador y no a nuestro observador; no comprueba nada ni dice nada de «Tiempo
-    real» (§15);
+    real»;
   - `unsupported_versions_match_measurements`: falla en los dos sentidos con `FileObserver`: listado y no vio la
-    escritura, o la vio y el SDK no está listado (§15; la regla de «los dos disparadores» de §14 queda retirada);
+    escritura, o la vio y el SDK no está listado (la regla de «los dos disparadores» queda retirada);
   - `stat_reads_back_a_known_mtime_on_shared_storage` (tareas 17 y 18): un archivo de `Download` con una hora de
     modificación conocida (con milisegundos, `setLastModified`) la devuelve por el mismo `stat` de la vigilancia
     (`FileStamps.read`, `st_mtim`), y su tamaño;
@@ -1176,21 +1176,21 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   golpe (sin batería, un cuelgue del sistema) poco después de conceder «Acceso a todos los archivos», puede que
   Android no haya guardado el permiso; entonces la app muestra el acceso como no concedido y no vigila los archivos
   hasta que se conceda otra vez. Un reinicio normal lo guarda) y
-  `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19, §14: la CI abre la app con esos ajustes, ve
+  `sticky_restart_brings_the_watch_service_back` (`sticky-check`, tarea 19: la CI abre la app con esos ajustes, ve
   `FileWatchService` en primer plano, manda la app al fondo, declara un `kill` de `main` y mata el proceso principal con
   `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con
   `-e e2eStickyService`). La pasada semanal comprueba que sigue de verdad: en cada mirada hasta el final la cuenta no
   baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
   catorce e imprime las medidas por API.
-- **`RealtimeMatrixTest`** (`files/`, decisiones del director 7 §12 y §3, cierre R15): la matriz que prueba el
+- **`RealtimeMatrixTest`** (`files/`, cierre R15): la matriz que prueba el
   «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
   inserción en MediaStore, carpeta nueva con ficheros a profundidad 1 y 2, carpeta movida dentro, carpeta borrada y
   vuelta a crear, ráfaga de 5000 ficheros, servicio matado y vuelto a arrancar, reinicio del sistema, carpetas de
-  WhatsApp, WhatsApp Business y Telegram, e `InotifyProbe` con control negativo; y la fila 11b (decisiones 7 §15.3):
+  WhatsApp, WhatsApp Business y Telegram, e `InotifyProbe` con control negativo; y la fila 11b:
   con «Tiempo real» en pantalla, una carpeta de mensajería que no existía se crea y se escribe en ella al momento, y
-  la traza `watch offer:` debe nombrar el disparador que vio cada fichero (una 11b roja va al director).
+  la traza `watch offer:` debe nombrar el disparador que vio cada fichero (una 11b roja va a revisión).
   «La otra app» es `e2e-writer.apk`
   (paquete `io.github.egt17baa.e2ewriter`, de `android/e2e-writer`, construido por `scripts/build_e2e_target.sh`): un
   proveedor sin interfaz con «Acceso a todos los archivos» que escribe como lo haría otra app; solo lo pueden llamar
@@ -1208,7 +1208,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   veredicto, pasadas de medida con un solo disparador (`watch-only-file-observer`, `watch-only-media-store`), el
   servicio matado con `su 0 kill -9` y el reinicio con `svc power reboot`; una fila que el emulador no puede probar
   se marca «owed on device» con su motivo. Una pasada cuenta solo si JUnit termina en `OK` sin marcas de fallo.
-- **Reemplazo en segundo plano del escaneo de apps** (decisiones del director 6 §11 y §14, I2; revisiones 27+28 N1,
+- **Reemplazo en segundo plano del escaneo de apps** (I2; revisiones 27+28 N1,
   N6, N7 y N8): su propio paso de la CI, **fuera de toda instrumentación**. Una prueba instrumentada corre en el
   proceso de la app con la exención de instrumentación (la lanzó el shell), así que Android le deja arrancar un
   servicio en primer plano desde el fondo haga lo que haga la app: no prueba nada. Por eso el paso lo lleva el script
@@ -1229,7 +1229,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     puede ser también la del worker viejo que se está parando; lo que sigue es del nuevo, y perder su primer plano da
     un hueco o una cola por encima de los límites, rojo. Registra `background_replace done case= first_running= filter_off= new_id= handover= samples=
     fg_samples= gaps= max_gap_ms= tail_ms= held= end= sdk=`. `held`: en primer plano hasta el final, con como mucho un hueco de
-    100 ms como mucho (el relevo de §11) y uno final, al acabar el trabajo, de 2 s como mucho. El worker escribe en
+    100 ms como mucho (el relevo) y uno final, al acabar el trabajo, de 2 s como mucho. El worker escribe en
     debug `app scan: foreground entered work=<id>` cuando entra en primer plano: el script exige esa línea con el id
     del trabajo nuevo.
   - Cada segundo el script lee de `dumpsys activity services` las líneas `allow*`/`reason*` del `ServiceRecord` de
@@ -1237,33 +1237,32 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     (en API 34 el volcado no trae esos campos; ciclo 7 de la CI), y saca los códigos (`allowStartForeground=`,
     `mAllowStart_*=`, `code:`, el motivo de «while in use») y `tempAllowListReason`: **la razón que da Android para
     permitir el arranque en primer plano**. Los imprime con el resultado y en el resumen del job. En el ciclo 7 fue
-    `OP_ACTIVATE_VPN` en 34, 37.0 y 37.2: la app tiene el consentimiento de VPN. Decisiones del director 6 §16 (a):
-    con él, primer plano mantenido y `SUCCEEDED` es el aprobado de §11.
+    `OP_ACTIVATE_VPN` en 34, 37.0 y 37.2: la app tiene el consentimiento de VPN. Con él, primer plano mantenido y `SUCCEEDED` es el aprobado.
   - `APP_SCAN_END` quita la espera y apaga el módulo, como esperan los pasos siguientes.
   - Rojo si: no hay línea `done` en 16 min; no había un `FULL` en marcha (`first_running=false`); no hubo relevo; el
     filtro no estaba apagado; el `setForeground` del trabajo nuevo no volvió mientras corría (`handover=false`, salvo
     con «refused», donde no lo registra); el trabajo nuevo no acaba `SUCCEEDED`; ni primer plano mantenido (con la línea del
-    worker para ese id) ni «refused» (Importante, al director, sin repetir); primer plano perdido antes del final;
+    worker para ese id) ni «refused» (Importante, a revisión, sin repetir); primer plano perdido antes del final;
     primer plano y «refused» a la vez; ningún código leído del volcado; un código de exención que no es de la app
     (`INSTR`, `SHELL`, listas de permitidos, `TEMP`) o una lista temporal; o la comprobación de fallos de su ventana
-    no es verde. Un código distinto de los vistos (`PROC_STATE_TOP`, `DENIED`, `OP_ACTIVATE_VPN`) se avisa, al
-    director, y no falla.
-  - **Sin el consentimiento de VPN** (§16 b, el último paso del job): `appops set <pkg> ACTIVATE_VPN default`, y el
+    no es verde. Un código distinto de los vistos (`PROC_STATE_TOP`, `DENIED`, `OP_ACTIVATE_VPN`) se avisa, a
+    revisión, y no falla.
+  - **Sin el consentimiento de VPN** (el último paso del job): `appops set <pkg> ACTIVATE_VPN default`, y el
     mismo paso dos veces: un `FULL` **arrancado** en el fondo (`APP_SCAN_BACKGROUND_START`, con la app ya en el fondo:
     enciende el módulo, borra las filas y «Analizar ahora» sin espera; `case=start`) y uno **reemplazado** allí
     (`case=replace`). Aprueba: primer plano mantenido por otro código legítimo (nunca `OP_ACTIVATE_VPN`, que diría que
     la retirada no se aplicó), o la línea «refused» y el análisis acaba `SUCCEEDED` (el receptor espera también a una
     ejecución reprogramada), con la comprobación de fallos limpia. Un análisis que ni entra en primer plano ni acaba es
-    rojo: Importante, al director, sin repetir. Después devuelve el consentimiento (`ACTIVATE_VPN allow`) y lo dice en
+    rojo: Importante, a revisión, sin repetir. Después devuelve el consentimiento (`ACTIVATE_VPN allow`) y lo dice en
     su registro.
 - **Medidas por API (de la CI).** Se anotan aquí tras cada ejecución. `RealtimeSupport.MEASURED_SDKS` es una lista
-  de permitidos (§14, I4; §15): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
+  de permitidos (I4): **34, 35, 36 y 37**, porque `FileObserver` vio la escritura de otra app en `Download`
   en cada ejecución medida de cada imagen (de 6,0 a 6,5 s). Cualquier otro SDK, también los futuros, tiene «Revisión
   cada 15 minutos». «Tiempo real» se promete solo para las carpetas que vigila el `FileObserver`: `Download` y dos
-  niveles debajo, y las carpetas de `WatchedFolders.MESSAGING` que existan (decisiones del director 7 §12.3; se
+  niveles debajo, y las carpetas de `WatchedFolders.MESSAGING` que existan (se
   vigilan por su ruta, sin prometer nada de ninguna app; la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
   Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`
-  (nombres de check fuera, por ahora, del conjunto obligatorio de `main`), corren desde decisiones del director 7 §16.3
+  (nombres de check fuera, por ahora, del conjunto obligatorio de `main`), corren
   la misma suite de emulador que la API 34 (antes, solo las dos pruebas de disparadores: filas «solo medida» de la
   tabla); la línea de disparadores de cada API queda en el resumen del job y la de `FileObserver` es aserción dura. **Ninguna versión se da
   por «Tiempo real» sin esta medida.** Ejecuciones (seen, ms):
@@ -1277,7 +1276,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   | 37.2 | — | — | sí, 6061 | — | — | no |
 
   «—»: la ejecución no llegó a ese paso (la tarea 27 estaba en rojo antes); el controlador midió las tres ejecuciones
-  con `FileObserver` visto en todas las imágenes (decisiones del director 6 §15). El resto de medidas:
+  con `FileObserver` visto en todas las imágenes. El resto de medidas:
 
   | API | `FileWatchService` tras reiniciar | tras matar el proceso | reemplazo en segundo plano | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
   |---|---|---|---|---|---|---|
@@ -1300,8 +1299,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 
 #### Comprobación de fallos de cada paso y estrés de primer plano
 
-Cada paso de pruebas del emulador se juzga también por las líneas de registro que añadió (decisiones del director 6
-§4 y §5; tarea 6d y tarea 7), con `scripts/e2e_faults.py` (sus pruebas: `scripts/test_e2e_faults.py`), que la CI
+Cada paso de pruebas del emulador se juzga también por las líneas de registro que añadió
+(tarea 6d y tarea 7), con `scripts/e2e_faults.py` (sus pruebas: `scripts/test_e2e_faults.py`), que la CI
 ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
 
 - **Registro continuo:** desde el principio del job, `adb logcat -b main -b system -b crash -b events` se vuelca a un
@@ -1311,8 +1310,8 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   dos pasos también se leen, y tras el último paso se lee una ventana final (cualquier fallo en ella es rojo). Antes de
   cada paso los búferes se fijan en 16 MiB y se releen (en el estrés, uno menor hace rojo el paso). Cada paso imprime
   cuánto costó la comprobación frente a la duración del paso («fault check cost»), y al final el mayor porcentaje de
-  la API. Solo avisa para el director si la comprobación tardó más de 10 s en un paso, o más del 10 % de un paso de más
-  de 60 s (`cost_warns` en `scripts/e2e_faults.py`; decisiones del director 6, §17): un porcentaje alto de un paso de
+  la API. Solo avisa, para revisión, si la comprobación tardó más de 10 s en un paso, o más del 10 % de un paso de más
+  de 60 s (`cost_warns` en `scripts/e2e_faults.py`): un porcentaje alto de un paso de
   menos de un segundo son unos segundos fijos, ya aceptados, y un aviso que salta en cada ejecución se acaba
   ignorando.
 - **Fallos:** de los procesos de la propia app, el paquete (`main`), `:analyzer` (`analyzer`; en Android 14+ el
@@ -1322,7 +1321,7 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   murió sin ninguno de los otros tres, sin que la matara ActivityManager —`Killing <pid>:` o `am_kill`, como al
   desenlazar un proceso aislado o al terminar `am instrument`— y sin rastro del matador por falta de memoria: así acaba
   un proceso que se mata a sí mismo o al que mata su vigilante). Una muerte por ActivityManager solo se explica por un
-  motivo de la lista (menor m5 de la tarea 7, §14): de falta de memoria (`low mem…`, `lmk`) o uno del propio sistema
+  motivo de la lista (menor m5 de la tarea 7): de falta de memoria (`low mem…`, `lmk`) o uno del propio sistema
   (`isolated not needed`, `stop <paquete>…`, `finished inst`, `remove task`, permisos revocados, `empty #n`,
   `cached #n`, `trim empty`, `too many cached`); con otro (`excessive cpu`…) la muerte es un fallo `kill` y el informe
   muestra la línea de ActivityManager. Los patrones van anclados al nombre del paquete. Se
@@ -1333,7 +1332,7 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   libre, y cada cuenta declarada debe usarse: un fallo sin declarar, de otro tipo o proceso, anterior a su declaración,
   o uno declarado que no ocurre, son rojos. Una ejecución que no pasó solo es verde si acabó por un `kill` declarado de
   `main`, sin otro fallo (la fase a de arriba).
-- **Pids reutilizados y nombre del proceso (n-1; decisiones 6 §13):** los pids se asignan a los procesos de la app con
+- **Pids reutilizados y nombre del proceso (n-1):** los pids se asignan a los procesos de la app con
   los arranques y muertes de todo el registro hasta el final del paso. Una línea de fallo que trae el nombre del
   proceso se atribuye por ese nombre: el de `Fatal signal … pid N (nombre)` de libc y la línea de órdenes
   `>>> … <<<` de debuggerd. El sistema puede cortar el nombre a 15 caracteres (el final en un proceso de app, como
@@ -1356,13 +1355,13 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   corre `foreground_stress_runs` veces y su reproducción dirigida (un `FULL` reemplazado mientras corre,
   `-e e2eForegroundReplace true`) `foreground_replace_runs` veces, cada una etiquetada (`-e e2eRunTag`). Cualquiera de
   los dos puede ser 0, no ambos: `foreground_stress_runs` 0 y `foreground_replace_runs` 30 es el estrés solo de
-  reemplazo (decisiones 6 §10); la ejecución normal de la clase va siempre antes. Se cuentan sus
+  reemplazo; la ejecución normal de la clase va siempre antes. Se cuentan sus
   formas de primer plano y se guardan sus líneas de memoria. Un fallo no para el bucle. Una ejecución cuya instancia
   principal mató el sistema (sin fallo, con rastro del matador por falta de memoria que nombra el proceso principal, de
   logcat o del registro del núcleo con `su 0 dmesg`) cuenta como «killed», no roja; sin ese rastro, o en una imagen sin
   `su 0 dmesg`, es roja. Al final, la línea «foreground stress on API N» y el resumen del job dicen `green`, `RED` o
   `NOT GREEN` (solo ejecuciones «killed», ninguna roja); en los dos últimos casos el job falla, así que un estrés con
-  ejecuciones matadas nunca se lee como verde (o-4) y va al director.
+  ejecuciones matadas nunca se lee como verde (o-4) y va a revisión.
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
@@ -1398,7 +1397,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Abrir la app con el módulo apagado** (tarea 11, C6): con el antivirus de apps desactivado, abrir y cerrar la
   app varias veces → los trabajos que arranca cada apertura (`adb shell dumpsys jobscheduler`) terminan en el
   acto sin analizar nada (ninguna fila ni notificación de progreso) y no se notan en la batería.
-- **Instalación durante la primera pasada** (decisiones 4, preocupación 1): instalar una app mientras corre la
+- **Instalación durante la primera pasada**: instalar una app mientras corre la
   primera pasada `FULL` → la app nueva se analiza al terminar la pasada (no se pierde) y se anota cuánto esperó.
 - **Velocidad y batería del análisis completo de archivos** (Plan 5b, tarea 20, [S7]): con muchos archivos en el
   almacenamiento compartido (y una tarjeta SD, si la hay), lanzar «Análisis completo» y dejarlo terminar → anotar
@@ -1429,13 +1428,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   «Reanudar» → la app no se cierra y el filtro sigue «Activo»; instalar una app con el filtro encendido → su fila
   aparece sin esperar al periódico. La CI cubre la pasada hasta el final y la instalación en los emuladores
   (`AppScanWorkerEndToEndTest`), no «Pausar» y «Reanudar» ni un móvil real.
-- **Confiar en una app, o desinstalarla, justo cuando aparece su aviso** (decisión del director sobre la causa de
+- **Confiar en una app, o desinstalarla, justo cuando aparece su aviso** (decisión del proyecto sobre la causa de
   C0) → el aviso se va (puede verse un instante, nunca se queda).
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
   rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
-  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)`, que desde decisiones del director 7 §16.3 corre
+  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)`, que corre
   la suite completa (también `AppScanEndToEndTest`), así que esa rama se ejecuta allí también.
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
@@ -1616,7 +1615,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
     que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
     desconocido.
-  - Origen (CRY-016; regla de `director-decisions-8.md` §1): `KnownStores.originOf(InstallSource, SDK)`, función pura
+  - Origen (CRY-016): `KnownStores.originOf(InstallSource, SDK)`, función pura
     sobre lo que Android registró. `InstallSource` lleva el instalador
     (`getInstallSourceInfo(pkg).installingPackageName`; la rama `getInstallerPackageName` de antes de la API 30 se quitó el
     2026-12-11), el
@@ -1700,7 +1699,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     solo repite el paso 2. Las apps del sistema sin análisis completo no pasan por el analizador. Las filas antiguas
     PARTIAL con el aviso `pending` (Task 2) se vuelven a analizar enteras. La comparación con una lista nueva y la
     repuntuación mantienen HASHED ([S20]). La interfaz muestra HASHED como «Análisis incompleto».
-  - **Fallos del analizador en apps** (decisión del director 5 §2, Minor 8): tres apps seguidas cuyo paso 2 acaba en
+  - **Fallos del analizador en apps** (Minor 8): tres apps seguidas cuyo paso 2 acaba en
     `analyzer_died` o `analyzer_timeout` paran el paso 2 el resto de la llamada. Las tres guardan su aviso; las
     siguientes quedan HASHED (pendientes, sin marcar) y su paso 2 se repite en la pasada siguiente. Cualquier otro
     resultado del analizador pone la cuenta a cero; «no disponible» ni cuenta ni la pone a cero. El cursor (DataStore)
@@ -1708,7 +1707,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     ninguna pasada sana, y la pantalla lo dice) y el `ANALYZER_VERSION` del motor (`analyzerVersion`). Una pasada
     completa (`scanAll`, `reconcile`) es **sana** si llegó al final, el paso 2 no se paró y ninguna llamada del paso 2
     acabó «no disponible»; solo al terminar una pasada sana se guarda la versión y se borra la parada, en una sola
-    escritura (decisión del director 6 §1). Una pasada cancelada o pausada y `scanPackages` no hacen ninguna de las
+    escritura. Una pasada cancelada o pausada y `scanPackages` no hacen ninguna de las
     dos cosas. Si en una llamada la versión es otra (o no hay ninguna guardada), las filas sin cambios PARTIAL con
     `analyzer_died` o `analyzer_timeout` repiten solo el paso 2; no hay otro reintento automático (una app que mata al
     analizador lo mataría en cada pasada). Veredictos y avisos no cambian.
@@ -1770,7 +1769,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     ancla guardada por `CHANGES` durante la pasada sería más nueva que su lista de apps, y una app instalada entre
     medias no estaría en ninguna; el ancla anterior solo hace que el siguiente `CHANGES` nombre otra vez unas pocas
     apps, que se saltan si no cambiaron.
-  - **Quién hace la primera pasada: solo `FULL`**, en primer plano (decisiones del director 4, ronda de arreglos 1 de
+  - **Quién hace la primera pasada: solo `FULL`**, en primer plano (ronda de arreglos 1 de
     la tarea 11). «La ventana» es: el cursor se leyó bien y `initialScanDoneMs` es nulo. En ella `CHANGES` y
     `RECONCILE` hacen lo mismo y **nunca reconcilian**: en el arranque de la secuencia guardada,
     `changedSince(secuencia)` y `scanPackages(nombres)` (si la lectura falla, se registra y la secuencia se queda);
@@ -1948,7 +1947,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     pública «EgtKorin» / «Aviso de EgtKorin sobre una app», sin etiqueta, paquete, motivo ni acciones.
   - **Acciones**. Solo «Ver detalles» (también al tocar el aviso), en los dos tipos. Pide el móvil desbloqueado
     (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`. **Ningún aviso ofrece «Desinstalar»**
-    (Tarea 29; dictamen `2026-12-12-revision-final-plan-5b.md`, C1, opción A; decisiones del director 6 §18): quien
+    (Tarea 29; dictamen `2026-12-12-revision-final-plan-5b.md`, C1, opción A): quien
     instaló una app para vigilar a alguien puede notar que desaparece, así que la desinstalación solo se ofrece en la
     ficha, después de «Antes de eliminar». Las listas no guardan la fuente de cada entrada: vale para toda
     coincidencia, no solo las de Echap.
@@ -1972,7 +1971,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     activar el antivirus de apps (tarjeta Antivirus o ajustes del módulo), después de escribir el ajuste; nunca al abrir
     la app ni otra vez tras una negativa en el mismo proceso. `AppAlerts.canPost()` dice si un aviso se vería ahora; un
     `SecurityException` se contiene. **El punto 11 del informe de cierre del Plan 5a ya no vale** (decisión 7 del
-    usuario, Plan 5b): sin permiso no se publica nada ni se escribe la marca, y lo encontrado mientras tanto **se
+    usuario, Plan 5b; los números de «decisión N» son del registro de decisiones del propio proyecto, que no se
+    publica): sin permiso no se publica nada ni se escribe la marca, y lo encontrado mientras tanto **se
     publica al concederlo** (barrido de avisos; ver «Avisos decididos desde lo guardado y barrido»).
 - **Interfaz (tarea 13)** (`ui/apps/*`, `ui/home/*`). Reglas:
   - **Estado y botones** (`appsModule`, `AppScanControls`): la fase sale del ajuste, del cursor y de si el trabajo
@@ -2234,7 +2234,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     mira el suyo y devuelve `NOT_PERMITTED` (sin marca) si su canal está apagado.
   - **Tras actualizar desde el esquema 2** [B2]: `MIGRATION_2_3` da por publicado lo que el esquema 2 merecía, así que
     el primer barrido no publica nada; la marca `HIGH_RISK` de una app de confianza se retira en silencio. Coste
-    (director, B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna
+    (B2): lo encontrado con el esquema 2 sin permiso de notificaciones no se publica al concederlo; ninguna
     versión publicada tiene el esquema 2.
   - **Esquema 4** (ronda 4 de las tareas 27+28): `MIGRATION_3_4` añade a `file_scan_results` la columna `shortReads`
     (0 en toda fila existente; el resto de columnas, igual). Una fila de la versión 3 guardada tras una lectura corta
@@ -2476,7 +2476,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Vigilancia** (tarea 18; spec Plan 5b §5.4, §5.6; `files/WatchedFolders`, `FileWatcher`, `DownloadsObserver`,
   `Debouncer`, `RecoveryScan`). Las piezas existen y están probadas; arrancarlas en el servicio es de la tarea 19.
   - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas, y estas carpetas cuando
-    existen, sin subcarpetas (`WatchedFolders.MESSAGING`; decisiones del director 7 §12.3): se vigilan por su ruta,
+    existen, sin subcarpetas (`WatchedFolders.MESSAGING`): se vigilan por su ruta,
     como cualquier carpeta que existe, y ningún texto promete nada sobre dónde guarda una app (la pantalla lista las
     carpetas vigiladas por su ruta). Fuentes leídas el 2026-12-11:
     - Telegram (DrKLO/Telegram, commit `4a0740d`, `MediaController.saveFile`): desde Android 11 guarda lo que
@@ -2496,14 +2496,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
     retrollamadas fallidas se registran y no paran nada.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
-    ráfaga de 4096 eventos seguidos (cada uno a menos de 100 ms del anterior, a la velocidad que sea: decisiones del
-    director 7 §26.4) cuenta como pérdida, y otra vez cada 4096 más de la misma racha, y pide una revisión de
+    ráfaga de 4096 eventos seguidos (cada uno a menos de 100 ms del anterior, a la velocidad que sea)
+    cuenta como pérdida, y otra vez cada 4096 más de la misma racha, y pide una revisión de
     recuperación. Un lector lento que vacía la cola llena también la produce. Una racha falsa (una app que escribe así
     de deprisa) solo cuesta una revisión.
-    Pérdidas posibles (decisiones del director 7 §22.1, W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
+    Pérdidas posibles (W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
     oferta que la cola rechaza, una espera del antirrebote que termina sin sello (solo es «borrado», y no cuenta, si
     el kernel avisó `DELETE` o `MOVED_FROM` de ese nombre después de su último `CREATE`, `CLOSE_WRITE` o `MOVED_TO`;
-    nada se consulta para saberlo: decisiones del director 7 §26.2), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
+    nada se consulta para saberlo), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
     por primera vez o perdida, y el arranque de la vigilancia (traspaso, servicio matado). Se cuentan en un solo sitio
     (`FileWatchHost.losses`): con una pendiente, la vigilancia va «con retraso» y no es completa (no es «Tiempo real»)
     hasta que termina una revisión de recuperación **empezada después de la última pérdida** sin nada rechazado, sin
@@ -2511,8 +2511,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     seguir enlaces, es un archivo, una carpeta o de tipo desconocido). Un recorrido de carpetas no la borra. Mientras
     una revisión debe repetirse, espera al menos el tiempo de calma entre pasadas. La revisión de 15 min tampoco se
     anota como hecha si su recuperación no pudo leerlo todo.
-    Cuándo se mira un nombre (decisiones del director 7 §25.3 y §33.1, que sustituyó la regla de §25.3.2;
-    `files/LookGate`): EgtKorin no consulta (`lookup`, `stat`) un archivo de otra app entre su creación y su primera
+    Cuándo se mira un nombre (`files/LookGate`): EgtKorin no consulta (`lookup`, `stat`) un archivo de otra app entre su creación y su primera
     escritura, porque en las pruebas, tras una consulta así, el tamaño leído a través del montaje podía no coincidir
     con el del disco. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta). En una carpeta vigilada deciden
     los avisos del núcleo: un archivo con su `CREATE` oído y sin `MODIFY` ni cierre desde entonces está vacío según el
@@ -2524,27 +2523,27 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     recuperación, queda anotado y nada lo vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
     sobre él o la revisión de 15 min, que es la única que lo ofrece; mientras alguno esté así, la vigilancia cuenta como
     atrasada (los textos de «pendientes», no «Tiempo real»), y deja de estarlo con un evento sobre él o cuando la
-    revisión de 15 min lo lee con bytes (si sigue vacío, sigue atrasada; §28.1). Se anotan como mucho 4 096 nombres; el
+    revisión de 15 min lo lee con bytes (si sigue vacío, sigue atrasada). Se anotan como mucho 4 096 nombres; el
     más antiguo se olvida y se mira como cualquier otro. Cada entrada se mira una sola vez por paso (tipo y sello de un
-    mismo `lstat`, §26.6; el recorrido que inicia la vigilancia no vuelve a mirar al relistar lo que ya miró). El rastro
-    de depuración y las pruebas siguen la misma regla. Lo que queda (R-106; auditoría «no hacer daño», M-9): hay
+    mismo `lstat`; el recorrido que inicia la vigilancia no vuelve a mirar al relistar lo que ya miró). El rastro
+    de depuración y las pruebas siguen la misma regla. Lo que queda (auditoría «no hacer daño», M-9): hay
     casos en que un recorrido consulta un archivo creado hace más de X que sigue abierto y vacío, porque nada oyó su
     creación o porque la regla no lo cubre: con «Tiempo real» apagado o en una versión sin tiempo real; tras cada
-    arranque del proceso de EgtKorin (lo oído vive solo en memoria, §43.6); con un nombre olvidado más allá de los
-    4 096 que se guardan; tras un hueco (la revisión de 15 min lo mira una vez, §35.2); en el análisis completo (una
-    vez por pasada, §30.3); y en los primeros instantes de una carpeta nueva (§38, RT-L6). Para el titular, dicho por
+    arranque del proceso de EgtKorin (lo oído vive solo en memoria); con un nombre olvidado más allá de los
+    4 096 que se guardan; tras un hueco (la revisión de 15 min lo mira una vez); en el análisis completo (una
+    vez por pasada); y en los primeros instantes de una carpeta nueva (RT-L6). Para el titular, dicho por
     su efecto: **en esos casos, una descarga o una copia que otra app crea y tarda más de 3 s en empezar a escribir
-    puede quedarse vacía para todas las apps hasta reiniciar el móvil.** El mecanismo no está probado (R-106).
+    puede quedarse vacía para todas las apps hasta reiniciar el móvil.** El mecanismo no está probado.
     Son los límites declarados 2, 3, 8, 9 y 10 y la línea M-2 («Límites declarados del Plan 5b», más abajo).
-    Una lectura de 0 bytes nunca es un resultado (decisiones del director 7 §42.1, P-1). A través del montaje EgtKorin
+    Una lectura de 0 bytes nunca es un resultado (P-1). A través del montaje EgtKorin
     no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, y lo que la vigilancia oyó
     (`LookGate`) vive solo en memoria: un proceso nuevo no ha oído nada. Por eso hay un suelo que no depende de lo
     oído, **regla A**: una lectura de 0 bytes nunca da «Sin coincidencias», en ningún proceso y por ningún camino
     (`FileVerdicts.decide` añade `read_empty`, también para un archivo elegido o compartido). Si se oyó un `MODIFY`
-    o un movimiento, es la fila de fallo de §33.2 («No se pudo analizar», retiene el módulo); si no, es la fila
+    o un movimiento, es la fila de fallo («No se pudo analizar», retiene el módulo); si no, es la fila
     neutra, con el límite declarado `read_empty`: no retiene el módulo, no avisa y no respalda ningún positivo
-    (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra (§43.3, §43.4,
-    `FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
+    (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra
+    (`FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
     vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
     él y no sabe nada de su contenido. No tienes que hacer nada por esto.»; adenda F4 del abogado, I-1: dice que no
     sabe nada del contenido, y «por esto» limita la frase a la lectura vacía, así que también es verdad en una fila de
@@ -2554,7 +2553,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     en la ficha y en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No
     cuenta en `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta no añade «Sin coincidencias»
     a secas al último análisis completo: dice «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
-    vacía junto a otro código de fallo es ese fallo («Análisis parcial», retiene el módulo). **Regla B** (§43.2): una lectura vacía nunca
+    vacía junto a otro código de fallo es ese fallo («Análisis parcial», retiene el módulo). **Regla B**: una lectura vacía nunca
     sustituye a una fila que sabe más que una lectura vacía. Una fila sin mala noticia cede a la fila neutra en tres
     casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de
     la lectura vacía (es ella misma solo el registro de una lectura vacía: un análisis cortado, el analizador ausente
@@ -2564,10 +2563,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     un archivo nuevo, del que la fila vieja no habla; (3) la fila se guardó antes de este arranque del teléfono
     (`BootTime`): una vista atrasada del montaje no sobrevive a un reinicio. Los tres pasan de alarma a fila neutra,
     nunca a un positivo. Una mala noticia se queda siempre. En otro caso la fila se queda hasta una lectura con bytes o
-    un listado que pruebe que el nombre ya no está; un `DELETE` oído no quita ninguna fila por sí solo. Lo que queda
-    (§43.5): un archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial,
+    un listado que pruebe que el nombre ya no está; un `DELETE` oído no quita ninguna fila por sí solo. Lo que queda:
+    un archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial,
     hasta que tenga contenido, se borre o el teléfono se reinicie.
-    **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; lista completa en
+    **Límite declarado 13 — El reloj del móvil se adelanta** (caso 3; lista completa en
     «Límites declarados del Plan 5b», más abajo): «antes de este arranque» se mide con el reloj de pared (`BootTime`:
     la hora de ahora menos el tiempo desde el arranque, `elapsedRealtime`); no se guarda ningún identificador del
     arranque.
@@ -2579,13 +2578,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     el Plan 6 puede guardar un número de arranque que no dependa del reloj, si el titular lo quiere.
     Una fila final que una lectura inestable de los mismos bytes conserva (`FileScanRules.keptFinal`) lleva la hora
     de esa lectura, no la de su análisis.
-    **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido** (§42.1; registro R-101):
-    un archivo que Android entrega vacío teniendo contenido (por el fallo de R-106, lo cause la app que sea), y del
+    **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido**:
+    un archivo que Android entrega vacío teniendo contenido (por el fallo, lo cause la app que sea), y del
     que EgtKorin no oyó la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando
     Android lo entrega entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis
     completo en las demás). Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la
     documentación). Sin condición; el Plan 6 decide si EgtKorin lee esos archivos por MediaStore.
-    **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B):
+    **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (clase B):
     si Android cierra EgtKorin, nada vigila Descargas hasta que Android vuelve a arrancar
     el servicio de vigilancia. Suele tardar segundos (en la CI, 1 s; 11 s en Android 14), pero Android puede
     retrasarlo más. Mientras tanto, la notificación «Revisando los archivos nuevos de Descargas» puede seguir a la
@@ -2594,29 +2593,29 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (Adenda F4 del abogado, M-6.) Aceptado por el titular el 2026-12-19 («Aceptar», sabiendo que es una excepción a
     su regla: la notificación de la vigilancia sigue a la vista sin nadie vigilando), para la V1 (queda escrito en la
     documentación). Condición: D1, que el servicio vuelva en segundos en el móvil del titular.
-    Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
+    Respaldo propio: mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
     revisión de 15 min. Una carpeta vigilada por primera vez en un recorrido pide una revisión de recuperación, que
     ofrece los archivos escritos antes de su vigilancia.
-    Tras un sueño largo (revisión NR3-4, decisiones del director 7 §15.5): `delay` no cuenta el sueño profundo y
+    Tras un sueño largo (revisión NR3-4): `delay` no cuenta el sueño profundo y
     `elapsedRealtime` sí. El respaldo es un tic por minuto despierto: si ha pasado un periodo desde el último recorrido,
     recorre antes de publicar (el primer tic tras una noche no muestra «Protección parcial»). Una publicación que
     encuentra el último recorrido con más de dos periodos (un evento al despertar) lo publica no completo y pide un
     recorrido en el acto, una sola vez; un recorrido que corrió y no fue limpio no pide otro (sin bucle). Lo que queda:
     al despertar, el estado publicado antes del sueño se ve hasta el primer tic o evento (como mucho un minuto
     despierto; lista manual: tras una noche, «Tiempo real» en menos de un minuto y sin parpadeo).
-    Raíces (revisión NR3-1, §15.1): solo `Download` es obligatoria (falta mientras no está); las carpetas de
+    Raíces (revisión NR3-1): solo `Download` es obligatoria (falta mientras no está); las carpetas de
     mensajería se leen otra vez en cada recorrido: una que aparece se vigila y sus archivos van a la revisión de
     recuperación; una que desaparece no es un hueco. Una que aparece entre recorridos espera al siguiente (cambio de
     MediaStore o el tic de 15 min); fila 11b de la matriz (R15) para probarlo en el kernel real.
   - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` y de toda la colección
-    `MediaStore.Files` externa (con descendientes; decisiones del director 7 §12.3); un cambio pide una revisión de
+    `MediaStore.Files` externa (con descendientes); un cambio pide una revisión de
     recuperación de todas las carpetas vigiladas (nunca se fía de la ruta del aviso; las peticiones se agrupan como
     antes). Coste por medir en un móvil (cada foto nueva también despierta una revisión de recuperación).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
-    archivo cuyo sello no se puede leer cuenta como pérdida salvo que el kernel avisara de su borrado (§26.2).
+    archivo cuyo sello no se puede leer cuenta como pérdida salvo que el kernel avisara de su borrado.
   - **`RecoveryScan`:** recorre las carpetas vigiladas con su profundidad y ofrece a la cola (`FileOffers`, que
     `FileScanQueue` implementa) cada archivo sin fila o con otro tamaño o fecha (también una fecha antigua), y cada
     contenedor comparado con otra lista `hashes` que la de ahora (cubre la nota de la tarea 16 cuando se le pasa
@@ -2650,8 +2649,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
   despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
   tiempo real apagado o versión que no está en la lista de permitidos medida por la CI
-  (`RealtimeSupport.MEASURED_SDKS`: 34, 35, 36 y 37, por `FileObserver`; tarea 28, decisiones del director 6 §14 y
-  §15) ⇒ solo la
+  (`RealtimeSupport.MEASURED_SDKS`: 34, 35, 36 y 37, por `FileObserver`; tarea 28)
+  ⇒ solo la
   revisión de 15 min; filtro en marcha y no atascado ⇒ el servicio del filtro; si no, el servicio propio
   `FileWatchService`. Cada cambio de dueño es un `FileWatchHost` nuevo (vigilante, `DownloadsObserver`, antirrebote y
   revisión de recuperación, tras leer otra vez el acceso), así que cada traspaso hace una revisión de recuperación; el
@@ -2723,10 +2722,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 
 ### Límites declarados del Plan 5b (aceptados por el titular el 2026-12-19)
 
-Los 24 límites que el titular aceptó al cierre del Plan 5b (decisiones del director 7 §52.1 y §55.4), cada uno como
+Los 24 límites que el titular aceptó al cierre del Plan 5b, cada uno como
 «Límite declarado». Solo están en español y con redacción técnica: la versión en inglés y el texto para el usuario
 son de la V1: el abogado ya dio sus textos en el lote legal final (`docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §7) y se aplican en
-la V1. «Registro» es la fila del registro de riesgos del director. Las comprobaciones en un móvil real (D1) siguen
+la V1. Las comprobaciones en un móvil real (D1) siguen
 pendientes: nada de esta lista se ha probado en un móvil. El titular respondió a cuatro preguntas, todas con la
 opción recomendada:
 
@@ -2734,159 +2733,159 @@ opción recomendada:
   coincidencias» anterior, puede seguir a la vista un tiempo acotado sobre algo que EgtKorin no ha vuelto a mirar):
   «Aceptar», sabiendo que son excepciones a su regla (invariante 1).
 - **Clase C** (2, 3, 8, 9, 10 y la línea M-2: EgtKorin podría dejar vacío un archivo de otra app al mirarlo en mal
-  momento, R-106): «Aceptar con D1», es decir, valen si las comprobaciones en el móvil del titular (D1) no encuentran
+  momento): «Aceptar con D1», es decir, valen si las comprobaciones en el móvil del titular (D1) no encuentran
   ningún archivo atascado.
 - **Solo para el cierre** (6, 18, 19, 21, 22, 23, 24; también el 7, aunque se respondió en la clase B): «Aceptar para
   el cierre»; cada uno se arregla, o se mide como seguro, antes de la V1.
 - **El resto** (4, 5, 11, 13, 16, 17, 20): «Aceptar». El 12 se aceptó antes, el mismo día, para el 5b, y el titular lo
-  aceptó también para la V1 el 2026-12-19 (decisiones 7 §63; registro R-101).
+  aceptó también para la V1 el 2026-12-19.
 
 Dos clases de aceptación: **para la V1 (queda escrito en la documentación)**, la V1 sale con el límite escrito; **solo
 para el cierre del 5b (se arregla o se mide como seguro antes de la V1)**, el 5b se cierra con él abierto. Puertas
-que siguen: R-119 y R-120 (límites 21 y 22) antes de D1; todos los de solo cierre, antes del PR de V1. Ningún límite
+que siguen: los límites 21 y 22 antes de D1; todos los de solo cierre, antes del PR de V1. Ningún límite
 de esta lista produce un «Sin coincidencias» nuevo sobre contenido sin leer, pero los de clase B (1, 7, 14 y 15) sí
 dejan a la vista, un tiempo acotado, una palabra buena («Tiempo real», la notificación de la vigilancia o un «Sin
 coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno dice cuánto como mucho.
 
-1. **Límite declarado 1 — Escrituras «por memoria» que el sistema no avisa** (RT-L1; registro R-109; clase B). Una app
+1. **Límite declarado 1 — Escrituras «por memoria» que el sistema no avisa** (RT-L1; clase B). Una app
    que escribe por `mmap` en un archivo abierto después de que EgtKorin lo analizara no genera ningún aviso: el
    cambio se lee en la revisión de 15 min, o en la siguiente pasada completa si el archivo nunca se cerró. Mientras
    tanto la fila sigue con su resultado anterior (por ejemplo «Sin coincidencias») y la tarjeta en «Tiempo real».
    Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición.
-2. **Límite declarado 2 — Archivo creado y aún sin escribir: solo lo mira la pasada completa** (RT-L2; registro R-106;
-   clase C). Un archivo recién creado que sigue abierto y vacío no se mira (para no atascarlo, R-106); si la app lo
+2. **Límite declarado 2 — Archivo creado y aún sin escribir: solo lo mira la pasada completa** (RT-L2;
+   clase C). Un archivo recién creado que sigue abierto y vacío no se mira (para no atascarlo); si la app lo
    deja así, solo lo mira la pasada completa, una vez por pasada, y esa mirada puede caer en el mal momento y dejarlo
    vacío para todas las apps. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en
-   la documentación). Condición: D1 no encuentra ningún archivo atascado. El patrón «Guardar como» (R-121) tiene
-   prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada versión, 0 archivos atascados y 0 diferencias de fila de
+   la documentación). Condición: D1 no encuentra ningún archivo atascado. El patrón «Guardar como» tiene
+   prueba en emulador (c9fcf0d): en cada versión, 0 archivos atascados y 0 diferencias de fila de
    360 archivos, con 120 miradas en la ventana; probado en 34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control
    8c no dio atascos. En el móvil, D1 (comprobación 12), pendiente.
-3. **Límite declarado 3 — Más de 4 096 nombres «sin confirmar»** (RT-L2b; registro R-106; clase C). Tras un corte de
+3. **Límite declarado 3 — Más de 4 096 nombres «sin confirmar»** (RT-L2b; clase C). Tras un corte de
    la vigilancia, EgtKorin recuerda como mucho 4 096 archivos abiertos y vacíos; el más antiguo se olvida y se mira
-   una vez antes de tiempo, y esa mirada puede atascarlo (R-106). La tarjeta dice «con retraso» hasta la siguiente
+   una vez antes de tiempo, y esa mirada puede atascarlo. La tarjeta dice «con retraso» hasta la siguiente
    revisión. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la
    documentación). Condición: D1 no encuentra ningún archivo atascado.
-4. **Límite declarado 4 — Archivo vacío que llega con otro nombre** (RT-L3; registro R-101; clase A). Un archivo que
+4. **Límite declarado 4 — Archivo vacío que llega con otro nombre** (RT-L3; clase A). Un archivo que
    llega por un renombrado o un movimiento y se lee vacío queda «No se pudo analizar» (y Archivos en «Análisis
    parcial») hasta que tenga contenido o se borre, aunque estuviera vacío de verdad. Aceptado por el titular el
    2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición; el Plan 6 decide si lo lee
    por MediaStore.
-5. **Límite declarado 5 — Tras unos 70 000 nombres, avisos falsos hasta reiniciar EgtKorin** (RT-L4; registro R-101;
+5. **Límite declarado 5 — Tras unos 70 000 nombres, avisos falsos hasta reiniciar EgtKorin** (RT-L4;
    clase A). Pasados unos 70 000 archivos escritos o movidos en una misma sesión del proceso, todo archivo leído
    vacío que no se vio crear queda «No se pudo analizar» hasta que el proceso se reinicia; una app puede provocarlo a
    propósito; esa memoria ocupa 2 MiB. Solo malas noticias. Aceptado por el titular el 2026-12-19 («Aceptar»), para
    la V1 (queda escrito en la documentación). Sin condición; D1 mide a qué distancia está el móvil del titular.
-6. **Límite declarado 6 — Nombres de archivo raros en Android 14 y 15: no se leen** (RT-L5; registro R-108; clase A).
+6. **Límite declarado 6 — Nombres de archivo raros en Android 14 y 15: no se leen** (RT-L5; clase A).
    Un nombre que no es UTF-8 (que esas versiones dejan crear a cualquier app) no se puede abrir: el archivo no se
    analiza, Archivos dice «Análisis parcial» y no muestra «Tiempo real» mientras exista. Aceptado por el titular el
    2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la
    V1). Puerta: Plan 6, leer esos nombres por sus bytes, con un texto que diga la carpeta, es condición de
    publicación.
 7. **Límite declarado 7 — Dos nombres «gemelos» en Android 14 y 15: «Tiempo real» hasta 15 min con uno sin leer**
-   (RT-L5; registro R-108; clase B). Una app que crea a propósito dos entradas cuyo nombre el sistema entrega igual
+   (RT-L5; clase B). Una app que crea a propósito dos entradas cuyo nombre el sistema entrega igual
    puede mantener «Tiempo real» a la vista hasta 15 min (el siguiente listado) con una sin leer; después, «Análisis
    parcial» (límite 6). Ningún archivo sale como limpio. Aceptado por el titular el 2026-12-19 («Aceptar», en la
    pregunta de la clase B), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta: la
    misma de publicación del Plan 6 que el límite 6.
-8. **Límite declarado 8 — Los primeros instantes de una carpeta nueva** (RT-L6, §38.3; registro R-106; clase C). Un
+8. **Límite declarado 8 — Los primeros instantes de una carpeta nueva** (RT-L6; clase C). Un
    archivo creado en una carpeta nueva antes de que empiece su vigilancia, y escrito por primera vez más de 3 s
-   después, se mira una vez vacío y puede atascarse (R-106); el análisis no se pierde, porque la escritura se oye
+   después, se mira una vez vacío y puede atascarse; el análisis no se pierde, porque la escritura se oye
    después. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la
    documentación). Condición: D1 no encuentra ningún archivo atascado.
-9. **Límite declarado 9 — EgtKorin arranca con un archivo abierto y vacío** (§38.3, §43.6; registro R-106; clase C).
+9. **Límite declarado 9 — EgtKorin arranca con un archivo abierto y vacío** (clase C).
    Lo oído vive solo en memoria: si EgtKorin arranca (o Android lo reinicia) mientras otra app tiene un archivo
    abierto y vacío, puede mirarlo una vez en el mal momento, como en el límite 8. Aceptado por el titular el
    2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
    archivo atascado.
-10. **Límite declarado 10 — Archivo cerrado vacío y escrito después** (§35.1; registro R-106; clase C). Un archivo que
+10. **Límite declarado 10 — Archivo cerrado vacío y escrito después** (clase C). Un archivo que
     se crea, se cierra vacío y se vuelve a abrir más tarde para escribirlo se mira al cerrarse (vacío), y esa mirada
-    puede atascarlo (R-106); se vuelve a leer cuando la app lo escribe y lo cierra. Aceptado por el titular el
+    puede atascarlo; se vuelve a leer cuando la app lo escribe y lo cierra. Aceptado por el titular el
     2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
-    archivo atascado. El «Guardar como» (R-121) tiene prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada
+    archivo atascado. El «Guardar como» tiene prueba en emulador (c9fcf0d): en cada
     versión, 0 archivos atascados y 0 diferencias de fila de 360 archivos, con 120 miradas en la ventana; probado en
     34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control 8c no dio atascos. En el móvil, D1 (comprobación 12),
     pendiente.
-11. **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido** (§42.1; registro R-101;
-    clase A). Escrito arriba, en la vigilancia (regla A), con su aceptación: para la V1, sin condición.
-12. **Límite declarado 12 — Archivo vaciado después de escribirlo: «parcial»** (§43.5; registro R-101; clase A). Un
+11. **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido**
+    (clase A). Escrito arriba, en la vigilancia (regla A), con su aceptación: para la V1, sin condición.
+12. **Límite declarado 12 — Archivo vaciado después de escribirlo: «parcial»** (clase A). Un
     archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que
     tenga contenido, se borre o el teléfono se reinicie (descrito arriba, al final de la regla B). Aceptado por el
-    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43) para el 5b. Aceptado para la
-    V1 por el titular el 2026-12-19 (decisiones 7 §63; registro R-101). Sin otra condición; el Plan 6 (lectura por
+    titular el 2026-12-19 (antes de la lista, entre las tres preguntas) para el 5b. Aceptado para la
+    V1 por el titular el 2026-12-19. Sin otra condición; el Plan 6 (lectura por
     MediaStore) distingue los dos casos.
-13. **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; clase A). Escrito
+13. **Límite declarado 13 — El reloj del móvil se adelanta** (caso 3; clase A). Escrito
     arriba, tras la regla B, con su aceptación: para la V1, sin condición.
-14. **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B).
+14. **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (clase B).
     Escrito arriba, en la vigilancia, con su aceptación: para la V1; condición: D1, que el servicio vuelva en
     segundos.
-15. **Límite declarado 15 — La cola de avisos del sistema se desborda sin avisar** (registro R-105; clase B). Si la
+15. **Límite declarado 15 — La cola de avisos del sistema se desborda sin avisar** (clase B). Si la
     cola de inotify del núcleo se llena (miles de archivos en segundos), los avisos de más se pierden sin que Android
     lo diga; EgtKorin lo deduce de las ráfagas largas (4 096 eventos seguidos) y repasa, pero puede no notarlo: la
     tarjeta sigue en «Tiempo real» hasta la revisión de 15 min sobre un archivo que no ha mirado. Aceptado por el
     titular el 2026-12-19 («Aceptar», sabiendo que es una excepción a su regla), para la V1 (queda escrito en la
-    documentación). Condición cumplida: R-105 tiene su evidencia de cierre (c9fcf0d, decisiones 7 §57.5):
+    documentación). Condición cumplida: este límite tiene su evidencia de cierre (c9fcf0d):
     `max_queued_events` vale 16 384, leído como root en las cinco versiones (el umbral de 4 096 es una cuarta parte), y
     la revisión de 15 min corrió tres veces en 46 min de reposo en 34 y 37.2 sin que la tarjeta dijera «atrasada».
     La app no puede leer ese valor; en el móvil, D1 (comprobación 1), pendiente.
-16. **Límite declarado 16 — Formatos que solo se comparan por su huella** (registro R-14; clase A). `.gz`, `.rar`,
+16. **Límite declarado 16 — Formatos que solo se comparan por su huella** (clase A). `.gz`, `.rar`,
     `.doc` antiguos y algunos APK solo se comparan por su hash: salen «Análisis parcial» («Este formato solo se
     compara por su hash»), nunca «Sin coincidencias», y ese motivo, y solo ese, no cambia el estado general. Aceptado
-    por el titular el 2026-12-19 («Aceptar»; confirma la decisión de diseño de decisiones 7 §5.2), para la V1 (queda
+    por el titular el 2026-12-19 («Aceptar»; confirma la decisión de diseño), para la V1 (queda
     escrito en la documentación). Sin condición.
-17. **Límite declarado 17 — Ninguna prueba sigue un archivo real de punta a punta hasta la cuarentena** (registro
-    R-95). Límite de las pruebas, no de la app: está probado que un archivo real llega a la cola y se analiza entero,
+17. **Límite declarado 17 — Ninguna prueba sigue un archivo real de punta a punta hasta la cuarentena**.
+    Límite de las pruebas, no de la app: está probado que un archivo real llega a la cola y se analiza entero,
     y aparte que una coincidencia va a la cuarentena con su aviso; ninguna prueba hace las dos cosas seguidas (la app
     real no conoce EICAR sin un cambio de compilación). Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1
     (queda escrito en la documentación). Sin condición; Plan 6 como pronto.
-18. **Límite declarado 18 — Fuera de Descargas y de mensajería, solo la pasada semanal** (registro R-93). Un archivo
+18. **Límite declarado 18 — Fuera de Descargas y de mensajería, solo la pasada semanal**. Un archivo
     nuevo fuera de las carpetas vigiladas (o en una tarjeta SD que vuelve de otro equipo) solo se analiza en la
     siguiente pasada completa; la pantalla lista las carpetas vigiladas por su ruta. Aceptado por el titular el
     2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la
     V1). Puerta: Plan 6, tarea propia antes de la publicación (diseño y batería medida en un móvil).
-19. **Límite declarado 19 — Archivos comprimidos y APK con demasiadas entradas: «Análisis parcial»** (registro R-19;
-    clase A). La respuesta del analizador (256 KiB) cabe unas 2 900 huellas de entradas; si hay más, las que no
+19. **Límite declarado 19 — Archivos comprimidos y APK con demasiadas entradas: «Análisis parcial»**
+    (clase A). La respuesta del analizador (256 KiB) cabe unas 2 900 huellas de entradas; si hay más, las que no
     caben nunca se comparan con la lista (las señaladas y los ejecutables van primero) y el archivo queda «Análisis
     parcial» para siempre, con la protección de archivos «parcial» (prueba F7: 3 000, 5 000 y 9 000 entradas).
     Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se
     mide como seguro antes de la V1). Puerta: Plan 6, antes del PR de V1; D1 cuenta cuántos hay (comprobación 8).
 20. **Límite declarado 20 — Un dato que la ROM del móvil nunca deja leer: nunca «Protección activa»** (D-apps,
-    preocupación 2; decisiones 7 §9.2; registro R-91). Si un dato del sistema que da el nivel de riesgo de una app
+    preocupación 2). Si un dato del sistema que da el nivel de riesgo de una app
     instalada no se puede leer y las dos puntuaciones (dato ausente y presente) difieren, la app queda «Riesgo sin
     determinar» y cuenta como no analizada; en una ROM que nunca deja leer ese dato, el escudo nunca llega a
     «Protección activa». Solo malas noticias. Aceptado por el titular el 2026-12-19 («Aceptar»; la lista que leyó
     decía «Estás protegido», el texto anterior del escudo: lo aceptado no cambia), para la V1 (queda escrito en la
     documentación). Sin condición; D1 lo mira (comprobación 14).
 21. **Límite declarado 21 — Cada pasada carga la tabla entera de resultados** (auditoría «no hacer daño» I-1,
-    DNH-I1; registro R-119; coste). Cada pasada carga entera la tabla de resultados (hasta 200 000 filas tras un
+    DNH-I1; coste). Cada pasada carga entera la tabla de resultados (hasta 200 000 filas tras un
     análisis completo) y la pantalla de inicio la relee entera en cada escritura: CPU y batería; que el proceso
     principal (con el filtro DNS y la vigilancia) se quede sin memoria cerca de 200 000 filas es una pista del
     auditor, sin medir. Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b
     (se arregla o se mide como seguro antes de la V1). Puerta: primera tarea del Plan 6, arreglado o medido seguro
     antes de D1 y del PR de V1; EgtKorin no se instala en el móvil del titular antes.
 22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hace repasar las carpetas vigiladas cada 3 s** (auditoría
-    «no hacer daño» I-2, DNH-I2; registro R-120; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
+    «no hacer daño» I-2, DNH-I2; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
     sincronización, restauración de fotos) lanza revisiones de recuperación de las carpetas vigiladas, una cada 3 s
     como mínimo mientras dure la ráfaga: batería y algo de carga sobre la E/S de las demás apps mientras dura (sin
     medir); ningún resultado falso. Aceptado por el titular el 2026-12-19
     («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1).
     Puerta: primera tarea del Plan 6, arreglado o medido seguro antes de D1 y del PR de V1.
-23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8; registro
-    R-122; clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
+23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8;
+    clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
     frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); el aviso ofrece
     «Mover a cuarentena» (reversible). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
     cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta: el Plan 6 decide, antes de la V1, si esos
     casos avisan en silencio o solo se ven en la pantalla.
-24. **Límite declarado 24 — Archivos de más de 256 MiB: «Análisis parcial»** (registro R-123; clase A). Por encima de
+24. **Límite declarado 24 — Archivos de más de 256 MiB: «Análisis parcial»** (clase A). Por encima de
     256 MiB el motor no lee la estructura y solo compara la huella entera: un archivo así (un vídeo largo) sale
     «Análisis parcial» y deja la protección de archivos «parcial» mientras esté. Aceptado por el titular el 2026-12-19
     («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta:
     Plan 6, con el límite 19, antes del PR de V1; solo se perdonarán los formatos que EgtKorin nunca abre, no un
     contenedor inflado por encima del tope.
 
-**Línea M-2 de la clase C** (auditoría «no hacer daño» M-2, DNH-M2; registro R-106; sin número propio): cuando la cola
+**Línea M-2 de la clase C** (auditoría «no hacer daño» M-2, DNH-M2; sin número propio): cuando la cola
 vuelve a abrir una ruta guardada (un reintento, una comparación con una lista nueva, «Mover a cuarentena» desde un
 aviso) no pregunta antes a la puerta si el archivo acaba de crearse; si otra app lo volvió a crear con el mismo
-nombre, esa apertura puede caer en el mal momento (R-106). Aceptada por el titular el 2026-12-19 («Aceptar con D1»,
+nombre, esa apertura puede caer en el mal momento. Aceptada por el titular el 2026-12-19 («Aceptar con D1»,
 con la clase C), solo para el cierre del 5b (se arregla antes de la V1). Puerta: Plan 6, antes del PR de V1.
 
 ### Pantalla «Licencias» y `NOTICE` en la APK (Plan 5b, tarea 7b)
@@ -3152,8 +3151,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado, el reemplazo en segundo plano
   del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un reinicio del sistema con `svc power reboot` (el lector
   del registro continuo se pone al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
-  cinco clases. Dos patas más de la matriz, API 35 y 36, corren la misma suite que la API 34 (decisiones del director
-  7 §16.3; antes, `measure-only`: solo los dos disparadores de `WatchEndToEndTest`), con el mismo tope de tiempo, y aún
+  cinco clases. Dos patas más de la matriz, API 35 y 36, corren la misma suite que la API 34
+  (antes, `measure-only`: solo los dos disparadores de `WatchEndToEndTest`), con el mismo tope de tiempo, y aún
   no son checks obligatorios (ajuste del propietario, en el PR de V1). En cada versión, el paso «real-time proof matrix (API …, R15)»
   corre `RealtimeMatrixTest` con `scripts/realtime_matrix.sh` y deja la tabla fila × resultado en el resumen del job
   y en el artefacto `realtime-matrix-<api>-<target>` (30 días); como API 35 y 36 no son checks obligatorios, la
@@ -3196,10 +3195,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `-PlistsSnapshotDir`; `data/keys/lists.pub` se sustituye solo en la copia de trabajo de ese job. Ninguna prueba depende
   así de una publicación ni de los días pasados, y la app no tiene reloj falso. Lo que afirma «Sin coincidencias» llama
   antes a `assertTestListsCurrent()` (`E2eCheckLists.kt`), que exige la clave de prueba (`-e e2eListsKey <hex>`) y listas
-  al día. La lista de sufijos de prueba se añade en el dispositivo: la compilación rechaza datos copyleft (R-145).
+  al día. La lista de sufijos de prueba se añade en el dispositivo: la compilación rechaza datos copyleft.
 - **Listas grandes.** `scripts/make_big_test_lists.py --entries 636906` (1,5 × la mayor lista real) escribe listas
   sintéticas que se copian al emulador (`-e e2eBigLists <carpeta>`) para `CheckCostTest` y `FilterCostTest`. Una cota
-  superada no se afloja: va al director, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).
+  superada no se afloja: va a revisión, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).
   Las usa también `FilterSoakTest`, porque la APK de este job solo lleva las listas pequeñas.
 - **Clave real y listas publicadas.** Como las APK del job `emulator` confían en una clave efímera, ninguna sale de él
   (`scripts/test_workflow_test_lists.py`), y `EngineSmokeTest` corre además en el job `overdue` (API 34 y 37.2) sobre

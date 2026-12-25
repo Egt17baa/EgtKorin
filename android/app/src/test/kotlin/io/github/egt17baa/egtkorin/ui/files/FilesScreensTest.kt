@@ -245,7 +245,7 @@ class FilesScreensTest {
 
     @Test
     fun no_realtime_switch_where_real_time_was_not_measured() {
-        // Legal opinion of the final review, I2 (C11); director decisions 6 §15 and §18.
+        // Legal opinion of the final review, I2 (C11).
         showTab(FilesTabState(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC, realtimeAvailable = false)))
 
         assertEquals(0, count("Vigilancia de Descargas en tiempo real", substring = false))
@@ -340,7 +340,7 @@ class FilesScreensTest {
             listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt"),
             sorted.map { it.name },
         )
-        // Decisions-7 §43.4 (m-6): in any list the files read empty come last, a name that starts with a dot too.
+        // M-6: in any list the files read empty come last, a name that starts with a dot too.
         assertEquals(
             listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt", ".nomedia", "a.bin"),
             sortFileRows(listOf(readEmptyRow("a.bin"), readEmptyRow(".nomedia")) + rows).map { it.name },
@@ -363,7 +363,7 @@ class FilesScreensTest {
         assertEquals(listOf("/sdcard/Download/e.apk"), calls)
     }
 
-    /** Decisions-7 §17 V1: results of another analyzer version are said to wait for a read, never no-match. */
+    /** Results of another analyzer version are said to wait for a read, never no-match. */
     @Test
     fun results_of_another_analyzer_version_are_said_to_wait_for_a_read() {
         rule.setContent { AuroraTheme { FilesScreen(FilesListState(loaded = true, noMatch = 0, pendingAgain = 3)) } }
@@ -401,7 +401,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Review NA-1 (decisions-7 §6.1): only a complete «Sin coincidencias» APK shows its level in the list. Every other
+     * Review NA-1: only a complete «Sin coincidencias» APK shows its level in the list. Every other
      * verdict and status of an APK with risk reasons keeps its verdict's title, on the visible line and in the TalkBack
      * text: a known match (moved or not) never reads «Riesgo bajo», a partial analysis stays «Análisis parcial». The
      * table runs over every value of both enums, so a new value is covered (or fails) by itself.
@@ -443,7 +443,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Review NB-1 (decisions-7 §7): on the sheet of an APK with risk reasons, only a complete «Sin coincidencias» has
+     * Review NB-1: on the sheet of an APK with risk reasons, only a complete «Sin coincidencias» has
      * the section with its level. Every other verdict and status (RISK included) lists the reasons under «Motivos»,
      * with no level; the verdict's title is the first heading after the screen's own. Over every value of both enums.
      */
@@ -478,7 +478,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Decisions-7 §19.3 4b (re-review-2 m-1): the sheet opened straight on a «Sin coincidencias» of another analyzer
+     * Re-review-2 m-1: the sheet opened straight on a «Sin coincidencias» of another analyzer
      * version, or with the version unknown (an alert's tap, a restored back stack), never says «Sin coincidencias» nor
      * that analysis's APK level: it says the file waits for a read at the current version. The same decision as the
      * list ([FileTexts.pendingAgain]).
@@ -501,7 +501,7 @@ class FilesScreensTest {
             }
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // Decisions-7 §23.5: one file's title is the singular text, never the module's plural gap line.
+        // One file's title is the singular text, never the module's plural gap line.
         val pending = "Pendiente de analizar de nuevo con la versión actual de EgtKorin"
         val plural = context.getString(R.string.files_gap_analyzer_updated)
         val noMatch = context.getString(R.string.files_verdict_no_match)
@@ -519,7 +519,7 @@ class FilesScreensTest {
         assertEquals(0, count(pending))
     }
 
-    /** Decisions-7 §23.6: a pending row in the list says it waits for a read: no «Sin coincidencias», no level. */
+    /** A pending row in the list says it waits for a read: no «Sin coincidencias», no level. */
     @Test
     fun a_pending_row_in_the_list_says_it_waits_for_a_read() {
         val row =
@@ -589,7 +589,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Task 23b (R-144) and review M-4: a known match names the installed hash list's sources only when it was made
+     * Task 23b and review M-4: a known match names the installed hash list's sources only when it was made
      * with that very generation; another generation, an unknown one or no source known: none (no parenthesis).
      */
     @Test

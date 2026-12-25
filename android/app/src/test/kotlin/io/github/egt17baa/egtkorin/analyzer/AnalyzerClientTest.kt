@@ -658,7 +658,7 @@ class AnalyzerClientTest {
             )
         }
 
-    // ---- Plan 5c Task 21: the QR read (C1, C2, §63.4) ----
+    // ---- Plan 5c Task 21: the QR read (C1, C2) ----
 
     /** A client over a service whose file and QR answers the test switches between calls. */
     private class QrRig(

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §83.3 (H-7, run 50588155448 on API 34): realtime_matrix.sh died with exit code 141 (SIGPIPE)
+"""H-7, run 50588155448 on API 34: realtime_matrix.sh died with exit code 141 (SIGPIPE)
 130 ms after `rt8 look buffers case=nonutf8 … when=after`, so the whole real-time table had no row. The twin-first
 reader (`twin_first_by=`) piped awk into `grep -m 1` under `set -euo pipefail`: grep left at its first line, awk was
 killed writing the rest, and `set -e` ended the script. A window of 2 000 matching lines must still give the row. The
@@ -85,7 +85,7 @@ class TwinFirstBigWindowTest(unittest.TestCase):
         self.assertEqual("listing", re.search(r" twin_first_by=(\S+)", row).group(1))
 
     def test_no_reader_of_the_script_can_kill_its_writer(self):
-        """§83.3: every pipeline whose reader can leave early (`grep -m`, `grep -q`, `head`, `sed …q`) has its writer
+        """Every pipeline whose reader can leave early (`grep -m`, `grep -q`, `head`, `sed …q`) has its writer
         inside `{ … || true; }`, or is an argument of a command (its status is not the script's), or runs in the
         device's shell; the twin-first reader has no pipe at all."""
         text = (ROOT / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8")

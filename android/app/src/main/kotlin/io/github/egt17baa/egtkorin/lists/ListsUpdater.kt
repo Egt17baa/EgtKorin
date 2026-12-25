@@ -313,7 +313,7 @@ class ListsUpdater(
 
     /**
      * The verified manifest's [info] as the app reads it; malformed or unacceptable is a bad file. A kind this
-     * version does not know (director §99) is never downloaded, loaded or installed: only its count is logged.
+     * version does not know is never downloaded, loaded or installed: only its count is logged.
      */
     private fun signedManifest(info: String): SignedManifest {
         val manifest =

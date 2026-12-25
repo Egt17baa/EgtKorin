@@ -15,7 +15,7 @@ import java.io.FileInputStream
 import java.io.IOException
 
 /**
- * Row 8's step-0 diagnostic (director decisions-7 §18.1, §22.2; row8-report.md «Step 0 diagnostic»): files read
+ * Row 8's step-0 diagnostic: files read
  * five ways, one line per file (tag `EgtKorinE2E`, kept by realtime_matrix.sh in `row8-probe.txt`):
  *
  * `rt8 probe set=<set> kind=<stuck|control> name=<file> own=<own> shell=<shell> sameuid=<shell> writer=<writer>

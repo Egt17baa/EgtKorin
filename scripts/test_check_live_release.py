@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests of scripts/check_live_release.py (plan 5c Task FP-4; decisions-7 §66.3.6): the live release is checked at
+"""Tests of scripts/check_live_release.py (plan 5c Task FP-4): the live release is checked at
 the start of every run; a match goes to the run summary and the release notes by hash; nothing is deleted or
 switched off."""
 import shutil

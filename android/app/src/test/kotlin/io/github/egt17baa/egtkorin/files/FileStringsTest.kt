@@ -132,14 +132,14 @@ class FileStringsTest {
     }
 
     /**
-     * Director decisions-7 §42.1 (Rule A): what a file read empty says. It states what EgtKorin read, not that the
+     * Rule A: what a file read empty says. It states what EgtKorin read, not that the
      * file is empty or without matches.
      */
     @Test
     fun a_file_read_empty_says_what_was_read() {
         val spanish = all("values-es")
         val english = all("values")
-        // Decisions-7 §43.4 (D-4, m-5): it says what EgtKorin could not do and that nothing is asked of the user.
+        // D-4, m-5: it says what EgtKorin could not do and that nothing is asked of the user.
         // Lawyer's F4 addendum I-1: it also says EgtKorin knows nothing of the content, and «por esto» / «about this»
         // binds the sentence to the empty read, so it stays true under «Lo que no se pudo ver» on a partial row.
         assertEquals(
@@ -168,7 +168,7 @@ class FileStringsTest {
         }
     }
 
-    /** Decisions-7 §43.4 (D-4): a file read empty has its own title and its text for a note; a failure has neither. */
+    /** D-4: a file read empty has its own title and its text for a note; a failure has neither. */
     @Test
     fun a_file_read_empty_has_its_own_title_and_note() {
         val (verdict, status) = FileVerdict.NO_MATCH to FileStatus.PARTIAL
@@ -189,7 +189,7 @@ class FileStringsTest {
     }
 
     /**
-     * Decisions-7 §43.3 (I-3): the card's line while files read empty are stored says what «Sin coincidencias»
+     * I-3: the card's line while files read empty are stored says what «Sin coincidencias»
      * covers and counts them, in both languages and every quantity.
      */
     @Test
@@ -308,7 +308,7 @@ class FileStringsTest {
     }
 
     /**
-     * Legal opinion of the final review, I2 (director decisions 6 §18): every text of the watch, real time or the
+     * Legal opinion of the final review, I2: every text of the watch, real time or the
      * 15-minute check, names Downloads, the only folder it covers; the honest limit says so and what covers the rest.
      */
     @Test
@@ -332,7 +332,7 @@ class FileStringsTest {
         assertEquals("Activado: Descargas cada 15 minutos", fileStrings("values-es")["files_card_periodic"])
         assertEquals("On: Downloads in real time", fileStrings("values")["files_card_realtime"])
         assertEquals("On: Downloads every 15 minutes", fileStrings("values")["files_card_periodic"])
-        // Director decisions-7 §12.3: the messaging folders are watched when they exist, named by no app.
+        // The messaging folders are watched when they exist, named by no app.
         assertTrue(
             "solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de " +
                 "mensajería;" in
@@ -409,7 +409,7 @@ class FileStringsTest {
         assertEquals("Coincide con malware conocido", spanish["files_verdict_known_match"])
         assertEquals("No matches", english["files_verdict_no_match"])
         assertEquals("Sin coincidencias", spanish["files_verdict_no_match"])
-        // Task 23b (R-144): the sources come from the installed manifest; without them, no parenthesis.
+        // Task 23b: the sources come from the installed manifest; without them, no parenthesis.
         assertEquals(
             "This file matches a sample in the known-malware list (list sources: %1\$s)",
             english["files_known_match_sentence"],

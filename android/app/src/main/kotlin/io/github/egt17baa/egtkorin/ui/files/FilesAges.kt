@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 
 /**
- * The 15-minute check's stamp and the clocks the ages are read on (audit C-4, K-3). R-115 (decisions-7 §38.1): a stamp
+ * The 15-minute check's stamp and the clocks the ages are read on (audit C-4, K-3). A stamp
  * is always judged against a clock read at or after it. Each new 15-minute stamp, and each new end of a complete full
  * pass (the weekly stamp, which the module reads from the cursor), collects [FilesSources.clock] again, which reads the
  * clocks at once; a clock read before the stamp is never paired with it (that read a check that had just run as

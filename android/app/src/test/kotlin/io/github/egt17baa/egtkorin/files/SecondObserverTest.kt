@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * R-111 (director decisions-7 §30.2.2, §33.3), with the platform's `FileObserver` ([PlatformObservers]: the newest
+ * With the platform's `FileObserver` ([PlatformObservers]: the newest
  * observer of a folder takes delivery, a stop of any removes the folder's kernel watch). No second observer is ever
  * created for a folder this process watches; a run replaced stops its observers before the new run creates any; a
  * watch the kernel no longer has is a loss, watched again at the next walk.
@@ -142,7 +142,7 @@ class SecondObserverTest {
     /**
      * Re-review of lane 1 round 2, m-1: each observer is stopped before its claim is released. At every stop, another
      * run's claim on that folder must still be refused (TAKEN); released first, it would win and create an observer
-     * the stop then ends (R-111). Red under M12 (the two lines of `release` swapped).
+     * the stop then ends. Red under M12 (the two lines of `release` swapped).
      */
     @Test
     fun every_observer_is_stopped_while_its_claim_is_still_held() {

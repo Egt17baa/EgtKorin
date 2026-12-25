@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Director decisions-7 §37.2 (re-review fr36 I-1): the by-name set's hash is keyed (HMAC-SHA256, a key per gate from
+ * Re-review fr36 I-1: the by-name set's hash is keyed (HMAC-SHA256, a key per gate from
  * `SecureRandom`, cut to 64 bits), so an app cannot choose two names that collide and end one name's mark by deleting
  * the other.
  */
@@ -38,7 +38,7 @@ class NameHashTest {
         g.event(b, LookGate.Seen.ENDED)
     }
 
-    /** §39 m-1: while nothing has been pushed out, no event computes a name's hash (no HMAC on the hot path). */
+    /** While nothing has been pushed out, no event computes a name's hash (no HMAC on the hot path). */
     @Test
     fun no_hash_is_computed_while_nothing_was_pushed_out() {
         var calls = 0
@@ -76,7 +76,7 @@ class NameHashTest {
         assertNotEquals(0L, one.nameHashOf(""))
     }
 
-    /** §37.2: the cost of 5 000 hashes (a burst of deletes runs them under the gate's lock); printed, not asserted. */
+    /** The cost of 5 000 hashes (a burst of deletes runs them under the gate's lock); printed, not asserted. */
     @Test
     fun five_thousand_hashes_are_measured() {
         val g = gate()

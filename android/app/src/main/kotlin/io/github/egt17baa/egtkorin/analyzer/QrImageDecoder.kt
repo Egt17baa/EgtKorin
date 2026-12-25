@@ -41,8 +41,8 @@ object QrReply {
 }
 
 /**
- * Reads the QR codes of one image, **only in the isolated `:analyzer`** (Plan 5c Task 21; spec §5, §8, §11 bis.6;
- * decisions-7 §64.2). ZXing never runs in the app's process, and no ZXing option here reaches the network or opens what
+ * Reads the QR codes of one image, **only in the isolated `:analyzer`** (Plan 5c Task 21; spec §5, §8, §11 bis.6).
+ * ZXing never runs in the app's process, and no ZXing option here reaches the network or opens what
  * it reads.
  *
  * - The descriptor (read-only, opened by the app) is read whole into memory, at most [MAX_IMAGE_BYTES]; past that,

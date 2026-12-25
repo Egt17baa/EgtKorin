@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The app's texts are the ones counsel read (Plan 5c Task 19, director decisions-7 §103.2(e)): every key of Annex A
+"""The app's texts are the ones counsel read (Plan 5c Task 19): every key of Annex A
 of the committed opinion on the checker's texts is in both strings.xml files (but the ones the 19-close brings) and
 has, in each language, exactly the Annex's text, letter by letter; every row of the Annex is well formed; and every
 key of strings.xml of a family the Annex covers has its row. A string changed or added after the reading is red here
@@ -25,7 +25,7 @@ ROW = re.compile(r"^\| `([a-z0-9_]+)` \| (.*) \| (.*) \|$")
 # A table's header and its separator: the only other table lines the Annex may hold.
 HEADER = re.compile(r"^\| Clave \| Español \| Inglés \|$")
 SEPARATOR = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+$")
-# Director decisions-7 §102: the Annex keys the «19-close» brings to the app (after FP-5a and FP-7); until then they
+# The Annex keys the «19-close» brings to the app (after FP-5a and FP-7); until then they
 # may be missing from both files. `shield_detail_no_list_explainer` is optional, then too.
 PENDING_19_CLOSE = frozenset({"fp_report_where", "shield_detail_no_list", "module_status_no_list"})
 OPTIONAL = frozenset({"shield_detail_no_list_explainer"})
@@ -151,7 +151,7 @@ class Annex(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not OPINION.is_file():
-            raise AssertionError("missing %s: the authority of the texts (decisions-7 §103.2(e))" % OPINION)
+            raise AssertionError("missing %s: the authority of the texts" % OPINION)
         cls.rows = annex(OPINION.read_text(encoding="utf-8"))
         cls.spanish = strings(SPANISH.read_text(encoding="utf-8"))
         cls.english = strings(ENGLISH.read_text(encoding="utf-8"))
@@ -166,7 +166,7 @@ class Annex(unittest.TestCase):
         self.assertEqual(one_sided, [])
 
     def test_every_annex_key_is_in_the_app_but_the_19_close_ones(self):
-        # Review M-1: missing is red, but for the keys the 19-close brings (decisions-7 §102), listed until then.
+        # Review M-1: missing is red, but for the keys the 19-close brings, listed until then.
         _, absent, _ = self.result
         self.assertEqual(missing(absent), [])
         if absent:

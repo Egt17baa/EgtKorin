@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
-/** §36.3: the by-name set of pushed-out names keeps the last [EvictedNames] capacity names, oldest out first. */
+/** The by-name set of pushed-out names keeps the last [EvictedNames] capacity names, oldest out first. */
 class EvictedNamesTest {
     @Test
     fun the_oldest_name_goes_out_past_the_bound() {

@@ -768,7 +768,7 @@ class AppAlertsTest {
 
     @Test
     fun no_alert_offers_uninstall() {
-        // Task 29 (legal opinion C1 (i), director decisions 6 §18): «Desinstalar» only in the details screen, after
+        // Task 29 (legal opinion C1 (i)): «Desinstalar» only in the details screen, after
         // «Antes de eliminar»; a known match's alert has «Ver detalles» only.
         postMalware("com.a")
         postHigh("com.b")
@@ -799,7 +799,7 @@ class AppAlertsTest {
         assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
     }
 
-    /** Task 23b (R-144): the alert names only the sources the installed hash list's signed manifest gives. */
+    /** Task 23b: the alert names only the sources the installed hash list's signed manifest gives. */
     @Test
     fun malware_body_names_the_installed_manifest_sources() {
         // The row matched with the list of 100 (hashesListAtUnix), the one installed now.

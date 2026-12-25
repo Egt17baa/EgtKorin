@@ -129,7 +129,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The only activity of :scan (Plan 5c Task 21b, decisions-7 §87, §92.2): the live camera QR capture. Only the
+        <!-- The only activity of :scan (Plan 5c Task 21b): the live camera QR capture. Only the
              button of the checker screen opens it (not exported, no intent filter); it returns a text, which goes
              through the checker like any other. Its own process, so a crash of the camera library never takes the app
              or the protection down; out of the recents, the window secure (FLAG_SECURE). -->
@@ -142,7 +142,7 @@
             android:stateNotNeeded="true"
             android:theme="@style/zxing_CaptureTheme" />
 
-        <!-- The library's own capture activity (zxing-android-embedded): never in the APK (§92.3). -->
+        <!-- The library's own capture activity (zxing-android-embedded): never in the APK. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:node="remove" />

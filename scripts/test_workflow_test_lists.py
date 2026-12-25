@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The APKs of the `emulator` job trust a throwaway lists key, so none may leave it (Plan 5c Task 24, decisions-7
-§131.3); and a checker measurement that is missing or unread is never silent (§131.5). The workflow is read as text (no
+"""The APKs of the `emulator` job trust a throwaway lists key, so none may leave it (Plan 5c Task 24);
+and a checker measurement that is missing or unread is never silent. The workflow is read as text (no
 YAML parser), as the other workflow tests do."""
 import re
 import subprocess
@@ -110,7 +110,7 @@ class CheckerMeasure(unittest.TestCase):
         for case in ("share shows_text=yes", "share shows_text=unread why=control", "control shows_text=unread"):
             with self.subTest(case=case):
                 out, _ = self.said("control shows_text=yes", case)
-                self.assertIn("::warning::API 34, to the director: recents_thumbnail case=" + case, out)
+                self.assertIn("::warning::API 34, for review: recents_thumbnail case=" + case, out)
         self.assertNotIn("case=control", self.said("control shows_text=yes", "share shows_text=yes")[0])
 
     def test_a_yes_is_warned_of_when_the_control_failed_too(self):

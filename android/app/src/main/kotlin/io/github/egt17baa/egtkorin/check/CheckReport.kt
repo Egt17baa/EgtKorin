@@ -111,10 +111,10 @@ enum class Refusal { TOO_LONG, ENGINE_UNAVAILABLE, TIMED_OUT, FAILED }
 /** What the screen writes as a heading (Task 22 shows only this, never [CheckLevel]). */
 enum class CheckHeading { DANGER, CAUTION, CAUTION_INCOMPLETE, NO_MATCH, UNCHECKED, NOTHING_FOUND }
 
-/** The result's heading (§63.2): «Precaución» of an incomplete check says so; «Peligro» stays «Peligro». */
+/** The result's heading: «Precaución» of an incomplete check says so; «Peligro» stays «Peligro». */
 fun CheckOutcome.heading(): CheckHeading = headingFor(level, complete)
 
-/** [link]'s heading, by its own issues and the result's (§63.2). */
+/** [link]'s heading, by its own issues and the result's. */
 fun CheckOutcome.headingOf(link: CheckedLink): CheckHeading = headingFor(link.level, isCompleteFor(link))
 
 /** Nothing is missing for [link]: neither the result's [CheckOutcome.issues] nor its own. */
@@ -162,7 +162,7 @@ object CheckReportParser {
         )
     internal val SEVERITIES: Map<String, Severity> = mapOf("danger" to Severity.DANGER, "caution" to Severity.CAUTION)
 
-    // R-04: the codes of docs/formats.md, «Códigos del informe» (every_engine_code_has_a_kotlin_mapping).
+    // The codes of docs/formats.md, «Códigos del informe» (every_engine_code_has_a_kotlin_mapping).
     val LEVEL_CODES: Set<String> = LEVELS.keys
     val SEVERITY_CODES: Set<String> = SEVERITIES.keys
     val SIGNAL_CODES: Set<String> =

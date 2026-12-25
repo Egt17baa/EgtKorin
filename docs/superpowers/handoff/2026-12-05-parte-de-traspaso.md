@@ -103,7 +103,7 @@ Detalle completo, decisiones («Ruling») y hallazgos menores aplazados: `docs/s
 
 Skill `superpowers:subagent-driven-development`:
 
-1. **Espacio de trabajo** del plan: `.superpowers/sdd/2026-12-04-plan-3-esqueleto-app-android/`
+1. **Espacio de trabajo** del plan: un documento privado
    (ignorado por git). Se crea con el script `sdd-workspace` de la skill. En la sesión nueva
    **no existirá**: recréalo y copia ahí los tres ficheros de `docs/superpowers/handoff/sdd-plan-3/`
    (`common-rules.md`, `reviewer-rules.md`, `progress.md`).

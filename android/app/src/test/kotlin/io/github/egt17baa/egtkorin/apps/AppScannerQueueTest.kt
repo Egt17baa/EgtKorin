@@ -75,7 +75,7 @@ class AppScannerQueueTest : AppScannerFixture() {
     @Test
     fun full_scan_resumes_skipping_unchanged() =
         runTest {
-            // The FULL mode is an unforced reconcile (director decisions 4, 1.2): a cut pass goes on where it stopped.
+            // The FULL mode is an unforced reconcile (1.2): a cut pass goes on where it stopped.
             listOf("a", "b", "c").forEach { apps.install(appFacts(it)) }
             val s = scanner(this)
             val job = launch { s.reconcile() }

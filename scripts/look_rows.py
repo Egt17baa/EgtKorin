@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The look phase's cases as rows of the real-time matrix (review I-2, director decisions-7 §25.4, §26.3, §27.3).
+"""The look phase's cases as rows of the real-time matrix (review I-2).
 
 Reads look.txt (the lines scripts/realtime_matrix.sh and LookOracleTest wrote; data, never run) and prints one line
 per row, `LookOracleTest row=<id> result=pass|fail ms=- bound=- triggers=both reason=…`, which the table reads like
@@ -10,20 +10,20 @@ RealtimeMatrixTest's rows. Every row must pass for the column to be green, so ev
 - a red oracle line, a JUnit failure (`junit=failed`) or a case-specific condition fails it;
 - T1's rows (the bursts) also fail while the positive control (8c) is unproven on this version.
 
-Director decisions-7 §29.1: each failed row is marked `red=predicted` or `red=not_predicted` (a pass: `red=-`).
+Each failed row is marked `red=predicted` or `red=not_predicted` (a pass: `red=-`).
 Predicted: t2, t2-media and t2-download when every differing file is one of the X or X + 100 ms pauses, and
 self-look; any other red, a JUnit failure or a case not run is not predicted. A predicted red is still a fail.
 
-Director decisions-7 §30.2.1, a fact (SharedObserverFactTest): two FileObservers on one folder in EgtKorin's process,
+A fact (SharedObserverFactTest): two FileObservers on one folder in EgtKorin's process,
 the second stopped, a file written; does the first still hear it (`observers`: one path; `observers-paths`: the same
-folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for the director that does not turn the
+folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for review that does not turn the
 column red; a case not run, a JUnit failure or a control that heard nothing fails, not predicted.
 
-Director decisions-7 §36.2: `stuck-watched`, the positive control's looker while EgtKorin watches: every file the
+`stuck-watched`, the positive control's looker while EgtKorin watches: every file the
 oracle proves stuck has a row that is not COMPLETE (a COMPLETE one, or no row, is red, not predicted); with no stuck
 file it proves nothing and fails; unproven while 8c is.
 
-Director decisions-7 §35.1: per way of writing (direct, MediaStore, IS_PENDING, DownloadManager), the closes whose look
+Per way of writing (direct, MediaStore, IS_PENDING, DownloadManager), the closes whose look
 read bytes with no MODIFY and no gap (`rt8 look premise case=<case> broken=<n>`) must be 0: rows `premise-*`, red
 otherwise and red when the line is missing (not run), never predicted.
 """
@@ -60,60 +60,60 @@ ORACLE_CASES = {
 # counts only when the case's own line says the file is held (`held=yes`).
 MOVED_CASES = {"t3": "t3", "self-look": "self_look", "dropper-late": "dropper_late",
                "dropper-append": "dropper_append", "held-empty": "held_empty"}
-# Director decisions-7 §33.1.4: the droppers (no close), each judged by its own outcome line within its stated bound;
-# held_empty (§38.3 (a)) is judged as one, and by its own line too.
+# The droppers (no close), each judged by its own outcome line within its stated bound;
+# held_empty is judged as one, and by its own line too.
 DROPPER_ROWS = ("dropper-late", "dropper-append", "held-empty")
-# T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
+# T1: the bursts, which count only once the positive control proved the oracle on this version.
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
-# Director decisions-7 §36.2: the looker while EgtKorin watches; its oracle (look_oracle.py --stuck-not-complete) is
+# The looker while EgtKorin watches; its oracle (look_oracle.py --stuck-not-complete) is
 # green only when some file is stuck and every stuck file has a row that is not COMPLETE. Like T1, it counts only once
 # the positive control proved the oracle on this version.
 STUCK_ROWS = ("stuck-watched",)
-# Director decisions-7 §42.1 (P-1): §36.2 judged twice more, each also only once the positive control proved the
+# P-1: the stuck files judged twice more, each also only once the positive control proved the
 # oracle: the files under `renamed/` (`stuck-renamed`, from stuck_watched's own oracle line), and every stuck file again
 # over the rows a new EgtKorin process dumped after it started and passed (`stuck-restart`).
 STUCK_MORE_ROWS = ("stuck-renamed", "stuck-restart")
-# §42.2: the stuck files read through MediaStore from inside an app, a fact; a missing line is a harness red.
+# The stuck files read through MediaStore from inside an app, a fact; a missing line is a harness red.
 MEDIA_ROWS = ("media-reads",)
-# §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
+# The pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
 # where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
 # `me<ms>-i`; downloads `p<ms>-i`.
 PREDICTED_PAUSES_MS = (3000, 3100)
 PREDICTED_AT_PAUSES = ("t2", "t2-media", "t2-download")
 PREDICTED_WHOLE = ("self-look",)
 _PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
-# §38.2: the debug build's probe left the matrix (its CheckJNI abort is the platform's); the not-debuggable build is
+# The debug build's probe left the matrix (its CheckJNI abort is the platform's); the not-debuggable build is
 # judged: alive, and while the name exists unread (>= 1) and «Tiempo real» never shown.
 NONUTF8_ROWS = {"nonutf8-nd": "not-debuggable"}
-# §41.1: the twin-first phase's grace after the write, 4X (X = 3 s).
+# The twin-first phase's grace after the write, 4X (X = 3 s).
 TWIN_FIRST_GRACE_MS = 12_000
 OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
-# §35.1: the premise «a write raises MODIFY» per way of writing, read from the case that writes that way.
+# The premise «a write raises MODIFY» per way of writing, read from the case that writes that way.
 PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "premise-pending": "burst_pending",
                 "premise-download": "writers_download"}
-# §41.2 m-4: the arrivals EgtKorin called unexplained in the look cases with no twin (all but the non-UTF-8 one).
+# The arrivals EgtKorin called unexplained in the look cases with no twin (all but the non-UTF-8 one).
 ARRIVAL_ROWS = ("arrivals",)
-# Director decisions-7 §43.6: the positive control's second looker; one frozen prefix is red, to the director.
+# The positive control's second looker; one frozen prefix is red, for review.
 FROZEN_ROWS = ("frozen-prefix",)
-# §44.5 H-C: the share of two-write files whose stat came between their two writes, at least, on every try.
+# The share of two-write files whose stat came between their two writes, at least, on every try.
 BETWEEN_SHARE = (400, 500)
-# Director decisions-7 §45.3, §45.5: a row «not judged» (`result=not_judged red=not_judged`): never green, never red;
-# the table names it for the director, who rules it. A judgement returns None (falsy: never read as a pass) for it.
+# A row «not judged» (`result=not_judged red=not_judged`): never green, never red;
+# the table names it for review, who rules it. A judgement returns None (falsy: never read as a pass) for it.
 # Only `frozen-prefix` «not established» reads so now.
 NOT_JUDGED = "not_judged"
-# Director decisions-7 §48.4 (M-10): the «Guardar como» pattern (created and closed empty, opened later, a pause, then
+# M-10: the «Guardar como» pattern (created and closed empty, opened later, a pause, then
 # written), three bursts (`rt8 look save_as burst=N written=W`), judged by the lower-layer oracle. A stuck file with
-# EgtKorin on is a product red (`red=product`), to the director; a green with the oracle unproven is «not judged».
+# EgtKorin on is a product red (`red=product`), for review; a green with the oracle unproven is «not judged».
 SAVE_AS_BURSTS = 3
-# Director decisions-7 §53.1: a stuck file is harm; a row still not the lower file's bytes, with no stuck file, after
-# the pass settled, is a missed write (detection). Both are product reds, to the director.
+# A stuck file is harm; a row still not the lower file's bytes, with no stuck file, after
+# the pass settled, is a missed write (detection). Both are product reds, for review.
 PRODUCT_HARM = "product-harm"
 PRODUCT_DETECTION = "product-detection"
 # hz fix 2 (NI-1): with the case's modify-read-empty count unknown, a row_diff may be either: a product red naming both.
 PRODUCT_EITHER = "product-harm-or-detection"
-# §53.2: a green needs the window hit, an EgtKorin look between a file's reopen and its first write, on this many files.
+# A green needs the window hit, an EgtKorin look between a file's reopen and its first write, on this many files.
 IN_WINDOW_MIN = 60
-# §45.5: the row kept on every version, the director's count on 093ad8b: 0 COMPLETE rows with size 0 in every dump.
+# The row kept on every version, the count on 093ad8b: 0 COMPLETE rows with size 0 in every dump.
 COMPLETE_EMPTY_ROWS = ("complete-empty",)
 ROW_IDS = ("t0", "8c", *FROZEN_ROWS, "isdir", *ORACLE_CASES, *STUCK_MORE_ROWS, *MEDIA_ROWS, *COMPLETE_EMPTY_ROWS,
            *NONUTF8_ROWS, *OBSERVER_ROWS, *PREMISE_ROWS, *ARRIVAL_ROWS)
@@ -210,7 +210,7 @@ def _pc_two(text):
 
 
 def _frozen(text):
-    """Director decisions-7 §43.6: (passed, reason). «No frozen prefix» was never established: in the positive control
+    """(passed, reason). «No frozen prefix» was never established: in the positive control
     a second looker stats each two-write file after its first write. A file whose size through the mount is above 0
     and below its size on the lower file system after its writer closed is the defect, on any try of the control. With
     no stat between the two writes of any file, nothing was established either."""
@@ -219,9 +219,9 @@ def _frozen(text):
         return False, "not run: no frozen= in the positive control's line"
     for ln in judged:
         if _field("frozen", ln) != "0":
-            return False, (f"to the director (§43.6): frozen={_field('frozen', ln)} file(s) with a size through the "
+            return False, (f"for review: frozen={_field('frozen', ln)} file(s) with a size through the "
                            f"mount above 0 and below the lower one: {_field('frozen_all', ln)}")
-    # Fix round 1 (review M-3): no try said its two-write files: the handshake never ran (§45.2), not run.
+    # Fix round 1 (review M-3): no try said its two-write files: the handshake never ran, not run.
     if not any(_field("prefix", ln) for ln in _lines(text, "rt8 look pc app_running=")):
         return False, "not run: no try of the positive control said its two-write files (prefix=)"
     # Review h42 I-3: frozen=0 counts only over listings that compared every two-write file, on every try.
@@ -230,7 +230,7 @@ def _frozen(text):
             whole, why = _two_whole(ln, prefix)
             if not whole:
                 return None, why
-    # Director decisions-7 §44.5 H-C: the writer hands each file's stat over between its two writes (a handshake);
+    # The writer hands each file's stat over between its two writes (a handshake);
     # every try needs at least 400 of 500 of them (BETWEEN_SHARE) there, else nothing is established on this version.
     tries = [_field("prefix", ln) for ln in _lines(text, "rt8 look pc app_running=")]
     if not tries:
@@ -274,18 +274,18 @@ def _moved(text, rid, case, judged):
 
 
 def _self_look(text):
-    # Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck.
-    # Director decisions-7 §44.5 H-A: the shell read takes MediaStore's uri from the trace; a trace without its head.
+    # T-evade is tested only on a file its own writer's look left stuck.
+    # The shell read takes MediaStore's uri from the trace; a trace without its head.
     if _lines(text, "rt8 look self_look shell_read=not_judged"):
         return None, "the trace lost its head (log_lost), so the shell did not read MediaStore's descriptor"
     tried = _lines(text, "rt8 look self_look tries=")
     if not tried or _field("stuck", tried[-1]) != "yes":
-        return False, (f"R-107 untested: no file stuck by its own writer's look (tries="
+        return False, (f"T-evade untested: no file stuck by its own writer's look (tries="
                        f"{_field('tries', tried[-1]) if tried else 'none'})")
     reads = [_field("shell_read_eicar", ln) for ln in _lines(text, "rt8 look self_look shell_read_")]
     held = [_field("held", ln) for ln in _lines(text, "rt8 look self_look ") if _field("held", ln)]
     if reads and reads[-1] == "yes" and not (held and held[-1] == "yes"):
-        return False, "another process read EICAR from MediaStore's descriptor while EgtKorin did not hold it (§25.5)"
+        return False, "another process read EICAR from MediaStore's descriptor while EgtKorin did not hold it"
     return True, ""
 
 
@@ -294,7 +294,7 @@ def _t3(text):
     seen = [_field("seen_ms", ln) for ln in lines]
     if not seen or seen[-1] is None or not re.fullmatch(r"\d+", seen[-1]):
         return False, f"EICAR held open not analysed whole within the bound (seen_ms={seen[-1] if seen else 'none'})"
-    # Director decisions-7 §33.5: then quarantined, or (the move refused) its detection row and its alert.
+    # Then quarantined, or (the move refused) its detection row and its alert.
     last = lines[-1]
     held, verdict, alert = _field("held", last), _field("verdict", last), _field("alert", last)
     if held == "yes" or (verdict == "KNOWN_MALWARE" and alert == "yes"):
@@ -317,7 +317,7 @@ def _dropper(text, rid):
 
 
 def _held_empty(text):
-    """Director decisions-7 §38.3 (a), §40.2: no lookup by path of the held file before its first MODIFY (the
+    """No lookup by path of the held file before its first MODIFY (the
     script's count from the trace, every kind of lookup), with its CREATE heard (else the gate was not tested); its
     outcome is judged as a dropper's."""
     lines = _lines(text, "rt8 look held_empty looks_before_modify=")
@@ -325,7 +325,7 @@ def _held_empty(text):
         return False, "not run: no judge line (held_empty)"
     last = lines[-1]
     looks, modify = _field("looks_before_modify", last), _field("modify_seen", last)
-    # Director decisions-7 §44.5 H-A: the trace lost its head; nothing read from it is judged.
+    # The trace lost its head; nothing read from it is judged.
     if _field("reason", last) == "log_lost":
         return None, "the trace lost its head (reason=log_lost); its lookups cannot be counted"
     if modify != "yes":
@@ -354,7 +354,7 @@ def _nonutf8(text, build):
         problems.append("crashed")
     if _field("junit", last) != "ok":
         problems.append(f"junit={_field('junit', last)}")
-    # Director decisions-7 §42.2 H-3: the trace lost the case's first line; nothing read from it is whole.
+    # The trace lost the case's first line; nothing read from it is whole.
     if _field("log_lost", last) == "yes":
         return False, "not run: log_lost" + (" (" + " ".join(problems) + ")" if problems else "")
     if problems:
@@ -363,30 +363,31 @@ def _nonutf8(text, build):
 
 
 def _nonutf8_unread(text, build, probe):
-    """§38.2 (R-108): where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
+    """Where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
     never shown while it exists: in the watch, after a manual full pass (which must not end complete) and with a clean
-    file named like the mangled one. §40.1, §41.1, the twin: there first (judged from the unreadable file's write on,
-    after the 4X grace; the twin stored and the claim shown before, else not judged; and a §40 rule saw it before any
+    file named like the mangled one. The twin: there first (judged from the unreadable file's write on,
+    after the 4X grace; the twin stored and the claim shown before, else not judged; and an arrival rule saw it before
+    any
     listing, `twin_first_by=rule` in the probe's line), made after (from its creation on, and
     after the 15-minute check) and deleted while the unreadable file exists (one entry left). Where the shell could
-    not write the name (36 and later), nothing to judge: «not judged» (§98 (1))."""
+    not write the name (36 and later), nothing to judge: «not judged»."""
     lines = [ln for ln in _lines(text, f"build={build} rt8 look nonutf8 shell=")]
     if not lines:
         return False, "no judged line (rt8 look nonutf8 shell=…)"
     judged = lines[-1]
     if _field("shell", judged) != "written":
-        # Director decisions-7 §98 (1): nothing to judge is no pass; the row is «not judged», never green, never red.
+        # Nothing to judge is no pass; the row is «not judged», never green, never red.
         return None, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
     problems = []
-    # §41.1: rule (b) acts at the close + the debounce's two quiet times + the queue: judged from 4X after the write.
+    # Rule (b) acts at the close + the debounce's two quiet times + the queue: judged from 4X after the write.
     grace = _field("grace_first_ms", judged)
     if not (grace and grace.isdigit() and int(grace) >= TWIN_FIRST_GRACE_MS):
         problems.append(f"not judged: grace_first_ms={grace}, below {TWIN_FIRST_GRACE_MS}")
-    # §41.1: green needs the rule's own line for the twin's folder, before any listing of it.
+    # Green needs the rule's own line for the twin's folder, before any listing of it.
     if _field("twin_first", judged) == "written" and _field("twin_first_by", probe) != "rule":
-        problems.append(f"twin_first_by={_field('twin_first_by', probe)}: no §40 rule saw the twin before a listing "
-                        "(to the director; not a product failure by itself)")
-    # §41 (review m-C): the configuration the test found armed when it wrote the unreadable file.
+        problems.append(f"twin_first_by={_field('twin_first_by', probe)}: no arrival rule saw the twin before a listing "
+                        "(for review; not a product failure by itself)")
+    # Review m-C: the configuration the test found armed when it wrote the unreadable file.
     if _field("twin_first", judged) == "written" and _field("first_triggers", judged) != "file-observer":
         problems.append(f"not judged: first_triggers={_field('first_triggers', judged)}, not file-observer")
     for key in ("shown_before", "shown_before_first"):
@@ -408,7 +409,8 @@ def _nonutf8_unread(text, build, probe):
 
 
 def _observers(text, paths):
-    """(result, reason) for §30.2.1's fact: pass, fact (the first does not hear after the second is stopped) or fail."""
+    """(result, reason) for the shared observer's fact: pass, fact (the first does not hear after the second is stopped)
+    or fail."""
     if any(_field("junit", ln) == "failed" for ln in _lines(text, "look observers ")):
         return "fail", "junit failed (instrument.txt)"
     skipped = [ln for ln in _lines(text, "look observers ") if _field("verdict", ln) == "not_run"]
@@ -431,26 +433,26 @@ def _observers(text, paths):
 
 
 def _premise(text, case):
-    """§35.1: (passed, reason): the case's last premise line says 0 closes read bytes with no MODIFY."""
+    """(passed, reason): the case's last premise line says 0 closes read bytes with no MODIFY."""
     lines = _lines(text, f"rt8 look premise case={case} ")
     if not lines:
         return False, f"not run: no premise line for {case}"
     broken = _field("broken", lines[-1])
     if broken == "0":
         return True, ""
-    return False, f"premise broken: {broken} closes of {case} read bytes with no MODIFY and no gap (§35.1)"
+    return False, f"premise broken: {broken} closes of {case} read bytes with no MODIFY and no gap"
 
 
 def _arrivals(text):
-    """Director decisions-7 §41.2 m-4: (passed, reason). Every look case with no twin logs how many events EgtKorin
+    """(passed, reason). Every look case with no twin logs how many events EgtKorin
     called an arrival one file cannot explain (`unexplained_events`) and how many first looks found the stored row's
     own file (`stored_file`). With no twin each is a false loss (a recovery, and «Tiempo real» off for its pass): any
     count that is not 0 is red and names its case; so is `unknown` (the script found no whole trace for the case) and a
-    case of ORACLE_CASES with no line (§41, review m-B)."""
+    case of ORACLE_CASES with no line (review m-B)."""
     lines = _lines(text, "rt8 look arrivals case=")
     if not lines:
         return False, "not run: no arrivals line"
-    # §41 (review m-B): every case judged with the oracle has its own line; a case with none has no evidence of 0.
+    # Review m-B: every case judged with the oracle has its own line; a case with none has no evidence of 0.
     seen = {(_field("case", ln), _field("config", ln)) for ln in lines}
     missing = [f"{case}/{config} no line" for case, config in ORACLE_CASES.values() if (case, config) not in seen]
     lost = {(_field("case", ln), _field("config", ln)) for ln in _lines(text, "rt8 look trace_parts ")
@@ -459,23 +461,23 @@ def _arrivals(text):
     for ln in lines:
         events, stored = _field("unexplained_events", ln), _field("stored_file", ln)
         said = f"{_field('case', ln)}/{_field('config', ln)} unexplained_events={events} stored_file={stored}"
-        # Director decisions-7 §44.5: a count the script could not read (`unknown`: no whole trace) is no arrival.
+        # A count the script could not read (`unknown`: no whole trace) is no arrival.
         # Review hz M-2: «not judged» as a result only where the trace lost its head with the case kept (H-A,
-        # `trace_parts … judged=no`); else (logcat failed, the test died first: §41 m-B) still no evidence of 0.
+        # `trace_parts … judged=no`); else (logcat failed, the test died first: m-B) still no evidence of 0.
         if not (re.fullmatch(r"\d+", events or "") and re.fullmatch(r"\d+", stored or "")):
             (unjudged if (_field("case", ln), _field("config", ln)) in lost else missing).append(said)
         elif events != "0" or stored != "0":
             bad.append(said)
     why = []
     if bad:
-        why.append("unexplained arrivals in a case with no twin (§40.1 rule 1, a false loss): " + "; ".join(bad))
+        why.append("unexplained arrivals in a case with no twin (a false loss): " + "; ".join(bad))
     if missing:
         why.append("not run or no whole trace: " + "; ".join(missing))
     if unjudged:
         why.append("not judged (no whole trace): " + "; ".join(unjudged))
     if bad or missing:
         return False, " | ".join(why)
-    # Fix round 1 (review M-2): only counts lost with the trace's head: «not judged» as a result (§45.3).
+    # Fix round 1 (review M-2): only counts lost with the trace's head: «not judged» as a result.
     if unjudged:
         return None, "no whole trace (the trace lost its head, H-A): " + "; ".join(unjudged)
     return True, ""
@@ -512,8 +514,8 @@ def _settled(text, case, periodic=False, watch=False):
 
 
 def _stuck_renamed(text):
-    """Director decisions-7 §42.1: (passed, reason). The stuck files under `renamed/` (a folder written and then
-    renamed while EgtKorin watched), judged as §36.2 judges the others: each has a row that is not COMPLETE. From
+    """(passed, reason). The stuck files under `renamed/` (a folder written and then
+    renamed while EgtKorin watched), judged as the others are: each has a row that is not COMPLETE. From
     stuck_watched's own oracle line (`apart_verdict=`)."""
     if any(_field("junit", ln) == "failed" for ln in _lines(text, "look case=stuck_watched config=both ")):
         return False, "junit failed (instrument.txt)"
@@ -535,7 +537,7 @@ def _stuck_renamed(text):
 
 
 def _stuck_restart(text):
-    """Director decisions-7 §42.1 (P-1): (passed, reason). The rows of stuck_watched's folder dumped by a new EgtKorin
+    """P-1: (passed, reason). The rows of stuck_watched's folder dumped by a new EgtKorin
     process that started and passed again: the oracle's verdict over them (every stuck file has a row that is not
     COMPLETE), the files under `renamed/` included when any is stuck, and the rows must be another process's."""
     ok, why = _oracle(text, "stuck_restart", "both")
@@ -560,7 +562,7 @@ def _stuck_restart(text):
 
 def _answered(line, control=False):
     """Review h42 I-1: a path's line is an answer only with no error and a cursor (`query_rows=0`, MediaStore has no
-    row, is one). Director decisions-7 §44.5 (n-4): with a passing [control], a read that failed after the row was
+    row, is one). N-4: with a passing [control], a read that failed after the row was
     found (`answer=read_failed`: an id, and the error logged) is an answer too, a fact."""
     if control and _field("answer", line) == "read_failed":
         return re.fullmatch(r"\d+", _field("id", line) or "") is not None and _field("error", line) not in (None, "-")
@@ -579,7 +581,7 @@ def _media_control(text):
 
 
 def _media_reads(text):
-    """Director decisions-7 §42.2: (passed, reason). The total line of the reads through MediaStore: every path asked
+    """(passed, reason). The total line of the reads through MediaStore: every path asked
     has its answer, and at least one was asked. What was read (`match=`) is the fact, not judged. Review h42 I-1: a
     line with an error or no cursor is no answer (the script counts `errors=` and `no_cursor=`, and every path's line
     is read again here); m-7: the paths reached the app (`push=0`) and it was asked as many (`app_asked=`)."""
@@ -590,14 +592,14 @@ def _media_reads(text):
     rest = last[len("rt8 look stuck_watched "):]
     got, asked = _field("media_reads", last), _field("asked", last)
     if not (asked and asked.isdigit() and int(asked) > 0):
-        # Director decisions-7 §53.3, §57.3 H3: never red; with nothing asked there is no fact to read.
+        # Never red; with nothing asked there is no fact to read.
         return None, "nothing asked, no fact to read: " + rest
     push = _field("push", last)
     if push is not None and push != "0":
         return False, f"the paths' push failed (push={push}): " + rest
     control, said = _media_control(text)
     if not control:
-        # Director decisions-7 §53.3: a Plan 6 fact, never red; without its control «not judged» (§45.3).
+        # A Plan 6 fact, never red; without its control «not judged».
         return None, f"not established: the control query did not pass ({said}): " + rest
     paths = _lines(text, "rt8 look stuck_watched media_read path=")
     unanswered = [ln for ln in paths if _field("answer", ln) != "none" and not _answered(ln, control)]
@@ -635,7 +637,7 @@ def _at_predicted_pause(path):
 
 
 def _red(text, rid, reason):
-    """§29.1: `predicted` or `not_predicted` for a failed row."""
+    """`predicted` or `not_predicted` for a failed row."""
     if reason.startswith(("not run", "not judged", "junit failed")):
         return "not_predicted"
     if rid in PREDICTED_WHOLE:
@@ -649,7 +651,7 @@ def _red(text, rid, reason):
 
 
 def _row(text, rid, ok, why):
-    """The row of [rid] from its judgement: pass, fail (marked predicted or not; §48.4, a product red) or, §45.3, not
+    """The row of [rid] from its judgement: pass, fail (marked predicted or not; a product red) or not
     judged."""
     if ok is None:
         return Row(rid, NOT_JUDGED, "not judged: " + why, NOT_JUDGED)
@@ -663,7 +665,7 @@ def _row(text, rid, ok, why):
 
 
 def _complete_empty(text):
-    """Director decisions-7 §45.5: (passed, reason). The script counts, over every rows dump of the run, the COMPLETE
+    """(passed, reason). The script counts, over every rows dump of the run, the COMPLETE
     rows of size 0 (`rt8 look complete_empty dumps= rows= complete_empty=`); one is red, and so is no dump counted."""
     lines = _lines(text, "rt8 look complete_empty ")
     if not lines:
@@ -672,7 +674,7 @@ def _complete_empty(text):
     dumps, found = _field("dumps", last), _field("complete_empty", last)
     if not (dumps and dumps.isdigit() and int(dumps) > 0):
         return False, f"not run: no rows dump counted (dumps={dumps})"
-    # Fix round 1 (review I-3): a failed `run-as` pull is no evidence of 0. Director decisions-7 §57.3 H1: the proof
+    # Fix round 1 (review I-3): a failed `run-as` pull is no evidence of 0. The proof
     # that a pull worked is the number of rows the case logged it dumped; an empty dump is «run» only when that number
     # is 0 (the EICAR cases, their file quarantined). A dump that differs from its count, or has none, is «not run».
     rows, unproven = _field("rows", last), _field("unproven_dumps", last)
@@ -688,10 +690,10 @@ def _complete_empty(text):
 
 
 def _save_as(text, proven):
-    """Director decisions-7 §48.4 (M-10), §53.1, §53.2: (passed, reason). A stuck file in the oracle's line is a product
+    """M-10: (passed, reason). A stuck file in the oracle's line is a product
     red (harm) whatever else is missing: it is the evidence. A row still not the lower file's bytes with no stuck and
     no missing file, the pass settled and its rows dump not empty, is a product red too (detection, a missed write).
-    Otherwise the oracle's verdict, then the case's three bursts, every file they wrote compared. «Not judged» (§45.3):
+    Otherwise the oracle's verdict, then the case's three bursts, every file they wrote compared. «Not judged»:
     a green with the oracle unproven on this version (8c), bursts lost with the trace's head, or the window hit on
     fewer than IN_WINDOW_MIN files (an EgtKorin look between a file's reopen and its first write)."""
     case, config = ORACLE_CASES["save-as"]
@@ -701,7 +703,7 @@ def _save_as(text, proven):
     stuck = _field("stuck", last)
     if stuck and stuck.isdigit() and int(stuck) > 0:
         return False, (f"PRODUCT red (harm): stuck={stuck} file(s) with EgtKorin on, the «Guardar como» pattern "
-                       f"(decisions-7 §48.4, §53.1), to the director: {rest}")
+                       f", for review: {rest}")
     ok, why = _oracle(text, case, config)
     if not ok:
         row_diff, missing = _field("row_diff", last), _field("missing", last)
@@ -726,15 +728,15 @@ def _save_as(text, proven):
     if not (hit and hit.isdigit() and int(hit) >= IN_WINDOW_MIN):
         said = window[-1][len("rt8 look save_as "):] if window else "no in_window line"
         return None, (f"the window was not shown hit: in_window={hit or 'unknown'}, at least {IN_WINDOW_MIN} files "
-                      f"with an EgtKorin look between the reopen and the first write needed (§53.2; {said})")
+                      f"with an EgtKorin look between the reopen and the first write needed ({said})")
     # hz fix 2 (Nm-1, Nm-4): the count and the reopen-to-write gap per pause, shown on the green row too.
     return True, window[-1][len("rt8 look save_as "):]
 
 
 def _save_as_detection(text, rest):
-    """§53.1, hz fix 2 (NI-1, Nm-3): a row not the lower file's bytes, no file stuck or missing in the listing. The
-    case's own dump must hold rows, and the pass must have settled. Then the empty reads tell the class. Director
-    decisions-7 §57.3 H5: an empty read inside the window (the reopen's truncation, read as 0 bytes before the file's
+    """Hz fix 2 (NI-1, Nm-3): a row not the lower file's bytes, no file stuck or missing in the listing. The
+    case's own dump must hold rows, and the pass must have settled. Then the empty reads tell the class. An empty read
+    inside the window (the reopen's truncation, read as 0 bytes before the file's
     write; c9fcf0d: 40, 43, 0, 1 and 80 of them, all before the write) is no harm by itself. Only an empty read after
     the file's write (`modify_read_empty_after_write=N`, N > 0: a file stuck during the case whose view healed before
     the listing) is harm; a known 0 (or no empty read at all), a missed write, is detection; unknown names both. NI-1
@@ -752,19 +754,19 @@ def _save_as_detection(text, rest):
     after = "0" if mre == "0" else (_field("modify_read_empty_after_write", window[-1]) if window else None)
     if after and after.isdigit() and int(after) > 0:
         return False, (f"PRODUCT red (harm): stuck during the case, healed before the listing (modify_read_empty={mre} "
-                       f"modify_read_empty_after_write={after}: read empty after the file's write; decisions-7 §53.1, "
-                       f"§57.3), to the director: {rest}")
+                       f"modify_read_empty_after_write={after}: read empty after the file's write, "
+                       f"for review: {rest}")
     if after == "0" and mre and mre.isdigit():
         return False, (f"PRODUCT red (detection): a row that is not a complete analysis of the lower file's bytes, "
                        f"with no stuck file, after the pass settled (modify_read_empty={mre}, none after a write: "
-                       f"in-window reads, no harm by themselves; decisions-7 §53.1, §57.3), to the director: {rest}")
+                       f"in-window reads, no harm by themselves), for review: {rest}")
     return False, (f"PRODUCT red (harm or detection): a row not the lower file's bytes after the pass settled, and "
                    f"whether a file was read empty after its write is unknown (modify_read_empty={mre or 'none'} "
                    f"modify_read_empty_after_write={after or 'none'}): harm if it was stuck and healed, detection if "
-                   f"the write was missed (decisions-7 §53.1), to the director: {rest}")
+                   f"the write was missed, for review: {rest}")
 
 
-# Review hz I-2 (H-B, §44.4, §45.5): on these versions the view heals before the oracle lists; where 8c proved the
+# Review hz I-2 (H-B): on these versions the view heals before the oracle lists; where 8c proved the
 # oracle and stuck_watched's listing shows no stuck file, these rows read «not judged» (a platform cause), with the
 # case trace's `rt8 scan modify-read-empty` count as the fact. On 34, 35 and 36 they stay required.
 HEALING_SDKS = ("37",)
@@ -783,7 +785,7 @@ def _healed(text, proven):
         return None
     fact = _lines(text, "rt8 look stuck_watched modify_read_empty=")
     count = _field("modify_read_empty", fact[-1]) if fact else "unknown"
-    return (f"healed before the listing on API {_field('sdk', sdk[-1])} (H-B; §44.4, §45.5): stuck=0 of files={files} "
+    return (f"healed before the listing on API {_field('sdk', sdk[-1])} (H-B): stuck=0 of files={files} "
             f"with the oracle proven by 8c; the fact: modify_read_empty={count} in the case's trace")
 
 

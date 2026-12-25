@@ -12,7 +12,7 @@
   - `2026-12-10-ampliacion-licencias-de-datos.md`, §4.1.
   - `2026-12-11-cambio-a-gpl-3.0-only.md`.
   - `docs/legal/fuentes-de-datos.md`, §4 y §9 (ficha de Echap).
-  - `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/t29-carried.txt` (lo que otras tareas dejaron para
+  - un documento privado (lo que otras tareas dejaron para
     esta revisión).
 - **Método:** se han leído los recursos de cadenas `values{,-es}/strings.xml` (diferencia `7ebbb02..96e1f4b`) y el código
   que los muestra (`FilesModuleState.kt`, `FilesModuleCard.kt`, `QuarantineScreen.kt`, `SaveAsRestore.kt`,

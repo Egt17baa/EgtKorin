@@ -24,7 +24,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * The background replace of director decisions 6 §11 and §14 (I2; re-reviews of 27+28 N1, N6, N7), in the debug build
+ * The background replace (I2; re-reviews of 27+28 N1, N6, N7), in the debug build
  * only (`src/debug/AndroidManifest.xml`; never in release or prueba). It lets CI drive the app scan from outside any
  * instrumentation: a test run in the app's process would be exempt from the background limits on foreground services
  * (the shell started it), and so could not show what the app does in a real background.
@@ -45,11 +45,11 @@ import java.util.UUID
  *   One line is logged at the end:
  *   `background_replace done case=<replace|start> first_running=<bool> filter_off=<bool> new_id=<uuid|none>
  *   handover=<bool> samples=<n> fg_samples=<n> gaps=<n> max_gap_ms=<n> tail_ms=<n> held=<bool> end=<states>
- *   sdk=<n>`. `held`: in the foreground in the samples to the end, with at most one gap of at most [GAP_MS] (the §11
+ *   sdk=<n>`. `held`: in the foreground in the samples to the end, with at most one gap of at most [GAP_MS] (the
  *   handover) and a last gap, as the work ends, of at most [TAIL_MS]. The worker's own trace (`app scan: foreground
  *   entered work=<id>`) and «foreground refused» warning, and the reason Android gives for allowing a foreground start
  *   (`dumpsys activity services`, or ActivityManager's «Background started FGS» line), are read by CI.
- * - [BACKGROUND_START] (the app in the back, none running; director decisions 6 §16 b): the module on and its rows
+ * - [BACKGROUND_START] (the app in the back, none running): the module on and its rows
  *   deleted from here, then «Analizar ahora» with no hold; the new work is followed and logged as by [REPLACE]
  *   (`case=start`; `first_running` is then whether one was running before, expected false).
  * - [END]: the hold flag removed and the module off again, as the following CI steps expect.

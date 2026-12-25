@@ -74,7 +74,7 @@ class AppsModuleStateTest {
         }
 
     /**
-     * Decisions-7 §8 (R-90): before the notification state is read it is not «allowed»; with alerts off an app that
+     * Before the notification state is read it is not «allowed»; with alerts off an app that
      * matches known malware reaches no one, so the module backs no claim (as for files, review m1).
      */
     @Test
@@ -208,7 +208,7 @@ class AppsModuleStateTest {
         }
 
     /**
-     * Decisions-7 §9.2 ruling 2: an app whose level is undetermined counts exactly as an app that could not be
+     * An app whose level is undetermined counts exactly as an app that could not be
      * analysed: not among the scanned, among the failed, and the module does not back «Estás protegido». The rows
      * stored before this rule as a LOW with an unknown mark count the same way.
      */

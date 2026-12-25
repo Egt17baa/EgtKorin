@@ -81,10 +81,10 @@ class FullScanRunnerTest {
     @Volatile private var granted = true
     private var now = NOW
 
-    /** The analyzer's version now (decisions-7 §17); null: unreadable. */
+    /** The analyzer's version now; null: unreadable. */
     private var version: Int? = VERSION
 
-    /** Files the engine cannot open (decisions-7 §17 V3, a residual kind). */
+    /** Files the engine cannot open (a residual kind). */
     private val unopenable = mutableSetOf<String>()
 
     /** The roots of the walk now (a volume away is not one). */
@@ -121,7 +121,7 @@ class FullScanRunnerTest {
         private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
         private val open = mutableListOf<OpenedFile>()
 
-        /** Every open, by name (decisions-7 §30.3: an empty-open name is read once per pass). */
+        /** Every open, by name (an empty-open name is read once per pass). */
         val opened: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override suspend fun open(source: FileSource.Path): OpenedFile {
@@ -332,7 +332,7 @@ class FullScanRunnerTest {
         assertEquals(listOf("Download/a.txt"), engine.analysed)
     }
 
-    // --- Decisions-7 §17: a new analyzer version ---
+    // --- A new analyzer version ---
 
     /** The analyzer versions of the stored rows that would back a positive ([FileLimits.backsPositive]). */
     private fun positiveVersions(): Set<Int> =
@@ -369,7 +369,7 @@ class FullScanRunnerTest {
     }
 
     /**
-     * Decisions-7 §30.3: a full pass, weekly or manual, reads a name read empty and open once, and ends complete; it is
+     * A full pass, weekly or manual, reads a name read empty and open once, and ends complete; it is
      * never skipped in silence.
      */
     @Test
@@ -392,7 +392,7 @@ class FullScanRunnerTest {
     }
 
     /**
-     * Decisions-7 §42.1: a full pass over files read empty ends complete (the neutral row is no stop), stores no
+     * A full pass over files read empty ends complete (the neutral row is no stop), stores no
      * «Sin coincidencias» for them, and a later pass ends complete again.
      */
     @Test
@@ -420,7 +420,7 @@ class FullScanRunnerTest {
     }
 
     /**
-     * Decisions-7 §19.1 (V3 turned round): a file the walk reaches but cannot open is not silent: its old «Sin
+     * V3 turned round: a file the walk reaches but cannot open is not silent: its old «Sin
      * coincidencias» becomes a failure row (the existing unreadable class), so no row of the old version is left and
      * the «analizador actualizado» gap ends; the module is held by the failure's own gap until the file opens or goes.
      */
@@ -441,7 +441,7 @@ class FullScanRunnerTest {
         assertEquals(setOf(VERSION + 1), positiveVersions())
     }
 
-    /** Decisions-7 §19.1: a pass whose every open fails reads nothing, and the module does not protect on it. */
+    /** A pass whose every open fails reads nothing, and the module does not protect on it. */
     @Test
     fun a_pass_whose_every_open_fails_holds_the_module() {
         file("a.txt")

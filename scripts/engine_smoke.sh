@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # EngineSmokeTest on an emulator already booted, with the APKs of the `build` job: the project's own key and the
-# published lists (Plan 5c Task 24; director decisions-7 §131.3). The `emulator` job's APKs carry test lists and a
+# published lists (Plan 5c Task 24). The `emulator` job's APKs carry test lists and a
 # throwaway key, so this is the only check on a device that the real key verifies a published snapshot and that the
 # engine loads every list of it. Red unless every test of TESTS ran and passed: one that was skipped, renamed or never
 # reached is a failure, not an absence.

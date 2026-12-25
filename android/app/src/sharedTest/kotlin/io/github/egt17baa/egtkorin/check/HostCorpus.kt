@@ -5,7 +5,7 @@ package io.github.egt17baa.egtkorin.check
 import java.util.Random
 
 /**
- * The links of `HostParityTest` (Plan 5c Task 24 Step 3, director §63.5.2): `core/crates/korin-core/tests/data/
+ * The links of `HostParityTest` (Plan 5c Task 24 Step 3): `core/crates/korin-core/tests/data/
  * host_corpus.tsv` read as the engine's own test reads it, and mutations of its links from a fixed seed. Pure, so that
  * `HostCorpusTest` proves it on the JVM.
  */
@@ -141,7 +141,7 @@ internal enum class HostParity(
     /** Both open the same host, or both none. */
     SAME,
 
-    /** One opens a host the other does not: Important, to the director. */
+    /** One opens a host the other does not: Important, for review. */
     DIFFERENT,
 
     /** The engine read other links in the text, or cut it; the browser's host, if it has one, is on some card. */
@@ -279,7 +279,7 @@ internal enum class HostParity(
 }
 
 /**
- * What the app's own report, with current lists, tells of a link that Chromium opens (director §172.1 and §172.2). Only
+ * What the app's own report, with current lists, tells of a link that Chromium opens. Only
  * [CLEAN] fails `HostParityTest`; the two exceptions are by the exact link and by the host that Chromium gives it.
  */
 internal enum class AppAnswer {
@@ -330,7 +330,7 @@ internal enum class AppAnswer {
 
         /**
          * Those of [SPACED_LINKS] with a break or a tab inside the name that follows the space: no card has that name,
-         * and the only one is of what is before the space (director §175). The danger lists are asked about it joined.
+         * and the only one is of what is before the space. The danger lists are asked about it joined.
          */
         val CUT_LINKS: Set<String> =
             setOf("https://exa mple\t.test/", "https://exa mple.tes\nt/", "https://exa mple.tes\tt/")
@@ -340,13 +340,13 @@ internal enum class AppAnswer {
 
         /**
          * The one link of `HostParityTest` with an IPv6 that the URL Standard refuses, Chromium opens and the engine
-         * finds in no card, because of its line break: its report must not be complete (R-176).
+         * finds in no card, because of its line break: its report must not be complete.
          */
         const val IPV6_LINK = "http:\n//[1:0:2:0:3:0%30:4:0]/"
 
         /**
          * Links to an IPv6 that Chromium is thought to open: with full-width or escaped brackets, and one with a space
-         * in its user (director §173.2, §173.5 and §174.5). Apart from the corpus: a new row there would change every
+         * in its user. Apart from the corpus: a new row there would change every
          * link that the seed makes. None may be clean, nor without links, where Chromium opens it: `HostParityTest`
          * judges them as [HostParity.NO_HOST_READ].
          */

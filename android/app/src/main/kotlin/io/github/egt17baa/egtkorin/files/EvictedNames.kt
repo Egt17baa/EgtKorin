@@ -3,15 +3,15 @@
 package io.github.egt17baa.egtkorin.files
 
 /**
- * Director decisions-7 §36.3: the names pushed out of [LookGate]'s bounded `written` (and moved-in) marks, kept by name
- * as a 64-bit hash of the path (§37.2: keyed, [KeyedNameHash]; never 0), oldest first: a name is pushed out only after
+ * The names pushed out of [LookGate]'s bounded `written` (and moved-in) marks, kept by name
+ * as a 64-bit hash of the path (keyed, [KeyedNameHash]; never 0), oldest first: a name is pushed out only after
  * [capacity] other names came in after it, so every name not ended by a [remove] among the last [capacity] stays.
- * With the hash keyed, two names share a value by chance only (§37.2: a [remove] then ends both, about 2^-48 per
+ * With the hash keyed, two names share a value by chance only (a [remove] then ends both, about 2^-48 per
  * removal).
  *
  * Memory, allocated at the first [add] (the first push-out) and held until the process ends: a linear-probing table of
  * `2 × capacity` slots (a `Long` key and an `Int` ring position each) and a ring of `capacity` hashes (`Long`): for
- * the default 65 536 names, 1 MiB + 512 KiB + 512 KiB = 2 MiB. Since §37.3 no span is kept per name (the gate keeps
+ * the default 65 536 names, 1 MiB + 512 KiB + 512 KiB = 2 MiB. No span is kept per name (the gate keeps
  * one open span for every name past the bound). Not thread-safe: [LookGate] holds its lock around every call.
  */
 internal class EvictedNames(
@@ -112,11 +112,11 @@ internal class EvictedNames(
         }
     }
 
-    // The hash is keyed (§37.2), so its low bits are as good as any.
+    // The hash is keyed, so its low bits are as good as any.
     private fun slotOf(hash: Long): Int = (hash and (slots - 1).toLong()).toInt()
 
     companion object {
-        /** §36.3: at least 65 536 names. */
+        /** At least 65 536 names. */
         const val CAPACITY = 65_536
     }
 }

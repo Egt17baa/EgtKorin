@@ -224,7 +224,7 @@ class Fixed(unittest.TestCase):
             self.assertNotIn("--details", text)
 
     def test_issue_names_no_source(self):
-        # Director §119 (a): the weekly issue names no source (no id, no count, no reason); the details are only in a
+        # The weekly issue names no source (no id, no count, no reason); the details are only in a
         # local run with --details.
         with mock.patch.object(lw, "ISSUE_TITLE", None):  # a pending title: no issue text at all
             with self.assertRaises(lw.WatchError):
@@ -251,7 +251,7 @@ class Fixed(unittest.TestCase):
         self.assertIn("schedule:", text)
         self.assertIn("workflow_dispatch:", text)
         self.assertNotIn("--details", text)
-        self.assertNotIn("--held", text)  # no file of held ids any more (director §119 (a))
+        self.assertNotIn("--held", text)  # no file of held ids any more
         # The cache's actions only, pinned by the SHA of android.yml.
         self.assertEqual(sorted(re.findall(r"uses: (.+)", text)), [CACHE_RESTORE, CACHE_SAVE])
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
@@ -260,7 +260,7 @@ class Fixed(unittest.TestCase):
         self.assertNotIn("see the open issue", text)
 
     def test_state_is_never_published(self):
-        # Director §119 (b): licence-check.json is not a release file; every checking run restores it from the cache
+        # licence-check.json is not a release file; every checking run restores it from the cache
         # and saves it back, with a new key per run and a restore by prefix.
         publish = (ROOT / "scripts" / "publish_lists.py").read_text(encoding="utf-8")
         self.assertNotIn("licence-check", publish)
@@ -286,7 +286,7 @@ class Fixed(unittest.TestCase):
                           '--check-out "$HOME/licence-state/licence-check.json"', text)
 
     def test_only_default_branch_runs_write_the_state(self):
-        # Director §119 (b) 5: only the default branch's runs save the key, and no pull_request run restores or
+        # Only the default branch's runs save the key, and no pull_request run restores or
         # saves it.
         workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
         self.assertTrue(workflows)
@@ -344,7 +344,7 @@ class Watch(Base):
         self.assertNotIn("::warning::", out)
 
     def test_changed_licence_turns_red_and_holds_source(self):
-        # R-20's self-test: a licence document that changes by one byte holds its source the next day and turns the
+        # The self-test: a licence document that changes by one byte holds its source the next day and turns the
         # weekly run red, whatever the previous check said.
         self.server.routes["/a/LICENSE"] = (200, LICENCE.replace(b"hereby", b"not"))
         r = self.check({"a": TODAY - datetime.timedelta(days=1), "b": TODAY})
@@ -435,7 +435,7 @@ class Watch(Base):
         self.assertEqual(self.watch()[0], 2)
 
     def test_lost_state_and_failed_check_holds_today(self):
-        # Director §119 (b) 2-3: no state (a cache miss) is never read as good: no days of grace, so a check that
+        # No state (a cache miss) is never read as good: no days of grace, so a check that
         # fails after its three attempts holds the source that very day, however recent its last real check was.
         self.server.routes["/a/LICENSE"] = (503, b"")
         self.assertEqual(self.check(None).held, {"a": "unverified"})
@@ -455,7 +455,7 @@ class Watch(Base):
         self.assertIn("licence watch: 0 sources never checked before this run", out.splitlines())
 
     def test_approval_counts_only_with_a_valid_state(self):
-        # m-2 in its closed form (director §119): counsel's approval of two days ago stands for a good check only
+        # m-2 in its closed form: counsel's approval of two days ago stands for a good check only
         # next to a valid state; without one, a failed check holds the source.
         self.server.routes["/a/LICENSE"] = (503, b"")
         self.prints["a"][0]["approved"] = (TODAY - datetime.timedelta(days=2)).isoformat()

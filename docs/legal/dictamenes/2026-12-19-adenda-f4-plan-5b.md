@@ -20,7 +20,7 @@
   `FilesModuleState.kt`, `FilesModuleCard.kt`, `FilesScreen.kt`, `FileDetailScreen.kt`, `FilesViewModel.kt`,
   `FileWatchService.kt`, `AppDetailScreen.kt`, `FileEntryHashes.kt`, `FileVerdicts.kt`); `docs/android.md`
   (vigilancia, reglas A y B, límites); `docs/formats.md` (`result_limit`); `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`
-  §9 (RT-L1 a RT-L6); las decisiones del director 7 (§17, §23, §28, §43); el registro de riesgos (R-116); y los
+  §9 (RT-L1 a RT-L6); las decisiones del proyecto; el registro de riesgos (R-116); y los
   informes `p1-report.md`, `lane2-round2-report.md` y `review-lane2-round2.md`. No se ha visto nada en pantalla ni
   en un móvil.
 
@@ -88,7 +88,7 @@ literal vigente está pendiente de verificar**, como en los dictámenes del 2026
    códigos (`engine_unavailable`, `no_hash_list`, `result_limit`…). Entonces la fila es «Análisis parcial»,
    retiene el módulo, y `FileTexts.issueLine` pone este mismo texto bajo «Lo que no se pudo ver». Un «No tienes que
    hacer nada» absoluto, en medio de la lista de lo que falló, contradice el título.
-3. **El cambio respeta lo que dictaminó el director (§43.4):** el texto sigue sin pedir nada al usuario y no sugiere
+3. **El cambio respeta lo que dictaminó el director:** el texto sigue sin pedir nada al usuario y no sugiere
    borrar (la prueba que busca «borra», «elimina», «delete» y «remove» sigue pasando). «Por esto» limita la frase a
    la lectura vacía, así que también es verdad en una fila de fallo. «No sabe nada de su contenido» quita la lectura
    de «es inofensivo» sin alarmar a quien tiene archivos `.nomedia`, que es lo que el director quería evitar.
@@ -220,7 +220,7 @@ consumo ni de competencia desleal; claro para quien no es técnico; el español 
 
 | Clave | Resultado | Motivo |
 |---|---|---|
-| `apps_risk_undetermined` | OK | No convierte lo desconocido en «riesgo bajo» (decisiones 7 §9). |
+| `apps_risk_undetermined` | OK | No convierte lo desconocido en «riesgo bajo». |
 | `apps_shield_some_unscanned` | OK | |
 | `apps_shield_no_hash_list` | OK | |
 | `apps_shield_not_rematched` | OK | |

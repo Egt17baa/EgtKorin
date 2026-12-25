@@ -120,7 +120,7 @@ class E2eWriter(
     }
 
     /**
-     * Row 8's step 0 (director decisions-7 §22.2.3): a line of text inserted through MediaStore under [relativeDir],
+     * Row 8's step 0: a line of text inserted through MediaStore under [relativeDir],
      * written by one descriptor in two synced parts [pauseMs] apart, then published; its path.
      */
     fun mediaStoreSlow(
@@ -138,7 +138,7 @@ class E2eWriter(
     }
 
     /**
-     * Row 8's diagnostic (director decisions-7 §18.1, step 0): [relatives] as the writer's own process sees them, one
+     * Row 8's diagnostic (step 0): [relatives] as the writer's own process sees them, one
      * line each, in order (`s=… m=… c=… i=… read=…`, see `WriterProvider.readBack`).
      */
     fun readBack(relatives: List<String>): List<String> =

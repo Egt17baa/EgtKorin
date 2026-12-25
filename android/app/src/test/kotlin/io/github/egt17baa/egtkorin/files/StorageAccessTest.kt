@@ -117,7 +117,7 @@ class StorageAccessTest {
         assertEquals(2, log.entries.size)
     }
 
-    /** Decisions-7 §30.1: a failed read is told apart from a read not made yet (both leave [state] null). */
+    /** A failed read is told apart from a read not made yet (both leave [state] null). */
     @Test
     fun unreadable_says_the_last_read_failed() {
         val access = FakeAccess(true)

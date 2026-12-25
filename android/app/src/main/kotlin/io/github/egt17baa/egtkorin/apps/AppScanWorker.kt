@@ -90,7 +90,7 @@ class AppScanWorker internal constructor(
     }
 
     /**
-     * The debug build's emulator test of the background replace (director decisions 6 §11, §14; re-review 27+28 N7)
+     * The debug build's emulator test of the background replace (re-review 27+28 N7)
      * holds a `FULL` run here, after its foreground call and before it scans, while the flag [HOLD_FLAG] is armed, so
      * that there is always a running scan to replace; at most [HOLD_MAX_MS]. Release and prueba: the flag is never
      * armed, so this returns at once.
@@ -210,8 +210,8 @@ class AppScanWorker internal constructor(
                     .setContentIntent(open)
                     .setOngoing(true)
                     .setShowWhen(false)
-                    // Shown at once: Android 12+ otherwise defers a foreground service's notification by about 10 s
-                    // (director decisions 6 §8), and a scan that ends sooner would never show it at all.
+                    // Shown at once: Android 12+ otherwise defers a foreground service's notification by about 10 s,
+                    // and a scan that ends sooner would never show it at all.
                     .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                     .build()
             return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)

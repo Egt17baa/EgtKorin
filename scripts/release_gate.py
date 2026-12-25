@@ -64,11 +64,11 @@ REQUIRED_IDS = (
     "FP6-CONTROL",          # the control runs at the V1 head without --popularity-pending; exit gate 0
     "FP6-LISTS-YML",        # lists.yml stays disabled until the commit that enables it holds the control
     "FP6-LISTS-NEVER-BLOCK",  # lists.yml is enabled only on a head of main with the leaked-password service's exception
-    "FP6-FORK-APPROVAL",    # the fork-workflow approval setting is read through the API first (§120.1)
+    "FP6-FORK-APPROVAL",    # the fork-workflow approval setting is read through the API first
     "FP6-FIRST-REPORT",     # first exercise of the report channel after the merge
     "FP6-FORMAL-ROUTE",     # a test message to FORMAL_ROUTE, seen by the owner
     "FP6-MONTHLY-REVIEW",   # the monthly review starts without the owner
-    "FP6-CI-OUTPUT-TESTS",  # R-143's two tests green at the V1 head
+    "FP6-CI-OUTPUT-TESTS",  # the two tests that CI names no domain, green at the V1 head
     "FP6-WITHDRAWAL-NOTE",  # rule m2: no withdrawal note from a head without FP-7 green
     "FP6-SHRINK-FLOOR",     # open question: shrink and floor checks first run on the first real publication
     "P6-PRIVACY-CHECKER",   # the privacy policy carries the camera row and the link checker's paragraph

@@ -274,7 +274,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn("warning", err)
 
     def test_no_previous_manifest_deletes_nothing_and_says_so(self):
-        # decisions-7 §20: without a previous manifest korin verified in this run, step 4 deletes nothing.
+        # Without a previous manifest korin verified in this run, step 4 deletes nothing.
         api = FakeApi({"phishing-3333333333333333.kfl": b"?", "notes.txt": b"hi"})
         code, out, _ = self.go(api)
         self.assertEqual(code, 0)
@@ -309,7 +309,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(("delete", "ads-1111111111111111.kfl"), api.ops())
         self.assertIn(pl.KEPT_NO_PREVIOUS, out)
 
-    # decisions-7 §21: the release's live manifest.json must be the one this run's build saw (or this run's own
+    # The release's live manifest.json must be the one this run's build saw (or this run's own
     # new manifest, or none on both sides); otherwise «stale run», nothing uploaded, nothing deleted.
     def stale_release(self, live_files, seen_files):
         m_seen, m_live = manifest_for(seen_files), manifest_for(live_files)
@@ -360,7 +360,7 @@ class PublishTests(unittest.TestCase):
 
     def test_unverified_but_current_publishes_and_deletes_nothing(self):
         # The build saw the live manifest but could not verify it (bootstrap): it is current, so the run
-        # publishes; with no verified previous, step 4 deletes nothing (§20.1.2).
+        # publishes; with no verified previous, step 4 deletes nothing.
         m0 = manifest_for({"ads-1111111111111111.kfl": b"o"})
         api = FakeApi({"manifest.json": m0, "manifest.sig": b"x" * 64, "ads-1111111111111111.kfl": b"o",
                        "trackers-2222222222222222.kfl": b"z", "NOTICE.txt": NOTICE})
@@ -490,7 +490,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(A())[0], 1)
 
     def test_duplicate_manifest_assets_are_all_deleted(self):
-        # Duplicates of the live manifest with the same bytes (§21: two different live manifests are no single
+        # Duplicates of the live manifest with the same bytes (two different live manifests are no single
         # manifest the build saw, so that is a stale run, below).
         api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64},
                       extra=[("manifest.json", manifest_for({})), ("manifest.sig", b"y" * 64)])
@@ -779,7 +779,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(api.ops(), [])
 
     def test_licence_state_is_never_published(self):
-        # Plan 5c Task 18, director §119 (b): the licence watch's state (licence-check.json) lives in the Actions
+        # Plan 5c Task 18: the licence watch's state (licence-check.json) lives in the Actions
         # cache and is never a release file, not even when a file of that name is in --dir.
         (self.dir / "licence-check.json").write_text('{"version": 1, "last_verified": {"cert-polska": "2026-12-20"}}')
         api = FakeApi(release=False)
@@ -803,7 +803,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(rows["a2"], {"entries": 1})
         self.assertNotIn("a3", rows)  # held with no previous count: no baseline (only the cap the next day)
         self.assertEqual(rows["a4"], {"entries": 9})  # --hold: not read, its baseline still carried
-        # Plan 5c Task 12 (§118, I-1 (c)): a suricata-et source's filtered count is kept next to its entries, also
+        # Plan 5c Task 12 (I-1 (c)): a suricata-et source's filtered count is kept next to its entries, also
         # when it is held.
         rows = json.loads(pl.load_source_counts(
             self.dir, doc, ("source et entries=2 skipped=1 filtered=30\nsource e2 entries=4 skipped=0 filtered=0\n"
@@ -831,7 +831,7 @@ class PublishTests(unittest.TestCase):
         return api, self.go(api, *self.previous(live))
 
     def test_publish_lists_accepts_withheld_manifest(self):
-        # Decisions-7 §115.1 (a)+(b): a manifest that withholds a kind (a permission hold under its floor) publishes
+        # A manifest that withholds a kind (a permission hold under its floor) publishes
         # without it, and the same run, after the new manifest and signature, deletes that kind's files and the
         # attached copy of its sources from the live release, then lists the release again.
         api, (code, out, err) = self.withheld_run()
@@ -862,7 +862,7 @@ class PublishTests(unittest.TestCase):
                              [])
 
     def test_withheld_kind_still_served_fails_the_run_and_the_next_start_names_it(self):
-        # §115.1 (b): a file of a withheld kind still downloadable after the run is a red run that names it, and the
+        # A file of a withheld kind still downloadable after the run is a red run that names it, and the
         # next run's start check names it again (and that run deletes it).
         api, (code, out, err) = self.withheld_run(keep_on_delete={"trackers-cccccccccccccccc.kfl"})
         self.assertEqual(code, 1, err)
@@ -891,7 +891,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(pl.served_defects(m, assets[1:]), [])
 
     def test_release_notes_carry_live_release_hits_by_hash(self):
-        # Plan 5c Task FP-4 (§66.3.6): the live check's matches, added to the build's report by
+        # Plan 5c Task FP-4: the live check's matches, added to the build's report by
         # check_live_release.py notes, go to the notes as list, rule and truncated hash; a malformed line is dropped.
         doc = json.loads((self.dir / "manifest.json").read_bytes())
         report = "live-release-hit phishing rule=3 sha256=0123456789ab\nlive-release-hit phishing rule=3 " \
@@ -903,7 +903,7 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(pl.LIVE_NOTE_HEADER, pl.release_notes("o/r", doc, REPORT.encode()))
 
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
-        # Plan 5c Task FP-3, with counsel's texts (textos-FP-3 §1-§2): every held source and every withheld kind is
+        # Plan 5c Task FP-3, with counsel's texts: every held source and every withheld kind is
         # named with the same neutral text whatever the reason (T-HOLD-1, T-HOLD-3, T-WITHHELD-1), then T-HOLD-2
         # once; a growth alarm without previous counts is said apart. build.out says `held <id>`, never why.
         doc = json.loads((self.dir / "manifest.json").read_bytes())
@@ -1206,7 +1206,7 @@ class OutputLicenceTests(unittest.TestCase):
             self.assertIn("«%s»" % squash(sentence), section, lic)
             self.assertIn("AAAA-MM-DD", sentence, lic)
             self.assertNotIn("  ", sentence)
-        # §18.1 (m-4): the copyleft-list sentences say what the source asset really holds (no build script inside).
+        # M-4: the copyleft-list sentences say what the source asset really holds (no build script inside).
         for lic in ("CC-BY-SA-4.0", "GPL-3.0-only"):
             sentence = pl.MODIFICATION_SENTENCES[lic]
             self.assertIn("(the list as text, the downloaded files of its copyleft sources, and BUILD.json, which "
@@ -1417,7 +1417,7 @@ class MakeSourcesTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([files["trackers"], name,
                                                                             "manifest.json"]))
         self.assertIn(name, out)
-        self.assertNotIn("g.example", out + err)  # counts only, never an entry (R-143)
+        self.assertNotIn("g.example", out + err)  # counts only, never an entry
         import tarfile
         with tarfile.open(self.out / name, "r:gz") as tf:
             got = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
@@ -1682,7 +1682,7 @@ class Server:
                         self.send_response(404)
                         body = b""
                     elif self.command == "GET" and path.endswith("/assets"):
-                        # The uploads so far (the end check of decisions-7 §115.1 (b) lists the release again).
+                        # The uploads so far (the end check lists the release again).
                         self.send_response(200)
                         body = json.dumps([{"id": i, "name": n, "state": "uploaded", "size": 0}
                                            for i, n in enumerate(outer.uploaded)]).encode()

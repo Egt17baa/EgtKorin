@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review NR3-4 (director decisions-7 §15.5), on a virtual clock: a phone asleep for hours. The monotonic clock
+ * Review NR3-4, on a virtual clock: a phone asleep for hours. The monotonic clock
  * (`elapsedRealtime`) counts the sleep, the host's `delay` does not. Never «complete» over a re-walk older than two
  * periods; the publish that finds the bound passed asks for a re-walk at once; a one-minute tick is the backstop.
  */

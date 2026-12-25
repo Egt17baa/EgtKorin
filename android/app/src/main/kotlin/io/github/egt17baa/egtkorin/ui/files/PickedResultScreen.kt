@@ -168,7 +168,7 @@ private fun Details(
                 .orEmpty()
         ApkSections(level, apkReasons, trackers, null)
     }
-    // Decisions-7 §43.4 (D-4): a file read empty says it under its own title, never with the failures.
+    // D-4: a file read empty says it under its own title, never with the failures.
     if (decision != null && decision.issues.isNotEmpty() && !FileLimits.readEmpty(verdict, status, decision.issues)) {
         val hashOnly = FileTexts.hashOnly(decision.issues)
         val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })

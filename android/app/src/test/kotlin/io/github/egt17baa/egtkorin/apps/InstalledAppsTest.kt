@@ -267,7 +267,7 @@ class InstalledAppsTest {
     }
 
     /**
-     * Director decisions 6 §3.4/§10: where AppOps will not answer about another app (Android 8 threw
+     * Where AppOps will not answer about another app (Android 8 threw
      * «UPDATE_APP_OPS_STATS» from `checkOpNoThrow`; on 14+ `checkOperation` no longer asks for it, and any other
      * exception from the call is the same case), the overlay is «unknown», never «no»: the fact is null and the row's
      * reasons (ScanRows stores `RiskScorer.score(facts).reasons`) keep OVERLAY from the requested permission.

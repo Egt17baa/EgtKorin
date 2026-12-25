@@ -28,7 +28,7 @@ data class InstallerSigner(
 
 /**
  * Installers that count as a known store (spec Plan 5a §10), and the rule that decides when the recorded name may be
- * believed (director decisions 8, §1). Provenance of each name and pin in docs/android.md, "Antivirus de apps
+ * believed. Provenance of each name and pin in docs/android.md, "Antivirus de apps
  * (Plan 5a)". Anything else (no installer, the system package installer, a browser, a file manager, adb) is
  * [InstallOrigin.UNKNOWN].
  */

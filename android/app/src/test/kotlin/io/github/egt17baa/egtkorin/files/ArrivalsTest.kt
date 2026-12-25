@@ -8,7 +8,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Director decisions-7 §40.1 (R-108, the twin): what [Arrivals] holds by itself. An arrival one file cannot explain,
+ * The twin: what [Arrivals] holds by itself. An arrival one file cannot explain,
  * and a name a listing doubted, which only a listing that started after the doubt settles.
  */
 class ArrivalsTest {

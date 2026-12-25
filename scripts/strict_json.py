@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""JSON read as korin (serde_json) reads it, at the JSON level only (decisions-7 §18.4, §20.1).
+"""JSON read as korin (serde_json) reads it, at the JSON level only.
 
 Python's json module accepts what korin refuses: a UTF-8 BOM (on bytes), a repeated key (the last one wins), NaN and
 Infinity, a number too large for a double (1e400 reads as inf, a 400-digit integer as an int; serde_json refuses

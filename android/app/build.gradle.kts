@@ -36,7 +36,7 @@ val abis: List<String> =
 
 // Release version, from the tag in .github/workflows/release.yml (scripts/release_version.py); local builds
 // get the defaults. versionCode = major*10000 + minor*100 + patch.
-// CI only (director decisions-7 §26.3, R-108): the debug build made not debuggable, so that CheckJNI is off as in what
+// CI only: the debug build made not debuggable, so that CheckJNI is off as in what
 // ships, for the real-time matrix's non-UTF-8 name probe. Never set for a build that is published.
 val e2eNotDebuggable: Boolean = providers.gradleProperty("egtkorin.e2eNotDebuggable").isPresent
 val appVersionName: String = providers.gradleProperty("egtkorin.versionName").orElse("0.0.0-dev").get()
@@ -435,7 +435,7 @@ abstract class FetchListsSnapshot : DefaultTask() {
                         ),
                     )
                     addAll(listOf("--legal-out", legalDir.get().asFile.path))
-                    // Until the APK release attaches the source assets (R-145, Plan 5c Task 25 Step 4), a copyleft list
+                    // Until the APK release attaches the source assets (Plan 5c Task 25 Step 4), a copyleft list
                     // fails the build: «su fuente se adjunta» on the Licencias screen is never false.
                     add("--refuse-copyleft")
                     if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))

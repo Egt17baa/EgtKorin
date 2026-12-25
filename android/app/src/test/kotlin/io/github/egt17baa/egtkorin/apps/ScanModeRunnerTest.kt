@@ -178,7 +178,7 @@ class ScanModeRunnerTest {
             assertTrue(runner.run(ScanMode.CHANGES))
 
             assertEquals(listOf("changedSince(0)", "reconcile", "write"), calls)
-            // Stored as unknown: the next run reconciles again (director decisions 4, other concern 2).
+            // Stored as unknown: the next run reconciles again (other concern 2).
             assertEquals(0 to null, cursor.state.value.sequence to cursor.state.value.bootCount)
         }
 
@@ -383,7 +383,7 @@ class ScanModeRunnerTest {
             assertEquals(listOf(setOf("admin")), queue.rescored)
         }
 
-    // ---- CHANGES and RECONCILE before the first scan (director decisions 4, Task 11 fix round 1) ----
+    // ---- CHANGES and RECONCILE before the first scan (Task 11 fix round 1) ----
 
     private fun app(
         name: String,

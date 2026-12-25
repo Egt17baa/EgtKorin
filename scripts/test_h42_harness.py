@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §42.2 and §42.3, the harness lane, read in the instrumented tests and the other app's source
+"""The harness lane, read in the instrumented tests and the other app's source
 (they run on a device only): each fix of the facts run b26a714 pinned where it lives, so a later edit cannot drop it
 in silence. The scripts' own behaviour is run in test_look_rows.py and test_realtime_matrix_h42.py."""
 import re
@@ -46,7 +46,8 @@ class DropperOutcomeTest(unittest.TestCase):
 class LookerAnswerTest(unittest.TestCase):
     """H-2: the looker's answer for 6 050 names was larger than a binder transaction, `looker_state` returned null,
     and the `finally`'s `looker_stop` failed the same way and replaced the first failure; settle() and the rows dump
-    never ran (§36.2 not judged). The state comes back in pieces, the first failure surfaces, rows are dumped before
+    never ran (the stuck files not judged). The state comes back in pieces, the first failure surfaces, rows are dumped
+    before
     the looker stops, and the other app logs the size of every answer."""
 
     def test_the_other_app_answers_the_names_in_pieces(self):
@@ -104,7 +105,7 @@ class CaseFileTest(unittest.TestCase):
 
 class ClaimWaitTest(unittest.TestCase):
     """H-8, H-9: a recovery that meets a folder changed within X defers it and the watch reads PARTIAL for up to 3 s,
-    as designed (§25.3.4). The two tests wait for the claim, bounded, as row 7 does; the product does not change."""
+    as designed. The two tests wait for the claim, bounded, as row 7 does; the product does not change."""
 
     def test_the_crash_test_waits_for_the_watchs_mode(self):
         body = fun(E2E, "    fun analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive(")
@@ -121,13 +122,13 @@ class ClaimWaitTest(unittest.TestCase):
         self.assertLess(handled.index("notice_recorded_ms="), handled.index("awaitBack("))
 
     def test_row_11_judges_the_first_claim_before_its_own_notice(self):
-        """Director decisions-7 §142.4: a notice would mend a folder left out before the row looks. Whole statements,
+        """A notice would mend a folder left out before the row looks. Whole statements,
         in order and with nothing between them, so that neither a branch nor a walk asked for earlier slips in."""
         body = fun(MATRIX, "    fun row11_messaging_folders() =")
         self.assertIn("            val folders = MESSAGING.map { prepareFolder(it) }\n"
                       "            startWatch { first -> assertNoFolderUnwatched(first, folders) }\n            // ", body)
         judge = fun(MATRIX, "        fun assertNoFolderUnwatched(")
-        self.assertIn("            val deaf = folders.filterNot(InotifyProbe::watching)\n"  # the kernel first (§145.7)
+        self.assertIn("            val deaf = folders.filterNot(InotifyProbe::watching)\n"  # the kernel first
                       "            val unwatched = folders.filter { it.path !in first.folders }\n", judge)
         for what in ("unwatched", "deaf"):
             self.assertRegex(judge, r"\n            assertTrue\(\n[^\n]*\n                %s\.isEmpty\(\),\n            \)" % what)
@@ -140,7 +141,7 @@ class ClaimWaitTest(unittest.TestCase):
                                       "        }\n        return read"))
 
     def test_row_7_waits_for_what_the_watch_records_of_the_delete(self):
-        """Director decisions-7 §139.3: never the claim from before the delete."""
+        """Never the claim from before the delete."""
         body = fun(MATRIX, "    fun row07_folder_deleted_and_recreated() =")
         self.assertLess(body.index("deleteAndAwaitBack(dir)"), body.index("arrive {"))
         steps = fun(MATRIX, "        fun deleteAndAwaitBack(")
@@ -179,7 +180,7 @@ class MediaReadsTest(unittest.TestCase):
 
 
 class StuckRestartTest(unittest.TestCase):
-    """§42.1, the device check for P-1: the rows of stuck_watched's folder again, dumped by a new EgtKorin process
+    """The device check for P-1: the rows of stuck_watched's folder again, dumped by a new EgtKorin process
     that has started, watched and passed over the folder."""
 
     def test_a_new_process_passes_and_dumps_the_same_folders_rows(self):

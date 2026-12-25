@@ -198,7 +198,7 @@ pública). Para leer QR invertidos con `QRCodeMultiReader` hay que hacer una seg
 `BinaryBitmap(HybridBinarizer(source.invert()))`: `LuminanceSource.invert()` es pública y es lo que usa
 `BinaryBitmap.invert()` por dentro, así que es la opción más simple. También vale
 `BinaryBitmap(HybridBinarizer(InvertedLuminanceSource(source)))` (`InvertedLuminanceSource` es pública). Esto no
-añade dependencias; es un cambio de diseño de la Tarea 21 que se lleva al director.
+añade dependencias; es un cambio de diseño de la Tarea 21 que se lleva a revisión.
 
 ## 3. Photo Picker
 

@@ -39,10 +39,10 @@ internal fun hexOf(bytes: ByteArray): String = bytes.joinToString("") { "%02x".f
 internal fun sha256Hex(bytes: ByteArray): String = hexOf(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 /**
- * The lists of the link checker's tests (Plan 5c Task 24; director decisions-7 §68.2, §38.5): the ones CI made in this
+ * The lists of the link checker's tests (Plan 5c Task 24): the ones CI made in this
  * run (`scripts/make_test_lists.py`), signed with its throwaway key and bundled in this APK, and a made-up public
  * suffix list added here. The suffix list cannot come in the APK: the build refuses copyleft lists
- * (`--refuse-copyleft`, R-145) and PSL data is always MPL-2.0. As `E2eEicarList` does, [install] copies the active
+ * (`--refuse-copyleft`) and PSL data is always MPL-2.0. As `E2eEicarList` does, [install] copies the active
  * generation into a new one of the app's own store and moves the pointer there; [restore] moves it back and deletes the
  * copy. Test APK only: nothing in the product installs an unverified list, and no clock is faked.
  */
@@ -104,7 +104,7 @@ internal class E2eCheckLists(
     }
 
     /**
-     * §68.2: called before any claim of «Sin coincidencias» or a plain «Precaución». The installed lists are the ones
+     * Called before any claim of «Sin coincidencias» or a plain «Precaución». The installed lists are the ones
      * CI made in this run (verified with its throwaway key, the only one of this APK) and current; if not, the failure
      * says which. Without it a test could pass with the published lists, or go red only because days went by.
      */

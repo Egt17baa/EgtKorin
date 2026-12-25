@@ -47,7 +47,7 @@ FORMAL_ROUTE = "seguridad.egt17baa@gmail.com"
 # T1..T9 of counsel's round 3, §4.3, in order; the texts themselves are read from docs/legal/textos-avisos.md.
 TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "listed_facts", "left_lists",
          "still_listed_closed", "lists_unreadable")
-# T6m and T8m (counsel's text for a kind formed from several sources, director §114.1), T9's closing paragraph,
+# T6m and T8m (counsel's text for a kind formed from several sources), T9's closing paragraph,
 # counsel's T9b, its closing and T5p (a publication read that cannot answer; a name only in a «Precaución» list) and
 # counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
 OTHER_TEXTS = ("listed_facts_multi", "still_listed_closed_multi", "lists_unreadable_closed", "lists_inconclusive",
@@ -66,7 +66,7 @@ RELISTED_DAYS = 7
 # Python's idna codec is IDNA 2003 (transitional: «faß.de» → «fass.de»); korin-core's UTS-46 is not. A name with
 # one of these characters would be checked as another name than the engine sees: malformed (T1).
 IDNA_DEVIATIONS = ("\u00df", "\u1e9e", "\u03c2", "\u200c", "\u200d")
-MAX_BODY = 8192  # bytes: the form's own text is far below; anything longer is not the form (§65.4)
+MAX_BODY = 8192  # bytes: the form's own text is far below; anything longer is not the form
 MAX_SMALL = 1 << 20  # manifest.json and source-counts.json
 MAX_LIST = 64 << 20
 
@@ -93,7 +93,7 @@ TICK = ("Entiendo que este aviso es público, que la respuesta es automática y 
 LIST_NAMES = {"phishing": ("phishing", "phishing"), "malware": ("malware", "malware"),
               "ads": ("anuncios", "ads"), "trackers": ("rastreadores", "trackers")}
 # Danger kinds name the one source that lists a name; a second source in them needs the publication to say which
-# source lists each name (director §114.1, condition (A)): until then, a danger kind with several sources is T9b.
+# source lists each name (condition (A)): until then, a danger kind with several sources is T9b.
 DANGER_KINDS = ("phishing", "malware")
 # The project's own list of a kind, as `korin lists build` writes it in the manifest (docs/formats.md): known by
 # this fixed URL, never by a name. In `<fuentes>` it is counsel's fixed line, with no route.
@@ -504,7 +504,7 @@ def lookup(release, name, vias):
     for counsel's T5p (no kind withheld, every blocking kind published, in none of them, in exactly one «Precaución»
     list); UNKNOWN otherwise: a withheld kind (amendment 67: the source may still list it), a name in both
     «Precaución» lists or in one of a publication without every blocking kind, a danger kind with several sources
-    (which of them lists the name is not known: §114.1 (A)), a kind whose one source is the project's own list (never
+    (which of them lists the name is not known), a kind whose one source is the project's own list (never
     named as a source)."""
     found = []
     for kind in LIST_NAMES:
@@ -599,7 +599,7 @@ def read_marker(comment):
 def reply(tid, values, pairs=(), state=None):
     """A T text: Spanish, its automatic line, English, its automatic line (rules 4.1.5 and 4.1.7). With pairs, the
     text is repeated for each list (rule 4.1.3): with its one source, or, formed from several, as T6m/T8m with
-    every source of the manifest in `<fuentes>` (director §114.1)."""
+    every source of the manifest in `<fuentes>`."""
     out = [] if state is None else [marker(state)]
     for lang in ("es", "en"):
         rows = pairs or [None]

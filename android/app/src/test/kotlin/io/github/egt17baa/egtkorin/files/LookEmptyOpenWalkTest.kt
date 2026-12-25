@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review I-1 and m-3 of the look round (the reviewer's probe, adopted), as director decisions-7 §33.1 and §32.1 now
+ * Review I-1 and m-3 of the look round (the reviewer's probe, adopted), as the rules now
  * say: a file whose `CREATE` was heard and that was never written, closed or not, is not looked up by the watcher's
  * walk (a refresh is the one before every recovery); what the gate knew before the watch started is forgotten; a start
  * looks each other file up once; and a move in onto the name lets it be looked up (m-2: [LookGate.event] from the
@@ -78,7 +78,7 @@ class LookEmptyOpenWalkTest {
 
         val coverage = watcher().start()
 
-        // §35.2: the start's stop is a gap; the name is unvouched, not «any other file».
+        // The start's stop is a gap; the name is unvouched, not «any other file».
         assertEquals("looked up by the start's walk", 0, looked.count { it == held })
         assertTrue(quiet.unvouched(held.path))
         assertTrue("behind while unvouched: $coverage", coverage.behind)
@@ -110,6 +110,6 @@ class LookEmptyOpenWalkTest {
         checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, closed.name)
 
         assertTrue("MOVED_TO: another file at the name", quiet.mayLookAgain(held.path, periodic = false))
-        assertTrue("§35.1: closed, MODIFY heard or not", quiet.mayLookAgain(closed.path, periodic = false))
+        assertTrue("Closed, MODIFY heard or not", quiet.mayLookAgain(closed.path, periodic = false))
     }
 }

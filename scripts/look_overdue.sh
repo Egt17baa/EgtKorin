@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-# Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation in its own job, API 34 and 37.2 only, on an
+# The `overdue` observation in its own job, API 34 and 37.2 only, on an
 # emulator already booted. On a clean install: the Files card in the first minutes under «Tiempo real», after
 # 46 minutes of forced idle and how long its gap takes to clear, and any notification (LookOracleTest#overdue, about
-# 70 minutes), once the first full pass is done (§33.7). It fails when the observation did not run (no «OK (1 test)» or
+# 70 minutes), once the first full pass is done. It fails when the observation did not run (no «OK (1 test)» or
 # no `rt8 look overdue` line) or ran with the first pass not done, so that a lost observation is seen; and it judges one
-# thing of the app (decisions-7 §38.1, R-115): the card must not read overdue within a minute (device monotonic time,
+# thing of the app: the card must not read overdue within a minute (device monotonic time,
 # `el_ms`) after a 15-minute check that ran (`check_ran stamp_el_ms`); no check seen means that is unjudged, a failure
 # too. Ends by itself before the job's
 # limit (JOB_START_EPOCH, JOB_LIMIT_MIN), so the artifact step runs.
@@ -53,19 +53,19 @@ kill "$logcat_pid" 2>/dev/null || true
 wait "$logcat_pid" 2>/dev/null || true
 { grep -oE 'rt8 look overdue .*' "$out/trace-look-overdue.txt" || true; } | tee -a "$look_file"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### overdue observation (decisions-7 §26.5)"; echo; echo '```'; cat "$look_file"; echo '```'; } \
+  { echo "### overdue observation"; echo; echo '```'; cat "$look_file"; echo '```'; } \
     >> "$GITHUB_STEP_SUMMARY"
 fi
 if ! grep -Eq '^OK \([0-9]+ tests?\)' <<<"$text" || ! grep -q 'rt8 look overdue ' "$look_file"; then
   echo "::error::the overdue observation did not run to its end (instrument-overdue.txt)"
   exit 1
 fi
-# Director decisions-7 §33.7: observed with the first full pass pending, the card never gets to its overdue line.
+# Observed with the first full pass pending, the card never gets to its overdue line.
 if ! grep -q 'rt8 look overdue first_pass done=yes' "$look_file"; then
   echo "::error::the first full pass did not end before the observation; the card's overdue line is unobserved"
   exit 1
 fi
-# Director decisions-7 §38.1 (R-115): the card never reads overdue in the minute after a check. Review m-2: its state is
+# The card never reads overdue in the minute after a check. Review m-2: its state is
 # judged, not only its changes: the card the test read with the new stamp (`el_ms`, `card` on the check line), and every
 # line it logged from then until a minute after the stamp. A check line with no time or card, or first seen more than a
 # minute after its stamp (none of its minute observed), is unjudged, a failure. A check from before the observation
@@ -100,6 +100,6 @@ early="$(awk '
 ' "$look_file" "$look_file")"
 if [ -n "$early" ]; then
   echo "$early"
-  echo "::error::the card read overdue within a minute after a check that ran (R-115)"
+  echo "::error::the card read overdue within a minute after a check that ran"
   exit 1
 fi

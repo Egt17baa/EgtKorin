@@ -25,7 +25,7 @@ import io.github.egt17baa.egtkorin.scan.LiveQrResult
 @Suppress("TooManyFunctions") // One mapping per kind of code the screen shows.
 object CheckTexts {
     /**
-     * «Copiar enlace limpio» beside a complete «Precaución» (§63.1 note 7): counsel's ruling of Task 19, opinion of
+     * «Copiar enlace limpio» beside a complete «Precaución»: counsel's ruling of Task 19, opinion of
      * 2026-12-20 §6 — `false`: next to «Precaución», «enlace limpio» can read as «the link is fine».
      */
     const val COPY_CLEAN_ON_CAUTION: Boolean = false
@@ -52,7 +52,7 @@ object CheckTexts {
         return link.cleanStatus == CLEANED && link.cleanUrl != null && outcome.isCompleteFor(link) && levelAllows
     }
 
-    /** The fixed order of the signals on screen (amendment 73, §93.3): the pattern is said first. */
+    /** The fixed order of the signals on screen (amendment 73): the pattern is said first. */
     val SIGNAL_ORDER: List<String> =
         listOf(
             "list_phishing",
@@ -136,7 +136,7 @@ object CheckTexts {
             "qr_premium_number" to R.string.check_signal_qr_premium_number,
             "brand_named_elsewhere" to R.string.check_signal_brand_named_elsewhere,
             "brand_in_path" to R.string.check_signal_brand_in_path,
-            // §96.1.7: always this one sentence; its part is never shown.
+            // Always this one sentence; its part is never shown.
             "asks_action" to R.string.check_signal_asks_action,
         )
 
@@ -288,7 +288,7 @@ object CheckTexts {
 
             LiveQrResult.NoPermission -> R.string.check_qr_no_camera_permission
 
-            // No camera at all too: it says why, and offers the image (director §131.2).
+            // No camera at all too: it says why, and offers the image.
             LiveQrResult.NoCamera, LiveQrResult.CameraError -> R.string.check_qr_camera_failed
 
             LiveQrResult.TooLarge -> R.string.check_qr_too_large

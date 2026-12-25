@@ -187,7 +187,7 @@ private fun AccessAndWatch(
 
 /**
  * The watch line says it is delayed, with the files waiting, instead of [watchText]; never over an overdue 15-minute
- * check, which comes first (director decisions-7 §27.2).
+ * check, which comes first.
  */
 fun delayedLineShown(files: FilesModuleState): Boolean = files.watchDelayed && !files.periodicOverdue
 
@@ -197,7 +197,7 @@ fun delayedLineShown(files: FilesModuleState): Boolean = files.watchDelayed && !
  */
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
-        // §27.2: the 15-minute check is the watch's own net; while it is overdue no line says real time.
+        // The 15-minute check is the watch's own net; while it is overdue no line says real time.
         WatchMode.REALTIME -> {
             if (files.periodicOverdue) R.string.files_watch_periodic_overdue else R.string.files_watch_realtime
         }
@@ -288,7 +288,7 @@ private fun FullScanCard(
 /**
  * The full scan in words: running (files gone through), waiting (a pass half done), or the last pass that reached
  * its end, with «Sin coincidencias» only when it went through everything and found nothing (said of what was
- * analysed, with their count, while files read empty are stored: decisions-7 §43.3); then why it did not.
+ * analysed, with their count, while files read empty are stored); then why it did not.
  */
 @Composable
 private fun fullScanLines(files: FilesModuleState): List<String> =
@@ -321,7 +321,7 @@ private fun fullScanLines(files: FilesModuleState): List<String> =
         fullIncompleteTexts(files).forEach { add(stringResource(it)) }
     }
 
-/** Decisions-7 §43.3 (I-3): «Sin coincidencias» said of what was analysed, with the [n] files read empty counted. */
+/** I-3: «Sin coincidencias» said of what was analysed, with the [n] files read empty counted. */
 @Composable
 private fun noMatchWithReadEmpty(n: Int): String = pluralStringResource(R.plurals.files_full_no_match_read_empty, n, n)
 

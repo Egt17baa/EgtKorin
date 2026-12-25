@@ -12,7 +12,7 @@ import org.junit.Test
 
 /**
  * Plan 5c Task 20: [CheckReportParser] never trusts the engine's report (Invariant 1): whatever it does not know, or
- * cannot read, is never «Sin coincidencias», and a «Precaución» of an incomplete check says so in its heading (§63.2).
+ * cannot read, is never «Sin coincidencias», and a «Precaución» of an incomplete check says so in its heading.
  */
 class CheckReportTest {
     // --- report builders (the engine's JSON, docs/formats.md «Informe») ----------------------------------------
@@ -55,7 +55,7 @@ class CheckReportTest {
             """"more":$more,"qr":$qr,"items":${list(items)}$tail}"""
     }
 
-    /** A complete check with one shortener link: «Precaución» on its own, the base of every §63.2 case. */
+    /** A complete check with one shortener link: «Precaución» on its own, the base of every incomplete case. */
     private fun shortenerItem(issues: List<String> = emptyList()) =
         item(
             level = "caution",
@@ -295,7 +295,7 @@ class CheckReportTest {
         }
     }
 
-    // --- §63.2: «Precaución» of an incomplete check is «No se pudo comprobar del todo» --------------------------
+    // --- «Precaución» of an incomplete check is «No se pudo comprobar del todo» --------------------------
 
     @Test
     fun complete_caution_is_plain_caution() {
@@ -390,7 +390,7 @@ class CheckReportTest {
         assertEquals(CheckLevel.DANGER, parse(report("danger", items = listOf(danger), notes = listOf("zz"))).level)
     }
 
-    // --- the QR (amendments 71 and §89.3) -----------------------------------------------------------------------
+    // --- the QR (amendment 71) -----------------------------------------------------------------------
 
     /** Review of Task 22, C-1: the engine's own word on a raw content that may hold a wifi password. */
     @Test
@@ -509,7 +509,7 @@ class CheckReportTest {
         assertEquals("cleaned", link.cleanStatus)
     }
 
-    // --- R-04: every code the engine sends has a Kotlin mapping ------------------------------------------------
+    // --- Every code the engine sends has a Kotlin mapping ------------------------------------------------
 
     @Test
     fun every_engine_code_has_a_kotlin_mapping() {
@@ -584,7 +584,7 @@ class CheckReportTest {
                 """"allowed_by_user":false,"clean":{"status":"not_cleaned","url":null,"removed":[]}}],"notes":[]}"""
 
         /**
-         * docs/formats.md, «Códigos del informe», copied row by row (R-04), plus `asks_action` (Task 10b commit 3,
+         * docs/formats.md, «Códigos del informe», copied row by row, plus `asks_action` (Task 10b commit 3,
          * amendment 73), which the plan names before its row lands in the table.
          */
         val ENGINE_CODES: List<Pair<String, String>> =

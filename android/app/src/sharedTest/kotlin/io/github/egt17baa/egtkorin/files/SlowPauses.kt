@@ -3,7 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 /**
- * Row 3b's check that its two pauses happened (director decisions 7 §18.2; review-mx2 m1, review-mx3 m-a): without
+ * Row 3b's check that its two pauses happened (review-mx2 m1, review-mx3 m-a): without
  * them the row is rows 1 and 3 again and proves nothing more. Plain numbers, proven on the JVM (`SlowPausesTest`);
  * `RealtimeMatrixTest.row03b_slow_download` feeds it what the writer and the loopback server measured.
  */

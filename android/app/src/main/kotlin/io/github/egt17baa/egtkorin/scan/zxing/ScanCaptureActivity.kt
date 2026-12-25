@@ -31,8 +31,8 @@ import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_NO_PERMISSION
 import com.google.zxing.client.android.R as ZxingR
 
 /**
- * The live camera QR capture, the only activity of the `:scan` process (Plan 5c Task 21b, design A of decisions-7
- * §92.2). Not exported; started only by [ZxingLiveQrScan]. The camera is opened in `onResume` and released in
+ * The live camera QR capture, the only activity of the `:scan` process (Plan 5c Task 21b, design A).
+ * Not exported; started only by [ZxingLiveQrScan]. The camera is opened in `onResume` and released in
  * `onPause` by the library's manager.
  */
 class ScanCaptureActivity : Activity() {

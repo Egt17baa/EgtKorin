@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Fix round 2 of the hz harness round (rereview-hz-1.md):
+"""Fix round 2 of the hz harness round:
 
 - NI-1: a save_as row not the lower file's bytes with no stuck file in the listing is told apart by the case's own
   `modify_read_empty=N`: N > 0, a file stuck during the case and healed before the listing, is harm; a known 0 is
@@ -39,7 +39,7 @@ def with_mre(value):
 
 class HealedHarmTest(unittest.TestCase):
     def test_a_file_read_empty_during_the_case_is_harm(self):
-        # Director decisions-7 §57.3 H5: harm when the empty read came after the file's write (stuck, then healed);
+        # Harm when the empty read came after the file's write (stuck, then healed);
         # the in-window reads before it are no harm by themselves (test_hfix.H5SaveAsEmptyReadsTest).
         r = row(with_mre("3").replace("modify_read_empty=3", "modify_read_empty=3 modify_read_empty_after_write=3"))
         self.assertEqual(("fail", "product-harm"), (r.result, r.red))
@@ -71,8 +71,8 @@ class HealedHarmTest(unittest.TestCase):
             head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
             done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| PRODUCT red: harm or detection (decisions-7 §53.1) |", rows["save-as"])
-        self.assertIn("PRODUCT reds, to the director (decisions-7 §48.4, §53.1): save-as.", done.stdout)
+        self.assertIn("| PRODUCT red: harm or detection |", rows["save-as"])
+        self.assertIn("PRODUCT reds, for review: save-as.", done.stdout)
         self.assertEqual(1, done.returncode)
 
 
