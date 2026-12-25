@@ -30,6 +30,8 @@ jobs:
   core:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    # Forty-seven minutes on the runner; it can be much slower.
+    timeout-minutes: 120
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -121,8 +123,8 @@ jobs:
       # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
       # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. And the
       # last net (net.rs): no listed name in view, in any place of a text or of a QR code and however it is encoded,
-      # gives a good result. Ignored in debug builds, where a part of the three runs always; some fifteen minutes in
-      # release on 4 cores.
+      # gives a good result. Ignored in debug builds, where a part of the three runs always; thirty-two minutes on
+      # the runner, two thirds of this job.
       - name: the gate of plain writing and the last net, every sign and every code point (release)
         run: |
           set -euo pipefail
@@ -419,7 +421,7 @@ jobs:
   check-forms:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    # Some eleven minutes on 2 processors, and the build; a runner can be much slower.
+    # Two and a half minutes on the runner with the build; it can be much slower.
     timeout-minutes: 60
     steps:
       - name: checkout (sha256 repository)
