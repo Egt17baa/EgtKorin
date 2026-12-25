@@ -1265,7 +1265,7 @@ impl Entries {
 
     /// These lists as the build leaves them, and how many of the first `malware` entries are left: an
     /// entry with its subdomains above a name that is never blocked is in no list.
-    fn as_built(self, malware: usize) -> (Entries, usize) {
+    fn built(self, malware: usize) -> (Entries, usize) {
         let Entries { danger, never } = self;
         let is_kept = |(entry, kind): &(&str, MatchKind)| {
             let below = format!(".{entry}");
@@ -1784,7 +1784,7 @@ fn an_entry_above_a_name_that_is_never_blocked_is_only_in_a_fixed_row() {
         let drawn = Entries::any(&mut random);
         let all = drawn.danger.len();
         let first = drawn.danger[0];
-        let (built, malware) = drawn.as_built(1);
+        let (built, malware) = drawn.built(1);
         for (entry, kind) in &built.danger {
             let below = format!(".{entry}");
             let is_above = built.never.iter().any(|name| name.ends_with(&below));
@@ -1987,7 +1987,7 @@ fn breaks_anywhere(count: u64, in_escapes: bool, is_dense: bool) {
     in_parallel(&blocks, |block| {
         let mut random = Random((block + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
         let entries = Entries::any(&mut random);
-        let (entries, malware) = entries.as_built(random.below(2));
+        let (entries, malware) = entries.built(random.below(2));
         let (malware, phishing) = entries.danger.split_at(malware);
         let lists = lists_of(phishing, malware, &entries.never);
         let asked = Lists {
