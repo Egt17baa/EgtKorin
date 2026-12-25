@@ -249,7 +249,8 @@ object CheckReportParser {
     }
 
     /**
-     * The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. A report
+     * The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. With
+     * `report_too_large`, `more` counts cards of links that were checked: the engine names the unchecked ones. A report
      * that says `complete: false` and yet names no issue anywhere is not understood (review I-1): it gets
      * [REPORT_UNREADABLE], so that no link of it is complete or «Sin coincidencias» either.
      */
@@ -260,7 +261,7 @@ object CheckReportParser {
     ): List<String> {
         val seen = raw.issues + raw.links.flatMap { it.issues }
         val issues = raw.issues + missing.filter { it !in seen }
-        val more = listOf("too_many_items").takeIf { raw.more > 0 }.orEmpty()
+        val more = listOf("too_many_items").takeIf { raw.more > 0 && "report_too_large" !in raw.issues }.orEmpty()
         val old = listOf(LISTS_OLD).takeIf { age != ListsAgeState.CURRENT }.orEmpty()
         val global = (issues + more + old).distinct()
         val silent = !raw.complete && global.isEmpty() && seen.isEmpty()

@@ -346,6 +346,19 @@ class CheckReportTest {
     }
 
     @Test
+    fun cards_left_out_of_a_long_report_are_not_told_as_links_not_checked() {
+        val long = report("caution", false, listOf("report_too_large"), more = 201, items = listOf(shortenerItem()))
+        val cut = parse(long)
+        assertEquals(listOf("report_too_large"), cut.issues)
+        assertEquals(201, cut.more)
+        assertFalse(cut.complete)
+        val codes = listOf("too_many_items", "report_too_large")
+        val both = parse(report("caution", false, codes, more = 201, items = listOf(shortenerItem())))
+        assertEquals(codes, both.issues)
+        assertFalse(both.complete)
+    }
+
+    @Test
     fun caution_link_with_own_issue_is_incomplete_per_link() {
         val gap = shortenerItem(listOf("list_missing:hosting"))
         val other = item("caution", host = "otro.test", signals = listOf(signal("shortener", part = "otro.test")))
