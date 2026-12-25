@@ -1181,8 +1181,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `su 0 kill -9`; espera hasta 180 s a que el servicio vuelva en primer plano en un proceso nuevo y lo pasa con
   `-e e2eStickyService`). La pasada semanal comprueba que sigue de verdad: en cada mirada hasta el final la cuenta no
   baja de donde se paró y el inicio de la pasada es el mismo, y se la ve seguir más allá de ese punto (revisión I3).
+  También en su paso, `install_with_the_filter_off_is_analysed_without_opening_the_app` (`install`, con la ruta de la
+  APK objetivo en `-e e2eTargetApk`): con el filtro apagado, la vigilancia encendida y ninguna pantalla de EgtKorin
+  abierta, una app desinstalada pierde su fila y, instalada otra vez, vuelve a tenerla. Los trabajos del análisis de
+  apps se cancelan antes, así que solo lo puede haber dicho el receptor de paquetes (`PackageWatch`).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
-  catorce e imprime las medidas por API.
+  quince e imprime las medidas por API.
 - **`RealtimeMatrixTest`** (`files/`, cierre R15): la matriz que prueba el
   «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
@@ -3214,7 +3218,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   la APK de `build`, con `scripts/engine_smoke.sh`: exige que cada una de sus pruebas se haya ejecutado y pasado, y que
   la app solo confíe en las claves de `data/keys/`.
 - **Clases** (`app/src/androidTest/.../check/`): `CheckEndToEndTest` (campo, compartir, `PROCESS_TEXT`, nada guardado,
-  ninguna consulta DNS, orden y nombres para TalkBack), `QrEndToEndTest` (imágenes hostiles, `:analyzer` muerto, memoria),
+  ninguna consulta DNS, orden y nombres para TalkBack), `QrEndToEndTest` (imágenes hostiles, `:analyzer` muerto, memoria,
+  y `ordinary_photo_time_is_measured`: el tiempo de una foto corriente con un código, primero con `:analyzer` sin
+  arrancar y luego ya arrancado, en una línea `photo_qr_ms=…`, sin límite propio; una lectura que agota su plazo sale
+  como `agotado`),
   `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
   `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
   navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
@@ -3222,6 +3229,17 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   sí puede tenerlo, porque la tarjeta lo enseña; el registro da la versión del WebView y la cuenta de cada clase, y nombra
   los enlaces cuyo host no sale en un informe que sí enseña otros, `host_not_shown`, y los que tienen limpia la tarjeta de
   otro host, con ese host, `other_host_clean`) y `LiveScanEndToEndTest`.
+- **`WorkProfileTest`** (`filter/`; `what_is_seen_of_a_work_profile_is_measured`, el último paso, solo con
+  `-e e2eProfileApk <ruta>`). Crea un perfil de trabajo en el emulador, instala en él, y solo en él, la app auxiliar
+  (`e2e-writer.apk`) y registra una línea `work_profile dns=… app_listed=… file_seen=…`: si el filtro ve el DNS de ese
+  perfil, si su app sale en la lista de apps y si se ve un archivo suyo. Es una medida: ningún valor se exige, y una
+  imagen que no crea el perfil da `work_profile unavailable: …`. Lo único que falla es que quede un perfil de los que
+  creó esta prueba; uno ajeno ni se toca ni se cuenta como suyo.
+- **`ZxingCardsHostTest`** (prueba JVM, `app/src/test/.../check/`, con el motor real del equipo). Un lector de QR abre lo
+  que dan los analizadores de tarjetas de ZXing (`ResultParser`), que no siempre es lo que se lee a simple vista en el
+  texto. `app/src/test/resources/check/zxing-cards.tsv` tiene 258 tarjetas y lo que da para cada una ZXing core 3.5.4:
+  si ahí hay un nombre de una lista de peligro, el informe del mismo texto es «Peligro» o no está completo; las
+  corrientes salen completas y sin peligro. Una versión nueva de ZXing que lea alguna de otra forma falla aquí.
 - **«No hay enlaces que comprobar» y las excepciones de `HostParityTest`.** De cualquier enlace que Chromium abre, que
   no haya enlaces cuenta como un resultado limpio, y es un fallo. Hay dos excepciones, cada una por el texto exacto del
   enlace y por el host que le da Chromium (`AppAnswer` en `HostCorpus.kt`): `space_in_the_name`, diez enlaces con un

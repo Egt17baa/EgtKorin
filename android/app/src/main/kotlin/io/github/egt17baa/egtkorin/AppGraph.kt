@@ -29,13 +29,13 @@ import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.IsolatedTrackerAnalyzer
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
+import io.github.egt17baa.egtkorin.apps.PackageCollector
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.PackageWatch
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.apps.androidRootSignals
-import io.github.egt17baa.egtkorin.apps.collectPackageEvents
 import io.github.egt17baa.egtkorin.apps.followAppScanSetting
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.apps.sweepsOnPermissionRead
@@ -122,7 +122,6 @@ import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -275,19 +274,11 @@ class AppGraph(
 
     /** The one owner of the package receiver: the filter's service and the file watch's hold it while they run. */
     val packageWatch: PackageWatch by lazy {
-        PackageWatch(appContext, background, ::startPackageCollector, ::emitPackageEvent)
+        PackageWatch(appContext, background, packageCollector::start, ::emitPackageEvent)
     }
 
-    private val packageCollectorStarted = AtomicBoolean(false)
-
-    /**
-     * Once per process: [packageEvents] reach the app scanner from the moment this returns (undispatched, so it is
-     * subscribed by then: an event with no collector is lost). Each event is contained by the collector.
-     */
-    private fun startPackageCollector() {
-        if (!packageCollectorStarted.compareAndSet(false, true)) return
-        background.launch(start = CoroutineStart.UNDISPATCHED) { collectPackageEvents(packageEvents) { appScanner } }
-    }
+    /** [packageEvents] to the app scanner, once per process; each event is contained by the collector. */
+    private val packageCollector by lazy { PackageCollector(background, packageEvents) { appScanner } }
 
     /** What Android says about the installed apps: one instance, for the app scan queue and its background runs. */
     val installedApps: InstalledApps by lazy { AndroidInstalledApps(appContext) }
@@ -938,7 +929,7 @@ class AppGraph(
                 .distinctUntilChanged()
                 .collect { UpdateScheduler.schedule(appContext, it) }
         }
-        startPackageCollector()
+        packageCollector.start()
         background.launch {
             followAppScanSetting(
                 settings.stored,
