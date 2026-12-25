@@ -230,7 +230,10 @@ class QuarantineMessagesTest {
         rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
         rule.waitForIdle()
         deleted.complete(false)
-        waitDrawn("No se pudo borrar «$ONE_APK». Si sigue en la cuarentena, inténtalo de nuevo.")
+        waitDrawn(
+            "No se pudo borrar «$ONE_APK». Si sigue en la cuarentena, inténtalo de nuevo; " +
+                "si al móvil le queda poco espacio, libera algo antes.",
+        )
     }
 
     /** On the one screen where it was asked the answer is always said, an alert's file highlighted or not. */

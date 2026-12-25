@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -41,6 +42,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -425,6 +429,61 @@ class SaveAsRestoreTest {
         assertTrue("never deleted", documents.deleted.isEmpty())
         assertTrue(fs.documentFiles.getValue(document).exists())
         assertHeld()
+    }
+
+    /** An entry that can never be read does not keep its file from being deleted: it is told without a name, once. */
+    @Test
+    fun an_entry_that_cannot_be_read_is_told_without_a_name_and_its_file_can_be_deleted() {
+        val document = cutWith(CONTENT)
+        val entry = File(journal, ID)
+        assertTrue(entry.delete())
+        // A file that is there and whose reads fail.
+        Files.createSymbolicLink(entry.toPath(), Path.of("/proc/self/mem"))
+        assertThrows(IOException::class.java) { entry.readText() }
+
+        runBlocking { saveAs().settle() }
+
+        assertFalse(entry.exists())
+        assertEquals("said, without its name", listOf(""), told())
+        assertTrue(runBlocking { quarantine.delete(ID) })
+        assertEquals("the document is never touched", CONTENT, textOf(document))
+    }
+
+    /** An entry that could not be taken away is taken up by the next settle of the same process. */
+    @Test
+    fun an_entry_that_could_not_be_taken_away_is_tried_again_by_the_next_settle() {
+        val document = cutWith(CONTENT)
+        val entry = File(journal, ID)
+        val text = entry.readText()
+        var stuck = true
+        val q = quarantine
+        val save =
+            SaveAsRestore(
+                journal,
+                q::row,
+                q::restoreTo,
+                documents,
+                q::storedFile,
+                { name, uri ->
+                    notices().tell(NoticeKind.LEFT_BEHIND, name, uri.toString())
+                    // What is there now cannot be deleted: a folder with something in it.
+                    if (stuck && entry.delete()) File(entry, "in the way").mkdirs()
+                },
+                syncFolder = {},
+            )
+        runBlocking { save.settle() }
+        assertEquals("told, though its entry stays", listOf("saved.apk"), told())
+        assertFalse(runBlocking { quarantine.delete(ID) })
+        assertHeld()
+
+        assertTrue(entry.deleteRecursively())
+        entry.writeText(text)
+        stuck = false
+        runBlocking { save.settle() }
+        assertFalse("not tried again in this process", entry.exists())
+        assertEquals("said once", listOf("saved.apk"), told())
+        assertTrue(runBlocking { quarantine.delete(ID) })
+        assertEquals("the document is never touched", CONTENT, textOf(document))
     }
 
     /** The file is still held: its row `HELD` and its copy whole in the quarantine. */

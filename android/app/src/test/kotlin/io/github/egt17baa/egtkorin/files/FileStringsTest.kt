@@ -444,7 +444,11 @@ class FileStringsTest {
             named.forEach { assertTrue(it, FileScanRules.temporary("file$it")) }
         }
         assertTrue("no miran los archivos con un nombre temporal de descarga" in limit)
-        assertTrue("hasta que tienen su nombre definitivo" in limit)
+        assertTrue("hasta que tienen su nombre definitivo, ni los que están en la papelera de Android." in limit)
+        assertTrue(
+            "until they have their final name, nor at files in Android's trash." in
+                english.getValue("files_honest_limit"),
+        )
         assertTrue("si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar" in limit)
     }
 
@@ -540,8 +544,10 @@ class FileStringsTest {
                     ),
                 "quarantine_delete_failed_named" to
                     listOf(
-                        "No se pudo borrar «%1\$s». Si sigue en la cuarentena, inténtalo de nuevo.",
-                        "«%1\$s» could not be deleted. If it is still in the quarantine, try again.",
+                        "No se pudo borrar «%1\$s». Si sigue en la cuarentena, inténtalo de nuevo; " +
+                            "si al móvil le queda poco espacio, libera algo antes.",
+                        "«%1\$s» could not be deleted. If it is still in the quarantine, try again; " +
+                            "if the phone is low on space, free some first.",
                     ),
                 "quarantine_delete_unknown_named" to
                     listOf(

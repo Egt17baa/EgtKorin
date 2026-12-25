@@ -260,7 +260,15 @@ class SaveAsRestore(
 
     /** Settles one entry (see the class); false if left for later. */
     private suspend fun settleEntry(entry: File): Boolean {
-        val parsed = read(entry)
+        val parsed =
+            try {
+                read(entry)
+            } catch (e: IOException) {
+                safeLog("save as: journal entry unreadable", e)
+                // What it said is lost: told without a name if its row is still held. Left for ever, its file could
+                // never be deleted.
+                Triple(Uri.parse(UNREADABLE + entry.name), "", WRITTEN)
+            }
         if (parsed == null) return forget(entry)
         val (document, name, mark) = parsed
         return when (row(entry.name)?.state) {
@@ -439,6 +447,9 @@ class SaveAsRestore(
 
         /** The first line of a journal entry whose document was open for writing: told if never committed. */
         const val WRITTEN = "written"
+
+        /** The key of a notice whose entry could not be read: no document has it. */
+        const val UNREADABLE = "unreadable:"
         val MARKS = listOf(OPENING, WRITTEN)
         const val CALL_THREADS = 2
         const val CALL_BUDGET_MS = 30_000L

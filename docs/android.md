@@ -2334,7 +2334,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `quarantine_delete_failed_named`, y no se pierde nada) mientras el diario de «Guardar como» tenga una entrada de ese
     archivo (`SaveAsRestore.unsettled`): sin la fila, el repaso siguiente tomaría el documento por el archivo restaurado
     y nunca lo diría. Pasa si el aviso no se pudo guardar; en cuanto se guarda, se puede borrar. La comprobación está en
-    `Quarantine.delete`, así que vale para cualquiera que borre.
+    `Quarantine.delete`, así que vale para cualquiera que borre. Una entrada que no se puede leer se dice como una copia
+    sin nombre y se quita: si se quedara, ese archivo no se podría borrar nunca.
   - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede haber quedado
     una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal, renombrado, carpeta)
     **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
