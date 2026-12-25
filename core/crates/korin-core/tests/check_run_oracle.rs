@@ -17,8 +17,8 @@ use korin_core::filter::MatchKind;
 #[path = "support/check_oracle.rs"]
 mod check_oracle;
 use check_oracle::{
-    Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_card_of, has_no_suffix, host_of,
-    is_unseen, lists, path_fault, right_of, www_pair_of,
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_card_of, has_clean_piece,
+    has_no_suffix, has_open_end, host_of, is_unseen, lists, path_fault, right_of, www_pair_of,
 };
 
 /// Where the character is written.
@@ -387,6 +387,110 @@ fn a_sign_at_the_end_of_the_text_is_not_asked_in_the_card() {
         .any(|item| item.host.as_deref() == Some("ple"));
     assert!(!report.complete() || has_card, "{report:#?}");
     assert_eq!(faults("ple\u{BB}", frame, &[], &clean), []);
+}
+
+/// A sign that a browser changes into letters is part of the name also at the end of the text.
+#[test]
+fn a_sign_at_the_end_of_the_text_that_is_letters_is_asked_in_the_card() {
+    let clean = lists([]);
+    let frame = Frame {
+        before: "",
+        scheme: "https://",
+        user: "banco.test\t@\n",
+        after: "",
+    };
+    let name = "corto.ho\u{2121}";
+    assert_eq!(parse_host(name).expect("a host").ascii, "corto.hotel");
+    // The card of another site is not the one of the host that opens.
+    let other = check(&clean, "https://corto.ho");
+    assert!(has_card_of("corto.ho", frame, &other), "{other:#?}");
+    assert!(!has_card_of(name, frame, &other), "{other:#?}");
+    assert_eq!(faults(name, frame, &[], &clean), []);
+}
+
+/// An ignored sign where the script changes hides nothing: the name is cut there without it too, and a card says
+/// the whole host. Without that card, or with the cut in another place, a clean piece is a fault.
+#[test]
+fn a_piece_after_an_ignored_sign_is_clean_only_where_the_script_changes() {
+    let clean = lists([]);
+    for (scheme, sign) in [
+        ("https://", '\u{AD}'),
+        ("https://", '\u{200B}'),
+        ("www.", '\u{AD}'),
+    ] {
+        let frame = Frame {
+            before: "Entra en ",
+            scheme,
+            user: "",
+            after: " hoy",
+        };
+        let is_fault =
+            |name: &str, report: &CheckReport| has_clean_piece(name, frame, report, &clean);
+        let name = format!("ph{sign}\u{770B}ish.test");
+        let host = host_of(&name, frame, clean.psl().expect("the PSL loads"));
+        let report = check(&clean, &frame.text(&name));
+        let mut pieces = report.items.iter();
+        let piece = pieces.position(|item| item.text == "\u{770B}ish.test");
+        let piece = piece.expect("the piece has a card");
+        assert_eq!(report.items[piece].level, Level::NoMatch, "{report:#?}");
+        assert!(!report.complete() && host.is_some(), "{report:#?}");
+        assert_eq!(faults(&name, frame, &[], &clean), [], "{name:?}");
+
+        let mut no_whole = report.clone();
+        no_whole.items.retain(|item| item.host != host);
+        assert!(no_whole.items.len() < report.items.len(), "{report:#?}");
+        assert!(is_fault(&name, &no_whole), "{no_whole:#?}");
+
+        // The same card where the script does not change: the sign is one letter further.
+        let name = format!("phi{sign}sh\u{770B}.test");
+        let mut further = check(&clean, &frame.text(&name));
+        let mut card = report.items[piece].clone();
+        card.text = "sh\u{770B}.test".into();
+        further.items.push(card);
+        assert!(is_fault(&name, &further), "{further:#?}");
+    }
+}
+
+/// More letters glued to a last label that mixes them with ASCII: nobody can tell where the name ends, and no
+/// list has a site with such a suffix. The result is only never good.
+#[test]
+fn a_last_label_that_goes_on_in_the_text_is_only_never_good() {
+    let clean = lists([]);
+    let frame = Frame {
+        before: "\"",
+        scheme: "www.",
+        user: "",
+        after: "\u{770B}\u{770B}",
+    };
+    for name in ["x\u{BB}7", "\u{770B}3", "x.\u{770B}_3"] {
+        let host = parse_host(&format!("www.{name}")).expect("a host").ascii;
+        assert!(has_open_end(&host, frame), "{host}");
+        let listed = lists([(host.as_str(), MatchKind::Exact)]);
+        for lists in [&listed, &clean] {
+            let report = check(lists, &frame.text(name));
+            assert!(!report.complete(), "{name:?}: {report:#?}");
+        }
+        assert_eq!(faults(name, frame, &[&listed], &clean), [], "{name:?}");
+        // Of a name that ends there, the danger is asked.
+        let alone = Frame { after: "", ..frame };
+        assert!(!has_open_end(&host, alone), "{host}");
+        assert_eq!(faults(name, alone, &[&listed], &clean), [], "{name:?}");
+        // And of a result that does not know the danger, never good is asked too.
+        let other = Frame {
+            after: " hoy",
+            ..frame
+        };
+        assert_ne!(faults(name, other, &[&clean], &clean), [], "{name:?}");
+    }
+    // A suffix may have ASCII letters and others of the same script.
+    for host in [
+        "www.phish.test",
+        "www.xn--fiq228c.test",
+        "www.xn--fiqs8s",
+        "phish.verm\u{F6}gensberater",
+    ] {
+        assert!(!has_open_end(host, frame), "{host}");
+    }
 }
 
 /// A host that the standard refuses and that some browser opens is no good result after a user with breaks

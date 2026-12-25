@@ -13,12 +13,13 @@
 //! - **Danger from every reading** ([`Fault::Missed`]): the name as written is what a person copies
 //!   or a messaging app links, whatever is glued to it. With its host listed, the result is
 //!   «Peligro». So is what follows a sign or an escape inside the name ([`right_of`]). Of a host that
-//!   no list can have ([`has_no_suffix`]), it is only never good.
+//!   no list can have ([`has_no_suffix`], [`has_open_end`]), it is only never good.
 //! - **Clean only from the whole** ([`Fault::CleanPiece`]): with nothing listed, no item that says
 //!   «Sin coincidencias» ends at a valid escape or at a sign UTS-46 maps or ignores. When the
 //!   escapes make the whole no host for the URL Standard, nobody opens it and its pieces are
 //!   ordinary; but if an escape that hides a character of a name was cut, the result is not
-//!   complete.
+//!   complete. A piece may start after an ignored sign where the script changes, if a card says the whole
+//!   host ([`starts_where_the_script_changes`]).
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
 //!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
@@ -452,15 +453,29 @@ pub fn has_no_suffix(host: &str) -> bool {
     last.starts_with('-') || last.ends_with('-')
 }
 
+/// The last label of `host`, the one of a name in `frame`, is not ASCII, and no suffix can be like it: it has a
+/// digit or a sign, or ASCII letters beside the ones of a script written without spaces. And more letters are glued
+/// to it (`www.看3` in `www.看3看看`): the label goes on for a browser, and nobody can tell where the name ends.
+pub fn has_open_end(host: &str, frame: Frame) -> bool {
+    let Ok(host) = parse_host(host) else {
+        return false;
+    };
+    let last = host.unicode.rsplit('.').next().unwrap_or_default();
+    let has_sign = last.contains(|c: char| !(c.is_alphabetic() || is_mark(c) || c == '-'));
+    let is_mixed = last.contains(is_spaceless) && last.contains(|c: char| c.is_ascii_alphabetic());
+    let is_letter = |c: char| c.is_alphabetic() && !c.is_ascii();
+    !last.is_ascii() && (has_sign || is_mixed) && frame.after.starts_with(is_letter)
+}
+
 /// A card of `report` has the host of `name` in `frame`. At the end of the text, also without the signs
 /// that end its last label: a closing quote is no part of a name (`«https://tienda.test»`), and no suffix
-/// has one.
+/// has one. A sign that a browser changes into letters is part of it (`corto.ho℡` is `corto.hotel`).
 pub fn has_card_of(name: &str, frame: Frame, report: &CheckReport) -> bool {
     let is_shown = |name: &str| {
         let host = parse_host(name).ok().map(|host| host.ascii);
         host.is_some() && report.items.iter().any(|item| item.host == host)
     };
-    let is_sign = |c: char| !(c.is_alphanumeric() || is_mark(c) || is_dot(c));
+    let is_sign = |c: char| !(c.is_alphanumeric() || is_mark(c) || is_dot(c) || is_remapped(c));
     is_shown(name) || frame.after.is_empty() && is_shown(name.trim_end_matches(is_sign))
 }
 
@@ -479,7 +494,8 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         .split(|c: char| c.is_whitespace() && !is_break(c));
     let joins = frame.is_link() || spans.count() == 1;
     let host = host_of(name, frame, psl);
-    let is_no_site = host.as_deref().is_some_and(has_no_suffix);
+    let is_no_site = |host: &str| has_no_suffix(host) || has_open_end(host, frame);
+    let is_no_site = host.as_deref().is_some_and(is_no_site);
     let is_missed =
         |report: &CheckReport| report.level != Level::Danger && (!is_no_site || is_good(report));
     for lists in listed {
@@ -555,7 +571,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     if !cut && is_good(&report) && has_broken_percent(name, frame) {
         out.push(Fault::Unreadable);
     }
-    if has_clean_piece(&text, frame, &report) {
+    if has_clean_piece(name, frame, &report, clean) {
         out.push(Fault::CleanPiece);
     }
     out.dedup();
@@ -615,9 +631,77 @@ fn has_broken_percent(name: &str, frame: Frame) -> bool {
     false
 }
 
-/// An item of `report` says «Sin coincidencias» about a piece of the host part of `text` cut at a
-/// mark where nothing may be cut.
-fn has_clean_piece(text: &str, frame: Frame, report: &CheckReport) -> bool {
+/// A browser drops `c` from a name.
+fn is_ignored(c: char) -> bool {
+    parse_host(&format!("a{c}b")).is_ok_and(|host| host.ascii == "ab")
+}
+
+/// Some letters of the scripts written without spaces: Thai, Lao, Myanmar, Hangul, Khmer, the ones of Japanese,
+/// and Han.
+fn is_spaceless(c: char) -> bool {
+    c.is_alphanumeric()
+        && matches!(c, '\u{E00}'..='\u{EFF}' | '\u{1000}'..='\u{109F}' | '\u{1100}'..='\u{11FF}'
+            | '\u{1780}'..='\u{17FF}' | '\u{2E80}'..='\u{2FDF}' | '\u{3040}'..='\u{30FF}'
+            | '\u{3130}'..='\u{318F}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
+            | '\u{A960}'..='\u{A97F}' | '\u{AC00}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// The piece `part`, at `from` in `text`, starts where a name goes on in a script written without spaces, with
+/// ignored signs just before: `看ish.test` in `ph\u{AD}看ish.test`. Without the signs the check cuts the name in the
+/// same place (`ph看ish.test`), so the sign hides nothing.
+fn starts_where_the_script_changes(
+    text: &str,
+    from: usize,
+    part: &str,
+    clean: &CheckLists,
+) -> bool {
+    let before = text.get(..from).unwrap_or_default();
+    let name = before.trim_end_matches(is_ignored);
+    let last = name.chars().next_back();
+    let is_spaced =
+        |c: char| (c.is_alphanumeric() || is_mark(c) || "-_".contains(c)) && !is_spaceless(c);
+    let without = |text: &str| -> String { text.chars().filter(|c| !is_ignored(*c)).collect() };
+    let part_without = without(part);
+    let is_cut_too = || {
+        let report = check(clean, &without(text));
+        let mut items = report.items.iter();
+        items.any(|item| item.level == Level::NoMatch && host_part(&item.text) == part_without)
+    };
+    name.len() < before.len()
+        && last.is_some_and(is_spaced)
+        && part.starts_with(is_spaceless)
+        && is_cut_too()
+}
+
+/// The host and the port of the item `text`.
+fn host_part(text: &str) -> &str {
+    let part = text.trim_start_matches("https://");
+    let part = part.trim_start_matches("http://");
+    let part = part.split(['/', '?', '#']).next().unwrap_or_default();
+    part.rsplit('@').next().unwrap_or_default()
+}
+
+/// A card of `report` says the whole host of `name` in `frame`, or of `name` with what is glued to it, which is
+/// what a browser opens for the text.
+fn has_whole_card(name: &str, frame: Frame, report: &CheckReport) -> bool {
+    let end = |c: char| c.is_whitespace() || "/?#:".contains(c);
+    let glued = frame.after.split(end).next().unwrap_or_default();
+    [String::new(), glued.to_string()].iter().any(|glued| {
+        let host = parse_host(&frame.host(&format!("{name}{glued}"))).ok();
+        host.is_some_and(|host| {
+            let mut items = report.items.iter();
+            items.any(|item| item.host.as_ref() == Some(&host.ascii))
+        })
+    })
+}
+
+/// An item of `report` says «Sin coincidencias» about a piece of the host part of the text of `name` in `frame`
+/// cut at a mark where nothing may be cut.
+pub fn has_clean_piece(name: &str, frame: Frame, report: &CheckReport, clean: &CheckLists) -> bool {
+    let text = frame.text(name);
+    let text = text.as_str();
+    let is_whole_said = has_whole_card(name, frame, report);
     let authority = frame.before.len() + frame.scheme.len();
     let host_end = text
         .get(authority..)
@@ -645,18 +729,21 @@ fn has_clean_piece(text: &str, frame: Frame, report: &CheckReport) -> bool {
         .iter()
         .filter(|i| i.level == Level::NoMatch)
         .any(|item| {
-            let part = item.text.trim_start_matches("https://");
-            let part = part.trim_start_matches("http://");
-            let part = part.split(['/', '?', '#']).next().unwrap_or_default();
-            let part = part.rsplit('@').next().unwrap_or_default();
+            let part = host_part(&item.text);
             let mut places = text.match_indices(part).peekable();
             !part.is_empty()
                 && places.peek().is_some()
                 && places.all(|(from, _)| {
                     let to = from + part.len();
+                    let ends_at_a_mark = |m: &Mark| m.start <= to && to < m.end;
+                    if is_whole_said
+                        && !marks.iter().any(|m| m.whole && ends_at_a_mark(m))
+                        && starts_where_the_script_changes(text, from, part, clean)
+                    {
+                        return false;
+                    }
                     marks.iter().filter(|m| m.whole).any(|m| {
-                        let at_mark =
-                            (m.start < from && from <= m.end) || (m.start <= to && to < m.end);
+                        let at_mark = (m.start < from && from <= m.end) || ends_at_a_mark(m);
                         let (start, end) = stretch(m);
                         // An escape no host can hold: nobody opens the whole.
                         let no_host = marks
