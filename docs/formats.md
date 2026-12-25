@@ -1399,6 +1399,16 @@ Siempre estas claves, en este orden, y ninguna más:
     si es una dirección IP o acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su
     tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
     `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto.
+  - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
+    un usuario ni una duda, aunque un navegador al que se le dé el valor entero abra `c.test`. Los dos sitios tienen su
+    tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.
+    Hacen falta tres cosas: lo de delante es un sitio (una dirección IP o un nombre con un sufijo de la lista); lo que
+    va tras la última `@` es un nombre con un sufijo de la lista y sin puerto; y entre ese sitio y esa `@` hay un
+    blanco (un espacio, un salto o el `+` de una consulta) y después una letra o una cifra. Si falta una, es una duda y
+    lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Quien
+    lo escriba a propósito (`https://b.test Aviso ana@c.test`) tiene un informe completo, con el nombre de su sitio en
+    una tarjeta. Si el texto corta el nombre de detrás de la `@` (`…ana%40c.test中.d.test`, o un punto o un guion en la
+    línea siguiente), sigue siendo una duda.
   - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
     algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
     ese corte, se lee además con lo que sigue, hasta el primer blanco: de

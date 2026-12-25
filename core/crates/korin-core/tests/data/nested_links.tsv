@@ -118,3 +118,7 @@ N116	trap	https://a.test/r?u=https%3A%2F%2Fgood.test%252F@x!y.corto.test	https:/
 N117	trap	https://mensajea.test/send?text=https%3A%2F%2Fcorto.test%0AMira	https://corto.test	caution shortener	caution shortener
 N118	trap	https://a.test/r?u=+https%3A%2F%2Fcorto.test%2Fx	https://corto.test/x	caution shortener	caution shortener
 N119	trap	https://a.test/r?u=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20https%3A%2F%2Fcorto.test%2Fx	https://corto.test/x	caution shortener	caution shortener
+N120	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20Pedidos%3A%20tiendamar%40correo-libre.test	https://tiendamar.test Pedidos: tiendamar@correo-libre.test	nomatch	nomatch
+N121	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test+Pedidos%3A+tiendamar%40correo-libre.test	https://tiendamar.test Pedidos: tiendamar@correo-libre.test	nomatch	nomatch
+N122	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%0ATel.%20600111222%0Atiendamar@correo-libre.test	https://tiendamar.test Tel. 600111222 tiendamar@correo-libre.test	nomatch	nomatch
+N123	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20Escribe%20a%20Ana%3A%20ana%40corto.test	https://tiendamar.test Escribe a Ana: ana@corto.test	caution shortener	caution shortener

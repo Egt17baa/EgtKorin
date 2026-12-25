@@ -622,6 +622,140 @@ fn the_text_around_an_address_is_no_user_of_it() {
     }
 }
 
+/// A share button takes a text, and a text may say a site and then a mail: `https://b.test Pedidos: ana@c.test`.
+/// A browser that is given all of it opens the site of the mail. That one has its card, and it is no trick.
+#[test]
+fn a_mail_in_the_text_after_a_site_is_no_user_and_no_doubt() {
+    for text in [
+        "%20Pedidos%3A%20ana%40c.test",
+        "%20ana%40c.test",
+        "%0Aana%40c.test",
+        "%0D%0A%0D%0AUn%20saludo%0Aana%40c.test.",
+        "%2C%20escribe%20a%20ana%40c.test",
+        "%21%20600111222%20ana%40c.test",
+        "%C2%A0Pedidos%C2%A0ana%40c.test",
+        // A mention, and the last mail of two.
+        "%20v%C3%ADa%20%40c.test",
+        "%20ana%40otra.test%20o%20ana%40c.test",
+    ] {
+        let raw = text.replace("%40", "@");
+        let twice = |text: &str| text.replace('%', "%25");
+        for text in [
+            format!("https%3A%2F%2Fb.test{text}"),
+            format!("https%3A%2F%2Fb.test{raw}"),
+            format!("https://b.test{text}"),
+            format!("https://b.test{raw}"),
+            // The `+` of a query is a blank, and one that is escaped with the whole text too.
+            format!("https%3A%2F%2Fb.test{}", text.replace("%20", "+")),
+            format!("https%3A%2F%2Fb.test{}", raw.replace("%20", "+")),
+            twice(&format!("https%3A%2F%2Fb.test{text}")),
+            twice(&format!("https%3A%2F%2Fb.test{raw}")),
+            twice(&format!("https%3A%2F%2Fb.test{text}")).replace("%2520", "%2B"),
+        ] {
+            for place in ["r?text=", "r?u=", "r?"] {
+                let link = format!("https://a.test/{place}{text}");
+                let (mut found, doubt) = hosts(&link);
+                found.sort();
+                assert_eq!(
+                    (found, doubt),
+                    (vec!["b.test".into(), "c.test".into()], false),
+                    "{link:?}"
+                );
+            }
+        }
+    }
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let of_b = ("https://b.test", Level::NoMatch, vec![]);
+    for (host, own) in [
+        ("c.test", Some(("https://c.test", Level::NoMatch, vec![]))),
+        (
+            "www.b.test",
+            Some(("https://www.b.test", Level::NoMatch, vec![])),
+        ),
+        // The site of the text, and the one of the link.
+        ("b.test", None),
+        ("a.test", None),
+        (
+            "phish.test",
+            Some(("https://phish.test", Level::Danger, vec!["list_phishing"])),
+        ),
+    ] {
+        for at in ["%40", "@"] {
+            let link = format!("https://a.test/r?u=https%3A%2F%2Fb.test%20Pedidos%20ana{at}{host}");
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                let expected: Vec<_> = [of_b.clone()].into_iter().chain(own.clone()).collect();
+                assert_eq!(cards(&report), expected, "{link:?}");
+                // A listed name that can be seen inside a link is always a doubt.
+                assert_eq!(report.complete(), host != "phish.test", "{link:?}");
+            }
+        }
+    }
+}
+
+/// What may hide where the link goes is still told: nothing that a person writes is before the `@`, or what is after
+/// it is no name of a site.
+#[test]
+fn a_user_that_is_no_text_is_still_a_doubt() {
+    let clean = lists(&[], MatchKind::Exact);
+    for value in [
+        // No word.
+        "https%3A%2F%2Fb.test%20%40c.test",
+        "https%3A%2F%2Fb.test%20%F0%9F%91%89%20%40c.test",
+        // No blank after the site, or one that is no `+` of a query.
+        "https%3A%2F%2Fb.test%2Cana%40c.test",
+        "https%3A%2F%2Fb.test%2Bana%40c.test",
+        "https://b.test%2Fana@c.test",
+        // An address, and a port.
+        "https%3A%2F%2Fb.test%20ana%4093.184.216.34",
+        "https%3A%2F%2Fb.test%20ana%40c.test%3A8443",
+        // No site before it.
+        "https://tienda%2Fb.test%20ana@c.test",
+    ] {
+        let link = format!("https://a.test/r?u={value}");
+        let report = pasted(&clean, &link);
+        let is_told = cards(&report)
+            .iter()
+            .any(|card| card.2.contains(&"userinfo"));
+        assert!(is_told && !report.complete(), "{link:?}");
+    }
+    // A host that nobody can read.
+    let link = "https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40xn--a.c.test";
+    assert_eq!(hosts(link), (vec!["b.test".into()], true));
+    // In a path a `+` is a `+`.
+    let link = "https://a.test/https:%2F%2Fb.test+ana@c.test";
+    assert_eq!(hosts(link), (vec!["c.test".into(), "b.test".into()], true));
+    // With no list of suffixes nobody knows what is a site.
+    let link = "https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40c.test";
+    assert_eq!(
+        hosts_with(None, link),
+        (vec!["c.test".into(), "b.test".into()], true)
+    );
+}
+
+/// The name around an address may go on where the text cuts it.
+#[test]
+fn a_mail_around_an_address_that_the_text_cuts_is_a_doubt() {
+    let clean = lists(&[], MatchKind::Exact);
+    let link = "https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40c.test";
+    for rest in ["中.z.test", "\n.z.test", "\n-z.test"] {
+        let text = format!("{link}{rest}");
+        let report = pasted(&clean, &text);
+        assert!(!report.complete(), "{text:?}");
+        let is_clean = |item: &crate::check::ItemReport| {
+            item.text == "https://c.test" && item.level == Level::NoMatch
+        };
+        assert!(!report.items.iter().any(is_clean), "{text:?}");
+    }
+    for rest in ["", " hoy", "\nGracias", "请看"] {
+        let text = format!("{link}{rest}");
+        let report = pasted(&clean, &text);
+        assert!(
+            report.complete() && report.level == Level::NoMatch,
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn a_card_inside_has_the_scheme_and_the_host_and_every_signal_but_http() {
     let lists = lists(&["phish.test"], MatchKind::Suffix);

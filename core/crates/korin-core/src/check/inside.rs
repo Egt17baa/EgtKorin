@@ -17,8 +17,9 @@
 //! - **It is a doubt** if those two are not the same; if the host changes with the times that the value is
 //!   read (`https://b.example%2F@a.example`), since nobody knows how many times a site reads its own; if
 //!   nobody can read the host that a browser would open; and if it has an escape that is still there after
-//!   the last time. All the hosts found are given. One that the standard refuses is nothing, unless some
-//!   browser may open it ([`may_open`]).
+//!   the last time. The site of a mail or of a mention in the text after the address
+//!   (`https://b.example Pedidos: ana@c.example`) has its card and is no doubt ([`is_around`]). All the hosts
+//!   found are given. One that the standard refuses is nothing, unless some browser may open it ([`may_open`]).
 //! - **In a text**, where a link ends at a change of script and at some signs, an address that goes up to that
 //!   end is read on up to the first blank, as who opens the whole text reads it
 //!   (`…?u=https%3A%2F%2Fb.example中.a.example`). If that gives another host that may be a site, or one under a
@@ -123,8 +124,13 @@ pub(crate) fn inside(
         let mut values = 0;
         // The values of the link start at the same places in the longer one, in the same order.
         let mut read_on = read_on.iter().flat_map(|link| values_of(link));
-        for (value, after_equals) in values_of(link) {
-            let longer = read_on.next().map(|(longer, _)| without_blanks(longer));
+        for Value {
+            text: value,
+            after_equals,
+            in_query,
+        } in values_of(link)
+        {
+            let longer = read_on.next().map(|longer| without_blanks(longer.text));
             if clock.step() {
                 break;
             }
@@ -139,9 +145,9 @@ pub(crate) fn inside(
                 out.doubt = true;
                 break;
             }
-            let sites = sites_of(value, base, &reader);
+            let sites = sites_of(value, base, in_query, &reader);
             let longer = longer.filter(|longer| longer.len() > value.len());
-            match longer.map(|longer| sites_of(longer, base, &reader.glued())) {
+            match longer.map(|longer| sites_of(longer, base, in_query, &reader.glued())) {
                 Some(longer) if longer.are_of_another(&sites, psl) => out.add_cut(sites, longer),
                 _ if after.next_line != NextLine::Nothing && is_open(link, value, base) => {
                     out.add_up_to_a_break(sites, after.next_line, psl);
@@ -156,7 +162,11 @@ pub(crate) fn inside(
 impl Inside {
     fn add(&mut self, sites: Sites) {
         self.doubt |= sites.doubt || sites.found.len() > 1;
-        for url in sites.found {
+        let around = sites.around.into_iter().map(|url| ParsedUrl {
+            userinfo: false,
+            ..url
+        });
+        for url in sites.found.into_iter().chain(around) {
             let is_said =
                 |other: &ParsedUrl| is_same_place(other, &url) && (other.userinfo || !url.userinfo);
             if !self.found.iter().any(is_said) {
@@ -170,7 +180,7 @@ impl Inside {
     fn add_cut(&mut self, sites: Sites, longer: Sites) {
         self.doubt = true;
         self.is_cut = true;
-        let pieces = sites.found.into_iter();
+        let pieces = sites.found.into_iter().chain(sites.around);
         self.cut
             .extend(pieces.filter(|url| !longer.has_host_of(url)));
         self.add(longer);
@@ -185,8 +195,11 @@ impl Inside {
         psl: Option<&PublicSuffixes>,
     ) {
         self.doubt |= sites.found.len() > 1;
+        // Nobody knows if the name around the address ends here.
+        self.doubt |= next == NextLine::GoesOn && !sites.around.is_empty();
         let is_piece = |url: &mut ParsedUrl| next == NextLine::GoesOn || !is_site(url, psl);
-        let pieces: Vec<ParsedUrl> = sites.found.extract_if(.., is_piece).collect();
+        let mut pieces: Vec<ParsedUrl> = sites.found.extract_if(.., is_piece).collect();
+        pieces.extend(sites.around.extract_if(.., is_piece));
         self.is_cut |= !pieces.is_empty();
         self.cut.extend(pieces);
         self.add(sites);
@@ -240,6 +253,9 @@ impl Reader<'_> {
 struct Sites {
     /// One address of each host and port.
     found: Vec<ParsedUrl>,
+    /// The ones of the text around the address, each time that they are read: who opens the value goes there, and
+    /// nobody hides it ([`is_around`]).
+    around: Vec<ParsedUrl>,
     /// Something in it could not be read.
     doubt: bool,
 }
@@ -261,20 +277,28 @@ impl Sites {
 
     /// One of them has the host of `url`.
     fn has_host_of(&self, url: &ParsedUrl) -> bool {
-        self.found.iter().any(|other| other.host == url.host)
+        let mut all = self.found.iter().chain(&self.around);
+        all.any(|other| other.host == url.host)
     }
 
     /// They have a host that may be a site and is not in `sites`, or a doubt that is not there.
     fn are_of_another(&self, sites: &Sites, psl: Option<&PublicSuffixes>) -> bool {
-        let mut found = self.found.iter();
+        let mut found = self.found.iter().chain(&self.around);
         (self.doubt && !sites.doubt)
             || found.any(|url| is_site(url, psl) && !sites.has_host_of(url))
     }
 
     /// Adds the host that a browser opens for `authority`, and the one that ends at the first sign that no
     /// host has. `is_text`: it has escapes that may be of the text around it, and it will be read again
-    /// without them.
-    fn read(&mut self, scheme: &str, authority: &str, is_text: bool, reader: &Reader) {
+    /// without them. `is_around`: the address that a start of `authority` is, is of the text ([`is_around`]).
+    fn read(
+        &mut self,
+        scheme: &str,
+        authority: &str,
+        is_text: bool,
+        is_around: impl Fn(&str) -> bool,
+        reader: &Reader,
+    ) {
         let psl = reader.psl;
         let parse = |authority: &str| parse_url(&format!("{scheme}://{authority}"), &reader.limits);
         let short = up_to_a_sign(authority);
@@ -315,25 +339,91 @@ impl Sites {
         });
         self.doubt |= !is_told
             && rejected.is_some_and(|error| may_open(authority, error, written.is_some(), reader));
-        let written = written.map(|(_, url)| url);
-        let is_same = |url: &ParsedUrl| written.as_ref().is_some_and(|w| is_same_place(w, url));
+        let is_same = |url: &ParsedUrl| {
+            let written = written.as_ref();
+            written.is_some_and(|(_, w)| is_same_place(w, url))
+        };
         let opened = opened.filter(|url| !is_same(url));
-        for url in opened.into_iter().chain(written) {
-            self.push(url);
+        let opened = opened.map(|url| (authority, url));
+        for (text, url) in opened.into_iter().chain(written) {
+            if is_around(text) {
+                self.around.push(url);
+            } else {
+                self.push(url);
+            }
         }
+    }
+
+    /// The ones around that are not found in another way too, once.
+    fn settle(&mut self) {
+        let mut around: Vec<ParsedUrl> = Vec::new();
+        for url in self.around.drain(..) {
+            let mut said = self.found.iter().chain(&around);
+            if !said.any(|other| is_same_place(other, &url)) {
+                around.push(url);
+            }
+        }
+        self.around = around;
     }
 }
 
+/// The host after the last `@` of `text` is of the text around another address
+/// (`https://b.example Pedidos: ana@c.example`), and what is before it hides nothing: it starts with a site, and
+/// then come a blank and a word. That host is a name under a known suffix, with no port. `read` gives what is
+/// before the `@` with its escapes read.
+fn is_around(text: &str, read: impl Fn(&str) -> String, reader: &Reader) -> bool {
+    let Some((user, name)) = text.rsplit_once('@') else {
+        return false;
+    };
+    let is_name = !name.contains(':')
+        && parse_host(&name.replace(is_break, "")).is_ok_and(|host| {
+            let is_known = |psl| has_known_suffix(&host.ascii, psl);
+            host.kind == HostKind::Domain && reader.psl.is_some_and(is_known)
+        });
+    if !is_name {
+        return false;
+    }
+    let user = read(user);
+    let address = user.split(is_end).next().unwrap_or_default();
+    let mut texts = [up_to_a_sign(address), up_to_a_blank(address)].into_iter();
+    let is_a_site = |text: &&str| {
+        let url = parse_url(&format!("https://{text}"), &reader.limits);
+        url.is_ok_and(|url| is_site(&url, reader.psl))
+    };
+    let after = |text: &str| user.get(text.len()..)?.split_once(char::is_whitespace);
+    let words = texts.find(is_a_site).and_then(after);
+    words.is_some_and(|(_, words)| words.contains(char::is_alphanumeric))
+}
+
+/// `text` with its escapes read `times` times. In a query each `+` that is there before one of them is a blank.
+fn read_with_blanks(text: &str, times: usize, in_query: bool) -> String {
+    let read = |text: &String| {
+        let blanks = if in_query {
+            text.replace('+', " ")
+        } else {
+            text.clone()
+        };
+        text.contains('%').then(|| decoded_host(&blanks))
+    };
+    let all = std::iter::successors(Some(text.to_string()), read);
+    all.take(times + 1).last().unwrap_or_default()
+}
+
 /// The sites that `value` says, each time it is read.
-fn sites_of(value: &str, base: Option<&str>, reader: &Reader) -> Sites {
+fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) -> Sites {
     let mut sites = Sites::default();
+    let raw = if in_query {
+        value.replace('+', " ")
+    } else {
+        value.to_string()
+    };
     for (times, text) in readings(value).enumerate() {
         let Some((scheme, authority)) = address_of(&text, base) else {
             continue;
         };
         // A host that is too long is no doubt there, and one that a browser makes short is.
-        let short = (reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES)
-            .then(|| without_dropped(authority));
+        let is_long = reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES;
+        let short = is_long.then(|| without_dropped(authority));
         let authority = short.as_deref().unwrap_or(authority);
         let mut signs = authority.match_indices('%');
         let is_escaped =
@@ -345,8 +435,25 @@ fn sites_of(value: &str, base: Option<&str>, reader: &Reader) -> Sites {
         let user = read.rsplit_once('@').map_or("", |(user, _)| user);
         let is_text = is_escaped
             && (user.contains(char::is_whitespace) || !read.contains(['/', '\\', '?', '#']));
-        sites.read(scheme, authority, is_text, reader);
+        // `authority` with its blanks, so of the same length.
+        let blanks = authority.contains('@').then(|| {
+            let text = read_with_blanks(&raw, times, in_query);
+            let address = address_of(text.trim_start_matches(is_blank), base);
+            let blanks = address.map_or("", |(_, authority)| authority);
+            if is_long {
+                without_dropped(blanks)
+            } else {
+                blanks.to_string()
+            }
+        });
+        let read_user = |user: &str| {
+            let user = blanks.as_deref().and_then(|text| text.get(..user.len()));
+            read_with_blanks(user.unwrap_or_default(), MAX_READ - times, in_query)
+        };
+        let is_around = |text: &str| is_around(text, read_user, reader);
+        sites.read(scheme, authority, is_text, is_around, reader);
     }
+    sites.settle();
     sites
 }
 
@@ -488,8 +595,17 @@ fn is_end(c: char) -> bool {
     is_slash(c) || matches!(c, '?' | '#')
 }
 
-/// The values of `link` that may be an address, and whether each is right after a `=`.
-fn values_of(link: &str) -> impl Iterator<Item = (&str, bool)> {
+/// What may be an address in a link.
+struct Value<'a> {
+    text: &'a str,
+    /// It is right after a `=`.
+    after_equals: bool,
+    /// It starts in the query, where a `+` is a blank.
+    in_query: bool,
+}
+
+/// The values of `link` that may be an address.
+fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
     let after_scheme = link.split_once(':').map_or("", |(_, rest)| rest);
     let host = after_scheme.trim_start_matches(is_slash);
     let rest = host.find(is_end).and_then(|at| host.get(at..));
@@ -500,20 +616,25 @@ fn values_of(link: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut end = 0;
     rest.char_indices().filter_map(move |(at, c)| {
         let value = rest.get(at + c.len_utf8()..)?;
-        match c {
+        let (text, after_equals) = match c {
             '=' => {
                 if end <= at {
                     end = value
                         .find(['&', '#'])
                         .map_or(rest.len(), |len| at + 1 + len);
                 }
-                Some((rest.get(at + 1..end)?, true))
+                (rest.get(at + 1..end)?, true)
             }
-            '/' | '\\' => Some((value, false)),
-            '?' if query == Some(at) => Some((value, false)),
-            '#' if fragment == at => Some((value, false)),
-            _ => None,
-        }
+            '/' | '\\' => (value, false),
+            '?' if query == Some(at) => (value, false),
+            '#' if fragment == at => (value, false),
+            _ => return None,
+        };
+        Some(Value {
+            text,
+            after_equals,
+            in_query: at < fragment && query.is_some_and(|query| query <= at),
+        })
     })
 }
 

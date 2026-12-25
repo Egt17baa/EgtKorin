@@ -580,9 +580,15 @@ fn the_list_has_enough_shapes_and_only_made_up_names() {
         *classes.entry(row[1].as_str()).or_default() += 1;
         for text in [&row[2], &row[3]] {
             let host = text.split_once("://").map_or("", |(_, rest)| rest);
-            let host = host.split(['/', '?', '#', ':']).next().unwrap_or_default();
-            let is_made_up = host.ends_with(".test") || host == "localhost";
-            assert!(is_made_up, "{}: {host}", row[0]);
+            let is_end = |c: char| c.is_whitespace() || ['/', '?', '#', ':'].contains(&c);
+            let host = host.split(is_end).next().unwrap_or_default();
+            // And the one of a mail in the text after it.
+            let words = text.split_whitespace().skip(1);
+            let mails = words.filter_map(|word| word.rsplit_once('@').map(|(_, host)| host));
+            for host in mails.chain([host]) {
+                let is_made_up = host.ends_with(".test") || host == "localhost";
+                assert!(is_made_up, "{}: {host}", row[0]);
+            }
         }
     }
     for class in [
