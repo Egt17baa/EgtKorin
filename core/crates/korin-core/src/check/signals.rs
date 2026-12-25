@@ -260,8 +260,9 @@ pub enum IssueCode {
     /// The text is longer than [`CheckLimits::text_bytes`]: nothing in it was read (Task 10; the
     /// JNI layer refuses such a text before it reaches the check).
     TextTooLong,
-    /// The report would be longer than [`MAX_REPORT_BYTES`](super::run::MAX_REPORT_BYTES): its
-    /// last items were left out of it and counted in `more` (Task 10).
+    /// The report would be longer than [`MAX_REPORT_BYTES`](super::run::MAX_REPORT_BYTES), or have
+    /// more than 100 items: some were left out of it, the least serious ones first, and counted in
+    /// `more` (Task 10).
     ReportTooLarge,
 }
 

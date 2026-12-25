@@ -104,6 +104,10 @@ use crate::filter::www_pair;
 /// Bytes of [`CheckReport::to_json`] at most.
 pub const MAX_REPORT_BYTES: usize = 256 * 1024;
 
+/// Cards in [`CheckReport::to_json`] at most: 20 items ([`CheckLimits::items`]) with 4 addresses inside each.
+/// More are other readings of a hostile text.
+const MAX_REPORT_CARDS: usize = 100;
+
 /// `version` of the report's JSON.
 pub const REPORT_VERSION: u32 = 1;
 
@@ -1054,11 +1058,12 @@ impl CheckReport {
     /// errores»), at most [`MAX_REPORT_BYTES`] bytes. Every string is escaped by `serde_json`, so
     /// the JSON stays valid whatever the untrusted text holds.
     ///
-    /// When the whole report would be longer, as many items as fit are kept, «Danger» items first,
-    /// then «Caution» ones, then the rest, each group from the start of the text, and written in
-    /// text order (so the item that decided the level is kept); the rest are added to `more`, the report gets [`IssueCode::ReportTooLarge`], `complete` is
-    /// `false`, and a [`Level::NoMatch`] becomes [`Level::Unchecked`]. Any other level stays: it
-    /// was decided with every item.
+    /// When the whole report would be longer, or has more than 100 items, as many items as fit are
+    /// kept, 100 at most: «Danger» items first, then «Caution» ones, then «Unchecked» ones, then
+    /// the rest, each group from the start of the text, and written in text order (so the item that
+    /// decided the level is kept). The others are added to `more`, the report gets
+    /// [`IssueCode::ReportTooLarge`], `complete` is `false`, and a [`Level::NoMatch`] becomes
+    /// [`Level::Unchecked`]. Any other level stays: it was decided with every item.
     #[must_use]
     pub fn to_json(&self) -> String {
         let items: Vec<ItemJson<'_>> = self.items.iter().map(ItemJson::from).collect();
@@ -1073,7 +1078,7 @@ impl CheckReport {
             notes: &self.notes,
         }
         .json();
-        if whole.len() <= MAX_REPORT_BYTES {
+        if items.len() <= MAX_REPORT_CARDS && whole.len() <= MAX_REPORT_BYTES {
             return whole;
         }
         let mut issues = self.issues.clone();
@@ -1115,7 +1120,7 @@ impl CheckReport {
         // have), plus each item and its comma while they fit.
         let mut total = cut_to(&[]).len();
         let mut kept = Vec::new();
-        for i in order {
+        for i in order.into_iter().take(MAX_REPORT_CARDS) {
             let len = serde_json::to_string(&items[i]).map_or(usize::MAX, |s| s.len());
             total = total.saturating_add(len).saturating_add(1);
             if total > MAX_REPORT_BYTES {

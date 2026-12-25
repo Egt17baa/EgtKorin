@@ -712,6 +712,142 @@ fn oversized_report_drops_last_items_and_says_so() {
     );
 }
 
+/// A card of `host`, with `level`.
+fn card(host: &str, level: Level) -> ItemReport {
+    ItemReport {
+        text: format!("https://{host}"),
+        source: ItemSource::Link,
+        level,
+        host: Some(host.into()),
+        host_unicode: Some(host.into()),
+        registrable: Some(host.into()),
+        signals: Vec::new(),
+        issues: Vec::new(),
+        allowed_by_user: false,
+        clean: CleanOutcome::Unchanged,
+    }
+}
+
+/// A report whose cards are `items`, with `level`, that had no doubt.
+fn report_of(items: Vec<ItemReport>, level: Level) -> CheckReport {
+    let mut report = text(&Data::default().load(), "hola");
+    assert!(report.complete());
+    report.level = level;
+    report.items = items;
+    report
+}
+
+/// The report of `r`, which has more cards than a report shows: 100 of them, the others in `more`, its own
+/// issues and `report_too_large`, and its own level, never a clean one.
+fn assert_cut_to_100(r: &CheckReport) -> Value {
+    assert!(r.items.len() > 100, "{} cards", r.items.len());
+    let v = json(r);
+    assert_eq!(v["items"].as_array().expect("items").len(), 100);
+    assert_eq!(v["more"], r.more + r.items.len() - 100);
+    assert_eq!(v["complete"], false);
+    let level = if r.level == Level::NoMatch {
+        Level::Unchecked
+    } else {
+        r.level
+    };
+    assert_eq!(v["level"], level.code());
+    let mut issues: Vec<&str> = r.issues.iter().map(|issue| issue.code()).collect();
+    issues.push("report_too_large");
+    assert_eq!(v["issues"], serde_json::json!(issues));
+    v
+}
+
+/// 20 items with 4 addresses inside each are 100 cards: no report within those limits is cut.
+#[test]
+fn a_report_of_100_cards_is_whole() {
+    let link = |n: usize| {
+        let inside = (0..4).map(|k| format!("u{k}=https%3A%2F%2Fb{k}.c{n}.test"));
+        format!(
+            "https://a{n}.test/r?{}",
+            inside.collect::<Vec<_>>().join("&")
+        )
+    };
+    let t: Vec<String> = (0..20).map(link).collect();
+    let r = text(&Data::default().load(), &t.join(" "));
+    assert_eq!(r.items.len(), 100);
+    assert_eq!((r.level, r.complete()), (Level::NoMatch, true));
+    let v = json(&r);
+    assert_eq!(v["items"].as_array().expect("items").len(), 100);
+    assert_eq!((&v["level"], &v["more"]), (&"nomatch".into(), &0.into()));
+    assert_eq!(v["complete"], true);
+    assert_eq!(v["issues"], serde_json::json!([]));
+}
+
+#[test]
+fn a_report_of_101_cards_loses_the_last_one_and_says_so() {
+    for level in [
+        Level::NoMatch,
+        Level::Unchecked,
+        Level::Caution,
+        Level::Danger,
+    ] {
+        let cards = |n| (0..n).map(|n| card(&format!("a{n}.test"), level)).collect();
+        let v = json(&report_of(cards(100), level));
+        assert_eq!(v["items"].as_array().expect("items").len(), 100);
+        assert_eq!((&v["complete"], &v["more"]), (&true.into(), &0.into()));
+        assert_eq!(v["level"], level.code());
+        let v = assert_cut_to_100(&report_of(cards(101), level));
+        assert_eq!(v["items"][0]["host"], "a0.test");
+        assert_eq!(v["items"][99]["host"], "a99.test");
+    }
+}
+
+/// The cards that stay are the worst ones, in the order of the text.
+#[test]
+fn a_report_of_many_cards_keeps_the_worst_ones() {
+    let mut cards: Vec<ItemReport> = (0..1000)
+        .map(|n| card(&format!("a{n}.test"), Level::NoMatch))
+        .collect();
+    cards.push(card("phish.test", Level::Danger));
+    let v = assert_cut_to_100(&report_of(cards.clone(), Level::Danger));
+    assert_eq!(v["items"][98]["host"], "a98.test");
+    assert_eq!(v["items"][99]["host"], "phish.test");
+    cards.insert(500, card("unread.test", Level::Unchecked));
+    cards.insert(700, card("corto.test", Level::Caution));
+    let v = assert_cut_to_100(&report_of(cards, Level::Danger));
+    let last: Vec<&Value> = (96..100).map(|n| &v["items"][n]["host"]).collect();
+    assert_eq!(
+        last,
+        ["a96.test", "unread.test", "corto.test", "phish.test"]
+    );
+}
+
+/// The longest texts with the most cards: one link that goes on in another way each time it is written, and names
+/// of a listed site.
+#[test]
+fn a_text_with_a_thousand_cards_gives_100() {
+    let lists = Data::default().load();
+    let max = CheckLimits::default().text_bytes;
+    let fill = |piece: &dyn Fn(usize) -> String| {
+        let mut out = String::new();
+        for piece in (0..3000).map(piece) {
+            if out.len() + piece.len() > max {
+                break;
+            }
+            out.push_str(&piece);
+        }
+        out
+    };
+    let glued = fill(&|n| format!("https://a.test/r?u=https%3A%2F%2Fb.test中.c{n}.test "));
+    let r = text(&lists, &glued);
+    assert!(r.items.len() > 1000, "{} cards", r.items.len());
+    let v = assert_cut_to_100(&r);
+    assert_eq!(v["level"], "unchecked");
+
+    let r = text(&lists, &fill(&|n| format!("a{n}.phish.test ")));
+    assert!(r.items.len() > 2000, "{} cards", r.items.len());
+    let v = assert_cut_to_100(&r);
+    assert_eq!(v["level"], "danger");
+    for item in v["items"].as_array().expect("items") {
+        assert_eq!(item["level"], "danger", "{item}");
+    }
+}
+
 // --- QR ---------------------------------------------------------------------------------------
 
 #[test]

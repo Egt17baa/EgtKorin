@@ -914,7 +914,7 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
 | `wifi_password_holds_address` | QR: la contraseña de un wifi, que nunca se muestra, lleva un enlace, un dominio o un correo (Tarea 9) |
 | `text_too_long` | un texto de más de 65 536 bytes: no se leyó (por JNI es antes un error `limit`; Tarea 10) |
-| `report_too_large` | el informe no cabía en 256 KiB: se quitaron elementos del final (Tarea 10) |
+| `report_too_large` | el informe no cabía en 256 KiB o tenía más de 100 elementos: se quitaron los menos graves, que sí se comprobaron y cuentan para el nivel (Tarea 10) |
 
 ### Niveles
 
@@ -1713,9 +1713,12 @@ Siempre estas claves, en este orden, y ninguna más:
   da una buena noticia de un trozo de algo sin comprobar. Con cualquier otro nivel sí salen.
   Pero lo que nadie puede leer en la ruta, la consulta o el fragmento de una dirección que sí se leyó no le quita
   su tarjeta: solo quita las de los trozos de su ruta.
-- **Tamaño**: a lo sumo **256 KiB** (`MAX_REPORT_BYTES`). Si no cabe, se quitan elementos del final, se
-  suman a `more`, se añade `report_too_large` y `complete` es falso; un nivel `nomatch` o `empty` pasa
-  a `unchecked`.
+- **Tamaño**: a lo sumo **256 KiB** (`MAX_REPORT_BYTES`) y **100 elementos**, que son los 20 del texto con cuatro
+  direcciones dentro de cada uno: solo pasa de ahí un texto hecho para ello, con cientos de lecturas de sus
+  nombres. Si no cabe, se quedan los `danger`, luego los `caution`, luego los `unchecked` y luego los demás, cada
+  grupo desde el principio del texto; los que se quitan se suman a `more`, se añade `report_too_large` y
+  `complete` es falso. El nivel es el de todos los elementos, también los quitados; solo `nomatch` o `empty`
+  pasa a `unchecked`.
 - **Texto del atacante** (arrastre 10): `text`, `part`, los valores de `fields`, `removed` y `url` son
   texto no fiable. El JSON lo escapa siempre y sigue siendo válido con cualquier entrada (comillas,
   barras, controles, `U+2028`, bidi). **La interfaz debe mostrarlo escapado y aislado en
