@@ -1081,10 +1081,10 @@ fn an_address_in_brackets_that_no_card_shows_is_never_clean() {
     }
 }
 
-/// Two places where the host parts do not see an address in brackets: after a user with a space, which a
+/// Two places where the host parts do not see an address in numbers: after a user with a space, which a
 /// browser takes, and after a scheme of its own line.
 #[test]
-fn an_address_in_brackets_after_a_user_with_a_space_or_a_line_is_never_clean() {
+fn an_address_in_numbers_after_a_user_with_a_space_or_a_line_is_never_clean() {
     let clean = lists(&[]);
     for link in [
         "https://ana maria@[::1]/",
@@ -1094,8 +1094,18 @@ fn an_address_in_brackets_after_a_user_with_a_space_or_a_line_is_never_clean() {
         "Hola\nhttp:\n[::1]/",
         "Hola\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
         "https://banco.test\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
+        // The same server in `0x`, in decimal and in octal, with a path or a port.
+        "https://banco.test seguro@0x7f000001/",
+        "https://banco.test seguro@0x7f000001\\a",
+        "https://banco.test seguro@0x7f000001:80",
+        "https://banco.test seguro@2130706433/",
+        "https://banco.test seguro@017700000001/",
+        "https://banco.test seguro@0x7f0\n00001/",
+        "https://banco.test seguro@0x7f000001:8\n0/",
+        "Hola\nhttp:\n0x7f000001/",
+        "Hola\nhttp:\n2130706433/",
     ] {
-        let contact = format!("MECARD:N:Ana;URL:{link};;");
+        let contact = format!("MECARD:N:Ana;URL:{};;", link.replace('\\', r"\\"));
         for r in [text(&clean, link), qr(&clean, link), qr(&clean, &contact)] {
             assert_eq!(
                 (r.level, r.complete()),
@@ -1104,12 +1114,19 @@ fn an_address_in_brackets_after_a_user_with_a_space_or_a_line_is_never_clean() {
             );
         }
     }
-    // A number may be a telephone, an hour or a date: nothing is said of it.
+    // Another number may be a telephone, an hour, a date, a colour or the code of an error: nothing is said
+    // of it.
     for link in [
         "https://tienda.test llama @600111222",
         "https://tienda.test quedamos @10:30",
         "https://tienda.test\nnos vemos @20:00",
         "https://tienda.test quedamos @24/12",
+        "https://tienda.test nacido @19901225/x",
+        "https://tienda.test llama @600111222/600111333",
+        "https://tienda.test llama @0034600111222/0034600111333",
+        "https://soporte.test ¿qué es el error @0x80070005?",
+        "https://soporte.test error @0x80070005",
+        "https://soporte.test color @0xFF00FF/negro",
         "https://tienda.test escribe a ana@tienda.test",
         "https://tienda.test/a escribe a ana@tienda.test [Ana]",
         "https://tienda.test mira @[enlace]",

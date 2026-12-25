@@ -293,9 +293,10 @@ pub(crate) struct Scan {
     /// up in the danger lists. At most [`MAX_ASKED`].
     pub(crate) asked: Vec<Asked>,
     /// The hosts that a browser opens for the links of the text with a tab or a line break, when none of
-    /// them is inside the host ([`Joined::opened`]), and the IPv6 addresses that it may open, also with a
-    /// break inside or with none at all ([`Joined::opened_ipv6`]). `None`: it is too long, or it is such an
-    /// address and cannot be read. The check is not complete if no card shows one of them.
+    /// them is inside the host ([`Joined::opened`]), and the addresses in numbers that it may open, also with
+    /// a break inside ([`Joined::opened_ipv6`]) or with none at all ([`Joined::addresses_anywhere`]). `None`:
+    /// it is too long, or it is an IPv6 address by its shape and cannot be read. The check is not complete if
+    /// no card shows one of them.
     pub(crate) opened: Vec<Option<String>>,
     /// The addresses written inside the links ([`Scan::look_inside`]).
     pub(crate) inside: Vec<Inside>,
@@ -492,22 +493,25 @@ impl Joined {
         }
     }
 
-    /// The IPv6 addresses that a browser may open for a part of the text that is no [`HostPart`]:
+    /// The addresses in numbers ([`ipv6_of`], [`ipv4_of`]) that a browser may open for a part of the text
+    /// that is no [`HostPart`]:
     /// - after a user with a space, when the text starts with a scheme of the web: `https://ana maria@[::1]/`
     ///   is an address of `[::1]`, and its card is of `ana`;
     /// - after every such scheme, whatever is before it: a host part takes the line before too
-    ///   (`Hola⏎http:⏎[::1]/`), and who copies the last lines opens the address.
-    fn ipv6_anywhere(&self) -> Vec<Option<String>> {
+    ///   (`Hola⏎http:⏎[::1]/`), and who copies the last lines opens the address. Also one whose `[` or `%` is
+    ///   written in another width, which has no item: `http:/［::1］/`.
+    fn addresses_anywhere(&self) -> Vec<Option<String>> {
         let text = self.text.trim();
         let is_end = |c: char| is_separator(c) || c.is_whitespace();
         let mut out = Vec::new();
-        let mut add = |part: &str| {
+        let mut add = |rest: &str, is_end: &dyn Fn(char) -> bool| {
+            let (part, after) = rest.split_at(rest.find(is_end).unwrap_or(rest.len()));
             let from = part.rfind('@').map_or(0, |at| at + 1);
-            out.extend(ipv6_of(part.get(from..).unwrap_or_default()));
+            let host_port = part.get(from..).unwrap_or_default();
+            out.extend(ipv6_of(host_port).or_else(|| ipv4_of(host_port, after).map(Some)));
         };
         if let Some(scheme) = http_prefix_len(text, true) {
-            let rest = text.get(scheme..).unwrap_or_default();
-            add(rest.split(is_separator).next().unwrap_or_default());
+            add(text.get(scheme..).unwrap_or_default(), &is_separator);
         }
         // The next scheme ends a part, so that no byte is read for two of them.
         let schemes = text.match_indices(['h', 'H']).map(|(at, _)| at);
@@ -518,11 +522,7 @@ impl Joined {
             let end = schemes.peek().copied().unwrap_or(text.len());
             let rest = text.get(at..end).unwrap_or_default();
             let rest = rest.get(http_prefix_len(rest, true).unwrap_or(0)..);
-            add(rest
-                .unwrap_or_default()
-                .split(is_end)
-                .next()
-                .unwrap_or_default());
+            add(rest.unwrap_or_default(), &is_end);
         }
         out
     }
@@ -619,6 +619,29 @@ fn ipv6_of(host_port: &str) -> Option<Option<String>> {
         let host = address.and_then(|address| parse_host(address).ok());
         host.map(|host| host.ascii)
     })
+}
+
+/// The IPv4 address that `host_port`, a host and its port, is for a browser, if that number is hardly ever
+/// another thing:
+/// - a port, a `/` or a `\` comes right after it: `error @0x80070005?` is the code of an error;
+/// - a part of it is in `0x` or has ten signs or more: a date or a Spanish telephone has fewer, though
+///   some telephones of other countries do not;
+/// - a server can be there, so its first byte is 1 to 223: an hour, a short date and a colour of six signs
+///   (`@10:30`, `@24/12`, `@0xFF00FF/`) are in `0.0.0.0/8`.
+fn ipv4_of(host_port: &str, after: &str) -> Option<String> {
+    let (name, port) = host_port.split_once(':').unwrap_or((host_port, ""));
+    let goes_on = !port.is_empty() || after.starts_with(['/', '\\']);
+    if !goes_on || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let host = parse_host(name).ok()?;
+    let HostKind::Ipv4(address) = host.kind else {
+        return None;
+    };
+    let read = idna::domain_to_unicode(&decoded_host(name)).0;
+    let is_long = |part: &str| part.starts_with("0x") || part.len() >= 10;
+    let is_server = (1..=223).contains(&address.octets()[0]);
+    (is_server && read.split('.').any(is_long)).then_some(host.ascii)
 }
 
 /// How a link of the web is written, when `text` starts with its scheme, with slashes or not.
@@ -776,19 +799,10 @@ impl Scan {
                     }
                 }
                 joined.cut_names(from..joined.text.len(), None, false, psl, &mut out, clock);
-            } else if part.contains(':') && !part.is_ascii() {
-                // Without a break the scan has read every link already, except one whose `[` or `%` is
-                // written in another width: `http:/［::1］/` has no item. Only an address in brackets is
-                // asked for here: the words of a message with a `:` say nothing.
-                let joined = Joined::new(part.trim_end_matches(space));
-                let hosts = joined.host_parts(false, false).into_iter();
-                let hosts = hosts.filter(|host| host.scheme);
-                self.opened
-                    .extend(hosts.filter_map(|host| joined.opened_ipv6(&host.range)));
             }
             start += part.len();
         }
-        self.opened.extend(Joined::new(text).ipv6_anywhere());
+        self.opened.extend(Joined::new(text).addresses_anywhere());
         out.ask_plain();
         self.doubts.add(out.all_doubts());
         if clock.is_late() {
