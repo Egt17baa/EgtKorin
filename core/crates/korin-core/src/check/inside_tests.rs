@@ -186,6 +186,36 @@ fn a_sign_after_a_name_is_another_name_or_the_text_around_it() {
             vec!["b.test"],
             true,
         ),
+        // Nobody has a name with a sign right under a suffix.
+        ("https://b.test+Luz+S.L.", vec!["b.test"], false),
+        ("https://b.test+a+las+8+p.m.", vec!["b.test"], false),
+        ("https://b.test+en+b.test", vec!["b.test"], false),
+        ("https://b.test,foto.jpg", vec!["b.test"], false),
+        ("https://b.test+www.c.test", vec!["b.test"], true),
+        // The standard refuses these, and some browser opens them.
+        ("https://xn--a.c.test/", vec![], true),
+        ("https%3A%2F%2Fb.test%40xn--a.c.test", vec![], true),
+        ("https://b.test%20@xn--a.c.test", vec!["b.test"], true),
+        ("https%3A%2F%2F%5B::01.2.3.4%5D/", vec![], true),
+        ("https://b.test%20@[::01.2.3.4]/", vec!["b.test"], true),
+        // Letters of both directions in a label: it is not told alone either.
+        ("https://a%D7%90.c.test/", vec![], true),
+        // An emoji may be a part of the name.
+        (
+            "https://i%E2%9D%A4.c.test%20Mira",
+            vec!["xn--i-7iq.c.test"],
+            false,
+        ),
+        (
+            "https%3A%2F%2Fb.nuevo%252F%40c.nuevo%2F",
+            vec!["c.nuevo", "b.nuevo"],
+            true,
+        ),
+        (
+            "https://b.test%2F@c.nuevo/",
+            vec!["c.nuevo", "b.test"],
+            true,
+        ),
         // The list of suffixes may be older than the name.
         ("https://b.test,x.c.nuevo/", vec!["b.test"], true),
         ("https://b.nuevo!", vec!["b.nuevo"], false),
@@ -243,6 +273,132 @@ fn a_sign_after_a_name_is_another_name_or_the_text_around_it() {
         let found: Vec<String> = found.iter().map(ToString::to_string).collect();
         let link = format!("https://a.test/r?u={value}");
         assert_eq!(hosts(&link), (found, doubt), "{link:?}");
+    }
+}
+
+/// Some browsers open a host that the standard refuses: a wrong `xn--` label, some IPv6 addresses, or
+/// letters of both directions in a label. Alone it is not checked, so inside a link it is a doubt, whatever
+/// is written before it or after it.
+#[test]
+fn a_host_that_the_standard_refuses_and_a_browser_opens_is_a_doubt() {
+    let clean = lists(&[], MatchKind::Exact);
+    for host in [
+        "xn--a.c.test",
+        "XN--A.c.test",
+        "xn--1-0hc.c.test",
+        "xn--abc-.c.test",
+        "xn--a.test",
+        "a%D7%90.c.test",
+        "1%D7%90.c.test",
+        "%D9%A1.c.test",
+        "%D7%90%D7%91.3com.test",
+        "%5B::01.2.3.4%5D",
+        "%5B%3A%3A01.2.3.4%5D",
+    ] {
+        for (value, expected) in [
+            (format!("https%3A%2F%2F{host}%2Fx"), vec![]),
+            (format!("https%3A%2F%2F{host}%20Mira"), vec![]),
+            (format!("https%3A%2F%2F{host}%2C%20mira"), vec![]),
+            (format!("https%3A%2F%2F{host}%21"), vec![]),
+            (format!("https%3A%2F%2Fb.test%40{host}%2Fx"), vec![]),
+            (
+                format!("https%3A%2F%2Fb.test%20%40{host}%2Fx"),
+                vec![("https://b.test", Level::NoMatch, vec![])],
+            ),
+            (
+                format!("https%3A%2F%2F%5B%3A%3A1%5D%20%40{host}%2Fx"),
+                vec![("https://[::1]", Level::Caution, vec!["ip_host"])],
+            ),
+        ] {
+            let link = format!("https://a.test/r?u={value}");
+            for report in [pasted(&clean, &link), qr(&clean, &link)] {
+                assert!(!report.complete(), "{link:?}");
+                assert_eq!(cards(&report), expected, "{link:?}");
+            }
+        }
+    }
+    // Under a combining mark, one of these signs may be another one.
+    for sign in ["%7C", "%5E", "%3C", "%3E", "|"] {
+        for value in [
+            format!("https%3A%2F%2Fa{sign}%CC%81b.c.test%2Fx"),
+            format!("https%3A%2F%2Fa{sign}%C2%AD%CC%81b.c.test%2Fx"),
+            format!("https%3A%2F%2Fb.test%20%40{sign}%CC%81a.c.test%2Fx"),
+        ] {
+            let link = format!("https://a.test/r?u={value}");
+            assert!(hosts(&link).1, "{link:?}");
+        }
+    }
+    // Nothing that a browser opens.
+    for value in [
+        "https://xn--a|b.c.test",
+        "https://b.test%20xn--a%3Cb.c.test",
+    ] {
+        let link = format!("https://a.test/r?u={value}");
+        assert!(!hosts(&link).1, "{link:?}");
+    }
+}
+
+/// What people write after a home page with no `/`, with each of the ways to write a blank.
+#[test]
+fn a_text_after_an_address_is_no_doubt() {
+    for text in [
+        "Zapater%C3%ADa Luz S.L.",
+        "abre hoy a las 8 p.m.",
+        "de 9.00h a 14.00h",
+        "hoy 12.50%E2%82%AC",
+        "Bolsa de 1.5kg",
+        "Hecho en EE.UU.",
+        "mira menu.pdf",
+        "Rebajas en b.test",
+        "v%C3%ADa zapateria.luz",
+        "Reserva en t.me",
+        "Luz %26 Co. S.A.",
+        "pasa el lunes. Un saludo",
+    ] {
+        for blank in ["%20", "+", "%2B"] {
+            let text = text.replace(' ', blank);
+            let link = format!("https://a.test/r?text=https%3A%2F%2Fb.test{blank}{text}");
+            assert_eq!(hosts(&link), (vec!["b.test".into()], false), "{link:?}");
+        }
+    }
+    for glued in [
+        ",foto.jpg",
+        ",12.50%E2%82%AC",
+        "%3A2x1%20en%20zapatos",
+        "%3A24h",
+        "%3A13%3A30",
+        "%3A13%3A30%20a%2014%3A00",
+    ] {
+        let link = format!("https://a.test/r?text=https%3A%2F%2Fb.test{glued}");
+        assert_eq!(hosts(&link), (vec!["b.test".into()], false), "{link:?}");
+    }
+}
+
+/// An emoji or a long dash may be a part of the name, with text after it.
+#[test]
+fn a_name_with_an_emoji_keeps_its_card_if_text_follows() {
+    let listed = lists(&["phish.test"], MatchKind::Suffix);
+    for (value, host, level) in [
+        (
+            "%E2%98%83.c.test%20Mira",
+            "https://xn--n3h.c.test",
+            Level::NoMatch,
+        ),
+        (
+            "tienda%E2%80%93mar.c.test%2C%20Mira",
+            "https://xn--tiendamar-v89d.c.test",
+            Level::NoMatch,
+        ),
+        (
+            "%E2%98%83.phish.test%20Mira",
+            "https://xn--n3h.phish.test",
+            Level::Danger,
+        ),
+    ] {
+        let link = format!("https://a.test/r?u=https%3A%2F%2F{value}");
+        let report = pasted(&listed, &link);
+        let found: Vec<(&str, Level)> = cards(&report).iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(found, [(host, level)], "{link:?}");
     }
 }
 
@@ -342,6 +498,9 @@ fn the_text_around_an_address_is_no_user_of_it() {
         ("https://b.test+o+hola@b.test", vec![vec![]]),
         ("https%3A%2F%2Fana%40b.test%21", vec![vec!["userinfo"]]),
         ("https%3A%2F%2Fb.test%3A8443%29", vec![vec!["port"]]),
+        ("https%3A%2F%2Fb.test%3A24h", vec![vec![]]),
+        ("https%3A%2F%2Fb.test%3A8443%3A%20Mira", vec![vec!["port"]]),
+        ("https%3A%2F%2Fb.test%3A13%3A30", vec![vec![]]),
         (
             "https%3A%2F%2Fb.test&v=https%3A%2F%2Fb.test%3A8443",
             vec![vec![], vec!["port"]],

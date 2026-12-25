@@ -1379,29 +1379,37 @@ Siempre estas claves, en este orden, y ninguna más:
   - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`: lo que sigue a un `=`
     (hasta el siguiente `&` o `#`), lo que sigue a una `/`, la consulta entera o el fragmento entero, si,
     leyendo sus `%XX` hasta tres veces, empieza por `http://` o `https://`, o por `//` justo tras el `=`. `\`
-    vale como `/`, y los tabuladores y los saltos no cuentan, como en un navegador; tampoco los blancos de
-    delante, los que sean y como estén escritos (el `+` de una consulta es uno).
+    vale como `/`, y los tabuladores y los saltos no cuentan, como en un navegador; tampoco los espacios y los
+    controles de delante, los que sean y como estén escritos (el `+` de una consulta es un espacio). U+00A0 y U+3000
+    no son de ellos.
   - **Qué dice la tarjeta.** `text` es solo el esquema y el host (`https://b.test`): nadie sabe dónde acaba su
     ruta. `source` es `link` y `clean`, `not_applicable`. Lleva todas las señales de ese host, de su usuario y
     de su puerto, y las del mensaje, menos `http`: nadie pidió abrir esa. No hay tarjeta si su dominio
     registrable es el del propio enlace, ni si otra tarjeta del mismo host ya dice lo mismo.
   - **Un signo tras el nombre.** El host acaba en el primer signo que no lleva ningún nombre (`&`, `;`, `,`, `+`,
     un blanco, `!`, `"`, `)`, un emoji…), sin los puntos, `-` y `_` del final: ahí empieza el texto de quien
-    comparte (`https://b.test Mira`, `https://b.test!`). Pero para un navegador esos signos y lo que sigue
-    pueden ser parte del host, o el usuario que va delante de otro (`https://b.test,x.c.test`,
-    `https://b.test @c.test`). Por eso se mira también el host que abriría un navegador: si es una dirección IP o
-    acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su tarjeta y es una duda.
-    Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva `userinfo`). Sin
-    la lista de sufijos cuenta cualquier nombre con un punto.
+    comparte (`https://b.test Mira`, `https://b.test!`). Si lo de delante de ese signo no es un sitio, el host sigue
+    hasta el primer blanco, `&`, `;`, `,` o `+`: un nombre puede llevar un emoji o una raya (`https://i❤.test Mira`). Un
+    número pegado a otra letra o a otro número no es un puerto (`https://b.test:24h`, `https://b.test:13:30`). Pero
+    para un navegador esos signos y lo que sigue pueden ser parte del host, o el usuario que va delante de otro
+    (`https://b.test,x.c.test`, `https://b.test @c.test`). Por eso se mira también el host que abriría un navegador:
+    si es una dirección IP o acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su
+    tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
+    `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto.
   - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
   - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno,
     contadas también las del propio sitio del enlace; un host que nadie sabe leer pero que acaba como un nombre
-    (`https://b!.test`, `https://b.test,x.c.test`); un host que cambia según las veces que se lea
-    (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un navegador o como un texto; y un `%XX`
-    que sigue en el host tras la tercera lectura. Uno que ningún navegador abre no dice nada. Si el propio enlace
-    no se pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
+    (`https://b!.test`, `https://b.test,x.c.test`), y si hay un nombre delante, solo si acaba en uno con punto
+    (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
+    que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un
+    navegador o como un texto; y un `%XX` que sigue en el host tras la tercera lectura. Uno que el estándar rechaza
+    por un signo que ningún host lleva no dice nada. Es una duda, en cambio, si lo que falla son sus letras
+    (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección IPv6
+    (`https://[::01.2.3.4]`) o si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él (`|`
+    y U+0301): algún navegador abre uno así. Si el propio enlace no se pudo leer, no hay tarjeta con `nomatch` de lo
+    que lleva dentro.
   - **Límites.** No tienen tarjeta ni duda:
     - un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con seguimiento);
     - una dirección tras otras palabras o signos: `?text=Mira%20https%3A%2F%2Fb.test`, corriente en los botones de
@@ -1418,6 +1426,11 @@ Siempre estas claves, en este orden, y ninguna más:
     palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la tarjeta como parte de él.
     En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
     completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
+
+    Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
+    lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin
+    `/` es una duda si acaba en un nombre con dos puntos o más (`https://b.test+www.b.test`,
+    `https://b.test+con+tu+D.N.I.`): puede ser un host bajo `b.test`.
 - **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
   con UTS-46, como lee un navegador el host de un enlace. **Una mala noticia puede venir de cualquier
   lectura; una buena, solo del nombre entero.** Ni un escape válido (`%` y dos cifras hexadecimales) ni un

@@ -10,23 +10,25 @@
 //!   many and however they are written (the `+` of a query is one); nor do the tabs and line breaks in it,
 //!   and `\` is a `/`, as for a browser.
 //! - **What is said of it: only its scheme and its host.** Where its path ends nobody can tell.
-//! - **A sign after the name** (`https://b.example,x.c.example`, `https://b.example hola`) is a part of the
-//!   host for a browser, and where the text around the address starts for who reads it. So both hosts are
+//! - **A sign after the name** (`https://b.example,x.c.example`) is a part of the host for a browser, and
+//!   where the text around the address starts for who reads it (`https://b.example hola`). So both hosts are
 //!   looked at: the one that a browser opens, if it may be a site ([`is_site`]), and the one that ends
 //!   before the sign ([`up_to_a_sign`]).
 //! - **It is a doubt** if those two are not the same; if the host changes with the times that the value is
 //!   read (`https://b.example%2F@a.example`), since nobody knows how many times a site reads its own; if
 //!   nobody can read the host that a browser would open; and if it has an escape that is still there after
-//!   the last time. All the hosts found are given. One that no browser opens is nothing.
+//!   the last time. All the hosts found are given. One that the standard refuses is nothing, unless some
+//!   browser may open it ([`may_open`]).
 //! - A bare name (`?u=b.example`) is no address here, nor is one inside another that is itself encoded.
 
 use super::clock::Clock;
-use super::extract::{has_known_suffix, is_dot, leading_name_end};
+use super::extract::{has_known_suffix, is_dot, is_ignored, is_mark, leading_name_end};
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::cut;
 use super::url::{
-    HostKind, ParsedUrl, UrlError, decoded_host, escape_len, parse_host, parse_url, rejected_host,
+    HostKind, ParsedUrl, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape,
+    parse_host, parse_url, rejected_host,
 };
 
 /// Times that the `%XX` of a value are read.
@@ -131,37 +133,56 @@ impl Sites {
     }
 
     /// Adds the host that a browser opens for `authority`, and the one that ends at the first sign that no
-    /// host has. `is_escaped`: it has escapes, and it will be read again without them.
+    /// host has. `is_text`: it has escapes that may be of the text around it, and it will be read again
+    /// without them.
     fn read(
         &mut self,
         scheme: &str,
         authority: &str,
-        is_escaped: bool,
+        is_text: bool,
         psl: Option<&PublicSuffixes>,
         limits: &CheckLimits,
     ) {
+        let parse = |authority: &str| parse_url(&format!("{scheme}://{authority}"), limits);
         let short = up_to_a_sign(authority);
         let has_sign = short.len() < authority.len();
-        let whole = format!("{scheme}://{authority}");
-        let opened = match parse_url(&whole, limits) {
+        let mut rejected = None;
+        let opened = match parse(authority) {
             // `tienda` is a host in `https://tienda`, and may be none in `https://b.example @tienda` or in
             // `https://b.example%20@tienda`.
-            Ok(url) => Some(url).filter(|url| is_site(url, psl) || !(has_sign || is_escaped)),
-            // Signs that no name has, but it ends as a name: `https://b.example,x.c.example`.
-            Err(UrlError::BadHost) => {
-                self.doubt |= ends_as_a_name(authority);
+            Ok(url) => Some(url).filter(|url| is_site(url, psl) || !(has_sign || is_text)),
+            Err(error) => {
+                rejected = Some(error);
                 None
             }
-            Err(UrlError::TooLong) => {
-                self.doubt = true;
-                None
-            }
-            Err(UrlError::Unparsable) => None,
         };
         // If a browser opens no site, this name is the only one, and its suffix may be newer than the list.
         let known = if opened.is_some() { psl } else { None };
-        let written = has_sign.then(|| parse_url(&format!("{scheme}://{short}"), limits).ok());
-        let written = written.flatten().filter(|url| is_site(url, known));
+        let mut written = None;
+        if has_sign {
+            // An emoji ends a name, or is a part of it: `https://i❤.example hola`.
+            let texts = [short, up_to_a_blank(authority)];
+            let read = texts.map(|text| (text, parse(text)));
+            written = read.iter().find_map(|(text, url)| {
+                let url = url.as_ref().ok().filter(|url| is_site(url, known))?;
+                Some((*text, url.clone()))
+            });
+            // The text says a name, and nobody can read it: `https://xn--a.example hola`.
+            self.doubt |= written.is_none()
+                && read.iter().any(|(text, url)| {
+                    let error = url.as_ref().err();
+                    error.is_some_and(|error| may_open(text, *error, false))
+                });
+        }
+        // `https://[::1]:80)` is told by its card, and `https://[::1] @[::01.2.3.4]` is not.
+        let is_told = written.as_ref().is_some_and(|(text, url)| {
+            let host = url.host.as_ref();
+            let after = authority.get(text.len()..).unwrap_or_default();
+            host.is_some_and(|host| matches!(host.kind, HostKind::Ipv6(_))) && !after.contains('@')
+        });
+        self.doubt |=
+            !is_told && rejected.is_some_and(|error| may_open(authority, error, written.is_some()));
+        let written = written.map(|(_, url)| url);
         let is_same = |url: &ParsedUrl| written.as_ref().is_some_and(|w| is_same_place(w, url));
         let opened = opened.filter(|url| !is_same(url));
         for url in opened.into_iter().chain(written) {
@@ -186,7 +207,9 @@ fn sites_of(
         let is_escaped =
             signs.any(|(at, _)| escape_len(authority.get(at..).unwrap_or("")).is_some());
         sites.doubt |= is_escaped && times == MAX_READ;
-        sites.read(scheme, authority, is_escaped, psl, limits);
+        // An escaped `/` before the `@` is no text around an address: `https://b.example%2F@c.example`.
+        let is_text = is_escaped && !decoded_host(authority).contains(['/', '\\', '?', '#']);
+        sites.read(scheme, authority, is_text, psl, limits);
     }
     sites
 }
@@ -207,16 +230,57 @@ fn is_site(url: &ParsedUrl, psl: Option<&PublicSuffixes>) -> bool {
     })
 }
 
-/// The host of `authority`, which is no name, ends with a label that can be read: a browser may open it.
-/// What a browser drops after it, a blank or a character that says nothing, does not count.
-fn ends_as_a_name(authority: &str) -> bool {
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default();
-    let host = host.trim_end_matches(|c| c <= ' ').replace(is_break, "");
-    let host = decoded_host(&host);
+/// A browser may open a site for `authority`, which [`parse_url`] rejects with `error`. `has_name`: it is
+/// known that a name is written in it.
+fn may_open(authority: &str, error: UrlError, has_name: bool) -> bool {
+    if error == UrlError::TooLong {
+        return true;
+    }
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host_port = host_port.replace(is_break, "");
+    if has_ipv6_shape(&host_port) {
+        return true;
+    }
+    let host = host_port.split(':').next().unwrap_or_default();
+    let host = decoded_host(host.trim_end_matches(|c| c <= ' '));
+    let is_refused = error == UrlError::Unparsable;
+    if is_refused && !is_refused_name(&host) {
+        return false;
+    }
+    // Nobody can have a name with a sign right under a suffix: `https://b.example+a+las+8+p.m.`.
+    name_at_the_end(&host).is_some_and(|name| {
+        !has_name || name.contains('.') || (is_refused && up_to_a_sign(&host) == host)
+    })
+}
+
+/// The labels at the end of `host`, which is no name, that can be read. A character that says nothing after
+/// them does not count: a browser drops it.
+fn name_at_the_end(host: &str) -> Option<String> {
     let is_dropped =
         |c: char| !is_dot(c) && parse_host(&format!("a{c}")).is_ok_and(|host| host.ascii == "a");
-    rejected_host(host.trim_end_matches(is_dropped)).is_some()
+    match rejected_host(host.trim_end_matches(is_dropped))? {
+        RejectedHost::Whole(host) => Some(host.ascii),
+        RejectedHost::Tail(name) => Some(name),
+    }
+}
+
+/// The standard refuses `host` for its letters, and not for a sign that no host has. Some browsers open it:
+/// one that does not look into an `xn--` label opens `xn--a.b.example`.
+fn is_refused_name(host: &str) -> bool {
+    if host.is_ascii() && !host.to_ascii_lowercase().contains("xn--") {
+        return false;
+    }
+    let mut chars = host.chars().filter(|c| !is_ignored(*c)).peekable();
+    while let Some(c) = chars.next() {
+        // Under a combining mark it may be another sign: `a|\u{301}b.example`.
+        let is_other =
+            matches!(c, '|' | '^' | '<' | '>') && chars.peek().is_some_and(|c| is_mark(*c));
+        let is_sign = c.is_whitespace() || c.is_control() || "%#/<>?@[\\]^|".contains(c);
+        if is_sign && !is_other {
+            return false;
+        }
+    }
+    parse_host(host).is_err()
 }
 
 /// `link` starts with `scheme`, in any letter case.
@@ -325,13 +389,18 @@ fn after_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
     })
 }
 
+/// `authority` up to the first blank, or to the first of the signs that end a value.
+fn up_to_a_blank(authority: &str) -> &str {
+    let is_end = |c: char| matches!(c, '&' | ';' | ',' | '+') || c.is_whitespace();
+    let end = authority.find(is_end).unwrap_or(authority.len());
+    authority.get(..end).unwrap_or(authority)
+}
+
 /// `authority` up to the first sign that no host has: its user, its name and its port, without the signs
 /// that end a sentence or a word (`b.example.`, `b.example_`). An `@` after a blank, or after one of the
 /// signs that end a value, is of the text.
 fn up_to_a_sign(authority: &str) -> &str {
-    let is_end = |c: char| matches!(c, '&' | ';' | ',' | '+') || c.is_whitespace();
-    let end = authority.find(is_end).unwrap_or(authority.len());
-    let before = authority.get(..end).unwrap_or(authority);
+    let before = up_to_a_blank(authority);
     let host = before.rfind('@').map_or(0, |at| at + 1);
     let rest = before.get(host..).unwrap_or_default();
     let name = match rest.find(']').filter(|_| rest.starts_with('[')) {
@@ -340,8 +409,14 @@ fn up_to_a_sign(authority: &str) -> &str {
     };
     let after = rest.get(name..).unwrap_or_default();
     let port = after.strip_prefix(':').map_or(0, |port| {
-        port.find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(port.len())
+        let rest = port.trim_start_matches(|c: char| c.is_ascii_digit());
+        // An hour or an offer is no port: `https://b.example:13:30`, `https://b.example:2x1`.
+        let glued = rest.strip_prefix(':').unwrap_or(rest);
+        if glued.starts_with(char::is_alphanumeric) {
+            0
+        } else {
+            port.len() - rest.len()
+        }
     });
     if port > 0 {
         return before.get(..host + name + 1 + port).unwrap_or(before);
