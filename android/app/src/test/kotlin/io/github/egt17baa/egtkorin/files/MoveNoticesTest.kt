@@ -328,6 +328,19 @@ class MoveNoticesTest {
             assertEquals(told(), told(Process()))
         }
 
+    /** There is nothing to hold nor to tell: notices that cannot be read never keep such a row for ever. */
+    @Test
+    fun a_row_without_its_copy_goes_though_the_notices_cannot_be_read() =
+        runBlocking {
+            cutter.cutAt = "rename"
+            assertTrue(runCatching { Process().move(document()) }.isFailure)
+            cutter.disarm()
+            assertTrue(File(tmp.root, "nobackup/quarantine/id1.q").delete())
+            assertTrue(File(file, "in the way").mkdirs())
+            Process().quarantine.recover()
+            assertTrue(dao.rows.value.isEmpty())
+        }
+
     @Test
     fun without_the_notice_kept_the_provider_is_never_asked() =
         runBlocking {

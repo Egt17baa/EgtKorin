@@ -1117,7 +1117,10 @@ class Quarantine(
         if (copyHash == null) {
             if (!gone(q)) return false
             if (sameHash(originalOf(row)?.hash, row.sha256)) return undoMove(row, answered)
-            if (row.origin == QuarantineOrigin.PICKED) withdrawOriginal(row)
+            // Nothing is held: notices that cannot be read or written never keep the row for ever.
+            if (row.origin == QuarantineOrigin.PICKED) {
+                quietly("quarantine: notice not withdrawn") { withdrawOriginal(row) }
+            }
             dao.delete(row.id)
             return true
         }

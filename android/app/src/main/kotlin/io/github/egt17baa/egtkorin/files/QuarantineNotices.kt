@@ -204,6 +204,7 @@ class QuarantineNotices(
     ) = NoticeRef(kind, key, turns[kind to URLEncoder.encode(key, UTF_8)] ?: 0)
 
     /** The answer that [ref] stands for was on the screen: it goes, unless it was told again since. */
+    @Synchronized
     fun shown(ref: NoticeRef) {
         if (ref(ref.kind, ref.key) == ref) withdraw(ref.kind, ref.key)
     }

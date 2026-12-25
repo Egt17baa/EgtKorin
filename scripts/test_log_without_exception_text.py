@@ -5,7 +5,8 @@
 what another app wrote. In the product's source sets (android/app/src, all but test*/androidTest*):
 - `android.util.Log` is never called with a throwable outside SafeLog.kt, nor renamed on import;
 - nothing prints a throwable by itself (`printStackTrace`, `stackTraceToString`, `getStackTraceString`);
-- no call to the log puts the text of an exception (`e.message`, ...) in its own message."""
+- no call to the log puts the text of an exception (`e.message`, ...) in its own message, nor the exception itself or
+  its cause (`"$e"`, `"${e.cause}"`, `"a" + e`): only its class or a field that is our own (OWN)."""
 import re
 import sys
 import unittest
@@ -24,6 +25,19 @@ PRINTED = re.compile(r"\bprintStackTrace\b|\bstackTraceToString\b|\bgetStackTrac
 CAUGHT = re.compile(r"\bcatch\s*\(\s*(?:@\w+(?:\([^)]*\))?\s*)?(?:final\s+)?(?:(\w+)\s*:|[\w.|\s]+?\s(\w+)\s*\))"
                     r"|\bCoroutineExceptionHandler\s*\{\s*\w+\s*,\s*(\w+)|\b(\w+)\s*:\s*(?:Throwable|\w*Exception|\w*Error)\b")
 TEXT = re.compile(r"\.\s*(?:message|localizedMessage|getMessage|getLocalizedMessage)\b")
+# What of a caught [name] may be in a message: its class, one of our own fields, or what a function makes of it.
+OWN = r"(?:\s*\??\.\s*cause)*\s*\??\.\s*(?:javaClass|kind|errno|failure)\b"
+IN_LITERAL = re.compile(r"\$\{([^{}]*)\}|\$(\w+)")
+
+
+def says(name, code, raw):
+    """Whether the argument [code] ([raw] with its literals) turns the throwable [name] into text."""
+    code = re.sub(r"^\w+\s*=\s*(?!=)", "", code)
+    if code == name:
+        return False
+    parts = [code] + [m.group(1) or m.group(2) or "" for m in IN_LITERAL.finditer(raw)]
+    whole = re.compile(r"(?<![\w.])(?<!\w\()%s\b(?!%s)" % (re.escape(name), OWN))
+    return any(whole.search(part) for part in parts)
 
 
 def string_end(text, i):
@@ -94,7 +108,8 @@ def check(files):
             if len(args) > 2 or (len(args) == 2 and args[1][0] in caught):
                 found.append("%s: Log called with a throwable (use safeLog)" % name)
         for m in ANY_LOG.finditer(code):
-            if any(TEXT.search(raw) for _, raw in arguments(code, text, m.end())):
+            args = arguments(code, text, m.end())
+            if any(TEXT.search(raw) or any(says(n, arg, raw) for n in caught) for arg, raw in args):
                 found.append("%s: the text of an exception in a log message" % name)
         if ALIAS.search(code):
             found.append("%s: an alias of android.util.Log" % name)
@@ -128,6 +143,16 @@ class LogWithoutExceptionTextTest(unittest.TestCase):
     def test_the_text_of_an_exception_in_a_message_fails(self):
         self.assertEqual(len(one('safeLog("failed: ${e.message}")')), 1)
         self.assertEqual(len(one('log("failed: " + e.localizedMessage, null)')), 1)
+
+    def test_an_exception_whole_in_a_message_fails(self):
+        for said in ('"failed: $e"', '"failed: ${e}"', '"failed: ${e.toString()}"', '"failed: ${e.cause}"',
+                     '"failed: ${e.cause?.toString()}"', '"failed: " + e', 'e.toString()', '"$e.kind"'):
+            self.assertEqual(len(one("try { a() } catch (e: Exception) { safeLog(%s) }" % said)), 1, said)
+
+    def test_its_class_or_our_own_field_passes(self):
+        for said in ('"failed: ${e.javaClass.name}"', '"failed (${e.cause?.javaClass?.simpleName})"', '"failed: ${e.kind}"',
+                     '"failed${why(e)}"', '"failed, e or not", e', '"failed", e = e', '"$each"'):
+            self.assertEqual(one("try { a() } catch (e: Exception) { safeLog(%s) }" % said), [], said)
 
     def test_an_alias_or_a_whole_print_fails(self):
         self.assertEqual(len(one("import android.util.Log as L\n")), 1)
