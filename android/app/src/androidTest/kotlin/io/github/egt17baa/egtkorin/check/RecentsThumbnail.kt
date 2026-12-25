@@ -111,7 +111,8 @@ internal object RecentsThumbnail {
     /**
      * Where the lines of [text] are, by its characters as Android gives them to an accessibility service. Where it
      * gives none, the place of the node, but none for a text field: its place is more than its text, up to the status
-     * bar.
+     * bar. Of the app's own field Compose gives them without its inner padding: a little up and left of the text, over
+     * the border and the label. They do not say that its text is drawn; the lines of the other content do.
      */
     @Suppress("DEPRECATION") // getParcelableArray with a class needs API 33.
     private fun linesOf(

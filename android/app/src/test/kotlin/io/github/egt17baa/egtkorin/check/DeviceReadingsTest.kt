@@ -247,12 +247,19 @@ class DeviceReadingsTest {
         fun line(
             top: Int,
             count: Int = 3,
-        ) = List(count) { Gray.Place(10 + 5 * it, top, 5, 10) }
+            height: Int = 10,
+        ) = List(count) { Gray.Place(10 + 5 * it, top, 5, height) }
         assertEquals(listOf(Gray.Place(10, 12, 15, 10)), DrawnScreen.linesOf(line(12), bounds))
         val two = listOf(Gray.Place(10, 12, 15, 10), Gray.Place(10, 22, 10, 10))
         assertEquals(two, DrawnScreen.linesOf(line(12) + line(22, 2), bounds))
-        assertEquals("half of it", listOf(Gray.Place(10, 35, 15, 5)), DrawnScreen.linesOf(line(35), bounds))
-        assertEquals("less than half", emptyList<Gray.Place>(), DrawnScreen.linesOf(line(36), bounds))
+        val half = DrawnScreen.linesOf(line(30, height = 20), bounds)
+        assertEquals("half of it", listOf(Gray.Place(10, 30, 15, 10)), half)
+        assertEquals("less than half", emptyList<Gray.Place>(), DrawnScreen.linesOf(line(31, height = 20), bounds))
+        // Compose gives a place already cut, and then only its own height tells that it is a strip.
+        val strip = DrawnScreen.linesOf(line(35, height = 5), bounds)
+        assertEquals("a strip already cut", emptyList<Gray.Place>(), strip)
+        val low = listOf(Gray.Place(10, 34, 15, 6))
+        assertEquals("the lowest that counts", low, DrawnScreen.linesOf(line(34, height = 6), bounds))
         assertEquals("outside", emptyList<Gray.Place>(), DrawnScreen.linesOf(line(50), bounds))
         assertEquals("no characters", emptyList<Gray.Place>(), DrawnScreen.linesOf(emptyList(), bounds))
     }

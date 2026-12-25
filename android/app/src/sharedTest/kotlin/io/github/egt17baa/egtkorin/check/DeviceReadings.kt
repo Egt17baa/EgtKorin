@@ -206,9 +206,13 @@ internal object DrawnScreen {
         val lines: List<Gray.Place>,
     )
 
+    /** Compose gives a character's place already cut to what is visible: a strip lower than this may have no ink. */
+    private const val MIN_VISIBLE = 6
+
     /**
      * The lines of a text by the places of its characters ([characters]), each cut to [bounds], what is visible of its
-     * node; one with less than half of its height there is left out: it may have nothing drawn in it.
+     * node; one with less than half of its height there, or less than [MIN_VISIBLE], is left out: it may have nothing
+     * drawn in it.
      */
     fun linesOf(
         characters: List<Gray.Place>,
@@ -218,7 +222,7 @@ internal object DrawnScreen {
             val left = maxOf(line.minOf { it.left }, bounds.left)
             val right = minOf(line.maxOf { it.right }, bounds.right)
             val (top, bottom) = maxOf(line[0].top, bounds.top) to minOf(line[0].bottom, bounds.bottom)
-            val enough = right > left && bottom > top && 2 * (bottom - top) >= line[0].height
+            val enough = right > left && bottom - top >= MIN_VISIBLE && 2 * (bottom - top) >= line[0].height
             if (enough) Gray.Place(left, top, right - left, bottom - top) else null
         }
 
