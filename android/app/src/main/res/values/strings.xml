@@ -567,6 +567,14 @@
         <item quantity="one">EgtKorin did not finish moving a file to the quarantine. When it checked, the file was still in its place: %2$s.</item>
         <item quantity="other">EgtKorin did not finish moving %1$d files to the quarantine. When it checked, the files were still in their place: %2$s.</item>
     </plurals>
+    <plurals name="quarantine_original_maybe_left">
+        <item quantity="one">EgtKorin put in the quarantine a copy of a file you asked to move, but could not confirm that the original was deleted: %2$s. It may still be in the app you chose or received it from. Look for it there and, if it is still there, do not open it; if you want to delete it, do it from that app.</item>
+        <item quantity="other">EgtKorin put in the quarantine copies of %1$d files you asked to move, but could not confirm that the originals were deleted: %2$s. They may still be in the apps you chose or received them from. Look for them there and, if they are still there, do not open them; if you want to delete them, do it from those apps.</item>
+    </plurals>
+    <plurals name="quarantine_not_moved_after_close">
+        <item quantity="one">EgtKorin did not move to the quarantine a file you asked to move: %2$s. It may still be in the app you chose or received it from. If it is still there, do not open it; if you want to delete it, do it from that app.</item>
+        <item quantity="other">EgtKorin did not move to the quarantine %1$d files you asked to move: %2$s. They may still be in the apps you chose or received them from. If they are still there, do not open them; if you want to delete them, do it from those apps.</item>
+    </plurals>
     <plurals name="quarantine_save_as_left_behind">
         <item quantity="one">A restore may not have finished, and may have left in the destination folder a copy, perhaps incomplete, that EgtKorin cannot confirm as deleted: %2$s. Do not open it. If it is not another file of yours with that name, and you have not saved anything in it, delete it from that folder.</item>
         <item quantity="other">%1$d restores may not have finished, and may have left in the destination folders copies, perhaps incomplete, that EgtKorin cannot confirm as deleted: %2$s. Do not open them. If they are not other files of yours with those names, and you have not saved anything in them, delete them from those folders.</item>

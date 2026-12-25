@@ -295,6 +295,8 @@ class QuarantineViewModel(
             when (kind) {
                 NoticeKind.LEFT_BEHIND -> it.copy(notices = it.notices.copy(leftBehind = Told()))
                 NoticeKind.STILL_IN_PLACE -> it.copy(notices = it.notices.copy(stillInPlace = Told()))
+                NoticeKind.ORIGINAL_MAYBE_LEFT -> it.copy(notices = it.notices.copy(originalMaybeLeft = Told()))
+                NoticeKind.NOT_MOVED -> it.copy(notices = it.notices.copy(notMoved = Told()))
             }
         }
         scope.launch {

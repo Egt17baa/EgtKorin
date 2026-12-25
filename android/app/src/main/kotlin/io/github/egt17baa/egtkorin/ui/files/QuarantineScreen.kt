@@ -49,17 +49,9 @@ fun QuarantineScreen(
         state.messages.forEach { message ->
             item { MessageCard(messageText(message), { actions.onDismiss(message) }, title = messageTitle(message)) }
         }
-        val (outside, inPlace) = state.notices
-        if (outside.count > 0) {
-            item {
-                val text = noticeText(R.plurals.quarantine_save_as_left_behind, outside)
-                MessageCard(text, { actions.onCloseNotices(NoticeKind.LEFT_BEHIND, outside) })
-            }
-        }
-        if (inPlace.count > 0) {
-            item {
-                val text = noticeText(R.plurals.quarantine_move_still_in_place, inPlace)
-                MessageCard(text, { actions.onCloseNotices(NoticeKind.STILL_IN_PLACE, inPlace) })
+        for ((kind, told) in state.notices.byKind()) {
+            if (told.count > 0) {
+                item { MessageCard(noticeText(noticeOf(kind), told), { actions.onCloseNotices(kind, told) }) }
             }
         }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
@@ -153,9 +145,19 @@ fun restoreConfirmation(item: QuarantineItem): Int {
 @Composable
 private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quarantine_unfinished, n, n)
 
+@PluralsRes
+private fun noticeOf(kind: NoticeKind): Int =
+    when (kind) {
+        NoticeKind.LEFT_BEHIND -> R.plurals.quarantine_save_as_left_behind
+        NoticeKind.STILL_IN_PLACE -> R.plurals.quarantine_move_still_in_place
+        NoticeKind.ORIGINAL_MAYBE_LEFT -> R.plurals.quarantine_original_maybe_left
+        NoticeKind.NOT_MOVED -> R.plurals.quarantine_not_moved_after_close
+    }
+
 /**
  * [text] of [told]: files or documents that a restore may have left outside, which the user deletes (Task 15 M-a), or
- * files whose move did not end, where they were when EgtKorin looked. How many, and the names, between the quotes
+ * files whose move did not end, where they were when EgtKorin looked, or documents that a move asked for may have left
+ * in their app, or did not move. How many, and the names, between the quotes
  * that they cannot close; «…» stands for those past the notices' bound, or whose name could not be read.
  */
 @Composable

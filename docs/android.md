@@ -2342,8 +2342,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     sin nombre y se quita: si se quedara, ese archivo no se podría borrar nunca.
   - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede que una
     restauración dejara una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal,
-    renombrado, carpeta) **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
-    tarjeta, y solo lo que esa tarjeta decía. Si la app muere antes de que se lean, el proceso siguiente los dice; si
+    renombrado, carpeta) **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando
+    la persona cierra la tarjeta, y solo lo que esa tarjeta decía (los de un documento movido, además, cuando se sabe
+    que no hacen falta; más abajo). Si la app muere antes de que se lean, el proceso siguiente los dice; si
     muere entre el aviso y la fila, se dicen una vez (el mismo archivo y tipo no se repite) y, como mucho, cuando ya no
     hay nada ahí. Si no se puede guardar el aviso, la fila se queda como está y la recuperación siguiente lo intenta otra
     vez. Cada línea guarda el tipo, el nombre y una clave que ninguna tarjeta enseña (la ruta, o la URI del documento):
@@ -2352,7 +2353,26 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     solo sube el número, que se dice («…» en lugar de los nombres). Dañado, no cierra la app ni tapa la cuarentena: se
     dice lo que se puede leer, y una línea sin nombre legible se cuenta. Si el archivo está y no se puede leer, cerrar
     una tarjeta no borra nada (vuelve a salir), y el aviso siguiente lo empieza de nuevo y añade una copia sin nombre
-    («…») por lo que pudiera decir. En las dos tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
+    («…») por lo que pudiera decir. En todas las tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
+  - **Los avisos de un documento movido** (el mismo archivo de avisos; uno por movimiento, nunca los dos):
+    - `quarantine_original_maybe_left` (clave: el `id` de la fila). Se guarda **antes** de que la fila sea `HELD` y de
+      preguntar al proveedor; si no se puede guardar, no se mueve nada y al proveedor no se le pregunta. Se quita si el
+      proveedor dice que borró el documento. Se queda si no contesta o falla, si dice que no y la copia no se pudo
+      borrar otra vez, o si la app muere antes de saberlo; la recuperación que deja `HELD` un documento elegido lo
+      guarda también, una sola vez. Mientras se espera al proveedor no se enseña.
+    - `quarantine_not_moved_after_close` (clave: la URI). Se guarda si no se movió nada: el proveedor dijo que no y la
+      copia ya está borrada (ocupa el lugar del otro en una sola escritura; si no se puede, se queda el otro), el
+      documento cambió, no se pudo guardar la copia, o la pantalla se cerró antes. No se guarda si la cuarentena falló
+      con una excepción: no se sabe qué dejó. Volver a mover el mismo documento quita el anterior.
+    - Los dos se quitan cuando su respuesta se ha visto: su tarjeta entera dentro de la ventana y la pantalla en primer
+      plano, o cerrada por la persona. En la duda, se quedan. Uno que no se puede quitar del disco no lo dice este
+      proceso, y sale en la escritura siguiente; tras un reinicio puede decirse una vez más.
+    - Pasados los 100 nombres se guarda su clave sin el nombre, para que el número baje cuando se quitan.
+    - **Limitación conocida:** si la app muere antes de que la copia esté guardada, puede no decirse nada: el documento
+      no se ha tocado. Si muere justo después de borrar otra vez la copia que el proveedor no dejó mover, queda dicho
+      que puede seguir en su app, que es cierto, aunque la copia ya no está en la lista.
+      La recuperación no conoce la URI: si termina un movimiento cortado, no quita un «no se movió» anterior del mismo
+      documento, que se queda hasta que se cierra su tarjeta.
   - **El registro del dispositivo no lleva el texto de ninguna excepción.** El de `java.nio.file` es la ruta entera, y un
     proveedor escribe lo que quiere en la suya. `safeLog` es la única puerta: de una excepción, sus causas y las
     suprimidas escribe la clase, `errno`, `FsFailure` o `KorinErrorKind`, y las líneas de su pila (clase, método,
@@ -2365,7 +2385,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin
-    original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`. Una `.q` que ya no da su hash se borra solo si el original sigue
+    original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`, y se dice que el documento puede seguir en su app. Una `.q` que ya no da su hash se borra solo si el original sigue
     entero; si no, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: **nunca
     se termina ni se toca su destino**, contenga lo que contenga; vuelve a `HELD` y se dice que puede haber quedado una
     copia, salvo si se sabe que no está (su carpeta se lee y no lo tiene) o que la restauración no llegó a escribir. No
@@ -2373,7 +2393,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     copias. Justo antes de borrar el original de un `MOVING` se vuelve a mirar la identidad entera (con tamaño y
     fecha): si algo escribió mientras tanto, no se borra. Un `MOVING` que se deshace
     con el original visto en su sitio, con el hash analizado, se dice (`quarantine_move_still_in_place`, en pasado:
-    «Cuando lo comprobó…»). Editado, ausente o ilegible, o un documento elegido (no se pregunta a su proveedor), no se dice. Y
+    «Cuando lo comprobó…»). Editado, ausente o ilegible, no se dice; de un documento elegido no se pregunta a su
+    proveedor, y nunca se dice que seguía en su sitio. Y
     `MoveResult.NotMoved` («sigue donde estaba») se contesta de una ruta solo si aún nombra ese archivo; si no,
     `Changed`. `DELETING` ⇒ se termina (con destino: se
     anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se toca el archivo). Todo `.part` sin fila `MOVING` se borra; una `.q` sin fila no se borra nunca. Lo
@@ -2428,8 +2449,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   momento se sigue hasta el final, con los mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el documento
   no se queda en su app solo porque nadie espere la respuesta. Entonces, si el documento se borró, el archivo está en la
   lista de la cuarentena y, si era una coincidencia, se le quita la marca de avisado para que lo diga su aviso de
-  «movida a la cuarentena». **Limitación conocida:** si el proveedor no contestó, nada dice después que el documento
-  puede seguir en su app (el archivo sí está en la lista de la cuarentena). Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
+  «movida a la cuarentena». Lo que nadie llegó a ver (el original que puede seguir en su app, o el archivo que no se
+  movió) lo dice la cuarentena: arriba, «Los avisos de un documento movido». Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un

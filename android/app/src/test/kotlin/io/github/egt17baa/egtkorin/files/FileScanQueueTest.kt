@@ -3012,6 +3012,28 @@ class FileScanQueueTest {
         assertEquals(held.id, published.single().second?.id)
     }
 
+    /** The sheet closes while its file is being moved: the file is not left in the list, nor its alert. */
+    @Test
+    fun a_move_by_user_whose_sheet_closed_still_takes_its_row_away() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        val sha = row(f)!!.sha256!!
+        val q = queue()
+        published.clear()
+        cutter.pauseAt = "row HELD"
+        runBlocking {
+            val move = async(Dispatchers.IO) { q.moveByUser(f.path, sha) }
+            withTimeout(TIMEOUT_MS) { cutter.paused.await() }
+            move.cancel()
+            withTimeout(TIMEOUT_MS) { move.join() }
+        }
+        assertFalse(f.exists())
+        assertEquals(QuarantineState.HELD, quarantined().single().state)
+        assertNull("still listed", row(f))
+        assertEquals("its alert is retired", f.path, published.single().first?.path)
+    }
+
     // --- The analyzer's version [N8] ---
 
     @Test

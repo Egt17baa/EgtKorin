@@ -53,7 +53,7 @@ fun PickedResultScreen(
     actions: PickedResultActions = PickedResultActions(),
 ) {
     SubScreen(stringResource(R.string.files_action_analyze), actions.onBack) {
-        lateMoves(state.late, actions.onDismissLate)
+        lateMoves(state.late, actions.onDismissLate, actions.onSeen)
         item { NoticeCard(stringResource(R.string.files_picked_not_stored)) }
         if (state.scanning) item { Scanning() }
         if (!state.scanning && state.total > state.analysed) {
@@ -63,7 +63,9 @@ fun PickedResultScreen(
             val uri = result.uri
             val moved = uri in state.moved
             val shown =
-                PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null) { actions.onDismiss(uri) }
+                PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null, actions.onSeen) {
+                    actions.onDismiss(uri)
+                }
             PickedCard(result, state.hashSources, shown) { actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
@@ -92,6 +94,8 @@ private class PickedMove(
     val held: Boolean,
     /** A move of any file is in flight: no button works. */
     val moving: Boolean,
+    /** What it said has been on the screen. */
+    val onSeen: (MoveMessage) -> Unit,
     val onDismiss: () -> Unit,
 )
 
@@ -176,7 +180,9 @@ private fun Details(
         val others = decision.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
         Section(stringResource(R.string.files_detail_not_seen), note + others)
     }
-    move.said?.let { MessageCard(moveSentence(it), move.onDismiss) }
+    move.said?.let { said ->
+        Seen(said, { move.onSeen(said) }) { MessageCard(moveSentence(said), move.onDismiss) }
+    }
     WhatToDo(result, verdict, move, onMove)
 }
 

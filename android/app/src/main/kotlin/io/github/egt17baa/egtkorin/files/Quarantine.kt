@@ -131,7 +131,7 @@ class Quarantine(
     private val results: FileScanDao,
     private val sharedRoots: () -> List<File>,
     /** What the user is to be told of operations that did not end, kept until they close it. */
-    private val notices: QuarantineNotices,
+    internal val notices: QuarantineNotices,
     /**
      * Whether what a «Guardar como» of this id did is still to be settled (`SaveAsRestore.unsettled`): its document may
      * have been left behind and not told yet, and only the row says that the restore was never committed.
@@ -185,11 +185,14 @@ class Quarantine(
         sha256: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
-    ): MoveResult = move(file, source, sha256, reason, findings) {}
+    ): MoveResult = move(file, source, sha256, reason, findings, null)
 
     /**
      * [move] for a caller that has something left to do with the answer: once the move has begun it is given even if
      * the caller was cancelled meanwhile. Cancelled while it still waited for its turn, nothing moves and this throws.
+     *
+     * Of a picked document moved, the notice that it may still be in its app is kept and not said yet: the caller asks
+     * its provider, and then it withdraws the notice or lets it be said ([QuarantineNotices.land]).
      */
     suspend fun moveAnswered(
         file: OpenedFile,
@@ -213,22 +216,43 @@ class Quarantine(
         sha256: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
-        answered: (MoveResult) -> Unit,
+        answered: ((MoveResult) -> Unit)?,
     ): MoveResult =
         guardedOperation {
             // A dead process's `MOVING` row of this same file is settled first (Task 16 m6): never two `HELD` rows.
             if (!recovered) recoverLocked()
             val id = ids()
             val result =
-                try {
-                    moveLocked(id, file, source, sha256, reason, findings)
-                } catch (e: Exception) {
-                    settled(e) { settleMove(id) }
+                awaitingOriginal(id, answered != null && source is FileSource.Picked) {
+                    try {
+                        moveLocked(id, file, source, sha256, reason, findings)
+                    } catch (e: Exception) {
+                        settled(e) { settleMove(id) }
+                    }
                 }
             // «Still where it was» is answered only of a file seen there now.
             val left = result is MoveResult.NotMoved && source is FileSource.Path && !inPlace(file, source.file)
-            (if (left) MoveResult.Changed else result).also(answered)
+            (if (left) MoveResult.Changed else result).also { answered?.invoke(it) }
         }
+
+    /**
+     * [move] of the picked file [id]: the notice that its document may be left is not said while its caller, if it
+     * [answers] for it, has it held and asks its provider. Not held, nobody goes on with it.
+     */
+    private inline fun awaitingOriginal(
+        id: String,
+        answers: Boolean,
+        move: () -> MoveResult,
+    ): MoveResult {
+        if (!answers) return move()
+        var held = false
+        notices.await(NoticeKind.ORIGINAL_MAYBE_LEFT, id)
+        try {
+            return move().also { held = it is MoveResult.Moved }
+        } finally {
+            if (!held) notices.land(NoticeKind.ORIGINAL_MAYBE_LEFT, id)
+        }
+    }
 
     /**
      * Restores the held file [id] to its folder (confirmed by the user beforehand): [RestoreResult.NeedsSaveAs] for a
@@ -498,7 +522,11 @@ class Quarantine(
             val copyHash = fs.hash(part) ?: throw QuarantineFsException(FsFailure.OTHER, "copy unreadable")
             if (!copyHash.equals(sha256, ignoreCase = true)) return abandon(row, MoveResult.Changed)
             fs.rename(part, q)
+            // From here on the copy may stay held whatever happens to the process: that the document may still be in
+            // its app is kept first, or the file is not moved. Whoever asks for its deletion takes the notice away.
+            if (source is FileSource.Picked) tellOriginal(row, source.uri)
         } catch (e: IOException) {
+            if (source is FileSource.Picked) quietly("quarantine: notice not withdrawn") { withdrawOriginal(row) }
             return abandon(row, MoveResult.NotMoved(moveFailureOf(e)))
         }
         // Emulator fault point (debug only): `<id>.q` is whole, the row is MOVING and the original still in place;
@@ -511,6 +539,20 @@ class Quarantine(
         dao.upsert(row.copy(state = QuarantineState.HELD, size = copied))
         return MoveResult.Moved(id)
     }
+
+    /**
+     * Keeps, before [row] is held, that its document may still be in its app; in the same write, an earlier move of
+     * [document] that moved nothing is not told any more. Throws if it could not be kept.
+     */
+    private fun tellOriginal(
+        row: QuarantineEntity,
+        document: Uri? = null,
+    ) {
+        val earlier = document?.let { NoticeRef(NoticeKind.NOT_MOVED, it.toString()) }
+        notices.tell(NoticeKind.ORIGINAL_MAYBE_LEFT, row.originalName, row.id, instead = earlier)
+    }
+
+    private fun withdrawOriginal(row: QuarantineEntity) = notices.withdraw(NoticeKind.ORIGINAL_MAYBE_LEFT, row.id)
 
     @Suppress("LongParameterList") // The row's columns.
     private fun movingRow(
@@ -1060,7 +1102,9 @@ class Quarantine(
      * another file at its path) ⇒ `HELD`. A picked file with a copy ⇒ `HELD`. A copy that no longer hashes goes only
      * when the original is there whole; otherwise it is kept `HELD` (restoring it then says `hash_mismatch`): it may be
      * the only bytes left. Anything unreadable now waits for the next start. A move that is undone with its original
-     * seen in its place, whole, is told, unless its caller answers it ([answered]: [undoMove]).
+     * seen in its place, whole, is told, unless its caller answers it ([answered]: [undoMove]). That the document of a
+     * picked file may still be in its app is kept before its row is `HELD` (once: by its id), and goes with a row
+     * without a copy.
      */
     @Suppress("ReturnCount") // Each state of the files found settles the row at once.
     private suspend fun recoverMove(
@@ -1073,6 +1117,7 @@ class Quarantine(
         if (copyHash == null) {
             if (!gone(q)) return false
             if (sameHash(originalOf(row)?.hash, row.sha256)) return undoMove(row, answered)
+            if (row.origin == QuarantineOrigin.PICKED) withdrawOriginal(row)
             dao.delete(row.id)
             return true
         }
@@ -1081,6 +1126,7 @@ class Quarantine(
         if (original?.unread == true) return false
         return when {
             original == null || !sameHash(original.hash, row.sha256) -> {
+                if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
                 dao.upsert(row.copy(state = QuarantineState.HELD))
                 true
             }

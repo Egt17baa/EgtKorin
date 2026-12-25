@@ -4,11 +4,24 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -23,6 +36,7 @@ import io.github.egt17baa.egtkorin.files.OpenedFile
 import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.files.QuarantineNotices
 import io.github.egt17baa.egtkorin.ui.FileDetailRoute
 import io.github.egt17baa.egtkorin.ui.PickedResultRoute
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -30,6 +44,7 @@ import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +68,7 @@ import kotlin.concurrent.thread
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
+@Suppress("LargeClass") // Every late answer of the two screens, over the same fakes.
 class LateAnswersTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
@@ -129,6 +145,7 @@ class LateAnswersTest {
     private fun picked(
         answer: CompletableDeferred<MoveResult>,
         held: HeldFiles = HeldFiles.ALWAYS,
+        notices: QuarantineNotices? = null,
     ): PickedResultViewModel {
         documents.named = { checkNotNull(it.lastPathSegment) }
         for (uri in listOf(a, b)) {
@@ -146,6 +163,7 @@ class LateAnswersTest {
                 discard = { true },
                 markTold = {},
                 isDocumentUri = { true },
+                notices = notices,
             )
         return PickedResultViewModel(scans, Dispatchers.Default, log, held = held).also { closing += it::close }
     }
@@ -210,6 +228,110 @@ class LateAnswersTest {
         )
         begin.countDown()
         await("b scanned") { vm.shows(b) }
+    }
+
+    // --- The quarantine's notice of the same answer ---
+
+    /** The notice goes when the answer has been in front of the user, not when it came. */
+    @Test
+    @Config(qualifiers = "es-h1200dp")
+    fun an_answer_takes_its_notice_away_once_it_is_on_the_screen() {
+        val notices = QuarantineNotices(File(tmp.root, "notices")) {}
+        val refused = CompletableDeferred<MoveResult>(MoveResult.NotMoved(MoveFailure.OTHER))
+
+        fun kept() = notices.read().notMoved.names
+        val vm = picked(refused, notices = notices)
+        vm.scan(listOf(a))
+        await("a scanned") { vm.shows(a) }
+        vm.move(a)
+        await("answered") { a in vm.state.value.said }
+        Thread.sleep(SETTLE_MS)
+        assertEquals("no screen has said it", listOf("a"), kept())
+
+        val owner = TestOwner(Lifecycle.State.STARTED)
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                AuroraTheme { PickedResultRoute(vm) {} }
+            }
+        }
+        waitDrawn("No se pudo mover")
+        Thread.sleep(SETTLE_MS)
+        rule.waitForIdle()
+        assertEquals("behind another screen", listOf("a"), kept())
+        rule.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        rule.waitUntil(WAIT_MS) { kept().isEmpty() }
+    }
+
+    /** Closed by the user, it was in front of them, however little of it was drawn. */
+    @Test
+    fun a_closed_answer_takes_its_notice_away() {
+        val notices = QuarantineNotices(File(tmp.root, "notices")) {}
+        val vm = picked(CompletableDeferred(MoveResult.Changed), notices = notices)
+        for (late in listOf(false, true)) {
+            vm.scan(listOf(a))
+            await("a scanned") { vm.shows(a) }
+            vm.move(a)
+            await("answered") { a in vm.state.value.said }
+            assertEquals("$late", 1, notices.read().notMoved.count)
+            if (late) vm.scan(listOf(b))
+            if (late) {
+                vm.dismissLate(
+                    vm.state.value.late
+                        .single(),
+                )
+            } else {
+                vm.dismissMessage(a)
+            }
+            await("$late: gone") { notices.read().notMoved.count == 0 }
+        }
+    }
+
+    /** Said apart, after its card is gone, it was on the screen too. */
+    @Test
+    fun a_late_answer_takes_its_notice_away_too() {
+        val notices = QuarantineNotices(File(tmp.root, "notices")) {}
+        val late = CompletableDeferred<MoveResult>()
+        val vm = picked(late, notices = notices)
+        vm.scan(listOf(a))
+        await("a scanned") { vm.shows(a) }
+        vm.move(a)
+        await("the move waits") { held == 1 }
+        vm.scan(listOf(b))
+        late.complete(MoveResult.Changed)
+        await("late") {
+            vm.state.value.late
+                .isNotEmpty()
+        }
+        assertEquals(1, notices.read().notMoved.count)
+        rule.setContent { AuroraTheme { PickedResultRoute(vm) {} } }
+        rule.waitUntil(WAIT_MS) { notices.read().notMoved.count == 0 }
+    }
+
+    /** Composed is not seen: what is below the fold is seen when it is scrolled to. */
+    @Test
+    fun what_is_below_the_fold_has_not_been_seen() {
+        var seen = 0
+        val scroll = ScrollState(0)
+        rule.setContent {
+            Column(Modifier.height(300.dp).verticalScroll(scroll)) {
+                Spacer(Modifier.height(2_000.dp))
+                Seen("message", { seen++ }) { Spacer(Modifier.size(100.dp)) }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(0, seen)
+        rule.runOnIdle { runBlocking { scroll.scrollTo(scroll.maxValue - 10) } }
+        rule.waitForIdle()
+        assertEquals("cut by the edge", 0, seen)
+        rule.runOnIdle { runBlocking { scroll.scrollTo(scroll.maxValue) } }
+        rule.waitForIdle()
+        assertEquals(1, seen)
+    }
+
+    private class TestOwner(
+        state: Lifecycle.State,
+    ) : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = state }
     }
 
     // --- A file said to be in the quarantine that is not there any more ---

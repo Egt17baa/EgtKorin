@@ -45,6 +45,15 @@ data class PickedResult(
     val sourceLeft: Boolean = false,
 )
 
+/**
+ * What [PickedScans.moveTold] answers: the [result], and the [notice] kept of it until the answer has been on the
+ * screen ([PickedScans.shown]); null: none is.
+ */
+data class MoveAnswer(
+    val result: MoveResult?,
+    val notice: NoticeRef? = null,
+)
+
 /** The results so far ([files]) of the batch that its caller numbered [id]: they are of no other batch. */
 data class PickedBatch(
     val id: Int = 0,
@@ -67,8 +76,10 @@ data class PickedBatch(
  *   its provider is asked to delete the document: if it says no, the copy is deleted again and the file was not moved
  *   ([MoveFailure.PROVIDER_REFUSED_DELETE]); if it does not answer in time, the copy stays held and the user is told
  *   to delete the document from its app ([PickedResult.sourceLeft]).
+ * - Whatever a move leaves for the user to know is kept in the quarantine's notices, one per move, until its answer has
+ *   been on the screen: a screen that closed, or a process that died, never takes it away.
  */
-@Suppress("LongParameterList") // The quarantine's three calls and the gate, each a seam of its test.
+@Suppress("LongParameterList", "TooManyFunctions") // The quarantine's calls and the gate; one step per outcome.
 class PickedScans internal constructor(
     private val engine: FileScanEngine,
     private val gate: ProviderGate,
@@ -86,6 +97,8 @@ class PickedScans internal constructor(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Takes that mark away: nobody was there to be told, so the alert says it. */
     private val untell: suspend (String) -> Unit = {},
+    /** The quarantine's own notices; null: nothing is kept (tests of something else). */
+    private val notices: QuarantineNotices? = null,
 ) {
     /** The collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
     constructor(
@@ -101,6 +114,7 @@ class PickedScans internal constructor(
         { id -> quarantine.markAlerted(id, FileAlertKind.MOVED.name) },
         isDocumentUri,
         untell = { id -> quarantine.markAlerted(id, null) },
+        notices = quarantine.notices,
     )
 
     private val lock = Mutex()
@@ -139,23 +153,96 @@ class PickedScans internal constructor(
      * A caller that goes away before the copy is held moves nothing. Once it is held, its provider is asked all the
      * same, within its deadline: the document is never left behind only because the screen closed.
      */
-    @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
     suspend fun move(
         uri: Uri,
         batch: Int = results.value.id,
-    ): MoveResult? =
-        serial {
-            val now = results.value.takeIf { it.id == batch } ?: return@serial NOT_OFFERED
-            val shown = now.files.firstOrNull { it.uri == uri && it.canMove } ?: return@serial NOT_OFFERED
-            val decision = shown.decision ?: return@serial NOT_OFFERED
-            val sha = shown.scan?.hash?.sha256 ?: return@serial NOT_OFFERED
-            if (!deletable(uri)) return@serial MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
-            val match = decision.verdict == FileVerdict.KNOWN_MALWARE
-            val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
-            val held = gate.oneOfFew { holdAgain(uri, sha, reason, decision.findings) }
-            if (held !is MoveResult.Moved) return@serial held
-            finish(uri, held, match)
+    ): MoveResult? = moveTold(uri, batch).result
+
+    /**
+     * [move], with the notice kept of its answer. Kept too if the caller goes away, before the copy is held («not
+     * moved») or after it, whatever its provider says but «deleted»; never of a hold that threw, of which nobody knows
+     * what it left.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever ends it early: what is known is kept, then it goes on.
+    suspend fun moveTold(
+        uri: Uri,
+        batch: Int = results.value.id,
+    ): MoveAnswer {
+        val asked = results.value.files.firstOrNull { it.uri == uri }
+        val ask = Ask(uri, asked?.name ?: uri.lastPathSegment.orEmpty())
+        return try {
+            serial { ask(ask, batch).also { ask.over = true } }
+        } catch (e: Exception) {
+            if (!ask.over) withContext(NonCancellable + dispatcher) { cutShort(ask) }
+            throw e
         }
+    }
+
+    /** One tap on «Mover a cuarentena»: how far it got, for whatever ends it early. */
+    private class Ask(
+        val uri: Uri,
+        val name: String,
+    ) {
+        /** The quarantine has been given the copy, and has not said that nothing moved. */
+        var holding = false
+
+        /** The row that holds it. */
+        var row: String? = null
+
+        /** Its answer is known, and its notice kept or not. */
+        var over = false
+    }
+
+    private fun cutShort(ask: Ask) {
+        val row = ask.row
+        when {
+            row != null -> notices?.land(NoticeKind.ORIGINAL_MAYBE_LEFT, row)
+            !ask.holding -> notMoved(ask)
+        }
+    }
+
+    @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
+    private suspend fun ask(
+        ask: Ask,
+        batch: Int,
+    ): MoveAnswer {
+        val uri = ask.uri
+        val notOffered = MoveResult.NotMoved(MoveFailure.OTHER)
+        val now = results.value.takeIf { it.id == batch } ?: return MoveAnswer(notOffered, notMoved(ask))
+        // Not offered on its card: nobody asked.
+        val shown = now.files.firstOrNull { it.uri == uri && it.canMove } ?: return MoveAnswer(notOffered)
+        val decision = shown.decision ?: return MoveAnswer(notOffered)
+        val sha = shown.scan?.hash?.sha256 ?: return MoveAnswer(notOffered)
+        if (!deletable(uri)) {
+            return MoveAnswer(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), notMoved(ask))
+        }
+        val match = decision.verdict == FileVerdict.KNOWN_MALWARE
+        val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
+        val held = gate.oneOfFew { holdAgain(ask, sha, reason, decision.findings) }
+        if (held == null) return MoveAnswer(null)
+        if (held !is MoveResult.Moved) return MoveAnswer(held, notMoved(ask))
+        return finish(ask, held, match)
+    }
+
+    /** Keeps that the document of [ask] was not moved, [instead] of another notice; null if it could not be kept. */
+    @Suppress("TooGenericExceptionCaught") // Not kept: the answer is still given, and [instead] stays.
+    private fun notMoved(
+        ask: Ask,
+        instead: NoticeRef? = null,
+    ): NoticeRef? {
+        val store = notices ?: return null
+        val key = ask.uri.toString()
+        return try {
+            store.tell(NoticeKind.NOT_MOVED, ask.name, key, instead)
+            store.ref(NoticeKind.NOT_MOVED, key)
+        } catch (e: Exception) {
+            safeLog("picked: notice of a file not moved not kept", e)
+            null
+        }
+    }
+
+    /** The answer that [notice] is of was on the screen, in front of the user: it is not told again. May throw. */
+    suspend fun shown(notice: NoticeRef) = withContext(dispatcher) { notices?.shown(notice) }
 
     /**
      * What follows a held copy, to its end even if the caller goes away. Then nobody is told: the mark of a [match] is
@@ -163,31 +250,56 @@ class PickedScans internal constructor(
      * file was set apart).
      */
     private suspend fun finish(
-        uri: Uri,
+        ask: Ask,
         held: MoveResult.Moved,
         match: Boolean,
-    ): MoveResult? {
+    ): MoveAnswer {
         val caller = currentCoroutineContext()
         return withContext(NonCancellable) {
             if (match) mark("written") { markTold(held.id) }
-            val done = release(uri, held)
+            val done = release(ask.uri, held)
             val unseen = match && !caller.isActive && done is MoveResult.Moved && !done.sourceLeft
             if (unseen) mark("taken away") { untell(held.id) }
-            done
+            MoveAnswer(done, noticeOf(ask, held.id, done))
         }
     }
 
-    /** Copies [uri] again into a private file and holds that copy if it still has [sha]; else why not. */
+    /**
+     * The one notice left of the held copy [row], now that [done] is known: none if the document is gone; «not moved»
+     * in the place of «it may be left» once the copy has been given up, never before; else «it may be left».
+     */
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // Not taken out of the disk: this process does not say it.
+    private fun noticeOf(
+        ask: Ask,
+        row: String,
+        done: MoveResult?,
+    ): NoticeRef? {
+        val store = notices ?: return null
+        val left = store.ref(NoticeKind.ORIGINAL_MAYBE_LEFT, row)
+        if (done is MoveResult.Moved && !done.sourceLeft) {
+            try {
+                store.withdraw(left.kind, row)
+            } catch (e: Exception) {
+                safeLog("picked: notice of a moved file not withdrawn", e)
+            }
+            return null
+        }
+        val swapped = if (done is MoveResult.NotMoved) notMoved(ask, instead = left) else null
+        if (swapped == null) store.land(left.kind, row)
+        return swapped ?: left
+    }
+
+    /** Copies the document of [ask] again, privately, and holds that copy if it still has [sha]; else why not. */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any provider failure: not moved, said; one exit each.
     private suspend fun holdAgain(
-        uri: Uri,
+        ask: Ask,
         sha: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult? {
         val staged =
             try {
-                gate.stage(uri, fileBudgetMs)
+                gate.stage(ask.uri, fileBudgetMs)
             } catch (e: TimeoutCancellationException) {
                 safeLog("picked: the document was not read again in time", e)
                 return MoveResult.NotMoved(MoveFailure.OTHER)
@@ -202,7 +314,7 @@ class PickedScans internal constructor(
                 // The quarantine's own work (local files only) is never cut half way by a deadline here.
                 val again = engine.hash(file).sha256
                 if (sha.equals(again, ignoreCase = true)) {
-                    holdSafely(file, uri, sha, reason, findings)
+                    holdSafely(file, ask, sha, reason, findings)
                 } else {
                     MoveResult.Changed
                 }
@@ -213,14 +325,19 @@ class PickedScans internal constructor(
     @Suppress("TooGenericExceptionCaught") // The quarantine settles what it can; what it throws is not known.
     private suspend fun holdSafely(
         file: OpenedFile,
-        uri: Uri,
+        ask: Ask,
         sha: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult? =
         try {
-            hold(file, FileSource.Picked(uri), sha, reason, findings)
+            ask.holding = true
+            hold(file, FileSource.Picked(ask.uri), sha, reason, findings).also {
+                ask.holding = it is MoveResult.Moved
+                ask.row = (it as? MoveResult.Moved)?.id
+            }
         } catch (e: CancellationException) {
+            ask.holding = false
             throw e
         } catch (e: Exception) {
             safeLog("picked: move failed", e)
@@ -314,8 +431,6 @@ class PickedScans internal constructor(
         const val NOT_READ = "unreadable"
 
         private val MOVABLE = setOf(FileVerdict.KNOWN_MALWARE, FileVerdict.RISK)
-
-        private val NOT_OFFERED = MoveResult.NotMoved(MoveFailure.OTHER)
 
         /** Exactly `content://` with an authority, as `ContentResolver` itself compares it (never `file://`). */
         fun isContent(uri: Uri): Boolean {

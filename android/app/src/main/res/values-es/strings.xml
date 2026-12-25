@@ -574,6 +574,16 @@
         <item quantity="many">EgtKorin no terminó de mover %1$d archivos a la cuarentena. Cuando lo comprobó, los archivos seguían en su sitio: %2$s.</item>
         <item quantity="other">EgtKorin no terminó de mover %1$d archivos a la cuarentena. Cuando lo comprobó, los archivos seguían en su sitio: %2$s.</item>
     </plurals>
+    <plurals name="quarantine_original_maybe_left">
+        <item quantity="one">EgtKorin guardó en la cuarentena una copia de un archivo que pediste mover, pero no ha podido confirmar que el original se borrara: %2$s. Puede que siga en la app de la que lo elegiste o recibiste. Búscalo allí y, si sigue, no lo abras; si quieres borrarlo, hazlo desde esa app.</item>
+        <item quantity="many">EgtKorin guardó en la cuarentena una copia de %1$d archivos que pediste mover, pero no ha podido confirmar que los originales se borraran: %2$s. Puede que sigan en las apps de las que los elegiste o recibiste. Búscalos allí y, si siguen, no los abras; si quieres borrarlos, hazlo desde esas apps.</item>
+        <item quantity="other">EgtKorin guardó en la cuarentena una copia de %1$d archivos que pediste mover, pero no ha podido confirmar que los originales se borraran: %2$s. Puede que sigan en las apps de las que los elegiste o recibiste. Búscalos allí y, si siguen, no los abras; si quieres borrarlos, hazlo desde esas apps.</item>
+    </plurals>
+    <plurals name="quarantine_not_moved_after_close">
+        <item quantity="one">EgtKorin no movió a la cuarentena un archivo que pediste mover: %2$s. Puede que siga en la app de la que lo elegiste o recibiste. Si sigue allí, no lo abras; si quieres borrarlo, hazlo desde esa app.</item>
+        <item quantity="many">EgtKorin no movió a la cuarentena %1$d archivos que pediste mover: %2$s. Puede que sigan en las apps de las que los elegiste o recibiste. Si siguen allí, no los abras; si quieres borrarlos, hazlo desde esas apps.</item>
+        <item quantity="other">EgtKorin no movió a la cuarentena %1$d archivos que pediste mover: %2$s. Puede que sigan en las apps de las que los elegiste o recibiste. Si siguen allí, no los abras; si quieres borrarlos, hazlo desde esas apps.</item>
+    </plurals>
     <plurals name="quarantine_save_as_left_behind">
         <item quantity="one">Puede que una restauración no terminara y dejara en la carpeta de destino una copia, quizá incompleta, que EgtKorin no puede dar por borrada: %2$s. No la abras. Si no es otro archivo tuyo con ese nombre, ni has guardado nada en ella, bórrala desde esa carpeta.</item>
         <item quantity="many">Puede que %1$d restauraciones no terminaran y dejaran en las carpetas de destino copias, quizá incompletas, que EgtKorin no puede dar por borradas: %2$s. No las abras. Si no son otros archivos tuyos con esos nombres, ni has guardado nada en ellas, bórralas desde esas carpetas.</item>

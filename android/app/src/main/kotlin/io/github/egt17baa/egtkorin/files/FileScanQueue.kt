@@ -550,12 +550,15 @@ class FileScanQueue(
                 val sha = hash.sha256 ?: return@serial null
                 if (!sha.equals(sha256, ignoreCase = true)) return@serial null
                 val source = FileSource.Path(File(path))
-                val result = quarantine.move(it, source, sha, reason, row.findings)
-                if (result is MoveResult.Moved) {
-                    afterMove(row, result.id)
-                } else if (result is MoveResult.NotMoved && reason == QuarantineReason.KNOWN_MALWARE) {
-                    val again = result.why != row.moveFailure
-                    store(row.copy(moveFailure = result.why), alert = true, newContent = again)
+                // Answered even if whoever asked went away meanwhile: its row and its alert follow what was done.
+                val result = quarantine.moveAnswered(it, source, sha, reason, row.findings)
+                withContext(NonCancellable) {
+                    if (result is MoveResult.Moved) {
+                        afterMove(row, result.id)
+                    } else if (result is MoveResult.NotMoved && reason == QuarantineReason.KNOWN_MALWARE) {
+                        val again = result.why != row.moveFailure
+                        store(row.copy(moveFailure = result.why), alert = true, newContent = again)
+                    }
                 }
                 result
             }

@@ -190,7 +190,9 @@ class ShareActivity : ComponentActivity() {
                 when (val shown = mode) {
                     ShareMode.Files -> {
                         val state by model.state.collectAsStateWithLifecycle()
-                        PickedResultScreen(state, PickedResultActions(model::move, model::dismissMessage, ::finish))
+                        val actions =
+                            PickedResultActions(model::move, model::dismissMessage, ::finish, onSeen = model::seen)
+                        PickedResultScreen(state, actions)
                     }
 
                     ShareMode.Check -> {

@@ -2,14 +2,27 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineDao
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.files.NoticeRef
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import kotlinx.coroutines.CancellationException
@@ -56,6 +69,8 @@ sealed interface FileMoveOutcome {
 data class MoveMessage(
     val name: String,
     val outcome: FileMoveOutcome,
+    /** The quarantine's notice of the same answer, which goes once this message has been on the screen. */
+    val notice: NoticeRef? = null,
 )
 
 /** All of it done; a file that may also still be in the app it comes from is left for the user to see to. */
@@ -139,11 +154,38 @@ internal fun moveSentence(message: MoveMessage): String {
 internal fun LazyListScope.lateMoves(
     late: List<MoveMessage>,
     onDismiss: (MoveMessage) -> Unit,
+    onSeen: (MoveMessage) -> Unit = {},
 ) = late.forEach { message ->
     item {
         val title = stringResource(R.string.files_late_move_title)
-        MessageCard(moveSentence(message), { onDismiss(message) }, title = title)
+        Seen(message, { onSeen(message) }) {
+            MessageCard(moveSentence(message), { onDismiss(message) }, title = title)
+        }
     }
+}
+
+/**
+ * Calls [onSeen] once [content], which says [what], has been in front of the user: the whole of it inside the
+ * window, and the screen resumed. Composed below the fold, cut by an edge, or behind another app, it has not.
+ */
+@Composable
+internal fun Seen(
+    what: Any,
+    onSeen: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val seen by rememberUpdatedState(onSeen)
+    var visible by remember(what) { mutableStateOf(false) }
+    LaunchedEffect(what, lifecycle, visible) {
+        if (visible) lifecycle.withResumed { seen() }
+    }
+    val watch =
+        Modifier.onGloballyPositioned { at ->
+            // A pixel may go in the rounding.
+            visible = at.size.height > 0 && at.boundsInWindow().height >= at.size.height - 1
+        }
+    Box(watch) { content() }
 }
 
 /** This list without [closed] itself: an equal message of another file stays. */
