@@ -18,6 +18,10 @@ use serde_json::Value;
 
 use MatchKind::{Exact, Suffix};
 
+#[path = "support/check_growth.rs"]
+mod check_growth;
+use check_growth::assert_grows_as_the_text;
+
 const KEY: [u8; 16] = [7; 16];
 const KPS1: &str = "KPS1\nco.uk\ncom\nexample\ntest\nuk\n";
 const BRANDS: &str =
@@ -379,24 +383,20 @@ const REPEATED: [&str; 4] = [
     "_\t%",
 ];
 
-/// Eight times the text takes some eight times as long, never sixty-four: the row compares two times
-/// of the same machine, the best of three each, so it does not say how fast it must be.
+/// Eight times the text takes some eight times as long, never sixty-four.
 #[test]
 fn the_work_grows_as_the_text_does() {
     let lists = Data::default().load();
     let limits = CheckLimits::default();
-    let best = |text: &str| {
-        let time = || {
-            let start = Instant::now();
-            let _ = check_text(&lists, text, later(), &limits);
-            start.elapsed()
-        };
-        (0..3).map(|_| time()).min().expect("three times")
-    };
     for piece in REPEATED {
-        let text = |bytes: usize| piece.repeat(bytes / piece.len());
-        let (short, long) = (best(&text(8 * 1024)), best(&text(64 * 1024)));
-        assert!(long < short * 24, "{piece:?}: {short:?}, then {long:?}");
+        assert_grows_as_the_text(
+            piece,
+            64 * 1024,
+            |bytes| piece.repeat(bytes / piece.len()),
+            |text| {
+                let _ = check_text(&lists, text, later(), &limits);
+            },
+        );
     }
 }
 

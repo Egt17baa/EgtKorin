@@ -933,6 +933,7 @@ fn an_address_that_goes_on_in_the_next_line_has_no_clean_card() {
         "\u{ad}.z.test",
         "。z.test",
         "-Ana",
+        "%2Ez.test",
     ] {
         for gap in ["\n", "\r\n", "\t", "\n\n"] {
             let text = format!("{link}b.test{gap}{next}");
@@ -1149,7 +1150,59 @@ fn an_address_that_a_sign_of_the_text_cuts_is_a_doubt() {
         let text = format!("https://tienda.test/a?u=https%3A%2F%2Fbanco.test中{middle}.z.test%2Fx");
         let text = text.replace("%40.", "%40");
         let start = text.get(..80);
-        assert!(!pasted(&clean, &text).complete(), "{start:?}");
+        let report = pasted(&clean, &text);
+        assert!(!report.complete(), "{start:?}");
+        let is_said = |card: &str| report.items.iter().any(|item| item.text == card);
+        assert!(!is_said("https://banco.test"), "{start:?}");
+        // One line of soft hyphens is too long for the cards of the text.
+        let is_short = middle.starts_with(['\u{2064}', '%']);
+        assert!(
+            !is_short || is_said("https://banco.xn--test-3f5f.z.test"),
+            "{start:?}"
+        );
+    }
+}
+
+/// The host that a browser opens after an `@` starts a link of its own, and the text cuts what is inside it too.
+#[test]
+fn an_address_in_the_link_after_a_cut_user_is_read_on() {
+    let clean = lists(&[], MatchKind::Exact);
+    for user in ["https://x.test\"", "https:x»中", "https://x.test」"] {
+        for (rest, piece) in [
+            ("banco.test中.z.test%2Fx", "https://banco.test"),
+            ("banco.test\n.z.test", "https://banco.test"),
+            ("banco.te\nst/x", "https://banco.te"),
+        ] {
+            let text = format!("{user}@tienda.test/a?u=https%3A%2F%2F{rest}");
+            let report = pasted(&clean, &text);
+            assert!(!report.complete(), "{text:?}");
+            let is_said = |card: &str| report.items.iter().any(|item| item.text == card);
+            assert!(!is_said(piece), "{text:?}: {report:#?}");
+            let whole = "https://banco.xn--test-3f5f.z.test";
+            assert_eq!(is_said(whole), rest.contains('中'), "{text:?}");
+        }
+    }
+}
+
+/// What the piece of a cut address says of a site that the whole address has too is not said: with the sign after
+/// it, the port is no port, and the site is said without the words before it.
+#[test]
+fn a_piece_says_nothing_more_of_a_site_that_the_whole_address_has() {
+    let clean = lists(&[], MatchKind::Exact);
+    for rest in ["».z.test", "\"%40z.test"] {
+        let text = format!("https://tienda.test/a?u=//b.test+ana@b.test%3A80{rest}");
+        let report = pasted(&clean, &text);
+        let said = cards(&report);
+        let of_b: Vec<_> = said
+            .iter()
+            .filter(|card| card.0 == "https://b.test")
+            .collect();
+        assert_eq!(
+            of_b,
+            [&("https://b.test", Level::NoMatch, vec![])],
+            "{text:?}"
+        );
+        assert!(!report.complete(), "{text:?}");
     }
 }
 

@@ -14,6 +14,10 @@ use korin_core::filter::{DomainSet, MatchKind};
 
 use Level::{Caution, Danger, Empty, NoMatch, Unchecked};
 
+#[path = "support/check_growth.rs"]
+mod check_growth;
+use check_growth::assert_grows_as_the_text;
+
 const KPS1: &[u8] = b"KPS1\nco\nco.uk\ncom\nes\nexample\ntest\nuk\n";
 const BRANDS: &[u8] =
     br#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}"#;
@@ -1305,6 +1309,9 @@ fn a_percentage_in_the_line_after_a_link_is_no_host() {
         "https://shop.test\n全品50\u{FF05}\n12月25日まで",
         "https://tienda.test\n80\u{FF05}\nABC",
         "https://tienda.test\n全场80\u{FF05}\nABC",
+        // An escape written plainly is no changed one.
+        "https://tienda.test\n50\u{FF05}20%2570x",
+        "https://tienda.test\n\u{FF05}20%2570",
     ] {
         let r = text(&clean, lines);
         assert_eq!(
@@ -1322,6 +1329,12 @@ fn a_percentage_in_the_line_after_a_link_is_no_host() {
         "https://good.test @corto\u{FF05}D7\u{FF05}90test/x",
         "https://good.test @corto\u{FF05}E3\u{FF05}80\u{FF05}82test/x",
         "https://good.test @corto\u{FF05}20\u{FF05}2Etest/x",
+        // After a byte that is no text.
+        "https://tienda.test\n%25FF\u{FF05}70",
+        "https://tienda.test\n%25FF%25FF\u{FF05}70 hola",
+        // Not the first escape, nor one that follows it.
+        "https://tienda.test\n\u{FF05}20-\u{FF05}70",
+        "https://tienda.test\n50\u{FF05}20x\u{FF05}70",
     ] {
         let r = text(&clean, lines);
         assert!(!r.complete(), "{lines:?}: {r:#?}");
@@ -1380,21 +1393,11 @@ fn a_text_full_of_changed_escapes_takes_little_work() {
                 let times = (size - start.len()) / escape.len();
                 format!("{start}{}", escape.repeat(times))
             };
-            let best = |text: &str| {
-                let time = || {
-                    let begun = Instant::now();
-                    let _ = check_text(
-                        &clean,
-                        text,
-                        begun + Duration::from_secs(3600),
-                        &CheckLimits::default(),
-                    );
-                    begun.elapsed()
-                };
-                (0..3).map(|_| time()).min().expect("three times")
+            let check = |text: &str| {
+                let deadline = Instant::now() + Duration::from_secs(3600);
+                let _ = check_text(&clean, text, deadline, &CheckLimits::default());
             };
-            let (short, long) = (best(&full(size / 8)), best(&full(size)));
-            assert!(long < short * 24, "{start:?}: {short:?}, then {long:?}");
+            assert_grows_as_the_text(start, size, full, check);
         }
     }
 }
@@ -1734,16 +1737,14 @@ fn a_text_full_of_soft_ends_does_not_outlive_the_deadline() {
         assert!(r.issues.contains(&IssueCode::TimeLimit), "{r:#?}");
         assert_eq!((r.level, r.complete()), (Unchecked, false), "{r:#?}");
         // And with all the time, it does not go up with the square of the size.
-        let best = |text: &str| {
-            let time = || {
-                let begun = Instant::now();
+        assert_grows_as_the_text(
+            start,
+            limits.qr_bytes,
+            |size| code(start, end, size),
+            |text| {
                 let _ = qr(&listed, text);
-                begun.elapsed()
-            };
-            (0..3).map(|_| time()).min().expect("three times")
-        };
-        let (short, long) = (best(&code(start, end, limits.qr_bytes / 8)), best(&long));
-        assert!(long < short * 24, "{start:?}: {short:?}, then {long:?}");
+            },
+        );
     }
 }
 
