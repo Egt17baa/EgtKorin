@@ -2626,6 +2626,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     que espera no saca ningún archivo del análisis: lo que dejó fuera una restauración cortada (`RESTORING`) se analiza
     y, si es malware conocido, se mueve por el camino de siempre. Solo si la restauración está escribiendo ahora mismo en
     este proceso, la cola espera a que acabe (`Quarantine.awaitRestore`) y entonces lee el archivo: nunca lo salta.
+  - **Limitación conocida: nombres temporales.** La cola no abre un archivo cuyo nombre acaba en `.crdownload`,
+    `.part`, `.partial`, `.download` o `.tmp`, o empieza por `.pending-` o `.trashed-` (`FileScanRules.temporary`), por
+    antiguo que sea: ni la vigilancia ni el análisis completo, que tampoco lo cuenta como examinado ni deja por eso de
+    ser completo. Se mira cuando recibe otro nombre (el renombrado llega como `MOVED_TO`, y si no, lo recoge la
+    revisión de 15 minutos o el análisis completo). Un archivo elegido o compartido se analiza con cualquier nombre. En
+    pantalla, `files_honest_limit` lo dice.
   - **Limitación conocida: restaurar en una tarjeta SD o un USB (revisión F-M1, aceptada).** Fuera del volumen
     emulado, el dispositivo y el inodo de un archivo pueden cambiar al reiniciar o al volver a montar la tarjeta. La
     exención de una coincidencia restaurada va ligada a esa identidad, así que tras un reinicio un archivo restaurado

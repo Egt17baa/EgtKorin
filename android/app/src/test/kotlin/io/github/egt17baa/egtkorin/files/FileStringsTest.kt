@@ -437,6 +437,14 @@ class FileStringsTest {
         assertTrue("los archivos de más de 256 MB solo se comprueban el hash y el nombre" in limit)
         assertTrue("de los de más de 4 GB, solo el nombre" in limit)
         assertTrue("Los archivos de más de 256 MB que elijas o compartas tú no se analizan." in limit)
+        // What the queue skips by its name (`FileScanRules.temporary`), but not what the person chooses.
+        for (text in listOf(limit, english.getValue("files_honest_limit"))) {
+            val named = Regex("""\.[a-z]+(?=[,) ])""").findAll(text).map { it.value }.toList()
+            assertEquals(listOf(".crdownload", ".part", ".partial", ".download", ".tmp"), named)
+            named.forEach { assertTrue(it, FileScanRules.temporary("file$it")) }
+        }
+        assertTrue("no miran los archivos con un nombre temporal de descarga" in limit)
+        assertTrue("hasta que tienen su nombre definitivo" in limit)
         assertTrue("si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar" in limit)
     }
 
