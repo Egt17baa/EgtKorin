@@ -292,9 +292,10 @@ pub(crate) struct Scan {
     /// The readings of the names of the text that are not its items (`check::readings`), to look
     /// up in the danger lists. At most [`MAX_ASKED`].
     pub(crate) asked: Vec<Asked>,
-    /// The hosts that a browser opens for the links of a text with no space but tabs or line breaks,
-    /// when none of them is inside the host (`None`: it is too long to read). The check is not
-    /// complete if no card shows one of them.
+    /// The hosts that a browser opens for the links of the text with a tab or a line break, when none of
+    /// them is inside the host ([`Joined::opened`]), and the IPv6 addresses that it may open, also with a
+    /// break inside or with none at all ([`Joined::opened_ipv6`]). `None`: it is too long, or it is such an
+    /// address and cannot be read. The check is not complete if no card shows one of them.
     pub(crate) opened: Vec<Option<String>>,
     /// The addresses written inside the links ([`Scan::look_inside`]).
     pub(crate) inside: Vec<Inside>,
@@ -452,22 +453,15 @@ impl Joined {
     }
 
     /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
-    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read, or if
-    /// it is an IPv6 address by its shape and cannot be read. At the end of the text it is without the signs
-    /// that no card has there. Without `one` the text is one of a message with spaces, and only an IP
-    /// address, however it is written, is said: it may be any server, and in a line of a message a user or a
-    /// name that no suffix ends is an ordinary word.
+    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read. At the
+    /// end of the text it is without the signs that no card has there. Without `one` the text is one of a
+    /// message with spaces, and only an IP address, however it is written, is said: it may be any server,
+    /// and in a line of a message a user or a name that no suffix ends is an ordinary word. An address in
+    /// brackets is not said here: see [`Joined::opened_ipv6`].
     fn opened(&self, part: &Range<usize>, one: bool) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
         let from = written.rfind('@').map_or(0, |at| at + 1);
         let mut name = written.get(from..)?;
-        // `is_cut` finds no name in an address in brackets, so a break in it is no reason to go on. What
-        // is after its `]` is no part of it: `http://[::1]⏎Gracias`.
-        if !self.breaks.is_empty() && has_ipv6_shape(name) {
-            let address = name.find(']').and_then(|at| name.get(..=at));
-            let host = address.and_then(|address| parse_host(address).ok());
-            return Some(host.map(|host| host.ascii));
-        }
         if part.end == self.text.len() && name.len() <= MAX_HOST_INPUT_BYTES {
             name = without_end_signs(name);
         }
@@ -496,6 +490,19 @@ impl Joined {
             Err(UrlError::TooLong | UrlError::BadHost) if one => Some(None),
             _ => None,
         }
+    }
+
+    /// The IPv6 address that a browser may open for `part`, a user, a host and a port: `None` if there is
+    /// none by its shape, `Some(None)` if it cannot be read. A break in it is no matter, because [`is_cut`]
+    /// finds no name in it. What is after its `]` is no part of it: `http://[::1]⏎Gracias`.
+    fn opened_ipv6(&self, part: &Range<usize>) -> Option<Option<String>> {
+        let written = self.text.get(part.clone())?;
+        let name = written.get(written.rfind('@').map_or(0, |at| at + 1)..)?;
+        has_ipv6_shape(name).then(|| {
+            let address = name.find(']').and_then(|at| name.get(..=at));
+            let host = address.and_then(|address| parse_host(address).ok());
+            host.map(|host| host.ascii)
+        })
     }
 
     /// The host parts a browser would read: after each link prefix, and with `whole`, from the
@@ -706,7 +713,9 @@ impl Scan {
                 let mut from = 0usize;
                 for mut host in joined.host_parts(one, address) {
                     if host.scheme {
-                        self.opened.extend(joined.opened(&host.range, one));
+                        let opened = joined.opened(&host.range, one);
+                        self.opened
+                            .extend(opened.or_else(|| joined.opened_ipv6(&host.range)));
                     }
                     host.scheme |= address;
                     // The name may start before the link: `\u{2122}www.phi⏎sh.example`.
@@ -728,6 +737,15 @@ impl Scan {
                     }
                 }
                 joined.cut_names(from..joined.text.len(), None, false, psl, &mut out, clock);
+            } else if part.contains(':') && !part.is_ascii() {
+                // Without a break the scan has read every link already, except one whose `[` or `%` is
+                // written in another width: `http:/［::1］/` has no item. Only an address in brackets is
+                // asked for here: the words of a message with a `:` say nothing.
+                let joined = Joined::new(part.trim_end_matches(space));
+                let hosts = joined.host_parts(false, false).into_iter();
+                let hosts = hosts.filter(|host| host.scheme);
+                self.opened
+                    .extend(hosts.filter_map(|host| joined.opened_ipv6(&host.range)));
             }
             start += part.len();
         }

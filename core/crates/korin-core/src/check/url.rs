@@ -152,7 +152,8 @@ pub enum UrlError {
     /// Longer than the limit; nothing was parsed.
     #[error("link longer than the limit")]
     TooLong,
-    /// The URL Standard rejects it: a browser would not open it.
+    /// The URL Standard rejects it: a browser would not open it, except some IPv6 addresses that Chromium
+    /// opens ([`has_ipv6_shape`]).
     #[error("not a link a browser would open")]
     Unparsable,
     /// The URL Standard accepts the host but it is not a valid DNS name.
@@ -310,42 +311,42 @@ pub(crate) fn rejected_link_host(input: &str, limits: &CheckLimits) -> Option<Re
     rejected_host(split_port(authority(&input, colon + 1)?.host_port).0)
 }
 
-/// A browser may read an IPv6 address in `host_port`, a host and its port: what is between its brackets
-/// has `::` or six `:` or more, as every IPv6 address has. They are looked for as Chromium does, which
-/// takes the port off, reads the escapes and maps each character (`［` is `[`) before it looks for a `[`,
-/// and which opens some addresses that [`parse_host`] rejects. So one with this shape that has no card is
-/// a doubt, whether it parses or not.
+/// A browser may read an IPv6 address in `host_port`, a host and its port: it starts with a `[`, and what
+/// goes up to the `]` has `::` or six `:` or more, as every IPv6 address has, and only the signs that one
+/// can have. It is read in the order of Chromium's code, which reads the escapes, maps each character (`［`
+/// is `[`) and reads the escapes again, for a `％` is a `%` only then; after that it looks for a `[`. It
+/// opens some addresses that [`parse_host`] rejects. So one with this shape that has no card is a doubt,
+/// whether it parses or not. The port is not looked for: it is after the `]`.
 pub(crate) fn has_ipv6_shape(host_port: &str) -> bool {
-    // With a `[` and no `]`, all of it is the host; else the port is after the last `:` out of brackets.
-    let close = match host_port.rfind(']') {
-        None if host_port.starts_with('[') => host_port.len(),
-        close => close.unwrap_or(0),
-    };
-    let port = host_port.get(close..).and_then(|rest| rest.rfind(':'));
-    let host = host_port.get(..port.map_or(host_port.len(), |at| close + at));
-    let decoded = decoded_host(host.unwrap_or_default());
-    let mut read = decoded.chars().flat_map(|c| {
-        let mapped = if c.is_ascii() {
-            c.to_string()
+    // An `x` is of an IPv4 address at its end: `[::0x7f.1]`.
+    let is_sign = |c: char| c.is_ascii_hexdigit() || matches!(c, ':' | '.' | 'x' | 'X');
+    let decoded = decoded_host(host_port);
+    let mut mapped = String::new();
+    let mut has_escape = false;
+    for c in decoded.chars() {
+        let from = mapped.len();
+        if c.is_ascii() {
+            mapped.push(c);
         } else {
-            idna::domain_to_unicode(c.encode_utf8(&mut [0; 4])).0
-        };
-        mapped.chars().collect::<Vec<char>>()
-    });
-    if read.next() != Some('[') {
-        return false;
-    }
-    let (mut colons, mut before) = (0usize, '[');
-    for c in read.take_while(|c| *c != ']') {
-        if c == ':' {
-            colons += 1;
-            if before == ':' || colons == 6 {
-                return true;
-            }
+            mapped.push_str(&idna::domain_to_unicode(c.encode_utf8(&mut [0; 4])).0);
         }
-        before = c;
+        let new = mapped.get(from..).unwrap_or_default();
+        has_escape |= new.contains('%');
+        if new.contains(']') {
+            break;
+        }
+        // Most names end here, before the rest is mapped. After a `%` any sign may be of an escape.
+        let is_start = from == 0 && new == "[";
+        if !has_escape && !is_start && !new.chars().all(is_sign) {
+            return false;
+        }
     }
-    false
+    let read = decoded_host(&mapped);
+    let Some(inner) = read.strip_prefix('[') else {
+        return false;
+    };
+    let inner = inner.split(']').next().unwrap_or_default();
+    inner.chars().all(is_sign) && (inner.contains("::") || inner.matches(':').count() >= 6)
 }
 
 /// [`has_ipv6_shape`] for the host of a link.

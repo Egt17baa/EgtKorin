@@ -1015,6 +1015,25 @@ fn the_name_after_a_space_in_a_host_is_looked_up() {
             assert_eq!(r.level, Danger, "{link:?}: {r:#?}");
         }
     }
+    // A break or a tab anywhere in the name: it is looked up joined, and has its card.
+    let name = "phish.test";
+    let cut = (0..=name.len()).flat_map(|at| {
+        let (before, after) = name.split_at(at);
+        ['\n', '\t'].map(|sign| format!("https://exa {before}{sign}{after}/"))
+    });
+    for link in cut.chain(["https://exa mple\t.phish.test/".to_string()]) {
+        for r in [text(&listed, &link), qr(&listed, &link)] {
+            let is_told = r.items.iter().any(|item| {
+                let host = item.host.as_deref().unwrap_or_default();
+                item.level == Danger && (host == name || host.ends_with(".phish.test"))
+            });
+            assert!(r.level == Danger && is_told, "{link:?}: {r:#?}");
+        }
+    }
+    // The same cut in a name that no list has: it has no card.
+    let r = text(&listed, "https://exa mple.tes\nt/");
+    let hosts: Vec<_> = r.items.iter().map(|item| item.host.as_deref()).collect();
+    assert_eq!(hosts, [Some("exa")], "{r:#?}");
 }
 
 /// Chromium opens some addresses of the sixth version that the URL Standard refuses, and an address in
@@ -1038,8 +1057,19 @@ fn an_address_in_brackets_that_no_card_shows_is_never_clean() {
         "http://\u{FF3B}::1\u{FF3D}:80/",
         "http://%5B::1%5D:80/",
         "http://%5B::1]/",
-        // Code that is written as an address: accepted.
-        "http:\n[std::vector]",
+        // No break and one slash or none, which the gate does not take for a link.
+        "http:/\u{FF3B}::1\u{FF3D}:80/",
+        "http:\u{FF3B}::1\u{FF3D}:80/",
+        "http:\\\u{FF3B}::1\u{FF3D}:80/",
+        "http:/\u{FF3B}::1\u{FF3D}/",
+        "http:/\u{FF3B}2001:db8::7\u{FF3D}:80/pago",
+        "http:/%5B::1%5D:80/",
+        // A `%` that is one only after the mapping, and the escape it starts.
+        "http:\n//\u{FF05}5B::1\u{FF05}5D:80/",
+        "http:\n//\u{FE6A}5B::1\u{FE6A}5D:80/",
+        "http:\n//[\u{FF05}3A\u{FF05}3A1]/",
+        "http:/\u{FF05}5B::1\u{FF05}5D:80/",
+        "http:/[\u{FF05}3A\u{FF05}3A1]/",
     ] {
         let codes = [link.to_string(), format!("MECARD:N:Ana;URL:{link};;")];
         let texts = [link.to_string(), format!("Entra en {link}")];
@@ -1049,6 +1079,26 @@ fn an_address_in_brackets_that_no_card_shows_is_never_clean() {
             assert_eq!(got, (Unchecked, false), "{written:?}: {r:#?}");
         }
     }
+}
+
+/// A link that is too long to read stays a doubt when an address in brackets starts it, also if a card is
+/// of that address.
+#[test]
+fn a_link_too_long_to_read_is_a_doubt_with_an_address_in_brackets_too() {
+    let clean = lists(&[]);
+    let written = format!("http:/[::1]/\nhttp:\n//[::1]{}", "a".repeat(5_000));
+    let r = text(&clean, &written);
+    let hosts: Vec<_> = r.items.iter().map(|item| item.host.as_deref()).collect();
+    assert_eq!(
+        (r.level, r.complete(), hosts),
+        (Caution, false, vec![Some("[::1]")])
+    );
+    // But a long line after a link that was read is no host of it.
+    let r = text(
+        &clean,
+        &format!("https://tienda.test\n{}", "a".repeat(5_000)),
+    );
+    assert_eq!((r.level, r.complete()), (NoMatch, true));
 }
 
 /// Brackets beside a link, or in the `URL:` of a contact, are no address without its shape. And one that is
@@ -1064,6 +1114,20 @@ fn brackets_that_are_no_address_are_no_doubt() {
         ),
         ("La web usa https:\n[Ver más]", Empty),
         ("Usa https:\n[00:11:22] y listo", Empty),
+        // `::` or six `:`, but with a sign that no address has.
+        ("https:\n[Nota:: recuerda pagar]", Empty),
+        ("http:\n\u{FF3B}注：：重要\u{FF3D} aviso", Empty),
+        ("http:\n[std::vector]", Empty),
+        ("Reunión 10:00::11:00 en http:\n[sala::2]", Empty),
+        ("https:\n[a:1,b:2,c:3,d:4,e:5,f:6]", Empty),
+        (
+            "[Paquetix:: aviso] Su envio sale hoy https://otra.test/x",
+            NoMatch,
+        ),
+        ("[Lun:Mar:Mie:Jue:Vie:Sab:Dom] https://otra.test/x", NoMatch),
+        // Words that are not ASCII, with a `:` and a link, and no break inside or one at the end.
+        ("Reunión: mañana, más en https://otra.test/día", NoMatch),
+        ("Más:https://españa.test\n", NoMatch),
         ("[enlace]\nhttps://tienda.test/a", NoMatch),
         ("[texto](\nhttps://tienda.test/a)", NoMatch),
         ("[Paquetix] Su envio sale hoy https://otra.test/x", NoMatch),
