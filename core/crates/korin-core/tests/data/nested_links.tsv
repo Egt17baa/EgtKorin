@@ -70,7 +70,7 @@ N68	payment	https://pasarela.test/3ds?termUrl=https%3A%2F%2Fhooks.pasarela.test%
 N69	payment	https://pagos.ayto-ejemplo.test/recibo?url_ok=https%3A%2F%2Fsede.ayto-ejemplo.test%2Ffin	https://sede.ayto-ejemplo.test/fin	nomatch	nomatch
 N70	survey	https://encuestas.test/r/ABC12?origen=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
 N71	survey	https://encuestas.test/jfe/form/SV_1?Q_Redirect=https%3A%2F%2Fpanel-opinion.test%2Ffin%3Fid%3D3	https://panel-opinion.test/fin?id=3	nomatch	nomatch
-N72	survey	https://encuestas.test/s/fin?salida=https%3A%2F%2Fformularios.encuestalia.test%2Ff%2F22	https://formularios.encuestalia.test/f/22	caution user_content_host	caution user_content_host
+N72	survey	https://encuestas.test/s/fin?salida=https%3A%2F%2Fformularios.formubreza.test%2Ff%2F22	https://formularios.formubreza.test/f/22	caution user_content_host	caution user_content_host
 N73	app	https://abreapp.test/?link=https%3A%2F%2Ftiendamar.test%2Fapp%2Fpedido%2F9&apn=test.tiendamar&ofl=https%3A%2F%2Ftiendamar.test%2Fdescarga	https://tiendamar.test/app/pedido/9	nomatch	nomatch
 N74	app	https://abreapp.test/abc?af_dp=tiendamar%3A%2F%2Fpedido%2F9&af_web_dp=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
 N75	app	https://abreapp.test/abc?$fallback_url=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.tiendamar	https://tienda-apps.test/details?id=test.tiendamar	nomatch	nomatch
