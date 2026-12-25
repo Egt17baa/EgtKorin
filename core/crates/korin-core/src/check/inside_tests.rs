@@ -867,54 +867,6 @@ fn a_break_in_the_address_of_a_code_does_not_cut_what_is_inside() {
     assert!(report.complete());
 }
 
-/// What `URL:` and `URI:` declare is one address, with a blank in it too, and so is what is inside. The blank ends the
-/// link for the cards of a text, and a site that only the whole address opens has its own.
-#[test]
-fn a_blank_in_the_address_that_a_code_declares_does_not_cut_what_is_inside() {
-    let lists = lists(&["phish.test"], MatchKind::Suffix);
-    let link = "https://a.test/r?u=https%3A%2F%2Fb.test";
-    for (rest, host) in [
-        ("@1572395042/x", "https://93.184.216.34"),
-        ("@0x5db8d822/x", "https://93.184.216.34"),
-        ("@[2606:4700::1]/x", "https://[2606:4700::1]"),
-        ("@phish.test/x", "https://phish.test"),
-    ] {
-        for blank in [" ", "\u{A0}", "\u{3000}", "\t "] {
-            for start in ["URL:", "uri:", " URL: "] {
-                let code = format!("{start}{link}{blank}{rest}");
-                let report = qr(&lists, &code);
-                let is_told = report.items.iter().any(|item| {
-                    let codes = item.signals.iter().map(|signal| signal.code);
-                    item.text == host && codes.into_iter().any(|code| code == SignalCode::Userinfo)
-                });
-                assert!(is_told && !report.complete(), "{code:?}: {report:#?}");
-            }
-        }
-        // Escaped, it always was.
-        let code = format!("URL:{link}%20{rest}");
-        assert!(!qr(&lists, &code).complete(), "{code:?}");
-    }
-    // The inside may be after the blank.
-    let code = "URL:https://a.test/r?t=hola mundo&u=https%3A%2F%2F93.184.216.34%2Fx";
-    let report = qr(&lists, code);
-    let card = ("https://93.184.216.34", Level::Caution, vec!["ip_host"]);
-    assert!(cards(&report).contains(&card), "{report:#?}");
-    // A blank, and nothing inside or nothing that changes it.
-    for code in [
-        "URL:https://a.test/x hola",
-        "URI:https://a.test/r?u=1 @tienda",
-        "URL:https://a.test/r?u=https%3A%2F%2Fb.test Mira",
-    ] {
-        let (own, text) = (qr(&lists, code), pasted(&lists, &code[4..]));
-        assert_eq!(
-            (own.level, own.complete()),
-            (Level::NoMatch, true),
-            "{code:?}"
-        );
-        assert_eq!(own.items, text.items, "{code:?}");
-    }
-}
-
 /// Who copies two lines of a message opens them as one address. Nothing good is said of an address that goes up
 /// to the end of the first one if the next one starts like the rest of a name, or if it is no whole name.
 #[test]

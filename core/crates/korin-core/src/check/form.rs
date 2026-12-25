@@ -449,18 +449,6 @@ pub(super) fn declared_addresses(payload: &str) -> Vec<Declared> {
     out
 }
 
-/// The address of a `payload` that is an `URL:` or an `URI:` with a blank in it. Its links are read as the ones of
-/// a text, up to the blank.
-pub(super) fn address_with_a_blank(payload: &str) -> Option<String> {
-    let text = payload.trim().trim_start_matches('\u{FEFF}').trim_start();
-    let (kind, rest) = text.split_once(':')?;
-    let is_url = ["url", "uri"]
-        .iter()
-        .any(|url| url.eq_ignore_ascii_case(kind));
-    let address = with_scheme(rest);
-    (is_url && address.contains(char::is_whitespace)).then_some(address)
-}
-
 fn has_start(text: &str, start: &str) -> bool {
     text.get(..start.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(start))

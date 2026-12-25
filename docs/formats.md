@@ -1420,11 +1420,6 @@ Siempre estas claves, en este orden, y ninguna más:
     entero, solo sale el cortado, con la duda. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado
     es el texto que sigue al enlace, por largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre
     ellas (`…b.test请访问www.c.test`, o un correo) sí son una duda: para un navegador son una sola.
-  - **En un código que declara una dirección** (`URL:`, `URI:`) lo que lleva dentro se lee del valor entero, también con un
-    blanco, como en `MEBKM:` y `MECARD:`: de `URL:https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` sale la tarjeta de
-    `93.184.216.34`, además de la de `b.test`, y es una duda. El enlace del código sigue acabando en el blanco. Los
-    saltos no están en la dirección, así que en `URL:https://a.test/r?u=https%3A%2F%2Fb.test⏎Gracias por venir` sale
-    también `https://b.testgracias`.
   - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
@@ -1466,6 +1461,12 @@ Siempre estas claves, en este orden, y ninguna más:
     En un texto, en un código que no declara nada y en el cuerpo de un `smsto:`, un blanco acaba el enlace, y con él lo que
     lleva dentro: `https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` puede salir completo, con una tarjeta de `b.test`
     con `nomatch`, y quien abra el texto entero va a `93.184.216.34`. Quien hace enlaces de un texto también acaba en el blanco.
+
+    En un código `URL:` o `URI:` con un blanco dentro pasa lo mismo, aunque declare que todo es una dirección: la tarjeta de
+    lo que lleva dentro es de lo que va antes del blanco, y un lector que abra el valor entero puede ir a otro sitio. De
+    `URL:https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` sale una tarjeta de `b.test` con `nomatch`, el informe puede
+    ser completo y no dice nada de `93.184.216.34`. En `MEBKM:` y `MECARD:` sí se lee el valor entero. Sin ningún
+    espacio, un salto no está en la dirección: de `URL:https://a.test/r?u=https%3A%2F%2Fb.test⏎Gracias` sale `https://b.testgracias`.
 
     En un texto, un signo o un cambio de escritura antes del valor también acaba el enlace, y lo que va detrás no se mira
     por dentro: de `https://a.test/l'eau?u=https%3A%2F%2F93.184.216.34%2Fx` solo sale `https://a.test/l`, y el informe puede

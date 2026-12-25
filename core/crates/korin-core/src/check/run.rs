@@ -83,7 +83,7 @@ use super::extract::{
     Asked, ItemSource, ItemSpan, QrValue, RawItem, Reading, Scan, extract_with_spans, read_name,
     scan_values,
 };
-use super::form::{Declared, address_with_a_blank, declared_addresses, linked_addresses};
+use super::form::{Declared, declared_addresses, linked_addresses};
 use super::gate::{Complete, Gate};
 use super::inside::Inside;
 use super::limits::CheckLimits;
@@ -235,9 +235,6 @@ pub fn check_qr(
     for folded in &summary.folded {
         let folded = scan_values(folded, lists.psl(), limits, &mut clock);
         scan.add_reading(folded, limits);
-    }
-    if let Some(address) = address_with_a_blank(payload) {
-        scan.look_inside_whole(&address, lists.psl(), limits, &mut clock);
     }
     scan.gate.add(Gate::of_code(payload));
     for issue in summary.issues {
