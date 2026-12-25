@@ -27,7 +27,8 @@
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`, not `ph5%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
-//! - **A link longer than the limit is never clean** ([`Fault::Long`]).
+//! - **A link longer than the limit is never clean** ([`Fault::Long`]), unless its host comes after a user with
+//!   breaks and has a sign with which no browser opens it ([`opens_nowhere`]).
 //! - **The address of a contact's code** is one address: the same two halves hold for the name in it,
 //!   and a cut name is never clean ([`Fault::Field`]).
 //! - **The path says nothing about the host** ([`path_fault`]): when the host part is plain, the
@@ -466,7 +467,9 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     let host = host_of(name, frame, psl);
     // With a line break the link as written ends there, and it is short.
     let one_line = name.is_ascii() && !name.contains(is_break);
-    if frame.is_link() && frame.after == "/acceso" && one_line && !is_unseen(name, frame, &text) {
+    let unseen =
+        is_unseen(name, frame, &text) || frame.user.ends_with(is_break) && opens_nowhere(name);
+    if frame.is_link() && frame.after == "/acceso" && one_line && !unseen {
         let limits = CheckLimits {
             link_bytes: 300,
             ..CheckLimits::default()
@@ -533,6 +536,33 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     }
     out.dedup();
     out
+}
+
+/// No browser opens `name`, at any length, and that is known by a sign in it, never because `parse_host`
+/// refuses it: some browsers open names that it refuses (`xn--a.test`). A `%` that starts no escape is one;
+/// so is, in the last label, an escape of a character that no host has, or one that is no text. An escaped
+/// space is not: a browser opens it as it is written. Nor is a sign under a combining mark.
+pub fn opens_nowhere(name: &str) -> bool {
+    let marks = marks(name);
+    let is_loose = |at: usize| {
+        !marks
+            .iter()
+            .any(|mark| (mark.start..mark.end).contains(&at))
+    };
+    if name.match_indices('%').any(|(at, _)| is_loose(at)) {
+        return true;
+    }
+    let last = name.rfind('.').map_or(0, |dot| dot + 1);
+    let mut marks = marks.iter().filter(|mark| mark.start >= last).peekable();
+    while let Some(mark) = marks.next() {
+        let next = marks.peek().filter(|next| next.start == mark.end);
+        let is_under = next.and_then(|next| next.text).is_some_and(is_mark);
+        let no_host = |c: char| c.is_ascii_control() || "%#/:<>?@[\\]^|".contains(c);
+        if mark.text.is_none_or(no_host) && !is_under {
+            return true;
+        }
+    }
+    false
 }
 
 /// The code of a contact whose address is `url`.
