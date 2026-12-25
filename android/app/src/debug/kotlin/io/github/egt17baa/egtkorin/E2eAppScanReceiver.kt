@@ -82,7 +82,8 @@ class E2eAppScanReceiver : BroadcastReceiver() {
             } catch (
                 @Suppress("TooGenericExceptionCaught") e: Exception,
             ) {
-                Log.e(TAG, "e2e background_replace failed in $action", e)
+                Log.e(TAG, "e2e background_replace failed in $action: ${e.javaClass.name}")
+                safeLog("e2e background_replace failed", e)
             } finally {
                 finish()
             }

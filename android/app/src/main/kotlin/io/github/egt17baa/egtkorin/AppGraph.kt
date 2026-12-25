@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.storage.StorageManager
-import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
@@ -895,7 +894,7 @@ class AppGraph(
     private val started = AtomicBoolean(false)
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures("lists maintenance"))
 
-    private fun failures(what: String) = CoroutineExceptionHandler { _, e -> Log.w(TAG, "$what failed", e) }
+    private fun failures(what: String) = CoroutineExceptionHandler { _, e -> safeLog("$what failed", e) }
 
     /**
      * The filter restarted and found no installed lists (re-review N6): install the bundled snapshot if the
@@ -1070,6 +1069,5 @@ class AppGraph(
         const val RECEIVER_WAIT_MS = 8_000L
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
-        const val TAG = "EgtKorin"
     }
 }

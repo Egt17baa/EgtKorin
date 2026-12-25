@@ -19,7 +19,6 @@ import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.safeLog
-import io.github.egt17baa.egtkorin.safeLogKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -713,7 +712,7 @@ class Quarantine(
                 out.use { o -> FileInputStream(stored(owned)).use { it.copyTo(o) }.also { all = true } }
                 null
             } catch (e: IOException) {
-                safeLogKind("quarantine: restored file not written", e)
+                safeLog("quarantine: restored file not written", e)
                 keptReasonOf(e)
             }
         return Wrote(fs.identity(target), all, failure)
@@ -728,7 +727,7 @@ class Quarantine(
             fs.sync(target)
             if (sameHash(fs.hash(target), owned.sha256)) null else RestoreResult.Kept.OTHER
         } catch (e: IOException) {
-            safeLogKind("quarantine: restored file not synced", e)
+            safeLog("quarantine: restored file not synced", e)
             keptReasonOf(e)
         }
 

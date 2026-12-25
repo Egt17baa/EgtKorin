@@ -11,7 +11,6 @@ import android.provider.OpenableColumns
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.safeLog
-import io.github.egt17baa.egtkorin.safeLogKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -351,7 +350,7 @@ class SaveAsRestore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            safeLogKind("save as: document not looked at", e)
+            safeLog("save as: document not looked at", e)
             false
         }
     }
@@ -428,7 +427,7 @@ class SaveAsRestore(
                 try {
                     stamp(signal)
                 } catch (e: Exception) {
-                    safeLogKind("save as: the document's provider did not say what it holds", e)
+                    safeLog("save as: the document's provider did not say what it holds", e)
                     null
                 }
             synchronized(this) { if (!ended) left = now?.let { Left(it, whole) } }

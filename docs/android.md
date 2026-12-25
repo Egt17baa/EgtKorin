@@ -422,7 +422,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   certificado de otra organización en CCADB comparte una de esas claves (solo firmas cruzadas de Sectigo sobre
   certificados de eMudhra). Las cadenas de GitHub (USERTrust/Sectigo/DigiCert) no se ven afectadas.
 - Redirección rechazada (CRY-015): una redirección fuera de la lista cerrada de hosts es `REDIRECT_REFUSED`
-  (con texto propio en Ajustes y el host rechazado en el registro), no `NETWORK`: no se reintenta con retroceso
+  (con texto propio en Ajustes; el registro dice que se rechazó, sin el host), no `NETWORK`: no se reintenta con retroceso
   (`UpdateFailure.transient` solo es cierto para `NETWORK` y `STORAGE`).
 - Primer arranque y actualizaciones de la app: `BundledLists.installInto` instala la instantánea de la APK si es
   más reciente que la generación guardada (gana la mayor de las dos).
@@ -2353,9 +2353,15 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     dice lo que se puede leer, y una línea sin nombre legible se cuenta. Si el archivo está y no se puede leer, cerrar
     una tarjeta no borra nada (vuelve a salir), y el aviso siguiente lo empieza de nuevo y añade una copia sin nombre
     («…») por lo que pudiera decir. En las dos tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
-  - **El registro del dispositivo no lleva nombres** en los fallos de una restauración que podrían traerlos (escribir,
-    sincronizar o comparar el archivo, y mirar o releer el documento): el texto de una excepción de `java.nio.file` es la
-    ruta entera, y un proveedor escribe lo que quiere en la suya. Se registra solo la clase (`safeLogKind`).
+  - **El registro del dispositivo no lleva el texto de ninguna excepción.** El de `java.nio.file` es la ruta entera, y un
+    proveedor escribe lo que quiere en la suya. `safeLog` es la única puerta: de una excepción, sus causas y las
+    suprimidas escribe la clase, `errno`, `FsFailure` o `KorinErrorKind`, y las líneas de su pila (clase, método,
+    línea). Los mensajes propios de la app no llevan nombres de archivo, rutas, URI, dominios ni nombres de apps.
+    `scripts/test_log_without_exception_text.py` falla si `android.util.Log` recibe una excepción fuera de `SafeLog.kt`
+    o si un mensaje lleva su texto; `SafeLogTest` y `NamesInLogTest` miran lo que se escribe. Quedan fuera las trazas
+    de la compilación de depuración (`EgtKorinE2E`), que sí llevan rutas, y lo que Android escribe por su cuenta: si un
+    fallo cierra la app, el sistema registra la excepción con su texto. El permiso `UPDATE_APP_OPS_STATS`, que la CI
+    cuenta, lo dice la app con sus palabras cuando es lo que falta para leer la superposición de otra app.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin

@@ -415,10 +415,10 @@ class FilterRunner(
         } catch (e: KorinException) {
             if (e.kind.judgesInput) ListCheck.REFUSED else ListCheck.NOT_NOW
         } catch (e: RuntimeException) {
-            safeLog("list check failed: ${e.message}")
+            safeLog("list check failed", e)
             ListCheck.LOADS
         } catch (e: LinkageError) {
-            safeLog("list check failed: ${e.message}")
+            safeLog("list check failed", e)
             ListCheck.LOADS
         }
 
@@ -678,10 +678,10 @@ class FilterRunner(
         try {
             call().coerceAtLeast(NOT_STARTED)
         } catch (e: RuntimeException) {
-            safeLog("filter $what failed: ${e.message}")
+            safeLog("filter $what failed", e)
             NOT_STARTED
         } catch (e: LinkageError) {
-            safeLog("filter $what failed: ${e.message}")
+            safeLog("filter $what failed", e)
             host.closeFd(fd)
             null
         }
@@ -695,10 +695,10 @@ class FilterRunner(
         try {
             call()
         } catch (e: RuntimeException) {
-            safeLog("filter $what failed: ${e.message}")
+            safeLog("filter $what failed", e)
             null
         } catch (e: LinkageError) {
-            safeLog("filter $what failed: ${e.message}")
+            safeLog("filter $what failed", e)
             null
         }
 

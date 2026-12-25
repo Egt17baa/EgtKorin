@@ -37,6 +37,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAccessibilityManager
 import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowDevicePolicyManager
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSigningInfo
 import org.robolectric.util.ReflectionHelpers
 import java.security.MessageDigest
@@ -285,6 +286,9 @@ class InstalledAppsTest {
             assertNull(facts.overlayAllowed)
             assertTrue(RiskReason.OVERLAY in RiskScorer.score(facts).reasons)
         }
+        // The first says in the log what was missing (the CI counts it), in the app's own words.
+        val said = ShadowLog.getLogs().filter { it.tag == "EgtKorin" && "overlay" in it.msg }.map { it.msg }
+        assertEquals(1, said.count { "UPDATE_APP_OPS_STATS" in it })
         // A known «no» drops OVERLAY: MODE_IGNORED here; MODE_ERRORED, and MODE_DEFAULT with the permission not
         // granted, do too (below). On 14+ AppOps answers a package it cannot verify with MODE_DEFAULT, not a refusal.
         val refused = apps(overlayMode = { _, _ -> AppOpsManager.MODE_IGNORED }).facts("com.example.overlay", noCaps)
