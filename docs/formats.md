@@ -478,14 +478,14 @@ Las piezas se citan por nombre de función, que no se mueve al cambiar el ficher
   registrable («Control de falsos positivos»). Los tipos de «Precaución»
   (`shorteners`, `hosting`, `psl`) no pasan por ella (`finish` los lleva a `caution_entries`;
   «Compilación de listas», «Tipos de Precaución»).
-- **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:222-230`,
-  `allow_depth`; `:247-262`, `blocking_entries`; `:272-274`, `blocking_entry`; `:277-286`, `decide`):
+- **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs`: `allow_depth`,
+  `blocking_entries`, `blocking_entry` y `decide`):
   cada nombre de nunca bloquear que cabe en el tope se envía como permiso de todas las categorías
-  (`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt:65`, el primero en
-  `:129`) y casa con su nombre y **todos sus subdominios**. Contra `ads`/`trackers` siempre gana
-  (`engine.rs:259`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
-  entrada que bloquea (`engine.rs:259`): `google.com` no tapa una entrada de phishing
-  `sites.google.com`.
+  (`AllowEntry.neverBlock`, en
+  `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt`) y casa con su
+  nombre y **todos sus subdominios**. Contra `ads`/`trackers` siempre gana (`blocking_entries`); contra
+  `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la entrada que bloquea: `google.com` no
+  tapa una entrada de phishing `sites.google.com`.
 - Por tanto nunca bloquear **no da «Peligro» ni lo quita** en un subdominio más profundo listado, y
   **no dice nada** de una página bajo el host de una plataforma grande: eso es la sección de sitios
   exactos de `hosting` (Tareas 7, 11 y 14), que se lee con `matches_exact_entry`; el resto de
@@ -1415,10 +1415,16 @@ Siempre estas claves, en este orden, y ninguna más:
     `https://a.test/r?u=https%3A%2F%2Fb.test中.c.test%2Fx` un navegador abre un host bajo `c.test`. Si así sale otro
     host que puede ser un sitio (una dirección IP o un nombre con un sufijo de la lista), o uno que nadie sabe leer pero
     que acaba en un sufijo de la lista, es una duda: el host entero tiene su tarjeta, como en un QR, y el cortado no
-    tiene una con `nomatch` (una con un aviso se queda). Tras un signo, que también puede ser donde acaba la dirección, salen
-    los dos. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado es el texto que sigue al enlace, por
-    largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre ellas (`…b.test请访问www.c.test`, o un
-    correo) sí son una duda: para un navegador son una sola.
+    tiene una con `nomatch` (una con un aviso se queda). Tras un signo, que también puede ser donde acaba la dirección, el
+    cortado conserva su tarjeta: tras `»` o `」` salen los dos, y tras `"`, `'` o `！`, con los que nadie sabe leer el host
+    entero, solo sale el cortado, con la duda. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado
+    es el texto que sigue al enlace, por largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre
+    ellas (`…b.test请访问www.c.test`, o un correo) sí son una duda: para un navegador son una sola.
+  - **En un código que declara una dirección** (`URL:`, `URI:`) lo que lleva dentro se lee del valor entero, también con un
+    blanco, como en `MEBKM:` y `MECARD:`: de `URL:https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` sale la tarjeta de
+    `93.184.216.34`, además de la de `b.test`, y es una duda. El enlace del código sigue acabando en el blanco. Los
+    saltos no están en la dirección, así que en `URL:https://a.test/r?u=https%3A%2F%2Fb.test⏎Gracias por venir` sale
+    también `https://b.testgracias`.
   - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
@@ -1457,12 +1463,30 @@ Siempre estas claves, en este orden, y ninguna más:
     En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
     completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
 
-    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite. Si la dirección llega hasta él y
-    la línea siguiente empieza por un punto o un guion (`https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test`), o si lo de
-    antes no es un nombre entero con un sufijo de la lista (`…b.te⏎st`), no hay tarjeta con `nomatch` de lo que va antes.
+    En un texto, en un código que no declara nada y en el cuerpo de un `smsto:`, un blanco acaba el enlace, y con él lo que
+    lleva dentro: `https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` puede salir completo, con una tarjeta de `b.test`
+    con `nomatch`, y quien abra el texto entero va a `93.184.216.34`. Quien hace enlaces de un texto también acaba en el blanco.
+
+    En un texto, un signo o un cambio de escritura antes del valor también acaba el enlace, y lo que va detrás no se mira
+    por dentro: de `https://a.test/l'eau?u=https%3A%2F%2F93.184.216.34%2Fx` solo sale `https://a.test/l`, y el informe puede
+    ser completo. Un nombre de una lista de peligro que esté a la vista ahí se encuentra igual. En un QR, o con `l%27eau`,
+    el enlace se lee entero.
+
+    En un código que no declara nada y empieza por un enlace, o en el cuerpo de un `smsto:` que empieza por uno, si no hay
+    ningún espacio, un salto pega la palabra siguiente a la dirección de dentro: de
+    `SMSTO:600111222:https://a.test/r?u=https%3A%2F%2Fcorto.test⏎Gracias` sale `https://corto.testgracias`, y no se dice que
+    `corto.test` es un acortador.
+
+    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite. Si la dirección llega justo hasta
+    él y la línea siguiente empieza por un punto o un guion con algo pegado (`https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test`),
+    o si lo de antes no es un nombre entero con un sufijo de la lista (`…b.te⏎st`), no hay tarjeta con `nomatch` de lo que va
+    antes; pero si la línea siguiente solo tiene puntos o guiones antes de un blanco (`…b.te⏎- hola`, `…b.te⏎...`), sí la hay.
     **Pero no es una duda**: el informe puede salir completo, con la tarjeta del enlace, sin decir que quien copie las dos
-    líneas abre `b.test.c.test`. Una palabra, un correo o un teléfono en la línea siguiente se escriben igual que el
-    resto de un nombre. En los demás casos la tarjeta de lo que va antes se queda: con otro nombre en la línea siguiente
+    líneas abre `b.test.c.test`. **Con un signo que el enlace no lleva antes del salto** (`…b.test,⏎.z.test`,
+    `…b.test)⏎.z.test`) el informe también puede salir completo, y además conserva la tarjeta de `https://b.test` con
+    `nomatch`, que es solo un trozo: lo que abre un navegador es otro sitio, `b.test,.z.test`, que puede tener quien
+    tenga `z.test`. Una palabra, un correo o un teléfono en la línea siguiente se escriben igual que el resto de un
+    nombre. En los demás casos la tarjeta de lo que va antes se queda: con otro nombre en la línea siguiente
     (`…b.test⏎c.test`), que son dos nombres, y con el punto antes del salto (`…b.test.⏎c.test`), que acaba una frase. Un
     guion pegado a una palabra (`⏎-Ana`) también quita la tarjeta.
 

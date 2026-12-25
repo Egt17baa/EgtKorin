@@ -775,6 +775,17 @@ fn is_cut(
     !is_name && kind_of_run(stretch, psl) == RunKind::Unread && !is_whole(0..start)
 }
 
+/// What is inside `link`, the first item, which is one address and has no tab nor line break.
+fn inside_of_address(
+    link: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    clock: &mut Clock,
+) -> Vec<Inside> {
+    let found = inside(link, After::default(), 0, psl, limits, clock);
+    found.into_iter().collect()
+}
+
 impl Scan {
     /// Looks for the addresses written inside the links among the items, or, with `address`, inside
     /// `text`, which is one address: its tabs and line breaks are not there for who opens it. In the other
@@ -790,9 +801,7 @@ impl Scan {
         let joined = address.then(|| Joined::new(text.trim()).text);
         let joined = joined.filter(|text| web_scheme(text).is_some());
         self.inside = match joined {
-            Some(link) => inside(&link, After::default(), 0, psl, limits, clock)
-                .into_iter()
-                .collect(),
+            Some(link) => inside_of_address(&link, psl, limits, clock),
             None => {
                 let mut out = Vec::new();
                 let links = self.extracted.items.iter().enumerate();
@@ -814,6 +823,19 @@ impl Scan {
                 out
             }
         };
+    }
+
+    /// Looks for the addresses written inside `address` too, which a code declares and which has a blank: the
+    /// links among the items end there.
+    pub(crate) fn look_inside_whole(
+        &mut self,
+        address: &str,
+        psl: Option<&PublicSuffixes>,
+        limits: &CheckLimits,
+        clock: &mut Clock,
+    ) {
+        self.inside
+            .extend(inside_of_address(address, psl, limits, clock));
     }
 
     /// Adds the names across the tabs and line breaks of `text`, which a browser removes from an
