@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# The cards of ZxingCardsHostTest: QR texts and what the parsers of ZXing core 3.5.4 give for them.
+# The people are invented, every name ends in .test, and phish.test, otro.test and banco.test are the listed ones.
+# In the rows of shape `ordinary`, ZXing reads no listed name. In all the others it reads one, or an address in
+# numbers behind a user (`https://banco.test@3232235777/`).
+# Escapes: \n \r \t \\ \uXXXX. Columns, with a tab between them:
+# shape	field of ZXing	text of the QR	value that ZXing gives in that field
+break-in-address	uri	URI:https://tienda.test\nx@otro.test/x	https://tienda.test\nx@otro.test/x
+break-in-address	uri	URL:https://tienda.test\nx@otro.test/x	https://tienda.test\nx@otro.test/x
+break-in-address	uri	URI:https://tienda.test\nx@otro.test/x 	https://tienda.test\nx@otro.test/x
+break-in-address	uri	URI:https://tienda.test\nx@otro.test/x;	https://tienda.test\nx@otro.test/x;
+break-in-address	uri	URI:HTTPS://BANCO.T\n EST@3232235777/	HTTPS://BANCO.T\n EST@3232235777/
+break-in-address	uri	URI:HTTPS://BANCO.T\r EST@3232235777/	HTTPS://BANCO.T\r EST@3232235777/
+break-in-address	uri	URI:https://banco.t\n est@3232235777/	https://banco.t\n est@3232235777/
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//otro=2Etest/x\nEND:VCARD	https://otro.test/x
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//otro=2Etest/x\nEND:VCARD	https://otro.test/x
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCOD\u0130NG=QUOTED-PR\u0130NTABLE:https=3A//otro=2Etest/x\nEND:VCARD	https://otro.test/x
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//otro=2Etest/x\nVERSION:3.0\nEND:VCARD	https://otro.test/x
+encoded-value	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:phi=ZZ=\nsh.test\nEND:VCARD	phish.test
+encoded-value	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;ENCOD\u0131NG=QUOTED-PRINTABLE:phi=ZZ=\nsh.test\nEND:VCARD	phish.test
+encoded-value	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:phi=ZZ=\r\nsh.test\nEND:VCARD	phish.test
+encoded-value	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;ENCOD\u0131NG=QUOTED-PRINTABLE:phi=ZZ=\r\nsh.test\nEND:VCARD	phish.test
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//banco=2Etest@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//banco=2Etest@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCOD\u0130NG=QUOTED-PR\u0130NTABLE:https=3A//banco=2Etest@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	urls	BEGIN:VCARD\nN:Ana\nURL;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//banco=2Etest@3232235777/\nVERSION:3.0\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//otro=2Etest/x;;;;\nEND:VCARD	https://otro.test/x
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//otro=2Etest/x;;;;\nEND:VCARD	https://otro.test/x
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//otro=2Etest/x\nEND:VCARD	https://otro.test/x
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//otro=2Etest/x\nEND:VCARD	https://otro.test/x
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;CHARSET=IBM037;ENCODING=QUOTED-PR\u0131NTABLE:=97=88=89=A2=88=4B=A3=85=A2=A3;;;;\nEND:VCARD	phish.test
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;CHARSET=IBM037;ENCOD\u0131NG=QUOTED-PRINTABLE:=97=88=89=A2=88=4B=A3=85=A2=A3;;;;\nEND:VCARD	phish.test
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;CHARSET=IBM037;ENCODING=QUOTED-PR\u0131NTABLE:=97=88=89=A2=88=4B=A3=85=A2=A3\nEND:VCARD	phish.test
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;CHARSET=IBM037;ENCOD\u0131NG=QUOTED-PRINTABLE:=97=88=89=A2=88=4B=A3=85=A2=A3\nEND:VCARD	phish.test
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//banco=2Etest@3232235777/;;;;\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//banco=2Etest@3232235777/;;;;\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;ENCODING=QUOTED-PR\u0131NTABLE:https=3A//banco=2Etest@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+encoded-value	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;ENCOD\u0131NG=QUOTED-PRINTABLE:https=3A//banco=2Etest@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+text-before-card	summary	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY:https://o\r\n tro.test/x\nEND:VEVENT	https://otro.test/x
+text-before-card	summary	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY:https://ot\r\n ro.test/x\nEND:VEVENT	https://otro.test/x
+text-before-card	attendees	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE:https://o\r\n tro.test/x\nEND:VEVENT	https://otro.test/x
+text-before-card	attendees	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE:https://ot\r\n ro.test/x\nEND:VEVENT	https://otro.test/x
+text-before-card	summary	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY:https://banco.t\r\n est@3232235777/\nEND:VEVENT	https://banco.test@3232235777/
+text-before-card	summary	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY:https://banco.test\r\n @3232235777/\nEND:VEVENT	https://banco.test@3232235777/
+text-before-card	attendees	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE:https://banco.t\r\n est@3232235777/\nEND:VEVENT	https://banco.test@3232235777/
+text-before-card	attendees	BCD\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE:https://banco.test\r\n @3232235777/\nEND:VEVENT	https://banco.test@3232235777/
+contact-in-place	note	geo:1,2?q=a\r\nMEMORY:HTTPS://O\\TRO.TEST/X\r\n	HTTPS://OTRO.TEST/X
+contact-in-place	note	geo:1,2?q=a\r\nMEMORY:https://o\\tro.test/x\r\n	https://otro.test/x
+contact-in-place	note	geo:1,2?q=a\r\nMEMORY:HTTPS://BANCO.T\\EST@3232235777/\r\n	HTTPS://BANCO.TEST@3232235777/
+contact-in-place	note	geo:1,2?q=a\r\nMEMORY:https://banco.t\\est@3232235777/\r\n	https://banco.test@3232235777/
+common-form	uri	https://phish.test/acceso	https://phish.test/acceso
+common-form	uri	HTTPS://PHISH.TEST/ACCESO	HTTPS://PHISH.TEST/ACCESO
+common-form	uri	phish.test/acceso	http://phish.test/acceso
+common-form	uri	www.phish.test	http://www.phish.test
+common-form	uri	https://ana.phish.test:8443/a?b=c#d	https://ana.phish.test:8443/a?b=c#d
+common-form	text	https://banco.test@otro.test/x	https://banco.test@otro.test/x
+common-form	uri	https://tienda.test/?u=https://phish.test/	https://tienda.test/?u=https://phish.test/
+common-form	text	Mira https://phish.test/acceso hoy	Mira https://phish.test/acceso hoy
+common-form	ssid	WIFI:T:WPA;S:phish.test;P:clave-inventada;;	phish.test
+common-form	password	WIFI:T:WPA;S:casa;P:https://phish.test/;;	https://phish.test/
+common-form	identity	WIFI:T:WPA2-EAP;S:casa;E:PEAP;PH2:MSCHAPV2;I:ana@phish.test;A:otro.test;P:clave;;	ana@phish.test
+common-form	ssid	WIFI:T:WPA;S:https\\://phish.test/;P:clave;;	https://phish.test/
+common-form	ssid	WIFI:T:WEP;S:ph\\ish.test;P:clave;;	phish.test
+common-form	urls	MECARD:N:Ana;URL:phish.test;;	phish.test
+common-form	urls	MECARD:N:Ana;URL:https\\://ph\\ish.test/;;	https://phish.test/
+common-form	emails	MECARD:N:Ana;TEL:600111222;EMAIL:ana@phish.test;URL:https://tienda.test/;;	ana@phish.test
+common-form	pronunciation	MECARD:N:Ruiz,Ana;SOUND:phish.test;NICKNAME:otro.test;;	phish.test
+common-form	note	MECARD:N:Ana;NOTE:https://ph\\ish.test/;;	https://phish.test/
+common-form	im	BEGIN:VCARD\nVERSION:3.0\nN:Ruiz;Ana\nIMPP:xmpp:ana@phish.test\nEND:VCARD	xmpp:ana@phish.test
+common-form	emails	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nEMAIL;TYPE=WORK:ana@phish.test\nTEL:600111222\nEND:VCARD	ana@phish.test
+common-form	location	BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nSUMMARY:Cena\nDTSTART:20261224T200000Z\nLOCATION:https://phish.test/\nEND:VEVENT\nEND:VCALENDAR	https://phish.test/
+common-form	organizer	BEGIN:VEVENT\nSUMMARY:Cena\nDTSTART:20261224T200000Z\nORGANIZER:mailto:ana@phish.test\nEND:VEVENT	ana@phish.test
+common-form	body	SMSTO:600111222:Entra en https://phish.test/	Entra en https://phish.test/
+common-form	body	smsto:600111222:phish.test	phish.test
+common-form	body	sms:600111222?body=https://phish.test/	https://phish.test/
+common-form	body	sms:600111222?body=https%3A%2F%2Fphish%2Etest%2F	https://phish.test/
+common-form	subject	sms:600111222?subject=phish.test&body=Hola	phish.test
+common-form	body	MMSTO:600111222:https://phish.test/	https://phish.test/
+common-form	body	mms:600111222?body=https://phish.test/	https://phish.test/
+common-form	tos	mailto:ana@phish.test	ana@phish.test
+common-form	body	mailto:ana@tienda.test?subject=Hola&body=https%3A%2F%2Fphish.test%2F	https://phish.test/
+common-form	ccs	mailto:ana@tienda.test?cc=eva@phish.test&bcc=luis@otro.test	eva@phish.test
+common-form	tos	ana@phish.test	ana@phish.test
+common-form	subject	smtp:ana@tienda.test:phish.test:Hola	phish.test
+common-form	body	SMTP:ana@tienda.test:Hola:https://phish.test/	https://phish.test/
+common-form	body	MATMSG:TO:ana@tienda.test;SUB:Hola;BODY:https\\://phish.test/;;	https://phish.test/
+common-form	tos	MATMSG:TO:ana@phish.test;SUB:Hola;BODY:Hola;;	ana@phish.test
+common-form	uri	MEBKM:TITLE:Taller;URL:https\\://phish.test/;;	https://phish.test/
+common-form	uri	MEBKM:URL:ph\\ish.test;;	http://phish.test
+common-form	title	MEBKM:TITLE:phish.test;URL:https\\://tienda.test/;;	phish.test
+common-form	uri	URLTO:Taller:https://phish.test/	https://phish.test/
+common-form	title	URLTO:phish.test:https://tienda.test/	phish.test
+common-form	uri	URL:https://phish.test/	https://phish.test/
+common-form	uri	URI:phish.test	http://phish.test
+common-form	addresses	BIZCARD:N:Ana;X:Ruiz;T:phish.test;C:otro.test;A:banco.test;B:600111222;E:ana@tienda.test;;	banco.test
+common-form	emails	MEMORY:https://phish.test/\r\nNAME1:Ana\r\nNAME2:ANA\r\nTEL1:600111222\r\nMAIL1:ana@phish.test\r\nADD:otro.test\r\n	ana@phish.test
+common-form	number	tel:600111222;phone-context=phish.test	600111222;phone-context=phish.test
+common-form	query	geo:40.1,-3.2?q=https://phish.test/	q=https://phish.test/
+common-form	query	geo:40.1,-3.2?q=phish.test	q=phish.test
+common-form	uri	bitcoin:1TallerDeAnaInventada?label=phish.test	bitcoin:1TallerDeAnaInventada?label=phish.test
+common-form	uri	otpauth://totp/Ana?secret=ABC&issuer=phish.test	otpauth://totp/Ana?secret=ABC&issuer=phish.test
+contact	addresses	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nADR;X-A=""":;;https://otro.test/x;;;;\nEND:VC\n ARD	https://otro.test/x
+contact	addresses	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nADR;X-A="https://banco.test@3232235777/";CHARSET=FOO:;;phish.test;;;;\nEND:VCARD	//banco.test@3232235777/"\nCHARSET=FOO:\nphish.test
+contact	addresses	BEGIN:VCARD\nVERSION:2.1\nN:Ana\nADR;X-A=a\\;b:;;https://banco.test@3232235777/;;;;\nEND:VCARD	https://banco.test@3232235777/
+contact	body	SMSTO:600111222:Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\n"a".EMAIL:https://otro.test/x\nEND:VCARD	Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\n"a".EMAIL:https://otro.test/x\nEND:VCARD
+contact	body	SMSTO:600111222:Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8:phish.test\nEND:VCARD	Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8:phish.test\nEND:VCARD
+contact	body	SMSTO:600111222:Hola\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nN:Ana\r\nURL;X-A=a\\;b:https://banco.test@3232235777/\r\nEND:VCARD	Hola\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nN:Ana\r\nURL;X-A=a\\;b:https://banco.test@3232235777/\r\nEND:VCARD
+contact	eap	WIFI:T:WPA;S:casa;P:x;;\nBEGIN:VCARD\nVERSION:3.0\nN;CHARSET=UTF-8;CHARSET=UTF-16BE:https://otro.test/x;;;;\nEND:VCARD	https://otro.test/x
+contact	eap	WIFI:T:WPA;S:casa;P:x;;\rBEGIN:VCARD\rVERSION:3.0\rN;CHARSET=;ENCODING=\u0085QUOTED-PRINTABLE:https://tienda.t\test\nx@phish.test;;;;\rEND:VCARD\r	https://tienda.t\test\nx@phish.test
+contact	eap	WIFI:T:WPA;S:casa;P:x;;\r\r\nBEGIN:VCARD\r\r\nN;=;CHARSET=UTF-16LE;QUOTED-PRINTABLE:\u0001https://banco.test@3232235777/;;;;\r\r\nEND:VCARD	\u0001https://banco.test@3232235777/
+contact	emails	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nEMAIL;=;ENCODING=FOO:https://otro.test/x\nEND:VCARD	https://otro.test/x
+contact	emails	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nEMAIL;ENCODING=\u0001QUOTED-PRINTABLE:phi\r\n sh.test\nEND:VCARD	phish.test
+contact	emails	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nEMAIL;TYPE="a:b";ENCODING=FOO:https://banco.test@3232235777/\nEND:VCARD	b";ENCODING=FOO:https://banco.test@3232235777/
+contact	identity	WIFI:T:WPA;S:casa;P:x;;\nBEGIN:VCARD\nVERSION:3.0\nN;CHARSET=US-ASCII:https://otro.test/x;;;;\nEND:VCARD	https://otro.test/x
+contact	identity	WIFI:T:WPA;S:casa;P:x;;\nBEGIN:VCARD\nVERSION:3.0\nN;CHARSET=US-ASCII:phish.test;;;;\nEND:VCARD	phish.test
+contact	identity	WIFI:T:WPA;S:casa;P:x;;\nBEGIN:VCARD\nVERSION:3.0\nN;VALUE=URI:https://banco.test@3232235777/;;;;\nEND:VCARD	https://banco.test@3232235777/
+contact	im	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nIMPP;ENCODING=7BIT:\u0001https://otro.test/x\nEND:VCARD	https://otro.test/x
+contact	im	BEGIN:VCARD\r\nVERSION:3.0\r\nN:Ana\r\nIMPP;X-A=":phish.test\r\nEND:VCARD	phish.test
+contact	im	BEGIN:VCARD\nN:Ana\nIMPP;charset=utf-8:https://banco.test@3232235777/\nVERSION:3.0\nEND:VCARD	https://banco.test@3232235777/
+contact	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\n AGENT;X-A="https://otro.test/x":https://otro.test/x\nEND:VCARD	X-A="https://otro.test/x":https://otro.test/x Ana\n AGENT
+contact	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nFN;TYPE="voice,cell";CHARSET=ISO-8859-1:phish.test\nEND:VCARD	phish.test
+contact	names	BEGIN:VCARD\nVERSION:3.0\nN:Ana\n URL;X-A=a\n b:\u0001https://banco.test@3232235777/\nEND:VCARD	X-A=a\n b:\u0001https://banco.test@3232235777/ Ana\n URL
+contact	nicknames	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNICKNAME;X-A=\u0001;ENCODING=7BIT:https://otro.test/x\nEND:VCARD	https://otro.test/x
+contact	nicknames	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNICKNAME;X-A=a^nb;encoding=quoted-printable:=70=68=69=73=68=2E=74=65=73=74\nEND:VCARD	phish.test
+contact	nicknames	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNICKNAME;X-ENCODING=QUOTED-PRINTABLE:HTTPS://BANCO.TEST@3232235777/\nEND:VCARD	HTTPS://BANCO.TEST@3232235777/
+contact	note	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nnote;ENCODING=7BIT:https://otro.test/x\nEND:VCARD	https://otro.test/x
+contact	note	BEGIN:VCARD\r\r\nVERSION:4.0\r\r\nN:Ana\r\r\nNOTE;X-B=a\r\r\n X-FOO;VALUE="uri":phish.test\r\r\nEND:VCARD	phish.test\r
+contact	note	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNOTE;X-B=a\nURL;CHARSET=Shift_JIS:https://banco.test@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+contact	number	tel:600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;CHARSET=FOO:https://otro.test/x=\nEND:VCARD	600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;CHARSET=FOO:https://otro.test/x=\nEND:VCARD
+contact	number	tel:600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8;CHARSET=UTF-16BE:phish.test\nEND:VCARD	600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8;CHARSET=UTF-16BE:phish.test\nEND:VCARD
+contact	number	tel:600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8:https://banco.test@3232235777/\nEND:VCARD	600111222\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;LANGUAGE=es;CHARSET=UTF-8:https://banco.test@3232235777/\nEND:VCARD
+contact	org	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nORG:Hola https://otro.test/x hoy\nEND:VC\n ARD	Hola https://otro.test/x hoy
+contact	org	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nORG:phish\r\n .test\nEND:VCARD	phish.test
+contact	org	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nORG;ENCODING=QUOTED-\r\tPRINTABLE:Hola https://banco.test@3232235777/ hoy\nEND:VCARD	Hola https://banco.test@3232235777/ hoy
+contact	tel	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nTEL:  https://o\r\n\ttro.test/x  \nEND:VCARD	https://otro.test/x
+contact	tel	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nTEL;ENCODING=QUOTED-PRINTABLE,x:phish.test=\nEND:VCARD	phish.test=
+contact	tel	BEGIN:VCARD\nVERSION:4.0\nN:Ana\nTEL:https://banco.test\r\n\t@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+contact	text	geo:1,2?q=casa\nBEGIN:VCARD\nVERSION:4.0\nN:Ana\nitem1.URL:https://otro.test/x\nEND:VCARD	geo:1,2?q=casa\nBEGIN:VCARD\nVERSION:4.0\nN:Ana\nitem1.URL:https://otro.test/x\nEND:VCARD
+contact	text	Hola\nBEGIN:VCARD\nVERSION:4.0\nN:Ana\nURL;X-A=a^nb:phish.test\nEND:VCARD	Hola\nBEGIN:VCARD\nVERSION:4.0\nN:Ana\nURL;X-A=a^nb:phish.test\nEND:VCARD
+contact	text	Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nTEL:\u0001https://banco.test@3232235777/\nEND:VCARD	Hola\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nTEL:\u0001https://banco.test@3232235777/\nEND:VCARD
+contact	title	BEGIN:VCARD\nN:Ana\ntitle:https://otro.test/x\nVERSION:3.0\nEND:VCARD	https://otro.test/x
+contact	title	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nTITLE;X-A=\u0001:a;phish.test\nEND:VCARD	a;phish.test
+contact	title	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nTITLE;FOO=bar;ENCODING=FOO:https://banco.test@3232235777/\nEND:VCARD	https://banco.test@3232235777/
+contact	tos	mailto:ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL\u0001;value=uri:https://otro.test/x\nEND:VCARD	ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL\u0001;value=uri:https://otro.test/x\nEND:VCARD
+contact	tos	mailto:ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\n\u00f1.URL;VALUE="uri":phish.test\nEND:VCARD	ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\n\u00f1.URL;VALUE="uri":phish.test\nEND:VCARD
+contact	tos	mailto:ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\na\u0001.URL;CHARSET=ISO-8859-1:https://banco.test@3232235777/\nEND:VCARD	ana@tienda.test\nBEGIN:VCARD\nVERSION:3.0\nN:Ana\na\u0001.URL;CHARSET=ISO-8859-1:https://banco.test@3232235777/\nEND:VCARD
+contact	types	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nTEL;TYPE=phish.test;ENCODING=B:aHR0cHM6Ly9iYW5jby50ZXN0QDMyMzIyMzU3Nzcv\nEND:VCARD	phish.test
+contact	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL;X-A=\u0001;ENCODING\u0001=QUOTED-PRINTABLE:https://ot\tro.test/x\nEND:VCARD	https://ot\tro.test/x
+contact	urls	BEGIN:VCARD\nN:Ana\nURL;CHARSET=US-ASCII:phish\r\n .test\nEND:VCARD	phish.test
+contact	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNOTE;X-B=a\nURL;ENCODING=QUOTED-\nPRINTABLE:https://banco.test@3232235777/=\nEND:VCARD	https://banco.test@3232235777/=
+event	attendees	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE;TYPE="a:b";CHARSET=UTF-8;CHARSET=UTF-16BE:https://otro.test/x\nEND:VEVENT\nEND:VCALENDAR	b";CHARSET=UTF-8;CHARSET=UTF-16BE:https://otro.test/x
+event	attendees	BEGIN:VCALENDAR\r\r\nBEGIN:VEVENT\r\r\nDTSTART:20261224T100000Z\r\r\nATTENDEE;VALUE=uri:phish.test\r\r\nEND:VEVENT\r\r\nEND:VCALENDAR	phish.test
+event	attendees	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nATTENDEE;ENCODING=\u0000QUOTED-PRINTABLE\u001f:https://banco.test\r\n\t@3232235777/\nEND:VEVENT\nEND:VCALENDAR	https://banco.test@3232235777/
+event	body	SMSTO:600111222:Hola\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n DESCRIPTION;CHARSET=ISO-8859-1:https://otro.test/x\nEND:VEVENT	Hola\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n DESCRIPTION;CHARSET=ISO-8859-1:https://otro.test/x\nEND:VEVENT
+event	body	SMSTO:600111222:Hola\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION:phish.test\rEND:VEVENT\r	Hola\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION:phish.test\rEND:VEVENT\r
+event	body	SMSTO:600111222:Hola\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\r\u00f1.DESCRIPTION:https://banco.test@3232235777/\rEND:VEVENT\r	Hola\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\r\u00f1.DESCRIPTION:https://banco.test@3232235777/\rEND:VEVENT\r
+event	description	BEGIN:VEVENT\nDTSTART:20261224T100000Z\nCOMMENT;X-B=a\nDESCRIPTION;ENCODING=QUOTED-PRINTABLE\u0001:https://otro.test/x\\nGracias\nEND:VEVENT	https://otro.test/x\nGracias
+event	description	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nDESCRIPTION;VALUE=uri;ENCODING==QUOTED-PRINTABLE:x:%70%68%69%73%68%2E%74%65%73%74\nEND:VEVENT\nEND:VCALENDAR	phish.test
+event	description	SMSTO:600111222:Hola\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nDESCRIPTION;ENCODING="QUOTED-PRINTABLE":a;https://banco.test@3232235777/\nEND:VEVENT	a;https://banco.test@3232235777/
+event	location	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nLOCATION;ENCOD\u0131NG=QUOTED-PRINTABLE:https://ot=ZZro.test/x\nEND:VEVENT\nEND:VCALENDAR	https://otro.test/x
+event	location	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nLOCATION;X-A="https://banco.test@3232235777/";CHARSET=US-ASCII:phish.test\nEND:VEVENT\nEND:VCALENDAR	//banco.test@3232235777/";CHARSET=US-ASCII:phish.test
+event	location	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nLOCATION;CHARSET=FOO:https://banco.test\r\n\t@3232235777/\nEND:VEVENT\nEND:VCALENDAR	https://banco.test@3232235777/
+event	number	tel:600111222\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;X-A="https://otro.test/x";ENCODING=:https://banco.t\r est@3232235777/\rEND:VEVENT\r	600111222\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;X-A="https://otro.test/x";ENCODING=:https://banco.t\r est@3232235777/\rEND:VEVENT\r
+event	number	tel:600111222\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;TYPE="a""b:c":phish.test\rEND:VEVENT\r	600111222\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;TYPE="a""b:c":phish.test\rEND:VEVENT\r
+event	number	tel:600111222\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n X-FOO:https://banco.test@3232235777/\nEND:VEVENT	600111222\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n X-FOO:https://banco.test@3232235777/\nEND:VEVENT
+event	organizer	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nORGANIZER;B:https://otro.test/x=\nEND:VEVENT\nEND:VCALENDAR	https://otro.test/x=
+event	organizer	BEGIN:VEVENT\nDTSTART:20261224T100000Z\nCOMMENT;X-B=a\nORGANIZER:phi\r\n\tsh.test\nEND:VEVENT	phish.test
+event	organizer	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nORGANIZER;:HTTPS://BANCO.TEST@3232235777/\nEND:VEVENT\nEND:VCALENDAR	HTTPS://BANCO.TEST@3232235777/
+event	summary	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY;ENCODING=BASE64:https://otro.test/x=\nEND:VEVENT\nEND:VCALENDAR	https://otro.test/x=
+event	summary	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY;ENCODING=QUOTED-PRINTABLE,x:phi\r\n sh.test\nEND:VEVENT\nEND:VCALENDAR	phish.test
+event	summary	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nSUMMARY;=:  https://banco.test@3232235777/  \nEND:VEVENT\nEND:VCALENDAR	https://banco.test@3232235777/
+event	text	BEGIN:VCALENDAR\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;ENCODING==QUOTED-PRINTABLE:https://otro.test/x\u0001\rEND:VEVENT\rEND:VCALENDAR\r	BEGIN:VCALENDAR\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION;ENCODING==QUOTED-PRINTABLE:https://otro.test/x\u0001\rEND:VEVENT\rEND:VCALENDAR\r
+event	text	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nGEO;CHARSET=UTF-16BE;CHARSET=UTF-8:phish.test\u0001\nEND:VEVENT\nEND:VCALENDAR	BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nGEO;CHARSET=UTF-16BE;CHARSET=UTF-8:phish.test\u0001\nEND:VEVENT\nEND:VCALENDAR
+event	text	BEGIN:VEVENT\rDTSTART:20261224T100000Z\rCOMMENT;X-B=a\rATTENDEE:https://banco.test@3232235777/\rEND:VEVENT\r	BEGIN:VEVENT\rDTSTART:20261224T100000Z\rCOMMENT;X-B=a\rATTENDEE:https://banco.test@3232235777/\rEND:VEVENT\r
+event	tos	mailto:ana@tienda.test\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n DESCRIPTION;FOO=bar:https://otro.test/x\nEND:VEVENT	ana@tienda.test\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\n DESCRIPTION;FOO=bar:https://otro.test/x\nEND:VEVENT
+event	tos	mailto:ana@tienda.test\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nGEO;TYPE="a""b:c":phish.test\nEND:VEVENT	ana@tienda.test\nBEGIN:VEVENT\nDTSTART:20261224T100000Z\nGEO;TYPE="a""b:c":phish.test\nEND:VEVENT
+event	tos	mailto:ana@tienda.test\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION:https://banco.test@3232235777/=\rEND:VEVENT\r	ana@tienda.test\rBEGIN:VEVENT\rDTSTART:20261224T100000Z\rDESCRIPTION:https://banco.test@3232235777/=\rEND:VEVENT\r
+other-form	addresses	NAME1:Ana\r\nADD:https://otro.test/x\u0001\r\nMEMORY:a\r\n;;	https://otro.test/x
+other-form	addresses	BIZCARD:N:Ana;A:Hola phis\\h.test hoy;;	Hola phish.test hoy
+other-form	addresses	MECARD:N:Ana;ADR:\\h\\t\\t\\p\\s\\:\\/\\/\\b\\an\\c\\o\\.\\t\\e\\s\\t\\@\\3\\2\\3\\2\\2\\3\\5\\7\\7\\7\\/;;\r\n	https://banco.test@3232235777/
+other-form	body	\ufeffSMS:600111222?body=https://otro.test/x&a=b	https://otro.test/x
+other-form	body	SMTP:ana@tienda.test:https://tienda.test\nx@phish.test&a=b	//tienda.test\nx@phish.test&a=b
+other-form	body	SMSTO:600111222:https://banco.test@3232235777/=&a=b	https://banco.test@3232235777/=&a=b
+other-form	ccs	mailto:ana@tienda.test?cc=https://otro.test/x=;	https://otro.test/x=;
+other-form	ccs	mailto:ana@tienda.test?cc=phish.test&a=b	phish.test
+other-form	ccs	\ufeffmailto:ana@tienda.test?cc=https://banco.test@3232235777/	https://banco.test@3232235777/
+other-form	emails	\ufeffNAME1:Ana\r\nMAIL1:https://otro.test/x=\r\nMEMORY:a\r\n	https://otro.test/x=
+other-form	emails	name1:Ana\r\nMAIL1:phish\\.test\r\nMEMORY:a\r\n	phish.test
+other-form	emails	NAME1:Ana\r\nMAIL1:\\h\\t\\t\\p\\s\\:\\/\\/\\b\\an\\c\\o\\.\\t\\e\\s\\t\\@\\3\\2\\3\\2\\2\\3\\5\\7\\7\\7\\/\r\nMEMORY:a\r\n&a=b	https://banco.test@3232235777/
+other-form	identity	WIFI:T:WPA;S:casa;I:https://otro.test/x\u0001;; 	https://otro.test/x\u0001
+other-form	identity	WIFI:T:WPA;S:casa;I:phish\\.test;;&a=b	phish.test
+other-form	identity	WIFI:T:WPA;S:casa;I:https://banco.t\\est@3232235777/;;	https://banco.test@3232235777/
+other-form	names	NAME1:\\h\\t\\t\\p\\s\\:\\/\\/\\o\\t\\r\\o\\.\\t\\e\\s\\t\\/\\x\r\nMEMORY:a\r\n 	https://otro.test/x
+other-form	names	MECARD:N:  phish.test  ;; 	phish.test
+other-form	names	MECARD:N:  https://banco.test@3232235777/  ;;\r\n	https://banco.test@3232235777/
+other-form	note	MECARD:N:Ana;NOTE:HTTPS://O\\TRO.TEST/X;;	HTTPS://OTRO.TEST/X
+other-form	note	MECARD:N:Ana;NOTE:https://tienda.test\nx@phish.test;;&a=b	https://tienda.test\nx@phish.test
+other-form	note	 tel:600111222\r\nMEMORY:https://banco.t\\est@3232235777/\r\n	https://banco.test@3232235777/
+other-form	number	\ufefftel:600111222;x=https://otro.test/x 	600111222;x=https://otro.test/x\u0020
+other-form	number	tel:600111222;x=phish.test\\nGracias	600111222;x=phish.test\\nGracias
+other-form	number	tel:Hola https://banco.test@3232235777/ hoy	Hola https://banco.test@3232235777/ hoy
+other-form	numbers	sms:\u0001https://otro.test/x	\u0001https://otro.test/x
+other-form	numbers	sms:  phish.test   	  phish.test  \u0020
+other-form	numbers	sms:Hola https://banco.test@3232235777/ hoy;;	Hola https://banco.test@3232235777/ hoy
+other-form	org	MECARD:N:Ana;ORG:HTTPS://OTRO.TEST/X;;;;	HTTPS://OTRO.TEST/X
+other-form	org	\ufeffMECARD:N:Ana;ORG:  phish.test  ;;	phish.test
+other-form	org	MECARD:N:Ana;ORG:https://banco.t\\est@3232235777/=;;	https://banco.test@3232235777/=
+other-form	password	WIFI:T:WPA;S:casa;P:https://otro.test/x=;; 	https://otro.test/x=
+other-form	password	WIFI:T:WPA;S:casa;P:https://tienda.test\nx@phish.test;; 	https://tienda.test\nx@phish.test
+other-form	password	WIFI:T:WPA;S:casa;P:https://banco.test@3232235777/;;&a=b	https://banco.test@3232235777/
+other-form	query	geo:1,2?q=https://otro.test/x	q=https://otro.test/x
+other-form	query	\ufeffgeo:1,2?q=phish.test	q=phish.test
+other-form	query	geo:1,2?q=https://banco.test@3232235777/=&a=b	q=https://banco.test@3232235777/=&a=b
+other-form	ssid	WIFI:T:WPA;S:\\h\\t\\t\\p\\s\\:\\/\\/\\o\\t\\r\\o\\.\\t\\e\\s\\t\\/\\x;P:x;;;;	https://otro.test/x
+other-form	ssid	\ufeffWIFI:T:WPA;S:PHISH.TEST;P:x;;	PHISH.TEST
+other-form	ssid	WIFI:T:WPA;S:Hola https://banco.test@3232235777/ hoy;P:x;;\r\n	Hola https://banco.test@3232235777/ hoy
+other-form	subject	sms:600111222?subject=https://otro.test/x&a=b	https://otro.test/x
+other-form	subject	SMTP:ana@tienda.test:Hola phish.test hoy;	Hola phish.test hoy;
+other-form	subject	MATMSG:TO:ana@tienda.test;SUB:\\h\\t\\t\\p\\s\\:\\/\\/\\b\\an\\c\\o\\.\\t\\e\\s\\t\\@\\3\\2\\3\\2\\2\\3\\5\\7\\7\\7\\/;;;	https://banco.test@3232235777/
+other-form	tel	MECARD:N:Ana;TEL:https://otro.test/x=;;	https://otro.test/x=
+other-form	tel	MECARD:N:Ana;TEL:  phish.test  ;;	phish.test
+other-form	tel	MECARD:N:Ana;TEL:\u0001https://banco.\\test@3232235777/;;	https://banco.test@3232235777/
+other-form	text	memory:\u0001https://otro.test/x\r\nNAME1:Ana\r\n	memory:\u0001https://otro.test/x\r\nNAME1:Ana\r\n
+other-form	text	\u0001SMS:600111222?body=\u0001phish.test	\u0001SMS:600111222?body=\u0001phish.test
+other-form	text	\u0001a;https://banco.test@3232235777/&a=b	\u0001a;https://banco.test@3232235777/&a=b
+other-form	title	BIZCARD:N:Ana;T:https://otro.test/x=;C:b;;&a=b	https://otro.test/x=
+other-form	title	MEBKM:TITLE:xURL:PHISH\\.TEST;;	xURL:PHISH.TEST
+other-form	title	BIZCARD:N:Ana;T:https://banco.t\\est@3232235777/;C:b;;&a=b	https://banco.test@3232235777/
+other-form	tos	mailto:Hola https://otro.test/x hoy 	Hola https://otro.test/x hoy\u0020
+other-form	tos	mailto:https://tienda.t\r\n est\nx@phish.test	https://tienda.t\r\n est\nx@phish.test
+other-form	tos	\ufeffmailto:?to=https://banco.test@3232235777/\\nGracias	https://banco.test@3232235777/\\nGracias
+other-form	uri	MEBKM:URL:https://o\ttro.test/x;;	https://o\ttro.test/x
+other-form	uri	URLTO:a:  phish\r\n\t.test  	http://phish\r\n\t.test
+other-form	uri	MEBKM:URL:https://banco.t=\nest@3232235777/=;	https://banco.t=\nest@3232235777/=
+other-form	urls	MECARD:N:Ana;URL:https://o\n\ttro.test/x;;\r\n	https://o\n\ttro.test/x
+other-form	urls	\ufeffMECARD:N:Ana;X-A:URL:phi\rsh.test;;	phi\rsh.test
+other-form	urls	MECARD:N:Ana;X-A:URL:https://banco.t\r\n\test@3232235777/;;	https://banco.t\r\n\test@3232235777/
+ordinary	uri	https://tienda.test/oferta	https://tienda.test/oferta
+ordinary	uri	www.tienda.test	http://www.tienda.test
+ordinary	uri	URL:https://tienda.test/	https://tienda.test/
+ordinary	uri	URLTO:Taller:https://tienda.test/	https://tienda.test/
+ordinary	uri	MEBKM:TITLE:Taller;URL:https\\://tienda.test/;;	https://tienda.test/
+ordinary	ssid	WIFI:T:WPA;S:casa;P:clave-inventada;;	casa
+ordinary	ssid	WIFI:T:WPA2-EAP;S:taller;E:PEAP;PH2:MSCHAPV2;I:ana;P:clave;;	taller
+ordinary	urls	MECARD:N:Ruiz,Ana;TEL:600111222;EMAIL:ana@taller.test;URL:https://taller.test/;;	https://taller.test/
+ordinary	note	MECARD:N:Ana;NOTE:Llama por la tarde;;	Llama por la tarde
+ordinary	urls	BEGIN:VCARD\nVERSION:3.0\nN:Ruiz;Ana\nFN:Ana Ruiz\nTEL;TYPE=CELL:600111222\nEMAIL:ana@taller.test\nURL:https://taller.test/\nEND:VCARD	https://taller.test/
+ordinary	names	BEGIN:VCARD\r\nVERSION:2.1\r\nN:Ruiz;Ana\r\nORG:Taller Ruiz\r\nTITLE:Encargada\r\nADR:;;Calle Mayor 3;Madrid;;28001;\r\nEND:VCARD	Ana Ruiz
+ordinary	note	BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNICKNAME:Anita\nNOTE:Abre a las 9 y\n  cierra a las 20\nEND:VCARD	Abre a las 9 y\n  cierra a las 20
+ordinary	summary	BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nSUMMARY:Cena\nDTSTART:20261224T200000Z\nLOCATION:Calle Mayor 3\nEND:VEVENT\nEND:VCALENDAR	Cena
+ordinary	summary	BEGIN:VEVENT\nSUMMARY:Cena\nDTSTART:20261224T200000Z\nDESCRIPTION:Trae postre\nORGANIZER:mailto:ana@taller.test\nEND:VEVENT	Cena
+ordinary	body	SMSTO:600111222:Hola, llego tarde	Hola, llego tarde
+ordinary	body	SMSTO:600111222:Mira https://tienda.test/oferta	Mira https://tienda.test/oferta
+ordinary	body	sms:600111222?body=Hola	Hola
+ordinary	body	MMSTO:600111222:Hola	Hola
+ordinary	tos	mailto:ana@taller.test	ana@taller.test
+ordinary	body	mailto:ana@taller.test?subject=Hola&body=Nos%20vemos	Nos vemos
+ordinary	body	MATMSG:TO:ana@taller.test;SUB:Hola;BODY:Nos vemos;;	Nos vemos
+ordinary	emails	BIZCARD:N:Ana;X:Ruiz;T:Encargada;C:Taller;A:Calle Mayor 3;B:600111222;E:ana@taller.test;;	ana@taller.test
+ordinary	note	MEMORY:Cliente\r\nNAME1:Ana\r\nTEL1:600111222\r\n	Cliente
+ordinary	note	NAME1:Ana\r\nMEMORY:Cliente\r\nTEL1:600111222	Cliente
+ordinary	number	tel:600111222	600111222
+ordinary	query	geo:40.1,-3.2?q=Taller	q=Taller
+ordinary	uri	bitcoin:1TallerDeAnaInventada?label=Taller	bitcoin:1TallerDeAnaInventada?label=Taller
+ordinary	text	Nos vemos en la plaza a las ocho	Nos vemos en la plaza a las ocho
