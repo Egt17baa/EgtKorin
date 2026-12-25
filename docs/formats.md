@@ -1406,12 +1406,12 @@ Siempre estas claves, en este orden, y ninguna más:
     va tras la última `@` es un nombre con un sufijo de la lista y sin puerto; y entre ese sitio y esa `@` hay un
     blanco (un espacio, un salto o el `+` de una consulta) y después una letra o una cifra. Si falta una, es una duda y
     lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Los blancos
-    codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de un
-    puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Con un `+` justo detrás del nombre no hay
-    duda, pero tampoco tarjeta del sitio del correo. Quien
-    lo escriba a propósito (`https://b.test Aviso ana@c.test`) tiene un informe completo, con el nombre de su sitio en
-    una tarjeta. Si el texto corta el nombre de detrás de la `@` (`…ana%40c.test中.d.test`, o un punto o un guion en la
-    línea siguiente), sigue siendo una duda.
+    codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de
+    un puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Con un `+` justo detrás del
+    nombre no hay duda, pero tampoco tarjeta del sitio del correo. Quien lo escriba a propósito (`https://b.test Aviso
+    ana@c.test`) tiene un informe completo, con el nombre de su sitio en una tarjeta. Si el texto corta el nombre de detrás
+    de la `@` (`…ana%40c.test中.d.test`, o un punto o un guion en la línea siguiente), sigue siendo una duda, salvo que haya
+    un signo antes del salto (`…ana%40c.test)⏎.z.test`, en «Límites»).
   - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
     algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
     ese corte, se lee además con lo que sigue, hasta el primer blanco: de
@@ -1489,10 +1489,12 @@ Siempre estas claves, en este orden, y ninguna más:
     líneas abre `b.test.c.test`. **Con un signo que el enlace no lleva antes del salto** (`…b.test,⏎.z.test`,
     `…b.test)⏎.z.test`) el informe también puede salir completo, y además conserva la tarjeta de `https://b.test` con
     `nomatch`, que es solo un trozo: lo que abre un navegador es otro sitio, `b.test,.z.test`, que puede tener quien
-    tenga `z.test`. Una palabra, un correo o un teléfono en la línea siguiente se escriben igual que el resto de un
-    nombre. En los demás casos la tarjeta de lo que va antes se queda: con otro nombre en la línea siguiente
-    (`…b.test⏎c.test`), que son dos nombres, y con el punto antes del salto (`…b.test.⏎c.test`), que acaba una frase. Un
-    guion pegado a una palabra (`⏎-Ana`) también quita la tarjeta.
+    tenga `z.test`. Pasa igual con un correo en el texto: de
+    `https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40c.test)⏎.z.test` salen las tarjetas de `b.test` y de `c.test` con
+    `nomatch`, y lo que se abre está bajo `z.test`, que tiene la suya. Una palabra, un correo o un teléfono en la línea
+    siguiente se escriben igual que el resto de un nombre. En los demás casos la tarjeta de lo que va antes se queda: con
+    otro nombre en la línea siguiente (`…b.test⏎c.test`), que son dos nombres, y con el punto antes del salto
+    (`…b.test.⏎c.test`), que acaba una frase. Un guion pegado a una palabra (`⏎-Ana`) también quita la tarjeta.
 
     Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
     lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin
