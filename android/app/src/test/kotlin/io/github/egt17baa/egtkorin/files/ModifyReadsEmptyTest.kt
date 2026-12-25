@@ -112,6 +112,7 @@ class ModifyReadsEmptyTest {
             results = results,
             sharedRoots = { listOf(root) },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
+            saveAsUnsettled = { false },
             clock = { NOW },
             ids = { "id" },
             restoredSuffix = { "restaurado" },

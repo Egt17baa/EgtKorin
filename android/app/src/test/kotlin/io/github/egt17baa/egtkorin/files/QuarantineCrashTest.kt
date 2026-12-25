@@ -70,6 +70,7 @@ class QuarantineCrashTest {
                 results = FakeFileScanDao(cutter),
                 sharedRoots = { listOf(shared) },
                 notices = notices(),
+                saveAsUnsettled = { false },
                 clock = { 1L },
                 ids = { id },
                 restoredSuffix = { "restaurado" },

@@ -19,8 +19,12 @@ import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.ui.SAVE_AS
+import io.github.egt17baa.egtkorin.ui.files.QuarantineMessage
+import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
+import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -81,6 +85,7 @@ class SaveAsRestoreTest {
             results = results,
             sharedRoots = { listOf(tmp.root) },
             notices = notices(),
+            saveAsUnsettled = { saveAs().unsettled(it) },
             clock = { 1_000L },
             // The held picked file is ID; another capture taken meanwhile gets its own id.
             ids = { if (ID in dao.rows.value) "capture" else ID },
@@ -547,6 +552,55 @@ class SaveAsRestoreTest {
         assertTrue(dao.rows.value.isEmpty())
     }
 
+    /**
+     * The notice of the document cannot be stored: the held file is not deleted, by the screen or by anybody else, nor
+     * does its row go by any other way, until the notice is kept.
+     */
+    @Test
+    fun a_file_whose_document_could_not_be_told_is_not_deleted_until_it_is() {
+        val inTheWay = File(tmp.root, "nobackup/notices.tmp").apply { assertTrue(mkdirs()) }
+        val document = cutWith(CONTENT)
+        val save = saveAs()
+        val sources =
+            QuarantineSources(
+                rows = dao.observeAll(),
+                restore = quarantine::restore,
+                delete = quarantine::delete,
+                saveAs = save::restore,
+                settle = save::settle,
+                notices = notices()::read,
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.IO) { _, _ -> }
+
+        fun delete(): QuarantineMessage =
+            runBlocking {
+                vm.delete(ID)
+                withTimeout(WAIT_MS) { vm.state.first { !it.busy && it.said.isNotEmpty() } }.messages.single()
+            }
+        try {
+            runBlocking { withTimeout(WAIT_MS) { vm.state.first { it.items.isNotEmpty() } } }
+            val failed = delete()
+            assertTrue("$failed", failed is QuarantineMessage.DeleteFailed)
+            assertFalse("no other caller goes round it", runBlocking { quarantine.delete(ID) })
+            assertEquals(RestoreResult.NeedsSaveAs, runBlocking { quarantine.restore(ID) })
+            assertNull(runBlocking { save.restore(ID, Uri.parse("content://made.up.test/document/other")) }.result)
+            runBlocking { quarantine.recover() }
+            assertHeld()
+            assertEquals(CONTENT, textOf(document))
+            assertEquals("its entry stays", listOf(ID), journal.list()?.toList())
+
+            assertTrue(inTheWay.delete())
+            vm.dismissMessage(failed)
+            val done = delete()
+            assertTrue("$done", done is QuarantineMessage.Deleted)
+            assertTrue(dao.rows.value.isEmpty())
+            assertEquals(listOf("saved.apk"), told())
+            assertEquals(CONTENT, textOf(document))
+        } finally {
+            vm.close()
+        }
+    }
+
     /** Two documents that their provider gives no name are two notices; the same one told again is still one. */
     @Test
     fun two_documents_without_a_name_are_both_said() {
@@ -955,6 +1009,7 @@ class SaveAsRestoreTest {
         const val THEIRS = "what they wrote"
         const val USER_BYTES = "the user's own invoice"
         const val SAVE_BUDGET_MS = 500L
+        const val WAIT_MS = 20_000L
     }
 
     /** Runs a restore that the [cutter] kills: the process dies wherever it is armed. */

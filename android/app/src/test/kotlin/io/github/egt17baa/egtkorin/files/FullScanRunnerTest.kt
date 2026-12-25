@@ -199,6 +199,7 @@ class FullScanRunnerTest {
                     results = results,
                     sharedRoots = { listOf(root) },
                     notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
+                    saveAsUnsettled = { false },
                     clock = { now },
                     ids = { "moved" },
                     restoredSuffix = { "restaurado" },

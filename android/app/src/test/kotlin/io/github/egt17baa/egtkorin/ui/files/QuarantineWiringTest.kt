@@ -18,6 +18,8 @@ import io.github.egt17baa.egtkorin.ui.QuarantineRoute
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -105,6 +107,28 @@ class QuarantineWiringTest {
         // Closed in the store too: the next process says nothing.
         rule.waitUntil(WAIT_MS) { graph.quarantineSources().notices() == Notices() }
         assertEquals("whole", restored.readText())
+    }
+
+    /** The app's own «Borrar» and any other caller of the app's quarantine: not while the notice cannot be stored. */
+    @Test
+    fun a_file_whose_document_could_not_be_told_is_not_deleted() {
+        val document = tmp.newFile("document.apk")
+        val inTheWay = File(app.noBackupFilesDir, "quarantine-notices.tmp").apply { mkdirs() }
+        val saveAs = File(app.noBackupFilesDir, "saveas").apply { mkdirs() }
+        File(saveAs, "picked").writeText("written\ncontent://made.up.test/document/1\ndocument.apk")
+        runBlocking {
+            graph.db.quarantine().upsert(row("picked", document, QuarantineState.HELD, QuarantineOrigin.PICKED))
+            val sources = graph.quarantineSources()
+            sources.settle()
+            assertFalse(sources.delete("picked"))
+            assertEquals(QuarantineState.HELD, graph.quarantine.row("picked")?.state)
+            inTheWay.delete()
+            sources.settle()
+            assertFalse("told, and its entry gone", File(saveAs, "picked").exists())
+            val told = sources.notices().leftBehind.files
+            assertEquals(listOf("document.apk"), told.map { it.name })
+            assertTrue("the document's URI tells it apart", "made.up.test" in told.single().key)
+        }
     }
 
     private companion object {

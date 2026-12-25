@@ -2330,7 +2330,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     marcado `written`.
     El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
     proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
-  - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
+  - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila. No se borra (la respuesta es el fallo de siempre,
+    `quarantine_delete_failed_named`, y no se pierde nada) mientras el diario de «Guardar como» tenga una entrada de ese
+    archivo (`SaveAsRestore.unsettled`): sin la fila, el repaso siguiente tomaría el documento por el archivo restaurado
+    y nunca lo diría. Pasa si el aviso no se pudo guardar; en cuanto se guarda, se puede borrar. La comprobación está en
+    `Quarantine.delete`, así que vale para cualquiera que borre.
   - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede haber quedado
     una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal, renombrado, carpeta)
     **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la

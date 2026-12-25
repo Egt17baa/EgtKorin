@@ -344,6 +344,7 @@ class FileScanQueueTest {
             results = results,
             sharedRoots = { listOf(shared) },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
+            saveAsUnsettled = { false },
             clock = { NOW },
             ids = {
                 check(!idsThrow) { "unexpected" }

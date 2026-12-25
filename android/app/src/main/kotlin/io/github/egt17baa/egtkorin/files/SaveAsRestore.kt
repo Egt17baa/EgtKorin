@@ -135,7 +135,8 @@ class AndroidSaveAsDocuments(
  *   exception never touch it (the contract of `restoreTo`).
  *
  * - What is told is stored ([tell]: `QuarantineNotices`) before its entry is forgotten; if it cannot be, the entry
- *   stays for the next [settle].
+ *   stays for the next [settle], and `Quarantine.delete` does not delete the file meanwhile ([unsettled]): without its
+ *   row, that settle would take the document for the restored file.
  *
  * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo` and [held] gives the file of
  * a row (`Quarantine.storedFile`).
@@ -213,8 +214,9 @@ class SaveAsRestore(
                 return@guarded SaveAsOutcome(null, null)
             }
             val name = nameOf(document)
-            // Not told: its entry stays, and the next settle tells it.
-            if (!stays || told(name ?: recordedName, document)) forget(entry) else settledOnce = false
+            // Not told, or not forgotten: its entry stays, and the next settle takes it up.
+            val settled = (!stays || told(name ?: recordedName, document)) && forget(entry)
+            if (!settled) settledOnce = false
             SaveAsOutcome(result, name)
         }
 
@@ -232,6 +234,9 @@ class SaveAsRestore(
 
     /** Settles what a dead process left (see the class), and tells the documents that may be there. */
     suspend fun settle() = guarded { settleLocked() }
+
+    /** Whether the journal still has an entry of the quarantine's row [id]. It waits for nothing. */
+    fun unsettled(id: String): Boolean = File(journal, id).exists()
 
     private suspend fun <T> guarded(block: suspend () -> T): T =
         withContext(dispatcher) { lock.withLock { withContext(NonCancellable) { block() } } }
@@ -256,23 +261,18 @@ class SaveAsRestore(
     /** Settles one entry (see the class); false if left for later. */
     private suspend fun settleEntry(entry: File): Boolean {
         val parsed = read(entry)
-        if (parsed == null) {
-            forget(entry)
-            return true
-        }
+        if (parsed == null) return forget(entry)
         val (document, name, mark) = parsed
         return when (row(entry.name)?.state) {
             // Committed: the document read back whole; it is the restored file.
             null, QuarantineState.DELETING -> {
                 forget(entry)
-                true
             }
 
             // Never committed: what it wrote into stays, and is told. One it never wrote into is as it was.
             QuarantineState.HELD -> {
                 if (mark == WRITTEN) tell(name, document)
                 forget(entry)
-                true
             }
 
             // `RESTORING`: a dead process's «Guardar como» the quarantine's start-up recovery has not returned to
@@ -305,8 +305,11 @@ class SaveAsRestore(
         return if (uri.isEmpty()) null else Triple(Uri.parse(uri), text.substringAfter('\n', ""), mark)
     }
 
-    private fun forget(entry: File) {
-        if (!entry.delete() && entry.exists()) safeLog("save as: journal entry not deleted", null)
+    /** Deletes [entry]; false if it is still there. */
+    private fun forget(entry: File): Boolean {
+        val gone = entry.delete() || !entry.exists()
+        if (!gone) safeLog("save as: journal entry not deleted", null)
+        return gone
     }
 
     /** What a restore left in its document: its [stamp] right after the write, and whether the write was [whole]. */

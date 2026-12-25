@@ -131,6 +131,11 @@ class Quarantine(
     private val sharedRoots: () -> List<File>,
     /** What the user is to be told of operations that did not end, kept until they close it. */
     private val notices: QuarantineNotices,
+    /**
+     * Whether what a «Guardar como» of this id did is still to be settled (`SaveAsRestore.unsettled`): its document may
+     * have been left behind and not told yet, and only the row says that the restore was never committed.
+     */
+    private val saveAsUnsettled: (String) -> Boolean,
     private val clock: () -> Long,
     private val ids: () -> String,
     private val restoredSuffix: () -> String,
@@ -276,8 +281,10 @@ class Quarantine(
 
     /**
      * Deletes the held file [id] for good: call only after the user confirmed (spec §5.6, «Borrar»). Row `DELETING`,
-     * then the copy, then the row. False if [id] is not a held file or its copy could not be deleted (then it stays
-     * held).
+     * then the copy, then the row. False if [id] is not a held file, if its copy could not be deleted or if a «Guardar
+     * como» of it is not settled ([saveAsUnsettled]: without its row, the document would be taken for the restored file
+     * and never told); in both of these it stays held. This is the only way in which the row of such a file goes
+     * without a commit: a restore by path never takes a picked file, nor «Guardar como» one that has a folder.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun delete(id: String): Boolean =
@@ -984,9 +991,10 @@ class Quarantine(
 
     // --- Deleting ---
 
-    @Suppress("ReturnCount") // A row that is not held, or a copy that stays, ends it.
+    @Suppress("ReturnCount") // A row that is not held, a document not told, or a copy that stays, ends it.
     private suspend fun deleteLocked(id: String): Boolean {
         val row = dao.get(id)?.takeIf { it.state == QuarantineState.HELD } ?: return false
+        if (saveAsUnsettled(id)) return false
         dao.upsert(row.copy(state = QuarantineState.DELETING))
         try {
             fs.delete(stored(row))

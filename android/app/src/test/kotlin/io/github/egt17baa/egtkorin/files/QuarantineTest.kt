@@ -81,6 +81,7 @@ class QuarantineTest {
             results = results,
             sharedRoots = { listOf(shared) },
             notices = notices(),
+            saveAsUnsettled = { false },
             clock = { NOW },
             ids = { "id${++nextId}" },
             restoredSuffix = { "restaurado" },

@@ -421,6 +421,7 @@ class AppGraph(
             results = db.fileScans(),
             sharedRoots = ::sharedStorageRoots,
             notices = quarantineNotices,
+            saveAsUnsettled = { saveAsRestore.unsettled(it) },
             clock = System::currentTimeMillis,
             ids = { UUID.randomUUID().toString() },
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
