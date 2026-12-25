@@ -350,7 +350,7 @@ fn run(
         signals.extend(all);
         items.push(item);
     }
-    let mut items = without_parts_of_unread(items, &scan.spans, &unread, &left_out);
+    let mut items = without_parts_of_unread(items, &scan.spans, &unread, &left_out, &scan.in_path);
     // Every other reading of the names of the text, shown only when a list names it.
     if !asked.is_empty() {
         doubts.note_item(&danger_list_issues(lists));
@@ -667,22 +667,32 @@ fn look_up_name(
 /// `items` without the ones that say «Sin coincidencias» about a part of a stretch of the text
 /// whose own item nobody could read (`unread`, indices in `items`): the part is not what a browser
 /// opens. An item that another stretch gives too stays, and so does any other level. And without
-/// the items of `left_out`.
+/// the items of `left_out`: written in the path of an address, they say nothing about it. If a stretch
+/// has no other unread item, the address keeps its card: the items of a stretch are in the order of the
+/// text, so it is what comes before the first one of its path (`in_path`).
 fn without_parts_of_unread(
     items: Vec<ItemReport>,
     spans: &[ItemSpan],
     unread: &HashSet<usize>,
     left_out: &HashSet<usize>,
+    in_path: &HashSet<usize>,
 ) -> Vec<ItemReport> {
     let (mut hidden, mut elsewhere) = (HashSet::new(), HashSet::new());
     for span in spans {
-        let of_unread = span.items.iter().any(|i| unread.contains(i));
-        let set = if of_unread {
-            &mut hidden
+        let mut unread = span.items.iter().filter(|i| unread.contains(i)).peekable();
+        let is_read = unread.peek().is_none();
+        let is_address_read = unread.all(|i| left_out.contains(i));
+        let shown = if is_read {
+            span.items.len()
+        } else if is_address_read {
+            let of_address = |i: &usize| !in_path.contains(i);
+            span.items.iter().take_while(|i| of_address(i)).count()
         } else {
-            &mut elsewhere
+            0
         };
-        set.extend(span.items.iter().copied());
+        let (shown, parts) = span.items.split_at(shown);
+        elsewhere.extend(shown.iter().copied());
+        hidden.extend(parts.iter().copied());
     }
     items
         .into_iter()

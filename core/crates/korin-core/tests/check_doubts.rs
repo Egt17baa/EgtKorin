@@ -1729,6 +1729,107 @@ fn what_nobody_reads_is_said_on_every_path() {
     assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
 }
 
+/// What nobody can read in the path of an address says nothing about the address: it was read, a browser
+/// opens it, and its card is there. The pieces of that name have none.
+#[test]
+fn an_address_keeps_its_card_whatever_is_in_its_path() {
+    let (clean, listed) = (lists(&[]), lists(&["phish.test"]));
+    let names = [
+        "\u{AD}\u{30FC}\u{200B}.\u{DF4}.test/x",
+        "\u{200B}\u{4E2D}\u{200B}.x.test",
+        "\u{AD}\u{E44}\u{AD}.x.test/y",
+        "hola\u{200B}\u{4E2D}\u{200B}.x.test",
+    ];
+    for start in [
+        "https://tienda.test/",
+        "https://tienda.test/r?u=",
+        "https://tienda.test/a?x=1#",
+    ] {
+        for name in names {
+            let link = format!("{start}{name}");
+            let texts = [link.clone(), format!("Entra en {link} hoy")];
+            let reports = texts.iter().map(|t| text(&clean, t));
+            for r in reports.chain([qr(&clean, &link)]) {
+                assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");
+                let hosts: Vec<_> = r.items.iter().map(|i| i.host.as_deref()).collect();
+                assert_eq!(hosts, [Some("tienda.test")], "{link:?}: {r:#?}");
+            }
+            // With a listed name there too, it is no good result.
+            for bad in ["phish.test", "phish%2Etest", "phish\u{FF05}2Etest"] {
+                for link in [format!("{link}/{bad}"), format!("{start}{bad}/{name}")] {
+                    for r in [text(&listed, &link), qr(&listed, &link)] {
+                        assert!(!r.complete() || r.level == Danger, "{link:?}: {r:#?}");
+                    }
+                }
+            }
+            let short = lists_with_shortener("tienda.test");
+            assert_eq!(text(&short, &link).level, Caution, "{link:?}");
+        }
+    }
+    // Nor has a piece of a link in the path that nobody can read.
+    for (start, link, host) in [
+        (
+            "https://tienda.test/r?u=%20",
+            "\u{4E2D}\u{6587}&=www.)x.test/",
+            "tienda.test",
+        ),
+        ("a.test/", "https://\\u{2776}ana.test", "a.test"),
+    ] {
+        for r in [
+            text(&clean, &format!("{start}{link}")),
+            qr(&clean, &format!("{start}{link}")),
+        ] {
+            let hosts: Vec<_> = r.items.iter().map(|i| i.host.as_deref()).collect();
+            assert_eq!(hosts, [Some(host)], "{link:?}: {r:#?}");
+        }
+    }
+    // Another link says nothing for the first one.
+    let r = text(
+        &clean,
+        &format!("https://tienda.test/{} https://otra.test", names[1]),
+    );
+    assert_eq!((r.level, r.items.len()), (NoMatch, 2), "{r:#?}");
+}
+
+/// A text that is one link that was read is never «there are no links», whatever its path has.
+#[test]
+fn a_text_with_a_link_that_was_read_is_never_empty() {
+    let clean = lists(&[]);
+    let chars = (0x21..0x3_0000).step_by(101).filter_map(char::from_u32);
+    for c in chars.chain(['\u{AD}', '\u{200B}', '\u{4E2D}', '\u{30FC}', '\u{E44}']) {
+        for path in [
+            format!("{c}.x.test"),
+            format!("{c}\u{4E2D}.x.test"),
+            format!("\u{200B}{c}\u{200B}.x.test"),
+        ] {
+            let link = format!("https://tienda.test/{path}");
+            for r in [text(&clean, &link), qr(&clean, &link)] {
+                assert!(r.level != Empty && !r.items.is_empty(), "{link:?}: {r:#?}");
+            }
+        }
+    }
+}
+
+/// The value of an address field is one address, with a space or without one: who reads it opens it whole.
+#[test]
+fn an_address_field_with_a_space_is_one_address() {
+    let clean = lists(&[]);
+    for address in [
+        "https://banco.test\t@\nxn--a hoy",
+        "https://banco.test\t@\n[enlace] hoy",
+    ] {
+        let value = mecard_escaped(address);
+        let r = qr(&clean, &format!("MECARD:N:Ana;URL:{value};;"));
+        assert_eq!(
+            (r.level, r.complete()),
+            (Unchecked, false),
+            "{address:?}: {r:#?}"
+        );
+        // In a message these are words.
+        assert!(text(&clean, address).complete(), "{address:?}");
+    }
+}
+
 /// A link over the limit whose host is cut by a break is still never clean, and still looked up.
 #[test]
 fn a_long_link_with_a_cut_host_is_never_clean() {

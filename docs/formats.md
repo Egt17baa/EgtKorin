@@ -1680,6 +1680,8 @@ Siempre estas claves, en este orden, y ninguna más:
   **y conserva el problema**, sin host ni dominio registrable. Los demás elementos del mismo tramo del
   texto (`https://banco.test` en `https://banco.test@[::01.2.3.4]/x`) no salen si dicen `nomatch`: no se
   da una buena noticia de un trozo de algo sin comprobar. Con cualquier otro nivel sí salen.
+  Pero lo que nadie puede leer en la ruta, la consulta o el fragmento de una dirección que sí se leyó no le quita
+  su tarjeta: solo quita las de los trozos de su ruta.
 - **Tamaño**: a lo sumo **256 KiB** (`MAX_REPORT_BYTES`). Si no cabe, se quitan elementos del final, se
   suman a `more`, se añade `report_too_large` y `complete` es falso; un nivel `nomatch` o `empty` pasa
   a `unchecked`.
