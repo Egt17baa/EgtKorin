@@ -275,6 +275,32 @@ pub(crate) struct Asked {
     pub(crate) stretch: usize,
 }
 
+/// Where a link ends in the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LinkEnd {
+    /// Its index in [`Extracted::items`].
+    item: usize,
+    /// Where the item ends.
+    trimmed: usize,
+    /// Where the link was cut ([`link_len`]): after the signs that end a sentence, which the item does not have.
+    cut: usize,
+}
+
+impl LinkEnd {
+    /// What follows the item in `text` up to the first blank or the first sign that ends a host; nothing if a
+    /// blank cut the link.
+    fn glued(self, text: &str) -> &str {
+        let next = text.get(self.cut..).and_then(|rest| rest.chars().next());
+        if next.is_none_or(char::is_whitespace) {
+            return "";
+        }
+        let after = text.get(self.trimmed..).unwrap_or_default();
+        let is_end = |c: char| c.is_whitespace() || is_separator(c);
+        let end = after.find(is_end).unwrap_or(after.len());
+        after.get(..end).unwrap_or_default()
+    }
+}
+
 /// [`extract`], the ranges of [`item_spans`] with their items and what only the check needs, in
 /// one pass.
 #[derive(Debug)]
@@ -297,6 +323,8 @@ pub(crate) struct Scan {
     /// a break inside ([`Joined::opened_ipv6`]) or with none at all ([`Joined::addresses_anywhere`]). `None`:
     /// it cannot be read. The check is not complete if no card shows one of them.
     pub(crate) opened: Vec<Option<String>>,
+    /// Where each link that is an item, with its path, ends in the text.
+    pub(crate) ends: Vec<LinkEnd>,
     /// The addresses written inside the links ([`Scan::look_inside`]).
     pub(crate) inside: Vec<Inside>,
     /// What was not searched, or not kept: no PSL, more items than the limit, more readings than
@@ -733,7 +761,8 @@ fn is_cut(
 
 impl Scan {
     /// Looks for the addresses written inside the links among the items, or, with `address`, inside
-    /// `text`, which is one address: its tabs and line breaks are not there for who opens it.
+    /// `text`, which is one address: its tabs and line breaks are not there for who opens it. In the other
+    /// texts an address that the end of a link cuts is read on, wherever the link is written.
     pub(crate) fn look_inside(
         &mut self,
         text: &str,
@@ -745,13 +774,28 @@ impl Scan {
         let joined = address.then(|| Joined::new(text.trim()).text);
         let joined = joined.filter(|text| web_scheme(text).is_some());
         self.inside = match joined {
-            Some(link) => inside(&link, 0, psl, limits, clock).into_iter().collect(),
+            Some(link) => inside(&link, "", 0, psl, limits, clock)
+                .into_iter()
+                .collect(),
             None => {
+                let mut out = Vec::new();
                 let links = self.extracted.items.iter().enumerate();
-                let links = links.filter(|(_, item)| item.source == ItemSource::Link);
-                links
-                    .filter_map(|(at, item)| inside(&item.text, at, psl, limits, clock))
-                    .collect()
+                for (at, item) in links.filter(|(_, item)| item.source == ItemSource::Link) {
+                    let ends = self.ends.iter().filter(|end| end.item == at);
+                    let mut glued: BTreeSet<&str> = ends.map(|end| end.glued(text)).collect();
+                    if glued.is_empty() {
+                        glued.insert("");
+                    }
+                    let found = glued
+                        .into_iter()
+                        .filter_map(|glued| inside(&item.text, glued, at, psl, limits, clock));
+                    // Where the link is not cut in an address it says the same everywhere.
+                    let mut is_whole_said = false;
+                    out.extend(found.filter(|inside| {
+                        inside.is_cut || !std::mem::replace(&mut is_whole_said, true)
+                    }));
+                }
+                out
             }
         };
     }
@@ -1206,6 +1250,7 @@ fn scan(
         unread: out.unread,
         in_path: out.in_path,
         opened: Vec::new(),
+        ends: out.ends,
         inside: Vec::new(),
         asked: out.asked,
         doubts,
@@ -1340,6 +1385,8 @@ struct Collector {
     keys: [RandomState; 2],
     more: usize,
     limit: usize,
+    /// See [`Scan::ends`].
+    ends: Vec<LinkEnd>,
     /// See [`Scan::in_path`]; `path` says whether the next item is one.
     path: bool,
     in_path: HashSet<usize>,
@@ -1394,6 +1441,7 @@ impl Collector {
             limit,
             path: false,
             in_path: HashSet::new(),
+            ends: Vec::new(),
             unread: HashSet::new(),
             asked: Vec::new(),
             doubts: Doubts::default(),
@@ -1492,6 +1540,13 @@ impl Collector {
             self.push_unread(link, ItemSource::Link);
         } else {
             self.push(link, ItemSource::Link);
+        }
+    }
+
+    /// Notes where the link `text`, which was just pushed, ends ([`LinkEnd`]).
+    fn note_end(&mut self, text: &str, trimmed: usize, cut: usize) {
+        if let Some(&item) = self.kept.get(text) {
+            self.ends.push(LinkEnd { item, trimmed, cut });
         }
     }
 
@@ -1826,7 +1881,9 @@ fn take_link(
     let whole = plain_host || start >= ahead.whole_until;
     if whole && let Some(link) = trim_link(raw, prefix.len) {
         let name = raw.get(name_from..name_end).unwrap_or_default();
-        out.push_link(as_written(kind, link), name, psl);
+        let link_as_written = as_written(kind, link);
+        out.push_link(link_as_written.clone(), name, psl);
+        out.note_end(&link_as_written, start + link.len(), start + len);
     }
     // `https://evil.example.Gracias`: the leading name without a glued last word.
     let before_name = match kind {
@@ -2142,10 +2199,9 @@ fn push_read_on_host(
         ahead.piece_at = Some(at);
     }
     if let Some(body) = trim_link(piece, 0) {
-        out.push(
-            Cow::Owned(format!("{plain_scheme}{body}")),
-            ItemSource::Link,
-        );
+        let link = format!("{plain_scheme}{body}");
+        out.push(Cow::Borrowed(&link), ItemSource::Link);
+        out.note_end(&link, at + 1 + body.len(), at + 1 + piece.len());
         push_host_without_last_label(plain_scheme, piece, psl, out);
     }
 }

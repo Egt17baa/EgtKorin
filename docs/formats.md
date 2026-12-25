@@ -1399,6 +1399,16 @@ Siempre estas claves, en este orden, y ninguna más:
     si es una dirección IP o acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su
     tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
     `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto.
+  - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
+    algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
+    ese corte, se lee además con lo que sigue, hasta el primer blanco: de
+    `https://a.test/r?u=https%3A%2F%2Fb.test中.c.test%2Fx` un navegador abre un host bajo `c.test`. Si así sale otro
+    host que puede ser un sitio (una dirección IP o un nombre con un sufijo de la lista), o uno que nadie sabe leer pero
+    que acaba en un sufijo de la lista, es una duda: el host entero tiene su tarjeta, como en un QR, y el cortado no
+    tiene una con `nomatch` (una con un aviso se queda). Tras un signo, que también puede ser donde acaba la dirección, salen
+    los dos. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado es el texto que sigue al enlace, por
+    largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre ellas (`…b.test请访问www.c.test`, o un
+    correo) sí son una duda: para un navegador son una sola.
   - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
@@ -1435,6 +1445,10 @@ Siempre estas claves, en este orden, y ninguna más:
     programa que corte en el blanco abriría el otro.
     En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
     completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
+
+    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite:
+    `https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test` puede salir limpio con la tarjeta de `https://b.test`, y quien copie las dos
+    líneas abre `b.test.c.test`.
 
     Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
     lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin

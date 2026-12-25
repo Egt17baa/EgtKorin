@@ -19,16 +19,23 @@
 //!   nobody can read the host that a browser would open; and if it has an escape that is still there after
 //!   the last time. All the hosts found are given. One that the standard refuses is nothing, unless some
 //!   browser may open it ([`may_open`]).
+//! - **In a text**, where a link ends at a change of script and at some signs, an address that goes up to that
+//!   end is read on up to the first blank, as who opens the whole text reads it
+//!   (`…?u=https%3A%2F%2Fb.example中.a.example`). If that gives another host that may be a site, or one under a
+//!   known suffix that nobody can read, it is a doubt, and the host that was cut has no clean card
+//!   ([`Inside::cut`]). If not (`…b.example请看`), what follows is the text around the link, however long it is.
 //! - A bare name (`?u=b.example`) is no address here, nor is one inside another that is itself encoded.
+
+use std::collections::HashMap;
 
 use super::clock::Clock;
 use super::extract::{has_known_suffix, is_dot, is_ignored, is_mark, leading_name_end};
-use super::limits::CheckLimits;
+use super::limits::{CheckLimits, MAX_HOST_INPUT_BYTES};
 use super::psl::PublicSuffixes;
 use super::signals::cut;
 use super::url::{
-    HostKind, ParsedUrl, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape,
-    has_mapped_escape, parse_host, parse_url, rejected_host,
+    Host, HostKind, ParsedUrl, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape,
+    has_mapped_escape, parse_host, parse_url, rejected_host, with_mapped_escapes,
 };
 
 /// Times that the `%XX` of a value are read.
@@ -49,13 +56,20 @@ pub(crate) struct Inside {
     /// The addresses, with their user and their port, in the order of the link. The same host and port
     /// once, unless only one has a user.
     pub(crate) found: Vec<ParsedUrl>,
+    /// The addresses whose host the end of the link cuts in the text: they are a piece of another one, so
+    /// nothing good is said of them.
+    pub(crate) cut: Vec<ParsedUrl>,
+    /// The end of the link cuts one of its addresses.
+    pub(crate) is_cut: bool,
     /// Something in it could not be read, or was not.
     pub(crate) doubt: bool,
 }
 
-/// What is inside `link`, the item `item`: `None` if there is nothing.
+/// What is inside `link`, the item `item`: `None` if there is nothing. `glued` is what follows it in the text
+/// up to the first blank, or up to a sign that ends a host however many times the value is read.
 pub(crate) fn inside(
     link: &str,
+    glued: &str,
     item: usize,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
@@ -71,10 +85,21 @@ pub(crate) fn inside(
         link: parsed.ok(),
         item,
         found: Vec::new(),
+        cut: Vec::new(),
+        is_cut: false,
     };
+    let reader = Reader {
+        psl,
+        limits: *limits,
+        is_glued: false,
+    };
+    let read_on = (!glued.is_empty()).then(|| format!("{link}{glued}"));
     if !out.doubt {
         let mut values = 0;
+        // The values of the link start at the same places in the longer one, in the same order.
+        let mut read_on = read_on.iter().flat_map(|link| values_of(link));
         for (value, after_equals) in values_of(link) {
+            let longer = read_on.next().map(|(longer, _)| without_blanks(longer));
             if clock.step() {
                 break;
             }
@@ -89,7 +114,12 @@ pub(crate) fn inside(
                 out.doubt = true;
                 break;
             }
-            out.add(sites_of(value, base, psl, limits));
+            let sites = sites_of(value, base, &reader);
+            let longer = longer.filter(|longer| longer.len() > value.len());
+            match longer.map(|longer| sites_of(longer, base, &reader.glued())) {
+                Some(longer) if longer.are_of_another(&sites, psl) => out.add_cut(sites, longer),
+                _ => out.add(sites),
+            }
         }
     }
     (out.doubt || !out.found.is_empty()).then_some(out)
@@ -105,6 +135,49 @@ impl Inside {
                 self.found.push(url);
             }
         }
+    }
+
+    /// Adds `longer`, what a value says with the text after the link, which is not what it says without it
+    /// (`sites`).
+    fn add_cut(&mut self, sites: Sites, longer: Sites) {
+        self.doubt = true;
+        self.is_cut = true;
+        let pieces = sites.found.into_iter();
+        self.cut
+            .extend(pieces.filter(|url| !longer.has_host_of(url)));
+        self.add(longer);
+    }
+}
+
+/// How an address is read.
+struct Reader<'a> {
+    psl: Option<&'a PublicSuffixes>,
+    limits: CheckLimits,
+    /// It goes on with what is glued to the link in a text, which may be any text, and long.
+    is_glued: bool,
+}
+
+impl Reader<'_> {
+    /// The same one for an address that goes on after the link. A long text around it is no long address:
+    /// only its host has a limit.
+    fn glued(&self) -> Self {
+        Reader {
+            psl: self.psl,
+            limits: CheckLimits {
+                link_bytes: usize::MAX,
+                ..self.limits
+            },
+            is_glued: true,
+        }
+    }
+
+    /// A site may be at `name`, the end of a host that nobody can read, or under it. In what is glued to a
+    /// link two words with a full stop are no name.
+    fn is_end_of_a_site(&self, name: &str) -> bool {
+        !self.is_glued
+            || self
+                .psl
+                .is_none_or(|psl| has_known_suffix(&format!("a.{name}"), psl))
     }
 }
 
@@ -132,18 +205,24 @@ impl Sites {
         }
     }
 
+    /// One of them has the host of `url`.
+    fn has_host_of(&self, url: &ParsedUrl) -> bool {
+        self.found.iter().any(|other| other.host == url.host)
+    }
+
+    /// They have a host that may be a site and is not in `sites`, or a doubt that is not there.
+    fn are_of_another(&self, sites: &Sites, psl: Option<&PublicSuffixes>) -> bool {
+        let mut found = self.found.iter();
+        (self.doubt && !sites.doubt)
+            || found.any(|url| is_site(url, psl) && !sites.has_host_of(url))
+    }
+
     /// Adds the host that a browser opens for `authority`, and the one that ends at the first sign that no
     /// host has. `is_text`: it has escapes that may be of the text around it, and it will be read again
     /// without them.
-    fn read(
-        &mut self,
-        scheme: &str,
-        authority: &str,
-        is_text: bool,
-        psl: Option<&PublicSuffixes>,
-        limits: &CheckLimits,
-    ) {
-        let parse = |authority: &str| parse_url(&format!("{scheme}://{authority}"), limits);
+    fn read(&mut self, scheme: &str, authority: &str, is_text: bool, reader: &Reader) {
+        let psl = reader.psl;
+        let parse = |authority: &str| parse_url(&format!("{scheme}://{authority}"), &reader.limits);
         let short = up_to_a_sign(authority);
         let has_sign = short.len() < authority.len();
         let mut rejected = None;
@@ -171,7 +250,7 @@ impl Sites {
             self.doubt |= written.is_none()
                 && read.iter().any(|(text, url)| {
                     let error = url.as_ref().err();
-                    error.is_some_and(|error| may_open(text, *error, false))
+                    error.is_some_and(|error| may_open(text, *error, false, reader))
                 });
         }
         // `https://[::1]:80)` is told by its card, and `https://[::1] @[::01.2.3.4]` is not.
@@ -180,8 +259,8 @@ impl Sites {
             let after = authority.get(text.len()..).unwrap_or_default();
             host.is_some_and(|host| matches!(host.kind, HostKind::Ipv6(_))) && !after.contains('@')
         });
-        self.doubt |=
-            !is_told && rejected.is_some_and(|error| may_open(authority, error, written.is_some()));
+        self.doubt |= !is_told
+            && rejected.is_some_and(|error| may_open(authority, error, written.is_some(), reader));
         let written = written.map(|(_, url)| url);
         let is_same = |url: &ParsedUrl| written.as_ref().is_some_and(|w| is_same_place(w, url));
         let opened = opened.filter(|url| !is_same(url));
@@ -192,17 +271,16 @@ impl Sites {
 }
 
 /// The sites that `value` says, each time it is read.
-fn sites_of(
-    value: &str,
-    base: Option<&str>,
-    psl: Option<&PublicSuffixes>,
-    limits: &CheckLimits,
-) -> Sites {
+fn sites_of(value: &str, base: Option<&str>, reader: &Reader) -> Sites {
     let mut sites = Sites::default();
     for (times, text) in readings(value).enumerate() {
         let Some((scheme, authority)) = address_of(&text, base) else {
             continue;
         };
+        // A host that is too long is no doubt there, and one that a browser makes short is.
+        let short = (reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES)
+            .then(|| without_dropped(authority));
+        let authority = short.as_deref().unwrap_or(authority);
         let mut signs = authority.match_indices('%');
         let is_escaped =
             signs.any(|(at, _)| escape_len(authority.get(at..).unwrap_or("")).is_some());
@@ -213,7 +291,7 @@ fn sites_of(
         let user = read.rsplit_once('@').map_or("", |(user, _)| user);
         let is_text = is_escaped
             && (user.contains(char::is_whitespace) || !read.contains(['/', '\\', '?', '#']));
-        sites.read(scheme, authority, is_text, psl, limits);
+        sites.read(scheme, authority, is_text, reader);
     }
     sites
 }
@@ -226,19 +304,24 @@ fn is_same_place(one: &ParsedUrl, other: &ParsedUrl) -> bool {
 /// `url` may be of a site: its host is an IP address or a name under a known suffix. With no list, a name
 /// with a dot.
 fn is_site(url: &ParsedUrl, psl: Option<&PublicSuffixes>) -> bool {
-    url.host.as_ref().is_some_and(|host| {
-        host.kind != HostKind::Domain
-            || psl.map_or(host.ascii.contains('.'), |psl| {
-                has_known_suffix(&host.ascii, psl)
-            })
-    })
+    url.host
+        .as_ref()
+        .is_some_and(|host| is_site_host(host, psl))
+}
+
+/// [`is_site`] for the host.
+fn is_site_host(host: &Host, psl: Option<&PublicSuffixes>) -> bool {
+    host.kind != HostKind::Domain
+        || psl.map_or(host.ascii.contains('.'), |psl| {
+            has_known_suffix(&host.ascii, psl)
+        })
 }
 
 /// A browser may open a site for `authority`, which [`parse_url`] rejects with `error`. `has_name`: it is
 /// known that a name is written in it.
-fn may_open(authority: &str, error: UrlError, has_name: bool) -> bool {
+fn may_open(authority: &str, error: UrlError, has_name: bool, reader: &Reader) -> bool {
     if error == UrlError::TooLong {
-        return true;
+        return !reader.is_glued;
     }
     let host_port = authority.rsplit('@').next().unwrap_or_default();
     let host_port = host_port.replace(is_break, "");
@@ -251,7 +334,12 @@ fn may_open(authority: &str, error: UrlError, has_name: bool) -> bool {
     let is_refused = error == UrlError::Unparsable;
     // Another name for Chromium. A blank stays in its host, and nobody can have that one.
     if is_refused && !host.contains(char::is_whitespace) && has_mapped_escape(written) {
-        return true;
+        // `…全场50％30日`: what is glued has to end as a site too.
+        let read = with_mapped_escapes(&host).map(|read| decoded_host(&read));
+        let read = read.unwrap_or_default();
+        return !reader.is_glued
+            || parse_host(&read).is_ok_and(|host| is_site_host(&host, reader.psl))
+            || name_at_the_end(&read).is_some_and(|name| reader.is_end_of_a_site(&name));
     }
     if is_refused && !is_refused_name(&host) {
         return false;
@@ -265,19 +353,30 @@ fn may_open(authority: &str, error: UrlError, has_name: bool) -> bool {
     // Nobody can have a name with a sign right under a suffix: `https://b.example+a+las+8+p.m.`.
     name_at_the_end(&host).is_some_and(|name| {
         let is_name = is_marked || (is_refused && up_to_a_sign(&host) == whole);
-        !has_name || name.contains('.') || is_name
+        reader.is_end_of_a_site(&name) && (!has_name || name.contains('.') || is_name)
     })
 }
 
 /// The labels at the end of `host`, which is no name, that can be read. A character that says nothing after
 /// them does not count: a browser drops it.
 fn name_at_the_end(host: &str) -> Option<String> {
-    let is_dropped =
-        |c: char| !is_dot(c) && parse_host(&format!("a{c}")).is_ok_and(|host| host.ascii == "a");
     match rejected_host(host.trim_end_matches(is_dropped))? {
         RejectedHost::Whole(host) => Some(host.ascii),
         RejectedHost::Tail(name) => Some(name),
     }
+}
+
+/// A browser drops `c` from a host.
+fn is_dropped(c: char) -> bool {
+    !is_dot(c) && parse_host(&format!("a{c}")).is_ok_and(|host| host.ascii == "a")
+}
+
+/// `authority` without the characters that a browser drops from a host.
+fn without_dropped(authority: &str) -> String {
+    let mut known = HashMap::new();
+    let mut is_dropped =
+        |c: char| !c.is_ascii() && *known.entry(c).or_insert_with(|| is_dropped(c));
+    authority.chars().filter(|c| !is_dropped(*c)).collect()
 }
 
 /// The standard refuses `host` for its letters, and not for a sign that no host has. Some browsers open it:
@@ -330,11 +429,15 @@ fn is_slash(c: char) -> bool {
     matches!(c, '/' | '\\')
 }
 
+/// What ends the host of an address.
+fn is_end(c: char) -> bool {
+    is_slash(c) || matches!(c, '?' | '#')
+}
+
 /// The values of `link` that may be an address, and whether each is right after a `=`.
 fn values_of(link: &str) -> impl Iterator<Item = (&str, bool)> {
     let after_scheme = link.split_once(':').map_or("", |(_, rest)| rest);
     let host = after_scheme.trim_start_matches(is_slash);
-    let is_end = |c: char| is_slash(c) || matches!(c, '?' | '#');
     let rest = host.find(is_end).and_then(|at| host.get(at..));
     let rest = rest.unwrap_or_default();
     let fragment = rest.find('#').unwrap_or(rest.len());
@@ -411,8 +514,7 @@ fn address_of<'a>(text: &'a str, base: Option<&'a str>) -> Option<(&'a str, &'a 
     let (scheme, rest) = own.or_else(|| Some((base?, text)))?;
     let after = after_start(rest, "//")?;
     let authority = after.trim_start_matches(|c| is_slash(c) || is_break(c));
-    let end = |c: char| is_slash(c) || matches!(c, '?' | '#');
-    Some((scheme, authority.split(end).next().unwrap_or_default()))
+    Some((scheme, authority.split(is_end).next().unwrap_or_default()))
 }
 
 /// What comes after `start` in `text`, if it starts with it for a browser: in any letter case, with `\` as

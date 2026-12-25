@@ -477,7 +477,7 @@ const MAX_INSIDE: usize = 4;
 /// The cards of the addresses `inside` a link, and whether they are all it holds. None for the site of
 /// the link itself, nor for a host whose card, among `items`, says the same. The first `shown` of
 /// `items` are of the text: if none of them is of the link, nobody could read it, and nothing good is
-/// said of what is inside.
+/// said of what is inside. Nor is it of an address that the end of the link cuts ([`Inside::cut`]).
 fn cards_inside(
     inside: &Inside,
     items: &[ItemReport],
@@ -492,7 +492,10 @@ fn cards_inside(
     let mut of_text = items.iter().take(shown);
     let is_read = own.is_some() && of_text.any(|item| item.host == own);
     let mut cards: Vec<(ItemReport, Vec<Signal>)> = Vec::new();
-    for url in &inside.found {
+    let found = inside.found.iter().map(|url| (url, is_read));
+    // A piece of a host that the text cuts.
+    let cut = inside.cut.iter().map(|url| (url, false));
+    for (url, may_be_clean) in found.chain(cut) {
         let item = CheckedItem::new(url.clone(), lists);
         let is_own_site = link.as_ref().is_some_and(|link| {
             host_of(&item) == own
@@ -513,7 +516,7 @@ fn cards_inside(
             .iter()
             .chain(cards.iter().map(|card| &card.0))
             .any(is_said);
-        if !is_known && (is_read || item.level != Level::NoMatch) {
+        if !is_known && (may_be_clean || item.level != Level::NoMatch) {
             cards.push((item, all));
         }
     }

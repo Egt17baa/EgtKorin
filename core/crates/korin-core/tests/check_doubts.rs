@@ -1810,6 +1810,23 @@ fn a_text_with_a_link_that_was_read_is_never_empty() {
     }
 }
 
+/// The address inside a link that the text cuts is of a shortener for who opens all of it.
+#[test]
+fn a_shortener_after_the_cut_of_an_address_inside_a_link_has_its_card() {
+    let lists = load(&[], &["corto.test"], None);
+    let link = "https://tienda.test/a?u=https%3A%2F%2Fbanco.test\u{4E2D}.corto.test%2Fx";
+    let whole = "https://banco.xn--test-3f5f.corto.test";
+    for (r, complete) in [(text(&lists, link), false), (qr(&lists, link), true)] {
+        let card = r.items.iter().find(|item| item.text == whole);
+        assert_eq!(card.map(|card| card.level), Some(Caution), "{r:#?}");
+        assert!(
+            r.items.iter().all(|item| item.text != "https://banco.test"),
+            "{r:#?}"
+        );
+        assert_eq!((r.level, r.complete()), (Caution, complete), "{r:#?}");
+    }
+}
+
 /// The value of an address field is one address, with a space or without one: who reads it opens it whole.
 #[test]
 fn an_address_field_with_a_space_is_one_address() {

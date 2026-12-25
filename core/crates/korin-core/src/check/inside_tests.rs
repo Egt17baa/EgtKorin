@@ -14,7 +14,14 @@ fn hosts(link: &str) -> (Vec<String>, bool) {
 
 /// [`hosts`] with this list of suffixes, or with none.
 fn hosts_with(psl: Option<&PublicSuffixes>, link: &str) -> (Vec<String>, bool) {
-    let found = inside(link, 0, psl, &CheckLimits::default(), &mut Clock::endless());
+    let found = inside(
+        link,
+        "",
+        0,
+        psl,
+        &CheckLimits::default(),
+        &mut Clock::endless(),
+    );
     let Some(found) = found else {
         return (Vec::new(), false);
     };
@@ -772,5 +779,211 @@ fn a_link_full_of_addresses_takes_little_work() {
             "{piece:?}: {:?}",
             start.elapsed()
         );
+    }
+}
+
+/// In a text a link ends where the script changes and at some signs, and who copies the text opens what goes
+/// on after them. An address inside the link that is cut there is read on as in a code: the host of the whole
+/// has the card, or it is a doubt, and nothing good is said of the piece.
+#[test]
+fn an_address_that_the_text_cuts_is_read_on_and_its_piece_is_not_clean() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let long = "https://banco.xn--test-3f5f.z.test";
+    for (link, whole, level) in [
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test中.z.test%2Fx",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "https://tienda.test/r?u=https%3A%2F%2Fbanco.test\u{200b}中\u{200b}.z.test%2Fx",
+            long,
+            Level::NoMatch,
+        ),
+        // With nothing after it, after a `/`, alone in the query or in the fragment.
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test中.z.test",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "https://tienda.test/a?https%3A%2F%2Fbanco.test中.z.test%2Fx&v=1",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "https://tienda.test/a#https%253A%252F%252Fbanco.test中.z.test%252Fx",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "www.tienda.test/https:%2F%2Fbanco.test中.z.test/x",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "https://tienda.test/a?u=%2F%2Fbanco.test中.z.test%2Fx",
+            long,
+            Level::NoMatch,
+        ),
+        (
+            "https://tienda.test/a?u=//banco.test中.z.test/x",
+            long,
+            Level::NoMatch,
+        ),
+        // The piece is of the site of the link.
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Ftienda.test中.z.test%2Fx",
+            "https://tienda.xn--test-3f5f.z.test",
+            Level::NoMatch,
+        ),
+        // The piece is the user.
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test中%40z.test%2Fx",
+            "https://z.test",
+            Level::Caution,
+        ),
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test中%40127.0.0.1%2Fx",
+            "https://127.0.0.1",
+            Level::Caution,
+        ),
+        (
+            "https://tienda.test/a?u=https%3A%2F%2Fbanco.test中.phish.test%2Fx",
+            "https://banco.xn--test-3f5f.phish.test",
+            Level::Danger,
+        ),
+    ] {
+        for text in [link.to_string(), format!("Mira {link} hoy")] {
+            let report = pasted(&lists, &text);
+            let card = report.items.iter().find(|item| item.text == whole);
+            assert_eq!(card.map(|card| card.level), Some(level), "{text:?}");
+            let is_piece = |text: &str| {
+                matches!(
+                    text,
+                    "https://banco.test" | "http://banco.test" | "https://tienda.test"
+                )
+            };
+            assert!(
+                !report.items.iter().any(|item| is_piece(&item.text)),
+                "{text:?}"
+            );
+            assert!(!report.complete(), "{text:?}");
+        }
+        // Who opens the code gets all of it.
+        let report = qr(&lists, link);
+        assert!(
+            report.items.iter().any(|item| item.text == whole),
+            "{link:?}"
+        );
+    }
+}
+
+/// A sign that ends the link in a text may be a part of the host too: as in a code, both are said, and it is a
+/// doubt.
+#[test]
+fn an_address_that_a_sign_of_the_text_cuts_is_a_doubt() {
+    let clean = lists(&[], MatchKind::Exact);
+    for sign in ["\"", "'", "»", "」", "“", "，", "！", "!\"", ".»", ")」"] {
+        for tail in [
+            ".z.test%2Fx",
+            "x.z.test",
+            "%40z.test%2Fx",
+            "%40[::01.2.3.4]",
+        ] {
+            let link = format!("https://tienda.test/a?u=https%3A%2F%2Fbanco.test{sign}{tail}");
+            for text in [link.clone(), format!("Mira {link} hoy")] {
+                assert!(!pasted(&clean, &text).complete(), "{text:?}");
+            }
+        }
+    }
+    // However many signs that a browser drops, or whatever long user, are in it.
+    for middle in [
+        "\u{ad}".repeat(4_000),
+        "\u{2064}".repeat(4_000),
+        "%C2%AD".repeat(4_000),
+        format!("{}%40", "a".repeat(9_000)),
+    ] {
+        let text = format!("https://tienda.test/a?u=https%3A%2F%2Fbanco.test中{middle}.z.test%2Fx");
+        let text = text.replace("%40.", "%40");
+        let start = text.get(..80);
+        assert!(!pasted(&clean, &text).complete(), "{start:?}");
+    }
+}
+
+/// The card of the piece that warns of something stays.
+#[test]
+fn the_piece_of_a_cut_address_keeps_a_warning() {
+    let lists = lists(&["phish.test"], MatchKind::Exact);
+    let text = "https://tienda.test/a?u=https%3A%2F%2Fphish.test中.z.test%2Fx";
+    let report = pasted(&lists, text);
+    let card = report
+        .items
+        .iter()
+        .find(|item| item.text == "https://phish.test");
+    assert_eq!(card.map(|card| card.level), Some(Level::Danger));
+    assert!(!report.complete());
+}
+
+/// The same link twice, and only one is cut: the other one has its card.
+#[test]
+fn the_same_link_cut_once_and_whole_once_says_both() {
+    let clean = lists(&[], MatchKind::Exact);
+    let whole = "https://tienda.test/a?u=https%3A%2F%2Fbanco.test";
+    let cut = format!("{whole}中.z.test%2Fx");
+    for text in [format!("{whole} {cut}"), format!("{cut} {whole}")] {
+        let report = pasted(&clean, &text);
+        for card in ["https://banco.test", "https://banco.xn--test-3f5f.z.test"] {
+            assert!(
+                report.items.iter().any(|item| item.text == card),
+                "{text:?}"
+            );
+        }
+        assert!(!report.complete(), "{text:?}");
+    }
+}
+
+/// Who writes in Chinese or in Japanese puts no space after a link, and a sentence ends with its signs.
+#[test]
+fn a_text_glued_to_a_link_changes_nothing() {
+    let clean = lists(&[], MatchKind::Exact);
+    let link = "https://tienda.test/a?u=https%3A%2F%2Fbanco.test";
+    let paragraph = "我们的商店今天开门，请看。谢谢！再见。".repeat(180);
+    assert!(paragraph.len() > 10_000);
+    let sentence = "请点击链接查看今天的优惠和新的商品目录以及全部商店的营业时间安排".repeat(3);
+    for glued in [
+        "请看",
+        "です",
+        "».",
+        "\"",
+        "\",",
+        "」。",
+        "»,foto.jpg",
+        "请看。谢谢。再见",
+        "，今天。明天。后天。",
+        "！全场50\u{FF05}折扣",
+        "を見て。12.09.2026",
+        "\">Banco</a>",
+        "\",\"v\":\"www.z.test\"}",
+        "（商店）",
+        "」@tienda",
+        &sentence,
+        &format!("{sentence}。谢谢。再见"),
+        &paragraph[..paragraph.len() / 3],
+        &paragraph,
+    ] {
+        for (before, after) in [("", ""), ("Mira ", " hoy")] {
+            let text = format!("{before}{link}{glued}{after}");
+            let start: String = text.chars().take(90).collect();
+            let begin = std::time::Instant::now();
+            let report = pasted(&clean, &text);
+            let card = ("https://banco.test", Level::NoMatch);
+            let is_card =
+                |item: &crate::check::ItemReport| (item.text.as_str(), item.level) == card;
+            assert!(report.items.iter().any(is_card), "{start:?}");
+            // No stretch that is longer than a link may be is read whole.
+            assert_eq!(report.complete(), glued.len() < 4_000, "{start:?}");
+            assert!(begin.elapsed().as_secs() < 20, "{start:?}");
+        }
     }
 }
