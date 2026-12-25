@@ -28,7 +28,7 @@ use super::psl::PublicSuffixes;
 use super::signals::cut;
 use super::url::{
     HostKind, ParsedUrl, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape,
-    parse_host, parse_url, rejected_host,
+    has_mapped_escape, parse_host, parse_url, rejected_host,
 };
 
 /// Times that the `%XX` of a value are read.
@@ -207,8 +207,12 @@ fn sites_of(
         let is_escaped =
             signs.any(|(at, _)| escape_len(authority.get(at..).unwrap_or("")).is_some());
         sites.doubt |= is_escaped && times == MAX_READ;
-        // An escaped `/` before the `@` is no text around an address: `https://b.example%2F@c.example`.
-        let is_text = is_escaped && !decoded_host(authority).contains(['/', '\\', '?', '#']);
+        // An escaped `/` before the `@` is no text around an address: `https://b.example%2F@c.example`. After a
+        // blank it is: `https://b.example%20%23hola%20@tienda`.
+        let read = decoded_host(authority);
+        let user = read.rsplit_once('@').map_or("", |(user, _)| user);
+        let is_text = is_escaped
+            && (user.contains(char::is_whitespace) || !read.contains(['/', '\\', '?', '#']));
         sites.read(scheme, authority, is_text, psl, limits);
     }
     sites
@@ -241,15 +245,27 @@ fn may_open(authority: &str, error: UrlError, has_name: bool) -> bool {
     if has_ipv6_shape(&host_port) {
         return true;
     }
-    let host = host_port.split(':').next().unwrap_or_default();
-    let host = decoded_host(host.trim_end_matches(|c| c <= ' '));
+    let written = host_port.split(':').next().unwrap_or_default();
+    let written = written.trim_end_matches(|c| c <= ' ');
+    let host = decoded_host(written);
     let is_refused = error == UrlError::Unparsable;
+    // Another name for Chromium. A blank stays in its host, and nobody can have that one.
+    if is_refused && !host.contains(char::is_whitespace) && has_mapped_escape(written) {
+        return true;
+    }
     if is_refused && !is_refused_name(&host) {
         return false;
     }
+    let is_marked = is_refused && has_marked_sign(&host);
+    // An address or nothing, whatever letters are before it: `https://b.example+mañana+12.09.2026`.
+    if !is_marked && ends_in_a_number(&host) {
+        return false;
+    }
+    let whole = host.strip_suffix(is_dot).unwrap_or(&host);
     // Nobody can have a name with a sign right under a suffix: `https://b.example+a+las+8+p.m.`.
     name_at_the_end(&host).is_some_and(|name| {
-        !has_name || name.contains('.') || (is_refused && up_to_a_sign(&host) == host)
+        let is_name = is_marked || (is_refused && up_to_a_sign(&host) == whole);
+        !has_name || name.contains('.') || is_name
     })
 }
 
@@ -270,17 +286,38 @@ fn is_refused_name(host: &str) -> bool {
     if host.is_ascii() && !host.to_ascii_lowercase().contains("xn--") {
         return false;
     }
-    let mut chars = host.chars().filter(|c| !is_ignored(*c)).peekable();
-    while let Some(c) = chars.next() {
-        // Under a combining mark it may be another sign: `a|\u{301}b.example`.
-        let is_other =
-            matches!(c, '|' | '^' | '<' | '>') && chars.peek().is_some_and(|c| is_mark(*c));
-        let is_sign = c.is_whitespace() || c.is_control() || "%#/<>?@[\\]^|".contains(c);
-        if is_sign && !is_other {
-            return false;
-        }
+    let is_sign = |c: char| c.is_whitespace() || c.is_control() || "%#/<>?@[\\]^|".contains(c);
+    if signs_of(host).any(|(c, is_marked)| is_sign(c) && !is_marked) {
+        return false;
     }
     parse_host(host).is_err()
+}
+
+/// Each character of `host` that a browser does not drop, and whether it may be another sign, under a
+/// combining mark: `a|\u{301}b.example`.
+fn signs_of(host: &str) -> impl Iterator<Item = (char, bool)> {
+    let mut chars = host.chars().filter(|c| !is_ignored(*c)).peekable();
+    std::iter::from_fn(move || {
+        let c = chars.next()?;
+        let is_marked =
+            matches!(c, '|' | '^' | '<' | '>') && chars.peek().is_some_and(|c| is_mark(*c));
+        Some((c, is_marked))
+    })
+}
+
+/// `host` has a sign under a combining mark. Nobody writes that.
+fn has_marked_sign(host: &str) -> bool {
+    signs_of(host).any(|(_, is_marked)| is_marked)
+}
+
+/// The last label of `host`, without one dot after it, is a number as the standard has it: digits, or `0x`
+/// and hexadecimal ones.
+fn ends_in_a_number(host: &str) -> bool {
+    let host = host.strip_suffix(is_dot).unwrap_or(host);
+    let last = host.rsplit(is_dot).next().unwrap_or_default();
+    let code = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
+    let is_digits = !last.is_empty() && last.chars().all(|c| c.is_ascii_digit());
+    is_digits || code.is_some_and(|code| code.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// `link` starts with `scheme`, in any letter case.

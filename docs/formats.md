@@ -1408,11 +1408,14 @@ Siempre estas claves, en este orden, y ninguna más:
     (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
     que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un
     navegador o como un texto; y un `%XX` que sigue en el host tras la tercera lectura. Uno que el estándar rechaza
-    por un signo que ningún host lleva no dice nada. Es una duda, en cambio, si lo que falla son sus letras
-    (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección IPv6
-    (`https://[::01.2.3.4]`) o si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él (`|`
-    y U+0301): algún navegador abre uno así. Si el propio enlace no se pudo leer, no hay tarjeta con `nomatch` de lo
-    que lleva dentro.
+    por un signo que ningún host lleva no dice nada, ni uno cuya última etiqueta es un número: es una dirección o
+    nada (`https://b.test+Mañana+12.09.2026`). Es una duda, en cambio, si lo que falla son sus letras y acaba como un
+    nombre (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección
+    IPv6 (`https://[::01.2.3.4]`), si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él
+    (`|` y U+0301), o si, sin un blanco, tiene un `%XX` que solo lo es al cambiar sus caracteres (`https://b％2Etest`,
+    con U+FF05): algún navegador abre uno así. Una `/`, `\`, `?` o `#` codificada es del texto si hay un blanco antes
+    de la última `@` (`https://b.test%20%23rebajas%20@tienda` solo da `https://b.test`). Si el propio enlace no se
+    pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
   - **Límites.** No tienen tarjeta ni duda:
     - un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con seguimiento);
     - una dirección tras otras palabras o signos: `?text=Mira%20https%3A%2F%2Fb.test`, corriente en los botones de
@@ -1427,6 +1430,9 @@ Siempre estas claves, en este orden, y ninguna más:
     Tampoco hay duda si el host que abriría un navegador se puede leer y acaba en un sufijo que la lista de sufijos
     no tiene (`https://b.test @c.nuevo`, que es como se escribe una mención): solo sale `https://b.test`. Y una
     palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la tarjeta como parte de él.
+    Un nombre con un emoji y un signo detrás que no es un blanco (`https://☃.b.test! Mira`) no tiene tarjeta ni
+    duda. Y si el emoji va tras un nombre entero (`https://b.test👟.c.test Mira`) solo sale `https://b.test`, aunque un
+    programa que corte en el blanco abriría el otro.
     En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
     completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
 

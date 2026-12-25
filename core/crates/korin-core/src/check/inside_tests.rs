@@ -338,6 +338,103 @@ fn a_host_that_the_standard_refuses_and_a_browser_opens_is_a_doubt() {
     }
 }
 
+/// Chromium makes a `\u{FF05}` or a `\u{FE6A}` a `%`, and only then reads the escape: the name is another one,
+/// whatever is before it. A blank stays in the host, and nobody can have a name with one.
+#[test]
+fn a_host_with_an_escape_that_is_there_after_the_change_is_a_doubt() {
+    let lists = lists(&["phish.test"], MatchKind::Exact);
+    for value in [
+        "https://phish.te\u{FF05}73t/x",
+        "https://good.test @phish\u{FF05}2Etest/x",
+        "https://phish.te\u{FF05}\u{FF17}\u{FF13}t/x",
+        "https://corto\u{FF05}2Etest/x",
+        "https://corto\u{FE6A}2Etest Mira",
+        "https://good.test @corto.te\u{FF05}73t/x",
+        "https://good.test @corto\u{FF05}2Etest/x",
+        "https://good.test @\u{FF05}63orto.test/x",
+        "https://good.test @www.\u{FE6A}63orto.test/x",
+        "https://good.test @127.0.0.\u{FF05}31/x",
+    ] {
+        for times in 0..=2 {
+            let link = format!("https://a.test/r?u={}", escaped(value, times));
+            if times > 0 {
+                assert!(hosts(&link).1, "{link:?}");
+            }
+            // In a message a blank that is not escaped ends the link.
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                assert!(!report.complete(), "{link:?}");
+            }
+        }
+    }
+    for value in [
+        "https://b.test 50\u{FF05}de descuento",
+        "https://b.test Rebajas 50\u{FF05}",
+        "https://b.test+50\u{FF05}+de+descuento",
+    ] {
+        let link = format!("https://a.test/r?u={}", escaped(value, 1));
+        assert_eq!(hosts(&link), (vec!["b.test".into()], false), "{link:?}");
+    }
+}
+
+/// Also right under a suffix: nobody writes one of these signs under a combining mark.
+#[test]
+fn a_sign_under_a_combining_mark_is_a_doubt_right_under_a_suffix_too() {
+    for sign in ["|", "<", ">", "^"] {
+        for value in [
+            format!("https://good.test{sign}\u{301}a.test/x"),
+            format!("https://good.test @www.a{sign}\u{301}b.test/x"),
+        ] {
+            let link = format!("https://a.test/r?u={}", escaped(&value, 1));
+            assert_eq!(hosts(&link), (vec!["good.test".into()], true), "{value:?}");
+        }
+    }
+}
+
+/// A host whose last label is a number is an address or nothing, whatever letters are before it.
+#[test]
+fn a_date_or_a_version_at_the_end_of_a_text_is_no_doubt() {
+    for text in [
+        "Ma%C3%B1ana+12.09.2026",
+        "Ma%C3%B1ana+12.09.2026.",
+        "Versi%C3%B3n+2.0.1",
+        "Tel%C3%A9fono+91.600.11.22",
+        "%C2%A1Rebajas!+Hasta+el+12.09.2026",
+        "%F0%9F%91%9F+12.09.2026",
+        "Versi%C3%B3n+2.0x1F",
+        "Rebajas+hasta+el+12.09.2026",
+    ] {
+        let link = format!("https://a.test/r?text=https%3A%2F%2Fb.test+{text}");
+        assert_eq!(hosts(&link), (vec!["b.test".into()], false), "{link:?}");
+    }
+}
+
+/// An escaped `#`, `/` or `?` after a blank is of the text around the address, and so is what follows it.
+#[test]
+fn a_mention_after_an_escaped_sign_of_a_text_is_no_site() {
+    for value in [
+        "https://b.test%20%23rebajas%20@tienda",
+        "https://b.test%0A%23rebajas%0A@tienda",
+        "https://b.test%20FB%2FIG%20@tienda.luz",
+        "https://b.test%20%C2%BFHablamos%3F%20@tienda",
+        "https%3A%2F%2Fb.test%2520%2523rebajas%2520%40tienda",
+    ] {
+        let link = format!("https://a.test/r?u={value}");
+        assert_eq!(hosts(&link), (vec!["b.test".into()], false), "{link:?}");
+    }
+    // With no blank it is of the address.
+    let link = "https://a.test/r?u=https://b.test%2F@tienda";
+    assert_eq!(hosts(link), (vec!["tienda".into(), "b.test".into()], true));
+}
+
+/// The dot at the end of a wrong `xn--` label is no sign.
+#[test]
+fn a_wrong_label_with_a_dot_at_the_end_is_a_doubt() {
+    for host in ["xn--a.test", "xn--a.test.", "xn--a.c.test."] {
+        let link = format!("https://a.test/r?u=https%3A%2F%2Fgood.test%20%40{host}%2Fx");
+        assert_eq!(hosts(&link), (vec!["good.test".into()], true), "{link:?}");
+    }
+}
+
 /// What people write after a home page with no `/`, with each of the ways to write a blank.
 #[test]
 fn a_text_after_an_address_is_no_doubt() {
