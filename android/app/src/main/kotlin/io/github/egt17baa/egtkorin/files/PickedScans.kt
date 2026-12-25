@@ -13,11 +13,14 @@ import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -69,6 +72,10 @@ data class PickedBatch(
 class PickedScans internal constructor(
     private val engine: FileScanEngine,
     private val gate: ProviderGate,
+    /**
+     * Holds the private copy (`Quarantine.moveAnswered`): once begun it gives its answer to a cancelled caller too, and
+     * cancelled before that it moves nothing.
+     */
     private val hold: suspend (OpenedFile, FileSource, String, QuarantineReason, List<FileFinding>) -> MoveResult,
     /** Deletes a held copy again (`Quarantine.delete`): its provider refused to delete the document. */
     private val discard: suspend (String) -> Boolean,
@@ -77,6 +84,8 @@ class PickedScans internal constructor(
     private val isDocumentUri: (Uri) -> Boolean,
     private val fileBudgetMs: Long = FILE_BUDGET_MS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Takes that mark away: nobody was there to be told, so the alert says it. */
+    private val untell: suspend (String) -> Unit = {},
 ) {
     /** The collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
     constructor(
@@ -87,10 +96,11 @@ class PickedScans internal constructor(
     ) : this(
         engine,
         gate,
-        quarantine::move,
+        quarantine::moveAnswered,
         quarantine::delete,
         { id -> quarantine.markAlerted(id, FileAlertKind.MOVED.name) },
         isDocumentUri,
+        untell = { id -> quarantine.markAlerted(id, null) },
     )
 
     private val lock = Mutex()
@@ -125,6 +135,9 @@ class PickedScans internal constructor(
      * is asked to delete the document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
      * Null: the quarantine threw while it took the copy in, or while it gave it up again, and nobody knows whether it
      * is held; the document is then still in its app, and is never said to be spare.
+     *
+     * A caller that goes away before the copy is held moves nothing. Once it is held, its provider is asked all the
+     * same, within its deadline: the document is never left behind only because the screen closed.
      */
     @Suppress("ReturnCount") // One early exit per reason the move is not offered or not done.
     suspend fun move(
@@ -141,9 +154,28 @@ class PickedScans internal constructor(
             val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
             val held = gate.oneOfFew { holdAgain(uri, sha, reason, decision.findings) }
             if (held !is MoveResult.Moved) return@serial held
-            if (match) told(held.id)
-            release(uri, held)
+            finish(uri, held, match)
         }
+
+    /**
+     * What follows a held copy, to its end even if the caller goes away. Then nobody is told: the mark of a [match] is
+     * taken away, so that its «movido» alert says it, but only if the document is known to be gone (it says that the
+     * file was set apart).
+     */
+    private suspend fun finish(
+        uri: Uri,
+        held: MoveResult.Moved,
+        match: Boolean,
+    ): MoveResult? {
+        val caller = currentCoroutineContext()
+        return withContext(NonCancellable) {
+            if (match) mark("written") { markTold(held.id) }
+            val done = release(uri, held)
+            val unseen = match && !caller.isActive && done is MoveResult.Moved && !done.sourceLeft
+            if (unseen) mark("taken away") { untell(held.id) }
+            done
+        }
+    }
 
     /** Copies [uri] again into a private file and holds that copy if it still has [sha]; else why not. */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any provider failure: not moved, said; one exit each.
@@ -230,13 +262,16 @@ class PickedScans internal constructor(
     private suspend fun <T> serial(block: suspend () -> T): T = withContext(dispatcher) { lock.withLock { block() } }
 
     @Suppress("TooGenericExceptionCaught") // The mark only spares an alert; a failure is logged.
-    private suspend fun told(id: String) {
+    private suspend fun mark(
+        what: String,
+        write: suspend () -> Unit,
+    ) {
         try {
-            markTold(id)
+            write()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            safeLog("picked: alert mark not written", e)
+            safeLog("picked: alert mark not $what", e)
         }
     }
 

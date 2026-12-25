@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -60,6 +61,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@Suppress("LargeClass") // One scene per test, over the same provider and quarantine.
 class PickedScansTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -106,6 +108,7 @@ class PickedScansTest {
     private val scanning = AtomicInteger()
     private val mostScanning = AtomicInteger()
     private var scanDelayMs = 0L
+    private val hashes = AtomicInteger()
 
     private val engine =
         object : FileScanEngine {
@@ -116,6 +119,7 @@ class PickedScansTest {
                 assertTrue("the copy is private", copy.startsWith(staging))
                 val bytes = copy.readBytes()
                 val sha = sha(bytes)
+                hashes.incrementAndGet()
                 return FileHash(true, sha, bytes.size.toLong(), null, sha in known, 0, nameRuleRan = true)
             }
 
@@ -159,11 +163,12 @@ class PickedScansTest {
     ) = PickedScans(
         engine,
         through,
-        quarantine::move,
+        quarantine::moveAnswered,
         quarantine::delete,
         { id -> marks += id },
         { isDocument(it) },
         budgetMs,
+        untell = { id -> marks -= id },
     )
 
     @Before
@@ -426,6 +431,111 @@ class PickedScansTest {
                 assertTrue("its card does not send the user to delete it", shown.canMove)
                 assertTrue(uri in calls.documents)
             }
+        }
+
+    // --- The screen closes while a file is being moved ---
+
+    /** A scanned match, to be moved by a caller that goes away. */
+    private suspend fun shownMatch(): Pair<PickedScans, Uri> {
+        val uri = document(1)
+        known += sha("content 1")
+        return scans().also { it.scan(listOf(uri)) } to uri
+    }
+
+    /** What nobody is shown: the copy is held, its document is gone, and the «movido» alert is left to say it. */
+    @Test
+    fun a_screen_that_closes_while_the_copy_is_being_held_still_deletes_the_document() =
+        runBlocking {
+            val (scans, uri) = shownMatch()
+            cutter.pauseAt = "row HELD"
+            val move = async(Dispatchers.Default) { scans.move(uri) }
+            withTimeout(10_000) { cutter.paused.await() }
+            move.cancelAndJoin()
+
+            assertEquals("its provider was asked", listOf(uri), calls.deletes)
+            assertFalse("not left in its app, untold", uri in calls.documents)
+            val row =
+                dao.rows.value.values
+                    .single()
+            assertEquals(QuarantineState.HELD, row.state)
+            assertTrue("the alert of a moved file says it", marks.isEmpty())
+            assertTrue("no private copy left", staging.listFiles().orEmpty().isEmpty())
+        }
+
+    /** Its provider's answer still counts: refused, nothing is left in the quarantine and the document stays. */
+    @Test
+    fun a_screen_that_closes_while_the_provider_is_asked_still_ends_the_move() =
+        runBlocking {
+            for (answer in listOf(true, false)) {
+                val (scans, uri) = shownMatch()
+                calls.deleteAnswer = answer
+                calls.deleteHangs = true
+                val move = async(Dispatchers.Default) { scans.move(uri) }
+                awaitBlocked()
+                move.cancel()
+                assertFalse("not abandoned: $answer", move.isCompleted)
+                calls.release()
+                withTimeout(10_000) { move.join() }
+
+                assertEquals("$answer", !answer, uri in calls.documents)
+                assertEquals("$answer", if (answer) 1 else 0, dao.rows.value.size)
+                val rows = dao.rows.value.values
+                assertTrue("$answer", rows.all { it.state == QuarantineState.HELD })
+                if (answer) assertTrue("the alert says it", marks.isEmpty())
+                dao.rows.value = emptyMap()
+                marks.clear()
+            }
+        }
+
+    /** Whether the document is still in its app is not known: no alert says that the file was set apart. */
+    @Test
+    fun a_screen_that_closes_before_a_provider_that_never_answers_leaves_no_alert_to_say_more() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans(budgetMs = 500)
+            scans.scan(listOf(uri))
+            calls.deleteHangs = true
+            val move = async(Dispatchers.Default) { scans.move(uri) }
+            awaitBlocked()
+            move.cancel()
+            withTimeout(10_000) { move.join() }
+
+            val row =
+                dao.rows.value.values
+                    .single()
+            assertEquals("the copy may be the only one", QuarantineState.HELD, row.state)
+            assertEquals(listOf(row.id), marks)
+        }
+
+    /** Before the copy is held nothing has begun: neither while the document is read, nor in the wait for a turn. */
+    @Test
+    fun a_screen_that_closes_before_the_copy_is_held_moves_nothing() =
+        runBlocking {
+            val (scans, uri) = shownMatch()
+            calls.openHangs = true
+            val reading = async(Dispatchers.Default) { scans.move(uri) }
+            awaitBlocked()
+            reading.cancel()
+            calls.openHangs = false
+            calls.release()
+            withTimeout(10_000) { reading.join() }
+            assertTrue("never asked to delete", calls.deletes.isEmpty())
+            assertNothingStored()
+
+            // The quarantine is busy with a capture: the picked file waits for its turn, and is cancelled there.
+            cutter.pauseAt = "row MOVING"
+            cutter.pauseMs = 1_500
+            val other = async(Dispatchers.Default) { capture() }
+            withTimeout(10_000) { cutter.paused.await() }
+            val waiting = async(Dispatchers.Default) { scans.move(uri) }
+            assertTrue("it has read its document", waitUntil { calls.opens.size == 3 && hashes.get() == 2 })
+            delay(200)
+            waiting.cancelAndJoin()
+            assertTrue(other.await() is MoveResult.Moved)
+            assertTrue("never asked to delete", calls.deletes.isEmpty())
+            assertTrue(uri in calls.documents)
+            assertEquals("only the capture", 1, dao.rows.value.size)
         }
 
     @Test
@@ -738,7 +848,7 @@ class PickedScansTest {
         Robolectric.setupContentProvider(StallProvider::class.java, "stalls")
         val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
         val device = ProviderGate(AndroidDocumentCalls(resolver), staging)
-        return PickedScans(realEngine(), device, quarantine::move, quarantine::delete, {}, { false }, budgetMs)
+        return PickedScans(realEngine(), device, quarantine::moveAnswered, quarantine::delete, {}, { false }, budgetMs)
     }
 
     @Test
@@ -962,7 +1072,16 @@ class FakeDocumentCalls : DocumentCalls {
     val documents: MutableMap<Uri, File> = ConcurrentHashMap()
     val opens = CopyOnWriteArrayList<Uri>()
     val deletes = CopyOnWriteArrayList<Uri>()
-    val hang = CountDownLatch(1)
+
+    @Volatile
+    var hang = CountDownLatch(1)
+
+    /** The calls that block go on; a later one blocks again. */
+    fun release() {
+        val blocked = hang
+        hang = CountDownLatch(1)
+        blocked.countDown()
+    }
 
     /** Released once each time a call starts blocking on [hang]. */
     val entered = java.util.concurrent.Semaphore(0)
@@ -1009,8 +1128,9 @@ class FakeDocumentCalls : DocumentCalls {
         opens += uri
         openFailure?.let { throw it }
         if (openHangs) {
+            val here = hang
             entered.release()
-            hang.await()
+            here.await()
         }
         val file = documents[uri] ?: throw FileNotFoundException("no document")
         val cut = pipeEndsAfter ?: return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -1028,8 +1148,9 @@ class FakeDocumentCalls : DocumentCalls {
     override fun delete(uri: Uri): Boolean {
         deletes += uri
         if (deleteHangs) {
+            val here = hang
             entered.release()
-            hang.await()
+            here.await()
         }
         return deleteAnswer && documents.remove(uri) != null
     }

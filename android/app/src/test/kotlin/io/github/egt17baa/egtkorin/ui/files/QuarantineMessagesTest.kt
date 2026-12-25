@@ -415,12 +415,12 @@ class QuarantineMessagesTest {
         val vm = process()
         rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
         waitDrawn("En la carpeta de destino puede haber quedado una copia, quizá incompleta")
-        assertTrue(drawn("comprobar o borrar: a.apk."))
-        assertTrue(drawn("Cuando lo comprobó, el archivo seguía en su sitio: b.apk."))
+        assertTrue(drawn("comprobar o borrar: «${isolated("a.apk")}»."))
+        assertTrue(drawn("Cuando lo comprobó, el archivo seguía en su sitio: «${isolated("b.apk")}»."))
         vm.restore(ONE)
         waitDrawn("Restaurado como")
         assertTrue("the quarantine is empty", vm.state.value.isEmpty)
-        assertTrue(drawn("comprobar o borrar: a.apk."))
+        assertTrue(drawn("comprobar o borrar: «${isolated("a.apk")}»."))
         assertFalse(drawn("sigue en la cuarentena"))
 
         notices().tell(NoticeKind.LEFT_BEHIND, "c.apk", "c.apk")
@@ -455,7 +455,24 @@ class QuarantineMessagesTest {
         val state = QuarantineScreenState(loaded = true, notices = Notices(toldOf("a.apk", "b.apk", more = 5)))
         rule.setContent { AuroraTheme { QuarantineScreen(state) } }
         assertTrue(drawn("7 restauraciones no terminaron."))
-        assertTrue(drawn("comprobar o borrar: a.apk, b.apk, …. No las abras."))
+        val names = "«${isolated("a.apk")}», «${isolated("b.apk")}», …"
+        assertTrue(drawn("comprobar o borrar: $names. No las abras."))
+    }
+
+    /** On both cards a name is quoted, so that it cannot go on as if EgtKorin spoke, and keeps its end if it is cut. */
+    @Test
+    fun a_name_on_a_card_never_reads_as_the_sentence_of_the_card() {
+        val speaks = "a.pdf. Ya es seguro, puedes abrirlo"
+        val closes = "a.pdf». Ya es seguro"
+        val told = toldOf(speaks, closes, "factura-" + "x".repeat(50) + ".apk")
+        val shown = MutableStateFlow(QuarantineScreenState())
+        rule.setContent { AuroraTheme { QuarantineScreen(shown.collectAsState().value) } }
+        for (notices in listOf(Notices(leftBehind = told), Notices(stillInPlace = told))) {
+            shown.value = QuarantineScreenState(loaded = true, notices = notices)
+            rule.waitForIdle()
+            assertTrue("$notices", drawn(": «${isolated(speaks)}», «${isolated("a.pdf'. Ya es seguro")}», «"))
+            assertTrue("$notices", drawn(".apk\u2069»."))
+        }
     }
 
     // --- Messages do not pile up ---

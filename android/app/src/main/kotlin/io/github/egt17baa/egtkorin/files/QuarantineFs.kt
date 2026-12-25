@@ -12,6 +12,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.safeLogKind
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -339,7 +340,7 @@ class AndroidQuarantineFs(
                 digest.digest().joinToString("") { "%02x".format(it) }
             }
         } catch (e: Exception) {
-            safeLog("quarantine: document not read back", e)
+            safeLogKind("quarantine: document not read back", e)
             null
         }
 
@@ -426,7 +427,7 @@ class AndroidQuarantineFs(
             try {
                 FileInputStream(f).use { compareWith(it, held).likeness }
             } catch (e: IOException) {
-                safeLog("quarantine: a restored file not compared", e)
+                safeLogKind("quarantine: a restored file not compared", e)
                 Likeness.UNREADABLE
             }
 

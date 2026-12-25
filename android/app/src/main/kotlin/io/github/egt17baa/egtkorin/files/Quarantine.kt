@@ -19,6 +19,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.safeLogKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -178,13 +180,41 @@ class Quarantine(
      * the caller asks its provider to delete it once this returns [MoveResult.Moved]. Without a private copy it is
      * [MoveFailure.OTHER], untouched.
      */
-    @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun move(
         file: OpenedFile,
         source: FileSource,
         sha256: String,
         reason: QuarantineReason,
         findings: List<FileFinding>,
+    ): MoveResult = move(file, source, sha256, reason, findings) {}
+
+    /**
+     * [move] for a caller that has something left to do with the answer: once the move has begun it is given even if
+     * the caller was cancelled meanwhile. Cancelled while it still waited for its turn, nothing moves and this throws.
+     */
+    suspend fun moveAnswered(
+        file: OpenedFile,
+        source: FileSource,
+        sha256: String,
+        reason: QuarantineReason,
+        findings: List<FileFinding>,
+    ): MoveResult {
+        var answer: MoveResult? = null
+        return try {
+            move(file, source, sha256, reason, findings) { answer = it }
+        } catch (e: CancellationException) {
+            answer ?: throw e
+        }
+    }
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught") // Settled in line, then rethrown if still pending.
+    private suspend fun move(
+        file: OpenedFile,
+        source: FileSource,
+        sha256: String,
+        reason: QuarantineReason,
+        findings: List<FileFinding>,
+        answered: (MoveResult) -> Unit,
     ): MoveResult =
         guardedOperation {
             // A dead process's `MOVING` row of this same file is settled first (Task 16 m6): never two `HELD` rows.
@@ -198,7 +228,7 @@ class Quarantine(
                 }
             // «Still where it was» is answered only of a file seen there now.
             val left = result is MoveResult.NotMoved && source is FileSource.Path && !inPlace(file, source.file)
-            if (left) MoveResult.Changed else result
+            (if (left) MoveResult.Changed else result).also(answered)
         }
 
     /**
@@ -683,7 +713,7 @@ class Quarantine(
                 out.use { o -> FileInputStream(stored(owned)).use { it.copyTo(o) }.also { all = true } }
                 null
             } catch (e: IOException) {
-                safeLog("quarantine: restored file not written", e)
+                safeLogKind("quarantine: restored file not written", e)
                 keptReasonOf(e)
             }
         return Wrote(fs.identity(target), all, failure)
@@ -698,7 +728,7 @@ class Quarantine(
             fs.sync(target)
             if (sameHash(fs.hash(target), owned.sha256)) null else RestoreResult.Kept.OTHER
         } catch (e: IOException) {
-            safeLog("quarantine: restored file not synced", e)
+            safeLogKind("quarantine: restored file not synced", e)
             keptReasonOf(e)
         }
 

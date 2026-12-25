@@ -155,15 +155,16 @@ private fun unfinishedText(n: Int): String = pluralStringResource(R.plurals.quar
 
 /**
  * [text] of [told]: files or documents that a restore may have left outside, which the user deletes (Task 15 M-a), or
- * files whose move did not end, where they were when EgtKorin looked. How many, and the names; «…» stands for those
- * past the notices' bound, or whose name could not be read.
+ * files whose move did not end, where they were when EgtKorin looked. How many, and the names, between the quotes
+ * that they cannot close; «…» stands for those past the notices' bound, or whose name could not be read.
  */
 @Composable
 private fun noticeText(
     @PluralsRes text: Int,
     told: Told,
 ): String {
-    val names = told.names.map(FileTexts::shownName) + if (told.more > 0) listOf("…") else emptyList()
+    val named = told.names.map { "«" + FileTexts.messageName(it) + "»" }
+    val names = named + if (told.more > 0) listOf("…") else emptyList()
     return pluralStringResource(text, told.count, told.count, names.joinToString(", "))
 }
 

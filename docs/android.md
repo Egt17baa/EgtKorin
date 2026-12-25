@@ -2348,7 +2348,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     solo sube el número, que se dice («…» en lugar de los nombres). Dañado, no cierra la app ni tapa la cuarentena: se
     dice lo que se puede leer, y una línea sin nombre legible se cuenta. Si el archivo está y no se puede leer, cerrar
     una tarjeta no borra nada (vuelve a salir), y el aviso siguiente lo empieza de nuevo y añade una copia sin nombre
-    («…») por lo que pudiera decir.
+    («…») por lo que pudiera decir. En las dos tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
+  - **El registro del dispositivo no lleva nombres** en los fallos de una restauración que podrían traerlos (escribir,
+    sincronizar o comparar el archivo, y mirar o releer el documento): el texto de una excepción de `java.nio.file` es la
+    ruta entera, y un proveedor escribe lo que quiere en la suya. Se registra solo la clase (`safeLogKind`).
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin
@@ -2411,7 +2414,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si la cuarentena falla al
   guardarla o al borrarla otra vez, se dice que no se ha podido confirmar, nunca que el documento sobra (puede ser el
   único); si el proveedor no contesta o falla, la copia se queda en la cuarentena y la pantalla dice que se borre desde
-  su app. Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
+  su app. Si la pantalla se cierra antes de que la cuarentena empiece a guardar la copia, no se mueve nada; desde ese
+  momento se sigue hasta el final, con los mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el documento
+  no se queda en su app solo porque nadie espere la respuesta. Entonces, si el documento se borró, el archivo está en la
+  lista de la cuarentena y, si era una coincidencia, se le quita la marca de avisado para que lo diga su aviso de
+  «movida a la cuarentena». **Limitación conocida:** si el proveedor no contestó, nada dice después que el documento
+  puede seguir en su app (el archivo sí está en la lista de la cuarentena). Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un
