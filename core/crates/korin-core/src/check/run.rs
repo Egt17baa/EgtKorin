@@ -93,6 +93,7 @@ use super::url::{
     rejected_host, rejected_link_host,
 };
 use super::verdict::{Level, level_of};
+use crate::filter::www_pair;
 
 /// Bytes of [`CheckReport::to_json`] at most.
 pub const MAX_REPORT_BYTES: usize = 256 * 1024;
@@ -473,7 +474,8 @@ fn is_user_a_site(url: &ParsedUrl, lists: &CheckLists) -> bool {
     !lists.psl().is_some_and(is_other)
 }
 
-/// One of `signals` says that `name`, or a subdomain of it, is dangerous.
+/// One of `signals` says that `name`, a subdomain of it, or the same with or without `www.`, which is
+/// one site in the danger lists, is dangerous.
 fn is_said(name: &str, signals: &[Signal]) -> bool {
     signals
         .iter()
@@ -482,6 +484,7 @@ fn is_said(name: &str, signals: &[Signal]) -> bool {
         .any(|host| {
             let before = host.ascii.strip_suffix(name);
             before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+                || www_pair(&host.ascii).is_some_and(|pair| pair == name)
         })
 }
 

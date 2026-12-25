@@ -18,7 +18,7 @@ use korin_core::filter::MatchKind;
 mod check_oracle;
 use check_oracle::{
     Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, is_unseen, lists, path_fault,
-    right_of,
+    right_of, www_pair_of,
 };
 
 /// Where the character is written.
@@ -373,7 +373,11 @@ fn two_characters(units: &[String], count: usize, seed: usize) -> Vec<String> {
         }
         let frame = Frame::nth(pick(Frame::COUNT));
         let host = host_of(&name, frame, psl);
-        let listed = host.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+        // Its own entry, and the one of the same name with or without `www.`.
+        let pair = host.as_deref().and_then(www_pair_of);
+        let entries = host.iter().chain(&pair);
+        let listed = entries.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+        let listed: Vec<CheckLists> = listed.collect();
         let listed: Vec<&CheckLists> = listed.iter().collect();
         for fault in faults(&name, frame, &listed, &clean) {
             found.push(format!("{fault:?} {:?}", frame.text(&name)));

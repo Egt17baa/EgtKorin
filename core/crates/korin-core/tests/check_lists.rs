@@ -1350,3 +1350,61 @@ fn brand_domains_and_homonyms_cap_is_256() {
         Some(CheckDataError::BadHomonym { brand: 0 })
     );
 }
+
+// ---------------------------------------------------------------------------
+// A name and the same with one `www.` are one site in the danger lists
+// ---------------------------------------------------------------------------
+
+/// The lists with these entries of phishing, all exact, and nothing missing that a level needs.
+fn with_phishing(entries: &[&str], allow: &[&str], never_block: &[&str]) -> CheckLists {
+    let entries: Vec<(&str, MatchKind)> = entries.iter().map(|n| (*n, Exact)).collect();
+    let phishing = set(&entries).to_bytes().unwrap();
+    CheckLists::load(CheckListsInput {
+        phishing: ListInput::Bytes(&phishing),
+        allow: allow
+            .iter()
+            .map(|n| AllowEntry::new(n, &[Category::Phishing]))
+            .collect(),
+        never_block: never_block.iter().map(|n| (*n).to_string()).collect(),
+        ..CheckListsInput::default()
+    })
+}
+
+#[test]
+fn the_checker_says_danger_of_the_www_pair_as_the_filter_blocks_it() {
+    use korin_core::check::{CheckLimits, Level, check_text};
+    let level = |lists: &CheckLists, text: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        check_text(lists, text, deadline, &CheckLimits::default()).level
+    };
+    for entry in ["phish.test", "www.phish.test"] {
+        let lists = with_phishing(&[entry], &[], &[]);
+        for text in [
+            "https://phish.test/a",
+            "https://www.phish.test/a",
+            "Mira www.phish.test",
+        ] {
+            assert_eq!(level(&lists, text), Level::Danger, "{entry}: {text}");
+        }
+        assert_ne!(level(&lists, "https://mail.otra.test/a"), Level::Danger);
+    }
+    let lists = with_phishing(&["phish.test"], &[], &[]);
+    for text in ["https://mail.phish.test/a", "https://www.www.phish.test/a"] {
+        assert_ne!(level(&lists, text), Level::Danger, "{text}");
+    }
+}
+
+#[test]
+fn the_users_exception_of_a_name_is_for_its_www_pair_too() {
+    let lists = with_phishing(&["phish.test"], &["phish.test"], &[]);
+    assert!(lists.user_allows("phish.test") && lists.user_allows("www.phish.test"));
+    let lists = with_phishing(&["phish.test"], &["www.phish.test"], &[]);
+    assert!(lists.user_allows("www.phish.test") && !lists.user_allows("phish.test"));
+    let lists = with_phishing(&["www.phish.test"], &["phish.test"], &[]);
+    assert!(lists.user_allows("phish.test") && !lists.user_allows("www.phish.test"));
+    // Never blocked: neither is dangerous.
+    let lists = with_phishing(&["phish.test"], &[], &["phish.test"]);
+    for name in ["phish.test", "www.phish.test"] {
+        assert_eq!(lists.danger().blocking_entry(name), None, "{name}");
+    }
+}

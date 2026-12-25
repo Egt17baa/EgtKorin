@@ -431,12 +431,14 @@ struct Outcome {
 /// Makes `count` texts from `seed` and checks the ones that the model opens as the listed name.
 fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
     let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ (seed * 7919 + 1));
-    let listed: Vec<(String, [CheckLists; 2])> = NAMES
+    // The last list has the same name with `www.`, which is the same site.
+    let listed: Vec<(String, [CheckLists; 3])> = NAMES
         .iter()
         .map(|name| {
             let host = browser(name).expect("a name the model opens");
-            let both = [MatchKind::Exact, MatchKind::Suffix].map(|kind| lists(&host, kind));
-            (host, both)
+            let [exact, suffix] = [MatchKind::Exact, MatchKind::Suffix].map(|k| lists(&host, k));
+            let www = lists(&format!("www.{host}"), MatchKind::Exact);
+            (host, [exact, suffix, www])
         })
         .collect();
     let nothing = lists("otra.example", MatchKind::Exact);
@@ -444,16 +446,19 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
     let mut out = Outcome::default();
     for _ in 0..count {
         let at = random.below(NAMES.len());
-        let (host, both) = &listed[at];
-        let kind = random.below(2);
+        let (host, all) = &listed[at];
+        let kind = random.below(3);
         let disguise = *random.pick(&DISGUISES);
         let name = alternatives.disguised(NAMES[at], disguise, &mut random);
         let (before, after) = (*random.pick(&BEFORE), *random.pick(&AFTER));
         let text = format!("{before}{name}{after}");
         // What a reader takes after a word and a slash is the link.
         let link = text.trim_start_matches("Oferta/").trim_start_matches("y/");
-        let is_listed =
-            |opened: &str| opened == host || (kind == 1 && opened.ends_with(&format!(".{host}")));
+        let is_listed = |opened: &str| {
+            opened == host
+                || opened.strip_prefix("www.") == Some(host)
+                || (kind == 1 && opened.ends_with(&format!(".{host}")))
+        };
         let Some(opened) = browser(link).ok().filter(|opened| is_listed(opened)) else {
             continue;
         };
@@ -495,7 +500,7 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
             };
             let good =
                 |r: &CheckReport| r.complete() && matches!(r.level, Level::NoMatch | Level::Empty);
-            let report = read(&both[kind]);
+            let report = read(&all[kind]);
             let is_right =
                 report.level == Level::Danger || ((has_break || is_long) && !good(&report));
             let clean = read(&nothing);

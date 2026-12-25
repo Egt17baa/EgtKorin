@@ -428,6 +428,17 @@ fn is_ambiguous(name: &str, frame: Frame) -> bool {
         || (frame.after == ".Gracias" && !ends_ascii(name.chars().next_back()))
 }
 
+/// The name that is the same site as `host` in a danger list, by its definition: with one `www.`
+/// before it, or without the one it has.
+pub fn www_pair_of(host: &str) -> Option<String> {
+    let labels: Vec<&str> = host.split('.').collect();
+    match labels.as_slice() {
+        ["www", "www", _, _, ..] | [_] => None,
+        ["www", rest @ ..] if rest.len() > 1 => Some(rest.join(".")),
+        _ => Some(format!("www.{host}")),
+    }
+}
+
 /// The ways the check of `name` in `frame` breaks the rule. `listed` holds each reading asked
 /// about, with the lists that have it; `clean` are the lists that have nothing.
 pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLists) -> Vec<Fault> {
@@ -676,8 +687,11 @@ pub fn assert_agrees(text: &str) {
             continue;
         }
         let host = host_of(&name, frame, psl);
+        // Each of the two names lists the other.
+        let pair = host.as_deref().and_then(www_pair_of);
         let listed: Vec<CheckLists> = host
             .iter()
+            .chain(&pair)
             .map(|h| lists([(h.as_str(), MatchKind::Exact)]))
             .collect();
         let listed: Vec<&CheckLists> = listed.iter().collect();

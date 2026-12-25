@@ -9,7 +9,7 @@ use crate::check::gate::tests::{
     PLAIN, in_parallel, is_good, lists, lists_of, lists_without, pasted, qr,
 };
 use crate::check::gate::{Complete, Gate};
-use crate::check::{IssueCode, Level};
+use crate::check::{CheckLists, IssueCode, Level};
 use crate::filter::MatchKind;
 
 /// The net of `texts`, nothing hidden and nothing said by a card.
@@ -1176,8 +1176,11 @@ fn a_listed_name_in_any_mix_of_writings_is_never_a_good_result() {
 // Every reader reads every text of a code, whatever its form.
 
 /// The names that a text may have, a list may have, or that are never blocked.
-const POOL: [&str; 15] = [
+const POOL: [&str; 18] = [
     "phish.test",
+    "www.phish.test",
+    "www.b2.test",
+    "www.good.phish.test",
     "good.phish.test",
     "very.good.phish.test",
     "fd.phish.test",
@@ -1221,7 +1224,8 @@ impl Entries {
         Entries { danger, never }
     }
 
-    /// The longest entry decides, and one that is never blocked wins over one as long as it.
+    /// The longest entry decides, and one that is never blocked wins over one as long as it. An entry
+    /// is also one for the same name with or without one `www.`, as long as the one without it.
     fn is_danger(&self, host: &str) -> bool {
         let is_in = |entry: &str| host == entry || host.ends_with(&format!(".{entry}"));
         let labels = |entry: &str| entry.split('.').count();
@@ -1229,7 +1233,15 @@ impl Entries {
         let spared = spared.map(|entry| labels(entry)).max().unwrap_or(0);
         self.danger.iter().any(|(entry, kind)| {
             let is_hit = host == *entry || (*kind == MatchKind::Suffix && is_in(entry));
-            is_hit && labels(entry) > spared
+            let is_pair = |long: &str, short: &str| {
+                let rest = short.strip_prefix("www.");
+                long.strip_prefix("www.") == Some(short)
+                    && short.contains('.')
+                    && !rest.is_some_and(|rest| rest.contains('.'))
+            };
+            let is_pair = is_pair(host, entry) || is_pair(entry, host);
+            (is_hit && labels(entry) > spared)
+                || (is_pair && labels(entry).min(labels(host)) > spared)
         })
     }
 }
@@ -1988,4 +2000,65 @@ fn a_name_with_breaks_anywhere_is_never_a_good_result() {
     for (in_escapes, is_dense) in FRAMES {
         breaks_anywhere(20_000, in_escapes, is_dense);
     }
+}
+
+/// What the net asks, of a name and the same with `www.`, which are one site in the danger lists.
+#[test]
+fn the_net_asks_for_both_names_of_a_www_pair() {
+    let phishing =
+        |entry, never: &[&'static str]| lists_of(&[(entry, MatchKind::Exact)], &[], never);
+    // The name alone is an entry in both. With `www.`, it has the other in view.
+    for entry in ["phish.test", "www.phish.test"] {
+        let lists = phishing(entry, &[]);
+        assert!(lists.is_danger_entry("phish.test"), "{entry}");
+        assert!(!lists.is_danger_entry("mail.phish.test"), "{entry}");
+        assert!(!lists.is_spared("www.phish.test", "phish.test"), "{entry}");
+        // A card of any of the two says both.
+        for text in ["https://www.phish.test/a", "https://phish.test/a"] {
+            assert!(!is_good(&pasted(&lists, text)), "{entry}: {text}");
+            assert_eq!(pasted(&lists, text).level, Level::Danger, "{entry}: {text}");
+        }
+        assert!(!is_good(&pasted(&lists, "https://a.test/?q=phish.test")));
+        assert!(!is_good(&pasted(
+            &lists,
+            "https://a.test/?q=www.phish.test"
+        )));
+    }
+    // Never blocked with `www.`: only that one is spared. Without it, both are.
+    let lists = phishing("phish.test", &["www.phish.test"]);
+    assert!(lists.is_danger_entry("phish.test"));
+    assert!(lists.is_spared("www.phish.test", "phish.test"));
+    assert!(is_good(&pasted(&lists, "https://a.test/?q=www.phish.test")));
+    let lists = phishing("phish.test", &["phish.test"]);
+    assert!(!lists.is_danger_entry("phish.test"));
+    assert!(is_good(&pasted(&lists, "https://www.phish.test/a")));
+}
+
+/// A `danger` card says its name and the same with `www.`, whichever of the two is listed: a report
+/// with both of them in view is complete, and any other name of the site is not said.
+#[test]
+fn a_card_says_both_names_of_a_www_pair() {
+    let issues = |lists: &CheckLists, text: &str| {
+        let report = pasted(lists, text);
+        assert_eq!(report.level, Level::Danger, "{text}");
+        report.issues
+    };
+    for entry in ["phish.test", "www.phish.test"] {
+        let lists = lists_of(&[(entry, MatchKind::Exact)], &[], &[]);
+        for text in [
+            "https://phish.test/a",
+            "https://www.phish.test/a",
+            "https://phish.test/?u=www.phish.test",
+            "https://www.phish.test/?u=phish.test",
+        ] {
+            assert_eq!(issues(&lists, text), [], "{entry}: {text}");
+        }
+    }
+    let both = [
+        ("phish.test", MatchKind::Exact),
+        ("www.mail.phish.test", MatchKind::Exact),
+    ];
+    let lists = lists_of(&both, &[], &[]);
+    let text = "https://phish.test/?u=www.mail.phish.test";
+    assert_eq!(issues(&lists, text), [IssueCode::Unparsable]);
 }
