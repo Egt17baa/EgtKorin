@@ -197,7 +197,7 @@ pub fn check_text(
     let mut scan = extract_with_spans(text, lists.psl(), limits, &mut clock);
     // Past the deadline no item is read, so the context says nothing.
     let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
-    scan.look_inside(text, false, limits, &mut clock);
+    scan.look_inside(text, false, lists.psl(), limits, &mut clock);
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
     let received = Received {
         texts: Texts {

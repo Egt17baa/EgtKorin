@@ -9,7 +9,12 @@ use crate::filter::MatchKind;
 
 /// The hosts inside `link`, and whether something of it is a doubt.
 fn hosts(link: &str) -> (Vec<String>, bool) {
-    let found = inside(link, 0, &CheckLimits::default(), &mut Clock::endless());
+    hosts_with(lists(&[], MatchKind::Exact).psl(), link)
+}
+
+/// [`hosts`] with this list of suffixes, or with none.
+fn hosts_with(psl: Option<&PublicSuffixes>, link: &str) -> (Vec<String>, bool) {
+    let found = inside(link, 0, psl, &CheckLimits::default(), &mut Clock::endless());
     let Some(found) = found else {
         return (Vec::new(), false);
     };
@@ -128,7 +133,7 @@ fn what_is_not_the_same_each_time_is_a_doubt() {
         ("https://b.test@c.test/", vec!["c.test"], false),
         ("https%3A%2F%2Fb.test%40c.test", vec!["c.test"], false),
         ("https://b.test%2540c.test", vec!["c.test"], false),
-        ("https://b.test%26x@c.test", vec!["c.test"], false),
+        ("https://b.test%26x@c.test", vec!["c.test", "b.test"], true),
         // A `\` is a `/`.
         ("https:\\\\b.test\\@c.test", vec!["b.test"], false),
         ("https%3A%5C%5Cb.test%5C%40c.test", vec!["b.test"], false),
@@ -148,7 +153,7 @@ fn what_is_not_the_same_each_time_is_a_doubt() {
         ("https://b!.test/", vec![], true),
         ("https://b..test/", vec![], true),
         ("https://b|c.test/", vec![], false),
-        ("https://b.test:x/", vec![], false),
+        ("https://b.test:99999/", vec![], false),
         ("https://@/", vec![], false),
     ] {
         let found: Vec<String> = found.iter().map(ToString::to_string).collect();
@@ -157,6 +162,196 @@ fn what_is_not_the_same_each_time_is_a_doubt() {
     }
     let long = format!("https://a.test/r?u=https://{}.test/", "b".repeat(300));
     assert_eq!(hosts(&long), (vec![], true));
+}
+
+/// A sign after a name is a part of another name for a browser, or where the text around it starts.
+#[test]
+fn a_sign_after_a_name_is_another_name_or_the_text_around_it() {
+    for (value, found, doubt) in [
+        // A browser opens a name under `c.test`, which nobody here can read.
+        ("https%3A%2F%2Fb.test%2Cx.c.test%2F", vec!["b.test"], true),
+        ("https%3A%2F%2Fb.test%3Bx.c.test%2F", vec!["b.test"], true),
+        ("https%3A%2F%2Fb.test%2Bx.c.test%2F", vec!["b.test"], true),
+        ("https%3A%2F%2Fb.test%26x.c.test%2F", vec!["b.test"], true),
+        ("https://b.test,x.c.test/", vec!["b.test"], true),
+        ("https://b.test%252F@x!y.c.test", vec!["b.test"], true),
+        ("https://b.test,x.c.test.%C2%AD/", vec!["b.test"], true),
+        (
+            "https://b.test%252F@x!y.c.test.%C2%AD",
+            vec!["b.test"],
+            true,
+        ),
+        (
+            "https://b.test,x.c.te%0Ast.%0A%E2%81%A4",
+            vec!["b.test"],
+            true,
+        ),
+        // The list of suffixes may be older than the name.
+        ("https://b.test,x.c.nuevo/", vec!["b.test"], true),
+        ("https://b.nuevo!", vec!["b.nuevo"], false),
+        // A browser drops the break, and a text ends the name there.
+        ("https://b.test%0AMira", vec!["b.test"], false),
+        (
+            "https://b.test%0A%0Ahttps:%2F%2Fc.test",
+            vec!["b.test"],
+            false,
+        ),
+        (
+            "https://b.test%0A.c.test",
+            vec!["b.test.c.test", "b.test"],
+            true,
+        ),
+        // A mention or a mail after it, and another site after an `@`, which a browser opens.
+        ("https://b.test%20@tienda", vec!["b.test"], false),
+        ("https://b.test%20%40tienda", vec!["b.test"], false),
+        ("https://b.test%20@tienda.mar", vec!["b.test"], false),
+        ("https://b.test+v%C3%ADa+@tienda", vec!["b.test"], false),
+        ("https://b.test%20o%20hola@b.test", vec!["b.test"], false),
+        ("https://b.test+o+hola@b.test", vec!["b.test"], false),
+        ("https://b.test%20@c.test", vec!["c.test", "b.test"], true),
+        // The signs that end a sentence, and other ones that people write there.
+        ("https://b.test!", vec!["b.test"], false),
+        ("https://b.test%21%21", vec!["b.test"], false),
+        ("https://b.test*", vec!["b.test"], false),
+        ("https://b.test%22", vec!["b.test"], false),
+        ("https://b.test...", vec!["b.test"], false),
+        ("https://b.test).", vec!["b.test"], false),
+        ("https://b.test.)", vec!["b.test"], false),
+        ("https://b.test_", vec!["b.test"], false),
+        ("https://b.test-", vec!["b.test"], false),
+        ("https://b.test:", vec!["b.test"], false),
+        ("https://b.test:%20Mira", vec!["b.test"], false),
+        ("https://b.test|Mira", vec!["b.test"], false),
+        ("https://b.test%7B%7Bid%7D%7D", vec!["b.test"], false),
+        ("https://b.test$abc", vec!["b.test"], false),
+        ("https://b.test%F0%9F%91%9F", vec!["b.test"], false),
+        ("https://b.test%E2%80%9D", vec!["b.test"], false),
+        ("https://ana@b.test!", vec!["b.test"], false),
+        ("https://[::1]:80)", vec!["[::1]"], false),
+        // Names with marks, and with letters that are not ASCII, are not cut.
+        (
+            "https://%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80.test",
+            vec!["xn--j2bd4cyah0f.test"],
+            false,
+        ),
+        (
+            "https://%C3%B1and%C3%BA.test!",
+            vec!["xn--and-6ma2c.test"],
+            false,
+        ),
+    ] {
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let link = format!("https://a.test/r?u={value}");
+        assert_eq!(hosts(&link), (found, doubt), "{link:?}");
+    }
+}
+
+/// A name of any length may be a short one for a browser, which drops the soft hyphens of it.
+#[test]
+fn a_long_name_after_a_sign_is_a_doubt_and_a_long_text_is_not() {
+    for (rest, found, doubt) in [
+        (
+            format!(",x{}.c.test", "%C2%AD".repeat(500)),
+            vec!["b.test"],
+            true,
+        ),
+        (
+            format!("%252F@x!{}.c.test", "%C2%AD".repeat(500)),
+            vec!["b.test"],
+            true,
+        ),
+        (
+            format!("%252F@x{}.c.test", "%C2%AD".repeat(500)),
+            vec!["x.c.test", "b.test"],
+            true,
+        ),
+        ("%20Mira".repeat(400), vec!["b.test"], false),
+        ("%2520Mira".repeat(400), vec!["b.test"], false),
+    ] {
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let link = format!("https://a.test/r?u=https://b.test{rest}");
+        let start = rest.get(..20);
+        assert_eq!(hosts(&link), (found, doubt), "{start:?}");
+    }
+}
+
+/// `%+1` is no escape.
+#[test]
+fn the_blanks_before_an_address_do_not_hide_it() {
+    for (blank, is_blank) in [
+        ("+", true),
+        ("%20", true),
+        ("%0A", true),
+        ("%2B", true),
+        ("%2520", true),
+        ("%252520", true),
+        ("%25252520", false),
+        ("%+1", false),
+        ("%2", false),
+        ("x", false),
+    ] {
+        for times in [1, 200] {
+            let link = format!("https://a.test/r?u={}https://b.test", blank.repeat(times));
+            assert_eq!(hosts(&link).0.len(), usize::from(is_blank), "{link:?}");
+        }
+    }
+}
+
+/// With no list nobody knows whether a name is one, and the report is not complete anyway.
+#[test]
+fn without_the_list_of_suffixes_a_name_with_a_dot_may_be_a_site() {
+    for (value, found, doubt) in [
+        ("https%3A%2F%2Fb.test%2Fx", vec!["b.test"], false),
+        ("https://b.test%20@tienda", vec!["b.test"], false),
+        ("https://b.test%20@c.test", vec!["c.test", "b.test"], true),
+        ("https://b.test,x.c.test", vec!["b.test"], true),
+        ("https://b.test%0AMira", vec!["b.testmira", "b.test"], true),
+    ] {
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let link = format!("https://a.test/r?u={value}");
+        assert_eq!(hosts_with(None, &link), (found, doubt), "{link:?}");
+    }
+}
+
+/// Every host of a private suffix (`b.tienda.example`, if anyone can have one) is a site.
+#[test]
+fn a_name_under_a_private_suffix_is_a_site() {
+    let psl = PublicSuffixes::from_kps1(b"KPS1\nejemplo.nube\ntest\n").expect("a list");
+    for (value, found, doubt) in [
+        ("https://b.ejemplo.nube!", vec!["b.ejemplo.nube"], false),
+        (
+            "https://b.test%20@c.ejemplo.nube",
+            vec!["c.ejemplo.nube", "b.test"],
+            true,
+        ),
+        // Under no suffix of the list: a mention with a dot.
+        ("https://b.test%20@c.nube", vec!["b.test"], false),
+    ] {
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        let link = format!("https://a.test/r?u={value}");
+        assert_eq!(hosts_with(Some(&psl), &link), (found, doubt), "{link:?}");
+    }
+}
+
+/// The signals of the card are of what is said: not the user of a text, and the port of each address.
+#[test]
+fn the_text_around_an_address_is_no_user_of_it() {
+    let clean = lists(&[], MatchKind::Exact);
+    for (value, codes) in [
+        ("https://b.test%20o%20hola@b.test", vec![vec![]]),
+        ("https://b.test+o+hola@b.test", vec![vec![]]),
+        ("https%3A%2F%2Fana%40b.test%21", vec![vec!["userinfo"]]),
+        ("https%3A%2F%2Fb.test%3A8443%29", vec![vec!["port"]]),
+        (
+            "https%3A%2F%2Fb.test&v=https%3A%2F%2Fb.test%3A8443",
+            vec![vec![], vec!["port"]],
+        ),
+    ] {
+        let link = format!("https://a.test/r?u={value}");
+        let report = pasted(&clean, &link);
+        let found: Vec<Vec<&str>> = cards(&report).into_iter().map(|card| card.2).collect();
+        assert_eq!(found, codes, "{link:?}");
+    }
 }
 
 #[test]

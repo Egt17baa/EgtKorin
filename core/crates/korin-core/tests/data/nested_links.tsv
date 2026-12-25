@@ -98,3 +98,23 @@ N96	sender	Luzaria: tu factura de mayo en https://luzaria.test/entrar?next=https
 N97	sender	Tiendolo: tu pedido 77 en https://clic.boletines.test/x?u=https%3A%2F%2Ftiendolo.test%2Fpedido%2F77	Tiendolo: tu pedido 77 en https://tiendolo.test/pedido/77	caution brand_named_elsewhere	nomatch
 N98	sender	Hola, soy Ana. Te paso el libro: https://buscador.test/url?q=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	Hola, soy Ana. Te paso el libro: https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
 N99	sender	Ondalia: descarga la app en https://ondalia.test/app?ir=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.ondalia	Ondalia: descarga la app en https://tienda-apps.test/details?id=test.ondalia	caution brand_named_elsewhere	caution brand_named_elsewhere
+N100	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20%40tiendamar	https://tiendamar.test	nomatch	nomatch
+N101	share	https://pajaros.test/intent/post?text=https%3A%2F%2Ftiendamar.test+v%C3%ADa+%40tiendamar	https://tiendamar.test	nomatch	nomatch
+N102	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20o%20escribe%20a%20hola%40tiendamar.test	https://tiendamar.test	nomatch	nomatch
+N103	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%21	https://tiendamar.test	nomatch	nomatch
+N104	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%21%21%20Corre	https://tiendamar.test	nomatch	nomatch
+N105	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%2A	https://tiendamar.test	nomatch	nomatch
+N106	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%22%20Mira	https://tiendamar.test	nomatch	nomatch
+N107	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test...%20Mira	https://tiendamar.test	nomatch	nomatch
+N108	mail	https://clic.boletines.test/r?url=https%3A%2F%2Ftiendamar.test%7B%7Bid%7D%7D	https://tiendamar.test	nomatch	nomatch
+N109	mail	https://clic.boletines.test/r?url=https%3A%2F%2Ftiendamar.test$abc	https://tiendamar.test	nomatch	nomatch
+N110	share	https://chat.test/send?text=(https%3A%2F%2Ftiendamar.test)&u=https%3A%2F%2Ftiendamar.test)	https://tiendamar.test	nomatch	nomatch
+N111	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test.)	https://tiendamar.test	nomatch	nomatch
+N112	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%0AMira%20qu%C3%A9%20zapatos	https://tiendamar.test	nomatch	nomatch
+N113	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%F0%9F%91%9F%20Mira	https://tiendamar.test	nomatch	nomatch
+N114	trap	https://a.test/r?u=https%3A%2F%2Fgood.test%2Cx.corto.test%2F	https://good.test,x.corto.test/	unchecked incomplete unparsable	caution incomplete bad_host shortener unparsable
+N115	trap	https://a.test/r?u=https%3A%2F%2Fa.test%2Cx.corto.test%2F	https://a.test,x.corto.test/	unchecked incomplete unparsable	caution incomplete bad_host shortener unparsable
+N116	trap	https://a.test/r?u=https%3A%2F%2Fgood.test%252F@x!y.corto.test	https://x!y.corto.test	unchecked incomplete unparsable	caution incomplete bad_host shortener unparsable
+N117	trap	https://mensajea.test/send?text=https%3A%2F%2Fcorto.test%0AMira	https://corto.test	caution shortener	caution shortener
+N118	trap	https://a.test/r?u=+https%3A%2F%2Fcorto.test%2Fx	https://corto.test/x	caution shortener	caution shortener
+N119	trap	https://a.test/r?u=%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20https%3A%2F%2Fcorto.test%2Fx	https://corto.test/x	caution shortener	caution shortener

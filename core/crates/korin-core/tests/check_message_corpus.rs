@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use korin_core::check::limits::MIN_LOOKALIKE_TOKEN_CHARS;
 use korin_core::check::{
-    CheckLimits, CheckLists, CheckListsInput, CheckReport, Level, ListInput, SignalCode,
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, Level, ListInput, SignalCode, check_qr,
     check_text, parse_brands,
 };
 use korin_core::filter::{DomainSet, MatchKind};
@@ -488,7 +488,7 @@ fn corpus_sizes_meet_the_floor() {
 
 /// Share buttons, logins, mail trackers, maps, translators, shops, payments, surveys, with made-up names.
 /// Each result is the level, `incomplete` if the report is not complete, and every signal and issue: of the
-/// link, and of its destination pasted alone.
+/// link, and of its destination pasted alone. The class `trap` is of links made to deceive.
 const NESTED: [&str; 6] = [
     "id",
     "class",
@@ -526,6 +526,12 @@ fn each_link_and_its_destination_say_what_the_list_has() {
         let found = [&row[2], &row[3]].map(|text| says(&check(text, &lists)));
         if found != row[4..] {
             wrong.push(format!("{}\t{}\t{}", row[0], found[0], found[1]));
+        }
+        // A code with the link alone says the same.
+        let later = Instant::now() + Duration::from_secs(60);
+        let code = check_qr(&lists, &row[2], later, &CheckLimits::default()).expect("a short code");
+        if row[1] != "sender" && says(&code) != row[4] {
+            wrong.push(format!("{} as a code\t{}", row[0], says(&code)));
         }
     }
     assert!(

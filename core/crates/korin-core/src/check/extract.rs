@@ -651,18 +651,19 @@ impl Scan {
         &mut self,
         text: &str,
         address: bool,
+        psl: Option<&PublicSuffixes>,
         limits: &CheckLimits,
         clock: &mut Clock,
     ) {
         let joined = address.then(|| Joined::new(text.trim()).text);
         let joined = joined.filter(|text| web_scheme(text).is_some());
         self.inside = match joined {
-            Some(link) => inside(&link, 0, limits, clock).into_iter().collect(),
+            Some(link) => inside(&link, 0, psl, limits, clock).into_iter().collect(),
             None => {
                 let links = self.extracted.items.iter().enumerate();
                 let links = links.filter(|(_, item)| item.source == ItemSource::Link);
                 links
-                    .filter_map(|(at, item)| inside(&item.text, at, limits, clock))
+                    .filter_map(|(at, item)| inside(&item.text, at, psl, limits, clock))
                     .collect()
             }
         };
@@ -889,7 +890,7 @@ pub(crate) fn scan_values(
         if value.read == QrRead::Unjudged {
             scan.gate = Gate::unjudged();
         }
-        scan.look_inside(&value.text, address, limits, clock);
+        scan.look_inside(&value.text, address, psl, limits, clock);
         scan.join_breaks(&value.text, address, psl, limits, clock);
         all.append(scan, limits);
     }
@@ -2061,7 +2062,7 @@ fn push_read_on_host(
 
 /// The end of the leading name of the host part `raw[from..host_end]`: its units ([`name_unit`])
 /// and dots, up to an `http:` or `https:` and a slash, which starts a link of its own.
-fn leading_name_end(raw: &str, from: usize, host_end: usize) -> usize {
+pub(super) fn leading_name_end(raw: &str, from: usize, host_end: usize) -> usize {
     let part = raw.get(from..host_end).unwrap_or_default();
     let mut skip = 0usize;
     for (at, c) in part.char_indices() {
