@@ -492,17 +492,47 @@ impl Joined {
         }
     }
 
+    /// The IPv6 addresses that a browser may open for a part of the text that is no [`HostPart`]:
+    /// - after a user with a space, when the text starts with a scheme of the web: `https://ana maria@[::1]/`
+    ///   is an address of `[::1]`, and its card is of `ana`;
+    /// - after every such scheme, whatever is before it: a host part takes the line before too
+    ///   (`Hola⏎http:⏎[::1]/`), and who copies the last lines opens the address.
+    fn ipv6_anywhere(&self) -> Vec<Option<String>> {
+        let text = self.text.trim();
+        let is_end = |c: char| is_separator(c) || c.is_whitespace();
+        let mut out = Vec::new();
+        let mut add = |part: &str| {
+            let from = part.rfind('@').map_or(0, |at| at + 1);
+            out.extend(ipv6_of(part.get(from..).unwrap_or_default()));
+        };
+        if let Some(scheme) = http_prefix_len(text, true) {
+            let rest = text.get(scheme..).unwrap_or_default();
+            add(rest.split(is_separator).next().unwrap_or_default());
+        }
+        // The next scheme ends a part, so that no byte is read for two of them.
+        let schemes = text.match_indices(['h', 'H']).map(|(at, _)| at);
+        let mut schemes = schemes
+            .filter(|&at| http_prefix_len(text.get(at..).unwrap_or_default(), true).is_some())
+            .peekable();
+        while let Some(at) = schemes.next() {
+            let end = schemes.peek().copied().unwrap_or(text.len());
+            let rest = text.get(at..end).unwrap_or_default();
+            let rest = rest.get(http_prefix_len(rest, true).unwrap_or(0)..);
+            add(rest
+                .unwrap_or_default()
+                .split(is_end)
+                .next()
+                .unwrap_or_default());
+        }
+        out
+    }
+
     /// The IPv6 address that a browser may open for `part`, a user, a host and a port: `None` if there is
     /// none by its shape, `Some(None)` if it cannot be read. A break in it is no matter, because [`is_cut`]
     /// finds no name in it. What is after its `]` is no part of it: `http://[::1]⏎Gracias`.
     fn opened_ipv6(&self, part: &Range<usize>) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
-        let name = written.get(written.rfind('@').map_or(0, |at| at + 1)..)?;
-        has_ipv6_shape(name).then(|| {
-            let address = name.find(']').and_then(|at| name.get(..=at));
-            let host = address.and_then(|address| parse_host(address).ok());
-            host.map(|host| host.ascii)
-        })
+        ipv6_of(written.get(written.rfind('@').map_or(0, |at| at + 1)..)?)
     }
 
     /// The host parts a browser would read: after each link prefix, and with `whole`, from the
@@ -580,6 +610,15 @@ impl Joined {
         }
         out
     }
+}
+
+/// The IPv6 address that `host_port`, a host and its port, may be: see [`Joined::opened_ipv6`].
+fn ipv6_of(host_port: &str) -> Option<Option<String>> {
+    has_ipv6_shape(host_port).then(|| {
+        let address = host_port.find(']').and_then(|at| host_port.get(..=at));
+        let host = address.and_then(|address| parse_host(address).ok());
+        host.map(|host| host.ascii)
+    })
 }
 
 /// How a link of the web is written, when `text` starts with its scheme, with slashes or not.
@@ -749,6 +788,7 @@ impl Scan {
             }
             start += part.len();
         }
+        self.opened.extend(Joined::new(text).ipv6_anywhere());
         out.ask_plain();
         self.doubts.add(out.all_doubts());
         if clock.is_late() {

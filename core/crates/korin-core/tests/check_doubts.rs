@@ -1081,6 +1081,45 @@ fn an_address_in_brackets_that_no_card_shows_is_never_clean() {
     }
 }
 
+/// Two places where the host parts do not see an address in brackets: after a user with a space, which a
+/// browser takes, and after a scheme of its own line.
+#[test]
+fn an_address_in_brackets_after_a_user_with_a_space_or_a_line_is_never_clean() {
+    let clean = lists(&[]);
+    for link in [
+        "https://ana maria@[::1]/",
+        "https:/ana maria@[2001:db8::7]:80/pago",
+        "https://banco.test seguro@[2001:db8::7]",
+        "https://banco.test\nseguro y@[::1]/",
+        "Hola\nhttp:\n[::1]/",
+        "Hola\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
+        "https://banco.test\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
+    ] {
+        let contact = format!("MECARD:N:Ana;URL:{link};;");
+        for r in [text(&clean, link), qr(&clean, link), qr(&clean, &contact)] {
+            assert_eq!(
+                (r.level, r.complete()),
+                (Unchecked, false),
+                "{link:?}: {r:#?}"
+            );
+        }
+    }
+    // A number may be a telephone, an hour or a date: nothing is said of it.
+    for link in [
+        "https://tienda.test llama @600111222",
+        "https://tienda.test quedamos @10:30",
+        "https://tienda.test\nnos vemos @20:00",
+        "https://tienda.test quedamos @24/12",
+        "https://tienda.test escribe a ana@tienda.test",
+        "https://tienda.test/a escribe a ana@tienda.test [Ana]",
+        "https://tienda.test mira @[enlace]",
+    ] {
+        for r in [text(&clean, link), qr(&clean, link)] {
+            assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");
+        }
+    }
+}
+
 /// A link that is too long to read stays a doubt when an address in brackets starts it, also if a card is
 /// of that address.
 #[test]
