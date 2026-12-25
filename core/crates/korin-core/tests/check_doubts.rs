@@ -1000,6 +1000,27 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
     }
 }
 
+/// A number is an IP address for a browser, and after a break and an `@` it is a user, a telephone or a
+/// part of a key: without a scheme nothing is doubtful for it.
+#[test]
+fn a_number_after_an_at_is_no_doubt_without_a_scheme() {
+    let clean = lists(&[]);
+    for (lines, level) in [
+        ("Hola\n@600111222", Empty),
+        ("Reserva\nMesa@5", Empty),
+        ("Usuario:ana\nClave:p@55", Empty),
+        ("Wifi:casa\nClave:hola@2024", Empty),
+        ("tienda.test\n@600111222", NoMatch),
+        ("tienda.test\n(@1234567)", NoMatch),
+        ("Mira tienda.test\n@1234567", NoMatch),
+        ("Entra en tienda.test\nClave:hola@2024", NoMatch),
+        ("Entra en tienda.test\nUsuario:ana\nClave:p@55", NoMatch),
+    ] {
+        let r = text(&clean, lines);
+        assert_eq!((r.level, r.complete()), (level, true), "{lines:?}: {r:#?}");
+    }
+}
+
 /// The signs that end a line are not in its card, nor in the host that a browser would open with the
 /// lines together: an ordinary list of a link and an address, a user or a key has no doubt for them.
 #[test]

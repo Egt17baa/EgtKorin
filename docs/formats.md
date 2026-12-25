@@ -1458,7 +1458,10 @@ Siempre estas claves, en este orden, y ninguna más:
     - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
     - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
       dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si es una dirección declarada (§ Contenido
-      de un QR).
+      de un QR). Ninguno de los lectores que se han mirado abre ese texto: solo una persona que lo pegue entero en
+      un navegador. Se probó a dudar también de la dirección IP, y dudaba de textos corrientes: un número es
+      una dirección IP para un navegador, y tras un salto y una `@` se escriben usuarios, teléfonos y claves
+      (`Mira tienda.test⏎@1234567`, `Hola⏎@600111222`, `Usuario:ana⏎Clave:p@55`).
 
     Y un enlace cortado antes de la `@`, cuyo host de verdad sí tiene tarjeta, puede salir como dos direcciones, sin
     el aviso del nombre delante de la `@`: `Entra en https://banco.test⏎x@otro.test/`, y también sin espacios y en
