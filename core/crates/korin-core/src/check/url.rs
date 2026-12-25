@@ -310,6 +310,54 @@ pub(crate) fn rejected_link_host(input: &str, limits: &CheckLimits) -> Option<Re
     rejected_host(split_port(authority(&input, colon + 1)?.host_port).0)
 }
 
+/// A browser may read an IPv6 address in `host_port`, a host and its port: what is between its brackets
+/// has `::` or six `:` or more, as every IPv6 address has. They are looked for as Chromium does, which
+/// takes the port off, reads the escapes and maps each character (`［` is `[`) before it looks for a `[`,
+/// and which opens some addresses that [`parse_host`] rejects. So one with this shape that has no card is
+/// a doubt, whether it parses or not.
+pub(crate) fn has_ipv6_shape(host_port: &str) -> bool {
+    // With a `[` and no `]`, all of it is the host; else the port is after the last `:` out of brackets.
+    let close = match host_port.rfind(']') {
+        None if host_port.starts_with('[') => host_port.len(),
+        close => close.unwrap_or(0),
+    };
+    let port = host_port.get(close..).and_then(|rest| rest.rfind(':'));
+    let host = host_port.get(..port.map_or(host_port.len(), |at| close + at));
+    let decoded = decoded_host(host.unwrap_or_default());
+    let mut read = decoded.chars().flat_map(|c| {
+        let mapped = if c.is_ascii() {
+            c.to_string()
+        } else {
+            idna::domain_to_unicode(c.encode_utf8(&mut [0; 4])).0
+        };
+        mapped.chars().collect::<Vec<char>>()
+    });
+    if read.next() != Some('[') {
+        return false;
+    }
+    let (mut colons, mut before) = (0usize, '[');
+    for c in read.take_while(|c| *c != ']') {
+        if c == ':' {
+            colons += 1;
+            if before == ':' || colons == 6 {
+                return true;
+            }
+        }
+        before = c;
+    }
+    false
+}
+
+/// [`has_ipv6_shape`] for the host of a link.
+pub(crate) fn link_has_ipv6_shape(input: &str) -> bool {
+    let input = clean(input);
+    let host_port = scheme_end(&input).and_then(|colon| {
+        classify(input.get(..colon)?.to_ascii_lowercase()).1?;
+        Some(authority(&input, colon + 1)?.host_port)
+    });
+    host_port.is_some_and(has_ipv6_shape)
+}
+
 /// [`rejected_link_host`] for a host on its own.
 pub(crate) fn rejected_host(raw: &str) -> Option<RejectedHost> {
     if raw.len() > MAX_HOST_INPUT_BYTES || raw.starts_with('[') {

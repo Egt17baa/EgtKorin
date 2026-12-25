@@ -94,8 +94,8 @@ use super::signals::{
     CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
 };
 use super::url::{
-    Host, HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, parse_host, parse_url,
-    rejected_host, rejected_link_host,
+    Host, HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, link_has_ipv6_shape, parse_host,
+    parse_url, rejected_host, rejected_link_host,
 };
 use super::verdict::{Level, level_of};
 use crate::filter::www_pair;
@@ -398,8 +398,10 @@ fn run(
     let is_declared_told = |declared: &Declared| {
         let url = match parse_url(&declared.address, limits) {
             Ok(url) => url,
-            // A browser opens nothing.
-            Err(error) => return error == UrlError::Unparsable,
+            // A browser opens nothing, unless it may be an IPv6 address.
+            Err(error) => {
+                return error == UrlError::Unparsable && !link_has_ipv6_shape(&declared.address);
+            }
         };
         let has_user = has_user(&url) && !(declared.is_mail && !is_user_a_site(&url, lists));
         // A word that a person wrote, and no address in numbers.
@@ -409,7 +411,10 @@ fn run(
     };
     let is_linked_told = |link: &String| {
         let url = parse_url(link, limits);
-        url.map_or(true, |url| is_told(&url, has_user(&url), &items))
+        url.map_or_else(
+            |_| !link_has_ipv6_shape(link),
+            |url| is_told(&url, has_user(&url), &items),
+        )
     };
     if !received.declared.iter().all(is_declared_told) {
         doubts.note_item(&[IssueCode::Unparsable]);

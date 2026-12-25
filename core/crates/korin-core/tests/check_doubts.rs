@@ -1000,6 +1000,108 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
     }
 }
 
+/// A browser refuses a space in a host, and its address bar takes what is after it for another word: the
+/// card is of the name that is read there, also when a break or a tab cuts the link.
+#[test]
+fn the_name_after_a_space_in_a_host_is_looked_up() {
+    let listed = lists(&["phish.test"]);
+    for link in [
+        "https://exa mple.phish.test/",
+        "https:/\n/exa mple.phish.test/",
+        "https://exa mple\t.phish.test/",
+        "https://exa phish.test/",
+    ] {
+        for r in [text(&listed, link), qr(&listed, link)] {
+            assert_eq!(r.level, Danger, "{link:?}: {r:#?}");
+        }
+    }
+}
+
+/// Chromium opens some addresses of the sixth version that the URL Standard refuses, and an address in
+/// numbers needs no DNS: one that no card shows is never «no links», whether it can be read here or not.
+#[test]
+fn an_address_in_brackets_that_no_card_shows_is_never_clean() {
+    let clean = lists(&[]);
+    for link in [
+        "http:\n//[1:0:2:0:3:0%30:4:0]/",
+        "http:\n//[::01.2.3.4]/",
+        "http:\n//[1:0:2:0:3:0%30:4:0]",
+        "http:\n//[::01.2.3.4]",
+        "http:\n//ana@[1:0:2:0:3:0%30:4:0]:80/a",
+        // The break is in the address too, and the second one parses.
+        "http:\n//[1:0\n:2:0:3:0%30:4:0]/",
+        "http:\n//[1:0\n:2:0:3:0:4:0]/",
+        // Chromium takes the port off, reads the escapes and the full width, and then sees the brackets.
+        "http:\n//\u{FF3B}::1\u{FF3D}:80/",
+        "http:\n//%5B::1%5D:80/",
+        "http:\n//%5B::1]/",
+        "http://\u{FF3B}::1\u{FF3D}:80/",
+        "http://%5B::1%5D:80/",
+        "http://%5B::1]/",
+        // Code that is written as an address: accepted.
+        "http:\n[std::vector]",
+    ] {
+        let codes = [link.to_string(), format!("MECARD:N:Ana;URL:{link};;")];
+        let texts = [link.to_string(), format!("Entra en {link}")];
+        let of_codes = codes.iter().map(|code| (code, qr(&clean, code)));
+        for (written, r) in texts.iter().map(|t| (t, text(&clean, t))).chain(of_codes) {
+            let got = (r.level, r.complete());
+            assert_eq!(got, (Unchecked, false), "{written:?}: {r:#?}");
+        }
+    }
+}
+
+/// Brackets beside a link, or in the `URL:` of a contact, are no address without its shape. And one that is
+/// well written keeps its card.
+#[test]
+fn brackets_that_are_no_address_are_no_doubt() {
+    let clean = lists(&[]);
+    for (written, level) in [
+        ("Pincha en http:\n[enlace] y listo", Empty),
+        (
+            "Comprueba que empieza por https:\n[1] Consejo del banco",
+            Empty,
+        ),
+        ("La web usa https:\n[Ver más]", Empty),
+        ("Usa https:\n[00:11:22] y listo", Empty),
+        ("[enlace]\nhttps://tienda.test/a", NoMatch),
+        ("[texto](\nhttps://tienda.test/a)", NoMatch),
+        ("[Paquetix] Su envio sale hoy https://otra.test/x", NoMatch),
+        (
+            "[12:30:05] Ana: https://tienda.test\n[12:31:10] Luis: vale",
+            NoMatch,
+        ),
+    ] {
+        let contact = format!("MECARD:N:Ana;URL:{written};;");
+        for r in [
+            text(&clean, written),
+            qr(&clean, written),
+            qr(&clean, &contact),
+        ] {
+            assert_eq!(
+                (r.level, r.complete()),
+                (level, true),
+                "{written:?}: {r:#?}"
+            );
+        }
+    }
+    for written in ["http://[::1]/", "Mira http://[::1]\nGracias"] {
+        let contact = format!("MECARD:N:Ana;URL:{written};;");
+        for r in [
+            text(&clean, written),
+            qr(&clean, written),
+            qr(&clean, &contact),
+        ] {
+            let hosts: Vec<_> = r.items.iter().map(|item| item.host.as_deref()).collect();
+            assert_eq!(
+                (r.level, hosts),
+                (Caution, vec![Some("[::1]")]),
+                "{written:?}"
+            );
+        }
+    }
+}
+
 /// A number is an IP address for a browser, and after a break and an `@` it is a user, a telephone or a
 /// part of a key: without a scheme nothing is doubtful for it.
 #[test]

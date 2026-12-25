@@ -1435,6 +1435,9 @@ Siempre estas claves, en este orden, y ninguna más:
     parte de un nombre: nadie abre la tira entera, y se lee el texto que dicen sus escapes, donde un espacio
     o una `/` separan igual que escritos. `factura%202026.zip` da `2026.zip`, y `exa%20mple.test`, `mple.test`:
     un elemento nunca es un corte en crudo (`202026.zip`), un nombre que nadie escribió.
+    Un espacio escrito tal cual en el host de un enlace, también con un salto o un tabulador en él, separa
+    igual: de `https://exa mple.phish.test/`, que ningún navegador abre, la tarjeta es de lo que sigue al
+    espacio, y con `phish.test` en la lista es `danger`.
   - **Un `%` roto**, sin dos cifras hexadecimales detrás o con bytes que no son UTF-8, seguido de más nombre:
     con una letra justo a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
     (`ph%zish.test`), como con esquema. Con una cifra justo a su izquierda, sea lo que sea lo de antes, o
@@ -1478,7 +1481,14 @@ Siempre estas claves, en este orden, y ninguna más:
     `issues` del informe llevan `unparsable`: de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
     En un texto con espacios, la regla solo vale si ese host es una dirección IP, escrita como sea
-    (`Entra en https://banco.test⇥@⏎0x7f.1`). Quedan tres enlaces de los que ninguna tarjeta dice el host que se
+    (`Entra en https://banco.test⇥@⏎0x7f.1`). **Una dirección IPv6** se reconoce por su forma: entre los
+    corchetes hay `::` o seis `:` o más. Se busca como lo hace Chromium: se quitan los saltos y el puerto, se leen
+    los `%XX` y cada carácter como UTS-46 (`［::1］:80` y `%5B::1%5D:80` lo son). Con esa forma, si ninguna tarjeta
+    es de ese host, el informe no es completo, se pueda leer o no (Chromium abre algunas que la norma de URL
+    rechaza, como `[1:0:2:0:3:0%30:4:0]`) y aunque tenga un salto dentro: `http:⏎//[1:0⏎:2:0:3:0:4:0]/`. Vale igual en
+    un texto con espacios y en las direcciones de un QR. Unos corchetes sin esa forma no dicen nada
+    (`Pincha en http:⏎[enlace]`, `https:⏎[1] Consejo`); un código que la tiene (`http:⏎[std::vector]`) sí, y se acepta.
+    Quedan tres enlaces de los que ninguna tarjeta dice el host que se
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
     - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;

@@ -141,8 +141,8 @@ use crate::check::readings::{
 use crate::check::run::parse_item;
 use crate::check::signals::IssueCode;
 use crate::check::url::{
-    HostKind, RejectedHost, UrlError, decoded_host, escape_len, is_full_stop, parse_host,
-    rejected_host,
+    HostKind, RejectedHost, UrlError, decoded_host, escape_len, has_ipv6_shape, is_full_stop,
+    parse_host, rejected_host,
 };
 
 /// Where an item was found.
@@ -452,14 +452,22 @@ impl Joined {
     }
 
     /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
-    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read. At the
-    /// end of the text it is without the signs that no card has there. Without `one` the text is one of a
-    /// message with spaces, and only an IP address, however it is written, is said: it may be any server,
-    /// and in a line of a message a user or a name that no suffix ends is an ordinary word.
+    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read, or if
+    /// it is an IPv6 address by its shape and cannot be read. At the end of the text it is without the signs
+    /// that no card has there. Without `one` the text is one of a message with spaces, and only an IP
+    /// address, however it is written, is said: it may be any server, and in a line of a message a user or a
+    /// name that no suffix ends is an ordinary word.
     fn opened(&self, part: &Range<usize>, one: bool) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
         let from = written.rfind('@').map_or(0, |at| at + 1);
         let mut name = written.get(from..)?;
+        // `is_cut` finds no name in an address in brackets, so a break in it is no reason to go on. What
+        // is after its `]` is no part of it: `http://[::1]⏎Gracias`.
+        if !self.breaks.is_empty() && has_ipv6_shape(name) {
+            let address = name.find(']').and_then(|at| name.get(..=at));
+            let host = address.and_then(|address| parse_host(address).ok());
+            return Some(host.map(|host| host.ascii));
+        }
         if part.end == self.text.len() && name.len() <= MAX_HOST_INPUT_BYTES {
             name = without_end_signs(name);
         }
