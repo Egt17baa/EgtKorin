@@ -180,15 +180,18 @@ internal enum class HostParity(
     ;
 
     /**
-     * Whether a link of this class is told as clean, by the [result] of its report or by one of its [cards]. The cards
-     * of [HOST_NOT_SHOWN] are of other hosts, and each is true of its own: there only the result tells.
+     * Whether a link of this class is told as clean, by the [result] of its report or by one of its [cards]. That there
+     * are no links to check is a clean result too, of a link that a browser opens. The cards of [HOST_NOT_SHOWN] are of
+     * other hosts, and each is true of its own: there only the result tells.
      */
     fun saidClean(
         result: CheckHeading,
         cards: List<CheckHeading>,
-    ): Boolean = result == CheckHeading.NO_MATCH || (this != HOST_NOT_SHOWN && CheckHeading.NO_MATCH in cards)
+    ): Boolean = result in CLEAN_RESULTS || (this != HOST_NOT_SHOWN && CheckHeading.NO_MATCH in cards)
 
     companion object {
+        private val CLEAN_RESULTS = setOf(CheckHeading.NO_MATCH, CheckHeading.NOTHING_FOUND)
+
         /**
          * Exactly the links of `HostParityTest` (the corpus and the mutations of its seed) that the URL Standard
          * refuses and Chromium takes: a space in the name, or an IPv4 with a leading zero inside an IPv6. Seen with
@@ -272,5 +275,108 @@ internal enum class HostParity(
             }
 
         private fun plain(host: String): String = host.removeSuffix(".").removeSurrounding("[", "]")
+    }
+}
+
+/**
+ * What the app's own report, with current lists, tells of a link that Chromium opens (director §172.1 and §172.2). Only
+ * [CLEAN] fails `HostParityTest`; the two exceptions are by the exact link and by the host that Chromium gives it.
+ */
+internal enum class AppAnswer {
+    /** Neither the result nor a card says it is clean, or the host that the browser opens is on a card. */
+    NOT_CLEAN,
+
+    /** The result is not clean, but a card of another host is, and it is true of that host. */
+    OTHER_HOST_CLEAN,
+
+    /**
+     * One of [SPACED_LINKS], with a card of the very name that follows the space in Chromium's host. The URL Standard
+     * refuses that host and Chromium resolves no name with a space, and the card names the domain that would be opened.
+     */
+    SPACE_IN_THE_NAME,
+
+    /** [DOT_LINK], whose host is only a dot: no links to check is true of it. */
+    ONLY_A_DOT,
+
+    /** Told as clean, or as having no links to check, and a browser opens it at a host that no card shows. */
+    CLEAN,
+    ;
+
+    /** A card of the app's report: its [host], or null if it read none, and its [heading]. */
+    data class Card(
+        val host: String?,
+        val heading: CheckHeading,
+    )
+
+    companion object {
+        /**
+         * Exactly the links of `HostParityTest` with a space in the name that the app told as clean when it was
+         * measured (WebView 113, 124, 133 and 145).
+         */
+        val SPACED_LINKS: Set<String> =
+            setOf(
+                "https:\n//exa mple.test/",
+                "https:/\n/exa mple.test/",
+                "https://exa mPle.test/",
+                "https://exa mpLe.test/",
+                "https://exa mple\t.test/",
+                "https://exa mple.teSt/",
+                "https://exa mple.tes\nt/",
+                "https://exa mple.tes\tt/",
+                "https://exa mple.test/",
+                "https://exa mple.test/\u3002",
+            )
+
+        /** The one link of `HostParityTest` that has only a dot for a host, exactly as the seed makes it. */
+        const val DOT_LINK = "https:/\\/\u3002"
+
+        /**
+         * The one link of `HostParityTest` with an IPv6 that the URL Standard refuses, Chromium opens and the engine
+         * finds in no card, because of its line break: its report must not be complete (R-176).
+         */
+        const val IPV6_LINK = "http:\n//[1:0:2:0:3:0%30:4:0]/"
+
+        /**
+         * IPv6 links with full-width or escaped brackets, which Chromium is thought to open (director §173.2 and
+         * §173.5). Apart from the corpus: a new row there would change every link that the seed makes. None may be
+         * clean, nor without links, where Chromium opens it: `HostParityTest` judges them as [HostParity.NO_HOST_READ].
+         */
+        val BRACKET_LINKS: List<String> =
+            listOf("http:\n//\uFF3B::1\uFF3D:80/", "http:\n//%5B::1%5D:80/", "http:\n//%5B::1]/")
+
+        private const val SPACE = "%20"
+
+        /** What [result] and [cards] tell of [link], of class [parity], that Chromium opens at [chromium]. */
+        fun of(
+            link: String,
+            parity: HostParity,
+            chromium: String,
+            result: CheckHeading,
+            cards: List<Card>,
+        ): AppAnswer {
+            // Where a card does show the host opened, it may be clean; no links at all may not.
+            val judged = parity.notShown || result == CheckHeading.NOTHING_FOUND
+            return when {
+                !judged -> NOT_CLEAN
+                parity.saidClean(result, cards.map(Card::heading)) -> ofClean(link, chromium, result, cards)
+                cards.any { it.heading == CheckHeading.NO_MATCH } -> OTHER_HOST_CLEAN
+                else -> NOT_CLEAN
+            }
+        }
+
+        private fun ofClean(
+            link: String,
+            chromium: String,
+            result: CheckHeading,
+            cards: List<Card>,
+        ): AppAnswer {
+            val afterTheSpace = chromium.substringAfterLast(SPACE, missingDelimiterValue = "")
+            val named = afterTheSpace.isNotEmpty() && cards.any { it.host == afterTheSpace }
+            return when {
+                link in SPACED_LINKS && named -> SPACE_IN_THE_NAME
+                link == DOT_LINK && chromium == "." && result == CheckHeading.NOTHING_FOUND -> ONLY_A_DOT
+                else -> CLEAN
+            }
+        }
     }
 }

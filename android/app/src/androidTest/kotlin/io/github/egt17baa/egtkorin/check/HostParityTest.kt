@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit
  * APK (the app has none), with no network, for each web link of `host_corpus.tsv` and [HostCorpus.MUTATIONS] mutations
  * of them from a fixed seed ([HostCorpus]). A difference is told with the link, the two hosts and the version; it is
  * not fixed in place. Every link where Chromium opens a host that no card shows is in a class of that kind
- * ([HostParity.notShown]) or is a difference, and the app must never say that one is clean ([assertNeverClean]). The
+ * ([HostParity.notShown]) or is a difference, and the app must never say that one is clean, nor of any link that
+ * Chromium opens that there are no links ([assertNeverClean]; the exceptions, by exact link, are in [AppAnswer]). The
  * corpus has only names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation
  * of one.
  */
@@ -52,7 +53,7 @@ class HostParityTest {
         val counts = HostParity.entries.associateWithTo(sortedMapOf()) { 0 }
         val different = mutableListOf<String>()
         val hidden = mutableListOf<String>()
-        val notShown = mutableListOf<Pair<String, HostParity>>()
+        val opened = mutableListOf<Opened>()
         val check = KorinNative.nativeCheckOpen(CheckConfig.of(null, emptyList(), emptyList(), null, null, 0).json)
         try {
             links.zip(chromium).forEach { (link, theirs) ->
@@ -65,7 +66,7 @@ class HostParityTest {
                 val hosts = List(items.length(), items::getJSONObject).mapNotNull { it.textOrNull("host") }
                 val parity = HostParity.of(link, count, first?.textOrNull("text"), ours, hosts, issues, theirs)
                 counts.merge(parity, 1, Int::plus)
-                if (parity.notShown) notShown += link to parity
+                if (theirs != null) opened += Opened(link, parity, theirs)
                 if (parity == HostParity.HOST_NOT_SHOWN) hidden += "${JSONObject.quote(link)}: Chromium $theirs"
                 if (parity == HostParity.DIFFERENT) different += "${JSONObject.quote(link)}: $ours, Chromium $theirs"
             }
@@ -77,7 +78,7 @@ class HostParityTest {
         hidden.forEach { E2e.log("HostParityTest host_not_shown $it") }
         assertTrue("too few compared: $counts", counts.getOrDefault(HostParity.SAME, 0) >= MIN_COMPARED)
         // Both are looked at before either fails: a clean one is the worse news.
-        assertNeverClean(notShown)
+        assertNeverClean(opened + openedWithOtherBrackets())
         assertEquals("differences: to the director, with these links: $different", 0, different.size)
         E2e.log(
             "HostParityTest passed engine_host_equals_chromium_url_parser: $counts webview=$version " +
@@ -85,46 +86,75 @@ class HostParityTest {
         )
     }
 
+    /** Those of [AppAnswer.BRACKET_LINKS] that this Chromium opens; its host of each, or none, is logged. */
+    private fun openedWithOtherBrackets(): List<Opened> {
+        val links = AppAnswer.BRACKET_LINKS
+        val hosts = chromiumHosts(links)
+        assertEquals("an answer for each link", links.size, hosts.size)
+        return links.zip(hosts).mapNotNull { (link, host) ->
+            E2e.log("HostParityTest other_brackets ${JSONObject.quote(link)}: Chromium ${host ?: "opens nothing"}")
+            host?.let { Opened(link, HostParity.NO_HOST_READ, it) }
+        }
+    }
+
+    /** A [link] that Chromium opens at [host], and its class. */
+    private class Opened(
+        val link: String,
+        val parity: HostParity,
+        val host: String,
+    )
+
     /**
      * With current lists, where a link can be «Sin coincidencias» (the control says so), neither the result of any of
-     * [links] nor a card of it is. In [HostParity.HOST_NOT_SHOWN] the cards are of other hosts, each true of its own,
-     * so there only the result counts, and those with such a card are named in the log. And where its class names an
-     * issue ([HostParity.said]), the link is a card with no host that says it. Those whose result is that there are no
-     * links to check are counted apart in the log.
+     * [links] whose host no card shows nor a card of it is, and the result of none of [links] is that there are no
+     * links to check ([AppAnswer], with its two exceptions, both counted and named in the log). In
+     * [HostParity.HOST_NOT_SHOWN] the cards are of other hosts, each true of its own, so there only the result counts,
+     * and those with such a card are named in the log with its host. And where its class names an issue
+     * ([HostParity.said]), the link is a card with no host that says it. The report of [AppAnswer.IPV6_LINK], if this
+     * Chromium opens it, is not complete.
      */
-    private fun assertNeverClean(links: List<Pair<String, HostParity>>) {
+    private fun assertNeverClean(links: List<Opened>) {
         val graph = (instrumentation.targetContext.applicationContext as EgtKorinApplication).graph
         val lists = E2eCheckLists(graph)
-        val clean = mutableListOf<String>()
+        val told = AppAnswer.entries.associateWith { mutableListOf<String>() }
         val notSaid = mutableListOf<String>()
         val nothingFound = mutableListOf<String>()
-        val otherClean = mutableListOf<String>()
+        val ipv6Complete = mutableListOf<Boolean>()
         lists.install()
         try {
             val control = outcomeOf(graph, CLEAN)
             assertEquals("the control", listOf(CheckHeading.NO_MATCH), control.links.map(control::headingOf))
-            for ((link, parity) in links) {
+            for (opened in links) {
+                val (link, parity) = opened.link to opened.parity
                 val outcome = outcomeOf(graph, link)
-                val named = "$parity ${JSONObject.quote(link)}"
-                val cards = outcome.links.map(outcome::headingOf)
-                val saidClean = parity.saidClean(outcome.heading(), cards)
-                if (saidClean) clean += named
-                if (!saidClean && CheckHeading.NO_MATCH in cards) otherClean += named
+                val cards = outcome.links.map { AppAnswer.Card(it.hostAscii, outcome.headingOf(it)) }
+                val cleanHosts = cards.filter { it.heading == CheckHeading.NO_MATCH }.map { it.host }
+                val named = "$parity ${JSONObject.quote(link)}: Chromium ${opened.host}, clean cards $cleanHosts"
+                told.getValue(AppAnswer.of(link, parity, opened.host, outcome.heading(), cards)) += named
                 if (outcome.heading() == CheckHeading.NOTHING_FOUND) nothingFound += named
+                if (link == AppAnswer.IPV6_LINK) ipv6Complete += outcome.complete
                 val own = outcome.links.filter { it.text == link }
-                val told = own.size == 1 && own.all { it.hostAscii == null && parity.said in it.issues }
+                val said = own.size == 1 && own.all { it.hostAscii == null && parity.said in it.issues }
                 val noLevel = outcome.links.none { it.level == CheckLevel.NO_MATCH }
-                if (parity.said != null && !(told && noLevel)) notSaid += named
+                if (parity.said != null && !(said && noLevel)) notSaid += named
             }
         } finally {
             lists.restore()
         }
-        E2e.log("HostParityTest not_shown=${links.size} clean=${clean.size} no_links=${nothingFound.size}")
+        val clean = told.getValue(AppAnswer.CLEAN)
+        val spaced = told.getValue(AppAnswer.SPACE_IN_THE_NAME)
+        E2e.log(
+            "HostParityTest not_shown=${links.count { it.parity.notShown }} opened=${links.size} clean=${clean.size} " +
+                "space_in_the_name=${spaced.size} no_links=${nothingFound.size} " +
+                "only_a_dot=${told.getValue(AppAnswer.ONLY_A_DOT).size} ipv6_complete=$ipv6Complete",
+        )
         clean.forEach { E2e.log("HostParityTest clean $it") }
-        otherClean.forEach { E2e.log("HostParityTest other_host_clean $it") }
+        spaced.forEach { E2e.log("HostParityTest space_in_the_name $it") }
+        told.getValue(AppAnswer.OTHER_HOST_CLEAN).forEach { E2e.log("HostParityTest other_host_clean $it") }
         nothingFound.forEach { E2e.log("HostParityTest no_links $it") }
         assertEquals("clean, and a browser opens it", emptyList<String>(), clean)
         assertEquals("read, or not said that it was not", emptyList<String>(), notSaid)
+        assertTrue("an address that Chromium opens was not read, and the report is complete", true !in ipv6Complete)
     }
 
     private fun outcomeOf(

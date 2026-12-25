@@ -96,6 +96,7 @@ class HostCorpusTest {
         for (parity in HostParity.entries) {
             assertTrue("$parity", parity.saidClean(clean, listOf(clean)))
             assertTrue("$parity", parity.saidClean(clean, emptyList()))
+            assertTrue("$parity: no links", parity.saidClean(CheckHeading.NOTHING_FOUND, emptyList()))
             assertFalse("$parity", parity.saidClean(caution, listOf(caution)))
             assertEquals("$parity", parity != HostParity.HOST_NOT_SHOWN, parity.saidClean(caution, listOf(clean)))
         }
@@ -178,6 +179,107 @@ class HostCorpusTest {
         assertEquals("another link", HostParity.DIFFERENT, of(host, of = "https://www.banco.example.%7cejemplo.test/"))
         assertEquals("not said", HostParity.DIFFERENT, of(host, issues = emptyList()))
         assertEquals("a host of the engine's", HostParity.DIFFERENT, of(host, engine = "www.banco.example"))
+    }
+
+    /** What the emulator compares, the corpus and the mutations of its seed. */
+    private fun compared(): List<String> {
+        val bases = rows.map { it.link }.filter(HostCorpus::isWeb)
+        return bases + HostCorpus.mutations(bases, HostCorpus.MUTATIONS, HostCorpus.SEED)
+    }
+
+    @Suppress("LongParameterList") // One answer about one link; what a test does not vary has a default.
+    private fun answer(
+        link: String,
+        chromium: String,
+        host: String?,
+        result: CheckHeading = CheckHeading.NO_MATCH,
+        parity: HostParity = HostParity.HOST_NOT_SHOWN,
+        heading: CheckHeading = CheckHeading.NO_MATCH,
+    ) = AppAnswer.of(link, parity, chromium, result, listOfNotNull(host).map { AppAnswer.Card(it, heading) })
+
+    /** Clean is allowed for these links, one by one, and only with a card of the name after the space. */
+    @Test
+    fun a_space_in_the_name_is_a_class_of_its_links_and_of_the_host_on_the_card() {
+        assertEquals("comparisons it accepts", 11, compared().count { it in AppAnswer.SPACED_LINKS })
+        for (link in AppAnswer.SPACED_LINKS) {
+            assertTrue(link, link in compared())
+            for (parity in listOf(HostParity.HOST_NOT_SHOWN, HostParity.NO_HOST_READ)) {
+                fun of(
+                    chromium: String,
+                    host: String?,
+                ) = answer(link, chromium, host, parity = parity)
+                assertEquals(AppAnswer.SPACE_IN_THE_NAME, of("exa%20mple.test", "mple.test"))
+                assertEquals("after the last space", AppAnswer.SPACE_IN_THE_NAME, of("e%20xa%20mple.test", "mple.test"))
+                assertEquals("another card", AppAnswer.CLEAN, of("exa%20mple.test", "exa.test"))
+                assertEquals("a parent of it", AppAnswer.CLEAN, of("exa%20www.mple.test", "mple.test"))
+                assertEquals("a card with no host", AppAnswer.CLEAN, of("exa%20mple.test", null))
+                assertEquals("another sign", AppAnswer.CLEAN, of("exa%7Cmple.test", "mple.test"))
+                assertEquals("no space", AppAnswer.CLEAN, of("example.test", "mple.test"))
+                assertEquals("nothing after it", AppAnswer.CLEAN, of("exa%20", ""))
+            }
+            val none = answer(link, "exa%20mple.test", null, CheckHeading.NOTHING_FOUND)
+            assertEquals("no links", AppAnswer.CLEAN, none)
+        }
+        val others = listOf("https://exa%20mple.test/", "https://exa mple.test/a", "https://exa mple%71.te\tst/")
+        for (link in others) assertEquals(link, AppAnswer.CLEAN, answer(link, "exa%20mple.test", "mple.test"))
+    }
+
+    /** «No links» is a clean result of whatever Chromium opens, whatever its class, but for the link of the dot. */
+    @Test
+    fun no_links_is_clean_for_every_link_opened_but_the_dot() {
+        val (none, dot) = CheckHeading.NOTHING_FOUND to AppAnswer.DOT_LINK
+        assertEquals("compared once", 1, compared().count { it == dot })
+        for (parity in HostParity.entries) {
+            assertEquals("$parity", AppAnswer.ONLY_A_DOT, answer(dot, ".", null, none, parity))
+            assertEquals("$parity", AppAnswer.CLEAN, answer(dot, "a.example", null, none, parity))
+            assertEquals("$parity", AppAnswer.CLEAN, answer("https:/\\/\u3002/", ".", null, none, parity))
+            assertEquals("$parity", AppAnswer.CLEAN, answer("https://a.example/", "a.example", null, none, parity))
+        }
+        assertEquals("a result", AppAnswer.CLEAN, answer(dot, ".", "b.example", parity = HostParity.HOST_NOT_SHOWN))
+    }
+
+    /** The IPv6 that only Chromium takes: «no links» of it is a failure, and a report not complete is not. */
+    @Test
+    fun an_ipv6_that_only_chromium_takes_is_never_without_links() {
+        val link = AppAnswer.IPV6_LINK
+        assertEquals("compared once", 1, compared().count { it == link })
+
+        fun of(result: CheckHeading) = answer(link, "[1:0:2:0:3:0:4:0]", null, result, HostParity.NO_HOST_READ)
+        assertEquals(AppAnswer.CLEAN, of(CheckHeading.NOTHING_FOUND))
+        assertEquals(AppAnswer.NOT_CLEAN, of(CheckHeading.UNCHECKED))
+    }
+
+    /** The links of the brackets are not of the corpus, and no clean answer of theirs is accepted. */
+    @Test
+    fun a_link_with_other_brackets_is_never_clean_nor_without_links() {
+        assertEquals("none is compared twice", 0, compared().count { it in AppAnswer.BRACKET_LINKS })
+        assertEquals(3, AppAnswer.BRACKET_LINKS.toSet().size)
+        for (link in AppAnswer.BRACKET_LINKS) {
+            fun of(
+                host: String?,
+                result: CheckHeading,
+                heading: CheckHeading = result,
+            ) = answer(link, "[::1]", host, result, HostParity.NO_HOST_READ, heading)
+            assertEquals(AppAnswer.CLEAN, of(null, CheckHeading.NOTHING_FOUND))
+            assertEquals(AppAnswer.CLEAN, of("::1", CheckHeading.NO_MATCH))
+            assertEquals("a card", AppAnswer.CLEAN, of("::1", CheckHeading.UNCHECKED, CheckHeading.NO_MATCH))
+            assertEquals(AppAnswer.NOT_CLEAN, of(null, CheckHeading.UNCHECKED))
+            assertEquals(AppAnswer.NOT_CLEAN, of("::1", CheckHeading.CAUTION))
+        }
+    }
+
+    /** A clean card of another host is told apart, and a host that is on a card may be clean. */
+    @Test
+    fun a_clean_card_of_another_host_is_not_a_clean_link() {
+        val link = "https://a.example/"
+        val unchecked = CheckHeading.UNCHECKED
+        assertEquals(AppAnswer.OTHER_HOST_CLEAN, answer(link, "a.example", "b.example", unchecked))
+        assertEquals(AppAnswer.CLEAN, answer(link, "a.example", "b.example"))
+        assertEquals(AppAnswer.CLEAN, answer(link, "a.example", "b.example", unchecked, HostParity.NO_HOST_READ))
+        assertEquals(AppAnswer.NOT_CLEAN, answer(link, "a.example", "b.example", unchecked, heading = unchecked))
+        for (parity in HostParity.entries.filterNot { it.notShown }) {
+            assertEquals("$parity", AppAnswer.NOT_CLEAN, answer(link, "a.example", "a.example", parity = parity))
+        }
     }
 
     /**
