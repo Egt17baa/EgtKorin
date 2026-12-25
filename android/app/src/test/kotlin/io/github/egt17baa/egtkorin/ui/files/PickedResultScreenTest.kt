@@ -191,6 +191,7 @@ class PickedResultScreenTest {
         lazy("Este formato solo se compara por su hash", substring = true)
         lazy("No se pudo analizar")
         lazy("EgtKorin solo reconoce archivos", substring = true)
+        lazy("En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.")
         assertEquals("a hostile name is cleaned", 0, count("‮"))
         for (word in listOf("seguro", "limpio", "virus", "malicioso")) assertEquals(word, 0, count(word))
     }

@@ -67,6 +67,7 @@ fun PickedResultScreen(
             PickedCard(result, state.hashSources, shown) { actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+        item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
     }
 }
 

@@ -53,6 +53,7 @@ fun FilesScreen(
     val ready = state.loaded && !state.unreadable
     SubScreen(stringResource(R.string.files_results_title), actions.onBack) {
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+        item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
         if (ready && state.rows.isEmpty() && state.readEmpty.isEmpty()) {
             item { NoticeCard(stringResource(R.string.files_results_empty)) }

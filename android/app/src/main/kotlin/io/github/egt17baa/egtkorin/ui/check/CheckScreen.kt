@@ -161,6 +161,8 @@ private fun Input(
             OutlinedButton(onClick = scan, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
                 Text(stringResource(R.string.check_qr_scan), color = text)
             }
+            // What the camera does, said before it opens; it asks for nothing and the button does not wait for it.
+            Body(stringResource(R.string.check_camera_privacy), GlassLevel.Subtle)
         }
     }
 }

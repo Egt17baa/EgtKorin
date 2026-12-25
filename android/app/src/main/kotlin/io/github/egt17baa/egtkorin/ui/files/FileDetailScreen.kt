@@ -73,6 +73,7 @@ fun FileDetailScreen(
         val moved = (state.shownOutcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+        item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
     }
 }
 

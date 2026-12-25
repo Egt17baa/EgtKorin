@@ -107,6 +107,7 @@ fun FilesModuleCard(
         LinkCard(quarantineLabel(files), onClick = actions.onOpenQuarantine)
         LinkCard(stringResource(R.string.files_open_results), onClick = actions.onOpenResults)
         NoticeCard(stringResource(R.string.files_honest_limit))
+        NoticeCard(stringResource(R.string.files_pdf_limit))
     }
 }
 

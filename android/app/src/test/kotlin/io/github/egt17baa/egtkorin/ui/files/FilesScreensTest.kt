@@ -13,9 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -92,6 +94,7 @@ class FilesScreensTest {
 
     private val calls = mutableListOf<String>()
     private val honestLimit = "EgtKorin solo reconoce archivos que ya están en su lista de malware conocido"
+    private val pdfLimit = "En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo."
     private val sha = "0123456789abcdef".repeat(4)
     private val id = "123e4567-e89b-12d3-a456-426614174000"
 
@@ -300,6 +303,15 @@ class FilesScreensTest {
         assertEquals(listOf("notifications"), calls)
     }
 
+    /** The limit on PDFs is the next text after the honest limit. */
+    private fun assertPdfLimitFollows() {
+        val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+        val said = texts.map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
+        val limit = said.indexOfFirst { it.startsWith(honestLimit) }
+        assertTrue("$said", limit >= 0)
+        assertEquals(pdfLimit, said.getOrNull(limit + 1))
+    }
+
     @Test
     fun honest_limit_always_visible() {
         var screen by mutableIntStateOf(0)
@@ -314,10 +326,14 @@ class FilesScreensTest {
             }
         }
         text(honestLimit, substring = true)
+        text(pdfLimit)
+        assertPdfLimitFollows()
         for (i in 1..2) {
             screen = i
             rule.waitForIdle()
             lazy(honestLimit, substring = true)
+            lazy(pdfLimit).assertIsDisplayed()
+            assertPdfLimitFollows()
         }
         screen = 3
         rule.waitForIdle()
