@@ -12,7 +12,8 @@
 //!
 //! - **Danger from every reading** ([`Fault::Missed`]): the name as written is what a person copies
 //!   or a messaging app links, whatever is glued to it. With its host listed, the result is
-//!   «Peligro». So is what follows a sign or an escape inside the name ([`right_of`]).
+//!   «Peligro». So is what follows a sign or an escape inside the name ([`right_of`]). Of a host that
+//!   no list can have ([`has_no_suffix`]), it is only never good.
 //! - **Clean only from the whole** ([`Fault::CleanPiece`]): with nothing listed, no item that says
 //!   «Sin coincidencias» ends at a valid escape or at a sign UTS-46 maps or ignores. When the
 //!   escapes make the whole no host for the URL Standard, nobody opens it and its pieces are
@@ -27,8 +28,7 @@
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`, not `ph5%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
-//! - **A link longer than the limit is never clean** ([`Fault::Long`]), unless its host comes after a user with
-//!   breaks and has a sign with which no browser opens it ([`opens_nowhere`]).
+//! - **A link longer than the limit is never clean** ([`Fault::Long`]).
 //! - **The address of a contact's code** is one address: the same two halves hold for the name in it,
 //!   and a cut name is never clean ([`Fault::Field`]).
 //! - **The path says nothing about the host** ([`path_fault`]): when the host part is plain, the
@@ -440,6 +440,13 @@ pub fn www_pair_of(host: &str) -> Option<String> {
     }
 }
 
+/// The last label of `host` starts or ends with a hyphen (`www.-2`). The rules of host names do not allow it,
+/// so no suffix is written like that and no real site is there.
+pub fn has_no_suffix(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    last.starts_with('-') || last.ends_with('-')
+}
+
 /// The ways the check of `name` in `frame` breaks the rule. `listed` holds each reading asked
 /// about, with the lists that have it; `clean` are the lists that have nothing.
 pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLists) -> Vec<Fault> {
@@ -454,9 +461,13 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         .trim()
         .split(|c: char| c.is_whitespace() && !is_break(c));
     let joins = frame.is_link() || spans.count() == 1;
+    let host = host_of(name, frame, psl);
+    let is_no_site = host.as_deref().is_some_and(has_no_suffix);
+    let is_missed =
+        |report: &CheckReport| report.level != Level::Danger && (!is_no_site || is_good(report));
     for lists in listed {
         let report = check(lists, &text);
-        if report.level != Level::Danger {
+        if is_missed(&report) {
             out.push(Fault::Missed(match report.level {
                 Level::NoMatch if report.complete() => Instead::NoMatch,
                 Level::Empty if report.complete() => Instead::Empty,
@@ -464,11 +475,9 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
             }));
         }
     }
-    let host = host_of(name, frame, psl);
     // With a line break the link as written ends there, and it is short.
     let one_line = name.is_ascii() && !name.contains(is_break);
-    let unseen =
-        is_unseen(name, frame, &text) || frame.user.ends_with(is_break) && opens_nowhere(name);
+    let unseen = is_unseen(name, frame, &text);
     if frame.is_link() && frame.after == "/acceso" && one_line && !unseen {
         let limits = CheckLimits {
             link_bytes: 300,
@@ -504,7 +513,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
             let deadline = Instant::now() + Duration::from_secs(3600);
             check_qr(lists, &payload, deadline, &CheckLimits::default()).expect("a short code")
         };
-        if listed.iter().any(|l| read(l).level != Level::Danger) || cut && is_good(&read(clean)) {
+        if listed.iter().any(|l| is_missed(&read(l))) || cut && is_good(&read(clean)) {
             out.push(Fault::Field);
         }
     }
@@ -536,33 +545,6 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     }
     out.dedup();
     out
-}
-
-/// No browser opens `name`, at any length, and that is known by a sign in it, never because `parse_host`
-/// refuses it: some browsers open names that it refuses (`xn--a.test`). A `%` that starts no escape is one;
-/// so is, in the last label, an escape of a character that no host has, or one that is no text. An escaped
-/// space is not: a browser opens it as it is written. Nor is a sign under a combining mark.
-pub fn opens_nowhere(name: &str) -> bool {
-    let marks = marks(name);
-    let is_loose = |at: usize| {
-        !marks
-            .iter()
-            .any(|mark| (mark.start..mark.end).contains(&at))
-    };
-    if name.match_indices('%').any(|(at, _)| is_loose(at)) {
-        return true;
-    }
-    let last = name.rfind('.').map_or(0, |dot| dot + 1);
-    let mut marks = marks.iter().filter(|mark| mark.start >= last).peekable();
-    while let Some(mark) = marks.next() {
-        let next = marks.peek().filter(|next| next.start == mark.end);
-        let is_under = next.and_then(|next| next.text).is_some_and(is_mark);
-        let no_host = |c: char| c.is_ascii_control() || "%#/:<>?@[\\]^|".contains(c);
-        if mark.text.is_none_or(no_host) && !is_under {
-            return true;
-        }
-    }
-    false
 }
 
 /// The code of a contact whose address is `url`.

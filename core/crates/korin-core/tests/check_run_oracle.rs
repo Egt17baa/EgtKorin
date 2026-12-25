@@ -17,8 +17,8 @@ use korin_core::filter::MatchKind;
 #[path = "support/check_oracle.rs"]
 mod check_oracle;
 use check_oracle::{
-    Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, is_unseen, lists, opens_nowhere,
-    path_fault, right_of, www_pair_of,
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_no_suffix, host_of, is_unseen,
+    lists, path_fault, right_of, www_pair_of,
 };
 
 /// Where the character is written.
@@ -254,10 +254,10 @@ fn only_a_host_with_no_dot_goes_unseen_in_a_text_with_spaces() {
     assert!(r.issues.contains(&IssueCode::Unparsable), "{r:#?}");
 }
 
-/// A `%` that starts no escape makes no host after a user with breaks: no browser opens it, at any length, and
-/// the card is of the name before the `@`. So the oracle does not ask for it, and asks for every other name.
+/// The card is of the name before the `@`, and nobody read the link: whatever its name is, also one that no
+/// browser opens, it is never a good result.
 #[test]
-fn a_long_link_after_a_user_with_breaks_is_asked_for_only_if_its_name_may_open() {
+fn a_long_link_after_a_user_with_breaks_is_never_a_good_result() {
     let clean = lists([]);
     let frame = Frame {
         before: "\u{AB}",
@@ -275,26 +275,65 @@ fn a_long_link_after_a_user_with_breaks_is_asked_for_only_if_its_name_may_open()
         report.complete() && matches!(report.level, Level::NoMatch | Level::Empty)
     };
     let long = |name: &str| frame.text(name) + &"a".repeat(300);
-    // The first is an input of the fuzz target `check_url`. A real browser refuses each of them there.
+    // The first is an input of the fuzz target `check_url`.
     for name in [
-        "e%es", "e%25es", "e%7Ces", "e%5Ees", "e%3Ces", "e%3Ees", "e%3Aes", "e%40es", "e%5Bes",
-        "e%5Des", "e%2Fes", "e%5Ces", "e%3Fes", "e%23es", "e%00es", "e%09es", "e%7Fes", "e%ADes",
-    ] {
-        assert!(opens_nowhere(name), "{name}");
-        assert!(is_good(&long(name)), "{name}");
-        assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
-        assert_agrees(name);
-    }
-    for name in [
+        "e%es",
+        "e%25es",
+        "e%7Ces",
+        "e%5Ees",
+        "e%3Ces",
+        "e%3Ees",
+        "e%3Aes",
+        "e%40es",
+        "e%5Bes",
+        "e%5Des",
+        "e%2Fes",
+        "e%5Ces",
+        "e%3Fes",
+        "e%23es",
+        "e%00es",
+        "e%09es",
+        "e%7Fes",
+        "e%ADes",
         "phish.test",
         "e%2Ees",
         "ple",
         "xn--a.corto.test",
         "ph%7Cish.test",
     ] {
-        assert!(!opens_nowhere(name), "{name}");
         assert!(!is_good(&long(name)), "{name}");
         assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
+        assert_agrees(name);
+    }
+}
+
+/// No list has a site whose last label starts or ends with a hyphen: the oracle asks there only that the
+/// result is never good. With a suffix after it, the same writing is «Peligro».
+#[test]
+fn a_host_that_no_list_can_have_is_only_never_good() {
+    let clean = lists([]);
+    let frame = Frame {
+        before: "\u{1F517} \u{2192}",
+        scheme: "www.",
+        user: "",
+        after: "\u{770B}\u{770B}",
+    };
+    // The first is an input of the fuzz target `check_url`.
+    for (name, host, level) in [
+        ("-\n2", "www.-2", Level::Caution),
+        ("-\n2.test", "www.-2.test", Level::Danger),
+        ("phish-\n2.test", "www.phish-2.test", Level::Danger),
+        ("phish.te\nst", "www.phish.test", Level::Danger),
+    ] {
+        assert_eq!(has_no_suffix(host), level != Level::Danger, "{host}");
+        let listed = lists([(host, MatchKind::Exact)]);
+        let report = check(&listed, &frame.text(name));
+        assert_eq!(report.level, level, "{name:?}: {report:#?}");
+        assert!(
+            level == Level::Danger || !report.complete(),
+            "{name:?}: {report:#?}"
+        );
+        assert_eq!(faults(name, frame, &[&listed], &clean), [], "{name:?}");
     }
 }
 
