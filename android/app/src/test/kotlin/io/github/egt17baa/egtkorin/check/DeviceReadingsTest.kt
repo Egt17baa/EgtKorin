@@ -174,6 +174,101 @@ class DeviceReadingsTest {
         assertEquals("a text up to the edges", 1.0, whole ?: 0.0, 0.001)
     }
 
+    /** A screen with its status bar and [ink] below it, drawn at [at]. */
+    private fun screenWithBar(
+        ink: Random?,
+        at: Gray.Place = LINE,
+    ): Gray {
+        val bar = Random(9)
+        return Gray(
+            WIDTH,
+            HEIGHT,
+            IntArray(WIDTH * HEIGHT) {
+                val (x, y) = it % WIDTH to it / WIDTH
+                val inside = x in at.left until at.right && y in at.top until at.bottom
+                val dark = (y < BAR && bar.nextInt(4) == 0) || (inside && ink?.nextInt(4) == 0)
+                if (dark) 0 else 255
+            },
+        )
+    }
+
+    /** The control of round 4: a field that reaches the status bar, taken when its text was not drawn yet. */
+    @Test
+    fun a_blank_screen_with_a_status_bar_is_no_reference() {
+        val field = Gray.Place(0, 0, WIDTH, HEIGHT)
+        val blank = screenWithBar(null)
+        val drawn = screenWithBar(Random(5))
+        assertTrue("the whole field has something: the bar", SamePicture.likeness(blank, drawn, field) != null)
+        val text = listOf(DrawnScreen.Text(content = true, lines = listOf(LINE)))
+        assertFalse("nothing but the bar", DrawnScreen.has(text, blank))
+        assertTrue("the text", DrawnScreen.has(text, drawn))
+        val icon = screenWithBar(Random(5), Gray.Place(50, 28, 20, 10))
+        assertFalse("the start-up icon", DrawnScreen.has(text, icon))
+
+        fun first(vararg shots: Gray) =
+            DrawnScreen.firstStill(
+                shots.asSequence(),
+                { a, b -> a.pixels.contentEquals(b.pixels) },
+                { DrawnScreen.has(text, it) },
+            )
+        val other = screenWithBar(Random(6))
+        assertEquals("still, and blank or the icon", null, first(blank, blank, icon, icon))
+        assertEquals("drawn, and never still", null, first(blank, drawn, other, drawn))
+        assertEquals("drawn once", null, first(blank, drawn))
+        val last = screenWithBar(Random(5))
+        assertEquals("the second of two equal ones", last, first(blank, blank, icon, drawn, last, other))
+    }
+
+    @Test
+    fun the_content_must_be_drawn_and_without_it_every_text() {
+        val screen = screenWithBar(Random(5))
+        val (there, blank) = listOf(LINE) to listOf(Gray.Place(10, 28, 90, 8))
+
+        fun text(
+            content: Boolean,
+            lines: List<Gray.Place>,
+        ) = DrawnScreen.Text(content, lines)
+        assertTrue(DrawnScreen.has(listOf(text(true, there), text(false, blank)), screen))
+        assertFalse(DrawnScreen.has(listOf(text(true, blank), text(false, there)), screen))
+        assertFalse("one of its lines", DrawnScreen.has(listOf(text(true, there + blank)), screen))
+        assertTrue(DrawnScreen.has(listOf(text(false, there)), screen))
+        assertFalse(DrawnScreen.has(listOf(text(false, there), text(false, blank)), screen))
+        val noLine = listOf(text(true, emptyList()), text(false, there))
+        assertTrue("a text with no line says nothing", DrawnScreen.has(noLine, screen))
+        assertFalse("no line at all", DrawnScreen.has(listOf(text(true, emptyList())), screen))
+        assertFalse("no text", DrawnScreen.has(emptyList(), screen))
+        assertFalse("off the screen", DrawnScreen.has(listOf(text(true, listOf(Gray.Place(10, 35, 90, 8)))), screen))
+    }
+
+    @Test
+    fun the_lines_of_a_text_are_those_of_its_characters_that_are_visible() {
+        val bounds = Gray.Place(0, 0, 100, 40)
+
+        fun line(
+            top: Int,
+            count: Int = 3,
+        ) = List(count) { Gray.Place(10 + 5 * it, top, 5, 10) }
+        assertEquals(listOf(Gray.Place(10, 12, 15, 10)), DrawnScreen.linesOf(line(12), bounds))
+        val two = listOf(Gray.Place(10, 12, 15, 10), Gray.Place(10, 22, 10, 10))
+        assertEquals(two, DrawnScreen.linesOf(line(12) + line(22, 2), bounds))
+        assertEquals("half of it", listOf(Gray.Place(10, 35, 15, 5)), DrawnScreen.linesOf(line(35), bounds))
+        assertEquals("less than half", emptyList<Gray.Place>(), DrawnScreen.linesOf(line(36), bounds))
+        assertEquals("outside", emptyList<Gray.Place>(), DrawnScreen.linesOf(line(50), bounds))
+        assertEquals("no characters", emptyList<Gray.Place>(), DrawnScreen.linesOf(emptyList(), bounds))
+    }
+
+    /** With a reference that was not drawn nothing is told, for a control or a case; what was read stays written. */
+    @Test
+    fun a_look_against_a_screen_not_drawn_is_unread() {
+        for (look in listOf(ThumbnailLook(false, "x"), ThumbnailLook(true, "x"), ThumbnailLook(null, "why=y"))) {
+            assertEquals(look, look.against(drawn = true))
+            val told = look.against(drawn = false)
+            assertEquals(null, told.shows)
+            assertEquals("shows_text=unread why=screen_not_drawn ($look)", told.toString())
+            assertEquals("nothing_proven", told.withoutCover(shownBefore = false))
+        }
+    }
+
     @Test
     fun a_lookup_of_the_app_is_a_new_line_even_when_the_log_is_full() {
         // As `DnsQueryLog::dump` of Android's DnsResolver module writes it.
@@ -250,6 +345,10 @@ class DeviceReadingsTest {
     private companion object {
         const val WIDTH = 120
         const val HEIGHT = 40
+
+        /** The status bar's height, and the line of the text below it. */
+        const val BAR = 6
+        val LINE = Gray.Place(10, 12, 90, 10)
         const val LIB = "libkorin_jni.so"
     }
 }

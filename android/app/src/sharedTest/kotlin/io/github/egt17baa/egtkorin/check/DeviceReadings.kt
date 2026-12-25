@@ -61,6 +61,12 @@ internal class ThumbnailLook(
         }
 
     /**
+     * This look, compared with a picture of the screen that did not have its texts [drawn]: nothing was measured,
+     * whatever it says, and that stays in the detail. It fails the test, as a text seen would.
+     */
+    fun against(drawn: Boolean): ThumbnailLook = if (drawn) this else ThumbnailLook(null, "$NOT_DRAWN ($this)")
+
+    /**
      * What this look, taken without the cover, says of the version it was taken on; a «no» never says anything of the
      * cover. [shownBefore]: this version did show the text once, so a «no» is not explained either.
      */
@@ -75,6 +81,7 @@ internal class ThumbnailLook(
 
     companion object {
         private const val NO_FLAG = "why=there_was_no_flag"
+        private const val NOT_DRAWN = "why=screen_not_drawn"
 
         /** Of the [looks] of the images of one task, the one that counts: a text seen, or one not read, or none. */
         fun worstOf(looks: List<ThumbnailLook>): ThumbnailLook =
@@ -177,12 +184,66 @@ internal class Gray(
         }
     }
 
-    class Place(
+    data class Place(
         val left: Int,
         val top: Int,
         val width: Int,
         val height: Int,
+    ) {
+        val right get() = left + width
+        val bottom get() = top + height
+    }
+}
+
+/**
+ * When a picture of the screen may be what a thumbnail is compared with: a node exists before its text is drawn, and a
+ * picture taken in between shows the start-up icon or nothing (director §172.3).
+ */
+internal object DrawnScreen {
+    /** A text of the screen: whether it is [content] (not one of the app's fixed ones) and its own [lines]. */
+    class Text(
+        val content: Boolean,
+        val lines: List<Gray.Place>,
     )
+
+    /**
+     * The lines of a text by the places of its characters ([characters]), each cut to [bounds], what is visible of its
+     * node; one with less than half of its height there is left out: it may have nothing drawn in it.
+     */
+    fun linesOf(
+        characters: List<Gray.Place>,
+        bounds: Gray.Place,
+    ): List<Gray.Place> =
+        characters.groupBy { it.top to it.bottom }.values.mapNotNull { line ->
+            val left = maxOf(line.minOf { it.left }, bounds.left)
+            val right = minOf(line.maxOf { it.right }, bounds.right)
+            val (top, bottom) = maxOf(line[0].top, bounds.top) to minOf(line[0].bottom, bounds.bottom)
+            val enough = right > left && bottom > top && 2 * (bottom - top) >= line[0].height
+            if (enough) Gray.Place(left, top, right - left, bottom - top) else null
+        }
+
+    /**
+     * Whether [screen] has [texts] drawn: every line of the content, or of the fixed ones where there is no content.
+     * With no line to look at it is not drawn.
+     */
+    fun has(
+        texts: List<Text>,
+        screen: Gray,
+    ): Boolean {
+        val known = texts.filter { it.lines.isNotEmpty() }
+        val wanted = known.filter { it.content }.ifEmpty { known }
+        return wanted.isNotEmpty() && wanted.all { text -> text.lines.all { SamePicture.isDrawn(screen, it) } }
+    }
+
+    /**
+     * The first of [shots] that is the [same] as the one before it and is [drawn], or null if none is. [shots] ends by
+     * itself: it is what bounds the wait.
+     */
+    fun <T> firstStill(
+        shots: Sequence<T>,
+        same: (T, T) -> Boolean,
+        drawn: (T) -> Boolean,
+    ): T? = shots.zipWithNext().firstOrNull { (before, now) -> same(before, now) && drawn(now) }?.second
 }
 
 /** Whether a picture of a text is in another one of the same size, at its place or a little moved by the scaling. */
@@ -211,6 +272,12 @@ internal object SamePicture {
             .mapNotNull { (right, down) -> image.at(place, right, down) }
             .maxOfOrNull { if (range(it) < MIN_RANGE) 0.0 else correlation(reference, it) }
     }
+
+    /** Whether [screen] has something drawn at [place], as [likeness] asks of its reference. */
+    fun isDrawn(
+        screen: Gray,
+        place: Gray.Place,
+    ): Boolean = screen.at(place)?.let { range(it) >= MIN_RANGE } == true
 
     private fun range(pixels: IntArray): Int = if (pixels.isEmpty()) 0 else pixels.max() - pixels.min()
 

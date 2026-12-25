@@ -3210,15 +3210,27 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
   `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
   navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
-  todos los de esas clases se exige que la app no diga «Sin coincidencias»; la única excepción es el mismo nombre con dos
-  o más puntos finales; el registro da la versión del WebView y la cuenta de cada clase, y nombra los enlaces cuyo host no
-  sale en un informe que sí enseña otros, `host_not_shown`) y
-  `LiveScanEndToEndTest`.
+  todos los de esas clases se exige que la app no diga «Sin coincidencias»; el mismo nombre con dos o más puntos finales
+  sí puede tenerlo, porque la tarjeta lo enseña; el registro da la versión del WebView y la cuenta de cada clase, y nombra
+  los enlaces cuyo host no sale en un informe que sí enseña otros, `host_not_shown`, y los que tienen limpia la tarjeta de
+  otro host, con ese host, `other_host_clean`) y `LiveScanEndToEndTest`.
+- **«No hay enlaces que comprobar» y las excepciones de `HostParityTest`.** De cualquier enlace que Chromium abre, que no
+  haya enlaces cuenta como un resultado limpio, y es un fallo. Hay dos excepciones, cada una por el texto exacto del enlace
+  y por el host que le da Chromium (`AppAnswer` en `HostCorpus.kt`): `space_in_the_name`, diez enlaces con un espacio en el
+  nombre (`https://exa mple.test/`; once comparaciones, porque uno sale dos veces), solo si una tarjeta del informe de la
+  app es justo del nombre que sigue al último `%20`; y `only_a_dot`, un enlace cuyo host es solo un punto. Con otro signo
+  escapado en el host, un resultado limpio sigue siendo un fallo. Se exige además que el informe de
+  `http:⏎//[1:0:2:0:3:0%30:4:0]/` no esté completo si Chromium lo abre. Tres enlaces con los corchetes de una IPv6 en
+  ancho completo o escapados van en una lista aparte del corpus, para no cambiar las mutaciones de la semilla: el registro
+  da el host de Chromium de cada uno (`other_brackets`), y los que abra no pueden salir limpios ni sin enlaces.
 - **Cámara.** La clave `camera` de la matriz fija la cámara trasera de cada fila (`none` en la 36). Cambiar el permiso
   mata el proceso de la app, así que hay una ejecución por estado: `-e e2eCameraPhase ask|fixed|granted`. Leer un QR a
   través de la lente solo se prueba en un móvil real; `virtual_scene_qr_attempt` (37.0) es un intento que nunca da rojo.
 - **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el
-  texto comprobado: compara cada texto con su imagen en pantalla. La app protege todas esas pantallas, así que un
+  texto comprobado: compara cada texto con su imagen en pantalla. Esa captura, la del control y la de cada caso, solo vale
+  cuando el texto ya está dibujado en ella (se miran sus propias líneas: el campo entero llega a la barra de estado) y dos
+  seguidas son iguales; si no lo están en 10 s, la medida es «unread» con `why=screen_not_drawn`. La app protege todas
+  esas pantallas, así que un
   «yes» es un fallo, sale también como aviso y se escribe siempre como «yes», aunque el control (la miniatura de la
   otra app) no enseñe su texto; un «no» con el control malo es «unread», y un «unread» también es un fallo: no se
   midió nada. `fixed_seen` da los nombres de los textos fijos de la app que se ven y `content_seen` cuántos hay de los

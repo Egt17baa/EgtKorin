@@ -6,9 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.E2e
@@ -26,16 +29,21 @@ import kotlin.math.abs
  * «unread» too ([assertNothingSeen]). The log names the app's own texts that were seen and only counts the others.
  */
 internal object RecentsThumbnail {
-    /** The screen now and where its texts are. */
+    /** The screen now and where its texts are; [drawn]: they were seen drawn in it, and it was still ([frame]). */
     class Frame(
         val screen: Bitmap?,
         val texts: List<Text>,
+        val drawn: Boolean = false,
     )
 
-    /** Where a text is, and the name of the app's own text it is, or null: the content. */
-    class Text(
+    /**
+     * Where a text is, and the name of the app's own text it is, or null: the content. [lines]: where its own lines
+     * are, which in a text field is less than its place.
+     */
+    data class Text(
         val place: Rect,
         val fixed: String?,
+        val lines: List<Gray.Place>,
     )
 
     /**
@@ -59,15 +67,72 @@ internal object RecentsThumbnail {
         R.string::class.java.fields.associate { context.getString(it.getInt(null)) to it.name }
     }
 
+    /**
+     * The screen as the reference of a thumbnail, for a control and a case alike: the first picture that has the
+     * texts drawn in it and is equal to the one before ([DrawnScreen]), for [DRAWN_MS] at most. If there is none, the
+     * last one, not [Frame.drawn]: its thumbnail is then unread ([ThumbnailLook.against]).
+     */
     fun frame(ui: CheckUi): Frame {
+        val deadline = SystemClock.elapsedRealtime() + DRAWN_MS
+        var last = shot(ui)
+        val shots =
+            sequence {
+                yield(last)
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(SHOT_MS)
+                    last = shot(ui)
+                    yield(last)
+                }
+            }
+        val still = DrawnScreen.firstStill(shots, ::same, ::hasItsTexts) ?: return last
+        return Frame(still.screen, still.texts, drawn = true)
+    }
+
+    private fun shot(ui: CheckUi): Frame {
         val texts =
             ui.nodes().filter { !it.bounds.isEmpty }.mapNotNull { node ->
                 val text = node.text?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                Text(node.bounds, SeenTexts.nameOf(text, fixedNames))
+                Text(node.bounds, SeenTexts.nameOf(text, fixedNames), linesOf(node, text))
             }
         val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         return Frame(screen?.copy(Bitmap.Config.ARGB_8888, false), texts)
     }
+
+    private fun same(
+        before: Frame,
+        now: Frame,
+    ): Boolean = now.screen != null && before.screen?.sameAs(now.screen) == true && before.texts == now.texts
+
+    private fun hasItsTexts(frame: Frame): Boolean {
+        val screen = frame.screen ?: return false
+        return DrawnScreen.has(frame.texts.map { DrawnScreen.Text(it.fixed == null, it.lines) }, gray(screen))
+    }
+
+    /**
+     * Where the lines of [text] are, by its characters as Android gives them to an accessibility service. Where it
+     * gives none, the place of the node, but none for a text field: its place is more than its text, up to the status
+     * bar.
+     */
+    @Suppress("DEPRECATION") // getParcelableArray with a class needs API 33.
+    private fun linesOf(
+        node: ScreenNode,
+        text: String,
+    ): List<Gray.Place> {
+        val key = AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
+        val asked = Bundle()
+        asked.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
+        asked.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, text.length)
+        val given = if (node.info.refreshWithExtraData(key, asked)) node.info.extras.getParcelableArray(key) else null
+        val characters = given.orEmpty().filterIsInstance<RectF>().map { at -> placeOf(Rect().also(at::roundOut)) }
+        val bounds = placeOf(node.bounds)
+        return when {
+            characters.isNotEmpty() -> DrawnScreen.linesOf(characters, bounds)
+            node.info.isEditable -> emptyList()
+            else -> listOf(bounds)
+        }
+    }
+
+    private fun placeOf(at: Rect) = Gray.Place(at.left, at.top, at.width(), at.height())
 
     /** The task of the activity whose class name ends in [activity], as `dumpsys activity` lists it; null if none. */
     fun taskOf(activity: String): Int? =
@@ -139,16 +204,18 @@ internal object RecentsThumbnail {
         rightBefore()
         E2e.shell("input keyevent KEYCODE_HOME")
         val images = if (left.isEmpty()) awaitImages(task) else emptyMap()
-        return when {
-            // `-a` lists the folder itself: without it the folder was not read.
-            "." !in listing -> Taken(unread("why=folder_not_readable"))
+        val look =
+            when {
+                // `-a` lists the folder itself: without it the folder was not read.
+                "." !in listing -> unread("why=folder_not_readable")
 
-            left.isNotEmpty() -> Taken(unread("why=old_thumbnail_not_removed"))
+                left.isNotEmpty() -> unread("why=old_thumbnail_not_removed")
 
-            images.isEmpty() -> Taken(noNewThumbnail(task, before))
+                images.isEmpty() -> noNewThumbnail(task, before)
 
-            else -> Taken(ThumbnailLook.worstOf(images.values.map { look(it, frame) }), images.keys.toList())
-        }
+                else -> ThumbnailLook.worstOf(images.values.map { look(it, frame) })
+            }
+        return Taken(look.against(frame.drawn), images.keys.toList())
     }
 
     /** The images of [task] there are now, in the folder or one level down. */
@@ -237,8 +304,7 @@ internal object RecentsThumbnail {
                 .map { it.fixed to scaled(it.place, scale) }
                 .filter { (_, place) -> place.intersect(edges) }
                 .mapNotNull { (fixed, at) ->
-                    val place = Gray.Place(at.left, at.top, at.width(), at.height())
-                    SamePicture.likeness(same, there, place)?.let { fixed to it }
+                    SamePicture.likeness(same, there, placeOf(at))?.let { fixed to it }
                 }
         val seen = likeness.filter { (_, like) -> like >= SamePicture.SEEN }.map { (fixed, _) -> fixed }
         return when {
@@ -296,6 +362,10 @@ internal object RecentsThumbnail {
     private const val FOLDERS_ROOT = "/data/system_ce /data/system_de /data/system"
     private const val KEPT = "/data/local/tmp/egtkorin-recents"
     private const val PNG_QUALITY = 100
+    private const val DRAWN_MS = 10_000L
+
+    /** Short of the half second that a text field's cursor is on, and off. */
+    private const val SHOT_MS = 100L
     private const val WAIT_MS = 20_000L
     private const val POLL_MS = 1_000L
     private const val MAX_SKEW = 0.05f
