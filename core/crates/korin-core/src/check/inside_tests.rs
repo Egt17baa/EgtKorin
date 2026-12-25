@@ -394,6 +394,10 @@ fn a_sign_under_a_combining_mark_is_a_doubt_right_under_a_suffix_too() {
             let link = format!("https://a.test/r?u={}", escaped(&value, 1));
             assert_eq!(hosts(&link), (vec!["good.test".into()], true), "{value:?}");
         }
+        // And above a number, which without one of them is a date or a version.
+        let value = format!("https://good.test{sign}\u{301}a.12");
+        let link = format!("https://a.test/r?u={}", escaped(&value, 1));
+        assert_eq!(hosts(&link), (vec!["good.test".into()], true), "{value:?}");
     }
 }
 

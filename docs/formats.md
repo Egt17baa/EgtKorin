@@ -1418,8 +1418,9 @@ Siempre estas claves, en este orden, y ninguna más:
     (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
     que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un
     navegador o como un texto; y un `%XX` que sigue en el host tras la tercera lectura. Uno que el estándar rechaza
-    por un signo que ningún host lleva no dice nada, ni uno cuya última etiqueta es un número: es una dirección o
-    nada (`https://b.test+Mañana+12.09.2026`). Es una duda, en cambio, si lo que falla son sus letras y acaba como un
+    por un signo que ningún host lleva no dice nada, ni uno cuya última etiqueta es un número en cifras ASCII: es una
+    dirección o nada (`https://b.test+Mañana+12.09.2026`). Con otras cifras (`２０２６.１２.２５`) sí es una duda,
+    aunque ningún navegador lo abra. Es una duda, en cambio, si lo que falla son sus letras y acaba como un
     nombre (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección
     IPv6 (`https://[::01.2.3.4]`), si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él
     (`|` y U+0301), o si, sin un blanco, tiene un `%XX` que solo lo es al cambiar sus caracteres (`https://b％2Etest`,
@@ -1520,7 +1521,8 @@ Siempre estas claves, en este orden, y ninguna más:
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
     Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: Chromium
     abre algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
-    Sin una `@`, que la norma lo rechace no añade ninguna duda (`https://tienda.test⏎100%`, en un texto).
+    Sin una `@`, que la norma lo rechace no añade ninguna duda (`https://tienda.test⏎100%`, en un texto), salvo si lleva un
+    escape que solo está tras el cambio de UTS-46 (más abajo).
     En un texto con espacios, la regla solo vale si ese host es una dirección IP, escrita como sea
     (`Entra en https://banco.test⇥@⏎0x7f.1`). **Una dirección IPv6** se reconoce por su forma: entre los
     corchetes hay `::` o seis `:` o más, y solo los signos que puede llevar una (cifras hexadecimales, `:`, `.` y `x`). Se
@@ -1543,7 +1545,10 @@ Siempre estas claves, en este orden, y ninguna más:
     En esos mismos dos sitios es una duda, sin tarjeta, **un host con un escape que solo está tras el cambio de UTS-46**: un `%` y
     dos cifras hexadecimales, y al menos uno de los tres signos escrito con otro carácter. Chromium hace de `％` (U+FF05) y
     de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. No lo es un
-    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`).
+    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`). Un salto no es un espacio: un navegador lo quita, y
+    un porcentaje en la línea que sigue a un enlace es también una duda si sin los saltos, y antes del primer espacio, le siguen
+    dos signos que valen como cifras hexadecimales (`https://tienda.test⏎50％de descuento`, `https://tienda.test⏎50％⏎30日`),
+    aunque nadie abra nada ahí.
     Quedan estos enlaces de los que ninguna tarjeta dice el host que se
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
@@ -1561,6 +1566,10 @@ Siempre estas claves, en este orden, y ninguna más:
     - una dirección IPv6, un número o un nombre con `％` tras un usuario con espacios, si el texto no empieza por el enlace:
       `Entra en https://ana maria@[::1]/`. En estos cuatro, un programa que hace enlaces de un texto se para en el espacio o
       en el salto: solo llega quien lo copia y lo pega;
+    - en un texto, un host que un salto corta tras un usuario con espacios: solo se lee lo que va tras el salto. De
+      `https://good.test @cor⏎to.test/x` un navegador abre `corto.test`, y el informe es completo, con una tarjeta de `to.test`. Un
+      mensaje que nombra una cuenta y sigue en otra línea se escribe igual (`https://good.test @tienda⏎www.tienda.test`). Si
+      `corto.test` está en una lista de peligro, sí se encuentra;
     - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
       dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si es una dirección declarada (§ Contenido
       de un QR). Ninguno de los lectores que se han mirado abre ese texto: solo una persona que lo pegue entero en
