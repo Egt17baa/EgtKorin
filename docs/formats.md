@@ -1071,6 +1071,9 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 
 Límite: un escape que solo sale tras tres lecturas seguidas (`https://a.test/phish=%0A%3D0A2Etest`,
 `https://a.test/phish.␍=0A =20test`) no es una de estas formas; ninguno de los lectores mirados lo abre así.
+En un QR que no es una tarjeta, un escape cortado entre sus dos cifras por un pliegue, en un texto que mezcla dos finales
+de línea distintos (CR solo y LF), puede leerse de una manera que nadie busca. Ninguno de los lectores mirados lee así un
+enlace o un texto.
 
 «A la vista» es sin los caracteres hasta el espacio ni los de U+007F a U+009F, sin distinguir mayúsculas y con las
 cuatro letras que Java toma por una de ASCII (`İ`, `ı`, `ſ` y el signo kelvin). El coste se acepta: los contactos con
