@@ -47,7 +47,7 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
-import io.github.egt17baa.egtkorin.files.Told
+import io.github.egt17baa.egtkorin.files.toldOf
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -433,7 +433,7 @@ class PickedResultScreenTest {
                 vm.state.value.messages
                     .last(),
             )
-            val said = Told(listOf("medio.apk", "factura.apk"))
+            val said = toldOf("medio.apk", "factura.apk")
             assertEquals(said, vm.state.value.notices.leftBehind)
             vm.closeNotices(NoticeKind.LEFT_BEHIND, said)
             testScheduler.advanceUntilIdle()
@@ -472,7 +472,7 @@ class PickedResultScreenTest {
                     calls += "settle"
                     if (calls.size == 1) behind += "medio.apk"
                 },
-                notices = { Notices(leftBehind = Told(behind.toList())) },
+                notices = { Notices(leftBehind = toldOf(*behind.toTypedArray())) },
                 closeNotices = { _, told -> behind -= told.names.toSet() },
             ),
             StandardTestDispatcher(testScheduler),

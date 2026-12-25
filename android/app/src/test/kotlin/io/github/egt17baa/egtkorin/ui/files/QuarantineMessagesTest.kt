@@ -16,7 +16,7 @@ import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.QuarantineNotices
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
-import io.github.egt17baa.egtkorin.files.Told
+import io.github.egt17baa.egtkorin.files.toldOf
 import io.github.egt17baa.egtkorin.ui.QuarantineRoute
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -175,7 +175,7 @@ class QuarantineMessagesTest {
                 delete = { error("not used") },
                 saveAs = { id, _ ->
                     if (id == ONE) error("made up")
-                    notices().tell(NoticeKind.LEFT_BEHIND, "half.apk")
+                    notices().tell(NoticeKind.LEFT_BEHIND, "half.apk", "half.apk")
                     SaveAsOutcome(null, null)
                 },
                 notices = notices()::read,
@@ -342,7 +342,7 @@ class QuarantineMessagesTest {
     /** Whatever the screen asks: opening it, a restore, a delete or a «Guardar como», answered or not, says it. */
     @Test
     fun a_file_left_outside_is_said_whoever_found_it_and_once() {
-        fun tell(name: String) = notices().tell(NoticeKind.LEFT_BEHIND, name)
+        fun tell(name: String) = notices().tell(NoticeKind.LEFT_BEHIND, name, name)
         tell("at-start.apk")
         val sources =
             QuarantineSources(
@@ -366,7 +366,7 @@ class QuarantineMessagesTest {
         val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
 
         fun said(name: String) {
-            val told = Told(listOf(name))
+            val told = toldOf(name)
             assertEquals(told, vm.state.value.notices.leftBehind)
             vm.closeNotices(NoticeKind.LEFT_BEHIND, told)
             assertEquals(Notices(), vm.state.value.notices)
@@ -391,8 +391,8 @@ class QuarantineMessagesTest {
     @Test
     fun the_card_of_a_file_left_outside_stays_true_and_is_said_until_closed() {
         val rows = MutableStateFlow(listOf(held(ONE)))
-        notices().tell(NoticeKind.LEFT_BEHIND, "a.apk")
-        notices().tell(NoticeKind.STILL_IN_PLACE, "b.apk")
+        notices().tell(NoticeKind.LEFT_BEHIND, "a.apk", "a.apk")
+        notices().tell(NoticeKind.STILL_IN_PLACE, "b.apk", "b.apk")
 
         fun process(): QuarantineViewModel {
             val sources =
@@ -420,9 +420,9 @@ class QuarantineMessagesTest {
         assertTrue(drawn("comprobar o borrar: a.apk."))
         assertFalse(drawn("sigue en la cuarentena"))
 
-        notices().tell(NoticeKind.LEFT_BEHIND, "c.apk")
-        vm.closeNotices(NoticeKind.LEFT_BEHIND, Told(listOf("a.apk")))
-        val rest = Notices(Told(listOf("c.apk")), Told(listOf("b.apk")))
+        notices().tell(NoticeKind.LEFT_BEHIND, "c.apk", "c.apk")
+        vm.closeNotices(NoticeKind.LEFT_BEHIND, toldOf("a.apk"))
+        val rest = Notices(toldOf("c.apk"), toldOf("b.apk"))
         assertEquals(rest, vm.state.value.notices)
         assertEquals(rest, process().state.value.notices)
     }
@@ -435,11 +435,11 @@ class QuarantineMessagesTest {
                 rows = MutableStateFlow(emptyList()),
                 restore = { error("not used") },
                 delete = { error("not used") },
-                notices = { Notices(Told(listOf("a.apk"))) },
+                notices = { Notices(toldOf("a.apk")) },
                 closeNotices = { _, _ -> throw IOException("made up") },
             )
         val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
-        vm.closeNotices(NoticeKind.LEFT_BEHIND, Told(listOf("a.apk")))
+        vm.closeNotices(NoticeKind.LEFT_BEHIND, toldOf("a.apk"))
         assertEquals(0, vm.state.value.notices.leftBehind.count)
         vm.show(null)
         vm.show(null)
@@ -449,7 +449,7 @@ class QuarantineMessagesTest {
     /** Past the bound, or with a name that cannot be read: how many there are, and that not all are named. */
     @Test
     fun notices_without_a_name_are_counted_on_the_card() {
-        val state = QuarantineScreenState(loaded = true, notices = Notices(Told(listOf("a.apk", "b.apk"), more = 5)))
+        val state = QuarantineScreenState(loaded = true, notices = Notices(toldOf("a.apk", "b.apk", more = 5)))
         rule.setContent { AuroraTheme { QuarantineScreen(state) } }
         assertTrue(drawn("7 restauraciones no terminaron."))
         assertTrue(drawn("comprobar o borrar: a.apk, b.apk, …. No las abras."))

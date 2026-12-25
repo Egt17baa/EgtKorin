@@ -2335,11 +2335,15 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal, renombrado, carpeta)
     **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
     tarjeta, y solo lo que esa tarjeta decía. Si la app muere antes de que se lean, el proceso siguiente los dice; si
-    muere entre el aviso y la fila, se dicen una vez (el mismo nombre y tipo no se repite) y, como mucho, cuando ya no
+    muere entre el aviso y la fila, se dicen una vez (el mismo archivo y tipo no se repite) y, como mucho, cuando ya no
     hay nada ahí. Si no se puede guardar el aviso, la fila se queda como está y la recuperación siguiente lo intenta otra
-    vez. El archivo guarda solo lo que dice la tarjeta (tipo y nombre, sin carpeta), hasta 100 nombres; a partir de ahí
+    vez. Cada línea guarda el tipo, el nombre y una clave que ninguna tarjeta enseña (la ruta, o la URI del documento):
+    solo ella dice si dos avisos son del mismo archivo, así que dos archivos del mismo nombre en dos carpetas son dos
+    avisos y cerrar uno no quita el otro. Hasta 100 nombres; a partir de ahí
     solo sube el número, que se dice («…» en lugar de los nombres). Dañado, no cierra la app ni tapa la cuarentena: se
-    dice lo que se puede leer, y una línea sin nombre legible se cuenta.
+    dice lo que se puede leer, y una línea sin nombre legible se cuenta. Si el archivo está y no se puede leer, cerrar
+    una tarjeta no borra nada (vuelve a salir), y el aviso siguiente lo empieza de nuevo y añade una copia sin nombre
+    («…») por lo que pudiera decir.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin

@@ -38,9 +38,9 @@ import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.RestoreResult
-import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.files.toldOf
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
@@ -741,7 +741,7 @@ class FilesScreensTest {
                 loaded = true,
                 busy = true,
                 items = listOf(item(QuarantineReason.KNOWN_MALWARE, QuarantineOrigin.PICKED)),
-                notices = Notices(leftBehind = Told(listOf("factura.pdf"))),
+                notices = Notices(leftBehind = toldOf("factura.pdf")),
             ),
         )
         lazy("que EgtKorin no ha podido comprobar o borrar: factura.pdf", substring = true)

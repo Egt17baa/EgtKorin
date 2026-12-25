@@ -178,7 +178,7 @@ class SaveAsRestoreTest {
             q::restoreTo,
             documents,
             q::storedFile,
-            { notices().tell(NoticeKind.LEFT_BEHIND, it) },
+            { name, uri -> notices().tell(NoticeKind.LEFT_BEHIND, name, uri.toString()) },
             callBudgetMs = SAVE_BUDGET_MS,
             lookBudgetMs = SAVE_BUDGET_MS,
             syncFolder = ::syncFolder,
@@ -376,7 +376,7 @@ class SaveAsRestoreTest {
                 },
                 documents,
                 { error("never looked at") },
-                { error("nothing to tell") },
+                { _, _ -> error("nothing to tell") },
                 callBudgetMs = SAVE_BUDGET_MS,
                 syncFolder = ::syncFolder,
             )
@@ -545,6 +545,22 @@ class SaveAsRestoreTest {
         assertTrue(runBlocking { quarantine.delete(ID) })
         assertEquals(CONTENT, textOf(document))
         assertTrue(dao.rows.value.isEmpty())
+    }
+
+    /** Two documents that their provider gives no name are two notices; the same one told again is still one. */
+    @Test
+    fun two_documents_without_a_name_are_both_said() {
+        heldPicked()
+        val row = dao.rows.value.getValue(ID)
+        journal.mkdirs()
+        repeat(2) {
+            for (id in listOf("one", "two")) {
+                dao.rows.value += id to row.copy(id = id)
+                File(journal, id).writeText("written\ncontent://made.up.test/document/$id\n")
+            }
+            runBlocking { saveAs().settle() }
+            assertEquals(listOf("", ""), told())
+        }
     }
 
     /** The document that an earlier restore left is chosen again: never written over. Another one is restored into. */

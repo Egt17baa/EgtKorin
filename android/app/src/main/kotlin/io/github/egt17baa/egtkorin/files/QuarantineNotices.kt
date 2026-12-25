@@ -23,12 +23,19 @@ enum class NoticeKind(
     STILL_IN_PLACE("still-in-place"),
 }
 
-/** The notices of one kind: the files' [names], and how many [more] there are without their name. */
+/** A file of a notice: the [name] that the card says, and the [key] that tells it from another one, never shown. */
+data class NoticeFile(
+    val name: String,
+    val key: String = "",
+)
+
+/** The notices of one kind: the [files], and how many [more] there are without their name. */
 data class Told(
-    val names: List<String> = emptyList(),
+    val files: List<NoticeFile> = emptyList(),
     val more: Int = 0,
 ) {
-    val count: Int get() = names.size + more
+    val names: List<String> get() = files.map { it.name }
+    val count: Int get() = files.size + more
 }
 
 /** Every notice that the user has not closed. */
@@ -39,20 +46,22 @@ data class Notices(
 
 /**
  * The notices of the quarantine, kept in [file] until the user closes them: written whole and synced before the row
- * that they come from changes, so a process that dies never takes one with it. It holds only what the cards show: the
- * kind and the file's name, one per line, the same one once. Past [MAX_NAMED] only their number goes up.
+ * that they come from changes, so a process that dies never takes one with it. One per line: the kind, the file's name
+ * and its key (its path, or its document's URI), which no card shows and which alone says whether two are the same: it
+ * is kept once. Past [MAX_NAMED] only their number goes up.
  *
  * A damaged file never stops anything: what can be read is said, and a line of a known kind whose name cannot be read
- * is counted. One that cannot be read at all says nothing, and the next notice starts it over: refusing it would leave
- * the quarantine's rows half way for ever.
+ * is counted. One that is there and cannot be read at all says nothing, closing a card leaves it alone, and the next
+ * notice starts it over, with one more that has no name for what it may have said: refusing it would leave the
+ * quarantine's rows half way for ever.
  */
 class QuarantineNotices(
     private val file: File,
     private val syncFolder: (File) -> Unit = ::syncFolderBestEffort,
 ) {
-    /** The names, encoded, and the number of the others, by kind. */
+    /** The files, their name and key encoded, and the number of the others, by kind. */
     private class Kept(
-        val names: MutableList<Pair<NoticeKind, String>> = mutableListOf(),
+        val files: MutableList<Pair<NoticeKind, NoticeFile>> = mutableListOf(),
         val more: MutableMap<NoticeKind, Int> = mutableMapOf(),
     ) {
         fun count(
@@ -63,53 +72,70 @@ class QuarantineNotices(
         }
     }
 
-    /** Keeps that [kind] is to be said of the file [name]. Throws if it could not be stored: then nothing changed. */
+    /**
+     * Keeps that [kind] is to be said of the file [name], unless it is already to be said of the one with this [key].
+     * Throws if it could not be stored: then nothing changed.
+     */
     @Synchronized
     fun tell(
         kind: NoticeKind,
         name: String,
+        key: String,
     ) {
-        val kept = load()
-        val notice = kind to URLEncoder.encode(name, UTF_8)
-        if (notice in kept.names) return
-        if (kept.names.size < MAX_NAMED) kept.names += notice else kept.count(kind, 1)
+        val kept =
+            try {
+                load()
+            } catch (e: IOException) {
+                safeLog("quarantine: notices unreadable, started over", e)
+                Kept().apply { count(NoticeKind.LEFT_BEHIND, 1) }
+            }
+        val file = NoticeFile(URLEncoder.encode(name, UTF_8), URLEncoder.encode(key, UTF_8))
+        if (kept.files.any { (k, f) -> k == kind && f.key == file.key }) return
+        if (kept.files.size < MAX_NAMED) kept.files += kind to file else kept.count(kind, 1)
         store(kept)
     }
 
     /** What is to be said now. It never throws. */
     @Synchronized
     fun read(): Notices {
-        val kept = load()
+        val kept =
+            try {
+                load()
+            } catch (e: IOException) {
+                safeLog("quarantine: notices unreadable", e)
+                Kept()
+            }
 
+        // The key stays as it is stored: it is only compared, so a damaged one hides no name.
         fun told(kind: NoticeKind) =
             Told(
-                kept.names.filter { it.first == kind }.map { URLDecoder.decode(it.second, UTF_8) },
+                kept.files.filter { it.first == kind }.map { (_, f) ->
+                    f.copy(name = URLDecoder.decode(f.name, UTF_8))
+                },
                 kept.more[kind] ?: 0,
             )
         return Notices(told(NoticeKind.LEFT_BEHIND), told(NoticeKind.STILL_IN_PLACE))
     }
 
-    /** The user closed the card of [kind] that said [told]: only that goes. Throws if it could not be stored. */
+    /**
+     * The user closed the card of [kind] that said [told]: only that goes. Throws if it could not be stored, or if what
+     * is kept cannot be read: then nothing goes.
+     */
     @Synchronized
     fun close(
         kind: NoticeKind,
         told: Told,
     ) {
         val kept = load()
-        kept.names -= told.names.map { kind to URLEncoder.encode(it, UTF_8) }.toSet()
+        kept.files -= told.files.map { kind to it.copy(name = URLEncoder.encode(it.name, UTF_8)) }.toSet()
         kept.count(kind, -told.more)
         store(kept)
     }
 
+    /** What [file] holds: nothing if there is none. Throws if it is there and cannot be read. */
     private fun load(): Kept {
         val kept = Kept()
-        val lines =
-            try {
-                if (file.exists()) file.readLines(Charsets.UTF_8) else emptyList()
-            } catch (e: IOException) {
-                safeLog("quarantine: notices unreadable", e)
-                emptyList()
-            }
+        val lines = if (file.exists()) file.readLines(Charsets.UTF_8) else emptyList()
         for (line in lines) {
             val kind = NoticeKind.entries.firstOrNull { line.startsWith(it.mark) } ?: continue
             val rest = line.removePrefix(kind.mark)
@@ -119,11 +145,17 @@ class QuarantineNotices(
                     ?.drop(1)
                     ?.toIntOrNull()
                     ?.takeIf { it > 0 }
-            val name = rest.takeIf { it.startsWith(NAMED) }?.drop(1)?.takeIf(::decodes)
+            // Without a key: a line of the first form, which had only the name.
+            val named =
+                rest
+                    .takeIf { it.startsWith(NAMED) }
+                    ?.drop(1)
+                    ?.let { NoticeFile(it.substringBefore(NAMED), it.substringAfter(NAMED, "")) }
+                    ?.takeIf { decodes(it.name) }
             when {
                 more != null -> kept.count(kind, more)
-                name == null -> kept.count(kind, 1)
-                kind to name !in kept.names -> kept.names += kind to name
+                named == null -> kept.count(kind, 1)
+                kind to named !in kept.files -> kept.files += kind to named
             }
         }
         return kept
@@ -138,13 +170,13 @@ class QuarantineNotices(
 
     private fun store(kept: Kept) {
         val more = kept.more.filterValues { it > 0 }
-        if (kept.names.isEmpty() && more.isEmpty()) {
+        if (kept.files.isEmpty() && more.isEmpty()) {
             if (!file.delete() && file.exists()) throw IOException("notices not deleted")
             file.parentFile?.let(syncFolder)
             return
         }
         val lines =
-            kept.names.map { (kind, name) -> kind.mark + NAMED + name } +
+            kept.files.map { (kind, f) -> kind.mark + NAMED + f.name + if (f.key.isEmpty()) "" else NAMED + f.key } +
                 more.map { (kind, n) -> kind.mark + MORE + n }
         writeDurably(file, lines.joinToString("\n", postfix = "\n"), syncFolder)
     }

@@ -225,8 +225,8 @@ class QuarantineCrashTest {
             assertNull(world.state())
             assertEquals(listOf("a.apk"), world.toldInPlace)
             world.process().recover()
-            assertEquals("once", Told(listOf("a.apk")), world.notices().read().stillInPlace)
-            world.notices().close(NoticeKind.STILL_IN_PLACE, Told(listOf("a.apk")))
+            assertEquals("once", listOf("a.apk"), world.toldInPlace)
+            world.notices().close(NoticeKind.STILL_IN_PLACE, world.notices().read().stillInPlace)
             assertTrue(world.toldInPlace.isEmpty())
             assertEquals(listOf(CONTENT), world.outside())
         }
@@ -304,6 +304,35 @@ class QuarantineCrashTest {
                 again.dao.rows.value
                     .mapValues { it.value.state }
             assertEquals("held once", mapOf("id2" to QuarantineState.HELD), states)
+        }
+
+    /** Two files of one name in two folders are two notices, though told again before their rows changed. */
+    @Test
+    fun two_files_of_the_same_name_in_two_folders_are_both_said() =
+        runBlocking {
+            val world = World()
+            assertTrue(world.move() is MoveResult.Moved)
+            val held = checkNotNull(world.dao.get(ID))
+            val folders = listOf("Download", "Documents").map { File(world.shared, it).apply { mkdirs() } }
+            repeat(2) {
+                for (folder in folders) {
+                    val file = File(folder, "a.apk").apply { writeText(CONTENT) }
+                    val moving = held.copy(id = "m-$folder".replace('/', '-'), state = QuarantineState.MOVING)
+                    world.dao.upsert(moving.copy(storedName = moving.id + ".q", originalDir = folder.path))
+                    world.dao.upsert(
+                        held.copy(
+                            id = "r-$folder".replace('/', '-'),
+                            state = QuarantineState.RESTORING,
+                            restoreTarget = file.path,
+                            restoreDev = 1,
+                            restoreIno = 1,
+                        ),
+                    )
+                }
+                world.process().recover()
+                assertEquals(listOf("a.apk", "a.apk"), world.toldInPlace)
+                assertEquals(listOf("a.apk", "a.apk"), world.told)
+            }
         }
 
     /** The recovery could not take the original away: the move is undone, and the file is where it was. */

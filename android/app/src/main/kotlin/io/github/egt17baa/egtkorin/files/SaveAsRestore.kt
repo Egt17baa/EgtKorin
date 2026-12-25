@@ -147,8 +147,8 @@ class SaveAsRestore(
     private val restoreTo: suspend (String, Uri, DocumentWrite) -> RestoreResult,
     private val documents: SaveAsDocuments,
     private val held: (QuarantineEntity) -> File,
-    /** Stores that the document of this name may have been left behind; throws if it could not. */
-    private val tell: (String) -> Unit,
+    /** Stores that the document of this name and URI may have been left behind; throws if it could not. */
+    private val tell: (String, Uri) -> Unit,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The document's provider is another app's: its calls run here, with a deadline (review of Task 24, I1). */
     private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-save-as-documents"),
@@ -214,13 +214,16 @@ class SaveAsRestore(
             }
             val name = nameOf(document)
             // Not told: its entry stays, and the next settle tells it.
-            if (!stays || told(name ?: recordedName)) forget(entry) else settledOnce = false
+            if (!stays || told(name ?: recordedName, document)) forget(entry) else settledOnce = false
             SaveAsOutcome(result, name)
         }
 
-    private fun told(name: String): Boolean =
+    private fun told(
+        name: String,
+        document: Uri,
+    ): Boolean =
         try {
-            tell(name)
+            tell(name, document)
             true
         } catch (e: IOException) {
             safeLog("save as: document left behind not told", e)
@@ -257,7 +260,7 @@ class SaveAsRestore(
             forget(entry)
             return true
         }
-        val (_, name, mark) = parsed
+        val (document, name, mark) = parsed
         return when (row(entry.name)?.state) {
             // Committed: the document read back whole; it is the restored file.
             null, QuarantineState.DELETING -> {
@@ -267,7 +270,7 @@ class SaveAsRestore(
 
             // Never committed: what it wrote into stays, and is told. One it never wrote into is as it was.
             QuarantineState.HELD -> {
-                if (mark == WRITTEN) tell(name)
+                if (mark == WRITTEN) tell(name, document)
                 forget(entry)
                 true
             }

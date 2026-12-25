@@ -462,7 +462,7 @@ class AppGraph(
             restoreTo = quarantine::restoreTo,
             documents = AndroidSaveAsDocuments(appContext.contentResolver),
             held = quarantine::storedFile,
-            tell = { quarantineNotices.tell(NoticeKind.LEFT_BEHIND, it) },
+            tell = { name, uri -> quarantineNotices.tell(NoticeKind.LEFT_BEHIND, name, uri.toString()) },
         )
     }
 

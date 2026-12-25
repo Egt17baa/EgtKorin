@@ -721,7 +721,7 @@ class Quarantine(
      */
     @Suppress("TooGenericExceptionCaught") // Rethrown unless the row was stored all the same.
     private suspend fun giveUp(row: QuarantineEntity) {
-        outside(row)?.let { notices.tell(NoticeKind.LEFT_BEHIND, it) }
+        outside(row)?.let { notices.tell(NoticeKind.LEFT_BEHIND, it.name, it.path) }
         try {
             backToHeld(row)
         } catch (e: Exception) {
@@ -730,11 +730,11 @@ class Quarantine(
     }
 
     /**
-     * The name of the file that the restore of [row] may have left outside; null if there is none: it is known not to
+     * The file that the restore of [row] may have left outside; null if there is none: it is known not to
      * be there, or the restore never got to write (its created file had not been stored [S8]) and it is not empty, so
      * it is somebody else's. The device and the inode do not tell that it is another one: they may change after a boot.
      */
-    private fun outside(row: QuarantineEntity): String? {
+    private fun outside(row: QuarantineEntity): File? {
         val target = row.restoreTarget?.let(::File) ?: return null
         val there = fs.identity(target)
         val stays =
@@ -743,7 +743,7 @@ class Quarantine(
                 row.restoreDev == null -> there.size == 0L
                 else -> true
             }
-        return target.name.takeIf { stays }
+        return target.takeIf { stays }
     }
 
     /** Whether [f] is known not to exist: its folder is read, and has no such name. Unreadable is not gone. */
@@ -1068,7 +1068,10 @@ class Quarantine(
         answered: Boolean,
     ): Boolean {
         quietly("quarantine: copy not deleted") { fs.delete(stored(row)) }
-        if (!answered) notices.tell(NoticeKind.STILL_IN_PLACE, row.originalName)
+        if (!answered) {
+            val original = File(row.originalDir.orEmpty(), row.originalName)
+            notices.tell(NoticeKind.STILL_IN_PLACE, row.originalName, original.path)
+        }
         abandon(row, MoveResult.Changed)
         return true
     }
