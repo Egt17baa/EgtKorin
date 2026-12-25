@@ -220,10 +220,13 @@ class FileStringsTest {
     @Test
     fun unknown_move_failure_names_no_cause() {
         assertEquals(
-            "No se pudo mover. El archivo sigue donde estaba.",
+            "No se pudo mover. Puede que el archivo siga donde estaba.",
             all("values-es")["files_move_failed_other"],
         )
-        assertEquals("It could not be moved. The file is still where it was.", all("values")["files_move_failed_other"])
+        assertEquals(
+            "It could not be moved. The file may still be where it was.",
+            all("values")["files_move_failed_other"],
+        )
     }
 
     /** Legal opinion of 2026-12-24: what a move or a delete did names its file, and never says more than is known. */
@@ -486,17 +489,24 @@ class FileStringsTest {
             mapOf(
                 "files_not_moved_sd_read_only" to
                     listOf(
-                        "El almacenamiento es de solo lectura (puede pasar con una tarjeta SD protegida). El " +
-                            "archivo sigue donde estaba.",
-                        "The storage is read-only (this can happen with a locked SD card). The file is still " +
-                            "where it was.",
+                        "No se pudo mover: el almacenamiento es de solo lectura (puede pasar con una tarjeta SD " +
+                            "protegida). EgtKorin no lo ha borrado de donde estaba.",
+                        "It could not be moved: the storage is read-only (this can happen with a locked SD card). " +
+                            "EgtKorin has not deleted it from where it was.",
                     ),
                 "files_not_moved_no_permission" to
                     listOf(
-                        "Android no lo ha permitido. Comprueba que EgtKorin tiene el permiso «Acceso a todos los " +
-                            "archivos». El archivo sigue donde estaba.",
-                        "Android did not allow it. Check that EgtKorin has the “All files access” permission. The " +
-                            "file is still where it was.",
+                        "No se pudo mover: Android no lo ha permitido. Comprueba que EgtKorin tiene el permiso " +
+                            "«Acceso a todos los archivos». EgtKorin no lo ha borrado de donde estaba.",
+                        "It could not be moved: Android did not allow it. Check that EgtKorin has the “All files " +
+                            "access” permission. EgtKorin has not deleted it from where it was.",
+                    ),
+                "files_not_moved_no_space" to
+                    listOf(
+                        "No se pudo mover: no queda espacio suficiente en el móvil. EgtKorin no lo ha borrado de " +
+                            "donde estaba.",
+                        "It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it " +
+                            "from where it was.",
                     ),
             )
 

@@ -400,12 +400,12 @@
     <string name="files_alert_details">Ver detalles</string>
     <string name="files_alert_quarantine">Mover a cuarentena</string>
     <string name="files_action_retry_move">Reintentar</string>
-    <!-- Archivos: por qué no se pudo mover (siempre con motivo; el archivo sigue en su sitio). -->
-    <string name="files_not_moved_sd_read_only">El almacenamiento es de solo lectura (puede pasar con una tarjeta SD protegida). El archivo sigue donde estaba.</string>
-    <string name="files_not_moved_no_permission">Android no lo ha permitido. Comprueba que EgtKorin tiene el permiso «Acceso a todos los archivos». El archivo sigue donde estaba.</string>
+    <!-- Archivos: por qué no se pudo mover (siempre con motivo). -->
+    <string name="files_not_moved_sd_read_only">No se pudo mover: el almacenamiento es de solo lectura (puede pasar con una tarjeta SD protegida). EgtKorin no lo ha borrado de donde estaba.</string>
+    <string name="files_not_moved_no_permission">No se pudo mover: Android no lo ha permitido. Comprueba que EgtKorin tiene el permiso «Acceso a todos los archivos». EgtKorin no lo ha borrado de donde estaba.</string>
     <string name="files_not_moved_provider_refused_delete">La app de la que viene el archivo no permite borrarlo, así que no se pudo mover. Puedes borrarlo desde esa app.</string>
-    <string name="files_not_moved_no_space">No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.</string>
-    <string name="files_move_failed_other">No se pudo mover. El archivo sigue donde estaba.</string>
+    <string name="files_not_moved_no_space">No se pudo mover: no queda espacio suficiente en el móvil. EgtKorin no lo ha borrado de donde estaba.</string>
+    <string name="files_move_failed_other">No se pudo mover. Puede que el archivo siga donde estaba.</string>
     <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
     <string name="files_moved_named">«%1$s» está ahora en la cuarentena.</string>
     <string name="files_moved_source_left_named">«%1$s» está en la cuarentena, pero puede que siga también en la app de la que viene. Si sigue ahí y quieres borrarlo, hazlo desde esa app.</string>

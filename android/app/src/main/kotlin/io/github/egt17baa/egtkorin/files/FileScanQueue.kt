@@ -725,9 +725,9 @@ class FileScanQueue(
 
     /**
      * A new list knows [row]'s stored hash (or a stored entry hash) and the file cannot be opened
-     * now. Bad news may be old: a known match not moved ([MoveFailure.OTHER], «No se pudo mover. El archivo sigue
-     * donde estaba.»), alerted, its hash and entries kept, tried again within the bound of failed moves; once it opens,
-     * the normal read decides.
+     * now. Bad news may be old: a known match not moved ([MoveFailure.OTHER], «No se pudo mover. Puede que el
+     * archivo siga donde estaba.»), alerted, its hash and entries kept, tried again within the bound of failed moves;
+     * once it opens, the normal read decides.
      */
     private suspend fun matchNotOpened(
         pass: Pass,

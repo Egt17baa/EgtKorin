@@ -244,17 +244,19 @@ class FileAlertsTest {
         val expected =
             mapOf(
                 MoveFailure.SD_READ_ONLY to
-                    "The storage is read-only (this can happen with a locked SD card). The file is still where it was.",
+                    "It could not be moved: the storage is read-only (this can happen with a locked SD card). " +
+                    "EgtKorin has not deleted it from where it was.",
                 MoveFailure.NO_PERMISSION to
-                    "Android did not allow it. Check that EgtKorin has the “All files access” permission. " +
-                    "The file is still where it was.",
+                    "It could not be moved: Android did not allow it. Check that EgtKorin has the “All files " +
+                    "access” permission. EgtKorin has not deleted it from where it was.",
                 MoveFailure.PROVIDER_REFUSED_DELETE to
                     "The app the file comes from does not allow deleting it, so it could not be moved. " +
                     "You can delete it from that app.",
                 MoveFailure.NO_SPACE to
-                    "There is not enough space on the phone to move it. The file is still where it was.",
+                    "It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it " +
+                    "from where it was.",
                 // §10 (A6): a cause EgtKorin does not know is never named.
-                MoveFailure.OTHER to "It could not be moved. The file is still where it was.",
+                MoveFailure.OTHER to "It could not be moved. The file may still be where it was.",
             )
         assertEquals(MoveFailure.entries.toSet(), expected.keys)
         for ((why, text) in expected) {

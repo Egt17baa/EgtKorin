@@ -593,7 +593,9 @@ class FilesScreensTest {
             AuroraTheme { FileDetailScreen(state.value, FileDetailActions(onMove = { calls += "retry" })) }
         }
 
-        lazy("No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.")
+        lazy(
+            "No se pudo mover: no queda espacio suficiente en el móvil. EgtKorin no lo ha borrado de donde estaba.",
+        )
         assertEquals("a match is never offered «Mover a cuarentena»", 0, count("Mover a cuarentena"))
         lazy("Reintentar").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("retry"), calls)

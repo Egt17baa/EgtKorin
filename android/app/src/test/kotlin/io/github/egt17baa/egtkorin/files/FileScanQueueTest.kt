@@ -992,7 +992,8 @@ class FileScanQueueTest {
     /**
      * Audit C1: a known match that changed again when it was scanned once more is not left pending without a word (an
      * attacker's file that changes at every move would never be moved nor alerted): it fails its move as `OTHER`
-     * («No se pudo mover. El archivo sigue donde estaba.») and is alerted; the next pass tries again and moves it.
+     * («No se pudo mover. Puede que el archivo siga donde estaba.») and is alerted; the next pass tries again and
+     * moves it.
      */
     @Test
     fun changed_twice_is_alerted_and_tried_again_next_pass() {
@@ -1903,8 +1904,8 @@ class FileScanQueueTest {
 
     /**
      * Re-review-3 m-2: a new list knows the stored hash of a file that cannot be opened now. Bad
-     * news may be old: it ends as a known match not moved (the existing state, its text «No se pudo mover. El
-     * archivo sigue donde estaba.» and its retry limits), its hash kept, never a generic failure with the hash erased.
+     * news may be old: it ends as a known match not moved (the existing state, its text «No se pudo mover. Puede
+     * que el archivo siga donde estaba.» and its retry limits), its hash kept, never a generic failure without it.
      */
     @Test
     fun a_new_list_that_knows_the_hash_of_a_file_that_cannot_be_opened_keeps_it_a_known_match_not_moved() {

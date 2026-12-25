@@ -399,12 +399,12 @@
     <string name="files_alert_details">See details</string>
     <string name="files_alert_quarantine">Move to quarantine</string>
     <string name="files_action_retry_move">Try again</string>
-    <!-- Archivos: por qué no se pudo mover (siempre con motivo; el archivo sigue en su sitio). -->
-    <string name="files_not_moved_sd_read_only">The storage is read-only (this can happen with a locked SD card). The file is still where it was.</string>
-    <string name="files_not_moved_no_permission">Android did not allow it. Check that EgtKorin has the “All files access” permission. The file is still where it was.</string>
+    <!-- Archivos: por qué no se pudo mover (siempre con motivo). -->
+    <string name="files_not_moved_sd_read_only">It could not be moved: the storage is read-only (this can happen with a locked SD card). EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_no_permission">It could not be moved: Android did not allow it. Check that EgtKorin has the “All files access” permission. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_provider_refused_delete">The app the file comes from does not allow deleting it, so it could not be moved. You can delete it from that app.</string>
-    <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
-    <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
+    <string name="files_not_moved_no_space">It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_move_failed_other">It could not be moved. The file may still be where it was.</string>
     <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
     <string name="files_moved_named">«%1$s» is now in the quarantine.</string>
     <string name="files_moved_source_left_named">«%1$s» is in the quarantine, but it may also still be in the app it comes from. If it is still there and you want to delete it, do it from that app.</string>
