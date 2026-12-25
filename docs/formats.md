@@ -1511,18 +1511,19 @@ Siempre estas claves, en este orden, y ninguna más:
     `https://ana maria@[::1]/` un navegador abre `[::1]`, y la tarjeta es de `ana`. Y tras cada `http:` o `https:` del texto,
     diga lo que diga la línea de antes: `Hola⏎http:⏎[::1]/`. En esos dos sitios se busca también **un número que es una
     dirección IPv4** y que casi nunca es otra cosa: con una `/`, una `\` o un puerto justo detrás, con una parte en
-    `0x` o de diez signos o más, y cuyo primer byte va de 1 a 223, donde puede haber un servidor
-    (`https://banco.test seguro@0x7f000001/`, `https://ana maria@2130706433/`, `Hola⏎http:⏎2130706433/`). Una hora, una fecha
-    corta y un color de seis cifras caen en `0.0.0.0/8` (`@10:30`, `@24/12`, `@0xFF00FF/negro`). Un teléfono de diez cifras
-    con una `/` justo detrás (`llama @3001234567/3009876543`) sí deja el informe sin completar.
+    `0x`, y cuyo primer byte va de 1 a 223, donde puede haber un servidor (`https://banco.test seguro@0x7f000001/`,
+    `Hola⏎http:⏎0x7f000001/`). Una hora, una fecha corta y un color de seis cifras caen en `0.0.0.0/8` (`@10:30`,
+    `@24/12`, `@0xFF00FF/negro`).
     Quedan estos enlaces de los que ninguna tarjeta dice el host que se
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
     - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
-    - en cualquier texto, también en un QR, un número sin puntos tras un usuario con espacios, si no tiene nada detrás, o
-      tiene una `?` o una `#`, o no lleva `0x` y es de menos de diez signos: `https://banco.test seguro@0x7f000001`,
-      `https://ana maria@2130706433`. Los códigos de error, los teléfonos y las fechas se escriben igual
-      (`¿qué es el error @0x80070005?`, `llama @600111222`, `nacido @19901225/x`);
+    - en cualquier texto, también en un QR, tras un usuario con espacios o tras una línea, un número sin puntos y sin
+      `0x`, o uno con `0x` y nada, una `?` o una `#` detrás: `https://banco.test seguro@2130706433/`,
+      `Hola⏎http:⏎2130706433/`, `https://banco.test seguro@0x7f000001`. Los teléfonos, los pedidos, las fechas y los
+      códigos de error se escriben igual (`llama @3001234567/3009876543`, `pedido @1766620800/2`,
+      `nacido @19901225/x`, `¿qué es el error @0x80070005?`). Por eso la búsqueda de un número protege poco: quien esconde un
+      servidor puede escribirlo en decimal;
     - en un texto, un número de cuatro partes tras un enlace y un esquema en su propia línea, sin nada detrás:
       `https://banco.test⏎http:⏎93.184.216.34`. Una lista de una web y sus servidores se escribe igual;
     - en cualquier texto, también en un QR, un host sin punto tras un usuario con espacios (`https://ana maria@banco/`) o tras

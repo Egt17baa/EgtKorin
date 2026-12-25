@@ -624,8 +624,8 @@ fn ipv6_of(host_port: &str) -> Option<Option<String>> {
 /// The IPv4 address that `host_port`, a host and its port, is for a browser, if that number is hardly ever
 /// another thing:
 /// - a port, a `/` or a `\` comes right after it: `error @0x80070005?` is the code of an error;
-/// - a part of it is in `0x` or has ten signs or more: a date or a Spanish telephone has fewer, though
-///   some telephones of other countries do not;
+/// - a part of it is in `0x`: with only figures it may be a telephone, an order or a date
+///   (`@3001234567/3009876543`);
 /// - a server can be there, so its first byte is 1 to 223: an hour, a short date and a colour of six signs
 ///   (`@10:30`, `@24/12`, `@0xFF00FF/`) are in `0.0.0.0/8`.
 fn ipv4_of(host_port: &str, after: &str) -> Option<String> {
@@ -639,9 +639,9 @@ fn ipv4_of(host_port: &str, after: &str) -> Option<String> {
         return None;
     };
     let read = idna::domain_to_unicode(&decoded_host(name)).0;
-    let is_long = |part: &str| part.starts_with("0x") || part.len() >= 10;
+    let is_hex = |part: &str| part.starts_with("0x");
     let is_server = (1..=223).contains(&address.octets()[0]);
-    (is_server && read.split('.').any(is_long)).then_some(host.ascii)
+    (is_server && read.split('.').any(is_hex)).then_some(host.ascii)
 }
 
 /// How a link of the web is written, when `text` starts with its scheme, with slashes or not.

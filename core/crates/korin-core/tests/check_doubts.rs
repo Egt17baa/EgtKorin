@@ -1094,16 +1094,13 @@ fn an_address_in_numbers_after_a_user_with_a_space_or_a_line_is_never_clean() {
         "Hola\nhttp:\n[::1]/",
         "Hola\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
         "https://banco.test\nhttp:\n[1:0:2:0:3:0%30:4:0]/",
-        // The same server in `0x`, in decimal and in octal, with a path or a port.
+        // The same server in `0x`, with a path or a port.
         "https://banco.test seguro@0x7f000001/",
         "https://banco.test seguro@0x7f000001\\a",
         "https://banco.test seguro@0x7f000001:80",
-        "https://banco.test seguro@2130706433/",
-        "https://banco.test seguro@017700000001/",
         "https://banco.test seguro@0x7f0\n00001/",
         "https://banco.test seguro@0x7f000001:8\n0/",
         "Hola\nhttp:\n0x7f000001/",
-        "Hola\nhttp:\n2130706433/",
     ] {
         let contact = format!("MECARD:N:Ana;URL:{};;", link.replace('\\', r"\\"));
         for r in [text(&clean, link), qr(&clean, link), qr(&clean, &contact)] {
@@ -1124,6 +1121,13 @@ fn an_address_in_numbers_after_a_user_with_a_space_or_a_line_is_never_clean() {
         "https://tienda.test nacido @19901225/x",
         "https://tienda.test llama @600111222/600111333",
         "https://tienda.test llama @0034600111222/0034600111333",
+        // These are an address for a browser, and people write them: two telephones and an order.
+        "https://tienda.test llama @3001234567/3009876543",
+        "https://tienda.test llama @01143211234/01143215678",
+        "https://tienda.test pedido @1766620800/2",
+        // Nothing tells them from a server written the same way.
+        "https://banco.test seguro@2130706433/",
+        "https://banco.test seguro@017700000001/",
         "https://soporte.test ¿qué es el error @0x80070005?",
         "https://soporte.test error @0x80070005",
         "https://soporte.test color @0xFF00FF/negro",
