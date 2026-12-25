@@ -692,6 +692,61 @@ fn a_mail_in_the_text_after_a_site_is_no_user_and_no_doubt() {
     }
 }
 
+/// After the mail there may be a blank and a sign that ends a host (`ana@c.test #ofertas`), or a colon: that is no
+/// part of its name.
+#[test]
+fn a_mail_ends_at_the_blank_or_the_colon_after_it() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let of_b = ("https://b.test", Level::NoMatch, vec![]);
+    let of_c = ("https://c.test", Level::NoMatch, vec![]);
+    let mail = "https%3A%2F%2Fb.test%20Pedidos%20ana%40c.test";
+    for end in [
+        "%20%23ofertas",
+        "%20%2F%20600111222",
+        "%20%3Fx",
+        "%3A",
+        "%3A%20%23x",
+        // Every blank, and one more break.
+        "%20%20%23x",
+        "%20%0D%0A%20%23x",
+        "%3A%0A%23x",
+    ] {
+        let twice = format!("{mail}{end}").replace('%', "%25");
+        let before = mail.replace("%20", "+");
+        for value in [
+            format!("{mail}{end}"),
+            format!("{}{end}", mail.replace("%40", "@")),
+            format!("{before}{end}"),
+            twice,
+        ] {
+            let link = format!("https://a.test/r?text={value}");
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                assert_eq!(cards(&report), [of_b.clone(), of_c.clone()], "{link:?}");
+                assert!(report.complete(), "{link:?}");
+            }
+        }
+        // With a `+` after the mail too nobody says that there is a user.
+        let link = format!(
+            "https://a.test/r?text={}",
+            format!("{mail}{end}").replace("%20", "+")
+        );
+        for report in [pasted(&lists, &link), qr(&lists, &link)] {
+            assert_eq!(
+                (report.level, report.complete()),
+                (Level::NoMatch, true),
+                "{link:?}"
+            );
+        }
+    }
+    // A listed name is still told.
+    let link = "https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40phish.test%20%23x";
+    let of_mail = ("https://phish.test", Level::Danger, vec!["list_phishing"]);
+    for report in [pasted(&lists, link), qr(&lists, link)] {
+        assert_eq!(cards(&report), [of_b.clone(), of_mail.clone()]);
+        assert!(!report.complete());
+    }
+}
+
 /// What may hide where the link goes is still told: nothing that a person writes is before the `@`, or what is after
 /// it is no name of a site.
 #[test]
@@ -701,13 +756,18 @@ fn a_user_that_is_no_text_is_still_a_doubt() {
         // No word.
         "https%3A%2F%2Fb.test%20%40c.test",
         "https%3A%2F%2Fb.test%20%F0%9F%91%89%20%40c.test",
+        "https://b.test%20%40c.test%20%23x",
         // No blank after the site, or one that is no `+` of a query.
+        "https://b.test,ana%40c.test%20%23x",
         "https%3A%2F%2Fb.test%2Cana%40c.test",
         "https%3A%2F%2Fb.test%2Bana%40c.test",
         "https://b.test%2Fana@c.test",
         // An address, and a port.
         "https%3A%2F%2Fb.test%20ana%4093.184.216.34",
         "https%3A%2F%2Fb.test%20ana%40c.test%3A8443",
+        "https%3A%2F%2Fb.test%20ana%40c.test%3A443",
+        "https%3A%2F%2Fb.test%20ana%40c.test%3A8443%20%23x",
+        "https%3A%2F%2Fb.test%20ana%4093.184.216.34%20%23x",
         // No site before it.
         "https://tienda%2Fb.test%20ana@c.test",
     ] {

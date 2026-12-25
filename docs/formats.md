@@ -1405,7 +1405,10 @@ Siempre estas claves, en este orden, y ninguna más:
     Hacen falta tres cosas: lo de delante es un sitio (una dirección IP o un nombre con un sufijo de la lista); lo que
     va tras la última `@` es un nombre con un sufijo de la lista y sin puerto; y entre ese sitio y esa `@` hay un
     blanco (un espacio, un salto o el `+` de una consulta) y después una letra o una cifra. Si falta una, es una duda y
-    lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Quien
+    lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Los blancos
+    codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de un
+    puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Con un `+` justo detrás del nombre no hay
+    duda, pero tampoco tarjeta del sitio del correo. Quien
     lo escriba a propósito (`https://b.test Aviso ana@c.test`) tiene un informe completo, con el nombre de su sitio en
     una tarjeta. Si el texto corta el nombre de detrás de la `@` (`…ana%40c.test中.d.test`, o un punto o un guion en la
     línea siguiente), sigue siendo una duda.

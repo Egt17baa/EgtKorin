@@ -584,6 +584,7 @@ fn the_list_has_enough_shapes_and_only_made_up_names() {
             let host = host.split(is_end).next().unwrap_or_default();
             // And the one of a mail in the text after it.
             let words = text.split_whitespace().skip(1);
+            let words = words.map(|word| word.trim_end_matches(':'));
             let mails = words.filter_map(|word| word.rsplit_once('@').map(|(_, host)| host));
             for host in mails.chain([host]) {
                 let is_made_up = host.ends_with(".test") || host == "localhost";

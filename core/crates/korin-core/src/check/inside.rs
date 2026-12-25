@@ -369,14 +369,18 @@ impl Sites {
 
 /// The host after the last `@` of `text` is of the text around another address
 /// (`https://b.example Pedidos: ana@c.example`), and what is before it hides nothing: it starts with a site, and
-/// then come a blank and a word. That host is a name under a known suffix, with no port. `read` gives what is
-/// before the `@` with its escapes read.
+/// then come a blank and a word. That host is a name under a known suffix, with no port: blanks at its end and one
+/// colon before them are of the text. `read` gives what is before the `@` with its escapes read.
 fn is_around(text: &str, read: impl Fn(&str) -> String, reader: &Reader) -> bool {
     let Some((user, name)) = text.rsplit_once('@') else {
         return false;
     };
+    // A blank or a colon may end it before a sign: `ana@c.example #ofertas`, `ana@c.example:`.
+    let name = name.replace(is_break, "");
+    let name = name.trim_end();
+    let name = name.strip_suffix(':').unwrap_or(name);
     let is_name = !name.contains(':')
-        && parse_host(&name.replace(is_break, "")).is_ok_and(|host| {
+        && parse_host(name).is_ok_and(|host| {
             let is_known = |psl| has_known_suffix(&host.ascii, psl);
             host.kind == HostKind::Domain && reader.psl.is_some_and(is_known)
         });
