@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Temporary: these two are cleaned in their own change, which leaves this tuple empty.
 NOT_YET_CLEAN = ("core/", "docs/formats.md")
+# This file holds the patterns and the examples, so it finds itself.
+ITSELF = "scripts/test_no_private_references.py"
 # (path, text of the line): what may stay. The path the test of the camera texts reads, if the checkout has it, and
 # the id of a row of docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md.
 ALLOWED = (
@@ -86,7 +88,7 @@ class NoPrivateReferences(unittest.TestCase):
     def test_no_tracked_file_cites_a_private_document(self):
         found, read = [], 0
         for path in tracked():
-            if path.startswith(NOT_YET_CLEAN) or not (ROOT / path).is_file():
+            if path == ITSELF or path.startswith(NOT_YET_CLEAN) or not (ROOT / path).is_file():
                 continue
             try:
                 text = (ROOT / path).read_text(encoding="utf-8")
