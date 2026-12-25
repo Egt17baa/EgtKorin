@@ -305,7 +305,7 @@ class LateAnswersTest {
         late.complete(MoveResult.NotMoved(MoveFailure.NO_SPACE))
         await("b scanned") { vm.shows(b) }
         // Its provider was not asked where the file is: it is not said.
-        waitDrawn("No se pudo mover «${isolated("a")}»: no queda espacio en el móvil. EgtKorin no lo ha borrado de")
+        waitDrawn("No se pudo mover «${isolated("a")}»: no queda espacio suficiente en el móvil. EgtKorin no lo")
         assertTrue(drawn(LATE))
     }
 
@@ -480,7 +480,7 @@ class LateAnswersTest {
         rule.setContent { AuroraTheme { FileDetailRoute(vm, other.path, {}, {}) } }
         rule.waitForIdle()
         late.complete(MoveResult.NotMoved(MoveFailure.NO_SPACE))
-        waitDrawn("No se pudo mover «${isolated("x.apk")}»: no queda espacio en el móvil.")
+        waitDrawn("No se pudo mover «${isolated("x.apk")}»: no queda espacio suficiente en el móvil.")
         assertTrue(drawn(LATE))
     }
 

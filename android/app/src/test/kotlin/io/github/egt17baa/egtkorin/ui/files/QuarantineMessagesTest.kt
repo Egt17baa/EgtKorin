@@ -317,13 +317,13 @@ class QuarantineMessagesTest {
             val vm = halfWay(rows, { left }) {}
             vm.show(null)
             draw(vm)
-            assertTrue("$state", drawn("EgtKorin tiene 1 archivo con una operación sin terminar. Lo intentará"))
+            assertTrue("$state", drawn("Hay 1 operación de la cuarentena sin terminar. Puede que su archivo no"))
             assertFalse("$state", drawn(EMPTY))
             rows.value += held(TWO).copy(state = state)
             left = 2
             vm.show(null)
             draw(vm)
-            assertTrue("$state", drawn("EgtKorin tiene 2 archivos con una operación sin terminar."))
+            assertTrue("$state", drawn("Hay 2 operaciones de la cuarentena sin terminar."))
 
             // In flight: neither one nor the other.
             left = 0
@@ -414,13 +414,13 @@ class QuarantineMessagesTest {
         process().close()
         val vm = process()
         rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
-        waitDrawn("En la carpeta de destino puede haber quedado una copia, quizá incompleta")
-        assertTrue(drawn("comprobar o borrar: «${isolated("a.apk")}»."))
+        waitDrawn("dejara en la carpeta de destino una copia, quizá incompleta")
+        assertTrue(drawn("no puede dar por borrada: «${isolated("a.apk")}»."))
         assertTrue(drawn("Cuando lo comprobó, el archivo seguía en su sitio: «${isolated("b.apk")}»."))
         vm.restore(ONE)
         waitDrawn("Restaurado como")
         assertTrue("the quarantine is empty", vm.state.value.isEmpty)
-        assertTrue(drawn("comprobar o borrar: «${isolated("a.apk")}»."))
+        assertTrue(drawn("no puede dar por borrada: «${isolated("a.apk")}»."))
         assertFalse(drawn("sigue en la cuarentena"))
 
         notices().tell(NoticeKind.LEFT_BEHIND, "c.apk", "c.apk")
@@ -454,9 +454,9 @@ class QuarantineMessagesTest {
     fun notices_without_a_name_are_counted_on_the_card() {
         val state = QuarantineScreenState(loaded = true, notices = Notices(toldOf("a.apk", "b.apk", more = 5)))
         rule.setContent { AuroraTheme { QuarantineScreen(state) } }
-        assertTrue(drawn("7 restauraciones no terminaron."))
+        assertTrue(drawn("Puede que 7 restauraciones no terminaran"))
         val names = "«${isolated("a.apk")}», «${isolated("b.apk")}», …"
-        assertTrue(drawn("comprobar o borrar: $names. No las abras."))
+        assertTrue(drawn("no puede dar por borradas: $names. No las abras."))
     }
 
     /** On both cards a name is quoted, so that it cannot go on as if EgtKorin spoke, and keeps its end if it is cut. */

@@ -744,7 +744,7 @@ class FilesScreensTest {
                 notices = Notices(leftBehind = toldOf("factura.pdf")),
             ),
         )
-        lazy("que EgtKorin no ha podido comprobar o borrar: «\u2068factura.pdf\u2069».", substring = true)
+        lazy("que EgtKorin no puede dar por borrada: «\u2068factura.pdf\u2069».", substring = true)
         assertEquals(0, count("Restaurar", false))
         assertEquals(0, count("Borrar", false))
     }

@@ -93,7 +93,7 @@ class QuarantineWiringTest {
         }
         val vm = model()
         rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
-        waitDrawn("2 restauraciones no terminaron.")
+        waitDrawn("Puede que 2 restauraciones no terminaran")
         waitDrawn("«\u2068restored.apk\u2069», «\u2068document.apk\u2069»")
         waitDrawn("el archivo seguía en su sitio: «\u2068moving.apk\u2069».")
         assertEquals(QuarantineState.HELD, runBlocking { dao.get("restoring") }?.state)

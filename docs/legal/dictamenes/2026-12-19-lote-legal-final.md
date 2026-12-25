@@ -22,6 +22,12 @@
   `Entities.kt`, `FileDetailScreen.kt`). No se ha visto nada en pantalla ni en un móvil, no se ha ejecutado ninguna
   prueba y no se ha editado nada.
 
+> **Nota de corrección (2026-12-25).** Dos textos de este dictamen han cambiado; vale el de `strings.xml`:
+> - §5.3.1 (y B-7, §2), `quarantine_save_as_left_behind`. Decía como hechos que el archivo «sigue en la cuarentena», que «quedó una copia incompleta» y «bórrala». El aviso se da también cuando EgtKorin no ha podido comprobar qué hay en el destino, y sigue a la vista aunque después se borre el archivo de la cuarentena. Ahora dice que puede haber quedado una copia, quizá incompleta, y pide no borrar un archivo propio.
+> - §5.2.1, `files_honest_limit`. Se precisa qué se mira de los archivos muy grandes y se añade que la vigilancia y el análisis completo no miran los que tienen un nombre temporal de descarga mientras lo conserven, ni los de la papelera de Android.
+>
+> La condición B-7 (no destruir un documento que ya existía) no cambia.
+
 ## 1. Veredicto y recuento
 
 **FAVORABLE CON CAMBIOS.** De los 49 elementos:

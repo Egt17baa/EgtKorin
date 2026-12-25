@@ -2336,9 +2336,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     y nunca lo diría. Pasa si el aviso no se pudo guardar; en cuanto se guarda, se puede borrar. La comprobación está en
     `Quarantine.delete`, así que vale para cualquiera que borre. Una entrada que no se puede leer se dice como una copia
     sin nombre y se quita: si se quedara, ese archivo no se podría borrar nunca.
-  - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede haber quedado
-    una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal, renombrado, carpeta)
-    **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
+  - **Los avisos se guardan** (`files/QuarantineNotices`, `noBackupFilesDir/quarantine-notices`): «puede que una
+    restauración dejara una copia» y «seguía en su sitio» se escriben enteros y sincronizados (nombre temporal,
+    renombrado, carpeta) **antes** de cambiar la fila (o la entrada del diario) de la que salen, y solo se quitan cuando la persona cierra la
     tarjeta, y solo lo que esa tarjeta decía. Si la app muere antes de que se lean, el proceso siguiente los dice; si
     muere entre el aviso y la fila, se dicen una vez (el mismo archivo y tipo no se repite) y, como mucho, cuando ya no
     hay nada ahí. Si no se puede guardar el aviso, la fila se queda como está y la recuperación siguiente lo intenta otra

@@ -243,9 +243,11 @@ class FileAlertsTest {
     fun not_moved_alert_names_its_reason() {
         val expected =
             mapOf(
-                MoveFailure.SD_READ_ONLY to "The SD card does not allow writing to it. The file is still where it was.",
+                MoveFailure.SD_READ_ONLY to
+                    "The storage is read-only (this can happen with a locked SD card). The file is still where it was.",
                 MoveFailure.NO_PERMISSION to
-                    "The “All files access” permission is missing. The file is still where it was.",
+                    "Android did not allow it. Check that EgtKorin has the “All files access” permission. " +
+                    "The file is still where it was.",
                 MoveFailure.PROVIDER_REFUSED_DELETE to
                     "The app the file comes from does not allow deleting it, so it could not be moved. " +
                     "You can delete it from that app.",

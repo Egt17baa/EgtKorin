@@ -23,6 +23,8 @@
   dispositivo. «Leído» significa que se estableció leyendo el texto o el código. «Verificado» significa que se contrastó
   con la fuente citada.
 
+> **Nota de corrección (2026-12-25).** En el §4, los textos propuestos en I2 (`files_honest_limit`) y M3 (`quarantine_save_as_left_behind`) están sustituidos. Vale el de `strings.xml`; el motivo está en la nota de `2026-12-19-lote-legal-final.md`.
+
 ## 1. Conclusión y veredicto por bloque
 
 | Bloque | Veredicto |
