@@ -715,7 +715,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   dentro de una palabra («paq<U+3164>uete») la parte y no casa; se prefirió a unir dos palabras.
   Límite para la lista R (§106.1, sin medir): un control de dirección (`U+202E`…) en la ruta de un enlace, o
   separado de él por un espacio, puede mostrar una dirección distinta de la comprobada, y 5c no lo dice. En el
-  host de un enlace o pegado a él, delante o detrás, la dirección no está escrita de forma sencilla y el
+  host de un enlace o pegado al host, delante o detrás, la dirección no está escrita de forma sencilla y el
   informe nunca es completo. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
@@ -963,7 +963,7 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 | `cleaned` | se quitaron parámetros de rastreo: `url` es el enlace sin ellos y `removed` sus nombres |
 | `unchanged` | el enlace no tiene parámetros de rastreo |
 | `not_cleaned` | no se ha podido limpiar |
-| `not_applicable` | no es un enlace `http` o `https` con host |
+| `not_applicable` | no es un enlace `http` o `https` con host, o es la dirección escrita dentro de otro enlace |
 
 ### Contenido de un QR (`check::qr`)
 
@@ -1379,22 +1379,45 @@ Siempre estas claves, en este orden, y ninguna más:
   - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`: lo que sigue a un `=`
     (hasta el siguiente `&` o `#`), lo que sigue a una `/`, la consulta entera o el fragmento entero, si,
     leyendo sus `%XX` hasta tres veces, empieza por `http://` o `https://`, o por `//` justo tras el `=`. `\`
-    vale como `/`, y los tabuladores, los saltos y los blancos de delante no cuentan, como en un navegador.
+    vale como `/`, y los tabuladores y los saltos no cuentan, como en un navegador; tampoco los blancos de
+    delante, los que sean y como estén escritos (el `+` de una consulta es uno).
   - **Qué dice la tarjeta.** `text` es solo el esquema y el host (`https://b.test`): nadie sabe dónde acaba su
     ruta. `source` es `link` y `clean`, `not_applicable`. Lleva todas las señales de ese host, de su usuario y
     de su puerto, y las del mensaje, menos `http`: nadie pidió abrir esa. No hay tarjeta si su dominio
     registrable es el del propio enlace, ni si otra tarjeta del mismo host ya dice lo mismo.
+  - **Un signo tras el nombre.** El host acaba en el primer signo que no lleva ningún nombre (`&`, `;`, `,`, `+`,
+    un blanco, `!`, `"`, `)`, un emoji…), sin los puntos, `-` y `_` del final: ahí empieza el texto de quien
+    comparte (`https://b.test Mira`, `https://b.test!`). Pero para un navegador esos signos y lo que sigue
+    pueden ser parte del host, o el usuario que va delante de otro (`https://b.test,x.c.test`,
+    `https://b.test @c.test`). Por eso se mira también el host que abriría un navegador: si es una dirección IP o
+    acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su tarjeta y es una duda.
+    Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva `userinfo`). Sin
+    la lista de sufijos cuenta cualquier nombre con un punto.
   - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
-    codificar en la ruta el informe sigue sin ser completo, y un nombre de una lista a la vista también.
-  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; un host demasiado largo o que
-    no es un nombre; y un host que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos
-    tarjetas). Uno que ningún navegador abre no dice nada. Si el propio enlace no se pudo leer, no hay
-    tarjeta con `nomatch` de lo que lleva dentro.
-  - **Límites.** No tienen tarjeta un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con
-    seguimiento), una dirección tras otras palabras (`?text=Mira%20https%3A%2F%2Fb.test`), una con una sola
-    barra (`/https:/b.test`), una codificada más de tres veces, ni la que va codificada dentro de otra que
-    también lo está. Un nombre de una lista de peligro que esté a la vista en ellas sigue impidiendo que el
-    informe sea completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
+    codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
+    a la vista, también.
+  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno,
+    contadas también las del propio sitio del enlace; un host que nadie sabe leer pero que acaba como un nombre
+    (`https://b!.test`, `https://b.test,x.c.test`); un host que cambia según las veces que se lea
+    (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un navegador o como un texto; y un `%XX`
+    que sigue en el host tras la tercera lectura. Uno que ningún navegador abre no dice nada. Si el propio enlace
+    no se pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
+  - **Límites.** No tienen tarjeta ni duda:
+    - un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con seguimiento);
+    - una dirección tras otras palabras o signos: `?text=Mira%20https%3A%2F%2Fb.test`, corriente en los botones de
+      compartir, y también tras una coma, unas comillas, `url:` o un carácter invisible, o tras otra dirección en el
+      mismo valor;
+    - una con una sola barra o ninguna (`/https:/b.test`, `?u=http:b.test/x`), que un navegador puede abrir;
+    - una con `//` y sin esquema que no va justo tras un `=` (`?//b.test/x`, `https://a.test//b.test/%2e%2e`);
+    - una tras un `&` sin `=` (`?x&https%3A%2F%2Fb.test`);
+    - una cuyo `?`, `=` o `/` de delante está también codificado (`/r%3Fu%3Dhttps…`, `/r%2Fhttps…`);
+    - una codificada más de tres veces, y la que va codificada dentro de otra que también lo está.
+
+    Tampoco hay duda si el host que abriría un navegador se puede leer y acaba en un sufijo que la lista de sufijos
+    no tiene (`https://b.test @c.nuevo`, que es como se escribe una mención): solo sale `https://b.test`. Y una
+    palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la tarjeta como parte de él.
+    En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
+    completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
 - **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
   con UTS-46, como lee un navegador el host de un enlace. **Una mala noticia puede venir de cualquier
   lectura; una buena, solo del nombre entero.** Ni un escape válido (`%` y dos cifras hexadecimales) ni un
