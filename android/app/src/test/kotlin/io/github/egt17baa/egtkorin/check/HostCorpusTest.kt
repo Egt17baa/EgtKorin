@@ -10,6 +10,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
+/** What the engine and the app say of a link: its class with no lists, and the app's result and cards with them. */
+internal data class RealReport(
+    val parity: HostParity,
+    val result: CheckHeading,
+    val cards: List<AppAnswer.Card>,
+)
+
+private val EXA = AppAnswer.Card("exa", CheckHeading.NO_MATCH)
+private val NAME = AppAnswer.Card("mple.test", CheckHeading.NO_MATCH)
+private val WHOLE = RealReport(HostParity.HOST_NOT_SHOWN, CheckHeading.NO_MATCH, listOf(EXA, NAME))
+
+/** With a break or a tab inside the name: the only card is of what is before the space. */
+private val CUT = RealReport(HostParity.HOST_NOT_SHOWN, CheckHeading.NO_MATCH, listOf(EXA))
+
+/** With a break in the slashes: what is before the space is not read. */
+private val UNREAD =
+    RealReport(
+        HostParity.NO_HOST_READ,
+        CheckHeading.UNCHECKED,
+        listOf(NAME, AppAnswer.Card(null, CheckHeading.UNCHECKED)),
+    )
+
+/** The report of each of [AppAnswer.SPACED_LINKS]: `LinkCheckerHostTest` compares them with the engine's own. */
+internal val SPACED_REPORTS: Map<String, RealReport> =
+    mapOf(
+        "https:\n//exa mple.test/" to UNREAD,
+        "https:/\n/exa mple.test/" to UNREAD,
+        "https://exa mPle.test/" to WHOLE,
+        "https://exa mpLe.test/" to WHOLE,
+        "https://exa mple\t.test/" to CUT,
+        "https://exa mple.teSt/" to WHOLE,
+        "https://exa mple.tes\nt/" to CUT,
+        "https://exa mple.tes\tt/" to CUT,
+        "https://exa mple.test/" to WHOLE,
+        "https://exa mple.test/\u3002" to WHOLE,
+    )
+
 /** What the emulator's `HostParityTest` compares, proven on the JVM: the corpus, its mutations and the comparison. */
 class HostCorpusTest {
     private val rows =
@@ -197,31 +234,63 @@ class HostCorpusTest {
         heading: CheckHeading = CheckHeading.NO_MATCH,
     ) = AppAnswer.of(link, parity, chromium, result, listOfNotNull(host).map { AppAnswer.Card(it, heading) })
 
-    /** Clean is allowed for these links, one by one, and only with a card of the name after the space. */
+    /** [answer] of a clean report with a clean card of each of [hosts]. */
+    private fun answerOf(
+        link: String,
+        chromium: String,
+        hosts: List<String?>,
+        parity: HostParity = HostParity.HOST_NOT_SHOWN,
+    ): AppAnswer {
+        val clean = CheckHeading.NO_MATCH
+        return AppAnswer.of(link, parity, chromium, clean, hosts.map { AppAnswer.Card(it, clean) })
+    }
+
+    /** Clean is allowed for these links, one by one, and only with the cards that the engine's report has of them. */
     @Test
     fun a_space_in_the_name_is_a_class_of_its_links_and_of_the_host_on_the_card() {
         assertEquals("comparisons it accepts", 11, compared().count { it in AppAnswer.SPACED_LINKS })
-        for (link in AppAnswer.SPACED_LINKS) {
+        assertEquals("cards of each", AppAnswer.SPACED_LINKS, SPACED_REPORTS.keys)
+        assertEquals("with no card of the name", AppAnswer.CUT_LINKS, SPACED_REPORTS.filterValues { it == CUT }.keys)
+        for ((link, report) in SPACED_REPORTS) {
             assertTrue(link, link in compared())
+            val real = report.cards.map(AppAnswer.Card::host)
+            for (chromium in listOf("exa%20mple.test", "e%20xa%20mple.test")) {
+                val told = AppAnswer.of(link, report.parity, chromium, report.result, report.cards)
+                assertEquals("$link at $chromium", AppAnswer.SPACE_IN_THE_NAME, told)
+            }
             for (parity in listOf(HostParity.HOST_NOT_SHOWN, HostParity.NO_HOST_READ)) {
                 fun of(
                     chromium: String,
-                    host: String?,
-                ) = answer(link, chromium, host, parity = parity)
-                assertEquals(AppAnswer.SPACE_IN_THE_NAME, of("exa%20mple.test", "mple.test"))
-                assertEquals("after the last space", AppAnswer.SPACE_IN_THE_NAME, of("e%20xa%20mple.test", "mple.test"))
-                assertEquals("another card", AppAnswer.CLEAN, of("exa%20mple.test", "exa.test"))
-                assertEquals("a parent of it", AppAnswer.CLEAN, of("exa%20www.mple.test", "mple.test"))
-                assertEquals("a card with no host", AppAnswer.CLEAN, of("exa%20mple.test", null))
-                assertEquals("another sign", AppAnswer.CLEAN, of("exa%7Cmple.test", "mple.test"))
-                assertEquals("no space", AppAnswer.CLEAN, of("example.test", "mple.test"))
-                assertEquals("nothing after it", AppAnswer.CLEAN, of("exa%20", ""))
+                    hosts: List<String?>,
+                ) = answerOf(link, chromium, hosts, parity)
+                assertEquals("another card", AppAnswer.CLEAN, of("exa%20mple.test", listOf("exa.test")))
+                assertEquals("another name", AppAnswer.CLEAN, of("exa%20www.mple.test", real))
+                assertEquals("a card with no host", AppAnswer.CLEAN, of("exa%20mple.test", listOf(null)))
+                assertEquals("no card", AppAnswer.CLEAN, of("exa%20mple.test", emptyList()))
+                assertEquals("another sign", AppAnswer.CLEAN, of("exa%7Cmple.test", real))
+                assertEquals("no space", AppAnswer.CLEAN, of("example.test", real))
+                assertEquals("nothing after it", AppAnswer.CLEAN, of("exa%20", real + ""))
             }
             val none = answer(link, "exa%20mple.test", null, CheckHeading.NOTHING_FOUND)
             assertEquals("no links", AppAnswer.CLEAN, none)
         }
         val others = listOf("https://exa%20mple.test/", "https://exa mple.test/a", "https://exa mple%71.te\tst/")
         for (link in others) assertEquals(link, AppAnswer.CLEAN, answer(link, "exa%20mple.test", "mple.test"))
+    }
+
+    /** The card of what is before the space is enough only for the three links cut after it, and only alone. */
+    @Test
+    fun only_a_link_cut_after_the_space_may_have_no_card_of_the_name() {
+        val (host, exa) = "exa%20mple.test" to listOf("exa")
+        for (link in AppAnswer.SPACED_LINKS - AppAnswer.CUT_LINKS) {
+            assertEquals(link, AppAnswer.CLEAN, answerOf(link, host, exa))
+        }
+        for (link in AppAnswer.CUT_LINKS) {
+            val others = listOf(exa + "b.example", exa + exa, exa + null, listOf("exa.test"), listOf("mple.tes"))
+            for (hosts in others) assertEquals("$link $hosts", AppAnswer.CLEAN, answerOf(link, host, hosts))
+        }
+        val notNamed = listOf("https://exa mple.te\nst/", "https://exa mple.tes\tt/a", "https://exa mple.tes\rt/")
+        for (link in notNamed) assertEquals(link, AppAnswer.CLEAN, answerOf(link, host, exa))
     }
 
     /** «No links» is a clean result of whatever Chromium opens, whatever its class, but for the link of the dot. */
@@ -249,11 +318,11 @@ class HostCorpusTest {
         assertEquals(AppAnswer.NOT_CLEAN, of(CheckHeading.UNCHECKED))
     }
 
-    /** The links of the brackets are not of the corpus, and no clean answer of theirs is accepted. */
+    /** The links with an address in brackets are not of the corpus, and no clean answer of theirs is accepted. */
     @Test
-    fun a_link_with_other_brackets_is_never_clean_nor_without_links() {
+    fun an_address_in_brackets_is_never_clean_nor_without_links() {
         assertEquals("none is compared twice", 0, compared().count { it in AppAnswer.BRACKET_LINKS })
-        assertEquals(3, AppAnswer.BRACKET_LINKS.toSet().size)
+        assertEquals(6, AppAnswer.BRACKET_LINKS.toSet().size)
         for (link in AppAnswer.BRACKET_LINKS) {
             fun of(
                 host: String?,
@@ -263,6 +332,7 @@ class HostCorpusTest {
             assertEquals(AppAnswer.CLEAN, of(null, CheckHeading.NOTHING_FOUND))
             assertEquals(AppAnswer.CLEAN, of("::1", CheckHeading.NO_MATCH))
             assertEquals("a card", AppAnswer.CLEAN, of("::1", CheckHeading.UNCHECKED, CheckHeading.NO_MATCH))
+            assertEquals("the card of its user", AppAnswer.CLEAN, of("ana", CheckHeading.NO_MATCH))
             assertEquals(AppAnswer.NOT_CLEAN, of(null, CheckHeading.UNCHECKED))
             assertEquals(AppAnswer.NOT_CLEAN, of("::1", CheckHeading.CAUTION))
         }

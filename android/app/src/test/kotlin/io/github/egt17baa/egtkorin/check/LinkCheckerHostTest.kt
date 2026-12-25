@@ -119,6 +119,29 @@ class LinkCheckerHostTest {
         }
     }
 
+    /** The reports that `HostCorpusTest` judges for the links with a space in the name are the engine's own. */
+    @Test
+    fun the_reports_of_the_links_with_a_space_are_the_real_ones() {
+        val lists = smallLists()
+
+        fun outcomeOf(
+            link: String,
+            active: ActiveLists?,
+        ) = (runBlocking { checker(active).checkText(link) } as CheckResult.Done).outcome
+        for (link in AppAnswer.SPACED_LINKS) {
+            // As `HostParityTest` does: its class by the engine with no lists, and what is told by the app with them.
+            val read = outcomeOf(link, null).links
+            val first = read.firstOrNull()
+            val hosts = read.mapNotNull { it.hostAscii }
+            val chromium = "exa%20mple.test"
+            val issues = first?.issues.orEmpty()
+            val parity = HostParity.of(link, read.size, first?.text, first?.hostAscii, hosts, issues, chromium)
+            val outcome = outcomeOf(link, lists)
+            val cards = outcome.links.map { AppAnswer.Card(it.hostAscii, outcome.headingOf(it)) }
+            assertEquals(link, SPACED_REPORTS[link], RealReport(parity, outcome.heading(), cards))
+        }
+    }
+
     /** Current lists of every kind: `phish.test` with its subdomains is phishing, and the others are empty. */
     private fun smallLists(): ActiveLists {
         fun file(

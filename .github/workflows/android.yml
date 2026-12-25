@@ -1499,7 +1499,7 @@ jobs:
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
           require_passed HostParityTest engine_host_equals_chromium_url_parser
-          checker_measure 'HostParityTest (seed|counts|different|not_shown|clean|other_host_clean).*' \
+          checker_measure 'HostParityTest (seed|counts|different|not_shown|clean|other_host_clean|other_brackets|space_in_the_name|no_links).*' \
             'HostParityTest (different|clean) '
           e2e_run "cost of a check with large lists (Plan 5c Task 24)" "$check_cost_test" -e e2eBigLists "$big_on_device"
           require_passed CheckCostTest open_and_one_check_with_big_lists_are_bounded

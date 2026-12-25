@@ -86,7 +86,7 @@ class HostParityTest {
         )
     }
 
-    /** Those of [AppAnswer.BRACKET_LINKS] that this Chromium opens; its host of each, or none, is logged. */
+    /** Those of [AppAnswer.BRACKET_LINKS] that this Chromium opens, all of an IPv6; its host, or none, is logged. */
     private fun openedWithOtherBrackets(): List<Opened> {
         val links = AppAnswer.BRACKET_LINKS
         val hosts = chromiumHosts(links)

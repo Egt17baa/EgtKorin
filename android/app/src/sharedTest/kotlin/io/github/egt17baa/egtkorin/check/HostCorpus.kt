@@ -292,6 +292,7 @@ internal enum class AppAnswer {
     /**
      * One of [SPACED_LINKS], with a card of the very name that follows the space in Chromium's host. The URL Standard
      * refuses that host and Chromium resolves no name with a space, and the card names the domain that would be opened.
+     * The exception is [CUT_LINKS], where the only card is of what is before the space.
      */
     SPACE_IN_THE_NAME,
 
@@ -327,6 +328,13 @@ internal enum class AppAnswer {
                 "https://exa mple.test/\u3002",
             )
 
+        /**
+         * Those of [SPACED_LINKS] with a break or a tab inside the name that follows the space: no card has that name,
+         * and the only one is of what is before the space (director §175). The danger lists are asked about it joined.
+         */
+        val CUT_LINKS: Set<String> =
+            setOf("https://exa mple\t.test/", "https://exa mple.tes\nt/", "https://exa mple.tes\tt/")
+
         /** The one link of `HostParityTest` that has only a dot for a host, exactly as the seed makes it. */
         const val DOT_LINK = "https:/\\/\u3002"
 
@@ -337,14 +345,26 @@ internal enum class AppAnswer {
         const val IPV6_LINK = "http:\n//[1:0:2:0:3:0%30:4:0]/"
 
         /**
-         * IPv6 links with full-width or escaped brackets, which Chromium is thought to open (director §173.2 and
-         * §173.5). Apart from the corpus: a new row there would change every link that the seed makes. None may be
-         * clean, nor without links, where Chromium opens it: `HostParityTest` judges them as [HostParity.NO_HOST_READ].
+         * Links to an IPv6 that Chromium is thought to open: with full-width or escaped brackets, and one with a space
+         * in its user (director §173.2, §173.5 and §174.5). Apart from the corpus: a new row there would change every
+         * link that the seed makes. None may be clean, nor without links, where Chromium opens it: `HostParityTest`
+         * judges them as [HostParity.NO_HOST_READ].
          */
         val BRACKET_LINKS: List<String> =
-            listOf("http:\n//\uFF3B::1\uFF3D:80/", "http:\n//%5B::1%5D:80/", "http:\n//%5B::1]/")
+            listOf(
+                "http:\n//\uFF3B::1\uFF3D:80/",
+                "http:\n//%5B::1%5D:80/",
+                "http:\n//%5B::1]/",
+                "http:/\uFF3B::1\uFF3D:80/",
+                "http:\n//\uFF055B::1\uFF055D:80/",
+                "https://ana maria@[::1]/",
+            )
 
         private const val SPACE = "%20"
+
+        /** In each of [CUT_LINKS]: the name that follows the space, joined, and what is before it. */
+        private const val CUT_NAME = "mple.test"
+        private const val BEFORE_THE_CUT = "exa"
 
         /** What [result] and [cards] tell of [link], of class [parity], that Chromium opens at [chromium]. */
         fun of(
@@ -371,7 +391,9 @@ internal enum class AppAnswer {
             cards: List<Card>,
         ): AppAnswer {
             val afterTheSpace = chromium.substringAfterLast(SPACE, missingDelimiterValue = "")
-            val named = afterTheSpace.isNotEmpty() && cards.any { it.host == afterTheSpace }
+            val cut =
+                link in CUT_LINKS && afterTheSpace == CUT_NAME && cards.map(Card::host) == listOf(BEFORE_THE_CUT)
+            val named = cut || (afterTheSpace.isNotEmpty() && cards.any { it.host == afterTheSpace })
             return when {
                 link in SPACED_LINKS && named -> SPACE_IN_THE_NAME
                 link == DOT_LINK && chromium == "." && result == CheckHeading.NOTHING_FOUND -> ONLY_A_DOT
