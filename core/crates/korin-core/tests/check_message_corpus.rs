@@ -4,7 +4,8 @@
 //! template over every brand of the real `data/marcas.json`, the neutral list of brands the file
 //! must carry, and the gate of the fabricated corpora (lane S): no new signal on the legitimate
 //! messages, never «Sin coincidencias» on the scam-shaped ones, and each scam row's expected codes.
-//! Every exception is a row of `sms_corpus_exceptions.tsv` naming the director's ruling.
+//! Every exception is a row of `sms_corpus_exceptions.tsv` naming the director's ruling. And the ordinary
+//! links that carry the address of another site (`nested_links.tsv`), with what is said of each.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -480,5 +481,87 @@ fn corpus_sizes_meet_the_floor() {
         }
         let ids: BTreeSet<&str> = rows.iter().map(|r| r[0].as_str()).collect();
         assert_eq!(ids.len(), rows.len(), "{name}: repeated ids");
+    }
+}
+
+// --- ordinary links that carry the address of another site ------------------------------------------
+
+/// Share buttons, logins, mail trackers, maps, translators, shops, payments, surveys, with made-up names.
+/// Each result is the level, `incomplete` if the report is not complete, and every signal and issue: of the
+/// link, and of its destination pasted alone.
+const NESTED: [&str; 6] = [
+    "id",
+    "class",
+    "link",
+    "destination",
+    "link_says",
+    "destination_says",
+];
+
+/// The rows: id, class, link, destination and what was said of the two.
+fn nested() -> Vec<Vec<String>> {
+    tsv("nested_links.tsv", &NESTED)
+}
+
+fn says(report: &CheckReport) -> String {
+    let mut out = vec![report.level.code()];
+    if !report.complete() {
+        out.push("incomplete");
+    }
+    let signals = report.items.iter().flat_map(|item| &item.signals);
+    let issues = report.items.iter().flat_map(|item| &item.issues);
+    let codes: BTreeSet<&str> = signals
+        .map(|signal| signal.code.code())
+        .chain(issues.chain(&report.issues).map(|issue| issue.code()))
+        .collect();
+    out.extend(codes);
+    out.join(" ")
+}
+
+#[test]
+fn each_link_and_its_destination_say_what_the_list_has() {
+    let lists = corpus_lists();
+    let mut wrong = Vec::new();
+    for row in nested() {
+        let found = [&row[2], &row[3]].map(|text| says(&check(text, &lists)));
+        if found != row[4..] {
+            wrong.push(format!("{}\t{}\t{}", row[0], found[0], found[1]));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn the_list_has_enough_shapes_and_only_made_up_names() {
+    let rows = nested();
+    let links: BTreeSet<&str> = rows.iter().map(|row| row[2].as_str()).collect();
+    assert!(rows.len() >= 60, "{} rows", rows.len());
+    assert_eq!(links.len(), rows.len(), "repeated links");
+    let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in &rows {
+        *classes.entry(row[1].as_str()).or_default() += 1;
+        for text in [&row[2], &row[3]] {
+            let host = text.split_once("://").map_or("", |(_, rest)| rest);
+            let host = host.split(['/', '?', '#', ':']).next().unwrap_or_default();
+            let is_made_up = host.ends_with(".test") || host == "localhost";
+            assert!(is_made_up, "{}: {host}", row[0]);
+        }
+    }
+    for class in [
+        "share",
+        "login",
+        "mail",
+        "maps",
+        "translate",
+        "shop",
+        "payment",
+        "survey",
+    ] {
+        assert!(classes.get(class).is_some_and(|n| *n >= 3), "{class}");
     }
 }

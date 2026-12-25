@@ -1,0 +1,100 @@
+id	class	link	destination	link_says	destination_says
+N01	share	https://redsocial.test/sharer.php?u=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N02	share	https://redsocial.test/sharer/sharer.php?u=https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N03	share	https://mensajea.test/send?text=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N04	share	https://mensajea.test/send?text=Mira%20esto%3A%20https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N05	share	https://mensajea.test/send?text=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro%20Mira%20esto	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N06	share	https://mensajea.test/send?text=https%3A%2F%2Frevista-norte.test+Mira+esto	https://revista-norte.test	nomatch	nomatch
+N07	share	https://mensajea.test/send?text=https://revista-norte.test%20Mira	https://revista-norte.test	unchecked incomplete unparsable	nomatch
+N08	share	https://pajaros.test/intent/publicar?url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&text=Feria%20del%20libro&via=revista	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N09	share	https://enlazados.test/shareArticle?mini=true&url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&title=Feria	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N10	share	https://tablones.test/pin/create/button/?url=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41&media=https%3A%2F%2Fimg.tiendamar.test%2Fazul.jpg	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N11	share	https://charlas.test/share/url?url=https%3A%2F%2Fcorto.test%2Fx7Yq	https://corto.test/x7Yq	nomatch	caution shortener
+N12	share	https://foro.test/submit?url=https://revista-norte.test/cultura/feria-del-libro&title=Feria	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N13	login	https://cuentas.mitienda.test/login?continue=https%3A%2F%2Fcorreo.mitienda.test%2Fbandeja	https://correo.mitienda.test/bandeja	nomatch	nomatch
+N14	login	https://acceso.universidad.test/cas/login?service=https%3A%2F%2Fcampus.aulavirtual.test%2Flogin%2Findex.php	https://campus.aulavirtual.test/login/index.php	nomatch	nomatch
+N15	login	https://identidad.test/oauth2/authorize?client_id=77&redirect_uri=https%3A%2F%2Fapp.gastos.test%2Fcallback&response_type=code&scope=openid	https://app.gastos.test/callback	nomatch	nomatch
+N16	login	https://identidad.test/oauth2/authorize?client_id=77&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback&response_type=code	http://localhost:8080/callback	nomatch	caution http port
+N17	login	https://sso.empresa.test/adfs/ls/?wa=wsignin1.0&wtrealm=https%3A%2F%2Fintranet.empresa.test%2F&wctx=rm	https://intranet.empresa.test/	nomatch	nomatch
+N18	login	https://sso.empresa.test/saml?RelayState=https%3A%2F%2Fnominas-online.test%2Finicio	https://nominas-online.test/inicio	nomatch	nomatch
+N19	login	https://foro.test/entrar?next=//foro.test/perfil	https://foro.test/perfil	nomatch	nomatch
+N20	login	https://foro.test/entrar?next=/perfil	https://foro.test/perfil	nomatch	nomatch
+N21	login	https://cuentas.mitienda.test/ServiceLogin?continue=https%3A%2F%2Fmitienda.test%2Fr%3Fu%3Dhttps%253A%252F%252Fcorreo.mitienda.test%252F	https://mitienda.test/r?u=https%3A%2F%2Fcorreo.mitienda.test%2F	nomatch	nomatch
+N22	mail	https://clic.boletines.test/ls/click?upn=u001.AbC-2BdEf-2FgH-3D	https://tiendamar.test/	nomatch	nomatch
+N23	mail	https://clic.boletines.test/CL0/https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41/1/0102-abc/xyz=304	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N24	mail	https://clic.boletines.test/CL0/https://tiendamar.test/zapatos/azul/1/0102-abc	https://tiendamar.test/zapatos/azul	unchecked incomplete unparsable	nomatch
+N25	mail	https://seguimiento.test/track/click/3001/tiendamar.test?p=eyJzIjoiQSJ9	https://tiendamar.test/	nomatch	nomatch
+N26	mail	https://protege-enlaces.test/?url=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41&data=05%7C02%7Cana&sdata=abc%3D&reserved=0	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N27	mail	https://defensa.test/v2/url?u=https-3A__tiendamar.test_zapatos&d=DwMF&c=eu	https://tiendamar.test/zapatos	nomatch	nomatch
+N28	mail	https://defensa.test/v3/__https://tiendamar.test/zapatos/azul__;!!Ab-cd!xyz$	https://tiendamar.test/zapatos/azul	unchecked incomplete unparsable	nomatch
+N29	mail	https://filtro.test/s/AbCd?domain=tiendamar.test	https://tiendamar.test/	nomatch	nomatch
+N30	mail	https://news.tiendamar.test/r/?id=h1,2,3&p1=https%3A%2F%2Ftiendamar.test%2Fofertas	https://tiendamar.test/ofertas	nomatch	nomatch
+N31	mail	https://news.tiendamar.test/unsubscribe?email=ana%40correo.test&return=https%3A%2F%2Ftiendamar.test%2Fadios	https://tiendamar.test/adios	nomatch	nomatch
+N32	mail	https://clic.boletines.test/c/443/9?u=https%253A%252F%252Ftiendamar.test%252Fzapatos%252Fazul%253Ftalla%253D41	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N33	mail	https://clic.boletines.test/c?l=http%3A%2F%2Ftiendamar.test%2Fofertas	http://tiendamar.test/ofertas	nomatch	caution http
+N34	ads	https://anuncios.test/aclk?sa=L&ai=Cx1&adurl=https://tiendamar.test/zapatos/azul?talla=41	https://tiendamar.test/zapatos/azul?talla=41	unchecked incomplete unparsable	nomatch
+N35	ads	https://anuncios.test/pcs/click?xai=AKA&sig=Cg0&adurl=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41&nx=1	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N36	ads	https://clics.redventas.test/ddm/trackclk/N12.34/B9.8;dc_trk_aid=5;dc_lat=;tfua=?https://tiendamar.test/zapatos/azul?talla=41	https://tiendamar.test/zapatos/azul?talla=41	unchecked incomplete unparsable	nomatch
+N37	ads	https://clics.redventas.test/ddm/clk/5;6;u?https://tiendamar.test	https://tiendamar.test	unchecked incomplete unparsable	nomatch
+N38	ads	https://afiliados.test/cread.php?mid=1&affid=2&ued=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N39	ads	https://afiliados.test/deeplink?id=ab&mid=3&murl=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41&u1=blog	https://tiendamar.test/zapatos/azul?talla=41	nomatch	nomatch
+N40	ads	https://afiliados.test/click-100-200?url=https%3A%2F%2Fwww.tiendamar.test&sid=1	https://www.tiendamar.test	nomatch	nomatch
+N41	ads	https://comparador.test/salir?to=https%3A%2F%2Fafiliados.test%2Fdeeplink%3Fmurl%3Dhttps%253A%252F%252Ftiendamar.test%252Fzapatos%252Fazul%253Ftalla%253D41	https://afiliados.test/deeplink?murl=https%3A%2F%2Ftiendamar.test%2Fzapatos%2Fazul%3Ftalla%3D41	nomatch	nomatch
+N42	search	https://buscador.test/url?sa=t&url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&usg=AOv1	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N43	search	https://buscador.test/url?q=https://revista-norte.test/cultura/feria-del-libro&sa=U&ved=2ah	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N44	search	https://r.buscador.test/_yt=Aw/RV=2/RE=17/RO=10/RU=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro/RK=2/RS=x-	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N45	search	https://sin-rastro.test/l/?dest=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&rut=9f	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N46	search	https://buscador.test/search?q=site%3Arevista-norte.test%20feria	https://revista-norte.test/	nomatch	nomatch
+N47	search	https://buscador.test/imgres?imgurl=https%3A%2F%2Ffotos-libres.test%2Fa.jpg&imgrefurl=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N48	maps	https://mapas.test/maps/dir/?api=1&destination=40.41,-3.70	https://mapas.test/	nomatch	nomatch
+N49	maps	https://mapas.test/maps?q=Calle%20Mayor%201%2C%20Madrid&website=https%3A%2F%2Fcafeteria-sol.test%2F	https://cafeteria-sol.test/	nomatch	nomatch
+N50	maps	https://mapas.test/maps/place/Cafe/data=!4m2!1shttps:%2F%2Fcafeteria-sol.test%2F	https://cafeteria-sol.test/	nomatch	nomatch
+N51	translate	https://traductor.test/translate?hl=es&sl=en&tl=es&u=https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N52	translate	https://traductor.test/?sl=en&tl=es&op=websites&text=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N53	translate	https://revista--norte-test.traducido.test/cultura/feria?_x_tr_sl=en&_x_tr_tl=es	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N54	archive	https://archivo-web.test/web/20240102030405/https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N55	archive	https://archivo-web.test/save/https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N56	archive	https://lectura.test/read?url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N57	archive	https://sin-muro.test/https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N58	archive	https://validador.test/nu/?doc=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N59	archive	https://velocidad.test/analysis?url=https%3A%2F%2Ftiendamar.test%2F&form_factor=mobile	https://tiendamar.test/	nomatch	nomatch
+N60	shop	https://tiendamar.test/carrito?volver=https%3A%2F%2Ftiendamar.test%2Fzapatos	https://tiendamar.test/zapatos	nomatch	nomatch
+N61	shop	https://tiendamar.test/compartir?img=https%3A%2F%2Fcdn.imagenes-rapidas.test%2Fz%2F1.jpg	https://cdn.imagenes-rapidas.test/z/1.jpg	nomatch	nomatch
+N62	shop	https://cdn.imagenes-rapidas.test/fetch/w_300,q_auto/https://tiendamar.test/z/1.jpg	https://tiendamar.test/z/1.jpg	unchecked incomplete unparsable	nomatch
+N63	shop	https://opiniones.test/review/new?shop=tiendamar&logo=%2F%2Fcdn.tiendamar.test%2Flogo.png	https://cdn.tiendamar.test/logo.png	nomatch	nomatch
+N64	shop	https://opiniones.test/evaluate/tiendamar.test?ref=mail	https://tiendamar.test/	nomatch	nomatch
+N65	payment	https://pasarela.test/pay?amount=12.50&return_url=https%3A%2F%2Ftiendamar.test%2Fgracias&cancel_url=https%3A%2F%2Ftiendamar.test%2Fcarrito	https://tiendamar.test/gracias	nomatch	nomatch
+N66	payment	https://pasarela.test/checkout?ok=https%3A%2F%2Ftiendamar.test%2Fok&ko=https%3A%2F%2Ftiendamar.test%2Fko&ipn=https%3A%2F%2Fpedidos.logistica-sur.test%2Fipn	https://tiendamar.test/ok	nomatch	nomatch
+N67	payment	https://pasarela.test/pay/c/cs_live_a1#fidkdWxOYHwnPyd1blpxYHZxWjA0	https://pasarela.test/	nomatch	nomatch
+N68	payment	https://pasarela.test/3ds?termUrl=https%3A%2F%2Fhooks.pasarela.test%2F3ds%2Ffin	https://hooks.pasarela.test/3ds/fin	nomatch	nomatch
+N69	payment	https://pagos.ayto-ejemplo.test/recibo?url_ok=https%3A%2F%2Fsede.ayto-ejemplo.test%2Ffin	https://sede.ayto-ejemplo.test/fin	nomatch	nomatch
+N70	survey	https://encuestas.test/r/ABC12?origen=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
+N71	survey	https://encuestas.test/jfe/form/SV_1?Q_Redirect=https%3A%2F%2Fpanel-opinion.test%2Ffin%3Fid%3D3	https://panel-opinion.test/fin?id=3	nomatch	nomatch
+N72	survey	https://encuestas.test/s/fin?salida=https%3A%2F%2Fformularios.encuestalia.test%2Ff%2F22	https://formularios.encuestalia.test/f/22	nomatch	caution user_content_host
+N73	app	https://abreapp.test/?link=https%3A%2F%2Ftiendamar.test%2Fapp%2Fpedido%2F9&apn=test.tiendamar&ofl=https%3A%2F%2Ftiendamar.test%2Fdescarga	https://tiendamar.test/app/pedido/9	nomatch	nomatch
+N74	app	https://abreapp.test/abc?af_dp=tiendamar%3A%2F%2Fpedido%2F9&af_web_dp=https%3A%2F%2Ftiendamar.test%2Fpedido%2F9	https://tiendamar.test/pedido/9	nomatch	nomatch
+N75	app	https://abreapp.test/abc?$fallback_url=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.tiendamar	https://tienda-apps.test/details?id=test.tiendamar	nomatch	nomatch
+N76	app	https://reuniones.test/launch#url=https%3A%2F%2Fzona7.reuniones.test%2Fj%2F991%3Fpwd%3Dab	https://zona7.reuniones.test/j/991?pwd=ab	nomatch	nomatch
+N77	app	https://calendario.test/render?action=TEMPLATE&text=Cita&location=https%3A%2F%2Fvideollamada.test%2Fabc-defg&dates=20250101	https://videollamada.test/abc-defg	nomatch	nomatch
+N78	app	https://calendario.test/r?cid=webcal%3A%2F%2Fagenda.club-rio.test%2Fa.ics	https://agenda.club-rio.test/a.ics	nomatch	nomatch
+N79	social	https://l.redsocial.test/l.php?u=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro%3Ffbclid%3DIwAR0&h=AT0	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N80	social	https://enlazados.test/redir/redirect?url=https%3A%2F%2Fana-portfolio.webfacil.test%2F&urlhash=xy	https://ana-portfolio.webfacil.test/	nomatch	caution hosting
+N81	social	https://videos.test/redirect?event=desc&q=https%3A%2F%2Fcorto.test%2Foferta	https://corto.test/oferta	nomatch	caution shortener
+N82	social	https://videos.test/redirect?q=http%3A%2F%2Fwww.club-rio.test%3A8080%2Fsocios	http://www.club-rio.test:8080/socios	nomatch	caution http port
+N83	social	https://foro.test/proxy.php?link=https://revista-norte.test/cultura/feria-del-libro	https://revista-norte.test/cultura/feria-del-libro	unchecked incomplete unparsable	nomatch
+N84	delivery	https://avisos.bultrek.test/r?u=https%3A%2F%2Fbultrek.test%2Fs%2F7781AX	https://bultrek.test/s/7781AX	nomatch	nomatch
+N85	delivery	https://clic.boletines.test/x?u=https%3A%2F%2Fbultrek.test%2Fs%2F7781AX	https://bultrek.test/s/7781AX	nomatch	nomatch
+N86	delivery	https://bultrek.test/salir?a=https%3A%2F%2Frecogida-barrio.test%2Fpunto%2F5	https://recogida-barrio.test/punto/5	nomatch	nomatch
+N87	mail	https://clic.boletines.test/r#https://tiendamar.test/novedades	https://tiendamar.test/novedades	unchecked incomplete unparsable	nomatch
+N88	mail	https://clic.boletines.test/r?https%3A%2F%2Ftiendamar.test%2Fnovedades	https://tiendamar.test/novedades	nomatch	nomatch
+N89	share	https://lectura.test/add?url=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro&title=Feria&logo=https%3A%2F%2Fimg.fotos-libres.test%2Fl.png&back=https%3A%2F%2Fforo.test%2Fx&ref=https%3A%2F%2Fredsocial.test%2Fy	https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N90	login	https://acceso.universidad.test/login?url=https://revistas-cientificas.test/doi/10.1/x	https://revistas-cientificas.test/doi/10.1/x	unchecked incomplete unparsable	nomatch
+N91	login	https://biblioteca.universidad.test/login?qurl=https%3A%2F%2Frevistas-cientificas.test%2Fdoi%2F10.1%2Fx	https://revistas-cientificas.test/doi/10.1/x	nomatch	nomatch
+N92	sender	Bultrek: tu paquete sale hoy. Punto de recogida: https://bultrek.test/salir?a=https%3A%2F%2Frecogida-barrio.test%2Fpunto%2F5	Bultrek: tu paquete sale hoy. Punto de recogida: https://recogida-barrio.test/punto/5	nomatch	caution brand_named_elsewhere
+N93	sender	Bultrek: tu paquete sale hoy. Detalle: https://avisos.bultrek.test/r?u=https%3A%2F%2Fbultrek.test%2Fs%2F77	Bultrek: tu paquete sale hoy. Detalle: https://bultrek.test/s/77	nomatch	nomatch
+N94	sender	Banco Lindera: cuéntanos qué tal en https://bancolindera.test/r?u=https%3A%2F%2Fencuestas.test%2Fs%2F8	Banco Lindera: cuéntanos qué tal en https://encuestas.test/s/8	nomatch	caution brand_named_elsewhere
+N95	sender	Banco Lindera: cuéntanos qué tal en https://encuestas.test/s/8?volver=https%3A%2F%2Fbancolindera.test%2Fgracias	Banco Lindera: cuéntanos qué tal en https://bancolindera.test/gracias	caution brand_named_elsewhere	nomatch
+N96	sender	Luzaria: tu factura de mayo en https://luzaria.test/entrar?next=https%3A%2F%2Fclientes.luzaria.test%2Ffacturas	Luzaria: tu factura de mayo en https://clientes.luzaria.test/facturas	nomatch	nomatch
+N97	sender	Tiendolo: tu pedido 77 en https://clic.boletines.test/x?u=https%3A%2F%2Ftiendolo.test%2Fpedido%2F77	Tiendolo: tu pedido 77 en https://tiendolo.test/pedido/77	caution brand_named_elsewhere	nomatch
+N98	sender	Hola, soy Ana. Te paso el libro: https://buscador.test/url?q=https%3A%2F%2Frevista-norte.test%2Fcultura%2Fferia-del-libro	Hola, soy Ana. Te paso el libro: https://revista-norte.test/cultura/feria-del-libro	nomatch	nomatch
+N99	sender	Ondalia: descarga la app en https://ondalia.test/app?ir=https%3A%2F%2Ftienda-apps.test%2Fdetails%3Fid%3Dtest.ondalia	Ondalia: descarga la app en https://tienda-apps.test/details?id=test.ondalia	nomatch	caution brand_named_elsewhere
