@@ -249,6 +249,9 @@ class QuarantineRightRowTest {
         val kept = QuarantineMessage.Kept("f1.apk", RestoreResult.Kept.OTHER)
         change { it.copy(busy = false, items = six.take(2), highlight = "f1", said = listOf(Said("f1", kept))) }
         rule.onNodeWithText("No restaurado", substring = true).assertIsDisplayed()
+        // Whatever changes next does not take the list back to the row either.
+        change { it.copy(unfinished = 1) }
+        rule.onNodeWithText("No restaurado", substring = true).assertIsDisplayed()
     }
 
     /** «Not deleted» is a card above every row: who confirmed sees it, and sees it again when it is the same. */

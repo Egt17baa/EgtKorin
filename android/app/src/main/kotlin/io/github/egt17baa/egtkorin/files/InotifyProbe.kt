@@ -75,11 +75,14 @@ object InotifyProbe {
             ?.flatten()
             ?.toSet()
 
-    /** The inodes that each inotify instance of this process watches; null for one that could not be read. */
-    private fun descriptors(): List<Set<Long>?> =
-        File("/proc/self/fd").listFiles().orEmpty().filter { link(it) == INOTIFY }.map { fd ->
+    /**
+     * The inodes that each inotify instance of this process ([self], its `/proc` folder) watches; null for one that
+     * could not be read.
+     */
+    internal fun descriptors(self: File = File("/proc/self")): List<Set<Long>?> =
+        File(self, "fd").listFiles().orEmpty().filter { link(it) == INOTIFY }.map { fd ->
             try {
-                watchedInodes(File("/proc/self/fdinfo/${fd.name}").readText())
+                watchedInodes(File(self, "fdinfo/${fd.name}").readText())
             } catch (e: IOException) {
                 safeLog("file watch: inotify state unreadable", e)
                 null

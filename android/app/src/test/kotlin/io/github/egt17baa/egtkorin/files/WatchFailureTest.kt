@@ -30,6 +30,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 import kotlin.concurrent.thread
 
 /**
@@ -62,6 +64,9 @@ class WatchFailureTest {
     private var folders: (File) -> List<File>? = { it.listFiles()?.toList() }
     private var nanos: () -> Long = System::nanoTime
 
+    /** What happens while a recovery is being asked for. */
+    private var whileAsking: () -> Unit = {}
+
     private fun started(): FileWatcher {
         val w = watcher()
         w.start()
@@ -82,6 +87,7 @@ class WatchFailureTest {
                 onOverflow = {
                     recoveries++
                     completeWhenAsked += w.live.value.complete
+                    whileAsking()
                 },
                 nanos = { nanos() },
                 listDir = { folders(it) },
@@ -141,7 +147,7 @@ class WatchFailureTest {
     }
 
     @Test
-    fun a_table_not_read_at_the_start_changes_nothing_with_no_folder_watched_yet() {
+    fun a_table_is_asked_for_only_with_a_folder_watched() {
         table = { null }
         started()
     }
@@ -153,6 +159,22 @@ class WatchFailureTest {
         assertNull(InotifyProbe.whole(listOf(setOf(1L, 2L), null)))
         assertNull(InotifyProbe.whole(listOf(null)))
         assertNull("no instance at all", InotifyProbe.whole(emptyList()))
+    }
+
+    @Test
+    fun a_descriptor_whose_state_cannot_be_read_is_not_left_out() {
+        val self = tmp.newFolder("self")
+        val open = File(self, "fd").apply { mkdir() }
+        val state = File(self, "fdinfo").apply { mkdir() }
+        val inotify = Paths.get("anon_inode:inotify")
+        Files.createSymbolicLink(File(open, "3").toPath(), inotify)
+        File(state, "3").writeText("pos:\t0\ninotify wd:1 ino:1f sdev:3 mask:2 ignored_mask:0\n")
+        Files.createSymbolicLink(File(open, "4").toPath(), Paths.get("/dev/null"))
+        assertEquals(listOf(setOf(0x1fL)), InotifyProbe.descriptors(self))
+
+        Files.createSymbolicLink(File(open, "5").toPath(), inotify)
+        assertEquals(setOf(setOf(0x1fL), null), InotifyProbe.descriptors(self).toSet())
+        assertNull(InotifyProbe.whole(InotifyProbe.descriptors(self)))
     }
 
     /** Set outside the lock, an older «complete» could take the place of a newer «not complete». */
@@ -377,6 +399,27 @@ class WatchFailureTest {
         fail()
         assertEquals("asked a moment ago", 2, recoveries)
         assertFalse(w.live.value.complete)
+    }
+
+    @Test
+    fun a_failure_while_the_owed_recovery_is_asked_for_is_still_owed() {
+        val w = started()
+        fail(times = 2)
+        nowMs += FileWatcher.REWALK_PERIOD_MS
+        whileAsking = {
+            whileAsking = {}
+            fail()
+        }
+        w.refresh()
+        assertEquals("the owed one", 2, recoveries)
+        assertFalse("${w.live.value}", w.live.value.complete)
+
+        w.refresh()
+        assertFalse("a clean walk does not pay it: ${w.live.value}", w.live.value.complete)
+        nowMs += FileWatcher.REWALK_PERIOD_MS
+        w.refresh()
+        assertEquals("asked for after the 15 minutes", 3, recoveries)
+        assertTrue("${w.live.value}", w.live.value.complete)
     }
 
     // ---- the whole host ----
