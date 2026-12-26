@@ -109,6 +109,9 @@ class FileScanEndToEndTest {
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
     private val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     private val clients = mutableListOf<AnalyzerClient>()
+
+    /** Closed after each test: the process has four scan contexts at most, for all the tests and the app's own. */
+    private val engines = mutableListOf<FileScanEngine>()
     private val written = mutableListOf<File>()
     private val heldIds = mutableListOf<String>()
     private var scenario: ActivityScenario<MainActivity>? = null
@@ -134,6 +137,7 @@ class FileScanEndToEndTest {
     @After
     fun tearDown() {
         try {
+            engines.forEach { it.releaseContext() }
             clients.forEach { it.release() }
             runBlocking {
                 heldIds.forEach { id ->
@@ -735,7 +739,7 @@ class FileScanEndToEndTest {
             hashesPath = { list.absolutePath },
             analyzer = client(),
             trackerIds = { trackers.entries().keys },
-        )
+        ).also { engines += it }
     }
 
     private fun pickedScans(): PickedScans =
