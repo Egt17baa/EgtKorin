@@ -142,6 +142,8 @@ class FileScanEndToEndTest {
             runBlocking {
                 heldIds.forEach { id ->
                     graph.quarantine.delete(id)
+                    // Kept until the user closes it: over another test's row it takes the row's buttons off the screen.
+                    graph.quarantine.notices.withdraw(NoticeKind.ORIGINAL_MAYBE_LEFT, id)
                     graph.fileAlerts.cancel(FileAlerts.quarantineTag(id))
                 }
                 val paths = written.map { it.path }

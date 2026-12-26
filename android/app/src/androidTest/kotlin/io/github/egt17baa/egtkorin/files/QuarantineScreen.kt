@@ -35,13 +35,7 @@ internal class QuarantineScreen(
     ) = anr.step("the quarantine open on the alert's row") { _ ->
         action.actionIntent.send(context, 0, null, null, null, null, E2e.tapOptions())
         E2e.waitUntil("the quarantine open on the alert's row", stepTimeoutMs, diagnose = {
-            val window =
-                InstrumentationRegistry
-                    .getInstrumentation()
-                    .uiAutomation.rootInActiveWindow
-                    ?.packageName
-            val shown = E2e.windowTexts().take(MAX_TEXTS_SHOWN).joinToString(" | ") { it.first }
-            "resumed: ${E2e.resumedActivities()}\nwindow: $window\ntexts: $shown"
+            onScreen()
         }) { nodes(fromAlert).isNotEmpty() }
     }
 
@@ -54,7 +48,9 @@ internal class QuarantineScreen(
         title: String,
     ) = anr.step("the confirmation after «Borrar»") { retry ->
         if (!retry || nodes(title).isEmpty()) {
-            val found = nodes(label).single()
+            val all = nodes(label)
+            assertEquals("one «$label»: $all\n${if (all.size == 1) "" else onScreen()}", 1, all.size)
+            val found = all.single()
             button = found
             tap(found)
         }
@@ -81,6 +77,16 @@ internal class QuarantineScreen(
     companion object {
         const val SETTLE_MS = 1_500L
         private const val MAX_TEXTS_SHOWN = 40
+
+        private fun onScreen(): String {
+            val window =
+                InstrumentationRegistry
+                    .getInstrumentation()
+                    .uiAutomation.rootInActiveWindow
+                    ?.packageName
+            val shown = E2e.windowTexts().take(MAX_TEXTS_SHOWN).joinToString(" | ") { it.first }
+            return "resumed: ${E2e.resumedActivities()}\nwindow: $window\ntexts: $shown"
+        }
 
         /** Nodes of the active window whose text is exactly [text], as their bounds on the screen. */
         fun nodes(text: String): List<Rect> = E2e.windowTexts().filter { it.first == text }.map { it.second }
