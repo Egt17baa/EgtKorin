@@ -241,8 +241,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   - **`com.journeyapps:zxing-android-embedded` 4.3.0** (Apache-2.0), para leer el QR con la cámara (§13.5). Es la
     última versión publicada (2021-10-25) y OSV no le conoce vulnerabilidades (comprobado el 2026-12-20). Va fijada
     por hash; su `com.google.zxing:core` transitivo (3.4.1) se fuerza a la versión fijada de ZXing de arriba, y las
-    dos entran en la vigilancia de vulnerabilidades. Riesgo dicho tal cual: la biblioteca no tiene versiones nuevas
-    desde 2021.
+    dos entran en la vigilancia de vulnerabilidades.
 
   *Hasta el 2026-12-20 el primer punto decía «sin la app de ZXing y sin dependencias de cámara».*
 
@@ -265,7 +264,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   1. desde una foto o una captura, sin permisos; fue lo **elegido por el usuario** el 2026-12-09, y sigue;
   2. también con la cámara en directo: más cómodo, pero añade el permiso de cámara. **Elegido por el titular el
      2026-12-20**, además de la opción 1 (decisión del titular del 2026-12-20, §10). El coste del permiso se acota con un proceso propio y una sola puerta (§13.5).
-- **Dónde se lee el QR de la cámara** (dictamen del director):
+- **Dónde se lee el QR de la cámara** (decisión del proyecto):
   1. en el proceso aislado `:analyzer`: no puede, un proceso aislado no tiene permisos, así que no tiene cámara; y
      el motivo por el que las imágenes van allí (un fichero hostil que leen los códecs nativos del sistema) no vale
      para los fotogramas de la cámara, que son luminancia en bruto de la propia cámara, leída por ZXing (Java);
@@ -480,7 +479,7 @@ cuenta.
 **La dependencia.** `com.journeyapps:zxing-android-embedded` **4.3.0**, fijada por hash; su
 `com.google.zxing:core` transitivo (3.4.1) se fuerza a la versión fijada por C4 (3.5.4; la 3.6.0 solo por la regla
 de C4), y la pareja la prueba la prueba de paridad. **Antes de escribir código**, una comprobación previa con
-informe al director: qué dependencias resuelve de verdad (lo que no sea `core` ni un `androidx.*` que ya esté se
+informe al proyecto: qué dependencias resuelve de verdad (lo que no sea `core` ni un `androidx.*` que ya esté se
 para y va a revisión: el titular aprobó esta pieza, no otras); el manifiesto de la biblioteca (el manifiesto
 final gana **solo** el permiso de cámara, `uses-feature` todos no obligatorios y una actividad, en `:scan`, no
 exportada; lo demás se quita); ninguna biblioteca nativa (páginas de 16 KB); su licencia y su aviso (Apache-2.0: los

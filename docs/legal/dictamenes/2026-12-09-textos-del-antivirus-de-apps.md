@@ -424,7 +424,7 @@ Todo lo anterior se ha comprobado leyendo los archivos.
   que llega «as the system gives it» y no pasa por `AlertPolicy.label`. Es lo correcto: el
   identificador debe ser el del sistema, no un texto recortado.
 - **Valoración: conforme.** Con esto I2 queda resuelto en lo que pidió el dictamen. El resto
-  de CRY-018 (la etiqueta la elige el autor de la app) pasa al Plan 5b (decisión del director). Eso es seguridad y no
+  de CRY-018 (la etiqueta la elige el autor de la app) pasa al Plan 5b (decisión del proyecto). Eso es seguridad y no
   cambia la valoración jurídica: el nombre del paquete ya
   distingue la app analizada de la auténtica.
 - **Pendiente:** queda para la lista manual el aspecto en un dispositivo, es decir, el título más

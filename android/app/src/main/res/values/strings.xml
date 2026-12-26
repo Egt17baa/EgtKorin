@@ -61,7 +61,7 @@
 
     <!-- Protection controls, block log, exceptions and settings (Plan 4 task 10). -->
     <string name="shield_off">Protection is off</string>
-    <string name="shield_detail_off">Turn on the switch to block dangerous sites.</string>
+    <string name="shield_detail_off">Turn on the switch to block the sites that match EgtKorin\'s lists.</string>
     <string name="shield_starting">Turning protection on…</string>
     <string name="shield_detail_starting">Starting the DNS filter.</string>
     <string name="shield_detail_disabled">Switched off by you: %1$s</string>

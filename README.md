@@ -89,8 +89,9 @@ EgtKorin es, en principio, un proyecto gratuito y sin ánimo de lucro: sin publi
 
 EgtKorin es software libre: puedes redistribuirlo y modificarlo según la Licencia Pública General de
 GNU **versión 3 únicamente** (`GPL-3.0-only`), publicada por la Free Software Foundation. Se distribuye
-**sin ninguna garantía** (secciones 15 a 17 de [`LICENSE`](LICENSE)). Los términos adicionales del
-artículo 7 de la GPLv3 y los avisos de terceros están en [`NOTICE`](NOTICE).
+**sin ninguna garantía**, en la medida en que lo permita la ley aplicable (secciones 15 a 17 de
+[`LICENSE`](LICENSE)). Los términos adicionales del artículo 7 de la GPLv3 y los avisos de terceros
+están en [`NOTICE`](NOTICE).
 
 - El código fuente de cada APK publicada es el de su etiqueta `vX.Y.Z` y el archivo de fuentes adjunto a
   esa *release*.

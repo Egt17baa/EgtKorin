@@ -861,9 +861,8 @@ nombres bajo un registro reservado a un Estado (punto 6 del método). La fila di
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-22 | dominio del propio titular para enlaces cortos: la página del titular en apple.com enlaza a direcciones «apple.news/…» |
 | `docusign` | `docusign.mil` | <https://www.iana.org/domains/root/db/mil.html> | 2026-12-22 | nombre bajo un registro reservado a un Estado: según IANA, el registro .mil lo gestiona el «DoD Network Information Center»; el dominio sirve una página de acceso con el título «Docusign Account Login \| Sign in to Docusign»; la fila no afirma quién es el titular del nombre |
 
-**Dominio de terceros revisado que no figura en la tabla:** `redsys.com` (2026-12-24). No es uno de los dominios
-oficiales de `redsys` y la página consultada no nombra a su titular, así que no hay fila. Un enlace a él da
-«Precaución» por el nombre del dominio (`brand_in_domain`); no es ninguna valoración del dominio ni de quien lo tiene.
+**Dominios sin fila.** Un dominio que se llama como una marca, pero cuya página no nombra a su titular, no entra en
+esta tabla: sin esa prueba no se dice de quién es.
 
 ## Acortadores (`data/acortadores.txt`)
 

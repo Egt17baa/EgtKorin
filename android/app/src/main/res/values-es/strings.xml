@@ -61,7 +61,7 @@
 
     <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
     <string name="shield_off">Protección desactivada</string>
-    <string name="shield_detail_off">Activa el interruptor para bloquear las webs peligrosas.</string>
+    <string name="shield_detail_off">Activa el interruptor para bloquear las webs que coinciden con las listas de EgtKorin.</string>
     <string name="shield_starting">Activando la protección…</string>
     <string name="shield_detail_starting">Iniciando el filtro DNS.</string>
     <string name="shield_detail_disabled">Desactivado por ti: %1$s</string>

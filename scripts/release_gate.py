@@ -72,6 +72,7 @@ REQUIRED_IDS = (
     "FP6-WITHDRAWAL-NOTE",  # rule m2: no withdrawal note from a head without FP-7 green
     "FP6-SHRINK-FLOOR",     # open question: shrink and floor checks first run on the first real publication
     "P6-PRIVACY-CHECKER",   # the privacy policy carries the camera row and the link checker's paragraph
+    "P6-LEGAL-NOTICE",      # the legal notice is published and linked from the README and the app
     # Plan 5c Task 25 Step 4.
     "P5C-SNAPSHOT-KINDS",   # the APK's snapshot holds shorteners, hosting and psl
     "P5C-SOURCE-OFFER",     # the release attaches the source packages of its copyleft lists

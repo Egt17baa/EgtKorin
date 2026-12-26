@@ -60,7 +60,6 @@ antes: los flujos de incidencias y de listas corren desde `main`. Se cierran ant
 | 5CP-23 | `AnalyzerClientTest.qr_read_releases_idle_analyzer` falló una vez de 2 562 con la máquina muy cargada. Espera 300 ms fijos; la causa no está demostrada | puerta local, 2026-12-22 | Plan 6 |
 | 5CP-24 | Una prueba de que `lists.yml` pasa `data/hashes-allow.txt` a la compilación de las listas | revisión de la Tarea 2 del Plan 4 | Plan 6 |
 | 5CP-25 | El texto con el que se presente la app fuera del repositorio dice, como el README, que la V1 no tiene lista de dominios de malware | Tarea FP-6 | Plan 6 |
-| 5CP-26 | Respuesta a la autorización por escrito pedida para usar una lista de webs de phishing con cobertura española. Solo vale si es escrita y cubre la redistribución en la lista publicada y en la app, y qué pasa si se retira; sin respuesta no entra nada. Se vuelve a mirar el 2027-01-19. Si llega, entra como un cambio aparte, con su ficha, su medición y su ensayo | decisión del titular, 2026-12-20 (Tarea 15) | titular |
 
 ## 3. En el móvil del titular (D1)
 
@@ -83,9 +82,9 @@ Dichos tal cual; ninguno convierte algo no comprobado en un resultado bueno.
 - Un mensaje legítimo que habla de una tarjeta bloqueada y no nombra al banco puede dar «Precaución», también con la
   web del propio banco.
 - Con dos códigos en el recuadro, la cámara lee uno; una imagen con dos dice «varios».
-- La biblioteca de la cámara no publica versiones desde 2021 y usa la API antigua de cámara, también con targetSdk 37.
-  Sus avisos de seguridad se vigilan en `dependencies.yml`. Si un Android futuro quita esa API, sale un error de cámara
-  y se puede elegir una imagen.
+- La lectura con la cámara depende de una biblioteca externa, fijada en una versión. Sus avisos de seguridad se vigilan
+  en `dependencies.yml`. Si deja de funcionar en un Android futuro, sale un error de cámara y se puede elegir una
+  imagen.
 - El antivirus de apps no se analiza a sí mismo, así que no dice nada del permiso de cámara de EgtKorin.
 - Un dominio retirado como falso positivo que después nombra otra fuente sigue fuera de la lista hasta 7 días.
 - Todas las retiradas llevan la misma forma de referencia, pero eso no impide toda inferencia (por las fechas o por un

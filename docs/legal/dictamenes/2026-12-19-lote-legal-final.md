@@ -79,6 +79,11 @@ Las normas se citan por su contenido. Lo que no se ha contrastado hoy con fuente
 | RGPD y LOPDGDD | El titular no recibe ningún dato: no es responsable del tratamiento que la persona hace en su móvil (art. 2.2.c, exención doméstica, para el usuario). Dos flujos salen del móvil sin pasar por el titular: la descarga de listas (GitHub ve la IP) y las consultas DNS reenviadas al proveedor elegido (Quad9, Cloudflare o el operador), que es responsable de lo que recibe. El titular elige el proveedor por defecto (Quad9). Por prudencia, la política se redacta con el contenido del art. 13 RGPD. | Por su contenido. Sedes de los proveedores (Quad9 en Suiza, Cloudflare en EE. UU.): **por confirmar** contra sus políticas antes de publicar. |
 | Art. 10 LSSI | Exige identificar al prestador que realiza una actividad económica. Probablemente no aplica a un proyecto gratuito sin anuncios. El aviso legal identifica al titular por su seudónimo y un medio de contacto. Si hubiera actividad económica, habría que dar nombre, domicilio, correo y NIF. | Por su contenido. |
 
+**Nota (2026-12-26).** Leído el texto de la Directiva (UE) 2024/2853 que publica el BOE (DOUE-L-2024-81701) y su
+corrección de errores (DOUE-L-2026-80661, de 7 de mayo de 2026). El art. 2.2 excluye el software libre desarrollado o
+suministrado fuera de una actividad comercial. Con la corrección, el art. 2.1 se aplica a los productos introducidos en
+el mercado o puestos en servicio después del 8 de diciembre de 2026. Las conclusiones no cambian.
+
 ## 4. Cabeza del lote: M10 y M1
 
 ### 4.1 M10, `shield_detail_off` (paquete §5.1) — **Cambio**

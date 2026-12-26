@@ -1435,14 +1435,14 @@ Siempre estas claves, en este orden, y ninguna más:
     compara sin los signos que una tarjeta tampoco lleva ahí (`https://tienda.test⏎(@ana)`). Si no lo es, los
     `issues` del informe llevan `unparsable`: de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
-    Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: Chromium
-    abre algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
+    Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: un navegador
+    puede abrir algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
     En un texto con espacios la regla es más corta. **Una dirección IPv6** se reconoce por su forma: entre los
     corchetes hay `::` o seis `:` o más, y solo los signos que puede llevar una (cifras hexadecimales, `:`, `.` y `x`). Se
     lee en el orden del código de Chromium: se quitan los saltos, se leen los `%XX`, se cambia cada carácter como UTS-46 y se
     leen los `%XX` otra vez, porque un `％` solo es un `%` tras ese cambio (`［::1］:80`, `%5B::1%5D:80` y
     `％5B::1％5D:80` lo son). Con esa forma, si ninguna tarjeta
-    es de ese host, el informe no es completo, se pueda leer o no (Chromium abre algunas que la norma de URL
+    es de ese host, el informe no es completo, se pueda leer o no (un navegador puede abrir alguna que la norma de URL
     rechaza, como `[1:0:2:0:3:0%30:4:0]`) y aunque tenga un salto dentro: `http:⏎//[1:0⏎:2:0:3:0:4:0]/`. Vale igual sin
     ningún salto y con una barra o ninguna tras el esquema (`http:/［::1］:80/`), en un texto con espacios y en las
     direcciones de un QR. Unos corchetes sin esa forma no dicen nada

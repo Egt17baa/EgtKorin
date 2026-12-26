@@ -142,6 +142,12 @@ código fuente. Además, hay que tocar `cargo-deny`, que hoy rechazaría las cra
   y de código abierto que se desarrollen o suministren fuera del contexto de una actividad comercial»),
   considerandos 14 y 15, y art. 22 (transposición a más tardar el 9 de diciembre de 2026). **El estado de la
   transposición española queda pendiente de verificar a fecha de hoy.**
+
+  **Nota (2026-12-26).** Leído el texto de la Directiva (UE) 2024/2853 que publica el BOE (DOUE-L-2024-81701) y su
+  corrección de errores (DOUE-L-2026-80661, de 7 de mayo de 2026). El art. 2.2 excluye el software libre desarrollado o
+  suministrado fuera de una actividad comercial. Con la corrección, el art. 2.1 se aplica a los productos introducidos en
+  el mercado o puestos en servicio después del 8 de diciembre de 2026. Las conclusiones no cambian.
+
 - **Componentes previstos:** crates.io API (`arti-client` 0.49.0 «MIT OR Apache-2.0»; `tor-proto` igual;
   `boringtun` 0.7.1 «BSD-3-Clause»; `gotatun` 0.11.0 «MPL-2.0»; `defguard_wireguard_rs` 0.12.7 «Apache-2.0»);
   <https://git.zx2c4.com/wireguard-go/plain/LICENSE> (MIT);

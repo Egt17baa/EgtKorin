@@ -222,3 +222,10 @@ what = "Las listas de la instantánea se publicaron como mucho 6 días antes de 
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-04)"
 closed = false
 evidence = ""
+
+[[item]]
+id = "P6-LEGAL-NOTICE"
+what = "Aviso legal publicado (docs/legal/aviso-legal.md), en español y en inglés, enlazado desde el README y desde la app"
+source = "docs/legal/dictamenes/2026-12-19-lote-legal-final.md (§2, B-3; §6.1)"
+closed = false
+evidence = ""
