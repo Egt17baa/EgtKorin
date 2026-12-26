@@ -1456,8 +1456,11 @@ Siempre estas claves, en este orden, y ninguna más:
     - una codificada más de tres veces, y la que va codificada dentro de otra que también lo está.
 
     Tampoco hay duda si el host que abriría un navegador se puede leer y acaba en un sufijo que la lista de sufijos
-    no tiene (`https://b.test @c.nuevo`, que es como se escribe una mención): solo sale `https://b.test`. Y una
-    palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la tarjeta como parte de él.
+    no tiene (`https://b.test @c.nuevo`, que es como se escribe una mención): solo sale `https://b.test`. Tampoco la hay,
+    ni tarjeta, si ese host tiene una etiqueta vacía tras la primera (`https://b.test @c.test..`, `https://b.test
+    @c..test`): nadie puede tener ese nombre. En un texto, los puntos con que acaba el enlace no son de él, y ahí
+    `@c.test..` es la duda de `@c.test`. Y una palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la
+    tarjeta como parte de él.
     Un nombre con un emoji y un signo detrás que no es un blanco (`https://☃.b.test! Mira`) no tiene tarjeta ni
     duda. Y si el emoji va tras un nombre entero (`https://b.test👟.c.test Mira`) solo sale `https://b.test`, aunque un
     programa que corte en el blanco abriría el otro.
