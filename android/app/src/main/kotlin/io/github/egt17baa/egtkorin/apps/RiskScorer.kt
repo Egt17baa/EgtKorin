@@ -81,7 +81,8 @@ data class Risk(
 
 /**
  * The risk score (spec Plan 5a §5): pure, from the facts only. The first rule whose combination holds decides; none
- * gives LOW. A fact that is unknown never counts as present. Trackers never add to the score (spec §11 bis).
+ * gives LOW. A fact that is unknown never counts as present, but for the overlay ([unknownSignalsOf]). Trackers never
+ * add to the score (spec §11 bis).
  */
 object RiskScorer {
     /** All of [all], and at least one of [anyOf] when it is not empty. */
@@ -154,7 +155,7 @@ object RiskScorer {
     /**
      * The signals whose fact is unknown: a capability the app declares whose state could not be read (one it does not
      * declare cannot be on), an unreadable installer, a launcher that could not be read. Not the overlay (review C1):
-     * AppOps does not tell about another app on a real device, so asking for it counts as present, as it always did.
+     * a mode that neither allows nor denies, or a read that failed: asking for it counts as present, as it always did.
      */
     private fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
         buildSet {
@@ -196,7 +197,7 @@ object RiskScorer {
                 NOTIFICATION_ACCESS_ACTIVE,
                 NOTIFICATION_ACCESS_DECLARED,
             )
-            // AppOps usually will not tell about another app: then asking for the overlay counts.
+            // Unknown (a mode that neither allows nor denies, or a read that failed): then asking for it counts.
             if (f.overlayAllowed ?: (SYSTEM_ALERT_WINDOW in f.requested)) add(OVERLAY)
             if (granted(SMS_PERMISSIONS)) add(SMS)
             if (REQUEST_INSTALL_PACKAGES in f.requested) add(INSTALLS_APPS)

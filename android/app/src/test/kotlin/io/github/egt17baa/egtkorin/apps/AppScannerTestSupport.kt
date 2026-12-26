@@ -58,7 +58,7 @@ internal fun appFacts(
         accessibilityEnabled = accessibility,
         deviceAdminActive = false,
         notificationListenerEnabled = false,
-        // As on a real device: AppOps does not tell about another app (review C1).
+        // As when AppOps does not say (review C1).
         overlayAllowed = null,
         origin = InstallOrigin.KNOWN_STORE,
         installerPackage = "com.android.vending",

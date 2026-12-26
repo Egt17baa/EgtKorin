@@ -250,8 +250,8 @@ impl AskClass {
 
     /// The class's columns A and B (compared
     /// folded, whole words; a word of several words, in a row). In [`AskClass::Money`],
-    /// `importe reducido`, `liquide` and `evite el recargo` count only in a message that says
-    /// `denuncia`, `denunciado` or `denunciada`.
+    /// `importe reducido`, `liquide` and `evite el recargo` count only beside one of
+    /// [`REPORTED`].
     #[must_use]
     pub fn words(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
@@ -364,8 +364,7 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
 });
 
 /// Words of [`AskClass::Money`] that count only if the message also says one of [`REPORTED`]:
-/// without a fine, «abone el importe reducido de la matrícula», «liquide su deuda con la comunidad»
-/// and «evite el recargo y la sanción» are ordinary notices.
+/// alone, ordinary notices use them.
 const ONLY_IF_REPORTED: [&str; 3] = ["importe reducido", "liquide", "evite el recargo"];
 
 /// What a message says of a vehicle that was fined (see [`ONLY_IF_REPORTED`]), folded.

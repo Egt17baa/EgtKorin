@@ -180,8 +180,8 @@ class AppScannerUndeterminedTest : AppScannerFixture() {
         }
 
     /**
-     * Review C1, through the scanner: on a real device AppOps does not tell about another app (`overlayAllowed` null),
-     * and an overlay asked for counts as present. The H1 profile is HIGH, complete, alerted; a sideloaded app that
+     * Review C1, through the scanner: when AppOps does not say (`overlayAllowed` null), an overlay asked for counts as
+     * present. The H1 profile is HIGH, complete, alerted; a sideloaded app that
      * only asks for the overlay is MEDIUM (M3), complete. Neither is undetermined.
      */
     @Test

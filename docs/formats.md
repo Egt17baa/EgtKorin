@@ -707,8 +707,8 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   - **antes del primer `:`**, con como mucho 4 palabras antes de él: un nombre de `names` que abre la
     línea o que solo tiene delante palabras de la lista cerrada `aviso`, `avisos`, `info`,
     `informacion`, `notificacion`, `alerta`, `mensaje`, `comunicado`, `de`, `del` (comparadas
-    plegadas: «Información del Bultrek:», «Aviso de Bultrek:», «Bultrek informa:» sí; «Tu pedido con
-    Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:`.
+    plegadas: «Información del Bultrek:», «Aviso de Bultrek:», «Bultrek informa:» sí); un nombre de
+    `names_cased` solo si es **todo** el texto antes del `:`.
 
   Un elemento oficial está en posición de remitente si es toda
   la primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
@@ -769,11 +769,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`,
     `importe reducido`; B `pendiente`, `pendientes`, `pague`, `abone`, `liquide`, `reclame`,
     `evite el recargo`. `importe reducido`, `liquide` y `evite el recargo` solo cuentan junto a otra
-    palabra del mensaje: solas las usan avisos corrientes. Límite aceptado: esas palabras cuentan en cualquier frase
-    del mensaje y en cualquier sentido, también como verbo y aunque no hablen del pago: «Un vecino
-    denuncia ruidos en el patio. Abone la cuota de la comunidad con el importe reducido… <enlace>», aviso
-    corriente de una comunidad de propietarios, da «Precaución». Las listas son cortas a propósito:
-    las demás formas las usan también los avisos verdaderos y las tiendas.
+    palabra del mensaje: solas las usan avisos corrientes. Límite aceptado: esa otra palabra cuenta en
+    cualquier frase del mensaje y en cualquier sentido, así que un aviso corriente de una comunidad de
+    propietarios puede dar «Precaución». Las listas son cortas a propósito: las demás formas las usan
+    también los avisos verdaderos y las tiendas.
 
   Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
   es oficial de una marca nombrada **para ese elemento**. Nunca sin enlace; las palabras de
@@ -1286,7 +1285,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
 | `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
-| `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, salvo que otra del texto ya sea `danger` por ese mismo nombre, por uno del que es subdominio o por un subdominio suyo (con la de `phish.test` no sale la de `otra.phish.test`: el nivel es el mismo y nada queda oculto); si no está, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
+| `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, salvo que otra del texto ya sea `danger` por ese mismo nombre, por uno del que es subdominio o por un subdominio suyo (con la de `phish.test` no sale la de `otra.phish.test`: el nivel es el mismo y `more` lo cuenta); si no está, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto; tras ellos, y sin un orden fijo entre unos y otros, las otras lecturas que dicen algo, las direcciones escritas dentro de los enlaces y los nombres de una lista de peligro que pasan del límite, salvo los que dice `more` |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
