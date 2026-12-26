@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The message signals (`check::message`, Task 10b commit 2): `brand_named_elsewhere` and
 //! `brand_in_path`, the item spans they mask, the folding they compare with, and the template of
-//! the owner's wording as the golden test (director §93.2, §95.1). Only invented brands and hosts
+//! the owner's wording as the golden test. Only invented brands and hosts
 //! under `.test`: no committed file writes a real entity's name inside a scam message.
 
 use std::time::{Duration, Instant};
@@ -162,7 +162,7 @@ fn lookalike(token: &str) -> String {
     format!("{first}{first}{token}")
 }
 
-/// The look-alike of the middle (§96.1.9): the letter at `len / 2` (from 0) written three times.
+/// The look-alike of the middle: the letter at `len / 2` (from 0) written three times.
 fn lookalike_middle(token: &str) -> String {
     let (head, tail) = token.split_at(token.len() / 2);
     let mid = tail.chars().next().expect("a middle letter");
@@ -296,7 +296,7 @@ fn official_link_of_a_named_brand_is_silent() {
     // Official of another brand named in the message also counts as official.
     let report = check_default("Paquetix\nPaga en Ejemplo https://ejemplo.test/x");
     assert!(message_codes(&report).is_empty(), "{report:#?}");
-    // But not the official domain of a brand that only the link itself names (§108.1).
+    // But not the official domain of a brand that only the link itself names.
     let report = check_default("Paquetix\nPaga en https://ejemplo.test/x");
     assert!(has(
         item(&report, "ejemplo.test"),
@@ -323,7 +323,7 @@ fn hosting_host_under_official_domain_is_never_official() {
     }
 }
 
-/// §96.1.5: a host of the shortener list under an official domain of a named brand is not official.
+/// A host of the shortener list under an official domain of a named brand is not official.
 #[test]
 fn shortener_host_is_never_official() {
     let data = Data {
@@ -338,7 +338,7 @@ fn shortener_host_is_never_official() {
     assert!(has(i, SignalCode::BrandNamedElsewhere), "{i:?}");
 }
 
-/// §100.3: a homonym is never «the link goes to the official site» of a named brand.
+/// A homonym is never «the link goes to the official site» of a named brand.
 #[test]
 fn homonym_never_makes_a_link_official_of_a_named_brand() {
     let brands = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":["ejemplo-ciudad.test"],"names_cased":["Ejemplo"]}]}"#;
@@ -369,7 +369,7 @@ fn names_cased_needs_capital_or_all_caps() {
     }
 }
 
-/// §96.1.6, kept by §100.2: an all-capitals `names_cased` entry matches only all capitals.
+/// An all-capitals `names_cased` entry matches only all capitals.
 #[test]
 fn names_cased_all_capitals_matches_only_all_capitals() {
     let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"],"names_cased":["EJM","Ejemplo Norte"]}]}"#;
@@ -392,7 +392,7 @@ fn names_cased_all_capitals_matches_only_all_capitals() {
     }
 }
 
-/// §100.2: a name of 4 letters in `names` matches in any case (here the invented «Ejem»).
+/// A name of 4 letters in `names` matches in any case (here the invented «Ejem»).
 #[test]
 fn short_name_in_names_matches_in_any_case() {
     let brands = r#"{"version":1,"brands":[{"id":"ejem","tokens":["ejem"],"domains":["ejem.test"],"names":["Ejem"]}]}"#;
@@ -582,7 +582,7 @@ fn brand_in_path_reads_escapes_and_invisible_characters() {
     assert!(message_codes(&report).is_empty(), "{report:#?}");
 }
 
-/// §100.2: a 3-character token matches a path part only exactly.
+/// A 3-character token matches a path part only exactly.
 #[test]
 fn brand_in_path_three_letter_token_is_exact_only() {
     let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"]}]}"#;
@@ -747,7 +747,7 @@ fn qr_content_gets_no_message_signal() {
     assert!(message_codes(&report).is_empty(), "{report:#?}");
 }
 
-// --- the golden test (§93.2, §95.1, §96.1.9) ----------------------------------------------------
+// --- the golden test ----------------------------------------------------
 
 #[test]
 fn sms_golden_template_is_the_owners_wording() {
@@ -872,7 +872,7 @@ fn fuzz_seeds_load_and_give_the_signals() {
     assert!(seed_golden.contains("https://corto.test/pppaquetix-ejemplo"));
 }
 
-/// §105.1: an item on an official domain of a brand names it, with the item as written as the
+/// An item on an official domain of a brand names it, with the item as written as the
 /// part; it is in the sender position as the whole text before the first `:` or the whole first
 /// line, never as one word among others.
 #[test]
@@ -925,7 +925,7 @@ fn official_domain_as_sender_names_the_brand() {
     }
 }
 
-/// §105.1: an official domain named anywhere in the text, beside a shortener link.
+/// An official domain named anywhere in the text, beside a shortener link.
 #[test]
 fn official_domain_beside_a_shortener_link_names_the_brand() {
     let report = check_default("Entra en paquetix.test o pulsa https://corto.test/abc");
@@ -953,7 +953,7 @@ fn official_domain_beside_a_shortener_link_names_the_brand() {
     );
 }
 
-/// §105.1: official items alone add no signal: each is official of the brand it names.
+/// Official items alone add no signal: each is official of the brand it names.
 #[test]
 fn only_official_items_give_nothing() {
     for text in [
@@ -969,7 +969,7 @@ fn only_official_items_give_nothing() {
     }
 }
 
-/// §105.1: a homonym never names its brand, as sender or beside a shortener link.
+/// A homonym never names its brand, as sender or beside a shortener link.
 #[test]
 fn homonym_domain_never_names_the_brand() {
     let brands = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":["ejemplo-ciudad.test"],"names_cased":["Ejemplo"]}]}"#;
@@ -996,7 +996,7 @@ fn homonym_domain_never_names_the_brand() {
     ));
 }
 
-/// §105.2: a `names_cased` name is in the sender position only as the whole text before the
+/// A `names_cased` name is in the sender position only as the whole text before the
 /// colon or the whole first line; a `names` name keeps the rule of at most four words.
 #[test]
 fn cased_name_is_sender_only_as_the_whole_prefix() {
@@ -1030,9 +1030,9 @@ fn cased_name_is_sender_only_as_the_whole_prefix() {
     }
 }
 
-// --- Round 1 of the review (director §106) ------------------------------------------------------
+// --- Round 1 of the review ------------------------------------------------------
 
-/// The bidirectional controls of §106.1, which the message matcher skips and `extract` does not.
+/// The bidirectional controls, which the message matcher skips and `extract` does not.
 const BIDI_CONTROLS: [char; 12] = [
     '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
@@ -1072,7 +1072,7 @@ fn sender_line_with_leading_bom_or_zero_width_is_still_sender() {
     assert_eq!(msg.part(), Some("Paquetix"));
 }
 
-/// §106.1 (probe RS3): each bidirectional control inside a name, before it or after it.
+/// Probe RS3: each bidirectional control inside a name, before it or after it.
 #[test]
 fn bidi_controls_never_hide_a_name() {
     for c in BIDI_CONTROLS {
@@ -1091,7 +1091,7 @@ fn bidi_controls_never_hide_a_name() {
     }
 }
 
-/// §106.1: `extract` still ends a host at a bidirectional control (UTS-46 disallows them), while
+/// `extract` still ends a host at a bidirectional control (UTS-46 disallows them), while
 /// it still ignores a zero-width character.
 #[test]
 fn extract_still_ends_a_host_at_a_bidi_control() {
@@ -1114,7 +1114,7 @@ fn extract_still_ends_a_host_at_a_bidi_control() {
     );
 }
 
-/// §106.2, the whole first line: the name alone, with or without a final `.`, `!` or `:`.
+/// The whole first line: the name alone, with or without a final `.`, `!` or `:`.
 #[test]
 fn sender_form_whole_line() {
     for text in [
@@ -1140,7 +1140,7 @@ fn sender_form_whole_line_refusals() {
     }
 }
 
-/// §106.2, in brackets at the very start.
+/// In brackets at the very start.
 #[test]
 fn sender_form_in_brackets() {
     for text in [
@@ -1164,7 +1164,7 @@ fn sender_form_in_brackets_refusals() {
     }
 }
 
-/// §108.2: a name followed by a spaced dash is not a sender form (a shared headline is
+/// A name followed by a spaced dash is not a sender form (a shared headline is
 /// ordinary).
 #[test]
 fn spaced_dash_is_not_a_sender_form() {
@@ -1180,8 +1180,8 @@ fn spaced_dash_is_not_a_sender_form() {
     }
 }
 
-/// §106.2, before the colon: at most four words; a `names` name opens the line or follows only
-/// lead-in words; a `names_cased` name is the whole text before it (§105.2).
+/// Before the colon: at most four words; a `names` name opens the line or follows only
+/// lead-in words; a `names_cased` name is the whole text before it.
 #[test]
 fn sender_form_before_a_colon() {
     for text in [
@@ -1256,7 +1256,7 @@ fn email_span_covers_its_whole_local_part() {
     assert!(msg.named_brands().is_empty(), "{msg:?}");
 }
 
-/// §108.1: an item's own brand counts as named, for that item's silence, only if the text or
+/// An item's own brand counts as named, for that item's silence, only if the text or
 /// another item names it; an official item still names its brand for the other items and never
 /// signals itself.
 #[test]
@@ -1318,7 +1318,7 @@ fn own_brand_of_an_official_item_counts_only_if_named_elsewhere() {
     }
 }
 
-// --- asks_action (Task 10b commit 3, director §93.1) --------------------------------------------
+// --- asks_action (Task 10b commit 3) --------------------------------------------
 
 /// The `asks_action` part of the item on `host`, if any.
 fn ask(report: &CheckReport, host: &str) -> Option<String> {
@@ -1398,7 +1398,7 @@ fn asks_action_silent_when_every_link_is_official_of_a_named_brand() {
         let report = check_default(text);
         assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
     }
-    // A link official only of the brand it names itself still asks (§108.1).
+    // A link official only of the brand it names itself still asks.
     let report = check_default("Su paquete tiene una incidencia https://paquetix.test/x");
     assert_eq!(ask(&report, "paquetix.test").as_deref(), Some("delivery"));
     // Only the links that are not official get it.
@@ -1448,7 +1448,7 @@ fn brand_named_elsewhere_by_ask_alone() {
     assert!(message_codes(&report).is_empty(), "{report:#?}");
 }
 
-// --- §112: the holder's own users'-pages hosts -------------------------------------------------
+// --- The holder's own users'-pages hosts -------------------------------------------------
 
 /// Two invented holders, each with its users'-pages hosts as homonyms, those hosts exact
 /// user-content entries of the hosting list.
@@ -1466,7 +1466,7 @@ fn paginas() -> Data {
     }
 }
 
-/// §112.2: holder + its own users'-pages host ⇒ only `user_content_host`.
+/// Holder + its own users'-pages host ⇒ only `user_content_host`.
 #[test]
 fn holder_users_pages_host_gives_only_user_content_host() {
     let lists = paginas().load();
@@ -1488,7 +1488,7 @@ fn holder_users_pages_host_gives_only_user_content_host() {
     }
 }
 
-/// §112.1: without the hosting list there is no exact match, so the signal comes back.
+/// Without the hosting list there is no exact match, so the signal comes back.
 #[test]
 fn holder_users_pages_host_without_hosting_list_signals() {
     let lists = paginas()
@@ -1503,7 +1503,7 @@ fn holder_users_pages_host_without_hosting_list_signals() {
     assert!(!has(i, SignalCode::UserContentHost));
 }
 
-/// §112.2: per item and per brand.
+/// Per item and per brand.
 #[test]
 fn holder_users_pages_host_withholds_only_its_own_brand_on_its_own_item() {
     let lists = paginas().load();
@@ -1548,7 +1548,7 @@ fn holder_users_pages_host_withholds_only_its_own_brand_on_its_own_item() {
     assert!(has(i, SignalCode::BrandNamedElsewhere));
 }
 
-/// §112.2: `brand_in_path` stays on these hosts.
+/// `brand_in_path` stays on these hosts.
 #[test]
 fn holder_users_pages_host_keeps_brand_in_path() {
     let report = check(
@@ -1708,7 +1708,7 @@ fn asks_action_on_an_ip_host() {
     assert_eq!(report.level, Level::Caution);
 }
 
-/// Review m-1: §112 takes the homonym itself only, never a host under it: an exact user-content
+/// Review m-1: the rule takes the homonym itself only, never a host under it: an exact user-content
 /// entry below a holder's homonym is not the holder's own users' pages.
 #[test]
 fn holder_users_pages_rule_needs_the_homonym_itself() {
@@ -1727,7 +1727,7 @@ fn holder_users_pages_rule_needs_the_homonym_itself() {
     assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Pagix");
 }
 
-/// Director §113.1 (c), narrowed: a single line break joins two lines when the line before ends
+/// A single line break joins two lines when the line before ends
 /// in no `.`, `!`, `?` or `:` and the line after starts with a lowercase letter.
 #[test]
 fn a_line_break_before_a_lowercase_line_does_not_end_the_sentence() {
@@ -1752,7 +1752,7 @@ fn a_line_break_before_a_lowercase_line_does_not_end_the_sentence() {
     }
 }
 
-/// §113.1 (b) not adopted: `¿` and `¡` still end a sentence (a legitimate «… llega mañana
+/// `¿` and `¡` still end a sentence (a legitimate «… llega mañana
 /// ¿Alguna incidencia? …» would otherwise ask).
 #[test]
 fn inverted_marks_still_end_the_sentence() {
@@ -1820,7 +1820,7 @@ fn many_signs_in_a_path_and_many_cut_names_stay_fast() {
     }
 }
 
-/// Director §113.2: `delivery` B gains «podido/pudo entregar» and «podido/pudo ser entregado»
+/// `delivery` B gains «podido/pudo entregar» and «podido/pudo ser entregado»
 /// (never a bare «entregar»), `health_card` B gains «renovacion».
 #[test]
 fn asks_action_words_added_by_the_director() {
@@ -1858,7 +1858,7 @@ fn asks_action_words_added_by_the_director() {
     }
 }
 
-/// Director §113.2, the measured try: `money` B has no infinitive (`pagar`, `tramitar`,
+/// The measured try: `money` B has no infinitive (`pagar`, `tramitar`,
 /// `reclamar`: a town hall's or a shop's notice uses them), only the imperatives `pague`, `abone`,
 /// `reclame` and `pendiente(s)`; never `tramite`, which folds like the noun «trámite» of a refund
 /// notice (re-review).

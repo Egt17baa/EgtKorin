@@ -56,7 +56,7 @@
 //! - What is left out because it may be a password is still searched with [`extract`] (the whole
 //!   word, when a cut starts inside one): a link, a domain or an e-mail address in it raises
 //!   [`IssueCode::WifiPasswordHoldsAddress`], with no content, so that the level is never «Sin
-//!   coincidencias» (plan 5c amendment 71, §89). A link or domain of the content is either still in
+//!   coincidencias» (plan 5c amendment 71). A link or domain of the content is either still in
 //!   the text for links or raises it.
 //! - When ZXing's own reading of a `WIFI:` content (`S:` and `T:` found anywhere) is an open or WEP
 //!   network, its signal is raised with no part and the content is a wifi ([`zxing_wifi_signal`]).

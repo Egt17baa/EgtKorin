@@ -226,7 +226,7 @@ fn small_manifest() -> Vec<u8> {
     app_manifest(true, vec![])
 }
 
-// ------------------------------------------------- §5.11, one per row
+// ------------------------------------------------- the planned limits, one per row
 
 #[test]
 fn defaults_are_the_planned_limits() {
@@ -2536,7 +2536,7 @@ fn pdf_offset_header_and_escaped_names_found() {
     }
 }
 
-// ------------------------------------------- director ruling b1 (§5.2)
+// ------------------------------------------- a ZIP local header must be confirmed
 
 /// Noise with no `P`, so it holds no ZIP signature of its own.
 fn noise_without_p(n: usize, seed: u8) -> Vec<u8> {
@@ -2681,7 +2681,7 @@ proptest::proptest! {
     }
 }
 
-// ------------------------------------------------ fix round 7 (§10)
+// ------------------------------------------------ fix round 7
 
 /// A plausible local header whose name is `name_len` bytes long (stored,
 /// sizes `size`, no extra unless given), as a crafted file writes it.

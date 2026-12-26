@@ -23,7 +23,7 @@ pub(crate) fn is_zero_width(c: char) -> bool {
         | '\u{FEFF}')
 }
 
-/// What the message matcher skips (director §106.1): [`is_zero_width`], the bidirectional
+/// What the message matcher skips: [`is_zero_width`], the bidirectional
 /// controls U+200E, U+200F, U+061C, U+202A–U+202E and U+2066–U+2069, and the other
 /// default-ignorable code points no text view draws (review I-1 of Task 10b commit 3): the
 /// invisible operators U+2061–U+2064, the deprecated format characters U+206A–U+206F, the tags

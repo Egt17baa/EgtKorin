@@ -694,7 +694,7 @@ fn psl() -> PublicSuffixes {
     PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
 }
 
-/// The director's correction (§89.2): a link, domain or e-mail inside a removed wifi password is
+/// A link, domain or e-mail inside a removed wifi password is
 /// never returned, but it keeps the result from ever being the clean one.
 #[test]
 fn link_hidden_in_wifi_password_is_never_clean() {

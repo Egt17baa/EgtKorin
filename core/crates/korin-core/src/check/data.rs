@@ -69,7 +69,7 @@ pub enum CheckDataError {
     BadDomain { brand: usize },
     /// The brand at this index (0-based) has more than [`MAX_BRAND_DOMAINS`] homonyms, a repeated
     /// one, one that is not normalised or has a single label, or one that is also one of its
-    /// official domains (director §100.3).
+    /// official domains.
     #[error("bad homonym in brand {brand}")]
     BadHomonym { brand: usize },
     /// The brand at this index (0-based) has a name in `names` or `names_cased` outside the rules
@@ -104,8 +104,8 @@ pub struct Brand {
     /// 1 to [`MAX_BRAND_DOMAINS`] distinct official domains, each normalised
     /// ([`crate::domain::normalize`] leaves it unchanged) and of at least two labels.
     pub domains: Vec<String>,
-    /// Domains of another holder with the same name (a town's site with a bank's name; director
-    /// §100.3), empty when the file has none: at most [`MAX_BRAND_DOMAINS`], distinct, each as a
+    /// Domains of another holder with the same name (a town's site with a bank's name),
+    /// empty when the file has none: at most [`MAX_BRAND_DOMAINS`], distinct, each as a
     /// domain of [`Brand::domains`] and none of them one of those. On a host that is one of them
     /// or under one, this brand gives no host signal; a homonym is **never** official (it
     /// silences no other brand and no other signal).
@@ -118,11 +118,11 @@ pub struct Brand {
     /// bytes and at least [`MIN_BRAND_NAME_CHARS`] letters or digits. At most [`MAX_BRAND_NAMES`]
     /// per list, and no name twice in the brand, in the two lists together, comparing with
     /// [`fold_for_match`]; no name of another brand either (the same comparison). A short name is
-    /// welcome here: `Ejem` matches «Ejem: …» (director §100.2 withdraws §96.1.6's rule).
+    /// welcome here: `Ejem` matches «Ejem: …».
     pub names: Vec<String>,
     /// Names that are also common words or places, matched only as written. Empty when the file
     /// has none. The rules of [`Brand::names`], and each name starts with an uppercase letter. An
-    /// entry written all in capitals matches only a word all in capitals (director §100.2).
+    /// entry written all in capitals matches only a word all in capitals.
     pub names_cased: Vec<String>,
 }
 

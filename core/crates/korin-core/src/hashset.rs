@@ -300,7 +300,7 @@ pub struct CsvHashes {
 }
 
 /// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, any
-/// ASCII case) is in `apps` (lowercase). Plan 5c Task FP-3 (decisions-7 §65.1 point 2): the
+/// ASCII case) is in `apps` (lowercase). Plan 5c Task FP-3: the
 /// samples of the apps Echap's watchware file names, of Traccar and of Bark leave the hash list.
 /// `app_column` is read only to decide; its value is never a hash. A header without
 /// `app_column`, or with it twice, is an error like the hash column's.

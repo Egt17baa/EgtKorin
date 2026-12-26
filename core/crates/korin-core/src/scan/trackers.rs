@@ -31,7 +31,7 @@ crate::strict_json!(object TrackerSig);
 crate::strict_json!(object File);
 
 /// The largest trackers.json [`TrackerDb::from_json`] reads: 1 MiB, the cap of the APK asset
-/// (`TrackerSignatures`) and of `nativeScanOpen` (decisions-7 §20.2).
+/// (`TrackerSignatures`) and of `nativeScanOpen`.
 pub const MAX_TRACKER_JSON_BYTES: usize = 1 << 20;
 
 /// Why a tracker signature file was rejected.

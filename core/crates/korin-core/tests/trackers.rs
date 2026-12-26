@@ -553,7 +553,7 @@ fn tracker_as_array_is_rejected() {
     ));
 }
 
-/// The shared fixtures of trackers.json (`fixtures/json/trackers/`, decisions-7 §18.4): the
+/// The shared fixtures of trackers.json (`fixtures/json/trackers/`): the
 /// engine accepts every `accept-*.json` and rejects every `reject-*.json`, like the app
 /// (`TrackerSignaturesTest`) and the data check (`scripts/test_data_files.py`). A file that is not
 /// UTF-8 is rejected before parsing, as `korin scan --trackers` and the app read it.
@@ -592,7 +592,7 @@ fn shared_fixtures_agree() {
     assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
 }
 
-/// decisions-7 §20.2: the parser holds its own limit, the 1 MiB of the APK asset and of
+/// The parser holds its own limit, the 1 MiB of the APK asset and of
 /// `nativeScanOpen` (`MAX_TRACKER_JSON_BYTES`), whatever its caller checks. A generated document
 /// padded with JSON whitespace: exactly the cap is read, one byte more is refused before parsing.
 #[test]

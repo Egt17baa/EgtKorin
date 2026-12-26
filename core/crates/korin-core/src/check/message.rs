@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! The message signals (Task 10b, director §93): what the text of a message says about its links.
+//! The message signals (Task 10b): what the text of a message says about its links.
 //! Three signals, all [`Severity::Caution`](super::Severity::Caution), per link or domain item of
 //! [`check_text`](super::check_text), never of an e-mail item and never in
 //! [`check_qr`](super::check_qr):
@@ -15,26 +15,26 @@
 //!   code of the first class in [`AskClass::ALL`] order. Needs no `marcas.json`.
 //! - [`SignalCode::BrandInPath`]: only on a host of those lists, a piece of the path is a brand
 //!   token: equal, equal after [`skeleton`], or equal once repeated letters are collapsed on both
-//!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal (director §100.2).
+//!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal.
 //!   The piece is read with its `%XX` decoded and without the characters that do not show, and
 //!   `part` is the piece so read.
 //!
 //! **Matching a name** ([`message_context`], one pass): the text with the item spans of
 //! [`item_spans`](super::item_spans) masked; its words are the maximal runs of letters (Unicode
 //! alphabetic) and ASCII digits, running across the characters that do not show
-//! ([`is_invisible_in_text`], with the bidirectional controls: director §106.1) and combining
+//! ([`is_invisible_in_text`], with the bidirectional controls) and combining
 //! accents; each word is compared by [`fold_for_match`]. A name of `n` words matches `n` words in a
 //! row whose folded forms are its own (whole words, never a substring), with no masked span
 //! between them (review m-1). A `names_cased` name also needs its first word to start with a capital or be all
 //! in capitals; one written all in capitals matches only words all in capitals. An index of
 //! first folded words keeps the pass linear in the text for a given `marcas.json`.
 //!
-//! **An official domain names its brand** (director §105.1): a link or domain item whose host is
+//! **An official domain names its brand**: a link or domain item whose host is
 //! official of a brand ([`is_official`], never a homonym) and in no shortener or hosting list
 //! names that brand, the item as written (without its trailing punctuation) being the name, for
-//! the other items: never for itself (§108.1).
+//! the other items: never for itself.
 //!
-//! **Sender position** (director §106.2, §105.2; see [`sender_of`]): on the first line with
+//! **Sender position** (see [`sender_of`]): on the first line with
 //! something on it (masked, trimmed of white space and invisible characters), the name is the
 //! whole line (a final `.`, `!` or `:` allowed); or it is in brackets at the very start; or it is
 //! before the first `:` with at
@@ -43,10 +43,10 @@
 //! with something on it (unmasked), or starts that line with a `:` next after it.
 //!
 //! **Official of a named brand:** for each item, the brands named by the text or by **another**
-//! item ([`MessageContext::for_item`], director §108.1). The host is one of the brand's `domains`
+//! item ([`MessageContext::for_item`]). The host is one of the brand's `domains`
 //! or under one (never
 //! its `homonyms`: [`is_official`]), and it is in none of the shortener, hosting or user content
-//! lists (§96.1.5). With either list missing, no host is official: a missing list never makes a
+//! lists. With either list missing, no host is official: a missing list never makes a
 //! link look like the brand's own.
 //!
 //! Without `marcas.json`, or with it unreadable, the analyzers add its issue and no signal; a
@@ -212,7 +212,7 @@ fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
-/// One of the four asks of a message (director §93.1, Task 10b commit 3): a closed set of
+/// One of the four asks of a message (Task 10b commit 3): a closed set of
 /// concept pairs, in Spanish, compiled into the engine (no data channel). A sentence asks one when
 /// it holds a word of its column A and a word of its column B (see [`AskClass::words`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -248,7 +248,7 @@ impl AskClass {
         }
     }
 
-    /// The class's columns A and B, as the brief fixes them with the director's §113.2 (compared
+    /// The class's columns A and B (compared
     /// folded, whole words; a word of several words, in a row). In [`AskClass::Money`],
     /// `importe reducido`, `liquide` and `evite el recargo` count only in a message that says
     /// `denuncia`, `denunciado` or `denunciada`.
@@ -382,10 +382,10 @@ fn is_line_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r') || is_invisible_in_text(c) || is_hangul_filler(c)
 }
 
-/// What ends a sentence for the asks (director §113.1): `.`, `!`, `?`, `¿` and `¡`, except a `.`
-/// between two ASCII digits (the thousands separator of «1.500 EUR»: (a)); and a line break,
+/// What ends a sentence for the asks: `.`, `!`, `?`, `¿` and `¡`, except a `.`
+/// between two ASCII digits (the thousands separator of «1.500 EUR»); and a line break,
 /// except one between a line that ends in no `.`, `!`, `?` or `:` and a line that starts with a
-/// lowercase letter («Su envío\nestá retenido»: (c), narrowed; a blank line always ends). `i` is
+/// lowercase letter («Su envío\nestá retenido»; a blank line always ends). `i` is
 /// the byte index of `c` in `s`. The look around a line break stops at the next one, so the whole
 /// text is read a bounded number of times.
 fn ends_sentence(s: &str, i: usize, c: char) -> bool {
@@ -526,7 +526,7 @@ impl MessageContext {
     }
 
     /// The context as the item at `item` (its index among the items of the text) reads it: without
-    /// the name that item gives itself as an official item (director §108.1). An official item
+    /// the name that item gives itself as an official item. An official item
     /// names its brand for the other items, never for itself: «<official>: hola» says nothing
     /// about that item, and an open redirect on an official domain under another brand's sender
     /// is not silenced by its own domain.
@@ -542,7 +542,7 @@ impl MessageContext {
         )
     }
 
-    /// The context without the names of `brands` (director §112: for one item, the brands whose
+    /// The context without the names of `brands` (for one item, the brands whose
     /// own users'-pages host it is).
     fn without_brands(&self, brands: &[usize]) -> MessageContext {
         MessageContext::from_namings(
@@ -711,8 +711,8 @@ pub(crate) fn context_of(
 
 /// The link and domain items whose host is official of a brand ([`is_official`], never its
 /// homonyms) and in no shortener or hosting list: each names that brand, its range the item's
-/// text without its trailing punctuation (director §105.1). Each item is read once, where it is first written: it
-/// names the same brands wherever it is. `None` if `clock` runs out of time.
+/// text without its trailing punctuation. Each item is read once, where it is first written: it names the same
+/// brands wherever it is. `None` if `clock` runs out of time.
 fn official_items(
     text: &str,
     extracted: &Extracted,
@@ -820,7 +820,7 @@ fn first_line(text: &str) -> Option<Range<usize>> {
 
 /// The indices of the official items in the sender position: it is the whole first line with something on
 /// it, or it starts that line and the next thing after it is a `:` (the whole text before the
-/// first `:` written outside an item; director §105.1).
+/// first `:` written outside an item).
 fn official_sender(text: &str, official: &[Found]) -> Vec<usize> {
     let Some(line) = first_line(text) else {
         return Vec::new();
@@ -858,8 +858,8 @@ fn mask(text: &str, spans: &[ItemSpan]) -> String {
     out
 }
 
-/// The words that may come before a `names` name before the colon of the sender line (director
-/// §106.2), as written; compared folded.
+/// The words that may come before a `names` name before the colon of the sender line,
+/// as written; compared folded.
 const LEAD_IN: [&str; 10] = [
     "aviso",
     "avisos",
@@ -873,7 +873,7 @@ const LEAD_IN: [&str; 10] = [
     "del",
 ];
 
-/// The indices of the names found in the sender position (director §106.2, §108.2, §105.2). On the
+/// The indices of the names found in the sender position. On the
 /// first line
 /// with something on it (masked, trimmed of [`is_blank`] characters), one of:
 ///
@@ -1006,8 +1006,8 @@ impl MessageAnalyzer for BrandNamedElsewhere {
         if out.missing(lists, ListSlot::Brands) {
             return;
         }
-        // Director §112: a brand one of whose homonyms is this very host (the exact match of
-        // §112, never a host under it: review m-1 of commit 3), when this same item got
+        // A brand one of whose homonyms is this very host (the exact match,
+        // never a host under it: review m-1 of commit 3), when this same item got
         // `user_content_host` (the exact entry match of the hosting analyzer, read from `out`, not
         // a second lookup), is not «named elsewhere» here: the link is the holder's own users'
         // pages. Without the hosting list there is no such match, and the signal stays.

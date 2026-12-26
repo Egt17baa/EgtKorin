@@ -381,8 +381,8 @@ fn array_and_enum_object_forms_are_rejected() {
     assert!(accepted.is_empty(), "accepted: {accepted:#?}");
 }
 
-/// The shared JSON-level fixtures of manifest.json (`fixtures/json/manifest/`, decisions-7
-/// §20.1): the engine accepts every `accept-*.json` and refuses every `reject-*.json` (BOM,
+/// The shared JSON-level fixtures of manifest.json (`fixtures/json/manifest/`):
+/// the engine accepts every `accept-*.json` and refuses every `reject-*.json` (BOM,
 /// repeated keys, NaN and Infinity, lone surrogates, a boolean where a number goes, bytes that
 /// are not UTF-8, trailing data...), like every Python reader of a manifest
 /// (`scripts/test_strict_json.py`). The manifest's field rules are tested here only.
@@ -477,8 +477,8 @@ fn manifest_with_unknown_kind_verifies_and_ignores_it() {
         0
     );
 
-    // An ignored entry is not checked beyond strict JSON and a string `kind` (director §99.4;
-    // the tests below): no rule of the format applies to it.
+    // An ignored entry is not checked beyond strict JSON and a string `kind`
+    // (the tests below): no rule of the format applies to it.
     for m in [
         lists_manifest(&[("f", r#""future""#, "../x")]),
         lists_manifest(&[("", r#""future""#, "f.bin")]),
@@ -534,7 +534,7 @@ fn known(id: &str, file: &str) -> String {
     )
 }
 
-/// Director §99.4, the V1 compatibility contract: an entry of an unknown string kind is ignored
+/// The V1 compatibility contract: an entry of an unknown string kind is ignored
 /// whole, whatever other fields it has.
 #[test]
 fn unknown_kind_entry_with_extra_fields_is_ignored() {
@@ -651,7 +651,7 @@ fn duplicate_key_inside_unknown_entry_is_refused() {
     }
 }
 
-/// Plan 5c Task FP-3 (amendment 66, decisions-7 §70.3.2): a kind the channel withheld in this
+/// Plan 5c Task FP-3 (amendment 66): a kind the channel withheld in this
 /// publication is named in the signed manifest, apart from a kind this generation does not carry.
 #[test]
 fn withheld_kind_is_named_in_the_signed_manifest() {

@@ -2628,7 +2628,7 @@ mod check_tests {
     }
 
     /// The check's deadline starts when `check_text` is entered: a slow open (here a test delay
-    /// inside `check_open`, longer than the whole budget) does not use any of it (§63.5.3).
+    /// inside `check_open`, longer than the whole budget) does not use any of it.
     #[test]
     fn deadline_starts_after_open() {
         let _g = serial();

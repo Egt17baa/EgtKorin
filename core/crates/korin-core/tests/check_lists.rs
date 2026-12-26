@@ -647,7 +647,7 @@ fn brands_parse_the_documented_shape() {
     assert_eq!(brands[1].id, "otra-marca");
 }
 
-/// Director §100.2: a token of 3 characters is accepted (it matches only as an exact whole part,
+/// A token of 3 characters is accepted (it matches only as an exact whole part,
 /// never as a look-alike: `check_signals.rs`); shorter is refused.
 #[test]
 fn tokens_shorter_than_3_are_refused() {
@@ -1011,8 +1011,8 @@ fn brands_reject_more_than_16_names() {
     assert_eq!(brands[0].names.len() + brands[0].names_cased.len(), 32);
 }
 
-/// Director §100.2 withdraws §96.1.6's «a name of 4 letters or fewer goes in `names_cased`, all
-/// in capitals»: a short name in `names` is matched in any case («Ejem: su paquete…» as well as
+/// A name of 4 letters or fewer need not go in `names_cased`, all
+/// in capitals: a short name in `names` is matched in any case («Ejem: su paquete…» as well as
 /// «EJEM»), like every other name there.
 #[test]
 fn brands_accept_short_name_in_names() {
@@ -1023,7 +1023,7 @@ fn brands_accept_short_name_in_names() {
     }
 }
 
-/// Kept from §96.1.6 (director §100.2): `names_cased` only needs its capital at the start; an
+/// `names_cased` only needs its capital at the start; an
 /// entry written all in capitals is matched only all in capitals (the message matcher, commit 2).
 #[test]
 fn brands_accept_short_names_cased_in_any_capitalisation() {
@@ -1104,7 +1104,7 @@ fn brands_reject_names_that_are_not_a_list_of_strings() {
     }
 }
 
-// --- marcas.json: dominios de otro titular con el mismo nombre (`homonyms`, §100.3) -----------
+// --- marcas.json: dominios de otro titular con el mismo nombre (`homonyms`) -----------
 
 /// One brand `ejemplo` (official `ejemplo.test`) with this raw `homonyms` value.
 fn brand_homonyms(homonyms: &str) -> String {
@@ -1312,7 +1312,7 @@ fn check_data_fuzz_seeds_are_valid() {
     assert!(p.matches("utm_source") && p.matches("fbclid"));
 }
 
-/// Director §128.2 (R-156): a brand holds up to 256 official domains and up to 256 homonyms (a
+/// A brand holds up to 256 official domains and up to 256 homonyms (a
 /// holder's own published list of country sites fits); 257 are refused. The numbers are written
 /// out, so a change of the constant fails here.
 #[test]

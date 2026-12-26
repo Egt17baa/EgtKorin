@@ -103,7 +103,7 @@ macro_rules! strict_json {
 /// that an object with a repeated key is an error (`serde_json` keeps the last value
 /// silently). For inputs read as a `Value` and checked by hand (`korin lists build`'s
 /// `sources.json`), so that a duplicate key cannot hide a value from one reader and show it to
-/// another (decisions-7 §18.4).
+/// another.
 ///
 /// # Errors
 ///

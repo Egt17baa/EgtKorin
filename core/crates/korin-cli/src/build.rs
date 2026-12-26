@@ -55,8 +55,8 @@ const DEFAULT_MAX_EXCLUDED_RATIO: f64 = 0.2;
 /// Default of `--max-skipped-ratio`: at most half of a source's lines may be
 /// rejected (more is a format change upstream).
 const DEFAULT_MAX_SKIPPED_RATIO: f64 = 0.5;
-/// Highest `max_skipped_ratio` a source may set in `sources.json`
-/// (decisions-7 §14): never 1, so some share of a source is always
+/// Highest `max_skipped_ratio` a source may set in `sources.json`:
+/// never 1, so some share of a source is always
 /// required to be valid.
 const SOURCE_MAX_SKIPPED_RATIO_CAP: f64 = 0.95;
 
@@ -144,7 +144,7 @@ pub struct SourceReport {
     /// Lines (or CSV rows) of this source that were rejected.
     pub skipped: usize,
     /// Well-formed items the reader's policy left out (never in the skipped ratio); `None` for the
-    /// formats without such a policy (director's decision §118, I-1 (c)).
+    /// formats without such a policy.
     pub filtered: Option<usize>,
 }
 
@@ -171,14 +171,14 @@ pub struct BuildOutput {
     pub fp: Vec<FpReport>,
     /// Plan 5c Task FP-3: `held <id>` per held source (never its reason: counsel, T-HOLD-RAW), `kind_withheld <kind> held=<ids>
     /// entries=<n> floor=<m>` per withheld kind, and `growth-baseline previous|none` when a
-    /// source has a growth alarm. Totals and ids only, never a domain (R-143).
+    /// source has a growth alarm. Totals and ids only, never a domain.
     pub holds: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
     /// attribution, or that it is pending (plan 5c Task FP-2).
     pub popularity: Vec<String>,
     /// Plan 5c Task FP-5c: `retirada_lines <n>`, `retirada_relisted <n>` and
     /// `retirada_relisted_since <YYYY-MM-DD>|none` ([`fp::RetiradaCounts`]); totals and one date,
-    /// never a name (R-143). Empty when the control did not run.
+    /// never a name. Empty when the control did not run.
     pub retirada: Vec<String>,
     /// `false` for a build without rule 5 (`--popularity-pending`): `publish_lists.py` never
     /// publishes it (the report's last line, `publishable false`).
@@ -237,11 +237,11 @@ struct BuildArgs {
     /// `--previous-counts <source-counts.json>`: the growth alarm's baseline.
     previous_counts: Option<PathBuf>,
     /// `--dump-entries <dir>` (plan 5c Task FP-4): the final entries of the danger kinds, of
-    /// `shorteners` and of `hosting`, for the exit gate; never inside `--out` (R-143).
+    /// `shorteners` and of `hosting`, for the exit gate; never inside `--out`.
     dump_entries: Option<PathBuf>,
 }
 
-/// The reasons `--hold` takes (plan 5c Task FP-3; decisions-7 §72.2). The build adds `alarm`,
+/// The reasons `--hold` takes (plan 5c Task FP-3). The build adds `alarm`,
 /// `growth` and `suffix_rules` itself.
 const CLI_HOLD_REASONS: [&str; 6] = [
     "licence",
@@ -252,7 +252,7 @@ const CLI_HOLD_REASONS: [&str; 6] = [
     "exclude_unreadable",
 ];
 
-/// The class of a hold reason (amendment 67, decisions-7 §72.2).
+/// The class of a hold reason (amendment 67).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldClass {
     /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`): a kind it
@@ -299,7 +299,7 @@ struct FpFiles {
     exact_user_content: PathBuf,
     brands: PathBuf,
     tenancy: PathBuf,
-    /// `--ads-trackers-exceptions` (director §126): exact names that leave `ads` and `trackers`.
+    /// `--ads-trackers-exceptions`: exact names that leave `ads` and `trackers`.
     ads_trackers_exceptions: PathBuf,
 }
 
@@ -308,7 +308,7 @@ struct OwnFile {
     kind: ListKind,
     path: PathBuf,
     /// `--own-exact`: every line is an [`MatchKind::Exact`] entry (the exact user-content sites
-    /// of `hosting`, §63.5.1); `--own`: every line is a [`MatchKind::Suffix`] entry.
+    /// of `hosting`); `--own`: every line is a [`MatchKind::Suffix`] entry.
     exact: bool,
 }
 
@@ -728,7 +728,7 @@ impl SourceFormat {
         max_age_days: Option<u64>,
     ) -> Option<(korin_core::lists::ParseReport, Option<usize>)> {
         match self {
-            // Director's decision §123: an adblock source counts its well-formed rules left out
+            // An adblock source counts its well-formed rules left out
             // apart, as suricata-et; the entries are those of `parse_list`.
             SourceFormat::Domains(ListFormat::Adblock) => {
                 let r = formats::parse_adblock(text);
@@ -771,7 +771,7 @@ struct SourceSpec {
     /// CSV column of a `hashes-csv` source (`None` for every other format).
     column: Option<String>,
     /// The source's own skipped-lines bound, overriding
-    /// `--max-skipped-ratio` (decisions-7 §14).
+    /// `--max-skipped-ratio`.
     max_skipped_ratio: Option<f64>,
     /// The source's own floor of valid entries, on top of
     /// `--source-min-entries`.
@@ -783,9 +783,9 @@ struct SourceSpec {
     growth: Option<GrowthAlarm>,
     /// `fp_alarm` (plan 5c Task FP-3): the danger kinds.
     fp_alarm: Option<FpAlarm>,
-    /// `exclude_apps` (plan 5c Task FP-3; decisions-7 §65.1 point 2): a `hashes-csv` source.
+    /// `exclude_apps` (plan 5c Task FP-3): a `hashes-csv` source.
     exclude_apps: Option<ExcludeApps>,
-    /// `max_entry_age_days` (director's decision §118, I-2): a `suricata-et` source only, at most
+    /// `max_entry_age_days`: a `suricata-et` source only, at most
     /// [`formats::ET_MAX_ENTRY_AGE_DAYS`]; it can only shorten the 18-month window.
     max_entry_age_days: Option<u64>,
 }
@@ -905,7 +905,7 @@ fn valid_https_url(url: &str) -> bool {
 }
 
 fn parse_sources(bytes: &[u8]) -> Result<SourcesFile, String> {
-    // No repeated key: serde_json would keep the last one silently (decisions-7 §18.4).
+    // No repeated key: serde_json would keep the last one silently.
     let doc: Value =
         korin_core::strict_json::value(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = doc.as_object().ok_or("top level must be an object")?;
@@ -1068,7 +1068,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         return Err(format!("{what}: legal must be {LEGAL_PREFIX}<anchor>"));
     }
 
-    // Decisions-7 §14: a source may raise its own skipped-lines bound, up
+    // A source may raise its own skipped-lines bound, up
     // to the cap, and only with its own floor of valid entries, so a
     // mixed source is judged by its yield.
     let max_skipped_ratio = match obj.get("max_skipped_ratio") {
@@ -1121,7 +1121,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     })
 }
 
-/// `max_entry_age_days` (director's decision §118, I-2; decisions-7 §64.6 rule 6): only with
+/// `max_entry_age_days`: only with
 /// `format: "suricata-et"`, the one format with a date per entry, and only to shorten its window
 /// of 18 months: a whole number from 1 to [`formats::ET_MAX_ENTRY_AGE_DAYS`] (the shortest 18
 /// months). In any other format, or longer, it is a configuration error.
@@ -1148,7 +1148,7 @@ fn parse_max_entry_age(
     }
 }
 
-/// `growth_alarm` and `fp_alarm` (plan 5c Task FP-3; decisions-7 §64.6, §65.3.1, §81.3.8).
+/// `growth_alarm` and `fp_alarm` (plan 5c Task FP-3).
 /// `growth_alarm` is for group (c) (`ads`, `trackers`, `shorteners`), `hosting` and the danger
 /// kinds; `fp_alarm` for the danger kinds only.
 fn parse_alarms(
@@ -1231,7 +1231,7 @@ fn parse_alarms(
     Ok((growth, fp_alarm))
 }
 
-/// `exclude_apps` (plan 5c Task FP-3; decisions-7 §65.1 point 2): a `hashes-csv` source only;
+/// `exclude_apps` (plan 5c Task FP-3): a `hashes-csv` source only;
 /// `column` (the app name's column, not the hash column), `names_from` (an https URL the
 /// fetcher reads) and `names_also` (distinct non-empty names, possibly none).
 fn parse_exclude_apps(
@@ -1292,8 +1292,8 @@ fn parse_exclude_apps(
     Ok(Some(ExcludeApps { column, names_also }))
 }
 
-/// `confidence`, `copies` and `c02b_basis` (plan 5c Task FP-2; decisions-7
-/// §64.3, §64.6, §66.3.4; amendment 70). The first three are required for a danger kind
+/// `confidence`, `copies` and `c02b_basis` (plan 5c Task FP-2;
+/// amendment 70). The first three are required for a danger kind
 /// (`phishing`, `malware`) and refused for any other kind; `heuristic` never enters a DNS kind;
 /// a `one-by-one` basis is a configuration error (amendment 70). `max_entry_age_days` is read by
 /// [`parse_max_entry_age`].
@@ -1787,7 +1787,7 @@ fn collect_inputs(
         // A downloaded source with no valid entry is broken upstream (format
         // change, error page, truncation): never publish without it silently.
         // Well-formed items a reader's policy left out: reported, never in the skipped ratio
-        // (`suricata-et`; director's decision §118, I-1 (c)).
+        // (`suricata-et`).
         let mut filtered = None;
         let (valid, skipped) = match s.format {
             SourceFormat::Domains(_) | SourceFormat::EchapWebsites | SourceFormat::SuricataEt => {
@@ -1884,7 +1884,7 @@ fn collect_inputs(
                 s.id, bounds.min_entries
             )));
         }
-        // Decisions-7 §14: the source's own floor.
+        // The source's own floor.
         if let Some(floor) = s.min_entries
             && valid < floor
         {
@@ -1930,7 +1930,7 @@ fn collect_inputs(
     {
         let file = format!("{}.txt", kind_name(kind));
         let path = own.join(&file);
-        // Decisions-7 §104.8: the own lists are outside the false-positive control, so there is no own list of
+        // The own lists are outside the false-positive control, so there is no own list of
         // a danger kind; the day one appears it must not skip rules 3, 4 and 7.
         if is_danger(kind) {
             if path.exists() {
@@ -2080,7 +2080,7 @@ fn single_domain(domain: &str) -> Option<String> {
 /// preference); then a source's entry named in `--caution-exclude` for this kind is dropped and
 /// counted. Every `hosting` entry but the own exact ones is a suffix: the checker reads the free
 /// hosting list for subdomains only, and an `Exact` entry there means an exact user-content
-/// site (§63.5.1). Returns the unique entries and the number excluded.
+/// site. Returns the unique entries and the number excluded.
 fn caution_entries(
     kind: ListKind,
     foreign: Vec<(String, MatchKind)>,
@@ -2120,7 +2120,7 @@ fn is_danger(kind: ListKind) -> bool {
 }
 
 /// Group (c): the static rules of the control (public suffix or platform apex, official brand
-/// domains, decisions-7 §100.8).
+/// domains).
 fn is_group_c(kind: ListKind) -> bool {
     matches!(
         kind,
@@ -2196,17 +2196,16 @@ struct SourceRun {
     rows: Vec<RemovedRow>,
     /// Removed entries whose chain is among the first [`TOP_10K`] names of the popularity list.
     removed_top10k: usize,
-    /// Suffix entries removed by rule 1 or 5 (decisions-7 §66.3.5).
+    /// Suffix entries removed by rule 1 or 5.
     suffix_rules: usize,
 }
 
 /// The largest share of a kind's entries (`ads`, `trackers`), with those of its held sources, the
-/// exceptions file may remove (director §126).
+/// exceptions file may remove.
 const MAX_EXCEPTIONS_SHARE: f64 = 0.005;
-/// The source alarm's popularity cut (decisions-7 §64.6: «its count removed by the first 10 000»).
+/// The source alarm's popularity cut («its count removed by the first 10 000»).
 const TOP_10K: u32 = 10_000;
-/// More suffix rules than this removed by rule 1 or 5 in one build raise the source's alarm
-/// (decisions-7 §66.3.5).
+/// More suffix rules than this removed by rule 1 or 5 in one build raise the source's alarm.
 const MAX_SUFFIX_RULES: usize = 3;
 
 /// What [`apply_fp`] gives back: the report lines, the removed rows per source, and the sources
@@ -2281,8 +2280,8 @@ fn apply_fp(
         })?;
         let brand_official = read_fp_file("--brands", &files.brands, fp::read_brand_official)?;
         // Review of FP-1, m-4: a hosting entry that is a protected name, or under one, would cut
-        // rule 3's chain below it: it is not taken as a platform for R(E), and (decisions-7
-        // §115.4) a foreign one leaves the published `hosting` list too, or the checker would
+        // rule 3's chain below it: it is not taken as a platform for R(E), and
+        // a foreign one leaves the published `hosting` list too, or the checker would
         // call the protected name's subdomains free hosting.
         let mut hosting = hosting_set(
             inputs.get(&ListKind::Hosting),
@@ -2367,14 +2366,14 @@ fn apply_fp(
     // Each pass evaluates every source not held; a pass that holds a new source runs again
     // without it (the held set only grows, so this ends).
     let mut kept: HashMap<String, Vec<(String, MatchKind)>>;
-    // Director §126: per kind (`ads`, `trackers`), the entries the exceptions file removed and the
+    // Per kind (`ads`, `trackers`), the entries the exceptions file removed and the
     // entries that entered the control, in the last pass.
     let mut exceptions: BTreeMap<&'static str, (usize, usize)>;
     loop {
         exceptions = BTreeMap::new();
         let is_held = |id: &str| held.contains_key(id) || holds.contains_key(id);
         // Rule 6: what each danger source lists, before any rule removes anything. A held source
-        // corroborates nothing (decisions-7 §65.4).
+        // corroborates nothing.
         let mut danger_sources: Vec<fp::DangerSource<'_>> = Vec::new();
         for kind in KINDS.into_iter().filter(|k| is_danger(*k)) {
             for (id, entries) in inputs.get(&kind).iter().flat_map(|i| &i.foreign) {
@@ -2481,7 +2480,7 @@ fn apply_fp(
         }
         holds.extend(new_holds);
     }
-    // Director §126: the exceptions file never removes more than 0.5 % of a kind (fail closed;
+    // The exceptions file never removes more than 0.5 % of a kind (fail closed;
     // totals only, never a name). The share is of every source of the kind, so that one source held
     // today does not stop every list: it counts with its entries of the last release, or else with
     // its `min_entries`. With neither it counts for nothing: it makes no room for the exceptions.
@@ -2816,7 +2815,7 @@ struct Built {
 
 /// The kinds `--dump-entries` writes: the danger kinds (the gate's rules), the two caution
 /// kinds the gate reads (`shorteners`: the must-have shorteners; `hosting`: the platform apexes),
-/// and `ads` and `trackers` (director's decision §123, D3: the gate checks that no entry is a
+/// and `ads` and `trackers` (the gate checks that no entry is a
 /// protected name or a suffix over one).
 fn dumped(kind: ListKind) -> bool {
     is_danger(kind)
@@ -3116,7 +3115,7 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
         ) else {
             return Err(bad());
         };
-        // ` filtered=<k>` (an `adblock` or `suricata-et` source, plan 5c Task 12, §123): checked,
+        // ` filtered=<k>` (an `adblock` or `suricata-et` source, plan 5c Task 12): checked,
         // not used.
         if let Some(f) = filtered {
             f.strip_prefix("filtered=")
@@ -3210,7 +3209,7 @@ pub fn fuzz_parsers(data: &[u8]) {
                 .all(|(n, k)| *k != MatchKind::Suffix || n.contains('.'))
         );
     }
-    // §123: the adblock reader of the build takes exactly korin-core's entries and counts every
+    // The adblock reader of the build takes exactly korin-core's entries and counts every
     // line at most once.
     let ab = formats::parse_adblock(text);
     assert_eq!(
@@ -3385,7 +3384,7 @@ fn read_previous_retirada(path: &Path) -> Option<fp::PreviousRetirada> {
 /// The alarm of one `growth_alarm` group and its members' `(id, entries)`.
 type GrowthGroup<'a> = (&'a GrowthAlarm, Vec<(&'a str, usize)>);
 
-/// The growth alarm (plan 5c Task FP-3; decisions-7 §64.3, §65.3.1, §81.3.8): the sources of each
+/// The growth alarm (plan 5c Task FP-3): the sources of each
 /// `growth_alarm` group, together, past `max_entries` or past `1 + max_growth` times their
 /// previous count (when every one of them has a previous count), are all held (`growth`). Also
 /// gives the groups where some source has no previous count (review of FP-3, m-4: only the cap).
@@ -3431,7 +3430,7 @@ fn growth_holds<'a>(
     (out, partial)
 }
 
-/// Writes `fp-report.tsv` (plan 5c Task FP-3; R-143: never inside `--out`, never uploaded): one
+/// Writes `fp-report.tsv` (plan 5c Task FP-3; never inside `--out`, never uploaded): one
 /// row per removed entry (`source name rule rank matched`, sorted), then one summary row per
 /// source, then the rows an `exclude_apps` source dropped per app.
 fn write_fp_report(
@@ -3490,7 +3489,7 @@ fn write_fp_report(
         }
     }
     // Plan 5c Task FP-5c: the names of rule 7 that a source outside the line's fourth field lists
-    // today, with those sources; only here, never in the build's output (R-143).
+    // today, with those sources; only here, never in the build's output.
     if let Some(relisted) = relisted.filter(|r| !r.is_empty()) {
         out.push_str("\nname\tretirada_relisted_by\n");
         for (name, ids) in relisted {
@@ -3505,7 +3504,7 @@ fn write_fp_report(
     crate::write_atomic(&path.to_string_lossy(), out.as_bytes()).map_err(input)
 }
 
-/// `--fp-report` must not be inside `--out` (R-143: the per-name report is never published).
+/// `--fp-report` must not be inside `--out` (the per-name report is never published).
 fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), BuildError> {
     // Review of FP-3, m-6: the deepest existing ancestor is resolved (symbolic links followed),
     // so a link cannot put the report inside `--out`.
@@ -3535,7 +3534,7 @@ fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), Bui
     Ok(())
 }
 
-/// A kind's floor (plan 5c Task FP-3; decisions-7 §63.3): the larger of the sum, over every
+/// A kind's floor (plan 5c Task FP-3): the larger of the sum, over every
 /// source of the kind in `sources.json` (held ones too), of the larger of its `min_entries` and
 /// `--source-min-entries`, and `--min-ratio` times the kind's entries in the previous build.
 fn kind_floor(
@@ -3681,7 +3680,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
-    // Plan 5c Task FP-5c (§96.1.2–3): the rule-7 counts, with the first day of the current run
+    // Plan 5c Task FP-5c: the rule-7 counts, with the first day of the current run
     // of builds that re-list a name carried from the previous `source-counts.json`.
     let today = a.generated_at.get(..10).unwrap_or_default();
     let retirada = fp_run
@@ -3761,7 +3760,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             }
             continue;
         }
-        // Plan 5c Task FP-3 (decisions-7 §63.3, §72.2): a kind with held sources is published
+        // Plan 5c Task FP-3: a kind with held sources is published
         // without them while it keeps its floor; under it, a kind held only for permission or
         // decay is withheld (named in the manifest), and one held on suspicion fails the build.
         let b = match input.filter(|i| !input_is_empty(i)) {
@@ -3799,7 +3798,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .iter()
             .any(|(_, r)| hold_class(r) == HoldClass::Suspicion)
         {
-            // Decisions-7 §115.1: the first such kind fails the build once every kind is seen,
+            // The first such kind fails the build once every kind is seen,
             // so that a permission hold waiting beside it is said too.
             gutted.get_or_insert(format!(
                 "suspicious_hold_guts_kind {}: without its held sources the kind has {entries} \
@@ -3820,7 +3819,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         withheld.push(kind);
     }
     if let Some(msg) = gutted {
-        // Both at once (decisions-7 §115.1): nothing is published, and a permission hold that
+        // Both at once: nothing is published, and a permission hold that
         // withholds a kind waits; that day it is handled by hand, not by a third code path.
         let waits = if permission_waits || !withheld.is_empty() {
             "; permission_hold_waiting: a kind would also be left out under the project's \
@@ -4172,7 +4171,7 @@ mod tests {
                 file(&[src("j", "phishing", "json-array", "")]),
                 "unknown format",
             ),
-            // §118, I-2: max_entry_age_days only in suricata-et, and only up to 546 days.
+            // max_entry_age_days only in suricata-et, and only up to 546 days.
             (
                 file(&[src("d", "ads", "domains", r#","max_entry_age_days":30"#)]),
                 "only suricata-et",
@@ -4276,7 +4275,7 @@ mod tests {
         );
     }
 
-    /// The shared fixtures of sources.json (`fixtures/json/sources/`, decisions-7 §18.4): the build
+    /// The shared fixtures of sources.json (`fixtures/json/sources/`): the build
     /// accepts every `accept-*.json` and rejects every `reject-*.json`, like the fetcher
     /// (`scripts/test_fetch_sources.py`).
     #[test]

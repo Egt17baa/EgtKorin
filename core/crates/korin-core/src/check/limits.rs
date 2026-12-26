@@ -75,18 +75,17 @@ pub const MAX_BRANDS: usize = 500;
 pub const MAX_BRAND_TOKENS: usize = 32;
 /// Official domains of one brand, and homonyms of one brand. Not a number of the plan, for the
 /// same reason as [`MAX_BRAND_TOKENS`]; [`MAX_BRANDS_JSON_BYTES`] bounds the whole file. 256 holds
-/// a holder's own published list of its country sites (director §128.2, R-156).
+/// a holder's own published list of its country sites.
 pub const MAX_BRAND_DOMAINS: usize = 256;
 /// Bytes of a brand id.
 pub const MAX_BRAND_ID_BYTES: usize = 64;
 /// Characters of a brand token, at least (plan 5c, «Límites»: a shorter token is too common a word
-/// to name a brand). A token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] matches only exactly
-/// (director §100.2).
+/// to name a brand). A token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] matches only exactly.
 pub const MIN_BRAND_TOKEN_CHARS: usize = 3;
 /// Characters of a brand token, at least, for it to be matched by anything but equality: by
 /// skeleton (`confusable_brand`) or, in a path, by skeleton or with repeated letters removed
-/// (`brand_in_path`). A shorter token (3 characters) matches only as an exact whole part (director
-/// §100.2: a trivial look-alike of three letters is an ordinary word, `lng` is not `ing`).
+/// (`brand_in_path`). A shorter token (3 characters) matches only as an exact whole part
+/// (a trivial look-alike of three letters is an ordinary word, `lng` is not `ing`).
 pub const MIN_LOOKALIKE_TOKEN_CHARS: usize = 4;
 /// Bytes of a tracking parameter list given to [`crate::check::parse_tracking_params`] (plan 5c,
 /// «Límites»). More is rejected before it is read.

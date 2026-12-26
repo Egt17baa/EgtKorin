@@ -7,7 +7,7 @@
 //! invented ones. `check_text` never panics; the item spans are in order, without overlapping, on
 //! character boundaries and inside the text; a message signal is only on a link or domain item
 //! (never an e-mail), never on a host official of a brand the message names for that item
-//! (review m-4, director §108.1),
+//! (review m-4),
 //! at most one of each code per item; every `part` within `part_bytes`.
 //!
 //! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
@@ -96,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
         let Some(index) = index else {
             continue;
         };
-        // The message as this item reads it, without the name it gives itself (§108.1).
+        // The message as this item reads it, without the name it gives itself.
         let own = msg.for_item(index);
         for code in MESSAGE_CODES {
             let n = item.signals.iter().filter(|s| s.code == code).count();

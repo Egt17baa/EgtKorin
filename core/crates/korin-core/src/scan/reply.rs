@@ -51,11 +51,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// one is truncated, and the old Qualcomm boot image layout is recognised.
 /// Fix round 5: so is one with a string not in aapt2's exact form or a
 /// node naming a missing string, and then (or with an odd layout) its
-/// launcher is unknown. Director ruling b1: a stray ZIP local header in
+/// launcher is unknown. A stray ZIP local header in
 /// other data counts only when its name and the record after its data
 /// confirm it, within a search budget that pays for every read.
 ///
-/// 4 (director decisions-7 §42.1, P-1): the engine's rules are unchanged.
+/// 4: the engine's rules are unchanged.
 /// The app no longer gives «Sin coincidencias» to a read of 0 bytes
 /// (`read_empty`), and the complete size-0 rows stored under 3 must be
 /// read again.

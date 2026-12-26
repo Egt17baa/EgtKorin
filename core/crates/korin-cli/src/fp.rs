@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! False-positive control of `korin lists build` (plan 5c, Tasks FP-1 and FP-2; decisions-7 §64.6,
-//! §65.2, §65.4, §66.2, §69.2, §100.8): the rules that take out of the danger lists (`phishing`, `malware`) and of group (c)
+//! False-positive control of `korin lists build` (plan 5c, Tasks FP-1 and FP-2):
+//! the rules that take out of the danger lists (`phishing`, `malware`) and of group (c)
 //! (`ads`, `trackers`, `shorteners`) the entries of upstream sources that would touch legitimate
 //! sites. Precision comes before coverage: a removed entry gives nothing (no alarm and no
 //! «Caution»). The rules and their order are specified in `docs/formats.md`, «Control de falsos
@@ -68,7 +68,7 @@ pub enum GroupCRule {
     /// «c3»: an official brand domain, or a suffix entry that is a parent of one (never its
     /// subdomains: the semantics of never-block in these kinds).
     BrandOfficial,
-    /// «c4»: a name of `data/excepciones-anuncios-rastreo.txt` (director §126), in `ads` and
+    /// «c4»: a name of `data/excepciones-anuncios-rastreo.txt`, in `ads` and
     /// `trackers` only: the entry of that exact name (a name entry or a suffix entry), never a more
     /// specific one.
     Exception,
@@ -126,7 +126,7 @@ pub struct FpData {
     pub restricted: Restricted,
     /// `data/falsos-positivos.txt`: each line's name and the source ids of its fourth field.
     pub false_positives: Rule7,
-    /// `data/excepciones-anuncios-rastreo.txt` (director §126): exact names that leave `ads` and
+    /// `data/excepciones-anuncios-rastreo.txt`: exact names that leave `ads` and
     /// `trackers` only.
     pub ads_trackers_exceptions: HashSet<String>,
 }
@@ -163,7 +163,7 @@ pub struct FpContext {
     popular: Popular,
     /// Proper parents of official brand domains (group (c)).
     brand_parents: HashSet<String>,
-    /// Proper parent of a rule-7 name → the first such name (decisions-7 §116: a suffix entry on
+    /// Proper parent of a rule-7 name → the first such name (a suffix entry on
     /// it covers a withdrawn name and is removed under rule 7).
     rule7_parents: HashMap<String, String>,
 }
@@ -410,7 +410,7 @@ fn own_removal(
     {
         return removal(FpRule::FalsePositive, fp, chain_rank);
     }
-    // Decisions-7 §116: a suffix entry above a withdrawn name would block it again; it goes too
+    // A suffix entry above a withdrawn name would block it again; it goes too
     // (the parent stops being blocked while the line stands). An exact entry on the parent stays.
     if *kind == MatchKind::Suffix
         && let Some(line) = ctx.rule7_parents.get(name)
@@ -489,7 +489,7 @@ pub struct DangerSource<'a> {
     pub id: &'a str,
     /// Its `copies` relation (`sources.json`).
     pub copies: &'a [String],
-    /// Held today (Task FP-3's `--hold`): it corroborates nothing (decisions-7 §65.4).
+    /// Held today (Task FP-3's `--hold`): it corroborates nothing.
     pub held: bool,
     pub index: SourceIndex,
 }
@@ -522,7 +522,7 @@ pub fn group_c_rule(ctx: &FpContext, entry: &Entry) -> Option<GroupCRule> {
     None
 }
 
-/// Director §126: `entry` of an `ads` or `trackers` source is a name of the exceptions file (the
+/// `entry` of an `ads` or `trackers` source is a name of the exceptions file (the
 /// entry of that exact name, whatever its match kind; a subdomain entry stays). The caller applies
 /// it to those two kinds only, after [`group_c_rule`].
 pub fn ads_trackers_exception(ctx: &FpContext, entry: &Entry) -> bool {
@@ -577,7 +577,7 @@ fn valid_label(l: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// `data/excepciones-anuncios-rastreo.txt` (director §126): one exact, normalised name of two
+/// `data/excepciones-anuncios-rastreo.txt`: one exact, normalised name of two
 /// labels or more per line, nothing else on the line (no reason), each once. An empty file
 /// removes nothing, so it is allowed.
 pub fn read_ads_trackers_exceptions(text: &str) -> Result<HashSet<String>, String> {
@@ -665,7 +665,7 @@ fn valid_source_ids(field: &str) -> bool {
 /// of its fourth field (the sources that listed it when the line was written).
 pub type Rule7 = HashMap<String, HashSet<String>>;
 
-/// `data/falsos-positivos.txt` (§65.3.5, enmienda 73): the header, then
+/// `data/falsos-positivos.txt` (enmienda 73): the header, then
 /// `<name>\t<YYYY-MM-DD>\tretirada:<YYYY-MM-DD>-<n>\t<source ids, comma-separated>`. A line that
 /// is a public suffix, or lacks a field, invalidates the whole file. The file may have no line.
 /// The fourth field never makes a line lapse (amendment 73): it only tells which sources are new
@@ -708,7 +708,7 @@ pub fn read_false_positives(text: &str, psl: &PublicSuffixes) -> Result<Rule7, S
     Ok(out)
 }
 
-/// Plan 5c Task FP-5c (§65.3.5, amendment 73): a line of rule 7 that names a platform (an apex of
+/// Plan 5c Task FP-5c (amendment 73): a line of rule 7 that names a platform (an apex of
 /// the build's `hosting` set or of the tenancy file) or a protected name (never-block or an
 /// official brand domain) invalidates the file, as one that names a public suffix does: it would
 /// take a whole platform out, or say of a protected name what rule 3 already does.
@@ -730,12 +730,12 @@ pub fn check_rule7_names(data: &FpData) -> Result<(), String> {
     Ok(())
 }
 
-/// The names of rule 7 that a source lists today (amendment 73, §95.4: the line holds, and the
+/// The names of rule 7 that a source lists today (amendment 73: the line holds, and the
 /// build counts it). A source outside the line's fourth field lists a line's name when one of its
 /// entries is that name, its [`www_pair`], or is under it; any source, fourth field or not, lists it with a suffix
-/// entry above it (decisions-7 §116: rule 7 removes that entry too). `sources` are the danger
+/// entry above it (rule 7 removes that entry too). `sources` are the danger
 /// sources the control ran on today (`(id, entries)`). Name → the ids that re-list it: the names
-/// go only to the local report (R-143); the build's output carries the total.
+/// go only to the local report; the build's output carries the total.
 pub fn rule7_relisted(
     lines: &Rule7,
     sources: &[(&str, &[Entry])],
@@ -758,7 +758,7 @@ pub fn rule7_relisted(
                 }
             }
         }
-        // Decisions-7 §116: a suffix entry above a line's name is counted whatever its source,
+        // A suffix entry above a line's name is counted whatever its source,
         // fourth field or not (rule 7 removes it; the weekly look decides on the line).
         for line in lines.keys() {
             if proper_parents(line).any(|p| suffixes.contains(p)) {
@@ -771,9 +771,9 @@ pub fn rule7_relisted(
     out
 }
 
-/// The rule-7 counts of a build (plan 5c Task FP-5c; §96.1.2–3), written as three lines of its
+/// The rule-7 counts of a build (plan 5c Task FP-5c), written as three lines of its
 /// report and, by `publish_lists.py`, at the first level of `source-counts.json`. Totals and one
-/// date: never a name (R-143).
+/// date: never a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetiradaCounts {
     /// Lines of `data/falsos-positivos.txt`.
@@ -824,7 +824,7 @@ pub fn relisted_since(
     Some(carried.unwrap_or(today).to_owned())
 }
 
-/// `data/plataformas-multiusuario.txt` (§66.2, build-only):
+/// `data/plataformas-multiusuario.txt` (build-only):
 /// `<apex>\t<https URL of the platform's own page>\t<YYYY-MM-DD>`; no wildcard line; at least one line.
 pub fn read_tenancy(text: &str) -> Result<HashSet<String>, String> {
     let mut out = HashSet::new();
@@ -1013,8 +1013,8 @@ pub fn file_name_months(name: &str) -> Vec<String> {
 
 /// Why a popularity list's data month cannot be used on `today` (`YYYY-MM-DD`), or `None`:
 /// `future` for a month after the current one (a file named for the future would pass freshness
-/// for ever, decisions-7 §69.5), `old` when more than `max_age_days` have passed since the last
-/// day of the data month (§65.2), `month` when a date is unreadable.
+/// for ever), `old` when more than `max_age_days` have passed since the last
+/// day of the data month, `month` when a date is unreadable.
 pub fn popularity_month_problem(
     month: &str,
     today: &str,
@@ -1036,7 +1036,7 @@ pub fn popularity_month_problem(
 
 /// An entry dated `entry_date` (`YYYY-MM-DD`) is older than `max_age_days` on `today`; an
 /// unreadable date is too old (it can never make an entry stay). For the formats with a date per
-/// entry (`max_entry_age_days`, decisions-7 §64.6 rule 6). The one such format, `suricata-et`,
+/// entry (`max_entry_age_days`). The one such format, `suricata-et`,
 /// applies the field inside its reader's window (`formats::parse_suricata_et`, same rule: kept up
 /// to `max_age_days` days old).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1114,7 +1114,7 @@ mod tests {
 
     #[test]
     fn official_brand_domain_is_removed_from_danger_kinds() {
-        // §100.8: official brand domains are protected names in every domain kind, danger included.
+        // Official brand domains are protected names in every domain kind, danger included.
         let c = ctx(|d| d.brand_official = set(&["marca.example"]));
         for e in [
             exact("marca.example"),
@@ -1390,7 +1390,7 @@ mod tests {
             registrable(&without, "x.firebaseio.com").as_deref(),
             Some("firebaseio.com")
         );
-        // A line may be a name under a PSL suffix (storage.googleapis.com, §69.2).
+        // A line may be a name under a PSL suffix (storage.googleapis.com).
         let deep = ctx(|d| d.tenancy = set(&["storage.googleapis.com"]));
         assert_eq!(
             registrable(&deep, "bucket.storage.googleapis.com").as_deref(),
@@ -1696,7 +1696,7 @@ mod tests {
         );
     }
 
-    /// Rule 6 (decisions-7 §65.4): a held source corroborates nothing; a source in a `copies`
+    /// Rule 6: a held source corroborates nothing; a source in a `copies`
     /// relation (either way) is not a second source.
     #[test]
     fn held_source_corroborates_nothing() {
@@ -1888,7 +1888,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Plan 5c Task FP-5c (amendment 73, §95.4, §96.1.2–3): rule-7 lines never lapse; a source
+    // Plan 5c Task FP-5c (amendment 73): rule-7 lines never lapse; a source
     // outside the fourth field that lists the name is counted, never named outside a local run.
     // -----------------------------------------------------------------------------------------
 
@@ -1935,7 +1935,7 @@ mod tests {
 
     #[test]
     fn suffix_entry_above_a_rule7_name_is_removed_under_rule7() {
-        // §116: a suffix entry that covers a withdrawn name is removed, as rule 3 removes one above
+        // A suffix entry that covers a withdrawn name is removed, as rule 3 removes one above
         // a protected name; an exact entry on the parent or a sibling, or a suffix on a sibling,
         // stays.
         let c = ctx(|d| d.false_positives = rule7(&[("login.empresa.test", &["cert-polska"])]));
@@ -2034,7 +2034,7 @@ mod tests {
 
     #[test]
     fn suffix_above_a_rule7_name_is_counted_from_any_source() {
-        // §116: a suffix entry above the name is counted whether or not its source is in the
+        // A suffix entry above the name is counted whether or not its source is in the
         // line's fourth field; an exact entry on the parent or a sibling is not.
         let lines = rule7(&[("login.empresa.test", &["cert-polska"])]);
         let above = [suffix("empresa.test")];
@@ -2093,7 +2093,7 @@ mod tests {
             "retirada:2026-12-20-1 reclamación",
             "Retirada:2026-12-20-1",
             "retirada:20261220-1",
-            "§65.3",
+            "§1.2",
             "aviso:17",
         ] {
             let line = format!("empresa.test\t2026-12-20\t{bad}\tcert-polska\n");

@@ -220,7 +220,7 @@ fn missing_list_report_is_incomplete_never_nomatch() {
     assert!(!r.complete());
 }
 
-/// Plan 5c Task FP-7 (amendment 66, §70.3.4): `malware` absent by the installed manifest is outside
+/// Plan 5c Task FP-7 (amendment 66): `malware` absent by the installed manifest is outside
 /// what the generation checks. A link with no signal, every other list loaded, is «Sin
 /// coincidencias», complete, with no issue and the note `no_list:malware`.
 #[test]
@@ -271,7 +271,7 @@ fn malware_absent_by_manifest_allows_no_match_with_note() {
     }
 }
 
-/// Plan 5c Task FP-7 (§70.3.1): only `malware` may be absent by the manifest. `phishing` (and any
+/// Plan 5c Task FP-7: only `malware` may be absent by the manifest. `phishing` (and any
 /// «Precaución» list or data) given as absent is a missing list, as before: never «Sin
 /// coincidencias», and no note.
 #[test]
@@ -991,17 +991,17 @@ fn qr_over_the_limit_is_an_error() {
     );
 }
 
-// --- R-04 -------------------------------------------------------------------------------------
+// --- the codes of the report -------------------------------------------------------------------------------------
 
 /// Every code that crosses JNI in the report, by field, is in the table «Códigos del informe» of
-/// `docs/formats.md`, and the table has nothing else (R-04). The Kotlin test
+/// `docs/formats.md`, and the table has nothing else. The Kotlin test
 /// `every_engine_code_has_a_kotlin_mapping` (Task 20) reads the same table.
 #[test]
 fn codes_match_formats_md() {
     let doc = include_str!("../../../../docs/formats.md");
     let start = doc
         .find("#### Códigos del informe")
-        .expect("the R-04 table in docs/formats.md");
+        .expect("the table of codes in docs/formats.md");
     let rest = &doc[start..];
     let body = &rest[rest.find('\n').expect("heading line")..];
     let end = body.find("\n#").unwrap_or(body.len());

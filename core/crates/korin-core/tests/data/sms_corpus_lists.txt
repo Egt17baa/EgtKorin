@@ -8,5 +8,5 @@ hosting nubelandrio.test
 user_content archivos.compartenube.test
 user_content formularios.formubreza.test
 user_content docs.nubeofi.test
-# A provider whose subdomains are its own first-party links (maps, photos), like goo.gl (director §105.3).
+# A provider whose subdomains are its own first-party links (maps, photos), like goo.gl.
 shorteners brevgl.test

@@ -15,8 +15,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Temporary: these two are cleaned in their own change, which leaves this tuple empty.
-NOT_YET_CLEAN = ("core/", "docs/formats.md")
+# Paths whose citations are still to be taken out: none. A path added here is not read.
+NOT_YET_CLEAN = ()
 # This file holds the patterns and the examples, so it finds itself.
 ITSELF = "scripts/test_no_private_references.py"
 # (path, text of the line): what may stay. The path the test of the camera texts reads, if the checkout has it, and

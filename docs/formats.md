@@ -99,8 +99,8 @@ el error `TooLarge` en lugar de truncar o abortar.
   ignoran `localhost`, `localhost.localdomain`, `local`, `broadcasthost`, `0.0.0.0` e `ip6-*`.
 - **domains**: un nombre por línea; entradas exactas. `#` inicia comentario en ambos formatos.
 - **adblock**: solo `||nombre^`, sin opciones, como sufijo. En `korin lists build` (lector
-  `parse_adblock` de `core/crates/korin-cli/src/formats.rs`; decisión del director §123, como la §118
-  para `suricata-et`) cada línea que no es una entrada cuenta en uno de dos sitios:
+  `parse_adblock` de `core/crates/korin-cli/src/formats.rs`; como en
+  `suricata-et`) cada línea que no es una entrada cuenta en uno de dos sitios:
   - **`filtered`**, si es una regla bien formada que la política deja fuera: con cualquier opción
     `$...` (por ejemplo `$third-party`: un filtro DNS no puede distinguir primera y tercera parte, o
     `$doc`), una excepción `@@`, una ruta o un puerto, una expresión regular `/.../`, una IP que el
@@ -147,8 +147,7 @@ su política, que van a `filtered`, como las de `adblock`); las líneas vacías 
   lo usa en el 5c (la añade el Plan (ii)).
 - **suricata-et** (`emerging-phishing.rules` de Emerging Threats Open; ficha `et-open-phishing`,
   condiciones (a) a (d)). Cada línea es una regla `acción cabecera (opciones)`; las opciones se
-  separan por `;` fuera de comillas dobles (`\` escapa). Cada línea cuenta en uno de tres sitios
-  (decisión del director §118, I-1 (c)):
+  separan por `;` fuera de comillas dobles (`\` escapa). Cada línea cuenta en uno de tres sitios:
   - **`skipped`**, si no es una regla bien formada: sin `acción cabecera (` … `)`, con una comilla sin
     cerrar o texto tras el último `;`, sin `sid`, `msg` o `metadata` o con alguno repetido, un `sid` que
     no es un número, un `msg` sin comillas, un `reference` sin coma, o sin un único `updated_at
@@ -173,7 +172,7 @@ su política, que van a `filtered`, como las de `adblock`); las líneas vacías 
       demás son exactamente una de estas secuencias, con `<buffer>` igual a `dns.query` o `tls.sni`
       y `<n>` un nombre entre comillas sin `|`, `\`, `"` ni `;`:
       `<buffer>; content:"<n>"; bsize:<longitud de n>;` o `<buffer>; bsize:<longitud de n>;
-      content:"<n>";` (lo mismo: `bsize` mide todo el buffer; §118, m-1) ⇒ `<n>` como entrada
+      content:"<n>";` (lo mismo: `bsize` mide todo el buffer) ⇒ `<n>` como entrada
       **exacta**, o `<buffer>; dotprefix; content:".<n>"; endswith;` ⇒ `<n>` como **sufijo** (nunca
       de una sola etiqueta).
 
@@ -188,7 +187,7 @@ su política, que van a `filtered`, como las de `adblock`); las líneas vacías 
   mayúsculas) se descarta y cuenta en `skipped`, aunque tenga un hash; cualquier otra línea sin un
   token así también cuenta.
 
-El formato `json-array` (ScamSniffer) **no existe**: ScamSniffer queda fuera de la V1 (§64.3), y una
+El formato `json-array` (ScamSniffer) **no existe**: ScamSniffer queda fuera de la V1, y una
 fuente con un formato que no está en esta lista se rechaza antes de descargarla
 (`scripts/fetch_sources.py`) y al compilar.
 
@@ -423,7 +422,7 @@ fichero válido sin entradas solo existe en KFL2 (`count = 0`); KPS1, `marcas.js
 parámetros sin entradas no validan. Quien llama debe informar de cada hueco de `missing`: una lista
 que no cargó nunca pasa por una lista en la que nada coincide.
 
-**Ausente por el manifiesto no es un hueco** (plan 5c, Tarea FP-7; decisiones 7 §70.3): quien llama
+**Ausente por el manifiesto no es un hueco** (plan 5c, Tarea FP-7): quien llama
 puede dar además `AbsentByManifest` («el manifiesto firmado instalado no nombra este tipo y el canal no
 lo retuvo»). Solo vale para `malware`: queda en `missing` como `(malware, AbsentByManifest)`, no da
 ningún problema y `CheckLists::notes` da `["no_list:malware"]`, la nota de todo informe del contexto.
@@ -514,13 +513,13 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
 - `tokens`: de 1 a **32** (`MAX_BRAND_TOKENS`), distintos, cada uno de **3** (`MIN_BRAND_TOKEN_CHARS`)
   a 63 caracteres de `[a-z0-9]` (`BadToken`). Un token de **3** caracteres solo casa **exactamente**
   como parte entera (etiqueta entera o parte entre guiones del host; en una ruta, pieza o parte
-  exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4, director §100.2:
+  exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4:
   `ejm-entrega.test` sí; `aejm.test`, `ejmx.test` y `ejrn.test` no);
-- `domains`: de 1 a **256** (`MAX_BRAND_DOMAINS`, director §128.2: cabe la lista de webs de país que publica
+- `domains`: de 1 a **256** (`MAX_BRAND_DOMAINS`: cabe la lista de webs de país que publica
   un titular; el tope de bytes del fichero acota el total), distintos, cada uno ya normalizado
   (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
   bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`);
-- `homonyms` (opcional, director §100.3, §108, §132 y §134): dominios de **otro titular con el mismo nombre** (la
+- `homonyms` (opcional): dominios de **otro titular con el mismo nombre** (la
   web de un ayuntamiento que se llama como un banco), **del propio titular** para páginas de sus
   usuarios (`paypal.me`) o para enlaces cortos (`apple.news`), o **nombres bajo un registro reservado a un
   Estado** (`.mil`), sin afirmar quién es su titular. Las reglas y el tope de `domains` (de 0 a **256**,
@@ -535,8 +534,8 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
   alfabéticas, en NFC), dígitos `0-9`, espacio, `-`, `'`, `.` y `&`; a lo sumo **64** bytes
   (`MAX_BRAND_NAME_BYTES`) y al menos **3** letras o dígitos (`MIN_BRAND_NAME_CHARS`); a lo sumo **16**
   por lista (`MAX_BRAND_NAMES`). Un nombre corto va aquí como cualquier otro (`Ejem` casa con «Ejem:
-  …»): la regla «un nombre de 4 letras o menos va en `names_cased`, en mayúsculas» del §96.1.6 está
-  **retirada** (director §100.2). Ningún nombre se repite en la marca, en las dos listas juntas, ni en
+  …»): la regla «un nombre de 4 letras o menos va en `names_cased`, en mayúsculas» está
+  **retirada**. Ningún nombre se repite en la marca, en las dos listas juntas, ni en
   otra marca, comparando con `check::fold_for_match` (minúsculas, sin acentos latinos ni caracteres de
   ancho cero, `skeleton`): dentro de la marca es `BadName`, entre marcas `SharedName` (el índice es el
   de la marca posterior);
@@ -545,7 +544,7 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
   escrita **toda en mayúsculas** solo casa con una palabra toda en mayúsculas. Se escriben como se
   escriben normalmente («Correos», «Santander»); todo en mayúsculas solo las siglas que también son
   palabras («ING», «UPS»). Un nombre de esta lista solo está en posición de remitente como todo el
-  texto antes del `:` o toda la primera línea (director §105.2).
+  texto antes del `:` o toda la primera línea.
 
 Una marca sin `names` ni `names_cased` no se reconoce en el texto de un mensaje (sus `tokens` siguen
 sirviendo para el host). Un nombre de solo dígitos (`112`) o de letras sin mayúscula (CJK) solo cabe en
@@ -590,7 +589,7 @@ en este orden:
 | `letters` | `punycode` (si una etiqueta se escribió `xn--…`), `mixed_script` (una por etiqueta) | — |
 | `brand` | `brand_in_domain`, `confusable_brand` | `brands`, `psl` |
 | `shortener` | `shortener`: `shorteners.matches_normalized(host)` | `shorteners` |
-| `hosting` | `hosting`: `hosting.matches_proper_parent(host)` (solo subdominios); `user_content_host`: `hosting.matches_exact_entry(host)` (el host es una entrada exacta, la sección de sitios exactos de contenido de usuario; §63.5.1) | `hosting` |
+| `hosting` | `hosting`: `hosting.matches_proper_parent(host)` (solo subdominios); `user_content_host`: `hosting.matches_exact_entry(host)` (el host es una entrada exacta, la sección de sitios exactos de contenido de usuario) | `hosting` |
 
 - **Una lista ausente nunca calla.** Un analizador que necesita una lista para un dominio y no la
   tiene añade `list_missing:<hueco>` o `list_unreadable:<hueco>` (según `missing_why`) y no da señal
@@ -611,7 +610,7 @@ en este orden:
   `long_host` con un host ASCII de **más de 80** bytes (`LONG_HOST_BYTES`). `port` es un puerto
   explícito que no es el del esquema. `scheme_unknown` es todo esquema que no es `http`, `https` ni
   uno peligroso, también `ftp`, `ws` y `wss` (cuyo host sí se comprueba).
-- **Marca** (§63.5.6). Para cada marca cuyo dominio oficial o cuyo homónimo (`homonyms`) no es el
+- **Marca**. Para cada marca cuyo dominio oficial o cuyo homónimo (`homonyms`) no es el
   host ni lo tiene debajo (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
   host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
   `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no).
@@ -663,7 +662,7 @@ en este orden:
   registrable y de sus subdominios, **nunca con las que forman el sufijo público** (`paquetes.com` no
   casa con un token `com`, `tienda.ejm` no casa con `ejm` si `ejm` es un TLD). Un host que la PSL
   cargada da por sufijo por una de sus reglas (`blogspot.com`) no tiene ninguna etiqueta que comparar
-  (revisión m-3, §106.4: nadie registra un sufijo). Sin PSL, o si no da registrable por otra razón (un
+  (revisión m-3: nadie registra un sufijo). Sin PSL, o si no da registrable por otra razón (un
   nombre de una etiqueta que la lista no conoce), se comparan todas. Si no, `confusable_brand` si
   el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
   (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
@@ -688,7 +687,7 @@ Solo en `check_text`, nunca en `check_qr`: después de los analizadores de cada 
 analizadores del mensaje (`check::message_analyzers()`: `brand_named_elsewhere`, `brand_in_path`,
 `asks_action`, en ese orden) **añaden** a cada elemento enlace o dominio (nunca a un correo) como
 mucho una señal de cada código: `brand_named_elsewhere` y `brand_in_path` solo si su host es de tipo
-dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna es `danger` y ninguna combinación da «Peligro» (§93.1).
+dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna es `danger` y ninguna combinación da «Peligro».
 
 - **El texto del mensaje.** `check::item_spans(text, psl, limits)` da los intervalos en bytes de
   **todos** los enlaces, dominios y correos escritos (también los que pasan de `items`), con el mismo
@@ -700,7 +699,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   m-1), así que `part` nunca lleva un enlace dentro.
 - **Palabras:** secuencias máximas de letras (alfabéticas Unicode) y dígitos `0-9`, que siguen a
   través de los caracteres que no se ven y de los acentos combinantes `U+0300`–`U+036F`, y acaban en
-  su última letra, dígito o acento. «Los que no se ven» (`is_invisible_in_text`, §106.1) son los que
+  su última letra, dígito o acento. «Los que no se ven» (`is_invisible_in_text`) son los que
   `extract` ignora dentro de un nombre (`U+00AD`, `U+034F`, `U+180B`–`U+180F`, `U+200B`–`U+200D`,
   `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los más corrientes de los que UTS-46 ignora), los controles de dirección
   `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069` **y** los demás que no se pintan
@@ -713,24 +712,24 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   blanco: separan palabras como un espacio (una palabra acaba en uno y `fold_for_match` lo lee como
   espacio), así que «paquete<U+3164>retenido» son dos palabras y casa. Límite para la lista R: uno
   dentro de una palabra («paq<U+3164>uete») la parte y no casa; se prefirió a unir dos palabras.
-  Límite para la lista R (§106.1, sin medir): un control de dirección (`U+202E`…) en la ruta de un enlace, o
+  Límite para la lista R (sin medir): un control de dirección (`U+202E`…) en la ruta de un enlace, o
   separado de él por un espacio, puede mostrar una dirección distinta de la comprobada, y 5c no lo dice. En el
   host de un enlace o pegado al host, delante o detrás, la dirección no está escrita de forma sencilla y el
   informe nunca es completo. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
   palabras en el texto tienen que estarlo.
-- **Un dominio oficial nombra su marca (§105.1).** Un elemento enlace o dominio cuyo host es uno de
+- **Un dominio oficial nombra su marca.** Un elemento enlace o dominio cuyo host es uno de
   los `domains` de una marca o cuelga de él (nunca sus `homonyms`), y que no está en `shorteners` ni
   en `hosting`, nombra esa marca; su nombre tal como está escrito es el elemento (sin la puntuación
   final). Así «booking.com: …» o «entra en <dominio oficial>» junto a un enlace acortado nombran la
-  marca **para los demás elementos**. Para el propio elemento no cuenta (§108.1): su marca solo
+  marca **para los demás elementos**. Para el propio elemento no cuenta: su marca solo
   cuenta como nombrada, para callarlo a él, si también la nombra el texto u otro elemento. Así un
   elemento nunca se avisa a sí mismo («<oficial>: hola» no da nada), pero «Bultrek\nPaga en
   <oficial de otra marca>» o una redirección abierta en un dominio oficial bajo el remitente de otra
   marca sí dan `brand_named_elsewhere`; en «<oficial A>: … <oficial B>» la señal va sobre B.
   `MessageContext::for_item(i)` es el mensaje tal como lo lee el elemento `i`.
-- **Posición de remitente (§106.2, §108.2, §105.2).** En la primera línea con algo (ya tapada), recortada de
+- **Posición de remitente.** En la primera línea con algo (ya tapada), recortada de
   espacios y de los caracteres que no se ven (un BOM o un `U+200B` delante no cuentan; revisión I-1),
   el nombre está en una de estas formas:
   - **toda la línea**, con o sin un `.`, `!` o `:` final («Bultrek», «Bultrek.»);
@@ -742,11 +741,11 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:` («Correos:»
     sí; «Correos electrónicos:», «Aviso de Correos:» no).
 
-  Un nombre seguido de un guion con espacios («Bultrek - …») **no** es una forma de remitente (§108.2:
-  un titular compartido es corriente). Un elemento oficial está en posición de remitente si es toda
+  Un nombre seguido de un guion con espacios («Bultrek - …») **no** es una forma de remitente
+  (un titular compartido es corriente). Un elemento oficial está en posición de remitente si es toda
   la primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
 - **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada para ese
-  elemento (por el texto o por otro elemento: §108.1) o cuelga
+  elemento (por el texto o por otro elemento) o cuelga
   de él (nunca sus `homonyms`) y no está en `shorteners` (`matches_normalized`) ni en `hosting`
   (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
   oficial (y el elemento lleva el problema de la lista).
@@ -754,7 +753,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   marca nombrada, y hay una marca nombrada en posición de remitente, o el host está en `shorteners`
   o `hosting` (subdominio o entrada exacta), o el mensaje tiene una petición de `asks_action`. `part`: el nombre tal como está escrito, el de la
   posición de remitente si lo hay, si no el primero del texto.
-  **Páginas de usuarios del propio titular (§112):** en un elemento, la marca B no cuenta como
+  **Páginas de usuarios del propio titular:** en un elemento, la marca B no cuenta como
   nombrada si el host **es** uno de los `homonyms` de B (coincidencia exacta; un host por debajo de
   él no cuenta: revisión m-1) **y** ese mismo elemento recibe
   `user_content_host` por una entrada exacta de `hosting` (la misma coincidencia que da esa señal,
@@ -765,7 +764,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   `test_no_homonym_is_a_public_suffix_or_listed_except_own_user_pages` solo deja que un homónimo sea
   una entrada exacta de contenido de usuario con una fila de registro del tipo «dominio propio para
   las páginas de sus usuarios»; ninguna de las dos mitades se afloja sola.
-  Límite aceptado para la lista R (§106.3): la marca de verdad, como remitente, enlazando a otro
+  Límite aceptado para la lista R: la marca de verdad, como remitente, enlazando a otro
   dominio suyo que no está en `domains` (una encuesta de satisfacción) da la señal igual que la forma
   falsificada; se arregla con datos, añadiendo el dominio oficial verificado.
 - **`brand_in_path`:** solo si el host está en `shorteners` o `hosting` (subdominio o entrada
@@ -779,21 +778,21 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   tal como queda así leída, sin ninguno de esos caracteres. El host ya da su propia señal, así que esta
   añade un motivo, nunca un nivel. Límite: un trozo con una secuencia que no es UTF-8 se queda como está
   escrito.
-- **`asks_action` (Tarea 10b commit 3, §93.1):** una **frase** del texto tapado (partido por `.`, `!`,
+- **`asks_action` (Tarea 10b commit 3):** una **frase** del texto tapado (partido por `.`, `!`,
   `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
-  «1.500 EUR»: §113.1 (a); un solo salto de línea no parte si la línea de antes no acaba en `.`,
-  `!`, `?` ni `:` y la de después empieza por minúscula, «Su envío\nestá retenido»: §113.1 (c),
-  estrechada; una línea en blanco siempre parte) tiene una palabra de la columna A y una de la columna B de la
+  «1.500 EUR»; un solo salto de línea no parte si la línea de antes no acaba en `.`,
+  `!`, `?` ni `:` y la de después empieza por minúscula, «Su envío\nestá retenido»;
+  una línea en blanco siempre parte) tiene una palabra de la columna A y una de la columna B de la
   **misma** clase: palabras enteras comparadas con `fold_for_match`, las de varias palabras seguidas
   y sin un intervalo tapado en medio. Conjunto **cerrado, en español, compilado en el motor**
   (`check::AskClass::words`), sin canal de datos:
   - `health_card`: A `tarjeta sanitaria`; B `caduca`, `caducada`, `caducado`, `renovar`, `renueve`,
-    `actualizar`, `actualice`, `renovacion` (§113.2);
+    `actualizar`, `actualice`, `renovacion`;
   - `delivery`: A `paquete`, `paquetes`, `envio`, `envios`, `pedido`, `pedidos`, `entrega`; B
     `incidencia`, `incidencias`, `no entregado`, `no entregada`, `retenido`, `retenida`, `aduana`,
     `aduanas`, `tasas`, `falta de datos`, `direccion incompleta`, `direccion incorrecta`,
     `direccion erronea`, `podido entregar`, `pudo entregar`, `podido ser entregado`, `pudo ser
-    entregado` (§113.2; nunca `entregar` suelto: «vamos a entregar tu paquete» es corriente);
+    entregado` (nunca `entregar` suelto: «vamos a entregar tu paquete» es corriente);
   - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
     `caducada`. Límite aceptado: la clase de tarjeta no cambia nada, y «su tarjeta de residente
@@ -810,12 +809,12 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     denuncia ruidos en el patio. Abone la cuota de la comunidad con el importe reducido… <enlace>», aviso
     corriente de una comunidad de propietarios, da «Precaución». No `paga`: es también un nombre y el «tú» de las tiendas
     («paga en 3 plazos, devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
-    `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
+    `reclamar`; se midió): los usan los avisos de un ayuntamiento o de una tienda, y
     sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
     casa con el sustantivo «trámite» («su devolución está en trámite», filas LV14 y LV15).
 
   Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
-  es oficial de una marca nombrada **para ese elemento** (§108.1). Nunca sin enlace; las palabras de
+  es oficial de una marca nombrada **para ese elemento**. Nunca sin enlace; las palabras de
   urgencia solas («urgente», «último aviso», «24 horas») no son señal. `part`: el código de la
   **primera** clase que casa en el orden `health_card`, `delivery`, `account`, `money`. No necesita
   `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
@@ -828,15 +827,15 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   entidad conocida como remitente y el enlace no es suyo. Al revés, un ayuntamiento que ordena pagar
   («abone la denuncia con el importe reducido… <enlace>») da «Precaución», como ya la daba «pague la
   multa».
-  Límites aceptados (§93.2): solo español; un aviso legítimo que no nombra su marca y habla de una
+  Límites aceptados: solo español; un aviso legítimo que no nombra su marca y habla de una
   tarjeta bloqueada da «Precaución» también en su web oficial (fila LV05). Límites para la lista R
-  (§113.2; filas de excepción de los corpus; «Precaución», nunca «Peligro», y los mensajes de verdad
+  (filas de excepción de los corpus; «Precaución», nunca «Peligro», y los mensajes de verdad
   también usan esta forma): una tienda con «envío gratis y sin tasas de aduana» (LV02) y un artículo
   compartido sobre una «deuda pendiente» (LV09). Un aviso público que describe la estafa con un
   imperativo («… le pide que pague una multa con un enlace, no lo abra») daría «Precaución»: no hay
-  regla de negación, que el atacante esquiva («No ignore este aviso: pague ya»; §113.3), ni se calla
+  regla de negación, que el atacante esquiva («No ignore este aviso: pague ya»), ni se calla
   porque el nombre del remitente esté en el dominio (cualquiera puede escribirlo). Otros límites para
-  la lista R: `¿` y `¡` siguen partiendo la frase (§113.1 (b) no entra: «llega mañana ¿Alguna
+  la lista R: `¿` y `¡` siguen partiendo la frase (si no, «llega mañana ¿Alguna
   incidencia?» de un mensaje legítimo pediría), así que «Su paquete ¡retenido!» y «Su paquete
   ¡¡RETENIDO!!» no casan. Tampoco se exceptúa una sola palabra entre `¡` y `!`: las tiendas la escriben
   así («tu cupón ¡caduca! hoy», «sin ¡aduanas!»). Un salto de
@@ -1117,6 +1116,8 @@ espacio, se queda como está (un nombre de una lista a su lado se dice igual); y
 un correo de los que ZXing admite (rechaza también algunos de verdad: `ana@bc.test`, porque tras la `@` pide al
 menos tres signos antes de cada punto), o un `MEBKM:` cuyo `URL:` no es una dirección, que ZXing también enseña
 enteros, se miran solo campo por campo.
+Un contacto en la forma `MEMORY:` que hacen algunos móviles japoneses sale sin comprobar del todo si lleva un correo
+(`MAIL1:ana@correo.test`), aunque el dominio del correo tiene su elemento como siempre.
 
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
 anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como
@@ -1203,7 +1204,7 @@ peligro, y si alguna no da los mismos nombres que la primera el informe lleva `u
     contraseña, no. Se aceptan, por raros e inofensivos, estos casos que no se cortan: una `p:`
     minúscula dentro de una palabra, `XP://…`, la contraseña de la información de usuario de un
     enlace (`https://P:secreto@host`) y `URL;TYPE=XP:` en un vCard.
-- **Un enlace escondido en la contraseña nunca da un resultado limpio** (enmienda 71, §89). Todo lo
+- **Un enlace escondido en la contraseña nunca da un resultado limpio** (enmienda 71). Todo lo
   que se quita por poder ser una contraseña (el `P` de un wifi, cada segmento redactado, los segmentos
   descartados de un `WIFI:` mal formado y lo que va tras su `;;`, los valores separados de su clave
   `P`, la palabra entera de un corte que empieza dentro de una palabra, y los segmentos de clave `P`
@@ -1303,7 +1304,7 @@ bytes UTF-8.
   (`domain::normalize(n) == n`); una línea cruda del fichero, un comentario o mayúsculas son un error.
   A lo sumo **10 000**. `CheckLists::load` elige de ellos los que recibe el filtro (§ Peligro y permisos
   del usuario, «Tope de nunca bloquear»).
-- **`absent_by_manifest`** (opcional; plan 5c, Tarea FP-7, enmienda 66, decisiones 7 §70.3, Q4 del
+- **`absent_by_manifest`** (opcional; plan 5c, Tarea FP-7, enmienda 66, Q4 del
   titular «Decirlo y seguir»): un array de a lo sumo **16** cadenas con los tipos que el **manifiesto
   firmado instalado no nombra** y que el canal **no retuvo** (`withheld`). Solo `"malware"` con
   `"malware": null` en `lists` significa algo: `ListInput::AbsentByManifest`, que queda fuera de lo que
@@ -1318,7 +1319,7 @@ bytes UTF-8.
 ### Plazo y apertura
 
 El plazo de `budgetMs` (1..=600 000; la app da **3 000 ms**) empieza **al entrar** en
-`nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Lo miran, con un solo
+`nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen`. Lo miran, con un solo
 reloj, la búsqueda de enlaces, la unión de los saltos de línea, la puerta (cada 256 pasos: un texto corto se
 lee entero aunque el plazo haya pasado, y sus elementos se muestran), el contexto del mensaje (sus palabras, los
 nombres de marcas y cada elemento; si no da tiempo no hay contexto, nunca una parte), cada elemento, cada otra lectura de un
@@ -1784,7 +1785,7 @@ Siempre estas claves, en este orden, y ninguna más:
 
 #### Códigos del informe
 
-Cada código que cruza JNI (R-04). La prueba Rust `codes_match_formats_md` exige que esta tabla tenga
+Cada código que cruza JNI. La prueba Rust `codes_match_formats_md` exige que esta tabla tenga
 exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_kotlin_mapping` (Tarea
 20) que `CheckReportParser` los conozca todos.
 
@@ -1900,7 +1901,7 @@ el JSON.
   de «Precaución» del comprobador (Plan 5c, Tarea 11): `shorteners` y `hosting` (KFL2) y `psl` (KPS1).
   Los de «Precaución» no bloquean nada: nunca pasan por la lista de nunca bloquear ni entran en la
   configuración del filtro DNS.
-- **Tipo desconocido: contrato de compatibilidad de la V1** (director §99.4). Una lista cuyo `kind` es
+- **Tipo desconocido: contrato de compatibilidad de la V1**. Una lista cuyo `kind` es
   una cadena que esta versión no conoce no invalida ni la firma ni el manifiesto: se **ignora entera**.
   Puede ser cualquier objeto JSON con cualquier campo; no se le exige nada salvo `kind`; no se lee,
   no se descarga ni se muestra, y **no** cuenta en la unicidad de `id` y `file` de las listas
@@ -1938,18 +1939,18 @@ el JSON.
   Si una de esas comprobaciones no puede terminar ahora (almacenamiento, no un veredicto), el resultado es el
   mismo o ninguno: el traspaso y el cambio de claves no cambian nada y se reintentan (sigue la copia
   verificada en su traspaso), y la reconstrucción del puntero y la confianza del reinicio de la VPN la dejan
-  fuera (decisiones-7 §121.3). La copia solo se usa mientras la fecha (`generated_at`) de **su** manifiesto
+  fuera. La copia solo se usa mientras la fecha (`generated_at`) de **su** manifiesto
   conservado está al día según el umbral de listas antiguas de la app (`ListsAge.STALE_AFTER_SECONDS`, 7
   días); pasado el umbral, sin fecha legible o con una fecha posterior al reloj, ni el filtro ni el
-  comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta (§121.2). Un
+  comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta. Un
   «Peligro» o un aviso de bloqueo que sale de la copia nombra las fuentes y la fecha de ese manifiesto
-  conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea (§121.1). Si el
+  conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea. Si el
   comprobador usó la copia, la línea del tipo en «Qué no se ha podido comprobar» es `check_issue_list_kept`
   (comprobado con la copia anterior, que puede no estar al día), no `check_issue_list_missing`; el código
-  sigue siendo `list_missing:<tipo>`, así que nunca sale «Sin coincidencias» (`CheckOutcome.kept`; dictamen
-  del lote 5c, punto 9 (b)). Sin copia utilizable, o si el motor no pudo leerla (`list_unreadable:<tipo>`),
+  sigue siendo `list_missing:<tipo>`, así que nunca sale «Sin coincidencias» (`CheckOutcome.kept`).
+  Sin copia utilizable, o si el motor no pudo leerla (`list_unreadable:<tipo>`),
   sigue `check_issue_list_missing`. `publish_lists.py` borra de la release viva los ficheros de un tipo
-  retenido y su copia de fuentes (§ Publicación, paso 5; decisiones-7 §115.1 (b)): la copia conservada solo
+  retenido y su copia de fuentes (§ Publicación, paso 5): la copia conservada solo
   existe en el móvil.
 
 ### Claves
@@ -1990,7 +1991,7 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
    "license":"LicenseRef-CERT-Polska-Warning-List",
    "legal":"docs/legal/fuentes-de-datos.md#cert-polska",
    "confidence":"confirmed","copies":[],
-   "c02b_basis":{"via":"channel","date":"2026-12-20","ref":"decisions-7 §66.2; FP-0",
+   "c02b_basis":{"via":"channel","date":"2026-12-20","ref":"FP-0",
                  "definition_sha256":"<64 hex>","measured":"fp0-medicion.md §2–§4 (totales)"}}]}
 ```
 
@@ -2023,11 +2024,11 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
 | `confidence` | solo en `phishing` y `malware`, y obligatorio en ellos: `"confirmed"` (un CERT o un grupo que verifica cada entrada: sus entradas entran solas) o `"community"` (sus entradas necesitan una segunda fuente independiente: regla 6 del control de falsos positivos). `"heuristic"` nunca entra en una lista DNS: es error 1 |
 | `copies`    | solo en `phishing` y `malware`, y obligatorio en ellos: lista (puede ser vacía) de `id` distintos de **otras** fuentes del fichero que esta copia o que la copian. A efectos de corroboración la relación es simétrica: si A nombra a B, ni A corrobora a B ni B a A. Un `id` que no existe es error 1 |
-| `c02b_basis` | solo en `phishing` y `malware`, y obligatorio en ellos: la base C0.2.b de la fuente, un objeto con exactamente `via` (`"source-filter"` o `"channel"`; `"one-by-one"` es error 1: enmienda 70, no hay conjunto revisado en la V1), `date` (`AAAA-MM-DD`), `ref` (la ficha o el dictamen), `definition_sha256` (64 hex en minúsculas) y `measured` (el informe de la medición). `definition_sha256` es el SHA-256 de la **definición** de la fuente: su entrada sin `c02b_basis`, en JSON canónico (claves ordenadas, sin espacios, UTF-8; `fetch_sources.definition_sha256`). Si la definición cambia (`url`, `format`, `kind`…) sin una medición nueva, `scripts/test_data_files.py` falla (`danger_source_changed_without_new_measurement`, director §66.3.4); `korin lists build` solo comprueba su forma |
+| `c02b_basis` | solo en `phishing` y `malware`, y obligatorio en ellos: la base C0.2.b de la fuente, un objeto con exactamente `via` (`"source-filter"` o `"channel"`; `"one-by-one"` es error 1: enmienda 70, no hay conjunto revisado en la V1), `date` (`AAAA-MM-DD`), `ref` (la ficha o el dictamen), `definition_sha256` (64 hex en minúsculas) y `measured` (el informe de la medición). `definition_sha256` es el SHA-256 de la **definición** de la fuente: su entrada sin `c02b_basis`, en JSON canónico (claves ordenadas, sin espacios, UTF-8; `fetch_sources.definition_sha256`). Si la definición cambia (`url`, `format`, `kind`…) sin una medición nueva, `scripts/test_data_files.py` falla (`danger_source_changed_without_new_measurement`); `korin lists build` solo comprueba su forma |
 | `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
 | `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`) |
 | `exclude_apps` | opcional, solo con `format: "hashes-csv"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`. Fichero ausente o sin nombres: error 2, salvo con `--hold <id>:exclude_unreadable` |
-| `max_entry_age_days` | solo con `format: "suricata-et"`, el único formato con fecha por entrada: entero de 1 a 546 (los 18 meses más cortos posibles), y la regla con `updated_at` de hace más días se filtra. Solo **acorta** la ventana fija de 18 meses de `suricata-et`, nunca la alarga (decisión del director §118, I-2). En otro formato, o fuera de ese rango, es error 1 (también para `scripts/fetch_sources.py`) |
+| `max_entry_age_days` | solo con `format: "suricata-et"`, el único formato con fecha por entrada: entero de 1 a 546 (los 18 meses más cortos posibles), y la regla con `updated_at` de hace más días se filtra. Solo **acorta** la ventana fija de 18 meses de `suricata-et`, nunca la alarga. En otro formato, o fuera de ese rango, es error 1 (también para `scripts/fetch_sources.py`) |
 
 `hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
@@ -2045,7 +2046,7 @@ build` falla con 2 (`source <id>: <mensaje> (column "<column>")`), como cualquie
 compilación programada de `lists.yml` sale en rojo y la lista publicada sigue siendo la anterior hasta
 que se corrija `column`.
 
-**Fecha del origen y fuente parada** (Plan 5c, Tarea FP-2; director §64.6, §65.4).
+**Fecha del origen y fuente parada** (Plan 5c, Tarea FP-2).
 `scripts/fetch_sources.py --upstream-out <fichero> [--previous-counts <source-counts.json>]` escribe, para cada
 fuente de `phishing` o `malware`, el día en que cambió su origen por última vez:
 `{"version":1,"upstream_changed_at":{"<id>":"AAAA-MM-DD" | "no_date"},"url":{"<id>":"<url>"}}` (la `url` de cada
@@ -2124,7 +2125,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   se publica una lista que ha perdido una fuente en silencio. Las listas propias están exentas. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
   `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads` y
   `trackers`; un `<own>/phishing.txt` o `<own>/malware.txt` es error 1, porque las listas propias no pasan por el
-  control de falsos positivos: director §104.8) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
+  control de falsos positivos) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
   `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
 - **Exclusión por fuente (`exclude`).** Cada fuente nombrada en algún `exclude` se lee de
   `<downloads>/<id>` y se analiza para restar: en formato `adblock` se ignoran las opciones `$…`
@@ -2144,7 +2145,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     (`source <id>: not a usable public_suffix_list.dat: …`): la lista nunca se publica a medias.
     `entries` y las entradas de la fuente son las reglas; `skipped` es 0.
   - Listas propias: `--own <kind>=<fichero>` (cada línea, una entrada de **sufijo**) y
-    `--own-exact <kind>=<fichero>` (cada línea, una entrada **exacta**; §63.5.1: la sección de sitios
+    `--own-exact <kind>=<fichero>` (cada línea, una entrada **exacta**; la sección de sitios
     exactos de contenido de usuario de `hosting`, `data/alojamientos-exactos.txt`), con `kind`
     `shorteners` o `hosting`, una vez por tipo cada opción (otra forma es error 1; un valor sin
     `<kind>=` sigue siendo el directorio de las listas propias de los tipos que bloquean). Formato
@@ -2162,7 +2163,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     el formato de su fuente: las fuentes de alojamiento gratuito valen solo para subdominios
     (condición (b) de `shadowwhisperer-free`), y una entrada exacta de `hosting` significa un sitio
     exacto de contenido de usuario (`matches_exact_entry`, señal `user_content_host`).
-- **Control de falsos positivos** (Plan 5c, Tarea FP-1; director §64.6, §66.2, §100.8). En toda lista de
+- **Control de falsos positivos** (Plan 5c, Tarea FP-1). En toda lista de
   peligro la precisión va antes que la cobertura. Se aplica a las entradas de cada **fuente** de `phishing` y
   `malware` (tipos de peligro) y de `ads`, `trackers` y `shorteners` (grupo (c)), después de leerla (y de su
   `exclude`) y **antes** de unirla a su tipo; las listas propias (`<own>/<kind>.txt`, `--own`) son del proyecto y
@@ -2184,8 +2185,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     compilación, nunca un activo de la app**: `<apex>\t<URL https de la página propia de la plataforma>\t<AAAA-MM-DD>`,
     sin comodines; cada línea, el nombre más estrecho cuyos hijos son clientes distintos; al menos una línea).
     Un fichero sin ninguna línea de datos (vacío o solo con comentarios) es error 1, como el de never-block:
-    apagaría su regla en silencio. `--ads-trackers-exceptions` (`data/excepciones-anuncios-rastreo.txt`, director
-    §126, **solo de compilación**): un nombre exacto normalizado de dos etiquetas o más por línea y nada más (sin
+    apagaría su regla en silencio. `--ads-trackers-exceptions` (`data/excepciones-anuncios-rastreo.txt`,
+    **solo de compilación**): un nombre exacto normalizado de dos etiquetas o más por línea y nada más (sin
     motivo), cada uno una vez; es el único que puede no tener líneas de datos (sin líneas no quita nada).
   - **PSL:** la de la fuente `psl` de la misma compilación. Sin una PSL legible y con alguna fuente de peligro o
     del grupo (c), o con un `--popularity` que comprobar, la compilación falla con 2 (`fp_psl_missing`); una
@@ -2202,14 +2203,14 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     entrada de **sufijo** que es padre de uno o de un nombre de `--exact-user-content` (la exacta sobre
     ese padre se queda); (1b) `E` es una dirección IP literal (todas sus etiquetas numéricas, en decimal o `0x…`, o una IPv6); (2) `E` está en
     `--exact-user-content`; (3) un nombre de la cadena está en never-block o es un dominio oficial de
-    `--brands` (los nombres protegidos cubren así sus subdominios hasta `R(E)`; el §100.8 extiende los dominios
-    oficiales a los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
+    `--brands` (los nombres protegidos cubren así sus subdominios hasta `R(E)`; los dominios
+    oficiales protegen también en los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
     está bajo un sufijo restringido (una regla `cc2:<etiqueta>` toca solo un `R(E)` con una etiqueta propia por
     encima de `<etiqueta>.<cc>`; si la PSL no lista `<etiqueta>.<cc>`, `R(E)` es ese mismo nombre, que es un
     dominio de alguien como cualquier otro, y la entrada se queda: `x.edu.zz` con una PSL sin `edu.zz`); (5) un
     nombre de la cadena es popular (abajo); (6) la fuente es `community` y ninguna otra fuente de peligro
     independiente y no retenida lista la entrada (abajo); (7) `E` es o está bajo un nombre de `--false-positives`, o `E` es una entrada de sufijo padre de uno
-    (decisiones-7 §116, como la regla 3; en el `--fp-report`, regla 7 y, en `matched`, el nombre retirado que cubre).
+    (como la regla 3; en el `--fp-report`, regla 7 y, en `matched`, el nombre retirado que cubre).
     **Coste de esa quita:** mientras la línea siga en pie, el padre y todo lo que cuelga de él dejan de bloquearse.
     Es una pérdida de cobertura («Sin coincidencias» con su límite al lado), nunca una afirmación de que el sitio
     es seguro; ese padre está dentro del mismo dominio registrable que el nombre retirado (una línea sobre un
@@ -2224,7 +2225,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     grupo (c) no tiene parejas. Lo mismo hacen never-block en la unión (solo en los tipos de peligro), el recuento de
     nombres vueltos a listar, la comprobación de las listas ya compiladas (la pareja de un sufijo público o de una
     plataforma como entrada ⇒ no se publica nada) y la puerta de salida (`cross_check_sources.py gate`).
-  - **Popularidad (regla 5; Tarea FP-2; director §64.6, §65.2, §66.2, §69.2, §69.5).** Solo en los tipos de
+  - **Popularidad (regla 5; Tarea FP-2).** Solo en los tipos de
     peligro, **nunca** en `ads`, `trackers` ni `shorteners` (les quitaría un 36 %). Entrada: o los siete
     `--popularity*` o `--popularity-pending`; ninguno, los dos o uno de los siete solo es error 1 (la regla 5 no
     se salta por omisión). `--popularity-format crux-csv`: la cabecera `origin,rank` y una fila
@@ -2264,14 +2265,14 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - **Naturaleza de la fuente (regla 6; Tarea FP-2).** Una entrada de una fuente `confirmed` entra sola. Una de
     una fuente `community` entra solo si otra fuente de `phishing` o `malware`, que no está en su relación
     `copies` (en ningún sentido) y que no está retenida (las retenidas llegan con `--hold`; una
-    fuente retenida no corrobora nada, director §65.4), lista el mismo nombre o una entrada de sufijo que lo
+    fuente retenida no corrobora nada), lista el mismo nombre o una entrada de sufijo que lo
     cubre. Una entrada de sufijo (bloquea todos los subdominios) solo la respalda una entrada de sufijo de la otra
     fuente, del mismo nombre o de un padre; una entrada exacta respalda solo ese nombre (revisión de FP-2, m-5). Las entradas de la otra fuente cuentan tal como se leyeron (tras su `exclude`, antes de sus reglas).
     Sola, sale (no hay «solo Precaución» ni «bloqueo como hoy»: enmienda 70).
   - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
     la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de
     never-block: **sin** sus subdominios y sin copiarlos a `never-block.txt`; decisión (c) del plan, ampliada a
-    `shorteners` por el §100.8). Solo en `ads` y `trackers` (director §126), sale además la entrada cuyo nombre es
+    `shorteners`). Solo en `ads` y `trackers`, sale además la entrada cuyo nombre es
     exactamente uno de `--ads-trackers-exceptions`, sea entrada de nombre o de sufijo (`c4`); una entrada más
     específica (un subdominio) de cualquier fuente se queda, y el fichero nunca toca los tipos de peligro ni los de
     precaución. Si en un tipo quita más del 0,5 % de las entradas de sus fuentes (antes de deduplicar), la
@@ -2355,7 +2356,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   esa lista. Una clave derivada del contenido (p. ej. SHA-256 del conjunto) sería peor: la clave
   sería calculable por cualquiera para cualquier conjunto, cambiado o no, y el atacante podría
   buscar colisiones contra la lista de mañana antes de que se compile.
-- **Retenciones y suelo por tipo** (Plan 5c, Tarea FP-3; decisiones-7 §63.3, §64.6, §72.2). Una fuente
+- **Retenciones y suelo por tipo** (Plan 5c, Tarea FP-3). Una fuente
   **retenida** no se lee ni se compila, no corrobora nada y no figura en el manifiesto. Motivos:
   - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `stale_unknown` (los dos últimos los da
     `fetch_sources.py`; `stale_unknown` es una fuente sin fecha posible, `"no_date"`);
@@ -2381,14 +2382,14 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
   entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
   (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente.
-- **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73, decisiones-7 §95.4 y §96.1.2–3). Una línea
+- **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73). Una línea
   de `data/falsos-positivos.txt` vale contra **toda** fuente, presente o futura, y **no caduca**. Si una fuente de
   peligro de la compilación (no retenida) que **no** está en el cuarto campo de la línea lista su nombre —una
   entrada que es el nombre o que está bajo él—, la línea se mantiene y la compilación lo cuenta. Una entrada de
-  sufijo por encima del nombre (que la regla 7 quita, decisiones-7 §116) se cuenta **venga de la fuente que
+  sufijo por encima del nombre (que la regla 7 quita) se cuenta **venga de la fuente que
   venga**, esté o no en el cuarto campo. Una fuente retenida no cuenta ese día, así que una retención corta la
   racha de `retirada_relisted_since`. Tres líneas, después de las de las retenciones y antes de las de popularidad, solo
-  totales y una fecha, **nunca** un nombre (R-143; los nombres solo en la sección
+  totales y una fecha, **nunca** un nombre (los nombres solo en la sección
   `name\tretirada_relisted_by` del `--fp-report` local):
   - `retirada_lines <n>`: líneas de `data/falsos-positivos.txt`;
   - `retirada_relisted <n>`: nombres de esas líneas que alguna fuente nueva para ellos lista hoy, o que una
@@ -2404,7 +2405,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 - **Guarda de alojamiento** (revisión de FP-1, m-4): una entrada de una fuente ajena de `hosting` que es un
   nombre protegido (nunca bloquear u oficial de `marcas.json`) o un padre de uno, y que no es un sufijo
   público, no cuenta como plataforma para el control de falsos positivos (la regla 3 sigue protegiendo sus
-  subdominios) y tampoco se publica en la lista `hosting` (decisiones-7 §115.4: si no, el comprobador
+  subdominios) y tampoco se publica en la lista `hosting` (si no, el comprobador
   llamaría «alojamiento gratuito» a los subdominios de un nombre oficial). Línea `fp-guard <id> rule=h3
   not_a_platform=<n>`. Las entradas de una fuente de `hosting` **retenida** no cuentan como plataforma
   (revisión de FP-3, I-2), ni para el control ni para esta guarda.
@@ -2421,16 +2422,16 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `<tipo>.txt` de cada tipo de peligro (`phishing`, `malware`), de `shorteners` y `hosting` y de `ads` y `trackers`
   compilados: las entradas finales en texto ordenado, una por línea, `||nombre^` si es de sufijo y el nombre si es
   exacta. Solo lo lee `scripts/cross_check_sources.py gate`, la segunda implementación en Python de la PSL y de las
-  reglas 1, 1b, 2–5 y 7 (más los canarios y los acortadores imprescindibles). En `ads` y `trackers` (decisión del
-  director §123, D3) la compilación aplica solo la resta normal (las reglas c1 y c3 y nunca bloquear), y la puerta
+  reglas 1, 1b, 2–5 y 7 (más los canarios y los acortadores imprescindibles). En `ads` y `trackers`
+  la compilación aplica solo la resta normal (las reglas c1 y c3 y nunca bloquear), y la puerta
   falla si una entrada es un nombre de nunca bloquear, un dominio oficial de `marcas.json` o uno de
   `APP_AND_SYSTEM_HOSTS`, o una entrada de sufijo por encima de uno de ellos (lo bloquearía): línea
   `gate-hit <tipo> rule=<conjunto> sha256=<12 hex>`, con `never-block`, `brand-official` o `app-and-system`. Un
-  nombre por debajo de uno protegido no es fallo: solo se bloquea a sí mismo. La CI nunca lo sube ni lo imprime
-  (R-143). No es el `entries-<tipo>.txt` de la Tarea 13 (la lista final de un tipo copyleft como fuente adjunta).
+  nombre por debajo de uno protegido no es fallo: solo se bloquea a sí mismo. La CI nunca lo sube ni lo imprime.
+  No es el `entries-<tipo>.txt` de la Tarea 13 (la lista final de un tipo copyleft como fuente adjunta).
 - **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1;
   se comprueba con los enlaces simbólicos resueltos)
-  y que la CI no escribe ni sube (R-143; solo en una compilación local): una fila
+  y que la CI no escribe ni sube (solo en una compilación local): una fila
   `source\tname\trule\trank\tmatched` por entrada quitada (`rank` solo regla 5; `matched`, el nombre de la
   cadena o la línea que la quitó), ordenadas; una línea vacía y una fila por fuente
   `source\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share`; una línea vacía y las filas
@@ -2462,7 +2463,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
   deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas, con
   el SHA-256 del fichero vacío). Una fuente `adblock` o `suricata-et` añade ` filtered=<k>`: sus reglas
-  bien formadas que la política deja fuera (Plan 5c, Tarea 12; §118, I-1 (c); §123 para `adblock`), que
+  bien formadas que la política deja fuera (Plan 5c, Tarea 12), que
   no entran en el ratio de `skipped`. La leen `--previous-sources` (la comprueba y no la usa), `scripts/plan_publish.py` (la
   copia al `build.out` sellado), `scripts/check_echap.py` (la admite) y `scripts/publish_lists.py`, que
   la escribe en `source-counts.json` como `"filtered"`, junto a `"entries"`; ninguna ejecución la vuelve
@@ -2507,7 +2508,7 @@ salida de `fetch_sources.py --upstream-out`), justo después de `list-licences.j
 `malware` que el manifiesto nombra por su `url` es error 1 sin tocar nada: nunca se publica un
 `source-counts.json` vacío ni cojo; revisión de FP-2, r1-m3); los bytes subidos son los ya validados.
 El estado del vigilante de licencias (`licence-check.json`, Plan 5c, Tarea 18) **no** es un fichero de la publicación:
-va en la caché de GitHub Actions (director §119 (b); `docs/legal/fuentes-de-datos.md` §4.3) y `publish_lists.py` no
+va en la caché de GitHub Actions (`docs/legal/fuentes-de-datos.md` §4.3) y `publish_lists.py` no
 lo sube aunque esté en `--dir`. El *job* `publish` de `lists.yml` acepta exactamente los nombres de la compilación
 más `manifest.sig` (`test_lists_workflow.PublishJobNames`).
 
@@ -2574,22 +2575,22 @@ ninguna otra, cada una con su fichero y con la licencia de salida que implican l
 (`output_licence`); cada lista copyleft nombra la fuente adjunta de su fichero, y esta casa con su SHA-256. Si la
 release no lo tiene, solo se acepta cuando ninguna lista de la instantánea es copyleft. Con `--refuse-copyleft`,
 que pasa la compilación del APK, una lista copyleft en la instantánea es un error mientras la release del APK no
-adjunte las fuentes (R-145, Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella, para
+adjunte las fuentes (Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella, para
 que la release del APK adjunte las fuentes. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
 fuente se adjunta a la publicación de esa versión, con su enlace. La app solo acepta las licencias que el proyecto
 puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta
 si y solo si es copyleft. Sin el fichero, o con uno que no cumple esto, dice que no puede verificar la licencia de las
 listas y remite a la publicación de esa versión.
 
-**Un tipo nuevo solo se publica cuando la app lo acepta** (director §99.1). Un manifiesto nombra un tipo solo cuando
+**Un tipo nuevo solo se publica cuando la app lo acepta**. Un manifiesto nombra un tipo solo cuando
 el *commit* de la app que acepta los nombres de fichero de ese tipo está en `main`. Una app anterior ignora entera la
 entrada de un tipo que no conoce (§«Tipo desconocido»); este orden evita publicar un tipo que ninguna app instala ni
 comprueba. En la V1 el orden es: fusionar, publicar las listas con los tipos nuevos (`shorteners`, `hosting`,
 `psl`) y después compilar la release de la app que las incluye. `lists.yml` los compila con `--own
 shorteners=data/acortadores.txt --own-exact shorteners=data/acortadores-exactos.txt --own hosting=data/alojamientos.txt
 --own-exact hosting=data/alojamientos-exactos.txt --caution-exclude data/no-precaucion.txt`. Un acortador propio
-exacto cuenta solo con su nombre: sus subdominios son enlaces propios del proveedor (`maps.app.goo.gl`; director
-§105.3). `scripts/fetch_snapshot.py` no descarga ni escribe nada de una entrada de
+exacto cuenta solo con su nombre: sus subdominios son enlaces propios del proveedor (`maps.app.goo.gl`).
+`scripts/fetch_snapshot.py` no descarga ni escribe nada de una entrada de
 tipo desconocido, ni la busca en `list-licences.json`.
 
 Orden obligatorio:
@@ -2628,7 +2629,7 @@ Orden obligatorio:
    borra (la fuente adjunta sigue mientras su lista siga en la release); cualquier otro asset de la release
    (incluidos `NOTICE.txt`, `list-licences.json` y `build.out`) se deja intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
-5. **Tipos retenidos** (decisiones-7 §115.1 (b)): justo después del manifiesto y la firma nuevos (paso 3) se
+5. **Tipos retenidos**: justo después del manifiesto y la firma nuevos (paso 3) se
    borran todos los ficheros de lista de cada tipo que el manifiesto nuevo nombra en `withheld` y sus fuentes
    adjuntas `source-<kind>-*.tar.gz` (la copia de sus fuentes). Al final se vuelve a listar la release: si
    sigue descargable un fichero de un tipo retenido, o el manifiesto nuevo nombra un fichero que no está, la
@@ -3067,8 +3068,8 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   no se recorre, pero algún lector lo puede abrir por sus cabeceras locales, así que da `unreadable`
   (auditoría M5). Lo mismo vale para una entrada que no se recorre como ZIP, y `korin scan` marca
   `incomplete`. Se lee en bloques de 64 KiB con el plazo comprobado antes de cada uno.
-  Una cabecera verosímil solo cuenta si además lo confirma lo que la rodea (decisión del director
-  b1, decisions-7 §5.2). Antes de esto, el código máquina que compara con `0x04034b50` (cuatro casos
+  Una cabecera verosímil solo cuenta si además lo confirma lo que la rodea.
+  Antes de esto, el código máquina que compara con `0x04034b50` (cuatro casos
   en la propia `libkorin_jni.so` x86-64) dejaba como no analizados el APK del proyecto y su biblioteca.
   La confirmación pide dos cosas:
   - su nombre está entero en los bytes y es un nombre: sin NUL ni otros bytes de control;
@@ -3689,7 +3690,7 @@ Dos versiones, cuya única copia está en Rust:
   arreglos de la revisión del motor, antes de publicarse): un `android:permission` de componente que no
   es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial;
   segunda ronda: un componente sin permiso toma el de la aplicación, las firmas cortas se comprueban con
-  su cabecera y se reconocen más contenedores e imágenes. El 4 (decisiones-7 §42.1, P-1): el motor no cambia;
+  su cabecera y se reconocen más contenedores e imágenes. El 4: el motor no cambia;
   se sube porque la app ya no da «Sin coincidencias» a una lectura de 0 bytes (`read_empty`), y las filas
   completas de tamaño 0 que guardó la versión 3 tienen que leerse otra vez. El 5: las imágenes de disco (tabla
   MBR o GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS y HFS+) dejan el resultado parcial.
@@ -3833,7 +3834,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `no_hash_list` | cola de la app (Tarea 16) | No hay lista `hashes` instalada: solo reglas. |
 | `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
 | `size_unconfirmed` | cola de la app (Tarea 29, CRY-021) | Un archivo elegido o compartido sin tamaño declarado llegó por un descriptor que no es un archivo normal (una tubería): nada confirma que la copia sea el archivo entero. Una coincidencia de hash sigue valiendo. |
-| `read_empty` | cola de la app (decisiones-7 §42.1, regla A) | La lectura del archivo dio 0 bytes. A través del montaje EgtKorin no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido (R-106), así que una lectura vacía nunca es «Sin coincidencias»: es una fila incompleta con este código, un límite declarado como `hash_only_format` (no retiene el módulo, no avisa) que además no respalda ningún positivo. Sola en una fila se muestra como «Leído vacío», contada aparte y la última, nunca entre los fallos ni como «Análisis parcial» (decisiones-7 §43.4); junto a otro código de fallo, la fila es ese fallo. Lo añade `FileVerdicts.decide` para todo el que decide (la cola y un archivo elegido o compartido). |
+| `read_empty` | cola de la app | La lectura del archivo dio 0 bytes. A través del montaje EgtKorin no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, así que una lectura vacía nunca es «Sin coincidencias»: es una fila incompleta con este código, un límite declarado como `hash_only_format` (no retiene el módulo, no avisa) que además no respalda ningún positivo. Sola en una fila se muestra como «Leído vacío», contada aparte y la última, nunca entre los fallos ni como «Análisis parcial»; junto a otro código de fallo, la fila es ese fallo. Lo añade `FileVerdicts.decide` para todo el que decide (la cola y un archivo elegido o compartido). |
 
 #### Códigos de hallazgos
 

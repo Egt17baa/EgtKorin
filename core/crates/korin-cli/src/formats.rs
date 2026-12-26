@@ -132,8 +132,7 @@ fn yaml_scalar(item: &str) -> Option<&str> {
 
 /// What [`parse_suricata_et`] read: the entries and the lines that are not a well-formed rule
 /// (`skipped`, in the source's skipped ratio), and apart the well-formed rules the policy leaves
-/// out (`filtered`: `sid`, reference, `msg`, age, action or shape), which never enter the ratio
-/// (director's decision §118, I-1 (c)).
+/// out (`filtered`: `sid`, reference, `msg`, age, action or shape), which never enter the ratio.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilteredReport {
     pub report: ParseReport,
@@ -154,7 +153,7 @@ enum EtRule {
 
 /// Longest `max_entry_age_days` a `suricata-et` source may set: the shortest 18 months (546 days,
 /// from September to February of a common year), so the field can only shorten the window of
-/// condition (c), never lengthen it (director's decision §118, I-2).
+/// condition (c), never lengthen it.
 pub const ET_MAX_ENTRY_AGE_DAYS: u64 = 546;
 
 /// `suricata-et`: the ET-authored, recent `alert` rules of `emerging-phishing.rules` that match
@@ -268,7 +267,7 @@ fn rule_parts(line: &str) -> Option<(&str, Vec<RuleOption<'_>>)> {
 }
 
 /// `[buffer, content:"<n>", bsize:<len(n)>]` or `[buffer, bsize:<len(n)>, content:"<n>"]` (the
-/// same match: `bsize` is on the whole buffer; director's decision §118, m-1) gives `<n>` exact; `[buffer, dotprefix,
+/// same match: `bsize` is on the whole buffer) gives `<n>` exact; `[buffer, dotprefix,
 /// content:".<n>", endswith]` gives `<n>` as a suffix (never a single label); the buffer is
 /// `dns.query` or `tls.sni`. Any other sequence (no `bsize`, a different length, `startswith`, a
 /// second `content`, a negated or hex content, `pcre`...) is a partial match and gives nothing.
@@ -423,7 +422,7 @@ enum AdblockRule {
 /// `adblock`: only `||<name>^` (no option), as a suffix entry; the entries are exactly those of
 /// `korin-core`'s reader (`parse_list` with `ListFormat::Adblock`, which `korin lists compile` and
 /// the subtraction of an excluded source use). Every other line is counted in one of two places
-/// (director's decision §123, as §118 for `suricata-et`): `filtered`, a well-formed rule the policy
+/// (as for `suricata-et`): `filtered`, a well-formed rule the policy
 /// leaves out (any `$` option, `@@`, a path or port, a regex, an IP the reader does not take, a
 /// wildcard, a cosmetic rule), never in the skipped ratio; or `skipped`, a line that is not a
 /// well-formed rule (whitespace; one of `<>"{}#` or a backquote outside a cosmetic rule or a
@@ -570,7 +569,7 @@ mod tests {
         (r.report.domains.len(), r.report.skipped, r.filtered)
     }
 
-    /// A well-formed rule the policy leaves out: filtered, never skipped (§118, I-1 (c)).
+    /// A well-formed rule the policy leaves out: filtered, never skipped.
     const FILTERED: (usize, usize, usize) = (0, 0, 1);
     /// A line that is not a well-formed rule.
     const MALFORMED: (usize, usize, usize) = (0, 1, 0);
@@ -668,7 +667,7 @@ mod tests {
         assert_eq!(r.skipped, 3);
     }
 
-    // The names of the brief say «skipped» for «left out»: since §118 (I-1 (c)) a well-formed rule
+    // Some test names say «skipped» for «left out»: a well-formed rule
     // the policy leaves out is counted in `filtered`, and only a malformed line in `skipped`.
 
     #[test]
@@ -828,7 +827,7 @@ mod tests {
         assert_eq!(counts(&r), MALFORMED);
     }
 
-    /// `max_entry_age_days` (§118, I-2) shortens the window, never lengthens it.
+    /// `max_entry_age_days` shortens the window, never lengthens it.
     #[test]
     fn et_max_entry_age_only_shortens_the_window() {
         let at = |updated: &str, days: Option<u64>| {
@@ -864,7 +863,7 @@ mod tests {
         assert_eq!((r.report.skipped, r.filtered), (0, 0));
     }
 
-    /// §118, m-1: `bsize` before `content` is the same match (on the whole buffer): exact only,
+    /// `bsize` before `content` is the same match (on the whole buffer): exact only,
     /// with the name's length.
     #[test]
     fn et_bsize_before_content_is_exact() {
@@ -917,7 +916,7 @@ mod tests {
             "dns.query; content:\"ejemplo.test\"; endswith;",
             "dns.query; dotprefix; content:\"ejemplo.test\"; endswith;",
             "dns.query; content:\"login-\"; startswith; bsize:18;",
-            // A second content, a negated one and one with hex bytes never give an entry (§118, m-1).
+            // A second content, a negated one and one with hex bytes never give an entry.
             "dns.query; content:\"login\"; content:\"ejemplo.test\"; bsize:18;",
             "dns.query; content:\"login-ejemplo.test\"; bsize:18; content:\"login-ejemplo.test\";",
             "dns.query; content:!\"login-ejemplo.test\"; bsize:18;",
@@ -934,7 +933,7 @@ mod tests {
             let r = et(2_050_000, "ET PHISHING", detect, "", "2026_06_01");
             assert_eq!(counts(&r), FILTERED, "{detect}");
         }
-        // §118, m-3: only `alert` (a `pass` rule is an allow rule, the opposite meaning).
+        // Only `alert` (a `pass` rule is an allow rule, the opposite meaning).
         let ok = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
         for action in ["pass", "drop", "reject", "alertx"] {
             let text = ok.replacen("alert", action, 1);
@@ -959,7 +958,7 @@ mod tests {
         }
     }
 
-    /// §118, I-1 (c): a ruleset of mostly filtered rules has a small skipped share.
+    /// A ruleset of mostly filtered rules has a small skipped share.
     #[test]
     fn et_filtered_rules_stay_out_of_skipped() {
         let mut text = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
@@ -998,7 +997,7 @@ mod tests {
         assert_eq!(skipped, 4);
     }
 
-    /// AdGuard and uBlock keep the existing `adblock` reader (§64.3): an include line is a
+    /// AdGuard and uBlock keep the existing `adblock` reader: an include line is a
     /// comment, never expanded (nothing is read but the downloaded file).
     #[test]
     fn adblock_include_lines_are_not_expanded() {
@@ -1008,7 +1007,7 @@ mod tests {
         assert_eq!(r.report.domains, suffix("a.example"));
     }
 
-    /// §123: `$doc` is an option like any other, a well-formed rule the policy leaves out.
+    /// `$doc` is an option like any other, a well-formed rule the policy leaves out.
     #[test]
     fn adblock_doc_rules_are_filtered_and_counted() {
         let r = parse_adblock("||a.example^$doc\n||b.example^$document\n||c.example^\n");
@@ -1020,7 +1019,7 @@ mod tests {
         vec![(name.to_owned(), MatchKind::Suffix)]
     }
 
-    /// §123: each well-formed rule the policy leaves out (`$`, a path, a regex, `@@`, an IP the
+    /// Each well-formed rule the policy leaves out (`$`, a path, a regex, `@@`, an IP the
     /// reader does not take, a wildcard, a cosmetic rule) is filtered, never skipped.
     #[test]
     fn adblock_policy_rules_are_filtered() {
@@ -1061,7 +1060,7 @@ mod tests {
         }
     }
 
-    /// §123: only a line that is not a well-formed rule is skipped.
+    /// Only a line that is not a well-formed rule is skipped.
     #[test]
     fn adblock_malformed_lines_are_skipped() {
         for line in [
@@ -1104,7 +1103,7 @@ mod tests {
         assert_eq!(counts(&r), (4, 2, 4));
     }
 
-    /// §123: a section of mostly option rules has a small skipped share.
+    /// A section of mostly option rules has a small skipped share.
     #[test]
     fn adblock_filtered_rules_stay_out_of_skipped() {
         let mut text = String::from("||a.example^\n");

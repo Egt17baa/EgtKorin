@@ -1254,7 +1254,7 @@ fn plausible_local_header(b: &[u8]) -> bool {
         && (1..=4096).contains(&u16_at(26))
 }
 
-/// Director ruling b1 (decisions-7 §5.2): random access to the bytes the
+/// Random access to the bytes the
 /// audit M5 search looks at, to confirm a candidate local header.
 trait LookAt {
     fn len(&self) -> u64;
@@ -1356,7 +1356,7 @@ fn record_or_end(
 /// Bytes the confirmations of one M5 search may still read: each
 /// candidate's header, name and extra field, charged before they are read
 /// (review 6 I1), and the positions of a descriptor search, shared by every
-/// candidate (director ruling b1, acceptance 5). When it runs out the
+/// candidate. When it runs out the
 /// candidate counts as a ZIP: undecided is never "no ZIP".
 struct SearchBudget(u64);
 
@@ -1371,7 +1371,7 @@ impl SearchBudget {
     }
 }
 
-/// Director ruling b1: whether the plausible local header at `at` is the
+/// Whether the plausible local header at `at` is the
 /// start of an entry a ZIP reader could read, not bytes that look like one
 /// (x86-64 code comparing against `PK\3\4`). Its name is there and is a
 /// name (no NUL or other control byte), and where its own sizes say its
@@ -1525,7 +1525,7 @@ fn search_budget(len: u64) -> SearchBudget {
 /// Whether `bytes` hold a local file header anywhere (audit M5): for bytes
 /// that are not walked as a ZIP, a ZIP some reader may still open (by its
 /// local headers) that was not read. A candidate counts only when
-/// [`confirms_local_header`] confirms it (director ruling b1).
+/// [`confirms_local_header`] confirms it.
 pub(crate) fn contains_local_header(bytes: &[u8]) -> bool {
     let mut src = bytes;
     contains_local_header_in(bytes, &mut src)

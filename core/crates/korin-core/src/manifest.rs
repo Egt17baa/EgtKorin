@@ -21,7 +21,7 @@ pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
 /// Read only through [`verify_manifest`] or [`validate_manifest_json`]: an entry whose `kind` is
 /// a string this version does not know is ignored whole (any other fields, nothing required, no
 /// part in any rule but strict JSON), left out of [`Manifest::lists`] and counted in
-/// [`Manifest::ignored`] (forward compatibility, director §99.4: a newer channel can add a kind,
+/// [`Manifest::ignored`] (forward compatibility: a newer channel can add a kind,
 /// with new fields, without breaking older apps, which never read nor install it).
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -35,8 +35,8 @@ pub struct Manifest {
     pub generated_at: String,
     /// Published lists of a known kind.
     pub lists: Vec<ListEntry>,
-    /// Kinds the channel withheld in this publication (plan 5c Task FP-3, amendment 66,
-    /// decisions-7 §70.3.2): a fault, never «this generation does not carry that kind». Never
+    /// Kinds the channel withheld in this publication (plan 5c Task FP-3, amendment 66):
+    /// a fault, never «this generation does not carry that kind». Never
     /// also in [`Manifest::lists`]; written only when not empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<ListKind>,
@@ -162,8 +162,8 @@ struct RawManifest {
     withheld: Vec<RawKind>,
 }
 
-/// One element of `withheld`: a kind this version knows, or a string it does not (dropped:
-/// director §99.4).
+/// One element of `withheld`: a kind this version knows, or a string it does not
+/// (dropped).
 enum RawKind {
     Known(ListKind),
     Unknown,
@@ -184,7 +184,7 @@ impl<'de> Deserialize<'de> for RawKind {
 }
 
 /// One element of `lists`: an entry of a known kind (strict [`ListEntry`]), or one whose `kind`
-/// is a string this version does not know, ignored whole (director §99.4: any other fields,
+/// is a string this version does not know, ignored whole (any other fields,
 /// nothing else required, never read). Either way the element is a JSON object with no repeated
 /// key (at any depth) and a string `kind`.
 enum RawItem {

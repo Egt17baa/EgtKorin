@@ -997,7 +997,7 @@ fn host_after_the_last_at_has_a_plain_scheme() {
 enum Class {
     /// Unicode white space.
     Space,
-    /// One of the brief's end characters `<>"'«»“”`.
+    /// One of the end characters `<>"'«»“”`.
     End,
     /// An ASCII letter or digit, or `-`.
     Host,
@@ -1621,7 +1621,7 @@ fn reference_extractor_sees_the_reviewed_shapes() {
     );
 }
 
-/// Every probe string of the task's reviews (`review-t5.md`, all rounds).
+/// Every probe string of the task's reviews (all rounds).
 const REVIEW_PROBES: &[&str] = &[
     // First review.
     "https://paypal.com](@evil.example/login",

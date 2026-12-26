@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! Bytes of the project's own `libkorin_jni.so` (x86-64, release APK of
-//! 2026-12-12) that pass the old "plausible local header" test of audit M5
-//! (director ruling b1, decisions-7 §5.2): x86-64 code such as
+//! 2026-12-12) that pass the old "plausible local header" test of audit M5:
+//! x86-64 code such as
 //! `cmp …, 0x04034b50` followed by `0f 85 …`. Each window starts at the
 //! `PK\3\4` and runs to 64 bytes past the name its header declares.
 #![allow(dead_code)]

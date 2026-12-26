@@ -600,8 +600,8 @@ impl Analyzer for LettersAnalyzer {
     }
 }
 
-/// The brands of `marcas.json` (§63.5.6). For each brand whose official domains and homonyms
-/// (director §100.3) neither are the host nor have it under them:
+/// The brands of `marcas.json`. For each brand whose official domains and homonyms
+/// neither are the host nor have it under them:
 /// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
 ///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens; or
 ///   if a token that is a name of the brand, of at least [`MIN_JOINED_TOKEN_CHARS`] or one of
@@ -609,7 +609,7 @@ impl Analyzer for LettersAnalyzer {
 ///   list ([`joined_brands`]);
 /// - otherwise [`SignalCode::ConfusableBrand`] if the [`skeleton`] of a token of at least
 ///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
-///   as shown. A 3-character token is never a look-alike (director §100.2).
+///   as shown. A 3-character token is never a look-alike.
 ///
 /// With the PSL, only the labels of the registrable domain and its subdomains are compared, never
 /// those of the public suffix ([`brand_labels`]). At most one signal per brand; the part is the
@@ -619,7 +619,7 @@ impl Analyzer for LettersAnalyzer {
 /// Task 6); without the PSL that cannot be told, so the missing PSL is reported.
 struct BrandAnalyzer;
 
-/// Every part of a label that a token may be (§63.5.6): the label itself, or a part of it between
+/// Every part of a label that a token may be: the label itself, or a part of it between
 /// hyphens (the label split on `-`, which gives the label itself when it has none). Each part maps
 /// to the leftmost label it comes from, the signal's part.
 fn boundary_parts<'a, P>(labels: impl Iterator<Item = (&'a str, P)>) -> HashMap<String, &'a str>
@@ -910,7 +910,7 @@ fn under_any(host: &str, domains: &[String], psl: Option<&PublicSuffixes>) -> bo
 }
 
 /// `host` (ASCII) is official for `brand`: one of its [`Brand::domains`] or under one (never a
-/// public suffix). Its [`Brand::homonyms`] never count (director §100.3).
+/// public suffix). Its [`Brand::homonyms`] never count.
 pub(crate) fn is_official(brand: &Brand, host: &str, psl: Option<&PublicSuffixes>) -> bool {
     under_any(host, &brand.domains, psl)
 }
@@ -1025,7 +1025,7 @@ impl Analyzer for ShortenerAnalyzer {
 /// ([`DomainSet::matches_proper_parent`](crate::filter::DomainSet::matches_proper_parent): never
 /// the entry itself), [`SignalCode::UserContentHost`] for a host that is itself an exact entry
 /// ([`DomainSet::matches_exact_entry`](crate::filter::DomainSet::matches_exact_entry), the exact
-/// user-content sites of Task 14; §63.5.1, R-128). Both run under a never-block name.
+/// user-content sites of Task 14). Both run under a never-block name.
 struct HostingAnalyzer;
 
 impl Analyzer for HostingAnalyzer {

@@ -1768,7 +1768,7 @@ fn aapt2_output_is_complete() {
     assert!(!i.truncated, "{i:?}");
 }
 
-/// Director ruling (a), review m1/m2 and Note 1: each pool rule is pinned
+/// Review m1/m2 and Note 1: each pool rule is pinned
 /// by a probe that only that rule rejects. The service manifest reads
 /// complete with the BIND permission; every probe must leave it truncated
 /// with no launcher fact.

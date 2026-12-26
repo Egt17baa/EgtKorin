@@ -334,7 +334,7 @@ fn run(
         let (item, all) = if is_late(&mut doubts) {
             (unchecked(&raw, IssueCode::TimeLimit, limits), Vec::new())
         } else {
-            // Each item reads the message without the name it gives itself (director §108.1).
+            // Each item reads the message without the name it gives itself.
             let own = msg.map(|m| m.for_item(index));
             match read_item(&raw, unread.contains(&index), limits) {
                 Ok(url) => check_item(&raw, url, lists, limits, own.as_ref()),

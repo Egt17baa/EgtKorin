@@ -1364,7 +1364,7 @@ fn parse_rejects_wrong_kind() {
 fn parse_rejects_wrong_analyzer_version() {
     // "1": a reply of the analyzer before Task 29 (Rust audit I2); "2": one
     // before the final wave's fail-closed rules (engine audit F1–F4); "3":
-    // one before the floor of decisions-7 §42.1 (the app's `read_empty`);
+    // one before the floor for a read of 0 bytes (the app's `read_empty`);
     // "4": one that took a disk image for a file read whole.
     for v in ["0", "1", "2", "3", "4", "6", "4294967295"] {
         assert_eq!(

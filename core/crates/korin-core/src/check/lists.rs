@@ -25,7 +25,7 @@
 //! says so). A caller must report every missing slot; it can never mistake a list that failed to
 //! load for a list in which nothing matched.
 //!
-//! **Absent by the manifest is not missing** (plan 5c Task FP-7, amendment 66, decisions-7 §70.3,
+//! **Absent by the manifest is not missing** (plan 5c Task FP-7, amendment 66,
 //! the owner's Q4 «Decirlo y seguir»). Only `malware` may be [`ListInput::AbsentByManifest`]: the
 //! installed signed manifest does not name it and the channel did not withhold it, so it is outside
 //! what this generation checks. It is recorded as [`MissingWhy::AbsentByManifest`], gives no issue
@@ -176,7 +176,7 @@ fn load_slot<T>(
         ListInput::NotGiven => Err(MissingWhy::NotGiven),
         ListInput::Unreadable => Err(MissingWhy::Unreadable),
         ListInput::Bytes(b) => parse(b).ok_or(MissingWhy::Unreadable),
-        // Only `malware` may be outside the generation's scope (§70.3.1).
+        // Only `malware` may be outside the generation's scope.
         ListInput::AbsentByManifest if slot == ListSlot::Malware => {
             Err(MissingWhy::AbsentByManifest)
         }

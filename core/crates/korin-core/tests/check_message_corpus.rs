@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! The message signals over data (Task 10b commit 2, director §93.2, §95.1, §96.1.4): the golden
+//! The message signals over data (Task 10b commit 2): the golden
 //! template over every brand of the real `data/marcas.json`, the neutral list of brands the file
 //! must carry, and the gate of the fabricated corpora (lane S): no new signal on the legitimate
 //! messages, never «Sin coincidencias» on the scam-shaped ones, and each scam row's expected codes.
-//! Every exception is a row of `sms_corpus_exceptions.tsv` naming the director's ruling. And the ordinary
+//! Every exception is a row of `sms_corpus_exceptions.tsv` that says what was accepted. And the ordinary
 //! links that carry the address of another site (`nested_links.tsv`), with what is said of each.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +23,7 @@ const KPS1: &str = "KPS1\nco.uk\ncom\nes\nio\nnet\norg\ntest\nuk\n";
 const REAL_BRANDS: &str = include_str!("../../../../data/marcas.json");
 const SMS_GOLDEN: &str = include_str!("data/sms_golden.txt");
 
-/// Brand ids `data/marcas.json` must carry, each with a name a message can match (§96.1.1). The
+/// Brand ids `data/marcas.json` must carry, each with a name a message can match. The
 /// same neutral list as `scripts/test_data_files.py`.
 const MUST_HAVE_BRANDS: [&str; 7] = [
     "correos",
@@ -36,20 +36,20 @@ const MUST_HAVE_BRANDS: [&str; 7] = [
 ];
 
 /// Brands of `data/marcas.json` for which the golden is known to miss `brand_named_elsewhere`,
-/// each with why; listed for the director (never fixed by changing the data or the template).
+/// each with why; listed for review (never fixed by changing the data or the template).
 /// The test fails when a listed brand stops missing it, so the entry is removed then.
 const GOLDEN_PENDING: [(&str, &str); 0] = [];
 
-/// Legitimate rows that must give no signal at all, of any code (director §105.3: a place name
+/// Legitimate rows that must give no signal at all, of any code (a place name
 /// and a map share link of the provider's own subdomain).
 const NO_SIGNAL_ROWS: [&str; 1] = ["LH15"];
 
-/// Rows of [`NO_SIGNAL_ROWS`] known to give a signal today, each with why; listed for the
-/// director. The test fails when a listed row stops giving one, so the entry is removed then.
+/// Rows of [`NO_SIGNAL_ROWS`] known to give a signal today, each with why; listed for
+/// review. The test fails when a listed row stops giving one, so the entry is removed then.
 const NO_SIGNAL_PENDING: [(&str, &str); 1] = [(
     "LH15",
-    "the shortener list is suffix (§99.3), so the provider's own map link mapas.app.brevgl.test \
-     gives `shortener`; lane S adds `--own-exact shorteners=` (director §105.3) and the corpus \
+    "the shortener list is suffix, so the provider's own map link mapas.app.brevgl.test \
+     gives `shortener`; lane S adds `--own-exact shorteners=` and the corpus \
      list then marks brevgl.test exact",
 )];
 
@@ -60,14 +60,14 @@ const MESSAGE_CODES: [SignalCode; 3] = [
     SignalCode::AsksAction,
 ];
 
-/// Legitimate rows known to give a message signal, each with why, pending a director ruling
+/// Legitimate rows known to give a message signal, each with why, pending a decision
 /// (never fixed by changing the row or the rule in silence). The test fails when a listed row
 /// stops giving one, so the entry is removed then.
 const LEGIT_PENDING: [(&str, &str); 0] = [];
 
 /// Legitimate rows of `sms_corpus_exceptions.tsv` that are written limits of a message signal:
 /// each still gives exactly that code, with that `part`, and the message is «Precaución», never
-/// «Peligro» (director §93.2 and §113.2: real messages use these forms too; no negation rule and no
+/// «Peligro» (real messages use these forms too; no negation rule and no
 /// silence by the sender's name in the domain).
 const LIMIT_ROWS: [(&str, SignalCode, &str); 4] = [
     ("LV02", SignalCode::AsksAction, "delivery"),
@@ -121,14 +121,14 @@ fn codes(report: &CheckReport) -> BTreeSet<&'static str> {
         .collect()
 }
 
-// --- the golden template over the real brands (§95.1) -------------------------------------------
+// --- the golden template over the real brands -------------------------------------------
 
 /// For every brand of `data/marcas.json`, the owner's wording with its first name (or first
 /// token if it has no name) and a look-alike of a token on a test shortener: never «Sin
 /// coincidencias», always `brand_in_path` and `asks_action` (`delivery`), and `brand_named_elsewhere` when the brand has names.
 /// The look-alike repeats the first letter of the first token of at least
 /// [`MIN_LOOKALIKE_TOKEN_CHARS`]; a brand with only 3-character tokens is written with the token
-/// itself, the only way such a token matches (director §100.2).
+/// itself, the only way such a token matches.
 #[test]
 fn sms_golden_never_no_match_for_any_real_brand() {
     let brands = parse_brands(REAL_BRANDS).expect("data/marcas.json");
@@ -298,7 +298,7 @@ fn legit_corpus_gives_no_message_signal() {
             wrong.push(format!("{} ({}): {new:?}", row[0], row[1]));
         }
     }
-    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    assert!(wrong.is_empty(), "for review: {wrong:#?}");
     let listed: Vec<&str> = LEGIT_PENDING.iter().map(|(id, _)| *id).collect();
     assert_eq!(
         pending, listed,
@@ -306,7 +306,7 @@ fn legit_corpus_gives_no_message_signal() {
     );
 }
 
-/// §105.3: the rows of [`NO_SIGNAL_ROWS`] give no signal at all, except those pending.
+/// The rows of [`NO_SIGNAL_ROWS`] give no signal at all, except those pending.
 #[test]
 fn no_signal_rows_give_no_signal_at_all() {
     let lists = corpus_lists();
@@ -329,7 +329,7 @@ fn no_signal_rows_give_no_signal_at_all() {
             wrong.push(format!("{id}: {:?} {found:?}", report.level));
         }
     }
-    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    assert!(wrong.is_empty(), "for review: {wrong:#?}");
     let listed: Vec<&str> = NO_SIGNAL_PENDING.iter().map(|(id, _)| *id).collect();
     assert_eq!(
         pending, listed,
@@ -373,10 +373,10 @@ fn scam_corpus_is_never_no_match() {
         .filter(|row| check(&row[3], &lists).level == Level::NoMatch)
         .map(|row| format!("{} ({})", row[0], row[1]))
         .collect();
-    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    assert!(wrong.is_empty(), "for review: {wrong:#?}");
 }
 
-/// §96.1.4: each expected code of a row (never none; any signal code) is on some item of its
+/// Each expected code of a row (never none; any signal code) is on some item of its
 /// message.
 #[test]
 fn scam_corpus_rows_carry_their_expected_codes() {
@@ -402,11 +402,11 @@ fn scam_corpus_rows_carry_their_expected_codes() {
             wrong.push(format!("{} ({}): missing {missing:?}", row[0], row[1]));
         }
     }
-    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    assert!(wrong.is_empty(), "for review: {wrong:#?}");
 }
 
 #[test]
-fn corpus_exceptions_each_name_a_director_ruling() {
+fn corpus_exceptions_each_say_what_was_accepted() {
     let ids: BTreeSet<String> = legit()
         .into_iter()
         .chain(scam())
@@ -414,11 +414,10 @@ fn corpus_exceptions_each_name_a_director_ruling() {
         .collect();
     for (id, ruling) in exceptions() {
         assert!(ids.contains(&id), "exception for an unknown row {id}");
-        let cites = ruling
-            .split("director §")
-            .skip(1)
-            .any(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()));
-        assert!(cites, "{id}: the ruling names no «director §<n>»: {ruling}");
+        assert!(
+            ruling.starts_with("accepted"),
+            "{id}: the ruling does not say what was accepted: {ruling}"
+        );
     }
 }
 

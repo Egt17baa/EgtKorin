@@ -2034,8 +2034,8 @@ letra de la posición `len/2` (contando desde 0) escrita tres veces (`paquetix` 
     (0 señales de los códigos nuevos en todos los elementos), `scam_corpus_is_never_no_match` (ningún mensaje con
     nivel `nomatch`), `scam_corpus_rows_carry_their_expected_codes` (§96.1.4: cada código de la columna `expected` está
     en algún elemento del mensaje; en el commit 2, los de las filas con `brand_named_elsewhere` o `brand_in_path`; en el
-    commit 3, todos), `corpus_exceptions_each_name_a_director_ruling` (cada fila de `sms_corpus_exceptions.tsv`
-    lleva `reviewed`; sin ella, roja), `corpus_sizes_meet_the_floor` (≥ 60 legítimos y ≥ 40 de estafa, ≥ 5 por
+    commit 3, todos), `corpus_exceptions_each_say_what_was_accepted` (cada fila de `sms_corpus_exceptions.tsv`
+    dice qué se aceptó; sin ello, roja), `corpus_sizes_meet_the_floor` (≥ 60 legítimos y ≥ 40 de estafa, ≥ 5 por
     clase).
   - Commit 3: `asks_action_delivery_pair_in_one_sentence`, `asks_action_each_class_has_its_case`,
     `asks_action_words_in_different_sentences_are_silent`, `asks_action_never_without_a_link`,

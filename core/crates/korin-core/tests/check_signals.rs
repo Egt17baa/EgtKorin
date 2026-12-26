@@ -804,7 +804,7 @@ fn with_brands(brands: &str) -> CheckLists {
 /// A 3-character token (`ejm`) and a longer one (`paquetix`).
 const SHORT_BRANDS: &str = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"]},{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"]}]}"#;
 
-/// Director §100.2: a 3-character token matches only as an exact whole label or part between
+/// A 3-character token matches only as an exact whole label or part between
 /// hyphens of the host as shown.
 #[test]
 fn three_letter_token_matches_a_whole_part_only() {
@@ -831,7 +831,7 @@ fn three_letter_token_matches_a_whole_part_only() {
     }
 }
 
-/// Director §100.2: a 3-character token is never matched by skeleton (`lng` is not `ing`); a
+/// A 3-character token is never matched by skeleton (`lng` is not `ing`); a
 /// longer token still is.
 #[test]
 fn three_letter_token_is_never_a_look_alike() {
@@ -864,7 +864,7 @@ fn three_letter_token_is_never_a_look_alike() {
 /// name) and `co.uk` (a public suffix), and `paquetix`.
 const HOMONYM_BRANDS: &str = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplobanco.test"],"homonyms":["ejemplo.test","co.uk"]},{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"]}]}"#;
 
-/// Director §100.3: under a homonym (the domain or a subdomain), that brand gives neither
+/// Under a homonym (the domain or a subdomain), that brand gives neither
 /// `brand_in_domain` nor `confusable_brand`.
 #[test]
 fn homonym_domain_gives_no_brand_signal_for_that_brand() {
@@ -893,7 +893,7 @@ fn homonym_domain_gives_no_brand_signal_for_that_brand() {
     assert_eq!(codes(&f), [SignalCode::BrandInDomain]);
 }
 
-/// Director §100.3: a homonym is never official: it silences no other brand and no other signal.
+/// A homonym is never official: it silences no other brand and no other signal.
 #[test]
 fn homonym_is_never_official() {
     let lists = with_brands(HOMONYM_BRANDS);
@@ -1034,7 +1034,6 @@ fn hosting_rules_run_under_a_never_block_parent() {
     ));
 }
 
-/// Review point 6 (§63.5.1, R-128).
 #[test]
 fn page_on_user_content_host_is_caution_never_no_match() {
     let data = Data {
@@ -1317,7 +1316,7 @@ fn every_list_present_plain_link_is_no_match() {
     assert_eq!(level(&f), Level::NoMatch);
 }
 
-/// Review m-3 (director §106.4): with the PSL loaded, a host the list names as a suffix by one of
+/// Review m-3: with the PSL loaded, a host the list names as a suffix by one of
 /// its rules has no label to compare; without the PSL every label still is.
 #[test]
 fn host_that_is_a_public_suffix_compares_no_label() {

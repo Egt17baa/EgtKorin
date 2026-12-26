@@ -784,7 +784,7 @@ const FP_PSL_DAT: &str = "// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\nio\nuk\nc
 /// A valid `c02b_basis` of a fixture's danger source.
 fn basis() -> serde_json::Value {
     serde_json::json!({
-        "via": "channel", "date": "2026-12-20", "ref": "decisions-7 §66.2; FP-0",
+        "via": "channel", "date": "2026-12-20", "ref": "FP-0",
         "definition_sha256": "0".repeat(64), "measured": "fp0-medicion.md"
     })
 }
@@ -971,8 +971,8 @@ fn build_unions_sources_and_own_lists() {
         );
     f.own("ads", "# own\nown.ads.example\n");
     let out = assert_ok(&f.run(&[]));
-    // The `$third-party` rule is a well-formed rule the policy leaves out: filtered, not skipped
-    // (§123); the list line counts only the skipped lines.
+    // The `$third-party` rule is a well-formed rule the policy leaves out: filtered, not skipped;
+    // the list line counts only the skipped lines.
     assert_eq!(
         stdout_line(&out, "ads"),
         "ads entries=3 skipped=0 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
@@ -1666,7 +1666,7 @@ fn build_prints_one_line_per_source() {
         BuildFixture::source_lines(&out),
         [
             "source dl entries=3 skipped=1",
-            // An adblock source counts its well-formed rules left out apart (§123).
+            // An adblock source counts its well-formed rules left out apart.
             "source ab entries=1 skipped=0 filtered=0",
             "source h entries=1 skipped=1",
             // The PSL the false-positive control needs (plan 5c Task FP-1), added by the fixture.
@@ -1889,7 +1889,7 @@ fn build_csv_missing_column_exits_2() {
 
 #[test]
 fn never_block_drops_bare_platform_domain_keeps_subdomain() {
-    // Its own never-block file (data/never-block.txt is not touched by Task 7c, director S1).
+    // Its own never-block file (data/never-block.txt is not touched by Task 7c).
     let mut f = BuildFixture::new("nb-platform");
     f.source(
         "m",
@@ -3022,7 +3022,7 @@ fn bad_source_bound_arguments_fail_with_1() {
     }
 }
 
-/// Decisions-7 §14: a source that mixes hashes with other indicators (as
+/// A source that mixes hashes with other indicators (as
 /// Talos's `.txt` files do) may raise its own `max_skipped_ratio` in
 /// `sources.json`, up to 0.95 and only with its own `min_entries` floor.
 mod per_source_skip_bound {
@@ -3334,8 +3334,8 @@ fn caution_kinds_skip_never_block() {
         stdout_line(&out, "hosting").contains("entries=1 skipped=0 removed_never_block=0"),
         "{out}"
     );
-    // `pages.dev` (never-block, not a public suffix here) is taken out by the hosting guard
-    // (decisions-7 §115.4), not by never-block; `github.io` is a public suffix and stays.
+    // `pages.dev` (never-block, not a public suffix here) is taken out by the hosting guard,
+    // not by never-block; `github.io` is a public suffix and stays.
     assert!(
         out.contains("\nfp-guard ho rule=h3 not_a_platform=1\n"),
         "{out}"
@@ -3377,7 +3377,7 @@ fn csv_comment_rows_are_counted() {
     );
 }
 
-/// Review point 6 (§63.5.1): an exact user-content site in `hosting` stays an `Exact` entry even
+/// Review point 6: an exact user-content site in `hosting` stays an `Exact` entry even
 /// when the never-block list has it and its parent: the caution kinds never go through
 /// never-block, and `--caution-exclude` never touches the own lists.
 #[test]
@@ -3491,7 +3491,7 @@ fn hosting_source_entries_are_never_exact() {
     assert_eq!(set.kind_counts(), (0, 4));
 }
 
-/// Director §99.2, one case each way through the checker itself: with the built `hosting` list, a
+/// One case each way through the checker itself: with the built `hosting` list, a
 /// subdomain of a source entry gives `hosting`; the entry itself gives neither `hosting` nor
 /// `user_content_host`; only an own exact site gives `user_content_host`.
 #[test]
@@ -3758,7 +3758,7 @@ fn hosting_source_listing_a_protected_name_keeps_rule_3() {
     assert!(!set.matches("evil.protegida.example"));
     assert!(!set.matches("x.sub.oficial.example"));
     assert!(set.matches("evil.libre.example"));
-    // Coordinator's ruling on m-2 of the review of FP-3 (decisions-7 §115.4): the guarded names
+    // Review of FP-3, m-2: the guarded names
     // leave the published `hosting` list too, or the checker would call an official subdomain a
     // free-hosting one; the others stay.
     let hosting = f.domain_set("hosting");
@@ -3855,7 +3855,7 @@ x.otra.test
 
 #[test]
 fn real_brands_and_restricted_files_protect_in_danger_kinds() {
-    // §100.8: the official domains of the repository's marcas.json are protected in danger kinds, with their
+    // The official domains of the repository's marcas.json are protected in danger kinds, with their
     // subdomains; ads keep the exact-and-parent semantics.
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data");
     let doc: serde_json::Value =
@@ -3901,7 +3901,7 @@ fn filler(prefix: &str, n: usize) -> String {
 
 #[test]
 fn ads_trackers_exceptions_remove_only_that_exact_entry() {
-    // Director §126: a name of the exceptions file leaves `ads` and `trackers` as that exact entry (a name entry or a
+    // A name of the exceptions file leaves `ads` and `trackers` as that exact entry (a name entry or a
     // suffix entry of that name), from every source; a more specific entry (a subdomain) of any source stays.
     let mut f = BuildFixture::new("fp-exceptions");
     f.file("excepciones.txt", "# cabecera\nweb.test\notra-web.test\n");
@@ -3941,7 +3941,7 @@ fn ads_trackers_exceptions_remove_only_that_exact_entry() {
 
 #[test]
 fn ads_trackers_exceptions_never_touch_danger_or_caution_kinds() {
-    // Director §126: a name of the exceptions file that a danger source lists stays in the danger list, and the
+    // A name of the exceptions file that a danger source lists stays in the danger list, and the
     // caution kinds do not read the file.
     let mut f = BuildFixture::new("fp-exceptions-other-kinds");
     f.file("excepciones.txt", "web.test\nacorta.test\naloja.test\n");
@@ -3960,7 +3960,7 @@ fn ads_trackers_exceptions_never_touch_danger_or_caution_kinds() {
 
 #[test]
 fn ads_trackers_exceptions_over_half_a_percent_of_a_kind_fail_closed() {
-    // Director §126: the file may remove at most 0.5 % of a kind's entries; above it the build fails (exit 2),
+    // The file may remove at most 0.5 % of a kind's entries; above it the build fails (exit 2),
     // publishes nothing and names no domain.
     for (total, ok) in [(400, true), (399, false)] {
         let mut f = BuildFixture::new(&format!("fp-exceptions-cap-{total}"));
@@ -4064,7 +4064,7 @@ fn ads_trackers_exceptions_file_is_read_whole() {
 
 #[test]
 fn own_list_of_a_danger_kind_is_refused() {
-    // Decisions-7 §104.8: the own lists skip the false-positive control, so a danger kind never has one.
+    // The own lists skip the false-positive control, so a danger kind never has one.
     for kind in ["phishing", "malware"] {
         let mut f = BuildFixture::new(&format!("fp-own-{kind}"));
         f.source("a", "ads", "domains", "ads.example\n");
@@ -4331,7 +4331,7 @@ fn popularity_missing_old_or_short_fails_closed() {
     assert_ok(&f.run_popular_with(&good, "2026-11", 2, &canaries, GEN_AT));
 }
 
-/// 60 days counted from the last day of the data month (decisions-7 §65.2): 2026-11 is usable on
+/// 60 days counted from the last day of the data month: 2026-11 is usable on
 /// 2027-01-29 and not on 2027-01-31.
 #[test]
 fn popularity_age_counts_from_end_of_data_month() {
@@ -4346,7 +4346,7 @@ fn popularity_age_counts_from_end_of_data_month() {
     );
 }
 
-/// Guard of decisions-7 §69.5: with today 2026-12-20, the data month 2027-01 (`202701.csv.gz`)
+/// Guard: with today 2026-12-20, the data month 2027-01 (`202701.csv.gz`)
 /// fails, 2026-11 (`202611.csv.gz`) passes; an unreadable month fails too.
 #[test]
 fn popularity_month_in_the_future_fails_closed() {
@@ -4876,7 +4876,7 @@ fn one_by_one_basis_is_refused() {
     );
 }
 
-/// Director §105.3: an own exact shortener (`--own-exact shorteners=`, `data/acortadores-exactos.txt`)
+/// An own exact shortener (`--own-exact shorteners=`, `data/acortadores-exactos.txt`)
 /// gives `shortener` on its own name only; its subdomains, the provider's own links
 /// (`maps.app.goo.gl`), give no `shortener`. An own suffix entry still covers its subdomains.
 #[test]
@@ -5127,7 +5127,7 @@ fn permission_hold_that_guts_a_kind_withholds_it() {
     assert_eq!(ids, ["ads", "psl"]);
 }
 
-/// Decisions-7 §115.1: a suspicion hold that guts a kind while a permission hold also waits
+/// A suspicion hold that guts a kind while a permission hold also waits
 /// (in another kind, or in the same one) publishes nothing, and the run says a permission hold
 /// is waiting (that day it is handled by hand), still with no source and no reason.
 #[test]
@@ -5242,7 +5242,7 @@ fn every_removed_entry_is_reported_with_its_rule() {
         ],
         "{tsv}"
     );
-    // The per-name report never goes to stdout (R-143); it is never inside --out.
+    // The per-name report never goes to stdout; it is never inside --out.
     assert!(
         !out.contains("famosa.test") && !out.contains("protegido.test"),
         "{out}"
@@ -5613,8 +5613,8 @@ fn echap_hashes_held_when_watchware_unreadable() {
     );
 }
 
-/// Plan 5c Task FP-2, review m-7: a source held by `--hold` corroborates nothing (decisions-7
-/// §65.4), in a real build.
+/// Plan 5c Task FP-2, review m-7: a source held by `--hold` corroborates nothing,
+/// in a real build.
 #[test]
 fn held_source_corroborates_nothing() {
     let mut f = BuildFixture::new("fp3-held-corroborates");
@@ -5636,7 +5636,7 @@ fn held_source_corroborates_nothing() {
     assert!(set.matches("otra.test"));
 }
 
-/// R-143 (amendment 70): a build over the shared vectors names none of them on stdout or stderr.
+/// Amendment 70: a build over the shared vectors names none of them on stdout or stderr.
 #[test]
 fn ci_output_of_fp_control_names_no_domain() {
     let vectors = std::fs::read_to_string(concat!(
@@ -5674,7 +5674,7 @@ fn ci_output_of_fp_control_names_no_domain() {
     }
     assert!(names.len() > 40, "{names:?}");
     // Plan 5c Task FP-4: the 90 names of fp0_regression.tsv too, in a danger source of their own, with a fabricated
-    // popularity file that holds them all. A failure prints the hash of a name, never the name (R-143).
+    // popularity file that holds them all. A failure prints the hash of a name, never the name.
     let regression = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../scripts/testdata/fp0_regression.tsv"
@@ -5764,7 +5764,7 @@ fn ci_output_of_fp_control_names_no_domain() {
     );
 }
 
-/// Amendment 67 (decisions-7 §72.1): every reader of the manifest in `korin` accepts `withheld`.
+/// Amendment 67: every reader of the manifest in `korin` accepts `withheld`.
 #[test]
 fn korin_verify_check_and_previous_accept_withheld() {
     let mut f = BuildFixture::new("fp3-withheld-readers");
@@ -5892,7 +5892,7 @@ fn fp5c_new_source_listing_a_rule7_name_is_counted_as_relisted() {
     );
 }
 
-/// R-143: the build's output (printed in the public log, published as `build.out`) carries the
+/// The build's output (printed in the public log, published as `build.out`) carries the
 /// totals only; the re-listed names and their sources are only in the local `--fp-report`.
 #[test]
 fn fp5c_relisted_names_never_in_ci_output() {
@@ -6013,7 +6013,7 @@ fn fp5c_relisted_since_is_carried_while_total_is_positive() {
 }
 
 // ---------------------------------------------------------------------------
-// Decisions-7 §116 (review FP-5c, I-1): a suffix entry that covers a withdrawn name is removed
+// Review FP-5c, I-1: a suffix entry that covers a withdrawn name is removed
 // under rule 7, from any source, and counted; exact entries on the parent or a sibling stay.
 // ---------------------------------------------------------------------------
 
@@ -6100,7 +6100,7 @@ fn fp5c_suffix_above_withdrawn_name_is_in_the_report_under_rule7() {
         tsv.contains("\ncert\tempresa.test\t7\t\tlogin.empresa.test\n"),
         "{tsv}"
     );
-    // R-143: the withdrawn name stays out of the public output.
+    // The withdrawn name stays out of the public output.
     for public in [out.as_str(), &stderr_of(&res)] {
         assert!(!public.contains("empresa.test"), "{public}");
     }
@@ -6185,7 +6185,7 @@ fn fp5c_override_on_foreign_hosting_apex_is_refused() {
 }
 
 /// Plan 5c Task FP-4: `--dump-entries <dir>` writes the final entries of each danger kind, of `shorteners` and of
-/// `hosting` (and of `ads` and `trackers`, §123) as sorted text (`||name^` for a suffix entry), for the exit gate only; never inside `--out`.
+/// `hosting` (and of `ads` and `trackers`) as sorted text (`||name^` for a suffix entry), for the exit gate only; never inside `--out`.
 #[test]
 fn dump_entries_writes_final_lists_outside_out() {
     let mut f = BuildFixture::new("fp4-dump");
@@ -6218,7 +6218,7 @@ fn dump_entries_writes_final_lists_outside_out() {
         std::fs::read_to_string(dumps.join("shorteners.txt")).unwrap(),
         "corto.test\n"
     );
-    // Director's decision §123 (D3): ads and trackers too, after never-block, for the gate's cross with the
+    // `ads` and `trackers` too, after never-block, for the gate's cross with the
     // protected names.
     assert_eq!(
         std::fs::read_to_string(dumps.join("ads.txt")).unwrap(),
@@ -6322,7 +6322,7 @@ fn build_reads_the_new_source_formats() {
     assert!(!ads.matches("viejo.et.example"));
 }
 
-/// Director's decision §118, I-2: a `suricata-et` source's `max_entry_age_days` shortens its
+/// A `suricata-et` source's `max_entry_age_days` shortens its
 /// window in the build (here 30 days before 2026-12-04); the rules it leaves out are `filtered`.
 #[test]
 fn build_suricata_et_max_entry_age_shortens_the_window() {
@@ -6351,7 +6351,7 @@ fn build_suricata_et_max_entry_age_shortens_the_window() {
     assert!(ads.matches("nuevo.et.example") && !ads.matches("mes.et.example"));
 }
 
-/// Director's decision §123: an `adblock` source counts its well-formed rules the policy leaves
+/// An `adblock` source counts its well-formed rules the policy leaves
 /// out (`$`, a path, a regex, `@@`, a wildcard, a cosmetic rule) in ` filtered=<k>`, outside the
 /// skipped ratio; only a malformed line is skipped, and enough of them still fail the build.
 #[test]

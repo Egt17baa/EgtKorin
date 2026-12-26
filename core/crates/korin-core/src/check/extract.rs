@@ -1911,7 +1911,7 @@ fn take_link(
         || after_name
             .strip_prefix(':')
             .is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit()));
-    // The link as the brief ends it. When its host part is not a plain name, the links that start
+    // The link ended at a blank or an end character. When its host part is not a plain name, the links that start
     // inside it are read on their own, and are not written whole a second time (each would run to
     // the same end, and the copies would add up to quadratic work).
     let whole = plain_host || start >= ahead.whole_until;

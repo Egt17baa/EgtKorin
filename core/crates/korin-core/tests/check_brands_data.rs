@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The project's own checker data, `data/marcas.json` and `data/parametros-de-rastreo.txt` (Plan 5c
 //! Task 14), read by the engine as the app ships them: both files load, and no official domain of
-//! any brand raises a brand signal of any brand (§63.5.6).
+//! any brand raises a brand signal of any brand.
 
 use std::time::{Duration, Instant};
 
