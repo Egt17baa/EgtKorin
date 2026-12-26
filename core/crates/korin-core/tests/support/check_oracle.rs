@@ -456,6 +456,7 @@ pub fn has_no_suffix(host: &str) -> bool {
 /// The last label of `host`, the one of a name in `frame`, is not ASCII, and no suffix can be like it: it has a
 /// digit or a sign, or ASCII letters beside the ones of a script written without spaces. And more letters are glued
 /// to it (`www.看3` in `www.看3看看`): the label goes on for a browser, and nobody can tell where the name ends.
+/// So does one of ASCII with a `_`, which no suffix has (`看._3` in `看._3看看`).
 pub fn has_open_end(host: &str, frame: Frame) -> bool {
     let Ok(host) = parse_host(host) else {
         return false;
@@ -464,7 +465,12 @@ pub fn has_open_end(host: &str, frame: Frame) -> bool {
     let has_sign = last.contains(|c: char| !(c.is_alphabetic() || is_mark(c) || c == '-'));
     let is_mixed = last.contains(is_spaceless) && last.contains(|c: char| c.is_ascii_alphabetic());
     let is_letter = |c: char| c.is_alphabetic() && !c.is_ascii();
-    !last.is_ascii() && (has_sign || is_mixed) && frame.after.starts_with(is_letter)
+    let is_no_suffix = if last.is_ascii() {
+        last.contains('_')
+    } else {
+        has_sign || is_mixed
+    };
+    is_no_suffix && frame.after.starts_with(is_letter)
 }
 
 /// A card of `report` has the host of `name` in `frame`. At the end of the text, also without the signs

@@ -495,6 +495,61 @@ fn a_last_label_that_goes_on_in_the_text_is_only_never_good() {
     }
 }
 
+/// The same with a last label of ASCII that has a `_`: with letters of another script glued to it, it goes on for a
+/// browser. No other label of ASCII is spared.
+#[test]
+fn a_last_label_with_a_low_line_that_goes_on_in_the_text_is_only_never_good() {
+    let clean = lists([]);
+    let glued = "\u{770B}\u{770B}";
+    let after_a_user = Frame {
+        before: "y/",
+        scheme: "www.",
+        user: "banco.test@",
+        after: glued,
+    };
+    let quoted = Frame {
+        before: "'",
+        scheme: "www.",
+        user: "",
+        after: glued,
+    };
+    for (name, host, frame) in [
+        (
+            "-b-\u{C2}\u{770B}\u{FF0E}_3",
+            "xn---b--kla9532m._3",
+            after_a_user,
+        ),
+        (
+            "\u{E9}\u{C2}\u{2789}2\u{AB}\u{FF0E}_3",
+            "www.xn--2-rca7n1a5550c._3",
+            quoted,
+        ),
+    ] {
+        assert!(has_open_end(host, frame), "{host}");
+        let listed = lists([(host, MatchKind::Exact)]);
+        for lists in [&listed, &clean] {
+            let report = check(lists, &frame.text(name));
+            assert!(!report.complete(), "{name:?}: {report:#?}");
+        }
+        assert_eq!(faults(name, frame, &[&listed], &clean), [], "{name:?}");
+        // Of a name that ends there, the danger is asked.
+        let alone = Frame { after: "", ..frame };
+        assert!(!has_open_end(host, alone), "{host}");
+        assert_ne!(faults(name, alone, &[&clean], &clean), [], "{name:?}");
+        // And of a suffix of letters or digits, whatever is glued to it.
+        for host in ["phish.test", "www.phish.test", "phish.t3st", "phish.33"] {
+            assert!(!has_open_end(host, frame), "{host}");
+        }
+        let phish = lists([("phish.test", MatchKind::Suffix)]);
+        assert_eq!(
+            check(&phish, &frame.text("phish.test")).level,
+            Level::Danger
+        );
+        assert_eq!(faults("phish.test", frame, &[&phish], &clean), []);
+        assert_ne!(faults("phish.test", frame, &[&clean], &clean), []);
+    }
+}
+
 /// A host that the standard refuses and that some browser opens is no good result after a user with breaks
 /// or with a space.
 #[test]
