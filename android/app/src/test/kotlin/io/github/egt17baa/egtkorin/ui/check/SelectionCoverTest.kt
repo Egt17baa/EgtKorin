@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
@@ -24,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import java.time.Duration
 
 /**
  * [LaunchCover] with another app opened from the toolbar of the text selected in the field (`PROCESS_TEXT`), on the
@@ -69,6 +71,12 @@ class SelectionCoverTest : CoveredScreens() {
 
     /** Taps the entry of the other app in the selection's toolbar, which starts it over this screen. */
     private fun SelectionToolbar.openTheOtherApp() {
+        tapTheOtherApp()
+        twoFrames()
+    }
+
+    /** The tap alone, with no frame of this screen after it. */
+    private fun SelectionToolbar.tapTheOtherApp() {
         assertTrue(choose(READER))
         compose.waitForIdle()
     }
@@ -161,7 +169,84 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
+    /** Covered at once and started only with the second frame, once; a second tap meanwhile starts nothing more. */
+    @Test
+    fun the_other_app_is_started_with_the_second_frame_and_once() {
+        for ((entry, intent) in entries) {
+            val (controller, toolbar) = withASelection(entry, intent)
+            val activity = shadowOf(controller.get())
+            toolbar.tapTheOtherApp()
+            assertTrue("${entry.simpleName}: tapped", secure(controller.get()))
+            assertNull("${entry.simpleName}: no frame yet", activity.nextStartedActivity)
+            frame()
+            assertNull("${entry.simpleName}: one frame", activity.nextStartedActivity)
+            tapWithNoFrame(R.string.check_pick_image)
+            frame()
+            assertEquals("${entry.simpleName}: two frames", reader, activity.nextStartedActivity?.component)
+            twoFrames()
+            assertNull("${entry.simpleName}: once", activity.nextStartedActivity)
+            assertTrue("${entry.simpleName}: started", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun a_pause_or_the_limit_before_the_second_frame_starts_no_app() {
+        for ((entry, intent) in entries) {
+            for (paused in listOf(true, false)) {
+                val case = "${entry.simpleName} paused=$paused"
+                val (controller, toolbar) = withASelection(entry, intent)
+                toolbar.tapTheOtherApp()
+                frame()
+                if (paused) controller.underTheDialog() else shadowOf(Looper.getMainLooper()).idleFor(LIMIT)
+                assertFalse("$case: uncovered", secure(controller.get()))
+                controller.inFrontAgain()
+                twoFrames()
+                assertNull("$case: started", shadowOf(controller.get()).nextStartedActivity)
+                assertFalse("$case: afterwards", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    /** The focus goes to the other side of a split screen before the app is started: its way back still ends it. */
+    @Test
+    fun the_focus_lost_before_the_app_is_started_ends_the_cover_when_it_is_back() {
+        for ((entry, intent) in entries) {
+            val (controller, toolbar) = withASelection(entry, intent)
+            toolbar.tapTheOtherApp()
+            controller.windowFocusChanged(false)
+            compose.waitForIdle()
+            assertTrue("${entry.simpleName}: waiting", secure(controller.get()))
+            twoFrames()
+            assertEquals(entry.simpleName, reader, shadowOf(controller.get()).nextStartedActivity?.component)
+            assertTrue("${entry.simpleName}: the other side has the focus", secure(controller.get()))
+            controller.windowFocusChanged(true)
+            compose.waitForIdle()
+            assertFalse("${entry.simpleName}: the focus is back", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    /** The focus lost and back, all of it before the app is started, is not its way back. */
+    @Test
+    fun the_focus_back_before_the_app_is_started_keeps_the_flag() {
+        for ((entry, intent) in entries) {
+            val (controller, toolbar) = withASelection(entry, intent)
+            toolbar.tapTheOtherApp()
+            for (focus in listOf(false, true)) {
+                controller.windowFocusChanged(focus)
+                compose.waitForIdle()
+            }
+            twoFrames()
+            assertEquals(entry.simpleName, reader, shadowOf(controller.get()).nextStartedActivity?.component)
+            assertTrue(entry.simpleName, secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
     private companion object {
+        val LIMIT: Duration = Duration.ofSeconds(1)
         const val READER = "Lector"
         const val TEXT = "https://ejemplo.test/seleccionado"
     }

@@ -229,6 +229,8 @@ class ProcessTextActivityTest {
                 scenario.onActivity { assertNoCameraYet(it) }
                 compose.onNodeWithText(scanLabel).performClick()
                 compose.waitForIdle()
+                // What a tap launches waits for two frames ([LaunchCover]).
+                scenario.onActivity { shown -> repeat(2) { commitFrame(shown) } }
                 scenario.onActivity {
                     val request = shadowOf(it).lastRequestedPermission
                     assertNotNull("the tap asks for the camera", request)
@@ -251,6 +253,8 @@ class ProcessTextActivityTest {
                 scenario.onActivity { assertNoCameraYet(it) }
                 compose.onNodeWithText(scanLabel).performClick()
                 compose.waitForIdle()
+                // What a tap launches waits for two frames ([LaunchCover]).
+                scenario.onActivity { shown -> repeat(2) { commitFrame(shown) } }
                 scenario.onActivity {
                     assertNull("granted: nothing asked", shadowOf(it).lastRequestedPermission)
                     assertTrue("the tap starts the capture", scanStarted(it))

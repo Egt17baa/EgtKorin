@@ -7,7 +7,6 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -53,20 +52,6 @@ import org.robolectric.util.ReflectionHelpers
  * case=permission_dialog_…`, `case=photo_picker_…` and `case=home_after_the_scan_tap_…`).
  */
 class LaunchCoverTest : CoveredScreens() {
-    private fun answer(
-        activity: ComponentActivity,
-        granted: Boolean,
-        askAgain: Boolean,
-        requestCode: Int = shadowOf(activity).lastRequestedPermission.requestCode,
-    ) {
-        shadowOf(activity.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, askAgain)
-        val result = if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
-        @Suppress("DEPRECATION") // ComponentActivity hands it to the activity result registry.
-        activity.onRequestPermissionsResult(requestCode, arrayOf(Manifest.permission.CAMERA), intArrayOf(result))
-        ReflectionHelpers.setField(activity, "mHasCurrentPermissionsRequest", false)
-        compose.waitForIdle()
-    }
-
     @Test
     fun flag_is_set_from_the_tap_and_cleared_by_a_refusal_or_after_the_capture_of_a_grant() {
         for ((entry, intent) in entries) {
@@ -179,10 +164,6 @@ class LaunchCoverTest : CoveredScreens() {
         activity.activityResultRegistry.dispatchResult(requestCode, resultCode, data)
         compose.waitForIdle()
     }
-
-    private fun grantCamera() =
-        shadowOf(context.applicationContext as Application)
-            .grantPermissions(Manifest.permission.CAMERA)
 
     /** On the three screens: the capture returns with [resultCode] and [data], and the flag goes with its result. */
     private fun clearedWhenTheCaptureReturns(
@@ -542,6 +523,7 @@ class LaunchCoverTest : CoveredScreens() {
     @Test
     fun flag_is_set_before_the_launch_and_cleared_when_the_screen_is_left() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        front = activity
         val atLaunch = mutableListOf<Boolean>()
         val registry =
             object : ActivityResultRegistry() {

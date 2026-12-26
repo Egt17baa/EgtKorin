@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.check
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -27,6 +28,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+
+/**
+ * A frame of [activity] committed: Robolectric has no renderer that tells it, so what waits for one is run here as
+ * `ViewRootImpl` does, all of it and once.
+ */
+internal fun commitFrame(activity: Activity) {
+    ReflectionHelpers
+        .callInstanceMethod<List<Runnable>?>(activity.window.decorView.viewTreeObserver, "captureFrameCommitCallbacks")
+        .orEmpty()
+        .forEach(Runnable::run)
+}
 
 /**
  * The three screens with a checked text (the two system entries and the app's own checker, [OwnChecker]), and what
@@ -66,8 +78,45 @@ abstract class CoveredScreens {
     protected fun secure(activity: ComponentActivity): Boolean =
         activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
+    /** The screen opened last: the one whose frames [frame] commits. */
+    protected lateinit var front: ComponentActivity
+
+    protected fun grantCamera() {
+        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.CAMERA)
+    }
+
+    /** The answer to the camera's request, as Android gives it to [activity]. */
+    protected fun answer(
+        activity: ComponentActivity,
+        granted: Boolean,
+        askAgain: Boolean,
+        requestCode: Int = shadowOf(activity).lastRequestedPermission.requestCode,
+    ) {
+        shadowOf(activity.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, askAgain)
+        val result = if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+        @Suppress("DEPRECATION") // ComponentActivity hands it to the activity result registry.
+        activity.onRequestPermissionsResult(requestCode, arrayOf(Manifest.permission.CAMERA), intArrayOf(result))
+        ReflectionHelpers.setField(activity, "mHasCurrentPermissionsRequest", false)
+        compose.waitForIdle()
+    }
+
+    /** A tap and the two frames that what it launches waits for. */
     protected fun tap(label: Int) {
+        tapWithNoFrame(label)
+        twoFrames()
+    }
+
+    /** The tap alone: Android has not drawn this screen since. */
+    protected fun tapWithNoFrame(label: Int) {
         compose.onNodeWithText(context.getString(label)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    protected fun twoFrames() = repeat(2) { frame() }
+
+    /** A frame of [front] committed. */
+    protected fun frame() {
+        commitFrame(front)
         compose.waitForIdle()
     }
 
@@ -77,7 +126,10 @@ abstract class CoveredScreens {
     ): ActivityController<A> {
         // An earlier refusal of the same test: Android would ask to explain first.
         shadowOf(context.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, false)
-        return Robolectric.buildActivity(entry, intent).setup().also { compose.waitForIdle() }
+        return Robolectric.buildActivity(entry, intent).setup().also {
+            front = it.get()
+            compose.waitForIdle()
+        }
     }
 
     /** The dialog on top: this screen paused, then without the focus. */
@@ -123,6 +175,7 @@ abstract class CoveredScreens {
         if (dialogOnTop) next.pause()
         next.visible()
         next.windowFocusChanged(!dialogOnTop)
+        front = next.get()
         compose.waitForIdle()
         return next
     }

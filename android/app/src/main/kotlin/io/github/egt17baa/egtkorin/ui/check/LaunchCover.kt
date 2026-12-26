@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
@@ -28,32 +31,53 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * The one door of the checker's screens to the windows they put over themselves: the camera's request, the capture,
- * the photo picker and another app opened for the text selected in the field. `FLAG_SECURE` is on this [window] from
+ * the photo picker and another app opened for the text selected in the field. `FLAG_SECURE` is on this window from
  * the tap until the answer comes or this screen is in front again. What was launched is then the activity on top of
  * the task (even before it has a window), so the image Android keeps of the task for the recents is not ruled by
  * [keepOutOfRecentsThumbnail], and would hold the checked text and its verdict. At any other time the person can take
  * a screenshot of the result.
  *
+ * The flag put is not yet the flag that Android goes by ([SecureFlag]), so what the tap launches waits until it is:
+ * two frames, or none if the flag was in like that already. A wait that ends with this screen not in front, or not
+ * within [LIMIT_MS], launches nothing and ends the cover: nothing goes over a screen that is not covered.
+ *
  * A launcher in this package is a [CoveredLauncher] (`LaunchDoorTest`), and the app that the text field starts by
  * itself goes through [CoveredContext]. A window that Android puts here with no call of ours does not: the field is
  * kept out of the autofill for that (`NoAutofillTest`).
  */
+@Suppress("TooManyFunctions") // One small step each of the tap, the wait and the way back.
 internal class LaunchCover(
-    private val window: Window?,
+    window: Window?,
     private val lifecycle: Lifecycle,
     private var ask: Ask = Ask.NONE,
 ) {
     enum class Ask {
         NONE,
 
-        /** Tapped; what it launches may not be on top yet. */
+        /** Tapped; what it launches waits for the flag, or may not be on top yet. */
         ASKED,
 
         /** This screen was paused since: what was launched is, or was, on top. */
         ON_TOP,
     }
 
+    /** What was tapped: [start] launches it, and [notLaunched] is told if it could not be. */
+    private class Launch(
+        val start: () -> Unit,
+        val notLaunched: () -> Unit,
+    )
+
     val asked: Boolean get() = ask != Ask.NONE
+
+    private val flag = SecureFlag(window, ::flagIsIn)
+
+    /** What goes out once the flag is in. */
+    private var waiting: Launch? = null
+    private val clock = Handler(Looper.getMainLooper())
+    private val limit = Runnable(::tooLate)
+
+    /** The focus was lost and is not back. */
+    private var unfocused = false
 
     /** How many launches there were: an answer that launches again ([answered]) does not end the cover. */
     private var launches = 0
@@ -78,24 +102,59 @@ internal class LaunchCover(
     }
 
     /**
-     * Covers this window and then runs [start]. This screen may be in front for a moment until what is launched is on
-     * top, which is not yet the way back ([inFront]). If [start] fails nothing was launched: the cover ends, and the
-     * failure goes on to the caller. [answers]: whether what is launched ends in [answered].
+     * Covers this window and runs [start] once the flag is in: now, or after the wait. This screen may be in front for
+     * a moment until what is launched is on top, which is not yet the way back ([inFront]). If no app answers [start],
+     * or the flag is not in within the limit, nothing was launched: the cover ends, and then [notLaunched] runs.
+     * [answers]: whether what is launched ends in [answered].
      */
     fun launch(
         answers: Boolean = true,
+        notLaunched: () -> Unit = {},
         start: () -> Unit,
     ) {
         launches++
         this.answers = answers
         asking()
+        stopWaiting()
+        val launch = Launch(start, notLaunched)
+        if (flag.isIn) {
+            goOut(launch)
+        } else {
+            waiting = launch
+            clock.postDelayed(limit, LIMIT_MS)
+        }
+    }
+
+    private fun flagIsIn() {
+        val launch = waiting ?: return
+        stopWaiting()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) goOut(launch) else end()
+    }
+
+    private fun tooLate() {
+        val launch = waiting ?: return
+        end()
+        launch.notLaunched()
+    }
+
+    private fun stopWaiting() {
+        waiting = null
+        clock.removeCallbacks(limit)
+    }
+
+    private fun goOut(launch: Launch) {
         var started = false
         try {
-            start()
+            launch.start()
             started = true
+        } catch (_: ActivityNotFoundException) {
+            // Said below, once the cover has ended.
         } finally {
             if (!started) end()
         }
+        if (!started) launch.notLaunched()
+        // The focus went to the other side of a split screen during the wait: see [focusLost].
+        if (started && unfocused && !answers) paused()
     }
 
     /** An answer, whatever it is: [then] runs, and the cover ends unless it launched the next window, with no gap. */
@@ -110,35 +169,102 @@ internal class LaunchCover(
 
     /** The way back: an answer, or nothing launched after all. */
     fun end() {
+        stopWaiting()
         ask = Ask.NONE
         apply()
     }
 
+    /** What was launched is on top; if it was still waiting, this screen was left before, and it is not launched. */
     fun paused() {
-        if (ask == Ask.ASKED) ask = Ask.ON_TOP
+        if (waiting != null) {
+            end()
+        } else if (ask == Ask.ASKED) {
+            ask = Ask.ON_TOP
+        }
     }
 
     /**
      * This screen lost the focus and is still resumed. What gives no answer may have opened beside it (a split screen)
      * and never pause it: having the focus again is then the way back. The rest is waited for until its answer.
      */
-    fun unfocused() {
-        if (!answers) paused()
+    fun focusLost() {
+        unfocused = true
+        if (!answers && waiting == null) paused()
     }
 
     /** This screen is resumed and has the focus: nothing is on top of it. What was there left no answer. */
     fun inFront() {
+        unfocused = false
         if (ask == Ask.ON_TOP) end()
     }
 
-    fun apply() {
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        window?.setFlags(if (asked) flag else 0, flag)
+    fun apply() = if (asked) flag.put() else flag.takeOff()
+
+    /** The screen goes away, and what was waiting with it: its window is left as it was. */
+    fun leave() {
+        stopWaiting()
+        flag.takeOff()
     }
 
-    /** The screen goes away: its window is left as it was. */
-    fun leave() {
-        window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    private companion object {
+        const val LIMIT_MS = 1_000L
+    }
+}
+
+/**
+ * `FLAG_SECURE` on [window], and when Android goes by it. Putting it only changes this process's copy of the window's
+ * attributes: the next frame takes it to the window manager, which applies it to what is on the screen in the pass
+ * after that one. So it is in ([isIn], and [whenIn] is called) once two frames were committed with it.
+ */
+private class SecureFlag(
+    private val window: Window?,
+    private val whenIn: () -> Unit,
+) {
+    /** The frames since the flag was put; null while it is off. */
+    private var frames: Frames? = null
+
+    /** True with no window too: there is nothing to cover. */
+    val isIn: Boolean get() = window == null || frames?.left == 0
+
+    /** Puts it; one that was put already stays as it is, with its frames. */
+    fun put() {
+        if (window == null || frames != null) return
+        window.setFlags(FLAG, FLAG)
+        frames = Frames(window.decorView).also(Frames::askForOne)
+    }
+
+    fun takeOff() {
+        window?.clearFlags(FLAG)
+        frames?.stop()
+        frames = null
+    }
+
+    private inner class Frames(
+        private val decor: View,
+    ) : Runnable {
+        var left = 2
+            private set
+
+        /** One is drawn only if something changed, so the window is marked as changed. */
+        fun askForOne() {
+            decor.viewTreeObserver.registerFrameCommitCallback(this)
+            decor.invalidate()
+        }
+
+        fun stop() {
+            decor.viewTreeObserver.unregisterFrameCommitCallback(this)
+        }
+
+        /** A frame was committed; Android calls it on the main thread. After [stop] one may still be on its way. */
+        override fun run() {
+            if (frames !== this) return
+            left--
+            if (left > 0) askForOne() else whenIn()
+        }
+    }
+
+    private companion object {
+        const val FLAG = WindowManager.LayoutParams.FLAG_SECURE
     }
 }
 
@@ -147,17 +273,11 @@ internal class CoveredLauncher<I>(
     private val cover: LaunchCover,
     private val launcher: ActivityResultLauncher<I>,
 ) {
-    /** On a tap, after [LaunchCover.begin] said yes; [notFound] when no app answers it. */
+    /** On a tap, after [LaunchCover.begin] said yes; [notLaunched] as in [LaunchCover.launch]. */
     fun launch(
         input: I,
-        notFound: () -> Unit = {},
-    ) {
-        try {
-            cover.launch { launcher.launch(input) }
-        } catch (_: ActivityNotFoundException) {
-            notFound()
-        }
-    }
+        notLaunched: () -> Unit = {},
+    ) = cover.launch(notLaunched = notLaunched) { launcher.launch(input) }
 }
 
 /** The only way to a launcher in this package: [onResult] gets its answer, and the cover ends with it. */
@@ -198,11 +318,8 @@ private class CoveredContext(
     ) {
         // One window at a time, as for the buttons: a second tap starts nothing.
         if (!cover.begin()) return
-        try {
-            cover.launch(answers = false) { super.startActivity(intent, options) }
-        } catch (_: ActivityNotFoundException) {
-            // Uninstalled since the toolbar listed it. Compose does not catch it: the app would crash on the tap.
-        }
+        // Uninstalled since the toolbar listed it: nothing opens. Without the door the app would crash on the tap.
+        cover.launch(answers = false) { super.startActivity(intent, options) }
     }
 }
 
@@ -230,7 +347,7 @@ internal fun rememberLaunchCover(): LaunchCover {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { cover.paused() }
     val windowInfo = LocalWindowInfo.current
     LifecycleResumeEffect(cover, windowInfo.isWindowFocused) {
-        if (windowInfo.isWindowFocused) cover.inFront() else cover.unfocused()
+        if (windowInfo.isWindowFocused) cover.inFront() else cover.focusLost()
         onPauseOrDispose {}
     }
     return cover

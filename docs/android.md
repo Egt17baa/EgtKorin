@@ -728,7 +728,13 @@ propia pantalla (un desbloqueo) desde la misma actividad, sin pasar por la puert
 fuera del autorrelleno en las tres pantallas (`ContentDataType.None` y sin «Autocompletar» en su barra), y
 `NoAutofillTest` comprueba en la JVM que a Android no se le dice nada de él; con un servicio real no se ha probado. La
 bandera se pone antes de lanzar nada (también con la explicación previa de EgtKorin abierta) y no se quita entre el
-permiso concedido y la captura. Se quita con «Ahora no», con un permiso negado, con cualquier resultado de la captura
+permiso concedido y la captura. Ponerla no basta para que Android ya cuente con ella: llega al gestor de ventanas con el
+siguiente fotograma y se aplica a lo que hay en pantalla en la pasada de después. Por eso lo que se lanza espera a dos
+fotogramas enviados con la bandera puesta, o a ninguno si ya los tenía (la petición tras la explicación, la captura tras
+el permiso). Si la pantalla deja de estar delante mientras tanto, no se lanza nada; si los fotogramas no llegan en 1 s,
+tampoco, y el escaneo dice que no se pudo abrir la cámara. En los dos casos la bandera se quita, y nada se abre encima
+de una pantalla sin cubrir. `LaunchWaitTest` y `SelectionCoverTest` lo comprueban en la JVM, con los fotogramas dados por
+la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
 (código, cancelada, Atrás, fallo de la cámara, sin cámara) o del selector (imagen elegida, cancelado, Atrás), si lo
 lanzado no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el foco sin respuesta (por ejemplo, si
 muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. La puerta abre una

@@ -105,6 +105,16 @@ class CheckScreenCameraTest {
         rule.waitForIdle()
     }
 
+    /** A tap, and the two frames that what it launches waits for ([LaunchCover]). */
+    private fun tap(
+        @StringRes id: Int,
+    ) {
+        rule.onNodeWithText(str(id)).performClick()
+        rule.waitForIdle()
+        repeat(2) { commitFrame(activity) }
+        rule.waitForIdle()
+    }
+
     private fun scanStarted(): Boolean {
         val shadow = shadowOf(activity)
         while (true) {
@@ -136,7 +146,7 @@ class CheckScreenCameraTest {
         assertTrue("$button $said", said.top - button.bottom < 32.dp)
         assertFalse(scanStarted())
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
         assertTrue(scanStarted())
     }
 
@@ -153,7 +163,7 @@ class CheckScreenCameraTest {
         withCamera(true)
         route(fakes.vm())
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
 
         val request = shadowOf(activity).lastRequestedPermission
         assertNotNull(request)
@@ -171,7 +181,7 @@ class CheckScreenCameraTest {
         shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
         route(fakes.vm())
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
 
         assertNull(shadowOf(activity).lastRequestedPermission)
         assertTrue(scanStarted())
@@ -190,8 +200,7 @@ class CheckScreenCameraTest {
         vm.setText("https://ejemplo.test")
         rule.onNodeWithText(str(R.string.check_paste)).performClick()
         rule.onNodeWithText(str(R.string.check_run)).performClick()
-        rule.onNodeWithText(str(R.string.check_pick_image)).performClick()
-        rule.waitForIdle()
+        tap(R.string.check_pick_image)
 
         assertFalse(scanStarted())
         val scanners =
@@ -207,7 +216,7 @@ class CheckScreenCameraTest {
         withCamera(true)
         route(fakes.vm())
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
         answerCamera(granted = false, askAgain = true)
 
         assertShown(str(R.string.check_qr_no_camera_permission))
@@ -220,17 +229,15 @@ class CheckScreenCameraTest {
     fun permanently_denied_falls_back_without_asking_again() {
         withCamera(true)
         route(fakes.vm())
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
         answerCamera(granted = false, askAgain = true)
         // Asked again after the explanation, and refused for good: Android no longer asks to explain.
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.onNodeWithText(str(R.string.check_camera_rationale_continue)).performClick()
-        rule.waitForIdle()
+        tap(R.string.check_qr_scan)
+        tap(R.string.check_camera_rationale_continue)
         answerCamera(granted = false, askAgain = false)
         val first = shadowOf(activity).lastRequestedPermission
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.waitForIdle()
+        tap(R.string.check_qr_scan)
 
         assertSame(first, shadowOf(activity).lastRequestedPermission)
         assertShown(str(R.string.check_qr_no_camera_permission))
@@ -242,13 +249,12 @@ class CheckScreenCameraTest {
     fun dismissed_permission_dialog_can_be_asked_again_from_the_button() {
         withCamera(true)
         route(fakes.vm())
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        tap(R.string.check_qr_scan)
         answerCamera(granted = false, askAgain = false)
         val first = shadowOf(activity).lastRequestedPermission
         assertShown(str(R.string.check_qr_no_camera_permission))
 
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.waitForIdle()
+        tap(R.string.check_qr_scan)
 
         val second = shadowOf(activity).lastRequestedPermission
         assertNotNull(second)
