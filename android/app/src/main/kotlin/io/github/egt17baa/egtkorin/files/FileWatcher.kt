@@ -1076,20 +1076,23 @@ class FileWatcher(
      * Publishes the coverage as it reads now. Review NR3-4: a publish that finds no walk
      * started within two periods (a phone asleep for hours: the monotonic clock counts the sleep) publishes it stale,
      * never complete, and asks for a re-walk at once ([handOff]), once: the stale state lasts one re-walk. A walk that
-     * ran and was not clean asks for none here (no loop): the host's tick re-walks it every period.
+     * ran and was not clean asks for none here (no loop): the host's tick re-walks it every period. Set under [lock],
+     * so an older coverage never takes the place of a newer one: whoever collects [live] does it on a dispatcher of its
+     * own, never inside this call.
      */
     private fun publish() {
-        val (now, ask) =
+        val (before, now, ask) =
             synchronized(lock) {
+                val before = liveState.value
                 val c = coverageLocked()
                 val ask = c.stale && overdue() && !rewalkAsked
                 if (ask) rewalkAsked = true
-                c to ask
+                liveState.value = c
+                Triple(before, c, ask)
             }
-        if (TestHooks.TRACING && now.complete != liveState.value.complete) {
+        if (TestHooks.TRACING && now.complete != before.complete) {
             TestHooks.trace("rt8 watch publish cov=${now.traced()}")
         }
-        liveState.value = now
         if (ask) contained("re-walk") { handOff { contained("re-walk") { refresh() } } }
     }
 

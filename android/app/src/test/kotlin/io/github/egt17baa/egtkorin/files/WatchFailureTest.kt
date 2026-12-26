@@ -6,10 +6,14 @@ import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -26,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.concurrent.thread
 
 /**
  * What the watch could not know is never «Tiempo real»: a kernel table that cannot be read, and an exception while it
@@ -148,6 +153,24 @@ class WatchFailureTest {
         assertNull(InotifyProbe.whole(listOf(setOf(1L, 2L), null)))
         assertNull(InotifyProbe.whole(listOf(null)))
         assertNull("no instance at all", InotifyProbe.whole(emptyList()))
+    }
+
+    /** Set outside the lock, an older «complete» could take the place of a newer «not complete». */
+    @Test
+    fun the_coverage_is_published_in_the_order_it_was_read() {
+        val w = started()
+        val free = mutableListOf<Boolean>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        scope.launch {
+            w.live.drop(1).collect {
+                val other = thread { w.coverage() }
+                other.join(200)
+                free += !other.isAlive
+            }
+        }
+        w.dropped()
+        scope.cancel()
+        assertEquals("another publish waits for this one", listOf(false), free)
     }
 
     // ---- an exception ----
