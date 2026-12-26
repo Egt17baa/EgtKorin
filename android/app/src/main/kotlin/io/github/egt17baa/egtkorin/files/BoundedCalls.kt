@@ -45,7 +45,7 @@ class BoundedCalls(
     /**
      * Runs [work] on one of the threads and waits at most [budgetMs] for it. Past that (or if the caller is cancelled)
      * the signal is cancelled, [onAbandon] runs and the call is left behind: a value it returns later goes to
-     * [discard]. No free thread: [IOException] at once.
+     * [discard], and so does one that comes just as the wait ends. No free thread: [IOException] at once.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the call throws goes to the caller.
     suspend fun <T> call(
@@ -55,29 +55,46 @@ class BoundedCalls(
         work: (CancellationSignal) -> T,
     ): T {
         val signal = CancellationSignal()
-        return withTimeout(budgetMs) {
-            suspendCancellableCoroutine { cont ->
-                cont.invokeOnCancellation {
-                    quietly { signal.cancel() }
-                    quietly(onAbandon)
-                }
-                try {
-                    executor.execute {
-                        val value =
-                            try {
-                                work(signal)
-                            } catch (e: Throwable) {
-                                cont.resumeWithException(e)
-                                return@execute
-                            }
-                        cont.resume(value) { _, left, _ -> quietly { discard(left) } }
-                    }
-                } catch (e: RejectedExecutionException) {
-                    cont.resumeWithException(IOException("every $name thread is busy", e))
-                }
+        // The value once the call has handed it over. If the wait ends just then, `withTimeout` throws and drops it.
+        var handedOver: (() -> Unit)? = null
+        try {
+            return withTimeout(budgetMs) {
+                awaitCall(signal, onAbandon, discard, work).also { value -> handedOver = { discard(value) } }
             }
+        } catch (e: Throwable) {
+            handedOver?.let { quietly(it) }
+            throw e
         }
     }
+
+    /** [work] on one of the threads, awaited until it answers or the coroutine is cancelled (see [call]). */
+    @Suppress("TooGenericExceptionCaught") // Whatever the call throws goes to the caller.
+    private suspend fun <T> awaitCall(
+        signal: CancellationSignal,
+        onAbandon: () -> Unit,
+        discard: (T) -> Unit,
+        work: (CancellationSignal) -> T,
+    ): T =
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                quietly { signal.cancel() }
+                quietly(onAbandon)
+            }
+            try {
+                executor.execute {
+                    val value =
+                        try {
+                            work(signal)
+                        } catch (e: Throwable) {
+                            cont.resumeWithException(e)
+                            return@execute
+                        }
+                    cont.resume(value) { _, left, _ -> quietly { discard(left) } }
+                }
+            } catch (e: RejectedExecutionException) {
+                cont.resumeWithException(IOException("every $name thread is busy", e))
+            }
+        }
 
     @Suppress("TooGenericExceptionCaught") // Cleaning up after a hostile provider must never throw.
     private inline fun quietly(block: () -> Unit) {
