@@ -24,7 +24,6 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-06 | Textos de la vía formal: qué se entiende por «abogado» en las respuestas, los artículos del RGPD contrastados con el texto oficial y el papel del servicio de asistente que lee el buzón | lectura legal del 2026-12-22 | V1 |
 | 5CP-07 | Filas del registro de dominios oficiales cuya prueba se quedó en una redirección o no se pudo leer: una pasada única y acotada, que se para sola ante la primera negativa de cada sitio | registro de marcas | V1 |
 | 5CP-08 | Los nombres exigidos por la protección de `main` coinciden con la matriz actual de emuladores (34, 35, 36, 37.0 y 37.2) | Tarea 24 | V1 |
-| 5CP-09 | Avisos por permisos poderosos: faltan «app de SMS predeterminada» y «declara un servicio de VPN». Solo combinados con otras señales, como «Precaución» y con su motivo | petición del titular, 2026-12-20 | Plan (ii) |
 | 5CP-10 | El resultado de un archivo de un formato que EgtKorin no conoce dice qué se ha comparado de él; con el de los archivos de más de 256 MiB, en un solo diseño. Antes se mide con archivos corrientes: ninguno puede pasar de completo a parcial | R-123; decisión del proyecto, 2026-12-26 | V1 |
 | 5CP-11 | La regla de la doble extensión reconoce más nombres, sin avisos nuevos en los nombres corrientes | REN-M1; decisión del proyecto, 2026-12-26 | V1 |
 | 5CP-12 | Una prueba común de la frontera entre el motor, la app y la pantalla: se pone roja si el motor añade un estado que la app no conoce | cierre del Plan 5b | V1 |
