@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.check
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.lifecycle.ViewModelProvider
 import io.github.egt17baa.egtkorin.R
@@ -79,8 +82,14 @@ class SelectionCoverTest : CoveredScreens() {
         return controller to selectAll(controller.get())
     }
 
-    /** All of [TEXT] selected in the field of [activity], and the toolbar for it. */
+    /** All of [TEXT] selected in the field of [activity], and the toolbar for it; nothing is covered for that. */
     private fun selectAll(activity: ComponentActivity): SelectionToolbar {
+        val toolbar = select(activity)
+        assertFalse("${activity.javaClass.simpleName}: selected", secure(activity))
+        return toolbar
+    }
+
+    private fun select(activity: ComponentActivity): SelectionToolbar {
         val case = activity.javaClass.simpleName
         val toolbar = SelectionToolbar(activity.window)
         // Only the action an accessibility service has for it, as on the emulators; the same one again is refused.
@@ -90,7 +99,6 @@ class SelectionCoverTest : CoveredScreens() {
         field.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(0, TEXT.length, false)) }
         compose.waitForIdle()
         assertTrue("$case: ${toolbar.offered()}", READER in toolbar.offered())
-        assertFalse("$case: selected", secure(activity))
         return toolbar
     }
 
@@ -385,6 +393,126 @@ class SelectionCoverTest : CoveredScreens() {
                 assertTrue("$case: under the other app", secure(controller.get()))
                 controller.inFrontAgain()
                 assertFalse("$case: in front again", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    /**
+     * The app chosen from the menu of a right click and started; the menu closed and [focusHere], or the focus went to
+     * the other side of a split screen with no stop here. Nothing paused this screen, which is covered.
+     */
+    private fun <A : ComponentActivity> startedFromTheMenu(
+        entry: Class<A>,
+        intent: Intent,
+        focusHere: Boolean = true,
+    ): ActivityController<A> {
+        val (controller, _) = withASelection(entry, intent)
+        compose.onNode(hasSetTextAction()).performMouseInput { rightClick(Offset(INSIDE_THE_TEXT, centerY)) }
+        compose.waitForIdle()
+        controller.windowFocusChanged(false)
+        compose.waitForIdle()
+        compose.onNodeWithText(READER).performClick()
+        compose.waitForIdle()
+        twoFrames()
+        assertEquals(entry.simpleName, reader, shadowOf(controller.get()).nextStartedActivity?.component)
+        if (focusHere) controller.windowFocusChanged(true)
+        compose.waitForIdle()
+        return controller
+    }
+
+    /** The doors, by the tap on each: the scan with the camera granted or not, the picker and the other app. */
+    private fun doors(activity: ComponentActivity): Map<String, () -> Unit> {
+        val app = shadowOf(context.applicationContext as Application)
+        return mapOf(
+            "permission" to {
+                app.denyPermissions(Manifest.permission.CAMERA)
+                tapWithNoFrame(R.string.check_qr_scan)
+            },
+            "capture" to {
+                grantCamera()
+                tapWithNoFrame(R.string.check_qr_scan)
+            },
+            "picker" to { tapWithNoFrame(R.string.check_pick_image) },
+            "other app" to {
+                // Touched, not clicked: the field shows no toolbar to a mouse.
+                compose.onNode(hasSetTextAction()).performTouchInput { click(Offset(INSIDE_THE_TEXT, centerY)) }
+                select(activity).tapTheOtherApp()
+            },
+        )
+    }
+
+    /**
+     * Beside this screen, the app never paused it nor took the focus from it, so nothing tells that it is over there.
+     * No clock takes the flag off, but after a second a tap at any door goes on; with no frame in between, which it
+     * would wait for if the flag had been off.
+     */
+    @Test
+    fun a_tap_answers_again_with_the_flag_still_on_when_the_app_never_came_on_top() {
+        for ((entry, intent) in entries) {
+            for (door in listOf("permission", "capture", "picker", "other app")) {
+                val controller = startedFromTheMenu(entry, intent)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+                compose.waitForIdle()
+                assertTrue("${entry.simpleName} $door: no clock uncovers", secure(controller.get()))
+                doors(controller.get()).getValue(door)()
+                assertNotNull("${entry.simpleName} $door: opened", shadowOf(controller.get()).nextStartedActivity)
+                assertTrue("${entry.simpleName} $door: covered", secure(controller.get()))
+                controller.underTheDialog()
+                assertTrue("${entry.simpleName} $door: under it", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    /** Too soon to tell, without the focus, or under something: a tap does nothing, and the flag stays. */
+    @Test
+    fun a_tap_does_nothing_while_the_app_may_still_come_on_top_or_is_there() {
+        for ((entry, intent) in entries) {
+            for (scene in listOf("soon", "no focus", "under it")) {
+                val case = "${entry.simpleName} $scene"
+                val controller = startedFromTheMenu(entry, intent, focusHere = scene != "no focus")
+                if (scene != "soon") shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+                if (scene == "under it") {
+                    // Resumed for a moment under another one, as Android does when it recreates an activity.
+                    controller.underTheDialog()
+                    controller.resume()
+                    compose.waitForIdle()
+                }
+                tapWithNoFrame(R.string.check_pick_image)
+                twoFrames()
+                assertNull("$case: opened", shadowOf(controller.get()).nextStartedActivity)
+                assertTrue("$case: covered", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    /** The explanation of a scan has the focus while it is open: its closing is not the way back of an earlier app. */
+    @Test
+    fun an_explanation_after_another_app_keeps_the_flag_when_it_closes() {
+        for ((entry, intent) in entries) {
+            for (cameBack in listOf(true, false)) {
+                val case = "${entry.simpleName} cameBack=$cameBack"
+                val controller = startedFromTheMenu(entry, intent)
+                if (cameBack) {
+                    controller.underTheDialog()
+                    controller.inFrontAgain()
+                    assertFalse("$case: in front again", secure(controller.get()))
+                } else {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+                }
+                val permissions = shadowOf(context.packageManager)
+                permissions.setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, true)
+                tapWithNoFrame(R.string.check_qr_scan)
+                twoFrames()
+                for (focus in listOf(false, true)) {
+                    controller.windowFocusChanged(focus)
+                    compose.waitForIdle()
+                }
+                assertTrue("$case: the explanation closed", secure(controller.get()))
+                tapWithNoFrame(R.string.check_camera_rationale_continue)
+                assertNotNull("$case: asked", shadowOf(controller.get()).nextStartedActivity)
                 controller.pause().stop().destroy()
             }
         }

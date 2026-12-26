@@ -750,7 +750,11 @@ En todos los casos la bandera se quita, y nada se abre encima de una pantalla si
 (código, cancelada, Atrás, fallo de la cámara, sin cámara) o del selector (imagen elegida, cancelado, Atrás), si lo
 lanzado no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el foco sin respuesta (por ejemplo, si
 muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. La puerta abre una
-ventana como mucho: con una en marcha, otro toque no lanza nada. En cualquier otro momento se puede hacer una captura del resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+ventana como mucho: con una en marcha, otro toque no lanza nada. La excepción es una app elegida para el texto
+seleccionado que nunca pausó esta pantalla ni le quitó el foco (puede haberse abierto al otro lado de una pantalla
+partida): pasado 1 s, el siguiente toque vuelve a responder, sin que la bandera se quite entre medias. Ningún reloj la
+quita, porque la app puede tardar en aparecer.
+En cualquier otro momento se puede hacer una captura del resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,

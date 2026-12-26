@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -79,6 +80,12 @@ internal class LaunchCover(
     /** The focus was lost since the tap and is not back. */
     private var unfocused = false
 
+    /** This screen has the focus. */
+    private var focused = false
+
+    /** When the last launch went out, by a clock that never goes back. */
+    private var startedAt = 0L
+
     /** How many launches there were: an answer that launches again ([answered]) does not end the cover. */
     private var launches = 0
 
@@ -91,13 +98,26 @@ internal class LaunchCover(
      * dialog still there. False too with something already on top: its way back could not be told from the new one's.
      * Only a focus lost from here on counts ([focusLost]): the menu of a right click has it until one of its entries is
      * tapped, and gives it back as it closes.
+     *
+     * What gives no answer may have opened beside this screen with no sign of it here ([besideUs]). Then the tap goes
+     * on, and the flag was on all the time: only a tap decides this, never a clock, because an app may be slow to come.
      */
     fun begin(): Boolean {
-        if (asked || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+        val free = !asked || besideUs()
+        if (!free || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
         unfocused = false
+        answers = true
         asking()
         return true
     }
+
+    /** It went out more than [LIMIT_MS] ago, never paused this screen nor took its focus, and will not answer. */
+    private fun besideUs(): Boolean =
+        ask == Ask.ASKED &&
+            !answers &&
+            waiting == null &&
+            focused &&
+            SystemClock.uptimeMillis() - startedAt > LIMIT_MS
 
     private fun asking() {
         ask = Ask.ASKED
@@ -150,6 +170,7 @@ internal class LaunchCover(
         try {
             launch.start()
             started = true
+            startedAt = SystemClock.uptimeMillis()
         } catch (_: ActivityNotFoundException) {
             // Said below, once the cover has ended.
         } finally {
@@ -191,12 +212,14 @@ internal class LaunchCover(
      * and never pause it: having the focus again is then the way back. The rest is waited for until its answer.
      */
     fun focusLost() {
+        focused = false
         unfocused = true
         if (!answers && waiting == null) paused()
     }
 
     /** This screen is resumed and has the focus: nothing is on top of it. What was there left no answer. */
     fun inFront() {
+        focused = true
         unfocused = false
         if (ask == Ask.ON_TOP) end()
     }
