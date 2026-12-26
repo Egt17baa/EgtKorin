@@ -332,6 +332,10 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   compilación y no entran en la APK. Sin esquema exportado (`exportSchema = false`) mientras la versión sea 1:
   la primera migración (Plan 6 o posterior) aplicará el plugin de Gradle de Room con
   `room { schemaDirectory("$projectDir/schemas") }` y confirmará el esquema JSON en `android/app/schemas`.
+  Cada escritura se fuerza al disco antes de darse por hecha (`PRAGMA synchronous=FULL` en cada conexión que se abre,
+  `AppDatabase.build`): al mover un archivo a la cuarentena, el original se borra cuando la fila que dice dónde está su
+  copia ya está escrita, y un corte de corriente no puede deshacerla. Vale para toda la base de datos, también para el
+  registro de bloqueos. Límite conocido: un almacenamiento que dice «escrito» sin haber escrito.
 - **DataStore** 1.3.0 (`androidx.datastore:datastore-preferences`, Apache-2.0): ajustes. Arrastra Okio y
   kotlinx-atomicfu (Apache-2.0) y el runtime *lite* de Protocol Buffers reempaquetado por AndroidX
   (`datastore-preferences-external-protobuf`, BSD-3-Clause, indirecta y permitida por la política de licencias;
@@ -1130,8 +1134,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   trabajos del emulador compilan la app de ese commit con las pruebas de hoy, lanzan cada una sola y piden que Android
   haya matado la app por depender del proveedor. Ningún push la usa.
 - **`DatabaseSyncEndToEndTest`** (`data/`). Lee `PRAGMA synchronous` en la conexión que escribe de la base de datos de
-  la app y exige 2 (`FULL`): con menos, un corte de corriente puede deshacer la fila de un archivo recién movido. El
-  valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
+  la app y exige 2 (`FULL`), que pone la propia app al abrirla: con menos, un corte de corriente puede deshacer la fila
+  de un archivo recién movido. El valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
 - **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
