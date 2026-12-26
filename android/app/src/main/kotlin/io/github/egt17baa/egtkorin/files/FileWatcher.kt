@@ -28,7 +28,9 @@ data class WatchCoverage(
     val behind: Boolean = false,
     /**
      * Some folder may be neither watched nor listed (review N1): one the overflow's cap could not list, one whose
-     * folder could not be listed, or a walk in progress. Cleared only when a full re-walk ends with nothing dropped.
+     * folder could not be listed, one the system could not be asked about, one with an event, a walk step or a
+     * hand-over that failed, or a walk in progress. Cleared only when a full re-walk ends with nothing dropped, and not
+     * while a recovery is owed ([FileWatcher.lossOf]).
      */
     val unlisted: Boolean = false,
     /**
@@ -57,7 +59,7 @@ internal fun WatchCoverage.traced(): String =
  * download); never on an open or a modify. `CREATE` only adds a new folder (within depth); a folder moved in is added
  * and its files handed on (both listed through [handOff], off the observers' thread). [start] reads «Acceso a todos
  * los archivos» ([access], an unknown state is not granted): without it nothing is watched. Every callback is
- * contained (logged), so one failure never stops the watch.
+ * contained (logged), so one failure never stops the watch; one that may have lost something is a loss ([lossOf]).
  *
  * Audit C-1: a watch ends with its folder. A watched folder deleted or renamed (`DELETE_SELF`, `MOVE_SELF`), or seen
  * deleted or moved away by its parent (`DELETE`, `MOVED_FROM`), leaves the coverage with its subfolders; a folder
@@ -164,6 +166,13 @@ class FileWatcher(
     private var walkedAtMs: Long? = null
     private var rewalkAsked = false
 
+    /**
+     * Under [lock]: when (by [elapsedMs]) a failure last asked for a recovery, and the failures since then that asked
+     * for none ([lossOf]): with any, a recovery is owed, and the watch is not complete.
+     */
+    private var failureAskedAtMs: Long? = null
+    private var owed = 0L
+
     /** What the watch covers now, after every change. */
     val live: StateFlow<WatchCoverage> = liveState.asStateFlow()
 
@@ -219,6 +228,7 @@ class FileWatcher(
         if (TestHooks.TRACING) {
             TestHooks.trace("rt8 watch walk at=$startedMs walked=$walked added=$added cov=${coverage().traced()}")
         }
+        askOwed()
         publish()
         if ((askRecovery && added) || deaf) contained("overflow") { onOverflow() }
     }
@@ -227,12 +237,19 @@ class FileWatcher(
      * The folders this watcher believes watched whose inode no inotify descriptor of the process
      * watches now ([kernelWatches], one read) went deaf with no event (another observer of the folder stopped, or any
      * other silent end): each is a loss, its observer stopped and its claim released, and the walk that follows
-     * watches it again. Returns whether there was one. A kernel table that cannot be read changes nothing.
+     * watches it again. Returns whether there was one. With a folder watched, a kernel table that cannot be read,
+     * nor at a second try, is a drop: whether the folder is still watched is not known, so the watch is not complete
+     * until a pass reads the table. It asks for no recovery: that would only read the same table again.
      */
     @Suppress("ReturnCount") // No cross-check, an unreadable table, or no deaf folder: each ends it before the next.
     private fun crossCheck(): Boolean {
         val read = kernelWatches ?: return false
-        val kernel = readOr<Set<Long>?>(null) { read() } ?: return false
+        val table = { readOr<Set<Long>?>(null) { read() } }
+        val kernel = table() ?: table()
+        if (kernel == null) {
+            synchronized(lock) { if (watched.isNotEmpty()) drop() }
+            return false
+        }
         val ended =
             synchronized(lock) {
                 watched.keys
@@ -362,7 +379,7 @@ class FileWatcher(
     /**
      * Whether the names of [dir], listed just now, may be looked up now. If not, [step]
      * runs once they may ([later]), X after the listing at most, counted as a walk until it has run: the watch is not
-     * complete meanwhile. A [later] that throws leaves the names untyped: a drop.
+     * complete meanwhile. A [later] that throws leaves the names untyped: a loss ([lossOf]).
      */
     private fun deferred(
         dir: File,
@@ -380,7 +397,7 @@ class FileWatcher(
         return looks.namesSafeAt(dir, listedAt) - listedAt
     }
 
-    /** [step] after [wait] ms ([later]), counted as a walk until it has run; a [later] that throws is a drop. */
+    /** [step] after [wait] ms ([later]), counted as a walk until it has run; a failure of either is a loss. */
     @Suppress("TooGenericExceptionCaught")
     private fun defer(
         dir: File,
@@ -392,18 +409,15 @@ class FileWatcher(
         try {
             later(wait) {
                 try {
-                    contained("deferred walk step") { step() }
+                    lossIfFailed("deferred walk step") { step() }
                 } finally {
                     synchronized(lock) { walks-- }
                     publish()
                 }
             }
         } catch (e: RuntimeException) {
-            safeLog("file watch: a walk step could not be deferred", e)
-            synchronized(lock) {
-                walks--
-                drop()
-            }
+            lossOf("deferral of a walk step", e)
+            synchronized(lock) { walks-- }
             publish()
         }
     }
@@ -580,7 +594,7 @@ class FileWatcher(
 
     /**
      * [newFolder] off the observers' thread ([handOff]); counted as a walk from now, so the watch is not complete
-     * while it waits (review NR-1). A hand-off that throws leaves the folder unwatched: a drop. [heardAtMs]: when (by
+     * while it waits (review NR-1). It, or a hand-off, that throws is a loss ([lossOf]). [heardAtMs]: when (by
      * [elapsedMs]) the folder's own event was heard, if one was (traced).
      */
     @Suppress("TooGenericExceptionCaught")
@@ -594,18 +608,15 @@ class FileWatcher(
         try {
             handOff {
                 try {
-                    contained("new folder") { newFolder(root, dir, depth, heardAtMs) }
+                    lossIfFailed("new folder") { newFolder(root, dir, depth, heardAtMs) }
                 } finally {
                     synchronized(lock) { walks-- }
                     publish()
                 }
             }
         } catch (e: RuntimeException) {
-            safeLog("file watch: a new folder could not be handed off", e)
-            synchronized(lock) {
-                walks--
-                drop()
-            }
+            lossOf("new folder's hand-off", e)
+            synchronized(lock) { walks-- }
             publish()
         }
     }
@@ -642,7 +653,7 @@ class FileWatcher(
             missing.toList(),
             // An unvouched name is behind until an event or the 15-minute check settles it.
             behind = looks.anyUnvouched(),
-            unlisted = dropped || walks > 0,
+            unlisted = dropped || walks > 0 || owed > 0,
             stale = stale(),
         )
 
@@ -676,6 +687,8 @@ class FileWatcher(
                     cleanAtMs = null
                     walkedAtMs = null
                     rewalkAsked = false
+                    // The next start's own recovery covers what this run owed.
+                    owed = 0
                     // An add of this run still under way creates nothing, or stops what it made.
                     running = false
                     generation++
@@ -726,7 +739,7 @@ class FileWatcher(
         val observer =
             try {
                 observerFactory(dir) { event, name ->
-                    contained("event") { onEvent(root, dir, depth, event, name) }
+                    lossIfFailed("event") { onEvent(root, dir, depth, event, name) }
                 }
             } catch (e: RuntimeException) {
                 safeLog("file watch: a folder could not be watched", e)
@@ -891,7 +904,7 @@ class FileWatcher(
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
             // The kernel's word that a file went; a wait that then finds no stamp is no loss (unless
             // the name is doubted; then the event was counted a loss just above, and only a listing settles it).
-            if (!isDir) contained("deleted") { onDeleted(target) }
+            if (!isDir) lossIfFailed("deleted") { onDeleted(target) }
             return
         }
         when {
@@ -1032,7 +1045,7 @@ class FileWatcher(
         files: List<File>,
         left: Int,
     ): Int {
-        files.take(left).forEach { f -> contained("new folder's file") { onPath(f) } }
+        files.take(left).forEach { f -> lossIfFailed("new folder's file") { onPath(f) } }
         return if (files.size > left) -1 else left - files.size
     }
 
@@ -1075,6 +1088,45 @@ class FileWatcher(
         publish()
     }
 
+    /**
+     * [what] failed with [e], so a file or a folder may have been missed: a drop, published, and one recovery
+     * ([onOverflow]), at most one every [REWALK_PERIOD_MS] by the monotonic clock, so that what fails every time makes
+     * no loop. A failure within that time owes it: the watch is not complete until the first walk after it asks
+     * ([askOwed]).
+     */
+    private fun lossOf(
+        what: String,
+        e: Exception,
+    ) {
+        safeLog("file watch: $what failed", e)
+        val ask =
+            synchronized(lock) {
+                drop()
+                mayAsk().also { if (!it && running) owed++ }
+            }
+        publish()
+        if (ask) contained("overflow") { onOverflow() }
+    }
+
+    /** The recovery owed by failures ([lossOf]), once it may be asked for; owed until it was. */
+    private fun askOwed() {
+        val paid = synchronized(lock) { if (owed > 0 && mayAsk()) owed else 0 }
+        if (paid == 0L) return
+        contained("overflow") {
+            onOverflow()
+            // One that failed meanwhile is still owed.
+            synchronized(lock) { owed = maxOf(0, owed - paid) }
+        }
+    }
+
+    /** Under [lock]: whether a failure may ask for a recovery now; if so, it counts as asked. */
+    private fun mayAsk(): Boolean {
+        val now = elapsedMs()
+        val free = failureAskedAtMs?.let { now < it || now - it >= REWALK_PERIOD_MS } ?: true
+        if (free) failureAskedAtMs = now
+        return free
+    }
+
     /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
     fun republish() = publish()
 
@@ -1096,6 +1148,19 @@ class FileWatcher(
             block()
         } catch (e: Exception) {
             safeLog("file watch: $what failed", e)
+        }
+    }
+
+    /** As [contained], for what may have lost a file or a folder when it fails ([lossOf]). */
+    @Suppress("TooGenericExceptionCaught") // A callback must never stop the watch (global constraints).
+    private inline fun lossIfFailed(
+        what: String,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (e: Exception) {
+            lossOf(what, e)
         }
     }
 

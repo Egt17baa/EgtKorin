@@ -28,7 +28,7 @@ object InotifyProbe {
     /** Whether an inotify instance of this process watches [dir]'s inode now. */
     fun watching(dir: File): Boolean {
         val ino = inode(dir) ?: return false
-        return processWatches()?.contains(ino) == true
+        return descriptors().any { it?.contains(ino) == true }
     }
 
     /** [dir]'s inode: `stat`, or else the file key the platform's file system gives; null when neither can say. */
@@ -60,30 +60,31 @@ object InotifyProbe {
 
     /**
      * The inodes every inotify instance of this process watches, in one read of the process's descriptors
-     * (each walk's cross-check); null when no instance could be read.
+     * (each walk's cross-check); null when they could not all be read ([whole]).
      */
-    fun processInodes(): Set<Long>? = processWatches()
+    fun processInodes(): Set<Long>? = whole(descriptors())
 
-    /** The inodes every inotify instance of this process watches; null when no instance could be read. */
-    private fun processWatches(): Set<Long>? {
-        val fds = File("/proc/self/fd").listFiles() ?: return null
-        var read = false
-        val inodes = HashSet<Long>()
-        for (fd in fds.filter { link(it) == INOTIFY }) {
-            val info =
-                try {
-                    File("/proc/self/fdinfo/${fd.name}").readText()
-                } catch (e: IOException) {
-                    safeLog("file watch: inotify state unreadable", e)
-                    null
-                }
-            if (info != null) {
-                read = true
-                inodes += watchedInodes(info)
+    /**
+     * All the inodes of [each] descriptor; null when there is none, or when one could not be read: which folders it
+     * watches is then not known.
+     */
+    internal fun whole(each: List<Set<Long>?>): Set<Long>? =
+        each
+            .filterNotNull()
+            .takeIf { it.isNotEmpty() && it.size == each.size }
+            ?.flatten()
+            ?.toSet()
+
+    /** The inodes that each inotify instance of this process watches; null for one that could not be read. */
+    private fun descriptors(): List<Set<Long>?> =
+        File("/proc/self/fd").listFiles().orEmpty().filter { link(it) == INOTIFY }.map { fd ->
+            try {
+                watchedInodes(File("/proc/self/fdinfo/${fd.name}").readText())
+            } catch (e: IOException) {
+                safeLog("file watch: inotify state unreadable", e)
+                null
             }
         }
-        return inodes.takeIf { read }
-    }
 
     private fun link(fd: File): String? =
         try {

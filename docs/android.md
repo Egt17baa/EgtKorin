@@ -2651,11 +2651,18 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Como mucho 64 carpetas: el resto, y las que el sistema no deja vigilar, van a `WatchCoverage.overflow` (revisión
     cada 15 min). Recibe además el `StorageAccess` (desvío del plan): sin acceso concedido, o ilegible, no vigila nada;
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
-    retrollamadas fallidas se registran y no paran nada.
+    retrollamadas fallidas se registran, no paran nada y cuentan como pérdida.
+    Lo que la vigilancia no pudo saber nunca es «Tiempo real». En cada recorrido se comprueba, con la tabla del núcleo,
+    que las carpetas vigiladas lo siguen estando: si esa tabla (o uno de los descriptores de inotify) no se puede leer
+    tampoco al segundo intento, la vigilancia no es completa hasta que un recorrido la lea; no pide una recuperación, y
+    se vuelve a intentar en el de 15 min. Un fallo al tratar un evento, una carpeta nueva, un paso aplazado o la entrega
+    de un archivo cuenta como pérdida y pide una recuperación, como mucho una cada 15 min (reloj monótono): si falla
+    otra vez dentro de ese tiempo, la recuperación queda debida, la vigilancia no es completa, y la pide el primer
+    recorrido que llega después.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
     ráfaga larga de eventos cuenta como pérdida y pide una revisión de recuperación. Una racha falsa solo cuesta una
     revisión.
-    Pérdidas posibles (W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
+    Pérdidas posibles (W1 y W2): la ráfaga de inotify, un fallo de los de arriba, el tope del antirrebote, una
     oferta que la cola rechaza, una espera del antirrebote que termina sin sello (solo es «borrado», y no cuenta, si
     el kernel avisó `DELETE` o `MOVED_FROM` de ese nombre después de su último `CREATE`, `CLOSE_WRITE` o `MOVED_TO`;
     nada se consulta para saberlo), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
