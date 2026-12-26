@@ -609,24 +609,30 @@ struct Found {
 /// them. Empty without `marcas.json`.
 #[must_use]
 pub fn message_context(text: &str, lists: &CheckLists, limits: &CheckLimits) -> MessageContext {
-    let scan = extract_with_spans(text, lists.psl(), limits, &mut Clock::endless());
-    context_of(text, &scan, lists, limits)
+    let clock = &mut Clock::endless();
+    let scan = extract_with_spans(text, lists.psl(), limits, clock);
+    context_of(text, &scan, lists, limits, clock).unwrap_or_default()
 }
 
-/// [`message_context`] from the items of `text` already found.
+/// [`message_context`] from the items of `text` already found. `None` if `clock` runs out of time: never a part
+/// of a context.
 pub(crate) fn context_of(
     text: &str,
     scan: &Scan,
     lists: &CheckLists,
     limits: &CheckLimits,
-) -> MessageContext {
+    clock: &mut Clock,
+) -> Option<MessageContext> {
     let (extracted, spans) = (&scan.extracted, scan.spans.as_slice());
     let masked = mask(text, spans);
     let ranges: Vec<Range<usize>> = words(&masked).collect();
-    let folded: Vec<String> = ranges
-        .iter()
-        .map(|r| fold_for_match(masked.get(r.clone()).unwrap_or_default()))
-        .collect();
+    let mut folded: Vec<String> = Vec::with_capacity(ranges.len());
+    for r in &ranges {
+        if clock.step() {
+            return None;
+        }
+        folded.push(fold_for_match(masked.get(r.clone()).unwrap_or_default()));
+    }
     let word = |i: usize| masked.get(ranges[i].clone()).unwrap_or_default();
     // The number of masked spans before each word: the words of one name never cross one
     // (review m-1), so a name is never shown with a link inside it.
@@ -643,10 +649,13 @@ pub(crate) fn context_of(
     // The asks need no `marcas.json`.
     let asks = asks_of(&masked, &ranges, &folded, &segment);
     let (Some(names), Some(brands)) = (lists.brand_names(), lists.brands()) else {
-        return MessageContext::from_namings(Vec::new(), asks);
+        return Some(MessageContext::from_namings(Vec::new(), asks));
     };
     let mut found = Vec::new();
     for (i, first) in folded.iter().enumerate() {
+        if clock.step() {
+            return None;
+        }
         let Some(candidates) = names.by_first.get(first) else {
             continue;
         };
@@ -676,7 +685,7 @@ pub(crate) fn context_of(
             });
         }
     }
-    let official = official_items(text, extracted, spans, brands, lists, limits);
+    let official = official_items(text, extracted, spans, brands, lists, limits, clock)?;
     let senders = sender_of(&masked, &ranges, &folded, &found);
     let official_senders = official_sender(text, &official);
     let namings = found
@@ -697,12 +706,13 @@ pub(crate) fn context_of(
             item: f.item,
         })
         .collect();
-    MessageContext::from_namings(namings, asks)
+    Some(MessageContext::from_namings(namings, asks))
 }
 
 /// The link and domain items whose host is official of a brand ([`is_official`], never its
 /// homonyms) and in no shortener or hosting list: each names that brand, its range the item's
-/// text without its trailing punctuation (director §105.1).
+/// text without its trailing punctuation (director §105.1). Each item is read once, where it is first written: it
+/// names the same brands wherever it is. `None` if `clock` runs out of time.
 fn official_items(
     text: &str,
     extracted: &Extracted,
@@ -710,11 +720,19 @@ fn official_items(
     brands: &[Brand],
     lists: &CheckLists,
     limits: &CheckLimits,
-) -> Vec<Found> {
+    clock: &mut Clock,
+) -> Option<Vec<Found>> {
     let mut out = Vec::new();
+    let mut read = HashSet::new();
     for span in spans {
         let range = without_trailing_punctuation(text, span.range.clone());
         for &i in &span.items {
+            if !read.insert(i) {
+                continue;
+            }
+            if clock.is_late() {
+                return None;
+            }
             let Some(raw) = extracted.items.get(i) else {
                 continue;
             };
@@ -731,11 +749,7 @@ fn official_items(
                 continue;
             }
             for (brand, b) in brands.iter().enumerate() {
-                if is_official(b, &host.ascii, lists.psl())
-                    && !out
-                        .iter()
-                        .any(|f: &Found| f.brand == brand && f.item == Some(i))
-                {
+                if is_official(b, &host.ascii, lists.psl()) {
                     out.push(Found {
                         brand,
                         range: range.clone(),
@@ -746,7 +760,7 @@ fn official_items(
             }
         }
     }
-    out
+    Some(out)
 }
 
 /// `host` (ASCII) is in the shortener list, a subdomain of a hosting entry or an exact user
@@ -881,6 +895,9 @@ fn sender_of(
     let get = |r: Range<usize>| masked.get(r).unwrap_or_default();
     let colon = get(line.clone()).find(':').map(|c| line.start + c);
     let lead_in: Vec<String> = LEAD_IN.iter().map(|w| fold_for_match(w)).collect();
+    // Counted once: it is the same for every name.
+    let in_prefix = |w: &&Range<usize>| w.start >= line.start && colon.is_some_and(|c| w.start < c);
+    let is_long = words.iter().filter(in_prefix).count() > SENDER_WORDS;
     let is_sender = |f: &Found| {
         let after = get(f.range.end..trimmed.end);
         let before = get(trimmed.start..f.range.start);
@@ -904,8 +921,7 @@ fn sender_of(
         if f.range.end > colon {
             return false;
         }
-        let in_prefix = |w: &&Range<usize>| w.start >= line.start && w.start < colon;
-        if words.iter().filter(in_prefix).count() > SENDER_WORDS {
+        if is_long {
             return false;
         }
         if f.cased {
@@ -1126,3 +1142,7 @@ impl MessageAnalyzer for AsksAction {
         out.signal(SignalCode::AsksAction, first.code());
     }
 }
+
+#[cfg(test)]
+#[path = "message_tests.rs"]
+mod tests;

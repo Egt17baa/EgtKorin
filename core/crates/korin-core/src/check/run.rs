@@ -49,8 +49,8 @@
 //!   (`check::inside`) has its own card after all the others, with its scheme and its host and every signal
 //!   but the one of `http`; or it is a doubt. It is looked at once everything else has been said, and takes
 //!   no doubt away.
-//! - **Deadline.** It is looked at while the text is searched and judged, before each item and each
-//!   other reading, and at the end. Once it has passed, the search stops, every item left is
+//! - **Deadline.** It is looked at while the text is searched and judged, in the context of the message, before
+//!   each item and each other reading, and at the end. Once it has passed, the search stops, every item left is
 //!   reported unchecked with [`IssueCode::TimeLimit`], and the report gets
 //!   [`IssueCode::TimeLimit`] too. (What a QR code is, at most [`CheckLimits::qr_bytes`], is found
 //!   without looking at it.)
@@ -201,7 +201,11 @@ pub fn check_text(
     let mut clock = Clock::until(deadline);
     let mut scan = extract_with_spans(text, lists.psl(), limits, &mut clock);
     // Past the deadline no item is read, so the context says nothing.
-    let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
+    let msg = if clock.is_late() {
+        None
+    } else {
+        context_of(text, &scan, lists, limits, &mut clock)
+    };
     scan.look_inside(text, false, lists.psl(), limits, &mut clock);
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
     let received = Received {

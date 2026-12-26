@@ -1320,7 +1320,8 @@ bytes UTF-8.
 El plazo de `budgetMs` (1..=600 000; la app da **3 000 ms**) empieza **al entrar** en
 `nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Lo miran, con un solo
 reloj, la búsqueda de enlaces, la unión de los saltos de línea, la puerta (cada 256 pasos: un texto corto se
-lee entero aunque el plazo haya pasado, y sus elementos se muestran), cada elemento, cada otra lectura de un
+lee entero aunque el plazo haya pasado, y sus elementos se muestran), el contexto del mensaje (sus palabras, los
+nombres de marcas y cada elemento; si no da tiempo no hay contexto, nunca una parte), cada elemento, cada otra lectura de un
 nombre, la búsqueda en lo que un QR oculta por si es una contraseña y la última red (tras todo lo demás,
 para no quitar tiempo a las tarjetas) y el final. Cuando ha pasado, lo que queda de texto no se lee, los
 elementos que quedan salen sin comprobar con `time_limit`, y el informe también lleva `time_limit`: nunca es completo. `more` no cuenta lo

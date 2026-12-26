@@ -400,6 +400,62 @@ fn the_work_grows_as_the_text_does() {
     }
 }
 
+/// A domain that is written again is not asked again to every brand: with eight times the text and eight times the
+/// domains of the brands, the work is some eight times as much, never sixty-four.
+#[test]
+fn a_repeated_domain_is_asked_to_the_brands_once() {
+    const SIZE: usize = 16 * 1024;
+    const BRANDS: usize = 128;
+    let with_brands = |count: usize| {
+        let brand = |i: usize| {
+            let domains: Vec<String> = (0..8).map(|n| format!("\"d{n}.marca{i}.test\"")).collect();
+            let domains = domains.join(",");
+            format!(r#"{{"id":"marca{i}","tokens":["marca{i}"],"domains":[{domains}]}}"#)
+        };
+        let brands: Vec<String> = (0..count).map(brand).collect();
+        let brands = format!(r#"{{"version":1,"brands":[{}]}}"#, brands.join(","));
+        let data = Data {
+            brands: brands.into_bytes(),
+            ..Data::default()
+        };
+        let lists = data.load();
+        assert!(lists.missing().is_empty(), "{:?}", lists.missing());
+        lists
+    };
+    let few = with_brands(BRANDS / check_growth::TIMES as usize);
+    let many = with_brands(BRANDS);
+    assert_grows_as_the_text(
+        "a.test",
+        SIZE,
+        |bytes| "a.test ".repeat(bytes / 7),
+        |text| {
+            let lists = if text.len() > SIZE / 2 { &many } else { &few };
+            let _ = check_text(lists, text, later(), &CheckLimits::default());
+        },
+    );
+}
+
+/// The name of a brand, again and again before a colon: whether one is the sender costs the same however many they
+/// are.
+#[test]
+fn a_repeated_name_grows_as_the_text_does() {
+    let brands = r#"{"version":1,"brands":[{"id":"zot","tokens":["zot"],"domains":["zot.test"],"names":["Zot"]}]}"#;
+    let data = Data {
+        brands: brands.as_bytes().to_vec(),
+        ..Data::default()
+    };
+    let lists = data.load();
+    assert!(lists.missing().is_empty(), "{:?}", lists.missing());
+    assert_grows_as_the_text(
+        "Zot",
+        64 * 1024 - 1,
+        |bytes| format!("{}:", "Zot ".repeat(bytes / 4)),
+        |text| {
+            let _ = check_text(&lists, text, later(), &CheckLimits::default());
+        },
+    );
+}
+
 /// The search for links looks at the clock too: once the time has passed it stops, and says so.
 #[test]
 fn the_search_stops_at_the_deadline() {
