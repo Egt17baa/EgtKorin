@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.filter
 
+import android.app.Notification
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
@@ -21,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -80,6 +83,32 @@ class ServiceLifecycleTest {
             val stored = graph.settings.settings.first()
             assertFalse(stored.filterEnabled)
         }
+
+    /**
+     * «VPN siempre activa» and the boot receiver may both start the service: nothing changes at the second start, so
+     * nobody posts the notice again after it.
+     */
+    @Test
+    fun `a second start keeps what is known of private DNS in the notice`() {
+        val app = RuntimeEnvironment.getApplication() as EgtKorinApplication
+        val status = app.graph.filterStatus
+        for ((bypass, text) in listOf(
+            StrictPrivateDns.YES to R.string.filter_private_dns,
+            StrictPrivateDns.UNKNOWN to R.string.state_failed,
+        )) {
+            val service = Robolectric.buildService(EgtKorinVpnService::class.java).create()
+            service.startCommand(0, 1)
+            // The status is another's: what the first start still does in the background changes none of it.
+            status.claim(Any(), FilterState.Active(emptySet()))
+            status.privateDnsBypass.value = bypass
+
+            service.startCommand(0, 2)
+
+            val notice = shadowOf(service.get()).lastForegroundNotification
+            assertEquals("$bypass", app.getString(text), notice.extras.getString(Notification.EXTRA_TEXT))
+            service.destroy()
+        }
+    }
 
     /**
      * Spec Plan 5b §6 M10, third bullet: an instance asked to stop that never ends (its teardown, which would relaunch
