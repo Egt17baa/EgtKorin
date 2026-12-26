@@ -769,13 +769,20 @@ fn readings_of(value: &str) -> BTreeSet<String> {
 /// breaks in it are dropped, and the host is after the last `@`.
 fn opened_by(text: &str) -> Option<String> {
     let text = text.trim_matches(|c| c <= ' ').replace(is_a_break, "");
-    let rest = text.strip_prefix("https://")?;
-    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let authority = authority_of(&text)?;
     let host = authority.rsplit('@').next()?;
     let port = host.rfind(':').filter(|at| !host[*at..].contains(']'));
     let (host, port) = host.split_at(port.unwrap_or(host.len()));
     let is_port = port.chars().skip(1).all(|c| c.is_ascii_digit());
     is_port.then(|| host.to_string())
+}
+
+/// What is between the `//` of an address and the next sign that ends it. The page is `https`, so is one with no
+/// scheme.
+fn authority_of(text: &str) -> Option<&str> {
+    let heads = ["https://", "http://", "//"];
+    let rest = heads.iter().find_map(|head| text.strip_prefix(head))?;
+    rest.split(['/', '\\', '?', '#']).next()
 }
 
 fn is_a_break(c: char) -> bool {
@@ -786,9 +793,8 @@ fn is_a_break(c: char) -> bool {
 /// also if no blank is in it (`b.test\u{1F45F}www.c.test+`). `docs/formats.md` says so.
 fn is_known_limit(value: &str) -> bool {
     let signs = (0..3).fold(value.to_string(), |text, _| read_once(&text));
-    let rest = signs.strip_prefix("https://").unwrap_or(&signs);
-    let authority = rest.split(['/', '\\', '?', '#']).next();
-    let authority = authority.unwrap_or_default().trim_end_matches(' ');
+    let authority = authority_of(&signs).unwrap_or_default();
+    let authority = authority.trim_end_matches(' ');
     authority.ends_with('+') && !authority.contains('@')
 }
 
@@ -826,8 +832,8 @@ fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> 
     })
 }
 
-/// `count` addresses inside a link, in its query and in its fragment, made of a site, what may be between it and
-/// another host, that host, and blanks at the end. Gives the hosts that open and that a complete report hides.
+/// `count` addresses inside a link, in its query, in its fragment and after a `/`, made of a scheme, a site, what may be between it and
+/// another host, that host, and blanks at the end, escaped one to three times. Gives the hosts that open and that a complete report hides.
 fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
     const SITES: [&str; 5] = ["", "b.test", "www.b.test", "1.2.3.5", "tienda"];
     const BETWEEN: [&str; 15] = [
@@ -859,7 +865,24 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         "%C3%B1u.test",
         "x.c.test%0Awww.d.test",
     ];
-    const ENDS: [&str; 8] = ["", "+", "+++", "+%20", "%20+", "%2B", "%20", "+%23hola"];
+    const ENDS: [&str; 13] = [
+        "",
+        "+",
+        "+++",
+        "+%20",
+        "%20+",
+        "%2B",
+        "%20",
+        "+%23hola",
+        "%01+",
+        "%C2%AD+",
+        "%E2%80%8B+",
+        ":+",
+        ".+",
+    ];
+    // An address with no scheme is one only just after a `=`.
+    const HEADS: [&str; 3] = ["https%3A%2F%2F", "http%3A%2F%2F", "%2F%2F"];
+    const PLACES: [&str; 6] = ["r?u=", "r?x=1&u=", "r#u=", "r#", "", "r/"];
     let clean = lists([]);
     let mut state = seed;
     let mut pick = |below: usize| {
@@ -875,12 +898,13 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
             value += BETWEEN[pick(BETWEEN.len())];
             value += HOSTS[pick(HOSTS.len())];
         }
-        value = format!("https%3A%2F%2F{value}{}", ENDS[pick(ENDS.len())]);
-        if pick(3) == 0 {
+        let place = PLACES[pick(PLACES.len())];
+        let heads = if place.ends_with('=') { 3 } else { 2 };
+        value = format!("{}{value}{}", HEADS[pick(heads)], ENDS[pick(ENDS.len())]);
+        for _ in 0..pick(3) {
             value = value.replace('%', "%25").replace('+', "%2B");
         }
-        let place = ["?u=", "?x=1&u=", "#u=", "#"][pick(4)];
-        let link = format!("https://banco.test/r{place}{value}");
+        let link = format!("https://banco.test/{place}{value}");
         let as_code = check_qr(
             &clean,
             &link,
