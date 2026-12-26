@@ -1,7 +1,6 @@
 # Pendientes del Plan 5a (cierre de la Tarea 17)
 
-Hallazgos de las auditorías de la Tarea 17 (`docs/superpowers/handoff/sdd-plan-5a/auditorias/`: `rust.md`,
-`android-seguridad.md`, `dependencias.md`, y el dictamen
+Hallazgos de las auditorías de la Tarea 17 (`rust.md`, `android-seguridad.md`, `dependencias.md`, y el dictamen
 `docs/legal/dictamenes/2026-12-09-textos-del-antivirus-de-apps.md`) y de las revisiones de la ronda de arreglos 17c
 que **no** se corrigen en el Plan 5a. Decisión del titular: todo plan, paso y comprobación se hace antes de la V1 y la
 PR a `main` es lo último; por eso «pendiente» aquí no significa «quizá», sino «en el Plan 5b o en el 6, antes de la

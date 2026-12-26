@@ -28,7 +28,7 @@ escribir el Plan 3 (app Android).
 - Cabecera con acceso a ajustes y «último análisis» en la tarjeta del escudo (spec §7): no están en el Plan 3.
 
 ## Para el Plan 4+
-Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (`docs/superpowers/handoff/sdd-plan-3/auditorias/` (cripto, rust, deps y revisiones 8a/8b)) y de la revisión de la Tarea 8a que no se corrigieron en 8a/8b. Una línea por hallazgo: ID, fichero, arreglo propuesto.
+Hallazgos menores de la auditoría de la Tarea 8 del Plan 3 (cripto, rust, deps y revisiones 8a/8b) y de la revisión de la Tarea 8a que no se corrigieron en 8a/8b. Una línea por hallazgo: ID, fichero, arreglo propuesto.
 
 - DEP-001 — `android/gradle/verification-metadata.xml` (`verify-signatures=false`, 604 sha256 TOFU) — activar verificación de firmas PGP con `trusted-keys` curadas (androidx, Kotlin/JetBrains, Google) o contrastar cada diff de `verification-metadata.yml` con una segunda fuente. **Obligatorio antes de la primera versión publicada (Plan 6).**
 - DEP-003 (resto) — `.github/workflows/android.yml` — escaneo de vulnerabilidades de Gradle (OWASP dependency-check u OSV-Scanner sobre `releaseRuntimeClasspath`); necesita clave de NVD o usar OSV. `cargo deny check` completo ya corre en cada push (`core.yml`).

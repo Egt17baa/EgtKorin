@@ -1,6 +1,6 @@
 # Pendientes del Plan 4 (revisión de seguridad de la Tarea 12)
 
-Hallazgos de las auditorías de la Tarea 12 (`docs/superpowers/handoff/sdd-plan-4/auditorias/task-12-audit-*.md`) que
+Hallazgos de las auditorías de la Tarea 12 (cripto, dependencias y Rust) que
 **no** se corrigen en la ronda de arreglos, con su motivo y el plan que los recoge. Los que sí se corrigieron
 (CRY-007, 008, 009, 010, 012, 014, 015; I1, M1, M3, M4, M9 de Rust) no figuran aquí. Una línea por hallazgo:
 ID, qué es, motivo del aplazamiento, plan de destino.
@@ -103,7 +103,7 @@ su commit, y lo que queda tiene un plan en `docs/superpowers/plans/2026-12-09-pe
   desarrollo, que no participa en `cargo ndk build -p korin-jni`). Los pasos nuevos de `release.yml` solo se
   ejercitan en una ejecución real del flujo (ensayo con push a rama).
 
-## Revisión final del Plan 4 (`docs/superpowers/handoff/sdd-plan-4/auditorias/final-review.md`)
+## Revisión final del Plan 4
 
 Corregidos en la ronda final: I1, I2, I3, I4, I5 (prueba en el emulador; la verifica CI), I7, M1, M2, M3, M4, M5, M6.
 Aplazados, con su motivo y destino:

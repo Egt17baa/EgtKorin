@@ -844,7 +844,7 @@ impl FilterHandle { pub fn update(&self, engine: DnsEngine, cfg: FilterConfig) -
 ### Task 15: Deuda en Kotlin (listas por ruta, N4, `PrivateDnsMonitor` A–E)
 
 **Spec:** §2.7; pendientes del Plan 4: M7 de la revisión final, N4, y los menores A–E de
-`docs/superpowers/handoff/sdd-plan-4/auditorias/followup3-rereview.md` (orden de publicación, `start()`,
+la última revisión de sus arreglos (orden de publicación, `start()`,
 coste, pruebas, documentación). Cualquier momento tras la Tarea 2.
 
 **Ficheros:** `lists/ListsUpdater.kt` (`fill`, `reuse`), `lists/PointerRecovery.kt`,
@@ -899,8 +899,8 @@ terceros ni malware real.
 
 ### Task 17: Revisión de seguridad y legal del Plan 5a
 
-Como la Tarea 12 del Plan 4: auditorías de solo lectura en paralelo, informes en
-`docs/superpowers/handoff/sdd-plan-5a/auditorias/`:
+Como la Tarea 12 del Plan 4: auditorías de solo lectura en paralelo, informes en papeles de
+trabajo (en la historia de git):
 - Doctor Rust (`revisar-codigo-rust` + `unsafe-ffi` + `seguridad-cripto-rust`) sobre `scan::app`, el
   registro de contextos y los puntos JNI nuevos, con fuzzing largo (`fuzz_seconds` 600 en
   `jni_scan_app`, `zip_walk`, `dex`, `forwarder_ops`);

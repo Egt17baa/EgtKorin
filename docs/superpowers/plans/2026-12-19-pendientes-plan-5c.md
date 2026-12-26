@@ -24,6 +24,11 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-09 | Avisos por permisos poderosos: faltan «app de SMS predeterminada» y «declara un servicio de VPN». Solo combinados con otras señales, como «Precaución» y con su motivo | petición del titular, 2026-12-20 | Plan (ii) |
 | 5CP-10 | El resultado de un archivo de un formato que EgtKorin no conoce dice qué se ha comparado de él; con el de los archivos de más de 256 MiB, en un solo diseño. Antes se mide con archivos corrientes: ninguno puede pasar de completo a parcial | R-123; decisión del proyecto, 2026-12-26 | V1 |
 | 5CP-11 | La regla de la doble extensión reconoce más nombres, sin avisos nuevos en los nombres corrientes | REN-M1; decisión del proyecto, 2026-12-26 | V1 |
+| 5CP-12 | Una prueba común de la frontera entre el motor, la app y la pantalla: se pone roja si el motor añade un estado que la app no conoce | cierre del Plan 5b | V1 |
+| 5CP-13 | La matriz del tiempo real termina en verde por sí sola en las cinco versiones cuando no hay ningún fallo | cierre del Plan 5b | V1 |
+| 5CP-14 | La prueba de estrés, repetida en la versión candidata a V1, y el pico de memoria del análisis de archivos, medido | cierre del Plan 5b | V1 |
+| 5CP-15 | La comprobación de que el código no abre ningún socket que escuche reconoce más formas de escribirlo, con una prueba por cada una. Hoy la app no abre ninguno | auditoría Android del Plan 5b (CRY-026) | V1 |
+| 5CP-16 | `release.yml` repite en el APK que publica la comprobación de que no lleva los ganchos de prueba de la app, que hoy hace `android.yml` | auditoría Android del Plan 5b (CRY-027) | V1 |
 
 ## 2. Después de la V1 o sin prisa
 
@@ -33,6 +38,7 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-21 | Declaraciones de datos de la tienda para la cámara: lo que ve se usa en memoria, no se guarda ni se envía | Tarea 21b | Plan 6 |
 | 5CP-22 | Archivos ZIP de hasta 4 GiB analizados por dentro, sin acaparar la memoria, el procesador ni la batería: de uno en uno, los grandes con el móvil cargando, sin repetir un archivo que no ha cambiado, y medido en un móvil real | decisión del titular, 2026-12-22 | Plan 6 |
 | 5CP-23 | `AnalyzerClientTest.qr_read_releases_idle_analyzer` falló una vez de 2 562 con la máquina muy cargada. Espera 300 ms fijos; la causa no está demostrada | puerta local, 2026-12-22 | Plan 6 |
+| 5CP-24 | Una prueba de que `lists.yml` pasa `data/hashes-allow.txt` a la compilación de las listas | revisión de la Tarea 2 del Plan 4 | Plan 6 |
 
 ## 3. En el móvil del titular (D1)
 
