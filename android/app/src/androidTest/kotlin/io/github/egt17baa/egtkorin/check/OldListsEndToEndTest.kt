@@ -3,12 +3,14 @@
 package io.github.egt17baa.egtkorin.check
 
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.KorinNative
+import io.github.egt17baa.egtkorin.files.TestDocumentsProvider
 import io.github.egt17baa.egtkorin.filter.E2e
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,7 +27,8 @@ import kotlin.math.abs
 /**
  * The old side, end to end (Plan 5c Task 24 Step 1b; Invariant 1), in two ways: the same lists dated 8 days back by the
  * store's own pointer, no clock touched, and the same link (it catches a checker wired to a constant «up to date»); and
- * a result left on the screen while the phone's own clock goes 8 days on, which must not still be there as it was.
+ * a result left on the screen while the phone's own clock goes 8 days on, which must not still be there as it was. With
+ * the clock there, a harmless file shared to the app is not «Sin coincidencias» either.
  */
 @RunWith(AndroidJUnit4::class)
 class OldListsEndToEndTest {
@@ -33,6 +36,9 @@ class OldListsEndToEndTest {
     private val lists = E2eCheckLists((context.applicationContext as EgtKorinApplication).graph)
     private val clock = PhoneClock()
     private val ui by lazy { CheckUi(row.methodName) }
+
+    /** A document was put in the test's provider. */
+    private var shared = false
 
     @get:Rule
     val row = TestName()
@@ -46,6 +52,7 @@ class OldListsEndToEndTest {
                 ui.close()
             } finally {
                 lists.restore()
+                if (shared) documents(TestDocumentsProvider.METHOD_RESET)
             }
         }
     }
@@ -79,17 +86,55 @@ class OldListsEndToEndTest {
             lists.assertTestListsCurrent()
             ui.openChecker()
             ui.assertHeading(R.string.check_level_no_match, ui.check(CheckEndToEndTest.CLEAN))
+            // The control: the same file is «Sin coincidencias» today, so what follows is only the age of the lists.
+            assertShared(R.string.files_verdict_no_match, R.string.files_no_match_note)
             ui.leaveChecker()
             clock.forward(OLD_DAYS)
             ui.openCard()
             assertAged(ui.awaitAnswer())
+            assertShared(R.string.files_verdict_partial, R.string.check_lists_old)
             // The clock is right again: the doubt stays until the person checks again.
             ui.leaveChecker()
             clock.restore()
             ui.openCard()
             assertAged(ui.awaitAnswer())
         }
-        passed("the result kept is unchecked $OLD_DAYS days later")
+        passed("the result kept is unchecked $OLD_DAYS days later, and a file shared then is partial")
+    }
+
+    /**
+     * A plain text file of the test APK's provider shared to the app, over the screen that is in front: its card says
+     * [title] and [note], and of the two titles only that one. Then the share is closed, and that screen is back.
+     */
+    private fun assertShared(
+        title: Int,
+        note: Int,
+    ) {
+        shared = true
+        documents(TestDocumentsProvider.METHOD_PUT) {
+            putByteArray(TestDocumentsProvider.EXTRA_BYTES, "EgtKorin e2e: plain text".toByteArray())
+        }
+        documents(TestDocumentsProvider.METHOD_GRANT) {
+            putString(TestDocumentsProvider.EXTRA_PACKAGE, context.packageName)
+        }
+        val stream = TestDocumentsProvider.uriOf(DOCUMENT)
+        startActivity(
+            "-a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM $stream " +
+                "-n ${CheckEndToEndTest.SHARE}",
+        )
+        val titles = listOf(R.string.files_verdict_no_match, R.string.files_verdict_partial).map { ui.string(it) }
+        ui.find("the shared file's verdict", CheckUi.ANSWER_MS) { it.text in titles }
+        val texts = ui.texts()
+        assertEquals("the shared file's verdict: $texts", listOf(ui.string(title)), texts.filter { it in titles })
+        assertTrue("what is under it: $texts", ui.string(note) in texts)
+        ui.click("the share's way back") { it.text == "‹ " + ui.string(R.string.navigate_back) }
+    }
+
+    private fun documents(
+        method: String,
+        extras: Bundle.() -> Unit = {},
+    ) {
+        context.contentResolver.call(TestDocumentsProvider.AUTHORITY, method, DOCUMENT, Bundle().apply(extras))
     }
 
     private fun assertAged(texts: List<String>) {
@@ -110,6 +155,7 @@ class OldListsEndToEndTest {
 
     private companion object {
         const val OLD_DAYS = 8L
+        const val DOCUMENT = "doc-old-lists.txt"
         val SDK = Build.VERSION.SDK_INT
     }
 }
