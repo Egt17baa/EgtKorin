@@ -361,6 +361,7 @@ private fun appDetailSources(graph: AppGraph) =
         cancelAlert = graph.appAlerts::cancel,
         scan = { names, force -> graph.appScanner.scanPackages(names, force) },
         clock = System::currentTimeMillis,
+        hashListAt = graph.hashListAt(),
         knownMatchSources = { hashSources(graph.listsStore.active()) },
     )
 

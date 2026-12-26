@@ -41,6 +41,8 @@ fun AppListScreen(
 ) {
     SubScreen(stringResource(R.string.apps_open_list), actions.onBack) {
         if (!state.enabled) item { NoticeCard(stringResource(R.string.apps_stale_results)) }
+        val gap = state.listGap.takeIf { !state.unreadable }
+        if (gap != null) item { NoticeCard(stringResource(listGapText(gap))) }
         if (!state.unreadable && state.listsOld) item { NoticeCard(stringResource(R.string.check_lists_old)) }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.apps_list_unreadable)) }
         val empty = state.main.isEmpty() && state.system.isEmpty()

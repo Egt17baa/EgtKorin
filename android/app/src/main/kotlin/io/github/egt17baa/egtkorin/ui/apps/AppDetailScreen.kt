@@ -143,7 +143,7 @@ private fun VerdictCard(
     }
 }
 
-/** The level of an app that was analysed and matches nothing, with its reasons; and that its hash list is old. */
+/** The level of an app that matches nothing, what its hash list does not back, and the reasons of the level. */
 @Composable
 private fun LevelVerdict(
     state: AppDetailState,
@@ -153,6 +153,7 @@ private fun LevelVerdict(
     val title = stringResource(verdictTitle(appRow(row, null)))
     val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
     Heading(listOfNotNull(title, partial).joinToString(" · "))
+    state.listGap?.let { Body(stringResource(listGapText(it)), GlassLevel.Medium) }
     if (state.listsOld) Body(stringResource(R.string.check_lists_old), GlassLevel.Medium)
     row.reasons
         .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }

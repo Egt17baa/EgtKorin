@@ -2482,6 +2482,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Solo se añade la línea**, una vez, en los resultados de archivos (justo antes de la cuenta), en la lista de apps
     (arriba) y en la ficha de una app (bajo el título; no en una coincidencia ni en un análisis fallido). El nivel de
     una app no cambia: sale de lo que la app declara, no de la lista.
+  - **Sin lista, o comparada con otra** (`AppsListGap`): si no hay instalada una lista de hashes, o si la app se comparó
+    con una que no es la instalada, lo dicen la ficha de la app (bajo el nivel, que no cambia) y la lista de apps (una
+    vez, arriba), con las mismas frases que el escudo.
   - **No cambia nunca:** «Coincide con malware conocido», «Riesgo», «No se pudo analizar» y «Leído vacío» conservan su
     título. Los botones, los avisos, la cola, las filas guardadas, el escudo y `protects` no saben de esto; el escudo
     tiene su propia línea para la edad de las listas.

@@ -57,7 +57,7 @@ class AppListScreenTest {
                 row("com.android.s", "Ajustes", AppVerdict.HIGH, system = true),
                 row("com.example.f", "Mapas", AppVerdict.LOW, status = ScanStatus.FAILED),
             )
-        show(AppListState(loaded = true, enabled = true, main = sortRows(rows), system = emptyList()))
+        show(AppListState(loaded = true, main = sortRows(rows), hashListAt = LIST_AT, nowMs = LIST_AT * 1000))
 
         rule
             .onNodeWithContentDescription("Cartera", substring = true)
@@ -89,7 +89,7 @@ class AppListScreenTest {
                 row("com.example.h", "Hashed", AppVerdict.KNOWN_MALWARE, status = ScanStatus.HASHED),
                 row("com.example.c", "Complete", AppVerdict.LOW),
             )
-        show(AppListState(loaded = true, enabled = true, main = sortRows(rows), system = emptyList()))
+        show(AppListState(loaded = true, main = sortRows(rows), hashListAt = LIST_AT, nowMs = LIST_AT * 1000))
 
         rule
             .onNodeWithContentDescription("Hashed", substring = true)

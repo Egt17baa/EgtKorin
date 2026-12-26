@@ -152,6 +152,7 @@ class AppsAgeingTest {
                         cancelAlert = {},
                         scan = { _, _ -> 0 },
                         clock = { now },
+                        hashListAt = flowOf(LIST_AT),
                     ),
                     dispatcher,
                 )

@@ -103,13 +103,23 @@ data class AppsModuleState(
      * now ([AppsListGap.NOT_REMATCHED]): no app is known to be compared with the list of now.
      */
     val listGap: AppsListGap?
-        get() =
-            when {
-                hashListAt == null -> AppsListGap.NO_HASH_LIST
-                rowListTimes.any { it != hashListAt } -> AppsListGap.NOT_REMATCHED
-                else -> null
-            }
+        get() = listGap(hashListAt, rowListTimes)
 }
+
+/** The gap of rows compared with the lists of [rowListTimes] while the one installed now is of [hashListAt]. */
+internal fun listGap(
+    hashListAt: Long?,
+    rowListTimes: Set<Long?>,
+): AppsListGap? =
+    when {
+        hashListAt == null -> AppsListGap.NO_HASH_LIST
+        rowListTimes.any { it != hashListAt } -> AppsListGap.NOT_REMATCHED
+        else -> null
+    }
+
+/** The lists that [rows] were compared with; a FAILED row was with none, and its own text says so. */
+internal fun rowListTimes(rows: List<AppScanResultEntity>): Set<Long?> =
+    rows.filter { it.status != ScanStatus.FAILED }.map { it.hashesListAtUnix }.toSet()
 
 /** Where [appsModule] reads from (the app graph's flows; tests pass their own). */
 @Suppress("LongParameterList") // The eight sources of decisions C3, by name.
@@ -208,7 +218,7 @@ private fun stored(
             high = standing.count { s -> s == AlertKind.HIGH_RISK },
             failed = failed,
             unreadable = false,
-            rowListTimes = rows.filter { r -> r.status != ScanStatus.FAILED }.map { r -> r.hashesListAtUnix }.toSet(),
+            rowListTimes = rowListTimes(rows),
         )
     }
 }

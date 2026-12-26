@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -64,6 +65,8 @@ class AppDetailSources(
     /** `appScanner.scanPackages(names, force)`. */
     val scan: suspend (Collection<String>, Boolean) -> Int,
     val clock: () -> Long,
+    /** `AppGraph.hashListAt()`: the date of the hash list installed now; null or a failure: none or unknown. */
+    val hashListAt: Flow<Long?>,
     /**
      * `hashSources(listsStore.active())`: the installed hash list's generation and the sources its signed manifest
      * names (Task 23b, M-4); reads a file, never on the main thread; a failure is none known.
@@ -127,6 +130,10 @@ data class AppDetailState(
      * ([listsOld]). 0, not asked yet: that age is not known, never current.
      */
     val nowMs: Long = 0,
+    /** `generated_at` of the hash list installed now; null: none, or it cannot be read. */
+    val hashListAt: Long? = null,
+    /** [hashListAt] has been read, or its read failed: before that nothing is said of it. */
+    val hashListRead: Boolean = false,
 ) {
     private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
 
@@ -139,6 +146,17 @@ data class AppDetailState(
         get() =
             row != null && !known && row.status != ScanStatus.FAILED && row.failure != ScanFailure.NO_HASH_LIST &&
                 ListsAge.isStale(row.hashesListAtUnix, nowMs)
+
+    /**
+     * There is no hash list, or the app was compared with another one than the installed: one line under the level,
+     * which stays. Never on a known match or a failed analysis, nor beside the text that there was no list.
+     */
+    val listGap: AppsListGap?
+        get() {
+            val level = row?.takeIf { hashListRead && !known && it.status != ScanStatus.FAILED } ?: return null
+            val said = hashListAt == null && level.failure == ScanFailure.NO_HASH_LIST
+            return if (said) null else listGap(hashListAt, setOf(level.hashesListAtUnix))
+        }
 
     /** A failed analysis is not rated, whatever verdict was stored before (decisions D11). */
     private val rated: Boolean
@@ -225,6 +243,11 @@ class AppDetailViewModel(
         reading =
             scope.launch {
                 launch { readExtras(packageName, trackers = true) }
+                launch {
+                    sources.hashListAt.unknownWhileFailing(log, "hash list").collect { at ->
+                        update(packageName) { it.copy(hashListAt = at, hashListRead = true) }
+                    }
+                }
                 combine(sources.row(packageName), sources.trust, sources.settings) { row, trust, settings ->
                     Triple(row, trust.firstOrNull { it.packageName == packageName }, settings.appScanEnabled)
                 }.retryWithBackoff { e ->

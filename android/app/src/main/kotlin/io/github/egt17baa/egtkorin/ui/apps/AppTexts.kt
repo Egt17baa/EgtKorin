@@ -63,6 +63,13 @@ internal fun rootSignalText(signal: RootSignal): Int =
         RootSignal.DEBUGGABLE_BUILD -> R.string.apps_root_signal_debuggable_build
     }
 
+/** Why a level says nothing of a comparison with the known-malware list of now: the shield's own sentences. */
+internal fun listGapText(gap: AppsListGap): Int =
+    when (gap) {
+        AppsListGap.NO_HASH_LIST -> R.string.apps_shield_no_hash_list
+        AppsListGap.NOT_REMATCHED -> R.string.apps_shield_not_rematched
+    }
+
 /** The root banner's text, or null with no signal: nothing is ever said about a phone with no hint. */
 @Composable
 fun rootBannerText(signals: Set<RootSignal>): String? {

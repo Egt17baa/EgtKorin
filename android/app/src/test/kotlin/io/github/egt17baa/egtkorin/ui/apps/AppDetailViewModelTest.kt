@@ -35,6 +35,7 @@ class AppDetailViewModelTest {
     private val rows = MutableStateFlow<Map<String, AppScanResultEntity>>(emptyMap())
     private val trust = MutableStateFlow<List<TrustedAppEntity>>(emptyList())
     private val settings = MutableStateFlow(Settings(appScanEnabled = true))
+    private val hashListAt = MutableStateFlow<Long?>(LIST_AT)
     private val calls = mutableListOf<String>()
     private val log = RecordingLog()
     private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
@@ -81,6 +82,7 @@ class AppDetailViewModelTest {
                     names.size
                 },
                 clock = { 77 },
+                hashListAt = hashListAt,
             ),
             dispatcher = StandardTestDispatcher(testScheduler),
             log = log,
@@ -406,6 +408,7 @@ class AppDetailViewModelTest {
                         cancelAlert = {},
                         scan = { _, _ -> 0 },
                         clock = { 0 },
+                        hashListAt = hashListAt,
                     ),
                     dispatcher = StandardTestDispatcher(testScheduler),
                     log = log,

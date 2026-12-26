@@ -90,6 +90,7 @@ class AppContentTest {
                     0
                 },
                 clock = { now },
+                hashListAt = flowOf(LIST_AT),
             ),
             dispatcher = Dispatchers.Unconfined,
         )

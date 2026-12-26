@@ -128,7 +128,13 @@ data class AppListState(
     val hashListAt: Long? = null,
     /** The clock, asked when the screen becomes visible and every minute while it is; 0: not asked yet. */
     val nowMs: Long = 0,
+    /** The `hashesListAtUnix` of the rows not FAILED: the lists they were compared with. */
+    val rowListTimes: Set<Long?> = emptySet(),
 ) {
+    /** There is no hash list, or some row was compared with another one than the installed: said once, above. */
+    val listGap: AppsListGap?
+        get() = if (main.isEmpty() && system.isEmpty()) null else listGap(hashListAt, rowListTimes)
+
     /** There is some stored row and the installed hash list is old, or dated after the clock: said once, above. */
     val listsOld: Boolean
         get() = (main.isNotEmpty() || system.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
@@ -187,6 +193,7 @@ class AppListViewModel(
             system = sections.system,
             hashListAt = hashListAt,
             nowMs = clock(),
+            rowListTimes = rowListTimes(rows),
         )
     }
 
