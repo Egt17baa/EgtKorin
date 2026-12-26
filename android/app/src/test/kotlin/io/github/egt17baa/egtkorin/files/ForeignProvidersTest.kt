@@ -238,6 +238,21 @@ class ForeignProvidersTest {
         assertEquals(theirs, asked())
     }
 
+    /** A value that is not given is none, never a zero. */
+    @Test
+    fun the_size_and_the_date_of_a_document_are_what_its_provider_gives() {
+        val size = OpenableColumns.SIZE
+        val date = DocumentsContract.Document.COLUMN_LAST_MODIFIED
+
+        fun mark(cursor: MatrixCursor?) = AndroidDocumentCalls(door { cursor }).mark(DOCUMENT, CancellationSignal())
+        assertEquals(DocumentMark(7, 9), mark(MatrixCursor(arrayOf(date, size)).apply { addRow(arrayOf(9, 7)) }))
+        val undated = MatrixCursor(arrayOf(size, date)).apply { addRow(arrayOf<Any?>(7, null)) }
+        assertEquals(DocumentMark(7, null), mark(undated))
+        assertEquals(DocumentMark(null, 9), mark(MatrixCursor(arrayOf(date)).apply { addRow(arrayOf(9)) }))
+        assertEquals("no row", DocumentMark(null, null), mark(MatrixCursor(arrayOf(size, date))))
+        assertEquals("no cursor", DocumentMark(null, null), mark(null))
+    }
+
     // --- What is left inside a provider ---
 
     /** A write, or a delete, whose caller stopped waiting is inside its provider until it returns, whatever it does. */

@@ -34,6 +34,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.DocumentCalls
 import io.github.egt17baa.egtkorin.files.DocumentFacts
+import io.github.egt17baa.egtkorin.files.DocumentMark
 import io.github.egt17baa.egtkorin.files.FileDecision
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
@@ -495,6 +496,11 @@ private object NoCalls : DocumentCalls {
         uri: Uri,
         signal: CancellationSignal,
     ): Boolean = error("never called")
+
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark = error("never called")
 
     override fun delete(
         uri: Uri,

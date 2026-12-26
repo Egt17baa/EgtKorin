@@ -187,6 +187,9 @@ class PickedScans internal constructor(
         /** The row that holds it. */
         var row: String? = null
 
+        /** The document's size and date before the copy that is held was opened; null if not known. */
+        var before: DocumentMark? = null
+
         /** Its answer is known, and its notice kept or not. */
         var over = false
     }
@@ -256,7 +259,7 @@ class PickedScans internal constructor(
         val caller = currentCoroutineContext()
         return withContext(NonCancellable) {
             if (match) mark("written") { markTold(held.id) }
-            val done = release(ask.uri, held)
+            val done = release(ask, held)
             if (match && !caller.isActive && !done.sourceLeft) mark("taken away") { untell(held.id) }
             MoveAnswer(done, noticeOf(held.id, done))
         }
@@ -293,6 +296,7 @@ class PickedScans internal constructor(
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult? {
+        ask.before = gate.mark(ask.uri, callBudgetMs)
         val staged =
             try {
                 gate.stage(ask.uri, fileBudgetMs)
@@ -342,16 +346,17 @@ class PickedScans internal constructor(
 
     /**
      * The copy is held: now, outside the quarantine's lock, the provider is asked to delete the document. The copy
-     * stays whatever it does: a provider that said no may have deleted it, and the copy may be the only one left.
+     * stays whatever it does: a provider that said no may have deleted it, and the copy may be the only one left. A
+     * document that was written since the copy was read is not the held one: its delete is not asked.
      * Unless it answered, the user deletes the document.
      */
     private suspend fun release(
-        uri: Uri,
+        ask: Ask,
         held: MoveResult.Moved,
     ): MoveResult.Moved {
-        val left = gate.delete(uri, callBudgetMs) != Deletion.DELETED
+        val left = gate.delete(ask.uri, callBudgetMs, ask.before) != Deletion.DELETED
         mutableResults.update { batch ->
-            val files = batch.files.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
+            val files = batch.files.map { if (it.uri == ask.uri) it.copy(canMove = false, sourceLeft = left) else it }
             batch.copy(files = files)
         }
         return held.copy(sourceLeft = left)

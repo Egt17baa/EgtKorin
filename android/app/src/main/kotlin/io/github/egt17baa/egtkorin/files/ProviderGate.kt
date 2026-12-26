@@ -8,6 +8,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
@@ -24,6 +26,18 @@ data class DocumentFacts(
     val name: String?,
     val declaredSize: Long?,
 )
+
+/** The size and the date that a provider gives a document at one moment; null: it does not give that one. */
+data class DocumentMark(
+    val size: Long?,
+    val modifiedMs: Long?,
+) {
+    /** Whether every value given in this mark is given in [now] too, and is the same. */
+    fun holdsIn(now: DocumentMark): Boolean {
+        val sameSize = size == null || size == now.size
+        return sameSize && (modifiedMs == null || modifiedMs == now.modifiedMs)
+    }
+}
 
 /**
  * The calls into another app's provider for a picked or shared document. Each one is a Binder call that may block for
@@ -46,6 +60,12 @@ interface DocumentCalls {
         uri: Uri,
         signal: CancellationSignal,
     ): Boolean
+
+    /** The document's size and date as its provider gives them now. */
+    fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark
 
     /** Asks the provider to delete the document: true only if it answered. */
     fun delete(
@@ -100,6 +120,22 @@ class AndroidDocumentCalls(
                 !c.isNull(i) &&
                 c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
         } ?: false
+
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark {
+        val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        return providers.look(uri, columns, signal) { c ->
+            val there = c.moveToFirst()
+
+            fun long(column: String): Long? {
+                val i = c.getColumnIndex(column)
+                return if (!there || i < 0 || c.isNull(i)) null else c.getLong(i)
+            }
+            DocumentMark(long(OpenableColumns.SIZE), long(DocumentsContract.Document.COLUMN_LAST_MODIFIED))
+        } ?: DocumentMark(null, null)
+    }
 
     override fun delete(
         uri: Uri,
@@ -249,8 +285,28 @@ class ProviderGate internal constructor(
             false
         }
 
+    /** The size and the date of [uri] now; null if its provider failed or did not answer in [budgetMs]. */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then nothing is known of the document.
+    suspend fun mark(
+        uri: Uri,
+        budgetMs: Long,
+    ): DocumentMark? =
+        try {
+            call(budgetMs) { signal -> calls.mark(uri, signal) }
+        } catch (e: TimeoutCancellationException) {
+            safeLog("picked: size and date not given in time", e)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("picked: size and date unread", e)
+            null
+        }
+
     /**
-     * Asks [uri]'s provider to delete it, within [budgetMs]. [Deletion.DELETED] only if it answered; whatever it
+     * Asks [uri]'s provider to delete it, within [budgetMs], if it is still as [before] says (its [mark] from before
+     * its copy was opened; null: not known). A size or a date that is now another one, or is not given any more, may
+     * mean that somebody wrote in it: it is not asked. [Deletion.DELETED] only if it answered; whatever it
      * throws («there is none» too: a provider may say it of a document that it has), its death, or no answer in time,
      * is [Deletion.UNKNOWN] (it may still do it later).
      */
@@ -258,9 +314,16 @@ class ProviderGate internal constructor(
     suspend fun delete(
         uri: Uri,
         budgetMs: Long,
+        before: DocumentMark?,
     ): Deletion =
         try {
-            if (call(budgetMs) { signal -> calls.delete(uri, signal) }) Deletion.DELETED else Deletion.UNKNOWN
+            val answered =
+                call(budgetMs) { signal ->
+                    val same = before != null && before.holdsIn(calls.mark(uri, signal))
+                    if (!same) safeLog("picked: the document may have changed, its delete is not asked", null)
+                    same && calls.delete(uri, signal)
+                }
+            if (answered) Deletion.DELETED else Deletion.UNKNOWN
         } catch (e: Exception) {
             safeLog("picked: the provider's delete did not answer", e)
             Deletion.UNKNOWN

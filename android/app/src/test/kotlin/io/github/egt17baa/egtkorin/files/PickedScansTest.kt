@@ -462,6 +462,67 @@ class PickedScansTest {
             assertFalse(uri in calls.documents)
         }
 
+    /** [uri] moved with a provider that says [marked] of it; its answer, and whether its delete was asked. */
+    private suspend fun movedWith(marked: (DocumentMark, Int) -> DocumentMark): Pair<MoveResult?, Boolean> {
+        val uri = document(1)
+        known += sha("content 1")
+        val scans = scans()
+        scans.scan(listOf(uri))
+        listOf(calls.opens, calls.deletes, calls.looks).forEach { it.clear() }
+        calls.marked = marked
+        val moved = scans.move(uri)
+        assertEquals("looked at before it is opened", 0, calls.looks.first())
+        assertEquals("read once", listOf(uri), calls.opens.toList())
+        val row =
+            dao.rows.value.values
+                .single()
+        assertEquals("the copy is held", "content 1", quarantine.storedFile(row).readText())
+        assertEquals("$moved", calls.deletes.isEmpty(), uri in calls.documents)
+        dao.rows.value = emptyMap()
+        return moved to calls.deletes.isNotEmpty()
+    }
+
+    /** Somebody wrote in it since its copy was read: what is there now is held by nobody, and it is not deleted. */
+    @Test
+    fun a_document_that_changed_after_its_copy_is_not_deleted() =
+        runBlocking {
+            val changes: Map<String, (DocumentMark) -> DocumentMark> =
+                mapOf(
+                    "size" to { it.copy(size = 99) },
+                    "date" to { it.copy(modifiedMs = 99) },
+                    "date gone" to { it.copy(modifiedMs = null) },
+                    "size gone" to { it.copy(size = null) },
+                    "nothing said" to { throw SecurityException("made up") },
+                )
+            for ((what, change) in changes) {
+                val (moved, asked) = movedWith { now, n -> if (n == 0) now else change(now) }
+                assertFalse("$what: not asked", asked)
+                assertTrue("$what: $moved", moved is MoveResult.Moved && moved.sourceLeft)
+            }
+            val (moved, asked) = movedWith { now, n -> if (n == 0) throw SecurityException("made up") else now }
+            assertFalse("not known before: not asked", asked)
+            assertTrue("$moved", moved is MoveResult.Moved && moved.sourceLeft)
+        }
+
+    /** What the provider never gave says nothing: the document is deleted as it always was. */
+    @Test
+    fun a_document_without_a_date_is_deleted() =
+        runBlocking {
+            val says: List<(DocumentMark, Int) -> DocumentMark> =
+                listOf(
+                    { now, _ -> now },
+                    { now, _ -> now.copy(modifiedMs = null) },
+                    { now, _ -> now.copy(size = null) },
+                    { _, _ -> DocumentMark(null, null) },
+                    { now, n -> if (n == 0) DocumentMark(null, null) else now },
+                )
+            for ((n, marked) in says.withIndex()) {
+                val (moved, asked) = movedWith(marked)
+                assertTrue("$n", asked)
+                assertEquals("$n", false, (moved as MoveResult.Moved).sourceLeft)
+            }
+        }
+
     // --- The screen closes while a file is being moved ---
 
     /** A scanned match, to be moved by a caller that goes away. */
@@ -1178,6 +1239,22 @@ class FakeDocumentCalls : DocumentCalls {
         uri: Uri,
         signal: CancellationSignal,
     ): Boolean = deletable(uri)
+
+    /** What the provider says of a document, given what it holds and how many times it was asked before. */
+    @Volatile
+    var marked: (DocumentMark, Int) -> DocumentMark = { now, _ -> now }
+
+    /** Each look at a document's size and date, with how many documents had been opened by then. */
+    val looks = CopyOnWriteArrayList<Int>()
+
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark {
+        val file = documents[uri]
+        looks += opens.size
+        return marked(DocumentMark(file?.length(), file?.lastModified()), looks.size - 1)
+    }
 
     /** The documents with a call that changes them left inside. */
     val inside = CopyOnWriteArrayList<Uri>()

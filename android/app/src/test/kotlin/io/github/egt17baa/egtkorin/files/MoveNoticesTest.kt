@@ -207,6 +207,18 @@ class MoveNoticesTest {
             }
         }
 
+    /** Its delete is not even asked: the notice says that it may still be there. */
+    @Test
+    fun a_document_that_changed_after_its_copy_leaves_that_it_may_be_there() =
+        runBlocking {
+            calls.marked = { now, n -> now.copy(modifiedMs = n.toLong()) }
+            val process = Process()
+            val answer = process.move(document())
+            assertTrue(calls.deletes.isEmpty())
+            assertEquals(left, told(Process()))
+            assertEquals(NoticeKind.ORIGINAL_MAYBE_LEFT, answer.notice?.kind)
+        }
+
     @Test
     fun a_provider_that_never_answers_leaves_that_the_document_may_be_there() =
         runBlocking {
