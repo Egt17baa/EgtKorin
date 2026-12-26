@@ -27,11 +27,11 @@ import java.io.File
  *   [premiseBrokenUnder]);
  * - a `MODIFY` heard: the watch first looks a quiet time ([xMs]) after the last one, or at the close
  *   ([Debouncer.modified]); a walk skips a name with a `MODIFY` inside that quiet time ([mayLookAgain]);
- * - a real gap (a kernel burst, a stop, a lost or overflowed folder, the cross-check; never a debounce
- *   overflow, where every event was heard) turns each unwritten name in its scope «unvouched» ([gapAll],
- *   [gapUnder]): no walk or recovery that is not periodic looks it up, the watch reads behind while one exists
- *   ([anyUnvouched]), and it is settled by an event on it or by one look of the 15-minute check ([settle]); a name a
- *   listing finds gone is forgotten ([listed]);
+ * - a real gap (a kernel burst, a stop, a lost or overflowed folder, the cross-check, an event that failed before
+ *   the gate heard it; never a debounce overflow, where every event was heard) turns each unwritten name in its
+ *   scope «unvouched» ([gapAll], [gapUnder]): no walk or recovery that is not periodic looks it up, the watch reads
+ *   behind while one exists ([anyUnvouched]), and it is settled by an event on it or by one look of the 15-minute
+ *   check ([settle]); a name a listing finds gone is forgotten ([listed]);
  * - a `MODIFY` heard is never forgotten by a gap (a gap cannot un-write a file): only a heard `DELETE` or
  *   `MOVED_FROM` on the name, or a listing that finds it gone, clears it; a heard `MOVED_TO` makes its name «may
  *   have been written» whatever came before (a rename moves the fact, it does not end it; no pairing); a name

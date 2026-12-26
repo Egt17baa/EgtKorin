@@ -2658,7 +2658,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     se vuelve a intentar en el de 15 min. Un fallo de un recorrido entero, o al tratar un evento, una carpeta nueva, un
     paso aplazado o la entrega de un archivo cuenta como pérdida y pide una recuperación, como mucho una cada 15 min (reloj monótono): si falla
     otra vez dentro de ese tiempo, la recuperación queda debida, la vigilancia no es completa, y la pide el primer
-    recorrido que llega después.
+    recorrido que llega después. Si el evento falló antes de llegar a `LookGate`, los nombres de esa carpeta que se
+    tenían por no escritos dejan de estarlo: la vigilancia no es completa hasta que la revisión de 15 min los mira.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
     ráfaga larga de eventos cuenta como pérdida y pide una revisión de recuperación. Una racha falsa solo cuesta una
     revisión.

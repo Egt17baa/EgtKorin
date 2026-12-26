@@ -637,8 +637,9 @@ class FileWatcher(
 
     /**
      * Under [lock]: some folder may be neither watched nor listed: the coverage is not complete until a
-     * clean re-walk. The gate is not told: only a kernel gap is one ([LookGate.gapAll], [LookGate.gapUnder]),
-     * and its callers tell it.
+     * clean re-walk. The gate is not told: only events it did not hear are a gap ([LookGate.gapAll],
+     * [LookGate.gapUnder]), a kernel's gap or an event that failed before the gate ([heardOrGap]), and whoever finds
+     * one tells it. Without that, a name it holds as unwritten is not read by the recovery nor by the 15-minute check.
      */
     private fun drop() {
         dropped = true
@@ -887,7 +888,7 @@ class FileWatcher(
         event: Int,
         name: String?,
     ) {
-        counted(dir, event, name)
+        heardOrGap(dir) { counted(dir, event, name) }
         val mask = event and FileObserver.ALL_EVENTS
         if (name.isNullOrEmpty()) {
             // The watched folder itself was deleted or moved: its watch is over (audit C-1).
@@ -898,7 +899,7 @@ class FileWatcher(
         // Nothing is looked up at an event. Folder or file is the event's own IN_ISDIR
         // bit; every event on a name ends what the gate knew of it ([LookGate.event]).
         val isDir = event and IN_ISDIR != 0
-        val unexplained = looks.event(target.path, seen(mask, isDir))
+        val unexplained = heardOrGap(dir) { looks.event(target.path, seen(mask, isDir)) }
         if (TestHooks.TRACING) {
             TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
         }
@@ -927,6 +928,23 @@ class FileWatcher(
             }
         }
     }
+
+    /**
+     * [block], the part of an event in [dir] up to the gate. If it throws, the gate did not hear the event and may hold
+     * its file as unwritten, which nobody looks up: a gap under [dir], so the 15-minute check reads it. The caller
+     * counts the loss.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever failed goes on to the caller.
+    private inline fun <T> heardOrGap(
+        dir: File,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: Exception) {
+            contained("gap") { looks.gapUnder(dir) }
+            throw e
+        }
 
     /** A file's event ([mask]) on [target], after the gate heard it. Nothing looked up. */
     private fun onFile(

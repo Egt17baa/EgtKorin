@@ -55,6 +55,7 @@ class WatchFailureTest {
     private var onPath: (File) -> Unit = { check(!failing) { "not handed over" } }
     private var isFolder: (File) -> Boolean = { it.isDirectory }
     private var folders: (File) -> List<File>? = { it.listFiles()?.toList() }
+    private var nanos: () -> Long = System::nanoTime
 
     private fun started(): FileWatcher {
         val w = watcher()
@@ -77,6 +78,7 @@ class WatchFailureTest {
                     recoveries++
                     completeWhenAsked += w.live.value.complete
                 },
+                nanos = { nanos() },
                 listDir = { folders(it) },
                 elapsedMs = { nowMs },
                 looks = looks,
@@ -274,6 +276,37 @@ class WatchFailureTest {
         assertEquals("watched again", listOf(root), w.live.value.watched)
     }
 
+    // ---- an event that failed before the gate heard it ----
+
+    /** The gate still holds the name as empty: nobody would look it up until the weekly pass. */
+    @Test
+    fun a_file_whose_later_events_failed_is_read_by_the_15_minute_check() =
+        runTest {
+            val gate = quietLooks { nowMs }
+            looks = gate
+            val w = started()
+            val file = File(root, "late.txt")
+            platform.fire(root, FileObserver.CREATE, file.name)
+            file.writeText("written")
+            assertTrue("empty by the kernel's word", gate.unwritten(file.path))
+            nanos = { error("no clock") }
+            platform.fire(root, FileObserver.MODIFY, file.name)
+            platform.fire(root, FileObserver.CLOSE_WRITE, file.name)
+            nanos = System::nanoTime
+
+            val offered = mutableListOf<String>()
+            nowMs += FileWatcher.REWALK_PERIOD_MS
+            w.refresh()
+            scan(gate, periodic = false, queue = { offered.add(it) }).run()
+            w.republish()
+            assertTrue("read, or not complete", file.path in offered || !w.live.value.complete)
+
+            scan(gate, periodic = true, queue = { offered.add(it) }).run()
+            assertEquals(listOf(file.path), offered)
+            w.refresh()
+            assertTrue("${w.live.value}", w.live.value.complete)
+        }
+
     // ---- how many recoveries ----
 
     @Test
@@ -339,22 +372,10 @@ class WatchFailureTest {
             access = access,
             queue = FileOffers { true },
             recovery = { offers ->
-                RecoveryScan(
-                    roots = { listOf(WatchedRoot(root, 2)) },
-                    results = FakeFileScanDao(Cutter()),
-                    restored = FakeRestoredFileDao(Cutter()),
-                    queue = offers,
-                    access = access,
-                    stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
-                    listDir = { d ->
-                        if (d == root) {
-                            passes++
-                            atEachPass()
-                        }
-                        d.list()?.toList()
-                    },
-                    looks = gate,
-                )
+                scan(gate, periodic = false, queue = offers) {
+                    passes++
+                    atEachPass()
+                }
             },
             resolver = RuntimeEnvironment.getApplication().contentResolver,
             handler = Handler(Looper.getMainLooper()),
@@ -369,6 +390,26 @@ class WatchFailureTest {
             },
         )
     }
+
+    private fun scan(
+        gate: LookGate,
+        periodic: Boolean,
+        queue: FileOffers,
+        atRoot: () -> Unit = {},
+    ) = RecoveryScan(
+        roots = { listOf(WatchedRoot(root, 2)) },
+        results = FakeFileScanDao(Cutter()),
+        restored = FakeRestoredFileDao(Cutter()),
+        queue = queue,
+        access = StorageAccess { true },
+        stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+        listDir = { d ->
+            if (d == root) atRoot()
+            d.list()?.toList()
+        },
+        looks = gate,
+        periodic = periodic,
+    )
 
     private fun failingEvent() {
         failEvents = true
