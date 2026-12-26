@@ -1975,6 +1975,20 @@ fn a_listed_name_on_the_line_after_the_last_link_is_danger() {
     }
 }
 
+/// Nor is a word glued after its full stop a reason not to ask for it, alone or in a mail.
+#[test]
+fn a_listed_name_with_a_word_glued_after_it_past_the_limit_is_danger() {
+    let listed = lists(&["phish.test"]);
+    for last in ["phish.test.Gracias", "ana@phish.test.Gracias"] {
+        let [(_, all), _] = past_the_limit(last);
+        let r = text(&listed, &all);
+        assert_eq!((r.level, r.complete()), (Danger, false), "{last:?} {r:#?}");
+        let hosts = r.items.iter().filter_map(|i| i.host.as_deref());
+        let bad = hosts.filter(|host| *host == "phish.test").count();
+        assert_eq!(bad, 1, "{last:?} {r:#?}");
+    }
+}
+
 /// Only the danger lists are asked, and only about the host: what else a link past the limit may be, or have
 /// inside, is not said.
 #[test]

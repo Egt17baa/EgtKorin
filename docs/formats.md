@@ -1352,7 +1352,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, y si no, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
-| `items` | los elementos, en el orden del texto; tras ellos, las otras lecturas que dicen algo, las direcciones escritas dentro de los enlaces y, al final, los nombres de una lista de peligro que pasan del límite |
+| `items` | los elementos, en el orden del texto; tras ellos, las otras lecturas que dicen algo, las direcciones escritas dentro de los enlaces y, al final, los nombres de una lista de peligro que pasan del límite y no han salido ya |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
 
 - **`qr`**: `kind` (§ Contenido de un QR); `fields`, un objeto cuyas claves son las de `QrSummary.fields`
