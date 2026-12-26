@@ -76,7 +76,7 @@ internal class LaunchCover(
     private val clock = Handler(Looper.getMainLooper())
     private val limit = Runnable(::tooLate)
 
-    /** The focus was lost and is not back. */
+    /** The focus was lost since the tap and is not back. */
     private var unfocused = false
 
     /** How many launches there were: an answer that launches again ([answered]) does not end the cover. */
@@ -89,9 +89,12 @@ internal class LaunchCover(
      * The tap, before anything is launched, which it must be only on true. False while an earlier tap is under way (a
      * double tap, or another button): Android answers a second permission request at once, as refused, with the first
      * dialog still there. False too with something already on top: its way back could not be told from the new one's.
+     * Only a focus lost from here on counts ([focusLost]): the menu of a right click has it until one of its entries is
+     * tapped, and gives it back as it closes.
      */
     fun begin(): Boolean {
         if (asked || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+        unfocused = false
         asking()
         return true
     }

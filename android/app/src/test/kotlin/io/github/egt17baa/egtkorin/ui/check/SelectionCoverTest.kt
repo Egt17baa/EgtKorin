@@ -9,11 +9,16 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.rightClick
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.SelectionToolbar
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
@@ -245,7 +250,42 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
+    /**
+     * Chosen from the menu of a right click, a window with the focus while it is open: the focus that this screen lost
+     * before the tap comes back when the menu closes, before the app is started or after it. It is not its way back.
+     */
+    @Test
+    fun an_app_chosen_from_the_right_click_menu_is_covered_when_the_menu_gives_the_focus_back() {
+        for ((entry, intent) in entries) {
+            for (backBeforeTheStart in listOf(true, false)) {
+                val case = "${entry.simpleName} backBeforeTheStart=$backBeforeTheStart"
+                val (controller, _) = withASelection(entry, intent)
+                compose.onNode(hasSetTextAction()).performMouseInput { rightClick(Offset(INSIDE_THE_TEXT, centerY)) }
+                compose.waitForIdle()
+                controller.windowFocusChanged(false)
+                compose.waitForIdle()
+                compose.onNodeWithText(READER).performClick()
+                compose.waitForIdle()
+                assertTrue("$case: tapped", secure(controller.get()))
+                if (!backBeforeTheStart) twoFrames()
+                controller.windowFocusChanged(true)
+                compose.waitForIdle()
+                assertTrue("$case: the focus is back", secure(controller.get()))
+                if (backBeforeTheStart) twoFrames()
+                assertEquals(case, reader, shadowOf(controller.get()).nextStartedActivity?.component)
+                assertTrue("$case: started", secure(controller.get()))
+                controller.underTheDialog()
+                assertTrue("$case: under the other app", secure(controller.get()))
+                controller.inFrontAgain()
+                assertFalse("$case: in front again", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
     private companion object {
+        /** From the left edge of the field, in pixels: over its text. */
+        const val INSIDE_THE_TEXT = 80f
         val LIMIT: Duration = Duration.ofSeconds(1)
         const val READER = "Lector"
         const val TEXT = "https://ejemplo.test/seleccionado"
