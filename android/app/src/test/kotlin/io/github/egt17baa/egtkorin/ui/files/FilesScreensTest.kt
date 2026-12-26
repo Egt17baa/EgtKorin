@@ -480,6 +480,7 @@ class FilesScreensTest {
                         row = shown,
                         analyzerVersion = shown.analyzerVersion,
                         hashListAt = shown.hashesListAtUnix,
+                        nowMs = shown.hashesListAtUnix!! * 1000,
                     ),
                 )
             }
@@ -512,6 +513,7 @@ class FilesScreensTest {
                         row = old,
                         analyzerVersion = version,
                         hashListAt = old.hashesListAtUnix,
+                        nowMs = old.hashesListAtUnix!! * 1000,
                     ),
                 )
             }
@@ -653,6 +655,7 @@ class FilesScreensTest {
                 row = apk,
                 analyzerVersion = apk.analyzerVersion,
                 hashListAt = apk.hashesListAtUnix,
+                nowMs = apk.hashesListAtUnix!! * 1000,
             )
         rule.setContent { AuroraTheme { FileDetailScreen(state) } }
 

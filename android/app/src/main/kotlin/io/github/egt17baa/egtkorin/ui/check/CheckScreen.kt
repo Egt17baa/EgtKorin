@@ -55,7 +55,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckHeading
@@ -70,6 +69,7 @@ import io.github.egt17baa.egtkorin.check.headingOf
 import io.github.egt17baa.egtkorin.lists.sourcesLine
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
+import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -442,10 +442,7 @@ fun CheckRoute(
     back: () -> Unit,
 ) {
     // Here, in the route of every screen of the checker: a result that stays ages with its lists.
-    LifecycleStartEffect(vm) {
-        vm.visible(true)
-        onStopOrDispose { vm.visible(false) }
-    }
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current

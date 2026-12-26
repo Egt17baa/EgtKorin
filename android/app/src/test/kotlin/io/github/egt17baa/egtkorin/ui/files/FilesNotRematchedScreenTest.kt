@@ -95,6 +95,7 @@ class FilesNotRematchedScreenTest {
                         row = shown,
                         analyzerVersion = shown.analyzerVersion,
                         hashListAt = installed,
+                        nowMs = plain.hashesListAtUnix!! * 1000,
                     ),
                 )
             }

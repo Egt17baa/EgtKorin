@@ -2443,6 +2443,26 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   documento es de un `DocumentsProvider` con `FLAG_SUPPORTS_DELETE` en `FLAGS`; se abre y se hashea otra vez y solo
   se mueve si sigue siendo el analizado (coincidencia ⇒ `KNOWN_MALWARE`, marcada como ya avisada porque la movió el
   usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
+- **Una lista de hashes antigua en las pantallas de archivos y de apps** (`ListsAge`, `FileTexts.verdictTexts`,
+  `WhileVisible`). Un archivo guardado que no se ha comparado con la lista instalada ya no dice «Sin coincidencias»
+  (`FileTexts.notRematched`). Tampoco lo dice si la lista con la que se comparó es antigua: tiene más de 7 días, está
+  fechada más de 48 h por delante del reloj o no se sabe su fecha, el mismo umbral que en el resto de la app. Se mira al
+  volver a la pantalla y cada minuto mientras se ve.
+  - **Cambia el título** en un archivo elegido o compartido y en la ficha de un archivo: un análisis completo sin
+    coincidencias pasa a «Análisis parcial», y en el sitio de su nota va la línea de listas antiguas
+    (`check_lists_old`). Un APK conserva su nivel y sus motivos. «Riesgo» y un análisis ya parcial conservan lo que
+    dicen, con esa línea debajo. En la pestaña Archivos, la línea va en el sitio de «Sin coincidencias» del último
+    análisis completo.
+  - **Solo se añade la línea**, una vez, en los resultados de archivos (justo antes de la cuenta), en la lista de apps
+    (arriba) y en la ficha de una app (bajo el título; no en una coincidencia ni en un análisis fallido). El nivel de
+    una app no cambia: sale de lo que la app declara, no de la lista.
+  - **No cambia nunca:** «Coincide con malware conocido», «Riesgo», «No se pudo analizar» y «Leído vacío» conservan su
+    título. Los botones, los avisos, la cola, las filas guardadas, el escudo y `protects` no saben de esto; el escudo
+    tiene su propia línea para la edad de las listas.
+  - Un archivo elegido o compartido se juzga por la fecha de la lista que había al empezar su tanda; si al terminar hay
+    otra, manda la más antigua y la tarjeta no pone fecha de lista. Una vez antigua, esa tanda lo es hasta que empieza
+    otra, aunque el reloj vuelva atrás. Si no había ninguna lista, queda solo el texto que ya lo dice.
+  - **Límite:** la cuenta de archivos sin coincidencias de los resultados se queda como está, con la línea al lado.
 - **Lo que se dice de un archivo lleva su nombre y nunca sale dentro de la tarjeta de otro** (`PickedResultViewModel`,
   `FileDetailViewModel`, `QuarantineViewModel`, `MoveMessages`; textos del dictamen de 2026-12-24). El nombre se toma al
   pedir la acción y pasa por una sola función, `FileTexts.messageName`: sin controles, marcas de dirección ni caracteres

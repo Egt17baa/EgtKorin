@@ -78,6 +78,7 @@ internal fun FilesRoute(
     navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     val open: (String) -> Unit = { path -> FileDetailArg.encode(path)?.let { navigate(Screen(Route.FileDetail, it)) } }
     FilesScreen(state, FilesListActions(onOpen = open, onBack = back))
@@ -90,6 +91,7 @@ internal fun FileDetailRoute(
     navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     // A rotation is not a second opening: what was said of this file stays.
     var opened by rememberSaveable(path) { mutableStateOf(false) }
@@ -169,6 +171,7 @@ internal fun PickedResultRoute(
     vm: PickedResultViewModel,
     back: () -> Unit,
 ) {
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate, vm::seen))
 }

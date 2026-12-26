@@ -16,10 +16,10 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
-import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
@@ -49,13 +49,7 @@ fun FileDetailScreen(
 
             row != null -> {
                 item {
-                    Details(
-                        row,
-                        state.trackers,
-                        FileTexts.pendingAgain(row, state.analyzerVersion),
-                        state.hashListAt,
-                        state.hashSources,
-                    )
+                    Details(row, state, FileTexts.pendingAgain(row, state.analyzerVersion))
                 }
             }
 
@@ -80,19 +74,15 @@ fun FileDetailScreen(
 @Composable
 private fun Details(
     row: FileScanResultEntity,
-    trackers: Map<String, TrackerInfo>?,
+    state: FileDetailState,
     /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read. */
     pendingAgain: Boolean,
-    /** `generated_at` of the hash list installed now; null: none, or unknown. */
-    hashListAt: Long?,
-    /** The installed hash list's sources, named by a known match's sentence of that generation (Tasks 23b, M-4). */
-    hashSources: HashSources,
 ) {
     // [FileTexts.notRematched] (GAP-2): not «Sin coincidencias» nor its note; the existing text that files have
     // not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
-    val notRematched = FileTexts.notRematched(row, hashListAt)
+    val notRematched = FileTexts.notRematched(row, state.hashListAt)
     // No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2).
-    val noHashList = hashListAt == null
+    val noHashList = state.hashListAt == null
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
     // D-4: a file read empty has its own title and says what was read under it, never under
@@ -106,14 +96,16 @@ private fun Details(
             val gap = if (noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
             VerdictTitle(stringResource(gap), text)
         } else {
-            VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status, readEmpty)), text)
-            FileTexts
-                .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty(), readEmpty = readEmpty)
-                ?.let { note ->
-                    val names = hashSources.forMatchAt(row.hashesListAtUnix)
-                    val shown = FileTexts.noteText(LocalContext.current.resources, note, names)
-                    Text(shown, color = text, style = body)
-                }
+            // Last: compared with the installed list, which is old by the clock.
+            val listsOld = ListsAge.isOldList(row.hashesListAtUnix, state.nowMs)
+            val said =
+                FileTexts.verdictTexts(row.verdict, row.status, row.apkReasons.isNotEmpty(), readEmpty, listsOld)
+            VerdictTitle(stringResource(said.title), text)
+            said.notes.forEach { note ->
+                val names = state.hashSources.forMatchAt(row.hashesListAtUnix)
+                val shown = FileTexts.noteText(LocalContext.current.resources, note, names)
+                Text(shown, color = text, style = body)
+            }
         }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
@@ -122,7 +114,7 @@ private fun Details(
     val apkReasons = row.apkReasons.map { apkReasonLine(it) }
     val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
     if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
-    ApkSections(level, apkReasons, row.apkTrackers, trackers)
+    ApkSections(level, apkReasons, row.apkTrackers, state.trackers)
     if (row.issues.isNotEmpty() && !readEmpty) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
         val hashOnly = FileTexts.hashOnly(row.issues)

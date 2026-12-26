@@ -13,6 +13,8 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -129,7 +131,21 @@ data class FilesListState(
     val noHashList: Boolean = false,
     /** The rows could not be read (logged, retried). */
     val unreadable: Boolean = false,
-)
+    /** `generated_at` of the hash list installed now; null: none, or it cannot be read ([noHashList]'s text). */
+    val hashListAt: Long? = null,
+    /** The clock, asked when the screen becomes visible and every minute while it is; 0: not asked yet. */
+    val nowMs: Long = 0,
+) {
+    /**
+     * There is some stored result and the installed hash list is old, or dated after the clock: the screen says it
+     * once. The count of [noMatch] and the rows stay as they are.
+     */
+    val listsOld: Boolean
+        get() {
+            val counted = noMatch + pendingAgain + notRematched > 0
+            return (counted || rows.isNotEmpty() || readEmpty.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
+        }
+}
 
 class FilesListActions(
     val onOpen: (String) -> Unit = {},
@@ -148,11 +164,14 @@ class FilesViewModel(
     hashListAt: Flow<Long?>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     log: (String, Throwable?) -> Unit = ::safeLog,
+    /** Wall clock (ms) for the age of the installed hash list. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("file list failed", e) })
     private val mutableState = MutableStateFlow(FilesListState())
     val state: StateFlow<FilesListState> = mutableState.asStateFlow()
+    private val ages = WhileVisible(scope) { mutableState.update { it.copy(nowMs = clock()) } }
 
     init {
         scope.launch {
@@ -166,6 +185,9 @@ class FilesViewModel(
             }.collect { mutableState.value = it }
         }
     }
+
+    /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
+    fun visible(shown: Boolean) = ages.visible(shown)
 
     private fun read(
         stored: List<FileScanResultEntity>,
@@ -194,6 +216,8 @@ class FilesViewModel(
             readEmpty = sortFileRows(empty),
             notRematched = unmatched.size,
             noHashList = listAt == null,
+            hashListAt = listAt,
+            nowMs = clock(),
         )
     }
 

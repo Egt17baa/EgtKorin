@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.listOrigin
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -147,7 +147,7 @@ class CheckViewModel internal constructor(
     private val mutableState = MutableStateFlow(CheckUiState())
     val state: StateFlow<CheckUiState> = mutableState.asStateFlow()
     private var job: Job? = null
-    private var ticker: Job? = null
+    private val ages = WhileVisible(scope, ::age)
 
     /** The request shown: a later one replaces it. */
     private var request = 0
@@ -222,19 +222,7 @@ class CheckViewModel internal constructor(
      * The screen became visible ([shown]) or hidden. The result on it ages with the lists that made it (Invariant 1):
      * their age is asked again at once and every minute while it is visible, as the home screen does.
      */
-    fun visible(shown: Boolean) {
-        ticker?.cancel()
-        ticker = null
-        if (!shown) return
-        age()
-        ticker =
-            scope.launch {
-                while (true) {
-                    delay(CLOCK_TICK_MS)
-                    age()
-                }
-            }
-    }
+    fun visible(shown: Boolean) = ages.visible(shown)
 
     /** The result kept is replaced by the aged one, so a clock that goes back later takes no doubt away. */
     private fun age() =
@@ -363,9 +351,6 @@ class CheckViewModel internal constructor(
             }
     }
 }
-
-/** How often the age of the lists is asked again while the check screen is visible. */
-private const val CLOCK_TICK_MS = 60_000L
 
 /** Whether [text] is at most [MAX_CHECK_TEXT_BYTES] bytes of UTF-8 (counted only when its length cannot tell). */
 private fun fitsCheck(text: String): Boolean =

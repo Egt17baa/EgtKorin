@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -56,6 +57,8 @@ class FileDetailSources(
     val hashSources: Flow<HashSources> = flowOf(HashSources()),
     /** Whether a file just moved is still in the quarantine: its message goes when it is not. */
     val held: HeldFiles = HeldFiles.ALWAYS,
+    /** Wall clock (ms) for the age of the list that the row was compared with. */
+    val clock: () -> Long = System::currentTimeMillis,
 )
 
 data class FileDetailState(
@@ -87,6 +90,11 @@ data class FileDetailState(
     val hashListAt: Long? = null,
     /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
     val hashSources: HashSources = HashSources(),
+    /**
+     * The clock, asked when the screen becomes visible and every minute while it is: the age of the row's list
+     * ([FileTexts.verdictTexts]). 0, not asked yet: that age is not known, never current.
+     */
+    val nowMs: Long = 0,
 ) {
     /** [outcome] while the row shown (or gone) is the file that it is about: never beside another one at its path. */
     val shownOutcome: FileMoveOutcome?
@@ -196,9 +204,10 @@ class FileDetailViewModel(
         CoroutineScope(
             SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("file details failed", e) },
         )
-    private val mutableState = MutableStateFlow(FileDetailState())
+    private val mutableState = MutableStateFlow(FileDetailState(nowMs = sources.clock()))
     val state: StateFlow<FileDetailState> = mutableState.asStateFlow()
     private var following: Job? = null
+    private val ages = WhileVisible(scope) { mutableState.update { it.copy(nowMs = sources.clock()) } }
 
     init {
         scope.launch { sources.held.follow(log, { state.value.saidHeld }, ::notHeld) }
@@ -224,6 +233,9 @@ class FileDetailViewModel(
         }
     }
 
+    /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
+    fun visible(shown: Boolean) = ages.visible(shown)
+
     /**
      * The details are opened on [path]: its row is followed, and another path replaces the one shown. A message already
      * given and not closed is said apart from now on, also of the same path ([FileDetailState.late]); a move of this
@@ -245,6 +257,7 @@ class FileDetailViewModel(
                 about = it.asked[path],
                 asked = it.asked,
                 saidLate = it.forgotten().saidLate,
+                nowMs = sources.clock(),
             )
         }
         following =
