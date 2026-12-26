@@ -1092,7 +1092,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     contado), `picked_move_and_save_as_restore` (movido como `PICKED`, borrado por su proveedor y restaurado con
     «Guardar como» en un documento que rechaza `"wt"`: la app cae a `"w"`, tarea 24),
     `picked_delete_refused_by_security_exception_keeps_copy_and_says_so` (un proveedor que dice borrar pero lanza
-    `SecurityException`: la copia queda y se avisa `sourceLeft`), `stuck_provider_read_is_abandoned_at_its_deadline`
+    `SecurityException`: la copia queda y se avisa `sourceLeft`), `picked_move_is_deleted_by_the_systems_own_provider`
+    (lo mismo con un documento del proveedor del propio sistema, creado y concedido en su selector: contesta al
+    borrado, el archivo ya no está y no queda ningún aviso; es el control de lo que contesta el proveedor de prueba),
+    `stuck_provider_read_is_abandoned_at_its_deadline`
     (una lectura que no acaba se abandona en su plazo, con el tiempo registrado) y
     `share_accepts_a_granted_content_uri_and_rejects_file` (un `ACTION_SEND` real del usuario `shell` con `am start`:
     el documento que su proveedor concedió a la app se analiza, `checkUriPermission` mediante; un `file://` no se abre,
@@ -1108,7 +1111,23 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `HELD`— con los bytes de EICAR, ningún `.part`); `kill_between_file_write_and_alert_phase_a` (`kill-alert-a`, punto
   `after-file-verdict-write` en `FileScanQueue.store`, tras guardar una fila que avisa) y `_phase_b` (`kill-alert-b`: el
   barrido del arranque publica el aviso de riesgo y escribe `alertedKind`). El script exige la línea
-  «FileScanEndToEndTest passed <prueba>» de las diecisiete.
+  «FileScanEndToEndTest passed <prueba>» de las dieciocho.
+- **`ProviderDeathEndToEndTest`** (`files/`). El proceso del proveedor de otra app muere mientras EgtKorin usa un
+  documento suyo: `dies_while_a_document_is_copied_to_be_analysed` (sale «No se pudo analizar»),
+  `dies_while_the_qr_of_an_image_is_read` (la imagen no se ha podido leer),
+  `dies_while_a_held_copy_is_written_into_its_document` («Guardar como»: no se restaura y la copia sigue entera en la
+  cuarentena) y `dies_inside_the_delete_of_a_move` (la copia sigue y queda el aviso de que el original puede seguir en
+  su app). Cada vez, el proceso principal es el mismo y el filtro DNS, encendido desde el principio, responde a un
+  nombre bloqueado que nadie le había pedido. `TestDocumentsProvider` mata su propio proceso; en las tres primeras el
+  documento es una tubería cuyo otro extremo guarda la prueba, así que sigue abierto cuando el sistema ya ha terminado
+  con esa muerte. El script exige la línea de las cuatro.
+  En una app que se une al proveedor con una referencia estable, estas pruebas acaban con su propio proceso. Para verlo
+  hay una entrada manual del flujo, `provider_death_at`, con el identificador entero de un commit anterior: los
+  trabajos del emulador compilan la app de ese commit con las pruebas de hoy, lanzan cada una sola y piden que Android
+  haya matado la app por depender del proveedor. Ningún push la usa.
+- **`DatabaseSyncEndToEndTest`** (`data/`). Lee `PRAGMA synchronous` en la conexión que escribe de la base de datos de
+  la app y exige 2 (`FULL`): con menos, un corte de corriente puede deshacer la fila de un archivo recién movido. El
+  valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
 - **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
