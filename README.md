@@ -81,9 +81,11 @@ borran al desinstalar EgtKorin. Puedes retirar el permiso cuando quieras en los 
 
 ## Proyecto sin ánimo de lucro / Non-profit project
 
-EgtKorin es, en principio, un proyecto gratuito y sin ánimo de lucro: sin publicidad y sin donaciones.
+EgtKorin es un proyecto gratuito y sin ánimo de lucro. Se desarrolla y se ofrece fuera de toda actividad comercial:
+sin precio, sin publicidad, sin donaciones y sin pedir datos personales a cambio.
 
-*EgtKorin is, in principle, a free, non-profit project: no advertising and no donations.*
+*EgtKorin is a free, non-profit project. It is developed and offered outside any commercial activity: no price, no
+advertising, no donations and no personal data asked for in return.*
 
 ## Licencia
 
