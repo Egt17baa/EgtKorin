@@ -55,6 +55,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckHeading
@@ -440,6 +441,11 @@ fun CheckRoute(
     liveScan: LiveQrScan,
     back: () -> Unit,
 ) {
+    // Here, in the route of every screen of the checker: a result that stays ages with its lists.
+    LifecycleStartEffect(vm) {
+        vm.visible(true)
+        onStopOrDispose { vm.visible(false) }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current

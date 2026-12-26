@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import android.os.Build
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
@@ -13,26 +14,39 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
- * The old side, end to end (Plan 5c Task 24 Step 1b; Invariant 1): the same lists dated 8
- * days back by the store's own pointer, no clock touched, and the same link. What it catches is a checker wired to a
- * constant «up to date».
+ * The old side, end to end (Plan 5c Task 24 Step 1b; Invariant 1), in two ways: the same lists dated 8 days back by the
+ * store's own pointer, no clock touched, and the same link (it catches a checker wired to a constant «up to date»); and
+ * a result left on the screen while the phone's own clock goes 8 days on, which must not still be there as it was.
  */
 @RunWith(AndroidJUnit4::class)
 class OldListsEndToEndTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val lists = E2eCheckLists((context.applicationContext as EgtKorinApplication).graph)
-    private val ui by lazy { CheckUi(NAME) }
+    private val clock = PhoneClock()
+    private val ui by lazy { CheckUi(row.methodName) }
+
+    @get:Rule
+    val row = TestName()
 
     @After
     fun tearDown() {
         try {
-            ui.close()
+            clock.restore()
         } finally {
-            lists.restore()
+            try {
+                ui.close()
+            } finally {
+                lists.restore()
+            }
         }
     }
 
@@ -53,7 +67,39 @@ class OldListsEndToEndTest {
         }
         // «Peligro» does not wait for new lists.
         assertEquals(ui.string(R.string.check_level_danger), headingOf(CheckEndToEndTest.LISTED))
-        E2e.log("OldListsEndToEndTest passed $NAME: unchecked with lists of $OLD_DAYS days${ui.note()} (API $SDK)")
+        passed("unchecked with lists of $OLD_DAYS days")
+    }
+
+    @Test
+    fun a_result_left_on_the_screen_ages_with_its_lists() {
+        assertTrue("libkorin_jni.so did not load", KorinNative.loader.ensureLoaded().isSuccess)
+        lists.install()
+        ui.flow("a result, the screen left, the clock $OLD_DAYS days on, the screen again") {
+            clock.restore() // the guard may run this twice
+            lists.assertTestListsCurrent()
+            ui.openChecker()
+            ui.assertHeading(R.string.check_level_no_match, ui.check(CheckEndToEndTest.CLEAN))
+            ui.leaveChecker()
+            clock.forward(OLD_DAYS)
+            ui.openCard()
+            assertAged(ui.awaitAnswer())
+            // The clock is right again: the doubt stays until the person checks again.
+            ui.leaveChecker()
+            clock.restore()
+            ui.openCard()
+            assertAged(ui.awaitAnswer())
+        }
+        passed("the result kept is unchecked $OLD_DAYS days later")
+    }
+
+    private fun assertAged(texts: List<String>) {
+        ui.assertHeading(R.string.check_level_unchecked, texts)
+        assertFalse("never «sin coincidencias»", ui.string(R.string.check_level_no_match) in texts)
+        assertTrue("the reason is on screen: $texts", ui.string(R.string.check_lists_old) in texts)
+    }
+
+    private fun passed(what: String) {
+        E2e.log("OldListsEndToEndTest passed ${row.methodName}: $what${ui.note()} (API $SDK)")
     }
 
     private fun headingOf(link: String): String? =
@@ -63,8 +109,51 @@ class OldListsEndToEndTest {
         }
 
     private companion object {
-        const val NAME = "old_lists_never_show_no_match_end_to_end"
         const val OLD_DAYS = 8L
         val SDK = Build.VERSION.SDK_INT
+    }
+}
+
+/**
+ * The phone's own clock, moved by the shell with its automatic time off, and put back by the time that went by. The app
+ * has no clock of its own to fake: it reads this one. A clock that does not move fails the test, never skips it.
+ */
+private class PhoneClock {
+    /** The wall clock minus the time since the boot, and the automatic time setting, as they were found. */
+    private var found: Pair<Long, String>? = null
+
+    fun forward(days: Long) {
+        check(found == null) { "the clock is already moved" }
+        val offset = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        found = offset to E2e.shell("settings get global auto_time").trim()
+        E2e.shell("settings put global auto_time 0")
+        set(offset + TimeUnit.DAYS.toMillis(days))
+    }
+
+    /** Back to the time it would be now; nothing if it was not moved. */
+    fun restore() {
+        val (offset, automatic) = found ?: return
+        try {
+            set(offset)
+        } finally {
+            val put = if (automatic in setOf("0", "1")) "put global auto_time $automatic" else "delete global auto_time"
+            E2e.shell("settings $put")
+        }
+        found = null
+    }
+
+    /** The shell may set the time; where an image refuses it, its root is asked. */
+    private fun set(offset: Long) {
+        val said = mutableListOf<String>()
+        for (root in listOf("", "su 0 ")) {
+            val command = "${root}cmd alarm set-time ${offset + SystemClock.elapsedRealtime()}"
+            said += "$command: " + runCatching { E2e.shellWithErrors(command).trim() }.getOrElse { "$it" }
+            if (abs(System.currentTimeMillis() - SystemClock.elapsedRealtime() - offset) < SLACK_MS) return
+        }
+        fail("the phone's clock did not move: $said")
+    }
+
+    private companion object {
+        const val SLACK_MS = 60_000L
     }
 }

@@ -67,7 +67,26 @@ class CheckReportTest {
     private fun parse(
         json: String,
         age: ListsAgeState = ListsAgeState.CURRENT,
-    ) = CheckReportParser.parse(json, age)
+    ): CheckOutcome {
+        assertAgesAsReadOld(json)
+        return CheckReportParser.parse(json, age)
+    }
+
+    /**
+     * Over every report of this class: read with current lists and aged afterwards, it is the one read with old lists,
+     * except that a doubt that was already there stays. Aged again, or back to current, nothing changes.
+     */
+    private fun assertAgesAsReadOld(json: String) {
+        val current = CheckReportParser.parse(json, ListsAgeState.CURRENT)
+        assertEquals(json, current, CheckReportParser.aged(current, ListsAgeState.CURRENT))
+        for (age in ListsAgeState.entries - ListsAgeState.CURRENT) {
+            val readOld = CheckReportParser.parse(json, age)
+            val aged = CheckReportParser.aged(current, age)
+            assertEquals("$age $json", readOld.copy(issues = (current.issues + readOld.issues).distinct()), aged)
+            assertEquals("$age $json", 1, aged.issues.count { it == LISTS_OLD })
+            for (later in ListsAgeState.entries) assertEquals(json, aged, CheckReportParser.aged(aged, later))
+        }
+    }
 
     // --- the baseline: what the engine says, when everything is known -----------------------------------------
 
@@ -127,6 +146,22 @@ class CheckReportTest {
         assertEquals(CheckLevel.DANGER, parse(report("danger", items = listOf(danger)), ListsAgeState.OLD).level)
         val caution = parse(report("caution", items = listOf(shortenerItem())), ListsAgeState.OLD)
         assertEquals(CheckLevel.CAUTION, caution.level)
+    }
+
+    @Test
+    fun a_result_that_ages_goes_up_and_keeps_the_rest() {
+        val clean = """{"status":"cleaned","url":"https://x.test/a","removed":["utm_source"]}"""
+        val items = listOf(item(clean = clean), shortenerItem())
+        val json = report("caution", items = items, notes = listOf(NO_LIST_MALWARE))
+        val current = parse(json).copy(kept = setOf("malware"))
+        val aged = CheckReportParser.aged(current, ListsAgeState.OLD)
+        assertEquals(CheckHeading.CAUTION_INCOMPLETE, aged.heading())
+        assertEquals(CheckHeading.UNCHECKED, aged.headingOf(aged.links[0]))
+        assertEquals(CheckHeading.CAUTION_INCOMPLETE, aged.headingOf(aged.links[1]))
+        assertFalse(CheckTexts.showsCopyClean(aged, aged.links[0]))
+        assertEquals(current.notes, aged.notes)
+        assertEquals(current.kept, aged.kept)
+        assertEquals(current.links[0].copy(level = CheckLevel.UNCHECKED), aged.links[0])
     }
 
     // --- codes the parser does not know never lower the level ---------------------------------------------------

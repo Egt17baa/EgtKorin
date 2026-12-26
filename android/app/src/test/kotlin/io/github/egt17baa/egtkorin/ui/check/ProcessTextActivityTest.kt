@@ -85,7 +85,7 @@ class ProcessTextActivityTest {
 
     @Test
     fun process_text_never_sets_a_result() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         // A caller that offers to take a replacement back: it is ignored, always read-only.
         val intent = processText("mira https://ejemplo.test/a").putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
         val controller = Robolectric.buildActivity(ProcessTextActivity::class.java, intent).setup()
@@ -105,7 +105,7 @@ class ProcessTextActivityTest {
 
     @Test
     fun process_text_reads_charsequence_spans_as_plain_text() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val shown = "mira https://visible.example/a"
         val spanned = SpannableString(shown)
         spanned.setSpan(URLSpan("https://oculto.example/b"), 0, shown.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -149,8 +149,8 @@ class ProcessTextActivityTest {
 
     @Test
     fun no_system_entry_starts_live_scan() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
+        fakes.qrResult = doneNow(outcome(CheckLevel.NO_MATCH))
         fakes.read = QrRead.Text("https://ejemplo.test/qr")
         val image = Uri.parse("content://pipes/shared/1")
         val shares =
@@ -191,7 +191,7 @@ class ProcessTextActivityTest {
 
     @Test
     fun entries_leave_no_recents_snapshot() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val selected = Robolectric.buildActivity(ProcessTextActivity::class.java, processText("https://ejemplo.test"))
         assertEquals(false, recentsScreenshotOf(selected.setup().get()))
         ShareActivity.overrides = ShareActivity.Overrides(scans = EntryFakes::noScans, readable = { false })
@@ -215,7 +215,7 @@ class ProcessTextActivityTest {
 
     @Test
     fun entry_scan_asks_camera_only_on_tap() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val app = context as Application
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, true)
         val scanLabel = context.getString(R.string.check_qr_scan)

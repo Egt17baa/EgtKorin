@@ -134,13 +134,14 @@ private fun headingFor(
 
 /**
  * Reads the engine's report (docs/formats.md, «Informe») and never trusts it (Invariant 1). A report that does not
- * read (not JSON, a key or a type out of its schema) is [CheckLevel.UNCHECKED] with [REPORT_UNREADABLE] and nothing
- * else. A code this version does not know never lowers anything: an unknown level counts as
- * [CheckLevel.UNCHECKED], and an unknown severity, source, QR kind, clean status or note adds [REPORT_UNREADABLE]
+ * read (not JSON, a key or a type out of its schema) is [CheckLevel.UNCHECKED] with [REPORT_UNREADABLE], and nothing
+ * else but [LISTS_OLD] if it is due. A code this version does not know never lowers anything: an unknown level counts
+ * as [CheckLevel.UNCHECKED], and an unknown severity, source, QR kind, clean status or note adds [REPORT_UNREADABLE]
  * where it is (the link, or the result), so a «Peligro» elsewhere stays; an unknown signal code is kept with its
  * severity; an unknown issue is an issue. The level is never lower than what the signals and issues show, so an engine
  * that said «nomatch» next to a signal or an issue is not believed. Lists whose age is not [ListsAgeState.CURRENT] add
- * [LISTS_OLD], which takes «Sin coincidencias» away (never «Peligro» or «Precaución»).
+ * [LISTS_OLD], which takes «Sin coincidencias» away (never «Peligro» or «Precaución»); a result kept on the screen gets
+ * it later through [aged], by the same rule.
  */
 object CheckReportParser {
     /** Kotlin's own issue: the report could not be read, or said something this version does not know. */
@@ -238,14 +239,33 @@ object CheckReportParser {
         age: ListsAgeState,
         missing: List<String>,
     ): CheckOutcome {
-        val raw = ReportReader.read(json) ?: return UNREADABLE
-        val global = globalIssues(raw, age, missing)
-        val links = raw.links.map { it.copy(level = floor(it.level, it.signals, it.issues + global)) }
-        val complete = raw.complete && global.isEmpty() && links.all { it.issues.isEmpty() }
-        val signals = links.flatMap { it.signals } + raw.qr?.signals.orEmpty()
-        val shown = floor(raw.level, signals, global + links.flatMap { it.issues })
+        val raw = ReportReader.read(json) ?: return aged(UNREADABLE, age)
+        return raised(raw, globalIssues(raw, age, missing))
+    }
+
+    /**
+     * [outcome], read before, now that the lists it was checked with have [age]: not [ListsAgeState.CURRENT], it gets
+     * [LISTS_OLD] and its levels go up as [parse] raises them. It only goes up: nothing here takes a doubt away.
+     */
+    fun aged(
+        outcome: CheckOutcome,
+        age: ListsAgeState,
+    ): CheckOutcome {
+        if (age == ListsAgeState.CURRENT) return outcome
+        return raised(outcome, (outcome.issues + LISTS_OLD).distinct())
+    }
+
+    /** [read] with the result's issues [global]: each level raised to what the signals and the issues show. */
+    private fun raised(
+        read: CheckOutcome,
+        global: List<String>,
+    ): CheckOutcome {
+        val links = read.links.map { it.copy(level = floor(it.level, it.signals, it.issues + global)) }
+        val complete = read.complete && global.isEmpty() && links.all { it.issues.isEmpty() }
+        val signals = links.flatMap { it.signals } + read.qr?.signals.orEmpty()
+        val shown = floor(read.level, signals, global + links.flatMap { it.issues })
         val level = consistent(links.fold(shown) { l, link -> worse(l, link.level) }, links.isNotEmpty(), complete)
-        return CheckOutcome(level, complete, global, raw.more, links, raw.qr, raw.notes)
+        return read.copy(level = level, complete = complete, issues = global, links = links)
     }
 
     /**

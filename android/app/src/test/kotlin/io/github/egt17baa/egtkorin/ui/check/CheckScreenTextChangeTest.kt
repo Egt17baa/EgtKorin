@@ -78,7 +78,7 @@ class CheckScreenTextChangeTest {
         vm.setText("https://primero.test")
         rule.onNodeWithText(str(R.string.check_run)).performClick()
         rule.onNodeWithText(str(R.string.check_paste)).performClick()
-        late.complete(CheckResult.Done(outcome(CheckLevel.NO_MATCH), null))
+        late.complete(doneNow(outcome(CheckLevel.NO_MATCH)))
         rule.waitForIdle()
         assertShown("segundo.test")
         assertNoLevelHeading()
@@ -107,7 +107,7 @@ class CheckScreenTextChangeTest {
     @Test
     fun a_rotation_keeps_the_text_with_its_result() {
         val fakes = CheckFakes()
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val vm = fakes.vm()
         val tester = StateRestorationTester(rule)
         tester.setContent { AuroraTheme { CheckRoute(vm, ZxingLiveQrScan(), {}) } }

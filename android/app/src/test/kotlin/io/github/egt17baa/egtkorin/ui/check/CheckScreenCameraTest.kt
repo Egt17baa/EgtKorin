@@ -19,7 +19,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckLevel
-import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -182,7 +181,7 @@ class CheckScreenCameraTest {
     fun live_scan_is_launched_only_by_the_scan_button() {
         withCamera(true)
         shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val vm = fakes.vm()
         route(vm)
         rule.waitForIdle()

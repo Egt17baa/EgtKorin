@@ -29,7 +29,6 @@ import io.github.egt17baa.egtkorin.check.CheckHeading
 import io.github.egt17baa.egtkorin.check.CheckLevel
 import io.github.egt17baa.egtkorin.check.CheckOutcome
 import io.github.egt17baa.egtkorin.check.CheckReportParser
-import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.CheckSignal
 import io.github.egt17baa.egtkorin.check.CheckedLink
 import io.github.egt17baa.egtkorin.check.NET_REPORT_WITHOUT_CARD
@@ -250,7 +249,7 @@ class CheckScreenTest {
     @Test
     fun no_open_link_action_anywhere_in_a_live_result() {
         val text = "https://ejemplo.test/qr"
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = text))), null)
+        fakes.qrResult = doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = text))))
         val vm = fakes.vm()
         route(vm)
 
@@ -376,7 +375,7 @@ class CheckScreenTest {
     @Test
     fun copy_clean_marks_clip_sensitive() {
         val cleaned = link(cleanStatus = "cleaned", cleanUrl = "https://ejemplo.test/a")
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(cleaned)), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(cleaned)))
         val vm = fakes.vm(copy = clipboardCopier(activity))
         vm.checkText("x")
 
@@ -406,7 +405,7 @@ class CheckScreenTest {
 
     @Test
     fun state_is_not_saved() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val before = fakes.vm()
         before.setText("https://guardado.test")
         before.checkText("https://guardado.test")
@@ -426,7 +425,7 @@ class CheckScreenTest {
     fun nothing_written_to_room_or_files() {
         val before = snapshot()
         fakes.textResult =
-            CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(link(cleanStatus = "cleaned"))), null)
+            doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(link(cleanStatus = "cleaned"))))
         fakes.qrResult = fakes.textResult
         fakes.read = QrRead.Text("https://ejemplo.test/qr")
         val vm = fakes.vm()
@@ -531,7 +530,7 @@ class CheckScreenTest {
     fun live_result_shows_the_content_read() {
         val payload = "https://ejemplo.test/en-directo"
         fakes.qrResult =
-            CheckResult.Done(outcome(CheckLevel.CAUTION, links = listOf(link(text = payload)), qr = URL_QR), null)
+            doneNow(outcome(CheckLevel.CAUTION, links = listOf(link(text = payload)), qr = URL_QR))
         val vm = fakes.vm()
         route(vm)
 
@@ -547,7 +546,7 @@ class CheckScreenTest {
         val payload = "https://ejemplo.test/imagen"
         fakes.read = QrRead.Text(payload)
         fakes.qrResult =
-            CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = URL_QR), null)
+            doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = URL_QR))
         val vm = fakes.vm()
         route(vm)
 
@@ -595,7 +594,7 @@ class CheckScreenTest {
                 links = emptyList(),
                 qr = qr,
             )
-        fakes.qrResult = CheckResult.Done(wifi, null)
+        fakes.qrResult = doneNow(wifi)
         fakes.read = QrRead.Text(payload)
         var state by mutableStateOf(CheckUiState())
         rule.setContent { AuroraTheme { CheckScreen(state, CheckActions()) } }
