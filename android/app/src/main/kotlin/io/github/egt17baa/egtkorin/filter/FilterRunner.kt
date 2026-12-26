@@ -476,6 +476,7 @@ class FilterRunner(
         applied = inputs
         appliedJson = json
         loadedLists = inputs.lists
+        status.publishLoadedLists(this, inputs.lists?.generatedAtUnix) // before the state that rests on them
         reloadRetryAt = 0L
         reloadBackoffMs = RELOAD_FIRST_RETRY_MS
         val until = inputs.settings.pausedUntilMs

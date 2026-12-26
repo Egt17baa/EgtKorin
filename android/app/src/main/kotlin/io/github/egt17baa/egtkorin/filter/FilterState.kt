@@ -79,6 +79,12 @@ class FilterStatus {
      */
     val operatorFallback = MutableStateFlow(false)
 
+    /**
+     * `generated_at` (seconds) of the lists the engine has loaded, set before the state that rests on them; null: none.
+     * After a reload that failed these are older than the installed ones.
+     */
+    val listsLoadedAtUnix = MutableStateFlow<Long?>(null)
+
     private val lock = Any()
     private var owner: Any? = null
 
@@ -105,6 +111,14 @@ class FilterStatus {
             if (operatorStandIn != null) operatorFallback.value = operatorStandIn
             true
         }
+
+    /** The date of the lists the engine has loaded ([listsLoadedAtUnix]), if [token] still owns the status. */
+    fun publishLoadedLists(
+        token: Any,
+        generatedAtUnix: Long?,
+    ) = synchronized(lock) {
+        if (owner === token) listsLoadedAtUnix.value = generatedAtUnix
+    }
 
     /** [token] stops writing; a newer owner keeps the status. */
     fun release(token: Any) =

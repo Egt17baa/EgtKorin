@@ -20,6 +20,7 @@ internal class FakeFilterControls : FilterControls {
     override val state = MutableStateFlow<FilterState>(FilterState.Off)
     override val privateDnsBypass = MutableStateFlow(StrictPrivateDns.NO)
     override val operatorFallback = MutableStateFlow(false)
+    override val listsLoadedAtUnix = MutableStateFlow<Long?>(null)
     val calls = mutableListOf<String>()
     val allowed = MutableStateFlow<List<AllowedDomainEntity>>(emptyList())
     var allowThrows = false

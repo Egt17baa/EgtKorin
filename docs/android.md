@@ -791,7 +791,11 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,
   `Error` y `Error("engine unavailable")` usan los textos fijados por la spec; sin bucle de reintentos: basta con
-  apagar y encender. Si no se puede leer el estado del filtro (o el del antivirus de apps), el escudo dice «Estado
+  apagar y encender. Pide además que no tengan más de 7 días las dos fechas de las listas: la de las instaladas y la
+  de las que el motor tiene cargadas (`FilterStatus.listsLoadedAtUnix`, publicada antes que el estado), que son
+  las de antes si una recarga falló. Si las cargadas no están al día, el escudo lo dice y la tarjeta de Inicio enseña
+  su fecha; Ajustes enseña siempre la de las instaladas.
+  Si no se puede leer el estado del filtro (o el del antivirus de apps), el escudo dice «Estado
   de la protección desconocido» y ningún módulo sale activo: nunca «Protección activa» con datos viejos. Si solo
   fallan los ajustes, el estado del filtro sí se conoce y el escudo lo muestra (`Fallback`, `Error`, `Active`...),
   con la nota «No se pudieron leer o guardar los ajustes» (`HomeState.settingsUnreadable`, spec 5b §6 M11); lo que

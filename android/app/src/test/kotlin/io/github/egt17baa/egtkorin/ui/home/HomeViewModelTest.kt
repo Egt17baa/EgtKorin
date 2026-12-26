@@ -19,8 +19,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,7 +32,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
     private var now = 1_800_000_000_000L
-    private val controls = FakeFilterControls()
+    private val controls = FakeFilterControls().apply { listsLoadedAtUnix.value = (now - DAY_MS) / 1000 }
     private val settings = MutableStateFlow(Settings())
     private val listsChanged = MutableStateFlow<Any?>(null)
     private var installedAt: Long? = (now - DAY_MS) / 1000
@@ -113,6 +115,39 @@ class HomeViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(Shield.PrivateDns, vm.state.value.shield)
             assertTrue(vm.state.value.operatorFallback)
+            vm.close()
+        }
+
+    @Test
+    fun `the date of the loaded lists reaches the shield`() =
+        runTest {
+            controls.state.value = FilterState.Active(emptySet())
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.Protected(), vm.state.value.shield)
+
+            controls.listsLoadedAtUnix.value = (now - 8 * DAY_MS) / 1000
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.STALE), vm.state.value.shield)
+            vm.close()
+        }
+
+    /** The date is published before the state that rests on it: no «parcial» for a moment when the filter starts. */
+    @Test
+    fun `the start of the filter never shows a date not yet known`() =
+        runTest {
+            controls.listsLoadedAtUnix.value = null
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            val seen = mutableListOf<Shield>()
+            val follower = launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it.shield } }
+
+            controls.listsLoadedAtUnix.value = (now - DAY_MS) / 1000
+            controls.state.value = FilterState.Active(emptySet())
+            testScheduler.advanceUntilIdle()
+
+            follower.cancel()
+            assertEquals(listOf(Shield.Off, Shield.Protected()), seen.distinct())
             vm.close()
         }
 

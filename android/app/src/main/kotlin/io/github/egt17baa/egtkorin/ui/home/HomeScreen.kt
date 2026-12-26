@@ -255,7 +255,7 @@ private fun ListsAgeCard(state: HomeState) {
         Modifier.fillMaxWidth().glass(GlassLevel.Subtle).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(listsDateText(state.listsInstalledAtUnix), color = text, style = MaterialTheme.typography.bodyMedium)
+        Text(listsDateText(state.listsShownAtUnix), color = text, style = MaterialTheme.typography.bodyMedium)
         if (state.listsStale) {
             Text(stringResource(R.string.lists_stale), color = text, style = MaterialTheme.typography.bodyMedium)
         }

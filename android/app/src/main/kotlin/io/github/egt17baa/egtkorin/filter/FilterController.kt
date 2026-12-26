@@ -103,6 +103,9 @@ interface FilterControls {
     /** «Operador» chosen but the network has no usable DNS: the filter uses the Quad9 stand-in. */
     val operatorFallback: StateFlow<Boolean>
 
+    /** The date (seconds) of the lists the engine has loaded, never older than what [state] rests on; null: none. */
+    val listsLoadedAtUnix: StateFlow<Long?>
+
     fun start()
 
     fun stop()
@@ -149,6 +152,7 @@ class FilterController(
     override val state: StateFlow<FilterState> = graph.filterStatus.state.asStateFlow()
     override val privateDnsBypass: StateFlow<StrictPrivateDns> = graph.filterStatus.privateDnsBypass.asStateFlow()
     override val operatorFallback: StateFlow<Boolean> = graph.filterStatus.operatorFallback.asStateFlow()
+    override val listsLoadedAtUnix: StateFlow<Long?> = graph.filterStatus.listsLoadedAtUnix.asStateFlow()
 
     /** The system's VPN consent screen to show first, or null if the app may already open the tunnel. */
     fun prepareIntent(): Intent? = VpnService.prepare(app)

@@ -75,7 +75,7 @@ data class ModuleCard(
 
 /** Why the installed lists do not back «Estás protegido» (general audit A-I1). */
 enum class ListsGap {
-    /** More than 7 days old. */
+    /** More than 7 days old: the installed ones, or those the engine goes on with. */
     STALE,
 
     /** Their date could not be read. */
@@ -190,6 +190,11 @@ data class HomeState(
     /** `generated_at` of the installed lists (seconds), null while none are installed or it is unknown. */
     val listsInstalledAtUnix: Long? = null,
     /**
+     * `generated_at` of the lists the filter's engine has loaded (seconds), null while none are: not always the
+     * installed ones, since a reload may fail.
+     */
+    val listsLoadedAtUnix: Long? = null,
+    /**
      * [listsInstalledAtUnix] has been read. False only until the view model's first read (review S-m2): meanwhile the
      * shield is still checking, never «no se ha podido leer la fecha» for a moment.
      */
@@ -237,8 +242,24 @@ data class HomeState(
     /** Files that match and are still in place, counted only with the file module on. */
     private val fileThreats: Int get() = if (files.enabled) files.threats else 0
 
+    private val installedAge: ListsAgeState get() = ListsAge.state(listsInstalledAtUnix, nowMs)
+
+    /** The age of the lists the engine blocks with; while it does not filter they back nothing: [installedAge]. */
+    private val loadedAge: ListsAgeState
+        get() = if (filter is FilterState.Active) ListsAge.state(listsLoadedAtUnix, nowMs) else installedAge
+
+    /**
+     * The date the home screen shows: the installed lists', or that of the ones the filter goes on with, when these are
+     * not current.
+     */
+    val listsShownAtUnix: Long?
+        get() {
+            val lagging = filter is FilterState.Active && loadedAge != ListsAgeState.CURRENT
+            return listsLoadedAtUnix?.takeIf { lagging } ?: listsInstalledAtUnix
+        }
+
     /** The «más de 7 días» line under the shield: only for a date that was read ([listsGap] says the rest). */
-    val listsStale: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.OLD
+    val listsStale: Boolean get() = ListsAge.state(listsShownAtUnix, nowMs) == ListsAgeState.OLD
 
     /**
      * Something the shield rests on is not read yet: the file module's setting (whether it is on is not known, review
@@ -307,13 +328,16 @@ data class HomeState(
     /**
      * Lists older than 7 days, or of a date that could not be read, never back «Estás protegido» (A-I1). With a
      * dangerous category missing its list, «se están preparando» already says what there is to say: no date line.
+     * Both dates count, first that of the loaded lists: after a reload that failed the engine keeps the old ones.
      */
     private fun listsGap(dangerous: Set<FilterCategory>): ListsGap? =
-        when (ListsAge.state(listsInstalledAtUnix, nowMs)) {
-            ListsAgeState.CURRENT -> null
-            ListsAgeState.OLD -> ListsGap.STALE
-            ListsAgeState.UNKNOWN -> ListsGap.UNKNOWN_AGE.takeIf { dangerous.isEmpty() }
-            ListsAgeState.CLOCK -> ListsGap.CLOCK
+        listOf(loadedAge, installedAge).firstNotNullOfOrNull {
+            when (it) {
+                ListsAgeState.CURRENT -> null
+                ListsAgeState.OLD -> ListsGap.STALE
+                ListsAgeState.UNKNOWN -> ListsGap.UNKNOWN_AGE.takeIf { dangerous.isEmpty() }
+                ListsAgeState.CLOCK -> ListsGap.CLOCK
+            }
         }
 
     /**
@@ -336,9 +360,10 @@ data class HomeState(
 
     /**
      * Lists of the last 7 days, dated and not after the clock (review S-I5): the only lists that back «Activo» on the
-     * cards that rest on them, the two dangerous filter categories, Antivirus and Files.
+     * cards that rest on them, the two dangerous filter categories, Antivirus and Files. For the filter's the loaded
+     * ones too ([loadedAge]).
      */
-    private val listsCurrent: Boolean get() = ListsAge.state(listsInstalledAtUnix, nowMs) == ListsAgeState.CURRENT
+    private val listsCurrent: Boolean get() = installedAge == ListsAgeState.CURRENT
 
     val modules: List<ModuleCard>
         get() =
@@ -348,13 +373,14 @@ data class HomeState(
                 val enabled = category in settings.categories
                 val active = filter as? FilterState.Active
                 // Strict private DNS (A-I8), or not known: Android may send DNS elsewhere, past the filter.
+                val current = listsCurrent && loadedAge == ListsAgeState.CURRENT
                 val unseen = privateDnsBypass != StrictPrivateDns.NO
                 val status =
                     when {
                         failed || active == null || !enabled || unseen -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
                         category in active.noList -> ModuleStatus.NoList
-                        category in DANGEROUS && !listsCurrent -> ModuleStatus.ListsNotCurrent
+                        category in DANGEROUS && !current -> ModuleStatus.ListsNotCurrent
                         else -> ModuleStatus.Active
                     }
                 ModuleCard(kind, enabled, status)

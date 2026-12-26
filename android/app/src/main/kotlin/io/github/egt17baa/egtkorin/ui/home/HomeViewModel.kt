@@ -252,12 +252,28 @@ class HomeViewModel(
         }
     }
 
-    /** The three filter flows, apart from the settings: a settings failure never freezes the filter state. */
+    /**
+     * The filter's flows, apart from the settings: a settings failure never freezes the filter state. What is published
+     * before the state is read here, not taken from its own flow, which may bring it after the state.
+     */
     private suspend fun followFilter() {
         val filter = sources.filter
-        combine(filter.state, filter.privateDnsBypass, filter.operatorFallback) { f, b, o ->
+        combine(
+            filter.state,
+            filter.privateDnsBypass,
+            filter.operatorFallback,
+            filter.listsLoadedAtUnix,
+        ) { f, _, o, _ ->
+            val bypass = filter.privateDnsBypass.value
+            val loaded = filter.listsLoadedAtUnix.value
             mutableState.update {
-                it.copy(filter = f, privateDnsBypass = b, operatorFallback = o, filterFailed = false)
+                it.copy(
+                    filter = f,
+                    privateDnsBypass = bypass,
+                    operatorFallback = o,
+                    listsLoadedAtUnix = loaded,
+                    filterFailed = false,
+                )
             }
         }.catch { e ->
             log("filter state failed", e)

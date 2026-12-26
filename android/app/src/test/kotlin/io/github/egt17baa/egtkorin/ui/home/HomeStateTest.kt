@@ -47,6 +47,7 @@ class HomeStateTest {
     ) = HomeState(
         engine = EngineStatus.Ready("1"),
         listsInstalledAtUnix = (NOW - DAY_MS) / 1000,
+        listsLoadedAtUnix = (NOW - DAY_MS) / 1000,
         nowMs = NOW,
         checking = false,
         filter = filter,
@@ -229,6 +230,44 @@ class HomeStateTest {
 
         // Control: six days old is still current.
         assertEquals(Shield.Protected(), state(filtering).copy(listsInstalledAtUnix = (NOW - 6 * DAY_MS) / 1000).shield)
+    }
+
+    /** After a reload that failed the engine goes on with the lists of before: they too must be current. */
+    @Test
+    fun `lists loaded in the engine that are not current make the shield partial, however new the installed ones`() {
+        val today = NOW / 1000
+        val gaps =
+            mapOf(
+                today - 8 * DAY_MS / 1000 to ListsGap.STALE,
+                null to ListsGap.UNKNOWN_AGE,
+                today + 30 * DAY_MS / 1000 to ListsGap.CLOCK,
+            )
+        for ((loaded, gap) in gaps) {
+            val home = state(filtering, files = FILES_PROTECTING).copy(listsLoadedAtUnix = loaded)
+            assertEquals("$loaded", Shield.Partial(emptySet(), emptySet(), lists = gap), home.shield)
+            // The cards that rest on the filter's lists; the others rest on the installed ones.
+            val notCurrent = home.modules.filter { it.status == ModuleStatus.ListsNotCurrent }.map { it.kind.category }
+            assertEquals("$loaded", setOf<FilterCategory?>(PHISHING, MALWARE), notCurrent.toSet())
+        }
+        // Loaded today, but the installed ones are old: still partial.
+        val old = today - 8 * DAY_MS / 1000
+        val installedOld = state(filtering).copy(listsInstalledAtUnix = old, listsLoadedAtUnix = today)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.STALE), installedOld.shield)
+        // The filter does not filter: nothing is claimed for what it had loaded.
+        assertFalse(state(FilterState.Off).copy(listsLoadedAtUnix = old).listsStale)
+    }
+
+    /** The home card's date is that of the lists the shield speaks of; Ajustes keeps the installed ones. */
+    @Test
+    fun `the lists card shows the loaded date only when it is not current`() {
+        val today = NOW / 1000
+        val old = today - 8 * DAY_MS / 1000
+        val lagging = state(filtering).copy(listsInstalledAtUnix = today, listsLoadedAtUnix = old)
+        assertEquals(old, lagging.listsShownAtUnix)
+        assertTrue(lagging.listsStale)
+        assertEquals(today, lagging.copy(filter = FilterState.Off).listsShownAtUnix)
+        assertEquals(today, lagging.copy(listsLoadedAtUnix = today - 60).listsShownAtUnix)
+        assertEquals("no date to show", today, lagging.copy(listsLoadedAtUnix = null).listsShownAtUnix)
     }
 
     /**

@@ -75,6 +75,7 @@ class HomeScreenTest {
             Settings(filterEnabled = filter != FilterState.Off, categories = categories, appScanEnabled = apps.enabled),
         apps = apps,
         listsInstalledAtUnix = 1_700_000_000,
+        listsLoadedAtUnix = 1_700_000_000,
         nowMs = 1_700_000_000_000,
     )
 

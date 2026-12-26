@@ -101,6 +101,7 @@ internal fun homeShield(files: FilesModuleState): Shield =
         apps = PROTECTING,
         files = files,
         listsInstalledAtUnix = 1_700_000_000,
+        listsLoadedAtUnix = 1_700_000_000,
         nowMs = 1_700_000_000_000,
     ).shield
 
