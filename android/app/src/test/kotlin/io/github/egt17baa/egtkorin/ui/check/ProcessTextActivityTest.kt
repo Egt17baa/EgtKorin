@@ -357,7 +357,6 @@ internal class EntryFakes {
                 engine = NeverEngine,
                 gate = ProviderGate(AndroidDocumentCalls(context.contentResolver), File(context.cacheDir, "picked")),
                 hold = { _, _, _, _, _ -> error("never moved here") },
-                discard = { error("never moved here") },
                 markTold = {},
                 isDocumentUri = { false },
             )

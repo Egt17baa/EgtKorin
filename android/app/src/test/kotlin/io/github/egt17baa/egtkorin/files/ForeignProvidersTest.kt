@@ -14,6 +14,7 @@ import android.os.CancellationSignal
 import android.os.DeadObjectException
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -198,6 +200,42 @@ class ForeignProvidersTest {
         assertEquals(listOf("wt", "descriptor closed", CLIENT_CLOSED), events.toList())
     }
 
+    // --- What counts as deleted ---
+
+    /** Only an answer says that the document is deleted; what comes in it is not looked at. */
+    @Test
+    fun a_document_is_deleted_only_if_its_provider_answered() {
+        val none = FileNotFoundException("made up")
+        val refused = SecurityException("made up")
+        for (failure in listOf(null, DeadObjectException(), none, IllegalArgumentException(none), refused)) {
+            val documents = AndroidSaveAsDocuments(door { if (failure == null) null else throw failure })
+            assertFalse("$failure", documents.delete(DOCUMENT))
+        }
+        assertTrue(AndroidSaveAsDocuments(door { Bundle() }).delete(DOCUMENT))
+        assertFalse("nobody there", AndroidSaveAsDocuments(ForeignProviders({ null })).delete(DOCUMENT))
+    }
+
+    /** The names of that call are hidden in Android: they are what `DocumentsContract.deleteDocument` sends. */
+    @Test
+    @Suppress("DEPRECATION") // getParcelable: the newer one is no better for a value that is only compared.
+    fun a_delete_is_asked_as_android_asks_it() {
+        Robolectric.setupContentProvider(RecordingProvider::class.java, "recording")
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val uri = Uri.parse("content://recording/document/1")
+        val asked = {
+            RecordingProvider.calls.map { (method, argument, extras) ->
+                Triple(method, argument, extras?.keySet()?.associateWith { extras.get(it) })
+            }
+        }
+        RecordingProvider.calls.clear()
+        assertTrue(DocumentsContract.deleteDocument(resolver, uri))
+        val theirs = asked()
+        RecordingProvider.calls.clear()
+        assertTrue(ForeignProviders(resolver).delete(uri))
+        assertEquals(1, theirs.size)
+        assertEquals(theirs, asked())
+    }
+
     // --- The client lives as long as what it gave, and is closed once ---
 
     @Test
@@ -307,10 +345,24 @@ class ForeignProvidersTest {
     }
 }
 
-/** A provider with `openAssetFile` alone, which gives the whole [file] in any mode. */
-class AssetProvider : ContentProvider() {
-    override fun onCreate(): Boolean = true
+/** What it is called with, each time. */
+class RecordingProvider : NoProvider() {
+    override fun call(
+        method: String,
+        arg: String?,
+        extras: Bundle?,
+    ): Bundle {
+        calls += Triple(method, arg, extras)
+        return Bundle()
+    }
 
+    companion object {
+        val calls = CopyOnWriteArrayList<Triple<String, String?, Bundle?>>()
+    }
+}
+
+/** A provider with `openAssetFile` alone, which gives the whole [file] in any mode. */
+class AssetProvider : NoProvider() {
     override fun openAssetFile(
         uri: Uri,
         mode: String,
@@ -318,6 +370,15 @@ class AssetProvider : ContentProvider() {
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
         return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
     }
+
+    companion object {
+        lateinit var file: File
+    }
+}
+
+/** A provider that has nothing. */
+abstract class NoProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
 
     override fun query(
         uri: Uri,
@@ -346,8 +407,4 @@ class AssetProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int = 0
-
-    companion object {
-        lateinit var file: File
-    }
 }

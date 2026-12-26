@@ -146,11 +146,14 @@ class ForeignProviders internal constructor(
         return answered { whole(client.openAsset(uri, "w", signal)) }
     }
 
-    /** Asks the provider of [uri] to delete it, as `DocumentsContract.deleteDocument` does. */
+    /**
+     * Asks the provider of [uri] to delete it, with the call that `DocumentsContract.deleteDocument` sends. True only
+     * if the provider answered, which that method does not say: a provider that does not know the call gives null. One
+     * that answers and does not delete is believed.
+     */
     fun delete(uri: Uri): Boolean {
         val extras = Bundle().apply { putParcelable(EXTRA_URI, uri) }
-        answered { client(uri).use { client -> client.call(DELETE_DOCUMENT, extras) } }
-        return true
+        return answered { client(uri).use { client -> client.call(DELETE_DOCUMENT, extras) } } != null
     }
 
     private fun client(uri: Uri): ProviderClient = acquire(uri) ?: throw IOException("no provider")

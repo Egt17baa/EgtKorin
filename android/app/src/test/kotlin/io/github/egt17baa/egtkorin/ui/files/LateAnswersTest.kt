@@ -160,7 +160,6 @@ class LateAnswersTest {
                     this.held++
                     answer.await()
                 },
-                discard = { true },
                 markTold = {},
                 isDocumentUri = { true },
                 notices = notices,

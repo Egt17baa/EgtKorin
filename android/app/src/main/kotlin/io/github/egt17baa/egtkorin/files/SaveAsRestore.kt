@@ -32,7 +32,7 @@ data class SaveAsOutcome(
 
 /** The operations on the «Guardar como» documents, through their provider (a seam for the tests). */
 interface SaveAsDocuments {
-    /** Deletes [uri] through its provider: false if it refuses or cannot. */
+    /** Asks the provider of [uri] to delete it: true only if it answered. */
     fun delete(uri: Uri): Boolean
 
     /** The provider's `DISPLAY_NAME` of [uri]; null if it gives none. */

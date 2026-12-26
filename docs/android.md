@@ -2253,15 +2253,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `AppGraph.quarantine`). Cada archivo se guarda como `noBackupFilesDir/quarantine/<id>.q`, sin su extensión; el
   nombre, la carpeta, la fecha, el motivo, el SHA-256 y el tamaño están en Room (`quarantine`). Una operación a la vez
   (`Mutex`), en `Dispatchers.IO`. Cada paso pasa por `QuarantineFs` (la real, `AndroidQuarantineFs`: `Os.rename` con
-  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`, `DocumentsContract.deleteDocument`,
+  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`,
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
   - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
-    borra el original (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒ `NO_PERMISSION`; un error que no se sabe nombrar
-    ⇒ `OTHER`, con el texto neutro `files_move_failed_other`, que no dice causa); elegido:
-    `deleteDocument` (falso ⇒ `PROVIDER_REFUSED_DELETE`) ⇒ `HELD`. Todo fallo anterior al borrado del original borra
+    borra el original (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒ `NO_PERMISSION`; un error que no se sabe nombrar ⇒
+    `OTHER`, con el texto neutro `files_move_failed_other`, que no dice causa); elegido (solo si su proveedor dice que
+    se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar nada): aviso guardado ⇒ `HELD` ⇒ se pide el borrado
+    a su proveedor, y conteste lo que conteste la copia se queda. Todo fallo anterior al borrado del original borra
     `.part`, `.q` y la fila: el archivo sigue en su sitio y el resultado lo dice.
   - **Restaurar** (la confirmación es de la interfaz): un archivo elegido o compartido da `NeedsSaveAs` y se
     restaura con `restoreTo(id, uri)` en el documento que el usuario creó con «Guardar como»: se escribe, se
@@ -2358,21 +2359,20 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     («…») por lo que pudiera decir. En todas las tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
   - **Los avisos de un documento movido** (el mismo archivo de avisos; uno por movimiento, nunca los dos):
     - `quarantine_original_maybe_left` (clave: el `id` de la fila). Se guarda **antes** de que la fila sea `HELD` y de
-      preguntar al proveedor; si no se puede guardar, no se mueve nada y al proveedor no se le pregunta. Se quita si el
-      proveedor dice que borró el documento. Se queda si no contesta o falla, si dice que no y la copia no se pudo
-      borrar otra vez, o si la app muere antes de saberlo; la recuperación que deja `HELD` un documento elegido lo
-      guarda también, una sola vez. Mientras se espera al proveedor no se enseña.
-    - `quarantine_not_moved_after_close` (clave: la URI). Se guarda si no se movió nada: el proveedor dijo que no y la
-      copia ya está borrada (ocupa el lugar del otro en una sola escritura; si no se puede, se queda el otro), el
-      documento cambió, no se pudo guardar la copia, o la pantalla se cerró antes. No se guarda si la cuarentena falló
-      con una excepción: no se sabe qué dejó. Volver a mover el mismo documento quita el anterior.
+      preguntar al proveedor; si no se puede guardar, no se mueve nada y al proveedor no se le pregunta. Se quita si
+      el proveedor contesta que borró el documento. Se queda con cualquier otra cosa: no contesta, falla, dice que no
+      o dice que ese documento no existe, o la app muere antes de saberlo; la recuperación que deja `HELD` un
+      documento elegido lo guarda también, una sola vez. Mientras se espera al proveedor no se enseña.
+    - `quarantine_not_moved_after_close` (clave: la URI). Se guarda si no se movió nada: el proveedor dijo, antes de
+      copiar, que no deja borrar el documento, el documento cambió, no se pudo guardar la copia, o la pantalla se
+      cerró antes. No se guarda si la cuarentena falló con una excepción: no se sabe qué dejó. Volver a mover el mismo
+      documento quita el anterior.
     - Los dos se quitan cuando su respuesta se ha visto: su tarjeta entera dentro de la ventana y la pantalla en primer
       plano, o cerrada por la persona. En la duda, se quedan. Uno que no se puede quitar del disco no lo dice este
       proceso, y sale en la escritura siguiente; tras un reinicio puede decirse una vez más.
     - Pasados los 100 nombres se guarda su clave sin el nombre, para que el número baje cuando se quitan.
     - **Limitación conocida:** si la app muere antes de que la copia esté guardada, puede no decirse nada: el documento
-      no se ha tocado. Si muere justo después de borrar otra vez la copia que el proveedor no dejó mover, queda dicho
-      que puede seguir en su app, que es cierto, aunque la copia ya no está en la lista.
+      no se ha tocado.
       La recuperación no conoce la URI: si termina un movimiento cortado, no quita un «no se movió» anterior del mismo
       documento, que se queda hasta que se cierra su tarjeta.
   - **El registro del dispositivo no lleva el texto de ninguna excepción.** El de `java.nio.file` es la ruta entera, y un
@@ -2453,16 +2453,24 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   cada documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
   `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia.
   «Mover a cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin
-  copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). Si dice que
-  no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si la cuarentena falla al
-  guardarla o al borrarla otra vez, se dice que no se ha podido confirmar, nunca que el documento sobra (puede ser el
-  único); si el proveedor no contesta o falla, la copia se queda en la cuarentena y la pantalla dice que se borre desde
-  su app. Si la pantalla se cierra antes de que la cuarentena empiece a guardar la copia, no se mueve nada; desde ese
-  momento se sigue hasta el final, con los mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el documento
-  no se queda en su app solo porque nadie espere la respuesta. Entonces, si el documento se borró, el archivo está en la
-  lista de la cuarentena y, si era una coincidencia, se le quita la marca de avisado para que lo diga su aviso de
-  «movida a la cuarentena». Lo que nadie llegó a ver (el original que puede seguir en su app, o el archivo que no se
-  movió) lo dice la cuarentena: arriba, «Los avisos de un documento movido». Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
+  copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). **Qué cuenta
+  como borrado:** solo una respuesta. EgtKorin manda la misma llamada que `DocumentsContract.deleteDocument` y mira lo
+  que ese método no dice: si el proveedor contestó algo. Una respuesta vacía (`null`), un error, «ese documento no
+  existe», la muerte del proveedor o el plazo pasado son «no se sabe» (`Deletion.UNKNOWN`): la copia se queda en la
+  cuarentena, su aviso también, y la pantalla dice que se borre desde su app. No se le vuelve a preguntar si el
+  documento sigue ahí. Una copia guardada solo sale de la cuarentena porque la persona la borra, o por una
+  restauración leída de vuelta entera; nunca por lo que diga otra app. `PROVIDER_REFUSED_DELETE` es solo para el
+  proveedor que, antes de copiar nada, dice que no deja borrar. Si la cuarentena falla al guardar la copia, se dice
+  que no se ha podido confirmar, nunca que el documento sobra (puede ser el único). Si la pantalla se cierra antes de
+  que la cuarentena empiece a guardar la copia, no se mueve nada; desde ese momento se sigue hasta el final, con los
+  mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el documento no se queda en su app solo porque
+  nadie espere la respuesta. Entonces, si el documento se borró, el archivo está en la lista de la cuarentena y, si
+  era una coincidencia, se le quita la marca de avisado para que lo diga su aviso de «movida a la cuarentena». Lo que
+  nadie llegó a ver (el original que puede seguir en su app, o el archivo que no se movió) lo dice la cuarentena:
+  arriba, «Los avisos de un documento movido». Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la
+  cola de capturas automáticas.
+  **Límites conocidos con el proveedor de otra app:**
+  - A un proveedor que contesta que ha borrado el documento y no lo borra se le cree.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un

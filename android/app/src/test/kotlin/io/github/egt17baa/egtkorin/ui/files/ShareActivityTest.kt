@@ -126,7 +126,6 @@ class ShareActivityTest {
                         engine = engine,
                         gate = ProviderGate(documentCalls, File(it.cacheDir, "picked")),
                         hold = { _, _, _, _, _ -> error("never moved here") },
-                        discard = { error("never moved here") },
                         markTold = {},
                         isDocumentUri = { false },
                     )

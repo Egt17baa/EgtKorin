@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
@@ -48,7 +47,7 @@ interface DocumentCalls {
         signal: CancellationSignal,
     ): Boolean
 
-    /** `DocumentsContract.deleteDocument`: false if the provider refused; `FileNotFoundException` if it is gone. */
+    /** Asks the provider to delete the document: true only if it answered. */
     fun delete(uri: Uri): Boolean
 
     /** Throws if the provider of a stream read to its end died or closed it with an error. */
@@ -128,8 +127,8 @@ class StagedDocument internal constructor(
     }
 }
 
-/** What the provider did with a delete: [DELETED] (or already gone), [REFUSED] (it said no), or [UNKNOWN]. */
-enum class Deletion { DELETED, REFUSED, UNKNOWN }
+/** What is known of a delete: [DELETED] (its provider answered), or [UNKNOWN] (anything else: it may be there). */
+enum class Deletion { DELETED, UNKNOWN }
 
 /**
  * The only way into another app's provider for a picked or shared document (spec Plan 5b §5.8; review of Task 24,
@@ -240,9 +239,9 @@ class ProviderGate internal constructor(
         }
 
     /**
-     * Asks [uri]'s provider to delete it, within [budgetMs]. [Deletion.REFUSED] only when it said no; a document
-     * already gone is [Deletion.DELETED]; any other failure, or no answer in time, is [Deletion.UNKNOWN] (it may still
-     * do it later).
+     * Asks [uri]'s provider to delete it, within [budgetMs]. [Deletion.DELETED] only if it answered; whatever it
+     * throws («there is none» too: a provider may say it of a document that it has), its death, or no answer in time,
+     * is [Deletion.UNKNOWN] (it may still do it later).
      */
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then what it did is unknown.
     suspend fun delete(
@@ -250,10 +249,7 @@ class ProviderGate internal constructor(
         budgetMs: Long,
     ): Deletion =
         try {
-            if (call(budgetMs) { calls.delete(uri) }) Deletion.DELETED else Deletion.REFUSED
-        } catch (e: FileNotFoundException) {
-            safeLog("picked: the document was already gone", e)
-            Deletion.DELETED
+            if (call(budgetMs) { calls.delete(uri) }) Deletion.DELETED else Deletion.UNKNOWN
         } catch (e: Exception) {
             safeLog("picked: the provider's delete did not answer", e)
             Deletion.UNKNOWN
