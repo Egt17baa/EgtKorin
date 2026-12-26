@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -33,11 +32,20 @@ data class SaveAsOutcome(
 
 /** The operations on the «Guardar como» documents, through their provider (a seam for the tests). */
 interface SaveAsDocuments {
-    /** Deletes [uri] through its provider: false if it refuses or cannot. */
-    fun delete(uri: Uri): Boolean
+    /** Asks the provider of [uri] to delete it: true only if it answered. */
+    fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean
+
+    /** Whether a write or a delete of [uri] that nobody waits for any more is still inside its provider. */
+    fun inside(uri: Uri): Boolean
 
     /** The provider's `DISPLAY_NAME` of [uri]; null if it gives none. */
-    fun name(uri: Uri): String?
+    fun name(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String?
 
     /** The size and the date the provider gives [uri] now; null if it gives no size. */
     fun stamp(
@@ -59,23 +67,31 @@ data class DocumentStamp(
     val modifiedMs: Long?,
 )
 
-/** [SaveAsDocuments] on the device: `DocumentsContract.deleteDocument` and `OpenableColumns.DISPLAY_NAME`. */
+/** [SaveAsDocuments] on the device, through the door ([ForeignProviders]). */
 class AndroidSaveAsDocuments(
-    private val resolver: ContentResolver,
+    private val providers: ForeignProviders,
 ) : SaveAsDocuments {
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then the document stays.
-    override fun delete(uri: Uri): Boolean =
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean =
         try {
-            DocumentsContract.deleteDocument(resolver, uri)
+            providers.delete(uri, signal)
         } catch (e: Exception) {
             safeLog("save as: document not deleted", e)
             false
         }
 
+    override fun inside(uri: Uri): Boolean = providers.inside(uri)
+
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then it has no name.
-    override fun name(uri: Uri): String? =
+    override fun name(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String? =
         try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            providers.look(uri, arrayOf(OpenableColumns.DISPLAY_NAME), signal) { c ->
                 val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getString(i) else null
             }
@@ -89,13 +105,13 @@ class AndroidSaveAsDocuments(
         signal: CancellationSignal,
     ): DocumentStamp? {
         val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-        return resolver.query(uri, columns, null, null, null, signal)?.use { c ->
+        return providers.look(uri, columns, signal) { c ->
             fun long(column: String): Long? {
                 val i = c.getColumnIndex(column)
                 return if (i < 0 || c.isNull(i)) null else c.getLong(i)
             }
-            if (!c.moveToFirst()) return@use null
-            long(OpenableColumns.SIZE)?.let { DocumentStamp(it, long(DocumentsContract.Document.COLUMN_LAST_MODIFIED)) }
+            val size = if (c.moveToFirst()) long(OpenableColumns.SIZE) else null
+            size?.let { DocumentStamp(it, long(DocumentsContract.Document.COLUMN_LAST_MODIFIED)) }
         }
     }
 
@@ -103,12 +119,10 @@ class AndroidSaveAsDocuments(
         uri: Uri,
         held: File,
         signal: CancellationSignal,
-    ): Comparison {
-        val pfd = resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException("document not opened")
-        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+    ): Comparison =
+        ParcelFileDescriptor.AutoCloseInputStream(providers.open(uri, signal)).use { input ->
             compareWith(input, held)
         }
-    }
 }
 
 /**
@@ -117,6 +131,8 @@ class AndroidSaveAsDocuments(
  * - The picker may return a document that already exists (DocumentsUI's «¿Sobrescribir?»; audit DNH-M3). EgtKorin
  *   never writes into a document that has content or whose size is unknown (`restoreTo` keeps the file:
  *   [RestoreResult.Kept.DOCUMENT_NOT_EMPTY]), and never deletes a document this restore did not write into.
+ * - Nothing starts while an earlier write or delete of the document, which nobody waits for any more, is still inside
+ *   its provider ([SaveAsDocuments.inside]): it could empty or remove the document once it was read back whole.
  * - Before the restore starts, the document is recorded in a journal (`<journal>/<id>`: its URI, then the name).
  *   Right before it is opened for writing the entry is marked [OPENING], and once it is open (a `"wt"` open has
  *   truncated it: that counts as writing) it is marked [WRITTEN], before its first byte. Every journal write is
@@ -179,6 +195,10 @@ class SaveAsRestore(
             if (entry.exists()) {
                 // An earlier restore of this file is not settled: its document would be forgotten, and never said.
                 return@guarded SaveAsOutcome(null, null)
+            }
+            if (documents.inside(document)) {
+                // A write or a delete left behind may still change it after this restore has read it back.
+                return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null)
             }
             val recordedName = nameOf(document).orEmpty()
             val recorded =
@@ -342,7 +362,7 @@ class SaveAsRestore(
             calls.call(lookBudgetMs) { signal ->
                 val same = isAsLeft(document, kept, left, signal)
                 signal.throwIfCanceled()
-                same && documents.delete(document)
+                same && documents.delete(document, signal)
             }
         } catch (e: TimeoutCancellationException) {
             safeLog("save as: the document's provider did not answer in time", e)
@@ -376,7 +396,7 @@ class SaveAsRestore(
     @Suppress("TooGenericExceptionCaught") // A provider may do anything: then it has no name.
     private suspend fun nameOf(uri: Uri): String? =
         try {
-            calls.call(callBudgetMs) { documents.name(uri) }
+            calls.call(callBudgetMs) { signal -> documents.name(uri, signal) }
         } catch (e: TimeoutCancellationException) {
             safeLog("save as: the document's provider gave no name in time", e)
             null

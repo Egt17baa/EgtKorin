@@ -13,6 +13,8 @@ import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -58,7 +60,29 @@ data class PickedResultState(
     val hashKnown: HashSources = HashSources(),
     /** The hash list generation installed when this batch began (`generated_at`); null: none, or not read. */
     val batchListAt: Long? = null,
+    /** The same, read again when this batch ended; null: it has not ended, there was none, or it was not read. */
+    val batchListEndAt: Long? = null,
+    /**
+     * The list that this batch was compared with is old, or its date is not known ([aged]). Once true it stays until
+     * another batch begins: a clock that goes back takes no doubt away.
+     */
+    val listsOld: Boolean = false,
 ) {
+    /**
+     * The date of the list that the cards name: only if the same one was installed when the batch began and when it
+     * ended. Never a date that may not be the one of the comparison.
+     */
+    val listShownAt: Long? get() = batchListAt?.takeIf { it == batchListEndAt }
+
+    /**
+     * [listsOld] asked at [nowMs]; if the list changed in the middle of the batch, the older one judges. Nothing is
+     * judged before the batch's first result.
+     */
+    internal fun aged(nowMs: Long): PickedResultState {
+        val at = batchListAt?.let { minOf(it, batchListEndAt ?: it) }
+        return if (results.isEmpty() || listsOld || !ListsAge.isStale(at, nowMs)) this else copy(listsOld = true)
+    }
+
     /** The messages of [saidLate], by their files' names. */
     val late: List<MoveMessage> get() = saidLate.map { it.message }
 
@@ -112,6 +136,7 @@ class PickedResultActions(
  * card is only ever shown with the batch that it is of, and the answer of a move with its card or, once that is gone,
  * apart and by its file's name.
  */
+@Suppress("TooManyFunctions") // One small entry per thing the screen asks for.
 class PickedResultViewModel(
     private val scans: PickedScans,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -120,12 +145,15 @@ class PickedResultViewModel(
     private val hashSources: Flow<HashSources> = flowOf(HashSources()),
     /** Whether a file just moved is still in the quarantine: what says so goes when it is not. */
     private val held: HeldFiles = HeldFiles.ALWAYS,
+    /** Wall clock (ms) for the age of the list that the batch was compared with. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
     private val mutableState = MutableStateFlow(PickedResultState())
     val state: StateFlow<PickedResultState> = mutableState.asStateFlow()
     private var batch: Job? = null
+    private val ages = WhileVisible(scope) { mutableState.update { it.aged(clock()) } }
 
     init {
         scope.launch { held.follow(log, { state.value.saidHeld }, ::notHeld) }
@@ -138,6 +166,12 @@ class PickedResultViewModel(
                 }.collect { known -> mutableState.update { it.copy(hashKnown = known) } }
         }
     }
+
+    /**
+     * The screen became visible ([shown]) or hidden: the age of the batch's list is asked again at once and every
+     * minute while it is visible, as in the checker.
+     */
+    fun visible(shown: Boolean) = ages.visible(shown)
 
     /**
      * Scans the [uris] that [accept] lets through (checked here, off the main thread; at most [MAX_SHARED] are
@@ -181,7 +215,8 @@ class PickedResultViewModel(
                         log("picked: batch failed", e)
                         0
                     }
-                updateBatch(mine) { it.copy(scanning = false, analysed = analysed) }
+                val end = batchListAt()
+                updateBatch(mine) { it.copy(scanning = false, analysed = analysed, batchListEndAt = end) }
             }
     }
 
@@ -242,11 +277,11 @@ class PickedResultViewModel(
 
     private fun notHeld(id: String) = mutableState.update { it.withoutHeld(id) }
 
-    /** [change] applied only while the batch shown is still [batch]. */
+    /** [change] applied only while the batch shown is still [batch], and the age of its list asked again. */
     private fun updateBatch(
         batch: Int,
         change: (PickedResultState) -> PickedResultState,
-    ) = mutableState.update { if (it.batch == batch) change(it) else it }
+    ) = mutableState.update { if (it.batch == batch) change(it).aged(clock()) else it }
 
     @Suppress("TooGenericExceptionCaught") // Unread, the batch names no source.
     private suspend fun batchListAt(): Long? =
@@ -278,9 +313,12 @@ class PickedResultViewModel(
             scans: () -> PickedScans,
             hashSources: () -> Flow<HashSources>,
             held: () -> HeldFiles,
+            clock: () -> Long = System::currentTimeMillis,
         ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { PickedResultViewModel(scans(), hashSources = hashSources(), held = held()) }
+                initializer {
+                    PickedResultViewModel(scans(), hashSources = hashSources(), held = held(), clock = clock)
+                }
             }
     }
 }

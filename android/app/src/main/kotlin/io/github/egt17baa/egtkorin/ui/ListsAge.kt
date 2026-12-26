@@ -36,6 +36,15 @@ object ListsAge {
         nowMs: Long,
     ): Boolean = state(installedAtUnix, nowMs) != ListsAgeState.CURRENT
 
+    /**
+     * [isStale], but false with no list at all (null): the screens of files say that with a text of its own, and the
+     * line of old lists (`check_lists_old`) is not added to it.
+     */
+    fun isOldList(
+        listAtUnix: Long?,
+        nowMs: Long,
+    ): Boolean = listAtUnix != null && isStale(listAtUnix, nowMs)
+
     /** [isStale] split into its two cases. */
     fun state(
         installedAtUnix: Long?,

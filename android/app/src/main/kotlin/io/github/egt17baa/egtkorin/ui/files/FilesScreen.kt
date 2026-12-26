@@ -59,9 +59,7 @@ fun FilesScreen(
             item { NoticeCard(stringResource(R.string.files_results_empty)) }
         }
         items(state.rows, key = { it.path }) { row -> FileListRow(row) { actions.onOpen(row.path) } }
-        if (ready) {
-            item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
-        }
+        if (ready) noMatchCount(state)
         // Never «sin coincidencias» for a result of another analyzer version.
         if (ready && state.pendingAgain > 0) {
             item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
@@ -73,6 +71,12 @@ fun FilesScreen(
         }
         if (ready) readEmptyItems(state.readEmpty, readEmptyOpen, actions.onOpen) { readEmptyOpen = !readEmptyOpen }
     }
+}
+
+/** The files with no match, only counted. An old list is said once, beside the count, which stays as it is. */
+private fun LazyListScope.noMatchCount(state: FilesListState) {
+    if (state.listsOld) item { NoticeCard(stringResource(R.string.check_lists_old)) }
+    item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
 }
 
 /**

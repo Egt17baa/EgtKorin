@@ -3,8 +3,10 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,6 +18,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.service.notification.StatusBarNotification
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -70,6 +74,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The file antimalware on the emulator, end to end (spec Plan 5b §5.13 «Emulador» points 1–6 and 8; Task 27): a
@@ -475,6 +481,45 @@ class FileScanEndToEndTest {
     }
 
     /**
+     * The same move with a document of the system's own documents app, made and granted in its picker as a person does:
+     * its provider answers the delete, so the file is gone, nothing says that it may still be there, and no notice is
+     * kept. It is the control of the test provider's answer: what a real one gives is what the app takes for a yes.
+     */
+    @Test
+    fun picked_move_is_deleted_by_the_systems_own_provider() {
+        requireAccessAndNotifications()
+        val uri = createInSystemPicker("egtkorin-e2e-system.com")
+        assertNotEquals("not the test's provider", TestDocumentsProvider.AUTHORITY, uri.authority)
+        val file = File(downloads, "egtkorin-e2e-system.com").also { written += it }
+        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(eicar()) }
+        assertArrayEquals("the document is the file of that name in Download", eicar(), file.readBytes())
+        val scans = pickedScans()
+        runBlocking { scans.scan(listOf(uri)) }
+
+        val moved = runBlocking { scans.move(uri) }
+
+        assertTrue("moved: $moved", moved is MoveResult.Moved)
+        val id = (moved as MoveResult.Moved).id
+        heldIds += id
+        assertFalse("its provider answered the delete", moved.sourceLeft)
+        assertFalse(
+            "its card does not say that it may be left",
+            scans
+                .shown()
+                .single()
+                .sourceLeft,
+        )
+        assertFalse("the file is gone", file.exists())
+        assertEquals(QuarantineState.HELD, runBlocking { graph.quarantine.row(id) }?.state)
+        val told =
+            graph.quarantine.notices
+                .read()
+                .originalMaybeLeft
+        assertFalse("no notice of it: $told", file.name in told.names || id in told.unnamed)
+        passed("picked_move_is_deleted_by_the_systems_own_provider", "${uri.authority} answered, held $id, no notice")
+    }
+
+    /**
      * Task 24: a provider that says it deletes but refuses the delete with a `SecurityException` (a read-only grant):
      * the held copy stays and the user is told to delete the document there (`sourceLeft`); the document is untouched.
      */
@@ -848,6 +893,66 @@ class FileScanEndToEndTest {
         assertTrue("armed $hook", hook.createNewFile() || hook.exists())
     }
 
+    // ---- the system's documents app ----
+
+    /** An empty document [name] in `Download`, made with the system's picker, which grants it to the app. */
+    private fun createInSystemPicker(name: String): Uri {
+        E2e.wakeAndUnlock()
+        val automation = instrumentation.uiAutomation
+        val before = automation.serviceInfo.flags
+        automation.serviceInfo =
+            automation.serviceInfo.also { it.flags = before or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+        val answer = AtomicReference<Uri?>()
+        val answered = AtomicBoolean()
+        try {
+            val main = ActivityScenario.launch(MainActivity::class.java).also { scenario = it }
+            main.onActivity { activity ->
+                activity.activityResultRegistry
+                    .register("e2e-create", CreateInDownload) { uri ->
+                        answer.set(uri)
+                        answered.set(true)
+                    }.launch(name)
+            }
+            anr.step("«Guardar» in the system's picker") { _ ->
+                var tapped = 0L
+                E2e.waitUntil("the picker's answer", STEP_TIMEOUT_MS, pollMs = 250, diagnose = {
+                    "window ${automation.rootInActiveWindow?.packageName}: ${E2e.windowTexts().map { it.first }}"
+                }) {
+                    // Its button is not ready at once: tapped again if a tap has done nothing.
+                    if (!answered.get() && SystemClock.elapsedRealtime() - tapped > TAP_AGAIN_MS && tapSave()) {
+                        tapped = SystemClock.elapsedRealtime()
+                    }
+                    answered.get()
+                }
+            }
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.also { it.flags = before }
+        }
+        return checkNotNull(answer.get()) { "the system's picker made no document" }
+    }
+
+    /** Taps the picker's own button to save (`android:id/button1`), if it is on the screen and enabled. */
+    private fun tapSave(): Boolean {
+        val automation = instrumentation.uiAutomation
+        automation.clearCache()
+        val picker = automation.rootInActiveWindow?.takeIf { it.packageName?.toString() != context.packageName }
+        val button =
+            picker?.findAccessibilityNodeInfosByViewId("android:id/button1").orEmpty().firstOrNull { it.isEnabled }
+        return button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    /** The system's «create a document», opened on `Download` of the device's own storage. */
+    private object CreateInDownload : ActivityResultContracts.CreateDocument(TestDocumentsProvider.MIME) {
+        override fun createIntent(
+            context: Context,
+            input: String,
+        ): Intent =
+            super.createIntent(context, input).putExtra(
+                DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE, "primary:Download"),
+            )
+    }
+
     // ---- the test provider ----
 
     private fun documents(
@@ -979,6 +1084,8 @@ class FileScanEndToEndTest {
         const val RACY_OFFERS = 2
         const val RACY_MARGIN_MS = 500L
         const val NS_PER_MS = 1_000_000L
+        const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
+        const val TAP_AGAIN_MS = 3_000L
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L

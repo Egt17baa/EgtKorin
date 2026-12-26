@@ -332,6 +332,10 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   compilación y no entran en la APK. Sin esquema exportado (`exportSchema = false`) mientras la versión sea 1:
   la primera migración (Plan 6 o posterior) aplicará el plugin de Gradle de Room con
   `room { schemaDirectory("$projectDir/schemas") }` y confirmará el esquema JSON en `android/app/schemas`.
+  Cada escritura se fuerza al disco antes de darse por hecha (`PRAGMA synchronous=FULL` en cada conexión que se abre,
+  `AppDatabase.build`): al mover un archivo a la cuarentena, el original se borra cuando la fila que dice dónde está su
+  copia ya está escrita, y un corte de corriente no puede deshacerla. Vale para toda la base de datos, también para el
+  registro de bloqueos. Límite conocido: un almacenamiento que dice «escrito» sin haber escrito.
 - **DataStore** 1.3.0 (`androidx.datastore:datastore-preferences`, Apache-2.0): ajustes. Arrastra Okio y
   kotlinx-atomicfu (Apache-2.0) y el runtime *lite* de Protocol Buffers reempaquetado por AndroidX
   (`datastore-preferences-external-protobuf`, BSD-3-Clause, indirecta y permitida por la política de licencias;
@@ -703,6 +707,10 @@ a `setResult`. Las dos enseñan ellas mismas el resultado de una sola vez y no r
 mismas. Su pantalla es la del comprobador, con «Escanear QR» si hay cámara: `CAMERA` se comprueba y se pide solo al
 tocar el botón, y nada arranca la captura ni pide el permiso sin ese toque (ni el intent compartido ni el texto
 seleccionado). No toman permisos persistentes y no cambian ajustes, listas, resultados ni el estado de la protección.
+En ellas y en la pantalla propia de la app, un resultado que sigue a la vista envejece con las listas con las que se
+hizo: al volver a la pantalla, cada minuto mientras se ve y antes de copiar el enlace limpio se mira otra vez la fecha de
+esas listas, y si ya no están al día pasa a «No se pudo comprobar del todo» («Peligro» sigue siendo «Peligro»). Esa duda
+no se quita aunque el reloj cambie después.
 Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre dentro de la tarea de la app que llama (el
 texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
 no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
@@ -1092,7 +1100,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     contado), `picked_move_and_save_as_restore` (movido como `PICKED`, borrado por su proveedor y restaurado con
     «Guardar como» en un documento que rechaza `"wt"`: la app cae a `"w"`, tarea 24),
     `picked_delete_refused_by_security_exception_keeps_copy_and_says_so` (un proveedor que dice borrar pero lanza
-    `SecurityException`: la copia queda y se avisa `sourceLeft`), `stuck_provider_read_is_abandoned_at_its_deadline`
+    `SecurityException`: la copia queda y se avisa `sourceLeft`), `picked_move_is_deleted_by_the_systems_own_provider`
+    (lo mismo con un documento del proveedor del propio sistema, creado y concedido en su selector: contesta al
+    borrado, el archivo ya no está y no queda ningún aviso; es el control de lo que contesta el proveedor de prueba),
+    `stuck_provider_read_is_abandoned_at_its_deadline`
     (una lectura que no acaba se abandona en su plazo, con el tiempo registrado) y
     `share_accepts_a_granted_content_uri_and_rejects_file` (un `ACTION_SEND` real del usuario `shell` con `am start`:
     el documento que su proveedor concedió a la app se analiza, `checkUriPermission` mediante; un `file://` no se abre,
@@ -1108,7 +1119,23 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `HELD`— con los bytes de EICAR, ningún `.part`); `kill_between_file_write_and_alert_phase_a` (`kill-alert-a`, punto
   `after-file-verdict-write` en `FileScanQueue.store`, tras guardar una fila que avisa) y `_phase_b` (`kill-alert-b`: el
   barrido del arranque publica el aviso de riesgo y escribe `alertedKind`). El script exige la línea
-  «FileScanEndToEndTest passed <prueba>» de las diecisiete.
+  «FileScanEndToEndTest passed <prueba>» de las dieciocho.
+- **`ProviderDeathEndToEndTest`** (`files/`). El proceso del proveedor de otra app muere mientras EgtKorin usa un
+  documento suyo: `dies_while_a_document_is_copied_to_be_analysed` (sale «No se pudo analizar»),
+  `dies_while_the_qr_of_an_image_is_read` (la imagen no se ha podido leer),
+  `dies_while_a_held_copy_is_written_into_its_document` («Guardar como»: no se restaura y la copia sigue entera en la
+  cuarentena) y `dies_inside_the_delete_of_a_move` (la copia sigue y queda el aviso de que el original puede seguir en
+  su app). Cada vez, el proceso principal es el mismo y el filtro DNS, encendido desde el principio, responde a un
+  nombre bloqueado que nadie le había pedido. `TestDocumentsProvider` mata su propio proceso; en las tres primeras el
+  documento es una tubería cuyo otro extremo guarda la prueba, así que sigue abierto cuando el sistema ya ha terminado
+  con esa muerte. El script exige la línea de las cuatro.
+  En una app que se une al proveedor con una referencia estable, estas pruebas acaban con su propio proceso. Para verlo
+  hay una entrada manual del flujo, `provider_death_at`, con el identificador entero de un commit anterior: los
+  trabajos del emulador compilan la app de ese commit con las pruebas de hoy, lanzan cada una sola y piden que Android
+  haya matado la app por depender del proveedor. Ningún push la usa.
+- **`DatabaseSyncEndToEndTest`** (`data/`). Lee `PRAGMA synchronous` en la conexión que escribe de la base de datos de
+  la app y exige 2 (`FULL`), que pone la propia app al abrirla: con menos, un corte de corriente puede deshacer la fila
+  de un archivo recién movido. El valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
 - **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
@@ -2110,7 +2137,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (contenedores, DEX, rastreadores) corre en `FileAnalyzerService`, declarado con `android:isolatedProcess="true"`,
   `android:process=":analyzer"` y `android:exported="false"`, sin permisos ni filtros (`ManifestTest`). Un proceso
   aislado no tiene permisos, ni red, ni acceso a los datos de la app ni a la cuarentena: si un archivo lo hace caer o
-  lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen.
+  lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen. La app que da un documento es
+  tan hostil como el documento: lo que haga caer o cuelgue a su proveedor tampoco se lleva el proceso de la app
+  («`ForeignProviders`», abajo).
 - **El contrato** es la interfaz AIDL `IFileAnalyzer` (`app/src/main/aidl`, `buildFeatures.aidl = true`):
   `protocolVersion()`, `analyzeFile(fd, budgetMs)`, `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)` y, desde el
   Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`. Solo recibe descriptores de solo lectura abiertos por la app; nunca
@@ -2251,16 +2280,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `AppGraph.quarantine`). Cada archivo se guarda como `noBackupFilesDir/quarantine/<id>.q`, sin su extensión; el
   nombre, la carpeta, la fecha, el motivo, el SHA-256 y el tamaño están en Room (`quarantine`). Una operación a la vez
   (`Mutex`), en `Dispatchers.IO`. Cada paso pasa por `QuarantineFs` (la real, `AndroidQuarantineFs`: `Os.rename` con
-  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`, `DocumentsContract.deleteDocument`,
+  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`,
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
   - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
-    borra el original (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒ `NO_PERMISSION`; un error que no se sabe nombrar
-    ⇒ `OTHER`, con el texto neutro `files_move_failed_other`, que no dice causa); elegido:
-    `deleteDocument` (falso ⇒ `PROVIDER_REFUSED_DELETE`) ⇒ `HELD`. Todo fallo anterior al borrado del original borra
-    `.part`, `.q` y la fila: el archivo sigue en su sitio y el resultado lo dice.
+    borra el original; si el borrado da un error se mira la ruta otra vez, y si ya no es ese archivo la copia se queda
+    guardada (`HELD`: puede ser la única), y si lo es no se movió (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒
+    `NO_PERMISSION`; un error que no se sabe nombrar ⇒ `OTHER`, con el texto neutro `files_move_failed_other`, que no
+    dice causa); elegido (solo si su proveedor dice que se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar
+    nada): aviso guardado ⇒ `HELD` ⇒ se pide el borrado a su proveedor, y conteste lo que conteste la copia se queda.
+    Todo fallo anterior al borrado del original borra `.part`, `.q` y la fila: el archivo sigue en su sitio y el
+    resultado lo dice.
   - **Restaurar** (la confirmación es de la interfaz): un archivo elegido o compartido da `NeedsSaveAs` y se
     restaura con `restoreTo(id, uri)` en el documento que el usuario creó con «Guardar como»: se escribe, se
     sincroniza y se cierra (un proveedor puede confirmar solo al cerrar), se vuelve a leer y solo si todo eso va
@@ -2356,21 +2388,20 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     («…») por lo que pudiera decir. En todas las tarjetas cada nombre va entre «» y pasa por `FileTexts.messageName`.
   - **Los avisos de un documento movido** (el mismo archivo de avisos; uno por movimiento, nunca los dos):
     - `quarantine_original_maybe_left` (clave: el `id` de la fila). Se guarda **antes** de que la fila sea `HELD` y de
-      preguntar al proveedor; si no se puede guardar, no se mueve nada y al proveedor no se le pregunta. Se quita si el
-      proveedor dice que borró el documento. Se queda si no contesta o falla, si dice que no y la copia no se pudo
-      borrar otra vez, o si la app muere antes de saberlo; la recuperación que deja `HELD` un documento elegido lo
-      guarda también, una sola vez. Mientras se espera al proveedor no se enseña.
-    - `quarantine_not_moved_after_close` (clave: la URI). Se guarda si no se movió nada: el proveedor dijo que no y la
-      copia ya está borrada (ocupa el lugar del otro en una sola escritura; si no se puede, se queda el otro), el
-      documento cambió, no se pudo guardar la copia, o la pantalla se cerró antes. No se guarda si la cuarentena falló
-      con una excepción: no se sabe qué dejó. Volver a mover el mismo documento quita el anterior.
+      preguntar al proveedor; si no se puede guardar, no se mueve nada y al proveedor no se le pregunta. Se quita si
+      el proveedor contesta que borró el documento. Se queda con cualquier otra cosa: no contesta, falla, dice que no
+      o dice que ese documento no existe, o la app muere antes de saberlo; la recuperación que deja `HELD` un
+      documento elegido lo guarda también, una sola vez. Mientras se espera al proveedor no se enseña.
+    - `quarantine_not_moved_after_close` (clave: la URI). Se guarda si no se movió nada: el proveedor dijo, antes de
+      copiar, que no deja borrar el documento, el documento cambió, no se pudo guardar la copia, o la pantalla se
+      cerró antes. No se guarda si la cuarentena falló con una excepción: no se sabe qué dejó. Volver a mover el mismo
+      documento quita el anterior.
     - Los dos se quitan cuando su respuesta se ha visto: su tarjeta entera dentro de la ventana y la pantalla en primer
       plano, o cerrada por la persona. En la duda, se quedan. Uno que no se puede quitar del disco no lo dice este
       proceso, y sale en la escritura siguiente; tras un reinicio puede decirse una vez más.
     - Pasados los 100 nombres se guarda su clave sin el nombre, para que el número baje cuando se quitan.
     - **Limitación conocida:** si la app muere antes de que la copia esté guardada, puede no decirse nada: el documento
-      no se ha tocado. Si muere justo después de borrar otra vez la copia que el proveedor no dejó mover, queda dicho
-      que puede seguir en su app, que es cierto, aunque la copia ya no está en la lista.
+      no se ha tocado.
       La recuperación no conoce la URI: si termina un movimiento cortado, no quita un «no se movió» anterior del mismo
       documento, que se queda hasta que se cierra su tarjeta.
   - **El registro del dispositivo no lleva el texto de ninguna excepción.** El de `java.nio.file` es la ruta entera, y un
@@ -2412,6 +2443,26 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   documento es de un `DocumentsProvider` con `FLAG_SUPPORTS_DELETE` en `FLAGS`; se abre y se hashea otra vez y solo
   se mueve si sigue siendo el analizado (coincidencia ⇒ `KNOWN_MALWARE`, marcada como ya avisada porque la movió el
   usuario; riesgo ⇒ `RISK_BY_USER`). Si no, la pantalla dice que se borre desde la app de origen.
+- **Una lista de hashes antigua en las pantallas de archivos y de apps** (`ListsAge`, `FileTexts.verdictTexts`,
+  `WhileVisible`). Un archivo guardado que no se ha comparado con la lista instalada ya no dice «Sin coincidencias»
+  (`FileTexts.notRematched`). Tampoco lo dice si la lista con la que se comparó es antigua: tiene más de 7 días, está
+  fechada más de 48 h por delante del reloj o no se sabe su fecha, el mismo umbral que en el resto de la app. Se mira al
+  volver a la pantalla y cada minuto mientras se ve.
+  - **Cambia el título** en un archivo elegido o compartido y en la ficha de un archivo: un análisis completo sin
+    coincidencias pasa a «Análisis parcial», y en el sitio de su nota va la línea de listas antiguas
+    (`check_lists_old`). Un APK conserva su nivel y sus motivos. «Riesgo» y un análisis ya parcial conservan lo que
+    dicen, con esa línea debajo. En la pestaña Archivos, la línea va en el sitio de «Sin coincidencias» del último
+    análisis completo.
+  - **Solo se añade la línea**, una vez, en los resultados de archivos (justo antes de la cuenta), en la lista de apps
+    (arriba) y en la ficha de una app (bajo el título; no en una coincidencia ni en un análisis fallido). El nivel de
+    una app no cambia: sale de lo que la app declara, no de la lista.
+  - **No cambia nunca:** «Coincide con malware conocido», «Riesgo», «No se pudo analizar» y «Leído vacío» conservan su
+    título. Los botones, los avisos, la cola, las filas guardadas, el escudo y `protects` no saben de esto; el escudo
+    tiene su propia línea para la edad de las listas.
+  - Un archivo elegido o compartido se juzga por la fecha de la lista que había al empezar su tanda; si al terminar hay
+    otra, manda la más antigua y la tarjeta no pone fecha de lista. Una vez antigua, esa tanda lo es hasta que empieza
+    otra, aunque el reloj vuelva atrás. Si no había ninguna lista, queda solo el texto que ya lo dice.
+  - **Límite:** la cuenta de archivos sin coincidencias de los resultados se queda como está, con la línea al lado.
 - **Lo que se dice de un archivo lleva su nombre y nunca sale dentro de la tarjeta de otro** (`PickedResultViewModel`,
   `FileDetailViewModel`, `QuarantineViewModel`, `MoveMessages`; textos del dictamen de 2026-12-24). El nombre se toma al
   pedir la acción y pasa por una sola función, `FileTexts.messageName`: sin controles, marcas de dirección ni caracteres
@@ -2430,27 +2481,58 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   al girar el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al
   mover, borrar o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha
   podido confirmar, no que el archivo siga donde estaba o en la cuarentena.
+- **`ForeignProviders`: la única puerta al proveedor de otra app** (`files/ForeignProviders`). Android mata a todo
+  proceso que tiene una referencia **estable** a un proveedor cuyo proceso muere, y las llamadas de `ContentResolver`
+  la toman (un descriptor y un cursor la guardan hasta que se cierran): el proceso principal, con el filtro DNS dentro,
+  caería con cualquier app que muriera mientras se lee su documento. Por eso toda llamada (consultar, abrir para leer o
+  para escribir, borrar) va por un cliente **inestable** (`acquireUnstableContentProviderClient`), y un proveedor que
+  muere, que no está o que no da nada es un fallo como cualquier otro (`IOException`), con los textos de siempre. No se
+  le vuelve a preguntar por otro camino. El cliente vive lo que vive lo que dio, y se cierra una sola vez, después de
+  cerrar el descriptor o el cursor, también si la llamada falla, se cancela o se abandona. Un trozo de archivo se rechaza y se
+  cierra: el que tiene una longitud conocida, como hace Android, y además el que empieza en un desplazamiento. `ForeignProvidersGuardTest` lee el
+  código de la app y falla si algo llama a un proveedor por otro sitio; una excepción es una línea exacta con su motivo.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
-  `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
-  tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el
-  proceso: en sus propios hilos (como mucho 4, nunca `Dispatchers.IO`), con plazo y `CancellationSignal`. Pasado el
-  plazo la llamada se abandona (se cancela la señal y se cierra el descriptor; lo que devuelva luego se cierra y se
-  borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los hilos
-  ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos elegidos
-  o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo); cada
-  documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
-  `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia.
-  «Mover a cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin
-  copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). Si dice que
-  no, la copia se borra otra vez y el archivo no se movió (`PROVIDER_REFUSED_DELETE`); si la cuarentena falla al
-  guardarla o al borrarla otra vez, se dice que no se ha podido confirmar, nunca que el documento sobra (puede ser el
-  único); si el proveedor no contesta o falla, la copia se queda en la cuarentena y la pantalla dice que se borre desde
-  su app. Si la pantalla se cierra antes de que la cuarentena empiece a guardar la copia, no se mueve nada; desde ese
-  momento se sigue hasta el final, con los mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el documento
-  no se queda en su app solo porque nadie espere la respuesta. Entonces, si el documento se borró, el archivo está en la
-  lista de la cuarentena y, si era una coincidencia, se le quita la marca de avisado para que lo diga su aviso de
-  «movida a la cuarentena». Lo que nadie llegó a ver (el original que puede seguir en su app, o el archivo que no se
-  movió) lo dice la cuarentena: arriba, «Los avisos de un documento movido». Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
+  `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el tamaño
+  y `FLAGS`, la apertura, la lectura y el borrado, cada una por `ForeignProviders`) va por esta clase, una sola para
+  todo el proceso: en sus propios hilos (como mucho 4, nunca `Dispatchers.IO`), con plazo y `CancellationSignal`.
+  Pasado el plazo la llamada se abandona (se cancela la señal y se cierra el descriptor; lo que devuelva luego se
+  cierra y se borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los
+  hilos ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos
+  elegidos o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo);
+  cada documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
+  `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia. «Mover a
+  cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin copia
+  privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). **Qué cuenta como
+  borrado:** solo una respuesta. EgtKorin manda la misma llamada que `DocumentsContract.deleteDocument` y mira lo que
+  ese método no dice: si el proveedor contestó algo. Una respuesta vacía (`null`), un error, «ese documento no
+  existe», la muerte del proveedor o el plazo pasado son «no se sabe» (`Deletion.UNKNOWN`): la copia se queda en la
+  cuarentena, su aviso también, y la pantalla dice que se borre desde su app. No se le vuelve a preguntar si el
+  documento sigue ahí. **Antes de pedirlo se mira otra vez:** el tamaño y la fecha de modificación se leen antes de
+  abrir el documento para esta copia y otra vez justo antes del borrado, en su mismo plazo. Si un valor que se dio es
+  ahora otro o ya no se da, o si no se pudieron leer, el borrado no se pide: lo que hay ahora puede no ser lo que se
+  guardó, y queda como «no se sabe». Un valor que el proveedor nunca dio no dice nada. Una copia guardada solo sale de
+  la cuarentena porque la persona la borra, o por una restauración leída de vuelta entera; nunca por lo que diga otra
+  app. `PROVIDER_REFUSED_DELETE` es solo para el proveedor que, antes de copiar nada, dice que no deja borrar. Si la
+  cuarentena falla al guardar la copia, se dice que no se ha podido confirmar, nunca que el documento sobra (puede ser
+  el único). Si la pantalla se cierra antes de que la cuarentena empiece a guardar la copia, no se mueve nada; desde
+  ese momento se sigue hasta el final, con los mismos plazos (`Quarantine.moveAnswered`, `PickedScans.finish`): el
+  documento no se queda en su app solo porque nadie espere la respuesta. Entonces, si el documento se borró, el
+  archivo está en la lista de la cuarentena y, si era una coincidencia, se le quita la marca de avisado para que lo
+  diga su aviso de «movida a la cuarentena». Lo que nadie llegó a ver (el original que puede seguir en su app, o el
+  archivo que no se movió) lo dice la cuarentena: arriba, «Los avisos de un documento movido». Un proveedor colgado
+  nunca retiene el cerrojo de la cuarentena ni la cola de capturas automáticas.
+  **Una llamada abandonada sigue dentro del proveedor** y puede cambiar el documento cuando ya nadie la espera.
+  `ForeignProviders` recuerda los documentos que tienen dentro una escritura o un borrado, desde que la llamada entra
+  hasta que vuelve, deje quien deje de esperarla (`inside`; el mismo documento por su URI o por la de una carpeta es
+  uno). Mientras haya una, «Guardar como» no escribe en ese documento (`Kept(other)`, antes de apuntarlo en el diario:
+  la copia sigue en la cuarentena) y ese documento no se mueve (`NotMoved(OTHER)`, antes de copiarlo). Cuando vuelve,
+  las dos cosas se pueden hacer otra vez.
+  **Límites conocidos con el proveedor de otra app:**
+  - A un proveedor que contesta que ha borrado el documento y no lo borra se le cree.
+  - Lo que se recuerda de las llamadas que siguen dentro es de este proceso: uno nuevo no conoce las del que murió. Y
+    un proveedor que toca el documento después de haber contestado no se ve.
+  - Un cambio en el documento solo se nota si cambia su tamaño o su fecha. Uno que su proveedor da sin fecha y con el
+    mismo tamaño no se nota, ni lo que se escriba en el instante entre esa última mirada y el borrado.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un
@@ -3249,7 +3331,10 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   y `ordinary_photo_time_is_measured`: el tiempo de una foto corriente con un código, primero con `:analyzer` sin
   arrancar y luego ya arrancado, en una línea `photo_qr_ms=…`, sin límite propio; una lectura que agota su plazo sale
   como `agotado`),
-  `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
+  `OldListsEndToEndTest` (listas de hace 8 días, y un resultado que se queda en la pantalla mientras el reloj del emulador
+  avanza 8 días: nunca «Sin coincidencias»; con el reloj ahí, tampoco un archivo compartido; pase lo que pase, el script
+  deja después el reloj como estaba),
+  `HostParityTest` (host del motor frente a
   `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
   navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
   todos los de esas clases se exige que la app no diga «Sin coincidencias»; el mismo nombre con dos o más puntos finales

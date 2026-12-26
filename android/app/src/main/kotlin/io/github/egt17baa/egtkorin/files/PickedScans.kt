@@ -73,9 +73,10 @@ data class PickedBatch(
  *   permission is ever taken persistently; whatever a provider throws is that file's failure, never the batch's.
  * - «Mover a cuarentena» only for a document of a `DocumentsProvider` whose `FLAGS` has `FLAG_SUPPORTS_DELETE`; its
  *   private copy goes into the quarantine (whose lock never waits for a provider), and only then, outside that lock,
- *   its provider is asked to delete the document: if it says no, the copy is deleted again and the file was not moved
- *   ([MoveFailure.PROVIDER_REFUSED_DELETE]); if it does not answer in time, the copy stays held and the user is told
- *   to delete the document from its app ([PickedResult.sourceLeft]).
+ *   its provider is asked to delete the document. Whatever it does, the copy stays held: only the user takes it out
+ *   of the quarantine. Unless the provider answered, the user is told to delete the document from its app
+ *   ([PickedResult.sourceLeft]). Nothing is moved while an earlier write or delete of that document, which nobody
+ *   waits for any more, is still inside its provider.
  * - Whatever a move leaves for the user to know is kept in the quarantine's notices, one per move, until its answer has
  *   been on the screen: a screen that closed, or a process that died, never takes it away.
  */
@@ -88,8 +89,6 @@ class PickedScans internal constructor(
      * cancelled before that it moves nothing.
      */
     private val hold: suspend (OpenedFile, FileSource, String, QuarantineReason, List<FileFinding>) -> MoveResult,
-    /** Deletes a held copy again (`Quarantine.delete`): its provider refused to delete the document. */
-    private val discard: suspend (String) -> Boolean,
     /** Marks a moved match's quarantine row as already told (the user moved it here): no «movido» alert follows. */
     private val markTold: suspend (String) -> Unit,
     private val isDocumentUri: (Uri) -> Boolean,
@@ -110,7 +109,6 @@ class PickedScans internal constructor(
         engine,
         gate,
         quarantine::moveAnswered,
-        quarantine::delete,
         { id -> quarantine.markAlerted(id, FileAlertKind.MOVED.name) },
         isDocumentUri,
         untell = { id -> quarantine.markAlerted(id, null) },
@@ -147,8 +145,8 @@ class PickedScans internal constructor(
      * «Mover a cuarentena» of [uri], on the user's tap: only a result of [batch] (the one of [results]) that offers it;
      * copied and hashed again, it is held only with the hash analysed ([MoveResult.Changed] if not), then its provider
      * is asked to delete the document (see the class). A match goes in as `KNOWN_MALWARE`, a risk as `RISK_BY_USER`.
-     * Null: the quarantine threw while it took the copy in, or while it gave it up again, and nobody knows whether it
-     * is held; the document is then still in its app, and is never said to be spare.
+     * Null: the quarantine threw while it took the copy in, and nobody knows whether it is held; the document is then
+     * still in its app, and is never said to be spare.
      *
      * A caller that goes away before the copy is held moves nothing. Once it is held, its provider is asked all the
      * same, within its deadline: the document is never left behind only because the screen closed.
@@ -189,6 +187,9 @@ class PickedScans internal constructor(
         /** The row that holds it. */
         var row: String? = null
 
+        /** The document's size and date before the copy that is held was opened; null if not known. */
+        var before: DocumentMark? = null
+
         /** Its answer is known, and its notice kept or not. */
         var over = false
     }
@@ -218,22 +219,23 @@ class PickedScans internal constructor(
         }
         val match = decision.verdict == FileVerdict.KNOWN_MALWARE
         val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
-        val held = gate.oneOfFew { holdAgain(ask, sha, reason, decision.findings) }
+        val held =
+            gate.oneOfFew {
+                // A call left behind may still change it: what is read now may not be what is deleted later.
+                if (gate.inside(uri)) notOffered else holdAgain(ask, sha, reason, decision.findings)
+            }
         if (held == null) return MoveAnswer(null)
         if (held !is MoveResult.Moved) return MoveAnswer(held, notMoved(ask))
         return finish(ask, held, match)
     }
 
-    /** Keeps that the document of [ask] was not moved, [instead] of another notice; null if it could not be kept. */
-    @Suppress("TooGenericExceptionCaught") // Not kept: the answer is still given, and [instead] stays.
-    private fun notMoved(
-        ask: Ask,
-        instead: NoticeRef? = null,
-    ): NoticeRef? {
+    /** Keeps that the document of [ask] was not moved; null if it could not be kept. */
+    @Suppress("TooGenericExceptionCaught") // Not kept: the answer is still given.
+    private fun notMoved(ask: Ask): NoticeRef? {
         val store = notices ?: return null
         val key = ask.uri.toString()
         return try {
-            store.tell(NoticeKind.NOT_MOVED, ask.name, key, instead)
+            store.tell(NoticeKind.NOT_MOVED, ask.name, key)
             store.ref(NoticeKind.NOT_MOVED, key)
         } catch (e: Exception) {
             safeLog("picked: notice of a file not moved not kept", e)
@@ -257,36 +259,33 @@ class PickedScans internal constructor(
         val caller = currentCoroutineContext()
         return withContext(NonCancellable) {
             if (match) mark("written") { markTold(held.id) }
-            val done = release(ask.uri, held)
-            val unseen = match && !caller.isActive && done is MoveResult.Moved && !done.sourceLeft
-            if (unseen) mark("taken away") { untell(held.id) }
-            MoveAnswer(done, noticeOf(ask, held.id, done))
+            val done = release(ask, held)
+            if (match && !caller.isActive && !done.sourceLeft) mark("taken away") { untell(held.id) }
+            MoveAnswer(done, noticeOf(held.id, done))
         }
     }
 
     /**
-     * The one notice left of the held copy [row], now that [done] is known: none if the document is gone; «not moved»
-     * in the place of «it may be left» once the copy has been given up, never before; else «it may be left».
+     * The one notice left of the held copy [row], now that [done] is known: none if the document is gone; else «it may
+     * be left».
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Not taken out of the disk: this process does not say it.
     private fun noticeOf(
-        ask: Ask,
         row: String,
-        done: MoveResult?,
+        done: MoveResult.Moved,
     ): NoticeRef? {
         val store = notices ?: return null
         val left = store.ref(NoticeKind.ORIGINAL_MAYBE_LEFT, row)
-        if (done is MoveResult.Moved && !done.sourceLeft) {
-            try {
-                store.withdraw(left.kind, row)
-            } catch (e: Exception) {
-                safeLog("picked: notice of a moved file not withdrawn", e)
-            }
-            return null
+        if (done.sourceLeft) {
+            store.land(left.kind, row)
+            return left
         }
-        val swapped = if (done is MoveResult.NotMoved) notMoved(ask, instead = left) else null
-        if (swapped == null) store.land(left.kind, row)
-        return swapped ?: left
+        try {
+            store.withdraw(left.kind, row)
+        } catch (e: Exception) {
+            safeLog("picked: notice of a moved file not withdrawn", e)
+        }
+        return null
     }
 
     /** Copies the document of [ask] again, privately, and holds that copy if it still has [sha]; else why not. */
@@ -297,6 +296,7 @@ class PickedScans internal constructor(
         reason: QuarantineReason,
         findings: List<FileFinding>,
     ): MoveResult? {
+        ask.before = gate.mark(ask.uri, callBudgetMs)
         val staged =
             try {
                 gate.stage(ask.uri, fileBudgetMs)
@@ -345,31 +345,18 @@ class PickedScans internal constructor(
         }
 
     /**
-     * The copy is held: now, outside the quarantine's lock, the provider deletes the document. Refused: the copy goes
-     * again and the file was not moved; if that throws, null: the document may be the only one left. No answer in time:
-     * the copy stays and the user deletes the document.
+     * The copy is held: now, outside the quarantine's lock, the provider is asked to delete the document. The copy
+     * stays whatever it does: a provider that said no may have deleted it, and the copy may be the only one left. A
+     * document that was written since the copy was read is not the held one: its delete is not asked.
+     * Unless it answered, the user deletes the document.
      */
-    @Suppress("TooGenericExceptionCaught", "ReturnCount") // One exit per answer that leaves the document alone.
     private suspend fun release(
-        uri: Uri,
+        ask: Ask,
         held: MoveResult.Moved,
-    ): MoveResult? {
-        val deletion = gate.delete(uri, callBudgetMs)
-        if (deletion == Deletion.REFUSED) {
-            val gone =
-                try {
-                    discard(held.id)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("picked: the held copy was not deleted again", e)
-                    return null
-                }
-            if (gone) return MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE)
-        }
-        val left = deletion != Deletion.DELETED
+    ): MoveResult.Moved {
+        val left = gate.delete(ask.uri, callBudgetMs, ask.before) != Deletion.DELETED
         mutableResults.update { batch ->
-            val files = batch.files.map { if (it.uri == uri) it.copy(canMove = false, sourceLeft = left) else it }
+            val files = batch.files.map { if (it.uri == ask.uri) it.copy(canMove = false, sourceLeft = left) else it }
             batch.copy(files = files)
         }
         return held.copy(sourceLeft = left)

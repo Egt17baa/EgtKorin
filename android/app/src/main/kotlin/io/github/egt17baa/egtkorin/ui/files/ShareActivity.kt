@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.check.CheckEntry
 import io.github.egt17baa.egtkorin.ui.check.CheckEntryRoute
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
@@ -164,6 +165,7 @@ class ShareActivity : ComponentActivity() {
                 overrides?.let { HeldFiles.ALWAYS }
                     ?: HeldFiles.of((application as EgtKorinApplication).graph.db.quarantine())
             },
+            { overrides?.clock?.invoke() ?: System.currentTimeMillis() },
         )
     }
     private val check by viewModels<CheckViewModel> { CheckEntry.factory(application) }
@@ -189,6 +191,7 @@ class ShareActivity : ComponentActivity() {
                 val mode by share.mode.collectAsStateWithLifecycle()
                 when (val shown = mode) {
                     ShareMode.Files -> {
+                        FollowVisible(model, model::visible)
                         val state by model.state.collectAsStateWithLifecycle()
                         val actions =
                             PickedResultActions(model::move, model::dismissMessage, ::finish, onSeen = model::seen)
@@ -270,6 +273,8 @@ class ShareActivity : ComponentActivity() {
     internal class Overrides(
         val scans: (Context) -> PickedScans,
         val readable: (Uri) -> Boolean,
+        /** Wall clock (ms) for the age of the list that the files were compared with. */
+        val clock: () -> Long = System::currentTimeMillis,
         /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
         val hashSources: () -> Flow<HashSources> = { flowOf(HashSources()) },
     )

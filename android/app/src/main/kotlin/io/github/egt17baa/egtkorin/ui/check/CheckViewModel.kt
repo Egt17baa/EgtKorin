@@ -13,6 +13,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.check.CheckOutcome
+import io.github.egt17baa.egtkorin.check.CheckReportParser
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.CheckedLink
 import io.github.egt17baa.egtkorin.check.LinkChecker
@@ -24,6 +25,8 @@ import io.github.egt17baa.egtkorin.check.listsForSources
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.listOrigin
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -63,12 +66,15 @@ sealed interface CheckView {
     /**
      * A check's [outcome], with the exact text that it judges: [input], as it was in the field, or [content], a QR's
      * text (null for a typed, pasted or shared one), and then the field was emptied ([input] is empty).
+     * [listsAtUnix] is the date of the lists of that check, never of the ones installed since: the result ages with it
+     * ([CheckViewModel.visible]). Null, not known, is never current.
      */
     data class Result(
         val outcome: CheckOutcome,
         val sources: ListSources = ListSources(),
         val content: String? = null,
         val input: String = "",
+        val listsAtUnix: Long? = null,
     ) : CheckView
 
     /** The check did not run (too long, no engine, too slow, failed). */
@@ -114,7 +120,7 @@ data class CheckUiState(
  * ([checkImage]) or the camera's ([onLiveScan]); a QR text read either way goes to the same `checkQr` and gives the
  * same state. Nothing is stored or logged; the clipboard is written only by [copyClean], on a tap. A result that
  * comes after a newer request changes nothing, and a result is never beside a text that it does not judge: any change
- * of the text stops the work and takes the result away.
+ * of the text stops the work and takes the result away. A result that stays ages with its lists ([visible]).
  */
 @Suppress("LongParameterList", "TooManyFunctions") // Its sources and dispatchers; one function per input.
 class CheckViewModel internal constructor(
@@ -127,6 +133,8 @@ class CheckViewModel internal constructor(
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     /** Where the manifest is read for a «Peligro»'s sources. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Wall clock (ms) for the age of a result already on the screen. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     constructor(
         checker: LinkChecker,
@@ -139,6 +147,7 @@ class CheckViewModel internal constructor(
     private val mutableState = MutableStateFlow(CheckUiState())
     val state: StateFlow<CheckUiState> = mutableState.asStateFlow()
     private var job: Job? = null
+    private val ages = WhileVisible(scope, ::age)
 
     /** The request shown: a later one replaces it. */
     private var request = 0
@@ -209,8 +218,23 @@ class CheckViewModel internal constructor(
         }
     }
 
-    /** Copies [link]'s clean form, only if the result shown offers it ([CheckTexts.showsCopyClean]). */
+    /**
+     * The screen became visible ([shown]) or hidden. The result on it ages with the lists that made it (Invariant 1):
+     * their age is asked again at once and every minute while it is visible, as the home screen does.
+     */
+    fun visible(shown: Boolean) = ages.visible(shown)
+
+    /** The result kept is replaced by the aged one, so a clock that goes back later takes no doubt away. */
+    private fun age() =
+        mutableState.update { state ->
+            val result = state.view as? CheckView.Result ?: return@update state
+            val aged = CheckReportParser.aged(result.outcome, ListsAge.state(result.listsAtUnix, clock()))
+            state.copy(view = result.copy(outcome = aged))
+        }
+
+    /** Copies [link]'s clean form, only if the result, aged to now, offers it ([CheckTexts.showsCopyClean]). */
     fun copyClean(link: CheckedLink) {
+        age()
         val result = mutableState.value.shown as? CheckView.Result ?: return
         val url = link.cleanUrl
         if (link !in result.outcome.links || url == null || !CheckTexts.showsCopyClean(result.outcome, link)) return
@@ -237,8 +261,14 @@ class CheckViewModel internal constructor(
     ): CheckView =
         when (result) {
             is CheckResult.Refused -> CheckView.Refused(result.why)
-            is CheckResult.Done -> CheckView.Result(result.outcome, sources(result), content, input)
+            is CheckResult.Done -> shown(result, input, content)
         }
+
+    private suspend fun shown(
+        done: CheckResult.Done,
+        input: String,
+        content: String?,
+    ) = CheckView.Result(done.outcome, sources(done), content, input, done.lists?.generatedAtUnix)
 
     /** The names of the lists a «Peligro» came from, through [listsForSources] only (never the installed ones). */
     private suspend fun sources(done: CheckResult.Done): ListSources {

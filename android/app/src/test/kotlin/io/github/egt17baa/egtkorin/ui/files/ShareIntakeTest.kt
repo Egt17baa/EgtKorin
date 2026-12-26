@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.ui.check.CheckView
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.EntryFakes
+import io.github.egt17baa.egtkorin.ui.check.doneNow
 import io.github.egt17baa.egtkorin.ui.check.outcome
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.After
@@ -98,7 +99,7 @@ class ShareIntakeTest {
 
     @Test
     fun text_share_goes_to_checker() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val text = "Tu paquete: https://ejemplo.test/a"
         assertEquals(SharedInput.Text(text), ShareIntake.read(sendText(text)))
 
@@ -144,7 +145,7 @@ class ShareIntakeTest {
         )
 
         fakes.read = QrRead.Text("https://ejemplo.test/qr")
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.qrResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val reading = share(sendStream("image/png", image))
         assertEquals("nothing happens before the choice", ShareMode.AskImage(image), modeOf(reading))
         assertTrue(fakes.calls.isEmpty())
@@ -201,7 +202,7 @@ class ShareIntakeTest {
 
     @Test
     fun huge_shared_text_is_refused_off_main_thread() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val policy = StrictMode.getThreadPolicy()
         StrictMode.setThreadPolicy(
             StrictMode.ThreadPolicy
@@ -276,7 +277,7 @@ class ShareIntakeTest {
                 "\uDC00https://ejemplo.test/\u200F\u202Dabc\u202C\uD83D",
                 "\u0000",
             )
-        private val DONE = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        private val DONE = doneNow(outcome(CheckLevel.NO_MATCH))
         private val REFUSED = CheckResult.Refused(Refusal.FAILED)
         const val HUGE_BYTES = 200 * 1024
         const val UNDER_LIMIT_CHARS = 40_000 // 80 000 bytes of UTF-8

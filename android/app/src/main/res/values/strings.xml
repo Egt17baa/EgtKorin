@@ -689,6 +689,7 @@
     <string name="check_issue_report_too_large">The result is too long to show in full: some links are not shown here. They were checked and count towards the result\'s level, but you cannot see their details here.</string>
     <string name="check_issue_unknown">Something could not be checked, for a reason this version of the app cannot describe.</string>
     <string name="check_lists_missing">EgtKorin\'s lists are not on this phone yet, so not everything could be checked. You can try to update them in Settings.</string>
+    <!-- La usan también las pantallas de archivos y de apps, con la lista de hashes: un cambio aquí cambia las tres. -->
     <string name="check_lists_old">The lists are more than 7 days old or their date could not be read, so the result may not be up to date. You can try to update them in Settings.</string>
     <!-- Rechazos (§4.6). -->
     <string name="check_too_long">The text is too long to check at once. Paste only the link or the part of the message you are worried about.</string>

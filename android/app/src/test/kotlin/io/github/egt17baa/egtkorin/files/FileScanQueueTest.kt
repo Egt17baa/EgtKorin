@@ -2300,6 +2300,45 @@ class FileScanQueueTest {
         assertNull(row(f))
     }
 
+    /** Each write waits for the disk: a new list over many rows is written in groups, and none is left out. */
+    @Test
+    fun a_new_list_stamps_many_rows_in_few_writes() {
+        val old = file("Download/one.txt")
+        scan(old)
+        val like = row(old)!!
+        val paths = (1..450).map { "/x/$it.txt" }
+        results.rows.value = paths.associateWith { like.copy(path = it) }
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals(listOf(200, 200, 50), results.stamped.map { it.size })
+        assertEquals(paths.toSet(), results.stamped.flatten().toSet())
+        val now = runBlocking { results.all() }
+        assertEquals(setOf(LIST_AT + 1), now.map { it.hashesListAtUnix }.toSet())
+    }
+
+    /** What was compared is written before a file is scanned again, which may take long or end the process. */
+    @Test
+    fun a_new_list_stamps_what_it_compared_before_it_scans_a_match() {
+        val evil = file("Download/evil.apk", "MALWARE")
+        scan(evil)
+        val like = row(evil)!!
+        val before = like.copy(path = "/x/before.txt", sha256 = "ab".repeat(32))
+        val after = like.copy(path = "/x/after.txt", sha256 = "cd".repeat(32))
+        results.rows.value = listOf(before, like, after).associateBy { it.path }
+        engine.known += sha(evil)
+        listAt = LIST_AT + 1
+        var stampedAtScan: List<List<String>>? = null
+        engine.duringHash[evil.name] = { if (stampedAtScan == null) stampedAtScan = results.stamped.toList() }
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals(listOf(listOf(before.path)), stampedAtScan)
+        assertEquals(listOf(listOf(before.path), listOf(after.path)), results.stamped)
+        assertFalse(evil.exists())
+    }
+
     /**
      * Audit I4: a file the user restored as a risk (they accepted its findings) whose hash a new list knows is moved
      * like any other known match: the acceptance of a risk is not one of a known match.

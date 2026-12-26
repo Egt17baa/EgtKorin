@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
@@ -66,7 +67,7 @@ fun PickedResultScreen(
                 PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null, actions.onSeen) {
                     actions.onDismiss(uri)
                 }
-            PickedCard(result, state.hashSources, shown) { actions.onMove(uri) }
+            PickedCard(result, state, shown) { actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
@@ -102,7 +103,7 @@ private class PickedMove(
 @Composable
 private fun PickedCard(
     result: PickedResult,
-    hashSources: List<String>,
+    state: PickedResultState,
     move: PickedMove,
     onMove: () -> Unit,
 ) {
@@ -110,7 +111,7 @@ private fun PickedCard(
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Verdict(result, verdict, status, hashSources)
+        Verdict(result, verdict, status, state)
         Details(result, move, onMove)
     }
 }
@@ -120,31 +121,35 @@ private fun Verdict(
     result: PickedResult,
     verdict: FileVerdict,
     status: FileStatus,
-    hashSources: List<String>,
+    state: PickedResultState,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.shownName(result.name), color = text, style = MaterialTheme.typography.titleLarge)
         val readEmpty = FileLimits.readEmpty(verdict, status, result.decision?.issues.orEmpty())
-        VerdictTitle(stringResource(FileTexts.verdictTitle(verdict, status, readEmpty)), text)
         val apkReasons =
             result.scan
                 ?.apkRisk
                 ?.reasons
                 ?.isNotEmpty() == true
-        FileTexts
-            .verdictNote(verdict, status, apkReasons, readEmpty)
-            ?.let { note ->
-                val shown = FileTexts.noteText(LocalContext.current.resources, note, hashSources)
-                Text(shown, color = text, style = body)
-            }
+        // Compared with no list at all, it says so with its own issue: the line of old lists is not added to that.
+        val compared = result.scan?.hash?.hashesLoaded == true
+        val said = FileTexts.verdictTexts(verdict, status, apkReasons, readEmpty, compared && state.listsOld)
+        VerdictTitle(stringResource(said.title), text)
+        said.notes.forEach { note ->
+            val shown = FileTexts.noteText(LocalContext.current.resources, note, state.hashSources)
+            Text(shown, color = text, style = body)
+        }
         result.scan?.hash?.let { hash ->
             hash.sha256?.let {
                 val size = Formatter.formatFileSize(LocalContext.current, hash.size)
                 Text(stringResource(R.string.files_detail_size, size), color = text, style = body)
                 Text(stringResource(R.string.files_detail_sha256, it), color = text, style = body)
             } ?: Text(stringResource(R.string.files_detail_sha256_none), color = text, style = body)
+        }
+        state.listShownAt?.takeIf { compared }?.let {
+            Text(stringResource(R.string.files_detail_list, Formats.date(it)), color = text, style = body)
         }
     }
 }

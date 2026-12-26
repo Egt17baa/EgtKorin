@@ -34,6 +34,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.DocumentCalls
 import io.github.egt17baa.egtkorin.files.DocumentFacts
+import io.github.egt17baa.egtkorin.files.DocumentMark
 import io.github.egt17baa.egtkorin.files.FileDecision
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
@@ -312,7 +313,6 @@ class PickedResultScreenTest {
                     engine = engine,
                     gate = ProviderGate(NoCalls, File(System.getProperty("java.io.tmpdir"), "picked-unused")),
                     hold = { _, _, _, _, _ -> MoveResult.Changed },
-                    discard = { false },
                     markTold = {},
                     isDocumentUri = { false },
                     dispatcher = dispatcher,
@@ -350,7 +350,6 @@ class PickedResultScreenTest {
                     engine = engine,
                     gate = ProviderGate(NoCalls, File(System.getProperty("java.io.tmpdir"), "picked-unused")),
                     hold = { _, _, _, _, _ -> MoveResult.Changed },
-                    discard = { false },
                     markTold = {},
                     isDocumentUri = { false },
                     dispatcher = dispatcher,
@@ -498,7 +497,17 @@ private object NoCalls : DocumentCalls {
         signal: CancellationSignal,
     ): Boolean = error("never called")
 
-    override fun delete(uri: Uri): Boolean = error("never called")
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark = error("never called")
+
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = error("never called")
+
+    override fun inside(uri: Uri): Boolean = error("never called")
 
     override fun checkError(pfd: ParcelFileDescriptor) = Unit
 

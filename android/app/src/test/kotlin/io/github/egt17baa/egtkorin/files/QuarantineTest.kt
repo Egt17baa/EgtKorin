@@ -301,6 +301,38 @@ class QuarantineTest {
             assertNothingInQuarantine()
         }
 
+    /**
+     * A delete that throws may have been done: with the original gone, or another file under its name, the copy is the
+     * only one left and stays held. Only a path that still names the original gives the copy up.
+     */
+    @Test
+    fun a_delete_that_throws_keeps_the_copy_unless_the_original_is_there() =
+        runBlocking {
+            val ends: Map<String, (File) -> Unit> =
+                mapOf(
+                    "gone" to { assertTrue(it.delete()) },
+                    "another in its place" to {
+                        val other = File(it.path + ".new").apply { writeText("another") }
+                        assertTrue(other.renameTo(it))
+                    },
+                )
+            for ((what, end) in ends) {
+                val f = file("Download/evil.apk")
+                fs.deleteFailsAfter[f.path] = end
+                val moved = movePath(f)
+                assertTrue("$what: $moved", moved is MoveResult.Moved)
+                assertEquals(what, QuarantineState.HELD, rows().single().state)
+                assertEquals("$what: the only copy", 1, copiesInQuarantine())
+                fresh()
+            }
+
+            val f = file("Download/evil.apk")
+            fs.deleteFailsAfter[f.path] = {}
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+        }
+
     @Test
     fun `a_picked_document_is_held_only_from_its_private_copy`() =
         runBlocking {

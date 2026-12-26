@@ -69,6 +69,7 @@ import io.github.egt17baa.egtkorin.check.headingOf
 import io.github.egt17baa.egtkorin.lists.sourcesLine
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
+import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -440,6 +441,8 @@ fun CheckRoute(
     liveScan: LiveQrScan,
     back: () -> Unit,
 ) {
+    // Here, in the route of every screen of the checker: a result that stays ages with its lists.
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current

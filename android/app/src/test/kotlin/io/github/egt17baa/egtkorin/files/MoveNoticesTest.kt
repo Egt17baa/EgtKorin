@@ -26,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -76,8 +77,6 @@ class MoveNoticesTest {
     /** A process: what it keeps in memory is its own. */
     private inner class Process(
         budgetMs: Long = PickedScans.FILE_BUDGET_MS,
-        /** What giving the copy up again does; null: the quarantine's own. */
-        discard: (() -> Boolean)? = null,
         hold: (() -> MoveResult)? = null,
     ) {
         val notices =
@@ -104,7 +103,6 @@ class MoveNoticesTest {
                 engine,
                 ProviderGate(calls, File(tmp.root, "cache/picked")),
                 { f, s, h, r, l -> hold?.invoke() ?: quarantine.moveAnswered(f, s, h, r, l) },
-                { id -> discard?.invoke() ?: quarantine.delete(id) },
                 {},
                 { true },
                 budgetMs,
@@ -115,6 +113,13 @@ class MoveNoticesTest {
         suspend fun move(uri: Uri): MoveAnswer {
             scans.scan(listOf(uri))
             return scans.moveTold(uri)
+        }
+
+        /** Scanned, and not moved: when it is moved, its provider says that it cannot delete it. */
+        suspend fun notMoved(uri: Uri): MoveAnswer {
+            scans.scan(listOf(uri))
+            calls.deletable = { false }
+            return scans.moveTold(uri).also { calls.deletable = { true } }
         }
 
         /** Scanned, and moved by a screen that closes while its provider is at [step]. */
@@ -169,8 +174,8 @@ class MoveNoticesTest {
     private class Case(
         val what: String,
         val told: Pair<List<String>, List<String>>,
-        val refused: Boolean = true,
-        val discard: (() -> Boolean)? = null,
+        val answered: Boolean = false,
+        val failure: Exception? = null,
     )
 
     @Test
@@ -178,27 +183,40 @@ class MoveNoticesTest {
         runBlocking {
             val cases =
                 listOf(
-                    Case("deleted", told(), refused = false),
-                    Case("refused", notMoved),
-                    Case("refused, and the copy stays", left, discard = { false }),
-                    Case("refused, and giving it up threw", left, discard = { error("made up") }),
+                    Case("deleted", told(), answered = true),
+                    Case("not answered", left),
+                    Case("«there is none»", left, failure = FileNotFoundException("made up")),
+                    Case("refused", left, failure = SecurityException("made up")),
                 )
             for (case in cases) {
-                calls.deleteAnswer = !case.refused
+                calls.deleteAnswer = case.answered
+                calls.deleteFailure = case.failure
                 fresh()
-                val closed = Process(discard = case.discard)
+                val closed = Process()
                 closed.closing(document()) { calls.deleteHangs = true }
                 assertEquals("${case.what}, closed", case.told, told(closed))
                 assertEquals("${case.what}, for the next process", case.told, told(Process()))
 
                 fresh()
-                val open = Process(discard = case.discard)
+                val open = Process()
                 val answer = open.move(document())
                 assertEquals("${case.what}, not seen yet", case.told, told(open))
                 answer.notice?.let { open.scans.shown(it) }
                 assertEquals("${case.what}, seen", told(), told(Process()))
                 assertEquals(case.what, case.told != told(), answer.notice != null)
             }
+        }
+
+    /** Its delete is not even asked: the notice says that it may still be there. */
+    @Test
+    fun a_document_that_changed_after_its_copy_leaves_that_it_may_be_there() =
+        runBlocking {
+            calls.marked = { now, n -> now.copy(modifiedMs = n.toLong()) }
+            val process = Process()
+            val answer = process.move(document())
+            assertTrue(calls.deletes.isEmpty())
+            assertEquals(left, told(Process()))
+            assertEquals(NoticeKind.ORIGINAL_MAYBE_LEFT, answer.notice?.kind)
         }
 
     @Test
@@ -222,31 +240,13 @@ class MoveNoticesTest {
             )
         }
 
-    /** One notice takes the place of the other in one write: the disk never has both, nor none. */
+    /** The notice kept before the provider is asked is the one that stays: the disk is written once. */
     @Test
-    fun a_refused_delete_changes_one_notice_for_the_other_at_once() =
+    fun a_refused_delete_leaves_the_notice_that_was_there() =
         runBlocking {
             calls.deleteAnswer = false
             Process().move(document())
-            assertEquals(listOf(listOf("original-maybe-left"), listOf("not-moved")), written)
-        }
-
-    /** If the other one cannot be stored, the first stays, which is still true. */
-    @Test
-    fun a_notice_that_cannot_be_changed_stays() =
-        runBlocking {
-            calls.deleteAnswer = false
-            val aside = File(tmp.root, "aside")
-            val process =
-                Process(discard = {
-                    assertTrue(file.renameTo(aside))
-                    assertTrue(File(file, "in the way").mkdirs())
-                    true
-                })
-            val answer = process.move(document())
-            assertEquals(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), answer.result)
-            assertTrue(file.deleteRecursively() && aside.renameTo(file))
-            assertEquals(left, told(process))
+            assertEquals(listOf(listOf("original-maybe-left")), written)
         }
 
     // --- The process dies ---
@@ -393,7 +393,6 @@ class MoveNoticesTest {
                     engine,
                     ProviderGate(calls, File(tmp.root, "cache/second")),
                     process.quarantine::moveAnswered,
-                    process.quarantine::delete,
                     {},
                     { true },
                     notices = process.notices,
@@ -415,18 +414,23 @@ class MoveNoticesTest {
     @Test
     fun what_was_not_moved_is_kept_until_it_is_seen() =
         runBlocking {
-            for (changed in listOf(false, true)) {
+            for (why in listOf("not deletable", "changed", "a call left inside")) {
                 fresh()
                 val process = Process()
                 val uri = document()
                 process.scans.scan(listOf(uri))
-                if (changed) calls.documents.getValue(uri).writeText("something else") else calls.deletable = { false }
+                when (why) {
+                    "changed" -> calls.documents.getValue(uri).writeText("something else")
+                    "not deletable" -> calls.deletable = { false }
+                    else -> calls.inside += uri
+                }
                 val answer = process.scans.moveTold(uri)
                 calls.deletable = { true }
-                assertEquals("$changed", changed, answer.result == MoveResult.Changed)
-                assertEquals("$changed", notMoved, told(process))
+                calls.inside.clear()
+                assertEquals(why, why == "changed", answer.result == MoveResult.Changed)
+                assertEquals(why, notMoved, told(process))
                 process.scans.shown(checkNotNull(answer.notice))
-                assertEquals("$changed", told(), told(process))
+                assertEquals(why, told(), told(process))
             }
         }
 
@@ -471,15 +475,14 @@ class MoveNoticesTest {
     fun the_same_document_moved_again_takes_its_earlier_notice_away() =
         runBlocking {
             val uri = document()
-            for (second in listOf("deleted", "refused", "left")) {
+            for (second in listOf("deleted", "not moved", "left")) {
                 fresh()
                 document()
-                calls.deleteAnswer = false
-                Process().move(uri)
+                Process().notMoved(uri)
                 assertEquals(notMoved, told(Process()))
                 calls.deleteAnswer = second == "deleted"
-                Process(discard = if (second == "left") ({ false }) else null).move(uri)
-                val now = mapOf("deleted" to told(), "refused" to notMoved, "left" to left).getValue(second)
+                if (second == "not moved") Process().notMoved(uri) else Process().move(uri)
+                val now = mapOf("deleted" to told(), "not moved" to notMoved, "left" to left).getValue(second)
                 assertEquals(second, now, told(Process()))
             }
         }
@@ -487,9 +490,8 @@ class MoveNoticesTest {
     @Test
     fun a_closed_card_is_forgotten() =
         runBlocking {
-            calls.deleteAnswer = false
             val process = Process()
-            val answer = process.move(document())
+            val answer = process.notMoved(document())
             process.notices.close(NoticeKind.NOT_MOVED, process.notices.read().notMoved)
             assertEquals(told(), told(process))
             process.scans.shown(checkNotNull(answer.notice))
@@ -501,11 +503,10 @@ class MoveNoticesTest {
     @Test
     fun an_older_answer_does_not_take_a_newer_notice_away() =
         runBlocking {
-            calls.deleteAnswer = false
             val process = Process()
             val uri = document()
-            val older = checkNotNull(process.move(uri).notice)
-            val newer = checkNotNull(process.move(uri).notice)
+            val older = checkNotNull(process.notMoved(uri).notice)
+            val newer = checkNotNull(process.notMoved(uri).notice)
             process.scans.shown(older)
             assertEquals(notMoved, told(process))
             process.scans.shown(newer)
@@ -527,13 +528,13 @@ class MoveNoticesTest {
             process.move(document())
             assertEquals("deleted", 100 to 0, counts())
 
-            calls.deleteAnswer = false
-            val refused = process.move(document())
-            assertEquals("refused", 100 to 1, counts())
+            val refused = process.notMoved(document())
+            assertEquals("not moved", 100 to 1, counts())
             process.scans.shown(checkNotNull(refused.notice))
             assertEquals("seen", 100 to 0, counts())
 
-            val kept = Process(discard = { false })
+            calls.deleteAnswer = false
+            val kept = Process()
             val answer = kept.move(document())
             assertEquals("left", 101 to 0, counts())
             assertEquals(

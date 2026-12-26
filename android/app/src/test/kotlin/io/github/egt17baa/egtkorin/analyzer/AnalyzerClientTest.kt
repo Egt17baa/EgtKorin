@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.check.QR_READ_BOUND_MS
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.QrReader
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -31,10 +32,12 @@ import java.io.File
 import java.io.FileDescriptor
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 /** The app's client of the isolated analyzer, against a fake service: no second process, the same contract. */
 @RunWith(RobolectricTestRunner::class)
@@ -666,16 +669,29 @@ class AnalyzerClientTest {
     ) {
         @Volatile var fileFails = false
 
+        @Volatile var fileAnswer: () -> ByteArray? = { byteArrayOf(9) }
+
         @Volatile var qrAnswer: () -> ByteArray? = { byteArrayOf(1) }
 
         val binder =
             FakeBinder {
                 FakeService(
-                    fileAnswer = { if (fileFails) error("analysis failed") else byteArrayOf(9) },
+                    fileAnswer = { if (fileFails) error("analysis failed") else fileAnswer() },
                     qrAnswer = { qrAnswer() },
                 )
             }
-        val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, nowMs = nowMs)
+
+        /** Run by each call on its own thread, when it looks at its descriptor. */
+        @Volatile var onCheck: () -> Unit = {}
+        val client =
+            AnalyzerClient(
+                binder,
+                isReadOnly = {
+                    onCheck()
+                    true
+                },
+                nowMs = nowMs,
+            )
     }
 
     @Test
@@ -859,24 +875,62 @@ class AnalyzerClientTest {
                 hang.await()
                 byteArrayOf(1)
             }
+            val fileInCall = CountDownLatch(1)
+            val fileHangs = CountDownLatch(1)
+            rig.fileAnswer = {
+                fileInCall.countDown()
+                fileHangs.await()
+                byteArrayOf(9)
+            }
             val bindsBefore = rig.binder.binds.get()
             val unbindsBefore = rig.binder.unbinds.get()
             try {
                 withContext(Dispatchers.Default) {
                     val qr = async { client.decodeQr(pfd(), 10_000, A_WHOLE_READ) }
                     assertTrue(inCall.await(5, TimeUnit.SECONDS))
-                    val file = async { client.analyzeFile(pfd(), 60_000) }
-                    Thread.sleep(300) // the file call is now waiting for the lock
+                    val steps = Steps()
+                    val firstStepSeen = CountDownLatch(1)
+                    rig.onCheck = {
+                        check(steps.awaitOne()) { "the file call did not wait for its check" }
+                        firstStepSeen.countDown()
+                    }
+                    val file = async(steps) { client.analyzeFile(pfd(), 60_000) }
+                    // Its first step ends as it asks for the check of its descriptor, and only the check may take it:
+                    // taken here, the check would wait for the second one, which ends at the lock and after the check.
+                    assertTrue("the file call is checked", firstStepSeen.await(5, TimeUnit.SECONDS))
+                    assertTrue("the file call waits", steps.awaitOne())
                     hang.countDown()
                     assertTrue((qr.await() as QrCall.Done).outcome is AnalyzerOutcome.Reply)
+                    assertTrue(fileInCall.await(5, TimeUnit.SECONDS))
+                    // Read while the file's call is held: once it has ended, the idle analyzer may be unbound or not.
+                    assertEquals("the file reused the QR's binding", bindsBefore + 1, rig.binder.binds.get())
+                    assertEquals("not unbound under the file", unbindsBefore, rig.binder.unbinds.get())
+                    fileHangs.countDown()
                     assertTrue(file.await() is AnalyzerOutcome.Reply)
                 }
             } finally {
                 hang.countDown()
+                fileHangs.countDown()
             }
-            assertEquals("the file reused the QR's binding", bindsBefore + 1, rig.binder.binds.get())
-            assertEquals("not unbound under the waiting file", unbindsBefore, rig.binder.unbinds.get())
         }
+
+    /** Runs a coroutine as [Dispatchers.Default] does, and counts the steps it has ended: each one, at a suspension. */
+    private class Steps : CoroutineDispatcher() {
+        private val ended = Semaphore(0)
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) = Dispatchers.Default.dispatch(
+            context,
+            Runnable {
+                block.run()
+                ended.release()
+            },
+        )
+
+        fun awaitOne(): Boolean = ended.tryAcquire(5, TimeUnit.SECONDS)
+    }
 
     // ---- Task 21 review I-2: one deadline from the tap; M-1: a timed-out decoder's process is not lent ----
 

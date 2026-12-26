@@ -133,6 +133,9 @@ class FakeQuarantineFs(
     var free: Long = Long.MAX_VALUE
     var copyFailure: FsFailure? = null
     val deleteFailures = mutableMapOf<String, FsFailure>()
+
+    /** The paths whose delete runs what is given, and then throws: it did more than it says. */
+    val deleteFailsAfter = mutableMapOf<String, (File) -> Unit>()
     val createFailures = mutableMapOf<String, FsFailure>()
     val unmakeable = mutableSetOf<String>()
 
@@ -258,6 +261,10 @@ class FakeQuarantineFs(
 
     override fun delete(f: File): Boolean {
         deleteFailures[f.path]?.let { throw QuarantineFsException(it, "delete failed") }
+        deleteFailsAfter[f.path]?.let {
+            it(f)
+            throw QuarantineFsException(FsFailure.OTHER, "delete failed")
+        }
         val existed = f.exists()
         if (existed) check(f.delete())
         cutter.step("delete ${f.name}")
@@ -480,6 +487,17 @@ class FakeFileScanDao(
         val row = rows.value[path]
         if (row != null && row.sha256 == sha256) rows.value = rows.value + (path to row.copy(hashesListAtUnix = at))
         cutter.step("result list stamp")
+    }
+
+    /** The paths stamped in each write to the disk. */
+    val stamped = mutableListOf<List<String>>()
+
+    override suspend fun setHashesListAt(
+        compared: List<Pair<String, String>>,
+        at: Long,
+    ) {
+        super.setHashesListAt(compared, at)
+        stamped += compared.map { it.first }
     }
 
     override suspend fun upsert(r: FileScanResultEntity) {

@@ -11,6 +11,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
@@ -53,13 +54,22 @@ import java.util.regex.Pattern;
  *   <li>{@code ro-…}: says it can be deleted but refuses the delete with a {@code SecurityException} (a share granted
  *   read-only);</li>
  *   <li>{@code nodelete-…}: no {@code FLAG_SUPPORTS_DELETE};</li>
- *   <li>{@code stuck-…}: its read never ends (a pipe nobody writes) until {@link #METHOD_RELEASE}.</li>
+ *   <li>{@code stuck-…}: its read never ends (a pipe nobody writes) until {@link #METHOD_RELEASE};</li>
+ *   <li>{@code holdread-…}: its read is a pipe with the first half of the document, and no end until the test closes
+ *   what {@link #METHOD_HOLD} gives it, not even when this process dies;</li>
+ *   <li>{@code holdwrite-…}: its write is a pipe that nobody empties, until the same;</li>
+ *   <li>{@code diedelete-…}: its delete ends this process, and the document stays.</li>
  * </ul>
+ *
+ * <p>The documents are files, so they are still there after this process has died ({@link #METHOD_DIE}, the
+ * {@code diedelete-} documents): the system starts it again for the next call.
  *
  * <p>The test drives it with {@link #call}: {@link #METHOD_PUT} (bytes), {@link #METHOD_CREATE} (empty),
  * {@link #METHOD_READ}, {@link #METHOD_EXISTS}, {@link #METHOD_MODES} (the open modes asked of a document, in order),
  * {@link #METHOD_GRANT} (the provider grants the app read access to a document, as a sharing app does),
- * {@link #METHOD_RELEASE} and {@link #METHOD_RESET}. Test-only: never in the app.
+ * {@link #METHOD_RELEASE}, {@link #METHOD_RESET}, {@link #METHOD_PID} (this process), {@link #METHOD_HOLD} (this
+ * process's end of the pipe of a {@code hold…-} document, once it is open and its half written) and
+ * {@link #METHOD_DIE} (ends this process; the caller gets a {@code DeadObjectException}). Test-only: never in the app.
  */
 public final class TestDocumentsProvider extends ContentProvider {
     public static final String AUTHORITY = "io.github.egt17baa.egtkorin.test.documents";
@@ -76,16 +86,24 @@ public final class TestDocumentsProvider extends ContentProvider {
     public static final String METHOD_GRANT = "e2e-grant";
     public static final String METHOD_RELEASE = "e2e-release";
     public static final String METHOD_RESET = "e2e-reset";
+    public static final String METHOD_PID = "e2e-pid";
+    public static final String METHOD_HOLD = "e2e-hold";
+    public static final String METHOD_DIE = "e2e-die";
     public static final String EXTRA_BYTES = "bytes";
     public static final String EXTRA_EXISTS = "exists";
     public static final String EXTRA_MODES = "modes";
     public static final String EXTRA_PACKAGE = "package";
     public static final String EXTRA_COUNT = "count";
+    public static final String EXTRA_PID = "pid";
+    public static final String EXTRA_FD = "fd";
     public static final String DOC = "doc-";
     public static final String NO_WT = "nowt-";
     public static final String READ_ONLY = "ro-";
     public static final String NO_DELETE = "nodelete-";
     public static final String STUCK = "stuck-";
+    public static final String HOLD_READ = "holdread-";
+    public static final String HOLD_WRITE = "holdwrite-";
+    public static final String DIE_DELETE = "diedelete-";
 
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9.-]{0,63}");
     private static final String[] DEFAULT_COLUMNS = {
@@ -98,6 +116,7 @@ public final class TestDocumentsProvider extends ContentProvider {
     private static final Object LOCK = new Object();
     private static final Map<String, List<String>> MODES = new HashMap<>();
     private static final List<ParcelFileDescriptor> STUCK_PIPES = new ArrayList<>();
+    private static final Map<String, ParcelFileDescriptor> HELD_PIPES = new HashMap<>();
 
     /** The document URI of {@code id} ({@code content://<authority>/document/<id>}). */
     public static Uri uriOf(String id) {
@@ -168,12 +187,7 @@ public final class TestDocumentsProvider extends ContentProvider {
             asked.add(mode);
         }
         if (id.startsWith(STUCK) && "r".equals(mode)) {
-            ParcelFileDescriptor[] pipe;
-            try {
-                pipe = ParcelFileDescriptor.createPipe();
-            } catch (IOException e) {
-                throw new FileNotFoundException("no pipe: " + e);
-            }
+            ParcelFileDescriptor[] pipe = pipe();
             synchronized (LOCK) {
                 STUCK_PIPES.add(pipe[1]);
             }
@@ -191,14 +205,52 @@ public final class TestDocumentsProvider extends ContentProvider {
         if ("r".equals(mode) && !file.exists()) {
             throw new FileNotFoundException("no document " + id);
         }
+        if (id.startsWith(HOLD_READ) && "r".equals(mode)) {
+            return halfOf(id, file);
+        }
+        if (id.startsWith(HOLD_WRITE) && !"r".equals(mode)) {
+            ParcelFileDescriptor[] pipe = pipe();
+            hold(id, pipe[0]);
+            return pipe[1];
+        }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+    }
+
+    /** A pipe with the first half of {@code file}, whose other end is held once that half is in it. */
+    private static ParcelFileDescriptor halfOf(String id, File file) throws FileNotFoundException {
+        byte[] bytes = read(file);
+        ParcelFileDescriptor[] pipe = pipe();
+        new Thread(() -> {
+            try {
+                // Not closed here: the reader must not see an end while this process lives, nor when it dies.
+                new FileOutputStream(pipe[1].getFileDescriptor()).write(bytes, 0, bytes.length / 2);
+                hold(id, pipe[1]);
+            } catch (IOException e) {
+                // The reader gave up: nothing is held, and the test says so.
+            }
+        }, "e2e-half").start();
+        return pipe[0];
+    }
+
+    private static ParcelFileDescriptor[] pipe() throws FileNotFoundException {
+        try {
+            return ParcelFileDescriptor.createPipe();
+        } catch (IOException e) {
+            throw new FileNotFoundException("no pipe: " + e);
+        }
+    }
+
+    private static void hold(String id, ParcelFileDescriptor end) {
+        synchronized (LOCK) {
+            HELD_PIPES.put(id, end);
+        }
     }
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         if (DELETE_DOCUMENT.equals(method)) {
             delete(extras);
-            return null;
+            return new Bundle(); // As DocumentsProvider answers: never null, which is «I do not know that call».
         }
         Bundle out = new Bundle();
         switch (method) {
@@ -251,6 +303,22 @@ public final class TestDocumentsProvider extends ContentProvider {
                 out.putInt(EXTRA_COUNT, pipes.size());
                 break;
             }
+            case METHOD_PID:
+                out.putInt(EXTRA_PID, Process.myPid());
+                break;
+            case METHOD_HOLD: {
+                ParcelFileDescriptor held;
+                synchronized (LOCK) {
+                    held = HELD_PIPES.get(required(arg));
+                }
+                if (held != null) {
+                    out.putParcelable(EXTRA_FD, held); // The binder gives the caller a descriptor of its own.
+                }
+                break;
+            }
+            case METHOD_DIE:
+                Process.killProcess(Process.myPid());
+                break;
             case METHOD_RESET:
                 deleteRecursively(docsDir());
                 synchronized (LOCK) {
@@ -288,6 +356,9 @@ public final class TestDocumentsProvider extends ContentProvider {
         String id = idOf(target);
         if (id.startsWith(READ_ONLY)) {
             throw new SecurityException("read-only grant: " + id + " cannot be deleted");
+        }
+        if (id.startsWith(DIE_DELETE)) {
+            Process.killProcess(Process.myPid());
         }
         // As DocumentsProvider.call does with a FileNotFoundException.
         if (!fileOf(id).delete()) {

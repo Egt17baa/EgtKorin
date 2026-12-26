@@ -71,6 +71,7 @@ import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
 import io.github.egt17baa.egtkorin.files.FileWatchService
+import io.github.egt17baa.egtkorin.files.ForeignProviders
 import io.github.egt17baa.egtkorin.files.FullScanCatchUpRun
 import io.github.egt17baa.egtkorin.files.FullScanCursorStore
 import io.github.egt17baa.egtkorin.files.FullScanKind
@@ -367,7 +368,7 @@ class AppGraph(
      * isolated [analyzer], never in the app.
      */
     val qrReader: QrReader by lazy {
-        QrReader(analyzer, appContext.contentResolver, providerGate, ownProviderCheck(appContext))
+        QrReader(analyzer, foreignProviders, providerGate, ownProviderCheck(appContext))
     }
 
     /**
@@ -391,12 +392,15 @@ class AppGraph(
         )
     }
 
+    /** The process's only door to another app's provider: every call of the app to one goes through it. */
+    private val foreignProviders by lazy { ForeignProviders(appContext.contentResolver) }
+
     /**
      * The process's only way into another app's provider for a picked or shared document (Plan 5b Task 24, review
      * I1/I2): its own few threads, deadlines, at most two such files at a time and a private copy in
      * `cacheDir/picked`. One for the whole process, so that every «Compartir» screen shares its limits.
      */
-    val providerGate: ProviderGate by lazy { ProviderGate(appContext.contentResolver, appContext.cacheDir) }
+    val providerGate: ProviderGate by lazy { ProviderGate(foreignProviders, appContext.cacheDir) }
 
     /**
      * The process's only file quarantine (Plan 5b §5.6), in `noBackupFilesDir/quarantine`. A restore stays inside
@@ -407,7 +411,7 @@ class AppGraph(
             dir = quarantineDir,
             dao = db.quarantine(),
             restored = db.restoredFiles(),
-            fs = AndroidQuarantineFs(appContext.contentResolver),
+            fs = AndroidQuarantineFs(foreignProviders),
             results = db.fileScans(),
             sharedRoots = ::sharedStorageRoots,
             notices = quarantineNotices,
@@ -451,7 +455,7 @@ class AppGraph(
             journal = File(appContext.noBackupFilesDir, SAVE_AS_DIR),
             row = quarantine::row,
             restoreTo = quarantine::restoreTo,
-            documents = AndroidSaveAsDocuments(appContext.contentResolver),
+            documents = AndroidSaveAsDocuments(foreignProviders),
             held = quarantine::storedFile,
             tell = { name, uri -> quarantineNotices.tell(NoticeKind.LEFT_BEHIND, name, uri.toString()) },
         )

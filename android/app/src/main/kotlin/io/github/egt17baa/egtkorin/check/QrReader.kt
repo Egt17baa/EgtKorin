@@ -12,13 +12,13 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.QrAnalyzer
 import io.github.egt17baa.egtkorin.analyzer.QrCall
 import io.github.egt17baa.egtkorin.analyzer.QrReply
+import io.github.egt17baa.egtkorin.files.ForeignProviders
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
-import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -88,14 +88,14 @@ class QrReader internal constructor(
 ) {
     constructor(
         analyzer: QrAnalyzer,
-        resolver: ContentResolver,
+        providers: ForeignProviders,
         gate: ProviderGate,
         isOwnProvider: (Uri) -> Boolean,
     ) : this(
         analyzer,
         { uri, timeoutMs ->
             gate.call(timeoutMs, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->
-                resolver.openFileDescriptor(uri, "r", signal) ?: throw FileNotFoundException("no descriptor")
+                providers.open(uri, signal)
             }
         },
         isOwnProvider,

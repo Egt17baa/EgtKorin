@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.LinkCard
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.Route
 import io.github.egt17baa.egtkorin.ui.apps.AppScanPanel
@@ -209,7 +210,8 @@ private fun HomeContent(
 
 private fun filesTab(state: HomeState): FilesTabState {
     val failed = state.filesFailed != null
-    return FilesTabState(state.files, state.filesBusy, failed, state.filesJustEnabled)
+    val listsOld = ListsAge.isOldList(state.files.hashListAt, state.nowMs)
+    return FilesTabState(state.files, state.filesBusy, failed, state.filesJustEnabled, listsOld)
 }
 
 /** [actions] with the file module's «on» (tile and tab switch) asking for consent first through [ask]. */

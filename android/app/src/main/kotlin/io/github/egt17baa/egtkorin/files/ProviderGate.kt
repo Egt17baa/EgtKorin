@@ -2,18 +2,18 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
@@ -26,6 +26,18 @@ data class DocumentFacts(
     val name: String?,
     val declaredSize: Long?,
 )
+
+/** The size and the date that a provider gives a document at one moment; null: it does not give that one. */
+data class DocumentMark(
+    val size: Long?,
+    val modifiedMs: Long?,
+) {
+    /** Whether every value given in this mark is given in [now] too, and is the same. */
+    fun holdsIn(now: DocumentMark): Boolean {
+        val sameSize = size == null || size == now.size
+        return sameSize && (modifiedMs == null || modifiedMs == now.modifiedMs)
+    }
+}
 
 /**
  * The calls into another app's provider for a picked or shared document. Each one is a Binder call that may block for
@@ -49,8 +61,20 @@ interface DocumentCalls {
         signal: CancellationSignal,
     ): Boolean
 
-    /** `DocumentsContract.deleteDocument`: false if the provider refused; `FileNotFoundException` if it is gone. */
-    fun delete(uri: Uri): Boolean
+    /** The document's size and date as its provider gives them now. */
+    fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark
+
+    /** Asks the provider to delete the document: true only if it answered. */
+    fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean
+
+    /** Whether a write or a delete of [uri] that nobody waits for any more is still inside its provider. */
+    fun inside(uri: Uri): Boolean
 
     /** Throws if the provider of a stream read to its end died or closed it with an error. */
     fun checkError(pfd: ParcelFileDescriptor)
@@ -59,49 +83,66 @@ interface DocumentCalls {
     fun regularFileSize(pfd: ParcelFileDescriptor): Long?
 }
 
-/** [DocumentCalls] on the device, through the `ContentResolver`, each one cancellable where the API takes a signal. */
+/** [DocumentCalls] on the device, through the door ([ForeignProviders]), cancellable where the API takes a signal. */
 class AndroidDocumentCalls(
-    private val resolver: ContentResolver,
+    private val providers: ForeignProviders,
 ) : DocumentCalls {
     override fun facts(
         uri: Uri,
         signal: CancellationSignal,
     ): DocumentFacts =
-        resolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null, signal)
-            ?.use { c ->
-                if (!c.moveToFirst()) return@use null
+        providers.look(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), signal) { c ->
+            if (!c.moveToFirst()) {
+                null
+            } else {
                 val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val s = c.getColumnIndex(OpenableColumns.SIZE)
                 DocumentFacts(
                     name = if (n >= 0 && !c.isNull(n)) c.getString(n) else null,
                     declaredSize = if (s >= 0 && !c.isNull(s)) c.getLong(s) else null,
                 )
-            } ?: DocumentFacts(null, null)
+            }
+        } ?: DocumentFacts(null, null)
 
     override fun open(
         uri: Uri,
         signal: CancellationSignal,
-    ): ParcelFileDescriptor {
-        val pfd = resolver.openFileDescriptor(uri, "r", signal)
-        return pfd ?: throw FileNotFoundException("no descriptor")
-    }
+    ): ParcelFileDescriptor = providers.open(uri, signal)
 
     override fun deletes(
         uri: Uri,
         signal: CancellationSignal,
     ): Boolean =
-        resolver
-            .query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null, signal)
-            ?.use { c ->
-                val i = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
-                i >= 0 &&
-                    c.moveToFirst() &&
-                    !c.isNull(i) &&
-                    c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
-            } ?: false
+        providers.look(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), signal) { c ->
+            val i = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+            i >= 0 &&
+                c.moveToFirst() &&
+                !c.isNull(i) &&
+                c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+        } ?: false
 
-    override fun delete(uri: Uri): Boolean = DocumentsContract.deleteDocument(resolver, uri)
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark {
+        val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        return providers.look(uri, columns, signal) { c ->
+            val there = c.moveToFirst()
+
+            fun long(column: String): Long? {
+                val i = c.getColumnIndex(column)
+                return if (!there || i < 0 || c.isNull(i)) null else c.getLong(i)
+            }
+            DocumentMark(long(OpenableColumns.SIZE), long(DocumentsContract.Document.COLUMN_LAST_MODIFIED))
+        } ?: DocumentMark(null, null)
+    }
+
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = providers.delete(uri, signal)
+
+    override fun inside(uri: Uri): Boolean = providers.inside(uri)
 
     override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
 
@@ -133,8 +174,8 @@ class StagedDocument internal constructor(
     }
 }
 
-/** What the provider did with a delete: [DELETED] (or already gone), [REFUSED] (it said no), or [UNKNOWN]. */
-enum class Deletion { DELETED, REFUSED, UNKNOWN }
+/** What is known of a delete: [DELETED] (its provider answered), or [UNKNOWN] (anything else: it may be there). */
+enum class Deletion { DELETED, UNKNOWN }
 
 /**
  * The only way into another app's provider for a picked or shared document (spec Plan 5b §5.8; review of Task 24,
@@ -151,7 +192,7 @@ enum class Deletion { DELETED, REFUSED, UNKNOWN }
  *   process (the others wait their turn, in order, without a thread); a copy holds at most [copyCap] bytes (past it,
  *   the file is not read whole) and all copies together at most [maxInFlightBytes].
  */
-@Suppress("LongParameterList") // The gate's limits, each a seam for its test.
+@Suppress("LongParameterList", "TooManyFunctions") // The gate's limits, each a seam for its test; one per question.
 class ProviderGate internal constructor(
     private val calls: DocumentCalls,
     private val stagingDir: File,
@@ -160,8 +201,8 @@ class ProviderGate internal constructor(
     private val maxThreads: Int = MAX_THREADS,
     maxAnalyses: Int = MAX_ANALYSES,
 ) {
-    constructor(resolver: ContentResolver, cacheDir: File) :
-        this(AndroidDocumentCalls(resolver), File(cacheDir, STAGING_DIR))
+    constructor(providers: ForeignProviders, cacheDir: File) :
+        this(AndroidDocumentCalls(providers), File(cacheDir, STAGING_DIR))
 
     private val bounded = BoundedCalls(maxThreads, "egtkorin-provider")
     private val analyses = Semaphore(maxAnalyses)
@@ -244,25 +285,52 @@ class ProviderGate internal constructor(
             false
         }
 
+    /** The size and the date of [uri] now; null if its provider failed or did not answer in [budgetMs]. */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then nothing is known of the document.
+    suspend fun mark(
+        uri: Uri,
+        budgetMs: Long,
+    ): DocumentMark? =
+        try {
+            call(budgetMs) { signal -> calls.mark(uri, signal) }
+        } catch (e: TimeoutCancellationException) {
+            safeLog("picked: size and date not given in time", e)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("picked: size and date unread", e)
+            null
+        }
+
     /**
-     * Asks [uri]'s provider to delete it, within [budgetMs]. [Deletion.REFUSED] only when it said no; a document
-     * already gone is [Deletion.DELETED]; any other failure, or no answer in time, is [Deletion.UNKNOWN] (it may still
-     * do it later).
+     * Asks [uri]'s provider to delete it, within [budgetMs], if it is still as [before] says (its [mark] from before
+     * its copy was opened; null: not known). A size or a date that is now another one, or is not given any more, may
+     * mean that somebody wrote in it: it is not asked. [Deletion.DELETED] only if it answered; whatever it
+     * throws («there is none» too: a provider may say it of a document that it has), its death, or no answer in time,
+     * is [Deletion.UNKNOWN] (it may still do it later).
      */
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then what it did is unknown.
     suspend fun delete(
         uri: Uri,
         budgetMs: Long,
+        before: DocumentMark?,
     ): Deletion =
         try {
-            if (call(budgetMs) { calls.delete(uri) }) Deletion.DELETED else Deletion.REFUSED
-        } catch (e: FileNotFoundException) {
-            safeLog("picked: the document was already gone", e)
-            Deletion.DELETED
+            val answered =
+                call(budgetMs) { signal ->
+                    val same = before != null && before.holdsIn(calls.mark(uri, signal))
+                    if (!same) safeLog("picked: the document may have changed, its delete is not asked", null)
+                    same && calls.delete(uri, signal)
+                }
+            if (answered) Deletion.DELETED else Deletion.UNKNOWN
         } catch (e: Exception) {
             safeLog("picked: the provider's delete did not answer", e)
             Deletion.UNKNOWN
         }
+
+    /** Whether a write or a delete of [uri] is still inside its provider ([ForeignProviders.inside]). */
+    fun inside(uri: Uri): Boolean = calls.inside(uri)
 
     /** [BoundedCalls.call] on the gate's own threads. */
     internal suspend fun <T> call(

@@ -83,6 +83,11 @@ data class FilesTabState(
     val failed: Boolean = false,
     /** The module was switched on in this session: the first full scan is offered at once (spec §5.10). */
     val offerFullScan: Boolean = false,
+    /**
+     * The hash list installed now is old, or dated after the clock ([FilesModuleState.hashListAt]): the last full pass
+     * then says no «Sin coincidencias». Only what this card shows: [FilesModuleState.protects] does not know of it.
+     */
+    val listsOld: Boolean = false,
 )
 
 /**
@@ -277,7 +282,7 @@ private fun FullScanCard(
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     val style = MaterialTheme.typography.bodyMedium
     GlassCard {
-        fullScanLines(files).forEach { Text(it, color = text, style = style) }
+        fullScanLines(files, tab.listsOld).forEach { Text(it, color = text, style = style) }
         when {
             files.fullRunning -> ActionButton(R.string.files_full_cancel, !tab.busy, actions.onCancelFullScan, true)
             files.access -> ActionButton(R.string.files_action_full, !tab.busy, actions.onFullScan)
@@ -289,10 +294,14 @@ private fun FullScanCard(
 /**
  * The full scan in words: running (files gone through), waiting (a pass half done), or the last pass that reached
  * its end, with «Sin coincidencias» only when it went through everything and found nothing (said of what was
- * analysed, with their count, while files read empty are stored); then why it did not.
+ * analysed, with their count, while files read empty are stored), or, with an old list ([listsOld]), that the lists are
+ * old in its place; then why it did not.
  */
 @Composable
-private fun fullScanLines(files: FilesModuleState): List<String> =
+private fun fullScanLines(
+    files: FilesModuleState,
+    listsOld: Boolean,
+): List<String> =
     buildList {
         when {
             files.fullRunning -> {
@@ -310,6 +319,7 @@ private fun fullScanLines(files: FilesModuleState): List<String> =
                 val found = files.lastFullFound ?: 0
                 when {
                     found > 0 -> add(stringResource(R.string.files_full_last_found, found))
+                    files.fullNoMatchShown && listsOld -> add(stringResource(R.string.check_lists_old))
                     files.fullNoMatchBare -> add(stringResource(R.string.files_verdict_no_match))
                     files.fullNoMatchShown -> add(noMatchWithReadEmpty(files.readEmpty))
                 }

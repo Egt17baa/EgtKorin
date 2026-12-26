@@ -164,7 +164,6 @@ class PickedScansTest {
         engine,
         through,
         quarantine::moveAnswered,
-        quarantine::delete,
         { id -> marks += id },
         { isDocument(it) },
         budgetMs,
@@ -387,49 +386,140 @@ class PickedScansTest {
             assertTrue("no private copy left", staging.listFiles().orEmpty().isEmpty())
         }
 
+    /**
+     * Anything but an answer of its provider keeps the copy, and the user is told that the document may still be there:
+     * «there is none» is not proof of a delete either, as a provider may say it of a document that it has.
+     */
     @Test
-    fun a_provider_that_refuses_the_delete_leaves_nothing_in_quarantine() =
+    fun a_delete_that_is_not_answered_keeps_the_copy() =
         runBlocking {
-            val uri = document(1)
-            known += sha("content 1")
-            calls.deleteAnswer = false
-            val scans = scans()
-            scans.scan(listOf(uri))
+            val none = FileNotFoundException("made up")
+            for (failure in listOf(null, none, IllegalArgumentException(none), SecurityException("made up"))) {
+                val uri = document(1)
+                known += sha("content 1")
+                calls.deleteAnswer = false
+                calls.deleteFailure = failure
+                val scans = scans()
+                scans.scan(listOf(uri))
 
-            val moved = scans.move(uri)
+                val moved = scans.move(uri)
 
-            assertEquals(MoveResult.NotMoved(MoveFailure.PROVIDER_REFUSED_DELETE), moved)
-            assertTrue(uri in calls.documents)
-            assertNothingStored()
+                assertTrue("$failure: $moved", moved is MoveResult.Moved && moved.sourceLeft)
+                val shown = scans.shown().single()
+                assertTrue("$failure", shown.sourceLeft && !shown.canMove)
+                val row =
+                    dao.rows.value.values
+                        .single()
+                assertEquals("$failure", QuarantineState.HELD, row.state)
+                assertEquals("content 1", quarantine.storedFile(row).readText())
+                assertTrue(uri in calls.documents)
+                dao.rows.value = emptyMap()
+            }
         }
 
     /**
-     * The quarantine throws while it takes the copy in, or while it gives it up again because the provider refused the
-     * delete: nobody knows, and the user is never told to delete the document, which may be the only one left.
+     * The quarantine throws while it takes the copy in: nobody knows, and the user is never told to delete the
+     * document, which may be the only one left.
      */
     @Test
     fun a_quarantine_that_throws_is_not_known_and_the_document_is_not_spare() =
         runBlocking {
-            for (holds in listOf(false, true)) {
-                val uri = document(1)
-                known += sha("content 1")
-                calls.deleteAnswer = false
-                val scans =
-                    PickedScans(
-                        engine,
-                        gate,
-                        { _, _, _, _, _ -> if (holds) MoveResult.Moved("id") else error("made up") },
-                        { error("made up") },
-                        {},
-                        { true },
-                    )
-                scans.scan(listOf(uri))
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = PickedScans(engine, gate, { _, _, _, _, _ -> error("made up") }, {}, { true })
+            scans.scan(listOf(uri))
 
-                assertNull("holds $holds", scans.move(uri))
-                val shown = scans.shown().single()
-                assertFalse("holds $holds", shown.sourceLeft)
-                assertTrue("its card does not send the user to delete it", shown.canMove)
-                assertTrue(uri in calls.documents)
+            assertNull(scans.move(uri))
+            val shown = scans.shown().single()
+            assertFalse(shown.sourceLeft)
+            assertTrue("its card does not send the user to delete it", shown.canMove)
+            assertTrue(uri in calls.documents)
+            assertTrue("never asked to delete", calls.deletes.isEmpty())
+        }
+
+    /**
+     * A delete, or a write of «Guardar como», that nobody waits for any more is still inside the document's provider:
+     * what is read now may not be what is deleted later. Nothing is read, held or deleted until it has returned.
+     */
+    @Test
+    fun a_document_with_a_call_left_inside_is_not_moved_until_it_returns() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans()
+            scans.scan(listOf(uri))
+            calls.opens.clear()
+            calls.inside += uri
+
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), scans.move(uri))
+            assertTrue("not read, not deleted", calls.opens.isEmpty() && calls.deletes.isEmpty())
+            assertTrue(uri in calls.documents)
+            assertNothingStored()
+            assertTrue("offered again", scans.shown().single().canMove)
+
+            calls.inside.clear()
+            assertTrue(scans.move(uri) is MoveResult.Moved)
+            assertFalse(uri in calls.documents)
+        }
+
+    /** [uri] moved with a provider that says [marked] of it; its answer, and whether its delete was asked. */
+    private suspend fun movedWith(marked: (DocumentMark, Int) -> DocumentMark): Pair<MoveResult?, Boolean> {
+        val uri = document(1)
+        known += sha("content 1")
+        val scans = scans()
+        scans.scan(listOf(uri))
+        listOf(calls.opens, calls.deletes, calls.looks).forEach { it.clear() }
+        calls.marked = marked
+        val moved = scans.move(uri)
+        assertEquals("looked at before it is opened", 0, calls.looks.first())
+        assertEquals("read once", listOf(uri), calls.opens.toList())
+        val row =
+            dao.rows.value.values
+                .single()
+        assertEquals("the copy is held", "content 1", quarantine.storedFile(row).readText())
+        assertEquals("$moved", calls.deletes.isEmpty(), uri in calls.documents)
+        dao.rows.value = emptyMap()
+        return moved to calls.deletes.isNotEmpty()
+    }
+
+    /** Somebody wrote in it since its copy was read: what is there now is held by nobody, and it is not deleted. */
+    @Test
+    fun a_document_that_changed_after_its_copy_is_not_deleted() =
+        runBlocking {
+            val changes: Map<String, (DocumentMark) -> DocumentMark> =
+                mapOf(
+                    "size" to { it.copy(size = 99) },
+                    "date" to { it.copy(modifiedMs = 99) },
+                    "date gone" to { it.copy(modifiedMs = null) },
+                    "size gone" to { it.copy(size = null) },
+                    "nothing said" to { throw SecurityException("made up") },
+                )
+            for ((what, change) in changes) {
+                val (moved, asked) = movedWith { now, n -> if (n == 0) now else change(now) }
+                assertFalse("$what: not asked", asked)
+                assertTrue("$what: $moved", moved is MoveResult.Moved && moved.sourceLeft)
+            }
+            val (moved, asked) = movedWith { now, n -> if (n == 0) throw SecurityException("made up") else now }
+            assertFalse("not known before: not asked", asked)
+            assertTrue("$moved", moved is MoveResult.Moved && moved.sourceLeft)
+        }
+
+    /** What the provider never gave says nothing: the document is deleted as it always was. */
+    @Test
+    fun a_document_without_a_date_is_deleted() =
+        runBlocking {
+            val says: List<(DocumentMark, Int) -> DocumentMark> =
+                listOf(
+                    { now, _ -> now },
+                    { now, _ -> now.copy(modifiedMs = null) },
+                    { now, _ -> now.copy(size = null) },
+                    { _, _ -> DocumentMark(null, null) },
+                    { now, n -> if (n == 0) DocumentMark(null, null) else now },
+                )
+            for ((n, marked) in says.withIndex()) {
+                val (moved, asked) = movedWith(marked)
+                assertTrue("$n", asked)
+                assertEquals("$n", false, (moved as MoveResult.Moved).sourceLeft)
             }
         }
 
@@ -462,7 +552,7 @@ class PickedScansTest {
             assertTrue("no private copy left", staging.listFiles().orEmpty().isEmpty())
         }
 
-    /** Its provider's answer still counts: refused, nothing is left in the quarantine and the document stays. */
+    /** Its provider's answer still counts: without one the alert does not say that the file was set apart. */
     @Test
     fun a_screen_that_closes_while_the_provider_is_asked_still_ends_the_move() =
         runBlocking {
@@ -478,10 +568,11 @@ class PickedScansTest {
                 withTimeout(10_000) { move.join() }
 
                 assertEquals("$answer", !answer, uri in calls.documents)
-                assertEquals("$answer", if (answer) 1 else 0, dao.rows.value.size)
-                val rows = dao.rows.value.values
-                assertTrue("$answer", rows.all { it.state == QuarantineState.HELD })
-                if (answer) assertTrue("the alert says it", marks.isEmpty())
+                val row =
+                    dao.rows.value.values
+                        .single()
+                assertEquals("$answer", QuarantineState.HELD, row.state)
+                assertEquals("the alert says it: $answer", if (answer) emptyList() else listOf(row.id), marks)
                 dao.rows.value = emptyMap()
                 marks.clear()
             }
@@ -848,7 +939,7 @@ class PickedScansTest {
         Robolectric.setupContentProvider(StallProvider::class.java, "stalls")
         val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
         val device = ProviderGate(AndroidDocumentCalls(resolver), staging)
-        return PickedScans(realEngine(), device, quarantine::moveAnswered, quarantine::delete, {}, { false }, budgetMs)
+        return PickedScans(realEngine(), device, quarantine::moveAnswered, {}, { false }, budgetMs)
     }
 
     @Test
@@ -1098,6 +1189,10 @@ class FakeDocumentCalls : DocumentCalls {
     @Volatile
     var deleteAnswer = true
 
+    /** What [delete] throws in the place of an answer. */
+    @Volatile
+    var deleteFailure: Exception? = null
+
     @Volatile
     var deletable: (Uri) -> Boolean = { true }
 
@@ -1145,13 +1240,38 @@ class FakeDocumentCalls : DocumentCalls {
         signal: CancellationSignal,
     ): Boolean = deletable(uri)
 
-    override fun delete(uri: Uri): Boolean {
+    /** What the provider says of a document, given what it holds and how many times it was asked before. */
+    @Volatile
+    var marked: (DocumentMark, Int) -> DocumentMark = { now, _ -> now }
+
+    /** Each look at a document's size and date, with how many documents had been opened by then. */
+    val looks = CopyOnWriteArrayList<Int>()
+
+    override fun mark(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): DocumentMark {
+        val file = documents[uri]
+        looks += opens.size
+        return marked(DocumentMark(file?.length(), file?.lastModified()), looks.size - 1)
+    }
+
+    /** The documents with a call that changes them left inside. */
+    val inside = CopyOnWriteArrayList<Uri>()
+
+    override fun inside(uri: Uri): Boolean = uri in inside
+
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean {
         deletes += uri
         if (deleteHangs) {
             val here = hang
             entered.release()
             here.await()
         }
+        deleteFailure?.let { throw it }
         return deleteAnswer && documents.remove(uri) != null
     }
 

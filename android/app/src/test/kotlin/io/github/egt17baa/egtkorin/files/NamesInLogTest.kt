@@ -174,9 +174,17 @@ class NamesInLogTest {
         quarantine::row,
         quarantine::restoreTo,
         object : SaveAsDocuments {
-            override fun delete(uri: Uri): Boolean = false
+            override fun delete(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): Boolean = false
 
-            override fun name(uri: Uri): String = "saved.apk"
+            override fun inside(uri: Uri): Boolean = false
+
+            override fun name(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): String = "saved.apk"
 
             override fun stamp(
                 uri: Uri,

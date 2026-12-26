@@ -27,6 +27,10 @@ on:
         description: "M: runs of full_scan_replaced_while_running_keeps_the_foreground (0: class runs only)"
         type: number
         default: 10
+      provider_death_at:
+        description: "Emulator jobs: only ProviderDeathEndToEndTest, over the app of this older commit (its full id), where each test must end the app"
+        type: string
+        default: ""
 permissions:
   contents: read
 env:
@@ -612,6 +616,25 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      # The manual proof that the provider death tests see what they are for: the app and the engine of an older commit,
+      # with today's tests of it. Nothing else of the older commit is used, and no push ever gets here.
+      - name: older app under today's provider death tests
+        if: ${{ inputs.provider_death_at }}
+        env:
+          TOKEN: ${{ github.token }}
+          OLD: ${{ inputs.provider_death_at }}
+        run: |
+          set -euo pipefail
+          [[ "$OLD" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::provider_death_at is not a full commit id"; exit 1; }
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$OLD"
+          tests=android/app/src/androidTest
+          death="$tests/kotlin/io/github/egt17baa/egtkorin/files/ProviderDeathEndToEndTest.kt"
+          provider="$tests/java/io/github/egt17baa/egtkorin/files/TestDocumentsProvider.java"
+          rm -r android/app/src core
+          git checkout -q "$OLD" -- android/app/src core
+          git checkout -q "${{ github.sha }}" -- "$death" "$provider"
       - name: JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -778,6 +801,8 @@ jobs:
           worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
           analyzer_test="$pkg.apps.AnalyzerEndToEndTest"
           files_test="$pkg.files.FileScanEndToEndTest"
+          death_test="$pkg.files.ProviderDeathEndToEndTest"
+          sync_test="$pkg.data.DatabaseSyncEndToEndTest"
           watch_test="$pkg.files.WatchEndToEndTest"
           # R15: the real-time proof matrix runs in its own step (scripts/realtime_matrix.sh: a fresh boot, a clean
           # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
@@ -807,6 +832,30 @@ jobs:
           # before any run; never used up) lets every image measure the triggers and run the watch's own tests; the
           # trigger tests and the version check then hold the list to the measurement.
           adb shell "run-as $pkg sh -c 'mkdir -p files/test-hooks && touch files/test-hooks/force-realtime'"
+          # The manual input provider_death_at (never a push): the installed app is an older one, which holds stable
+          # references to another app's provider, so each of these tests must end with Android ending the app because of
+          # it. A run of its own for each; the delete's window is short, so a run in which the app outlived it is made again.
+          if [ -n "${PROVIDER_DEATH_AT:-}" ]; then
+            for t in dies_while_a_document_is_copied_to_be_analysed dies_while_the_qr_of_an_image_is_read \
+              dies_while_a_held_copy_is_written_into_its_document dies_inside_the_delete_of_a_move; do
+              ended=""
+              for attempt in 1 2 3 4 5; do
+                adb logcat -c || true
+                out="$(timeout 600 adb shell am instrument -w -e class "$death_test#$t" "$runner" 2>&1 || true)"
+                printf '%s\n' "$out"
+                why="$(adb logcat -d -b all | grep -F "depends on provider $pkg.test/" | grep -F 'in dying proc' || true)"
+                printf '%s\n' "$why"
+                if grep -qF 'Process crashed' <<<"$out" && [ -n "$why" ]; then
+                  ended="$attempt"
+                  break
+                fi
+              done
+              echo "- API $sdk, app of $PROVIDER_DEATH_AT, $t: ended by run ${ended:-none}" \
+                >> "$GITHUB_STEP_SUMMARY"
+              [ -n "$ended" ] || fail_check "$t did not end the app of $PROVIDER_DEATH_AT"
+            done
+            exit 0
+          fi
           # What a failed run leaves to read: the app's own warnings, crashes, the VPN, the system's view of the
           # app's services and notifications (ActivityManager, NotificationService, WorkManager's WM-* tags; Task 6d),
           # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must
@@ -1296,7 +1345,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test,$matrix_test,$checker_tests" \
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$watch_test,$matrix_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
@@ -1378,9 +1427,24 @@ jobs:
             analyzer_hang_unbind_kills_isolated_process isolated_process_cannot_read_files_quarantine_or_open_a_socket \
             test_documents_provider_is_registered_from_the_test_apk picked_match_not_moved_nor_counted \
             picked_move_and_save_as_restore picked_delete_refused_by_security_exception_keeps_copy_and_says_so \
+            picked_move_is_deleted_by_the_systems_own_provider \
             stuck_provider_read_is_abandoned_at_its_deadline share_accepts_a_granted_content_uri_and_rejects_file
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "file analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
+          # Another app's provider dies while its document is open (analysis, QR, «Guardar como») or inside a delete: the
+          # app's process, with the DNS filter in it, goes on. The death is the test package's, so no fault is declared:
+          # one of the app's here is red. On an app that dies with it: the manual input provider_death_at.
+          e2e_run "death of another app's provider" "$death_test"
+          require_passed ProviderDeathEndToEndTest dies_while_a_document_is_copied_to_be_analysed \
+            dies_while_the_qr_of_an_image_is_read dies_while_a_held_copy_is_written_into_its_document \
+            dies_inside_the_delete_of_a_move
+          # PRAGMA synchronous of the app's own database on the connection that writes: 2, or a power cut may undo the
+          # row of a file just moved. In the job summary on every API, whatever it is.
+          e2e_run "database writes on the disk" "$sync_test"
+          require_passed DatabaseSyncEndToEndTest a_write_is_on_the_disk_when_it_returns
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          echo "- $({ grep -oE 'database synchronous=[0-9]+ journal_mode=[a-z]+' <<<"$logged" || true; } | tail -n 1), API $sdk" \
+            >> "$GITHUB_STEP_SUMMARY"
           # Task 27: killed with <id>.q written and the original still in place (mid-move-after-q), then killed with
           # a RISK row stored and its alert not posted (after-file-verdict-write); each phase b, in the next process,
           # finds one copy and nothing lost, or the alert posted by the start-up sweep.
@@ -1494,8 +1558,40 @@ jobs:
           checker_measure 'analyzer memory .*' 'nothing is marked here'
           checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
           checker_measure 'photo_qr_ms=[0-9a-z,]+' 'agotado|none'
+          # That test moves the device's clock and puts it back. If its process dies midway, the clock would stay moved for
+          # every row after it: it is looked at here, whatever the test gave, and put back if it is not as it was.
+          device_clock() { adb shell date +%s 2>/dev/null | tr -d '\r' || true; }
+          clock_moved() {
+            local now
+            now="$(device_clock)"
+            [[ "$now" =~ ^[0-9]+$ ]] || return 0
+            now=$(( now - $(date +%s) - $1 ))
+            [ "${now#-}" -gt 60 ]
+          }
+          clock_back() {
+            local offset="$1" automatic="$2" root
+            for root in "" "su 0 "; do
+              clock_moved "$offset" || break
+              echo "::warning::API $sdk: the device's clock was left moved; putting it back"
+              adb shell "${root}cmd alarm set-time $(( ($(date +%s) + offset) * 1000 ))" || true
+            done
+            case "$automatic" in
+              0 | 1) adb shell settings put global auto_time "$automatic" || true ;;
+              *) adb shell settings delete global auto_time || true ;;
+            esac
+            if clock_moved "$offset"; then
+              echo "::error::API $sdk: the device's clock could not be put back; the rows after this one run with it wrong"
+              fail_check "device clock after the old lists"
+            fi
+          }
+          clock_before="$(device_clock)"
+          [[ "$clock_before" =~ ^[0-9]+$ ]] || clock_before="$(date +%s)"
+          clock_offset=$(( clock_before - $(date +%s) ))
+          clock_automatic="$(adb shell settings get global auto_time 2>/dev/null | tr -d '\r' || true)"
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
-          require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
+          clock_back "$clock_offset" "$clock_automatic"
+          require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end \
+            a_result_left_on_the_screen_ages_with_its_lists
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
           require_passed HostParityTest engine_host_equals_chromium_url_parser
           checker_measure 'HostParityTest (seed|counts|different|not_shown|clean|other_host_clean|other_brackets|space_in_the_name|no_links).*' \
@@ -1966,6 +2062,7 @@ jobs:
           FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
           # format(): a number input of 0 is falsy, and «|| 50» would turn it into 50; its string «0» is not.
           FOREGROUND_STRESS_RUNS: ${{ inputs.foreground_stress_runs != null && format('{0}', inputs.foreground_stress_runs) || '50' }}
+          PROVIDER_DEATH_AT: ${{ inputs.provider_death_at }}
           FOREGROUND_REPLACE_RUNS: ${{ inputs.foreground_replace_runs != null && format('{0}', inputs.foreground_replace_runs) || '10' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -1992,7 +2089,7 @@ jobs:
       # watch lane's round 3 and is red until it merges.
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
-        if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.provider_death_at && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
         # The script ends by itself before the job's limit (its start, JOB_START_EPOCH, plus
         # this limit, less a margin), so the table is written and uploaded whatever happened before.
         env:

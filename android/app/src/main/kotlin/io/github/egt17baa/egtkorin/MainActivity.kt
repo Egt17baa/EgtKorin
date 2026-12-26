@@ -103,6 +103,7 @@ class MainActivity :
             settings = { graph.settings.settings },
             rows = { graph.db.appScans().observeAll() },
             trust = { graph.db.trustedApps().observeAll() },
+            hashListAt = graph::hashListAt,
         )
     }
     private val appDetail by viewModels<AppDetailViewModel> { AppDetailViewModel.factory { appDetailSources(graph) } }

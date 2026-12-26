@@ -602,7 +602,8 @@ class Quarantine(
             fs.delete(path)
             null
         } catch (e: IOException) {
-            MoveResult.NotMoved(moveFailureOf(e))
+            // It may have been deleted all the same: the copy is given up only while the original is still there.
+            if (inPlace(file, path)) MoveResult.NotMoved(moveFailureOf(e)) else null
         }
     }
 

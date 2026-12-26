@@ -130,6 +130,10 @@ class FileScanDaoTest {
             assertEquals(200L, dao.get("/b")?.hashesListAtUnix)
             assertEquals("RISK", dao.get("/b")?.alertedKind)
             assertEquals(listOf("/a"), dao.notComparedWith(200).map { it.path })
+
+            // Together, each by the same rule.
+            dao.setHashesListAt(listOf("/a" to "cd".repeat(32), "/b" to "ab".repeat(32), "/c" to "ab".repeat(32)), 300)
+            assertEquals("another hash: not stamped", listOf("/a"), dao.notComparedWith(300).map { it.path })
         }
 
     @Test

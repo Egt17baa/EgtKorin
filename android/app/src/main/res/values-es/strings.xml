@@ -699,6 +699,7 @@
     <string name="check_issue_report_too_large">El resultado es demasiado largo para mostrarlo entero: algunos enlaces no se muestran aquí. Se han comprobado y cuentan para el nivel del resultado, pero aquí no puedes ver su detalle.</string>
     <string name="check_issue_unknown">Algo no se ha podido comprobar, por un motivo que esta versión de la app no sabe describir.</string>
     <string name="check_lists_missing">Las listas de EgtKorin aún no están en este móvil, así que no se ha podido comprobar todo. Puedes intentar actualizarlas en Ajustes.</string>
+    <!-- La usan también las pantallas de archivos y de apps, con la lista de hashes: un cambio aquí cambia las tres. -->
     <string name="check_lists_old">Las listas tienen más de 7 días o no se ha podido leer su fecha, así que el resultado puede no estar al día. Puedes intentar actualizarlas en Ajustes.</string>
     <!-- Rechazos (§4.6). -->
     <string name="check_too_long">El texto es demasiado largo para comprobarlo de una vez. Pega solo el enlace o la parte del mensaje que te preocupa.</string>

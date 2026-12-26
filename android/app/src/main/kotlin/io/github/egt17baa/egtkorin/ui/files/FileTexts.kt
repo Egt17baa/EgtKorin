@@ -15,7 +15,14 @@ import io.github.egt17baa.egtkorin.files.ApkFileFacts
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.text.DisplayText
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import java.io.File
+
+/** What a file's card says of its verdict: the [title] and, under it, the [notes] in order. */
+data class VerdictTexts(
+    val title: Int,
+    val notes: List<Int>,
+)
 
 /** The texts of the Files tab, the file details and the quarantine (spec Plan 5b §5.8; legal opinion 2026-12-11). */
 @Suppress("TooManyFunctions") // One small lookup per text the file screens show.
@@ -94,6 +101,7 @@ object FileTexts {
 
     private val PARTIAL = R.string.files_verdict_partial
     private val NO_MATCH_APK = R.string.files_no_match_apk_note
+    private val LISTS_OLD = R.string.check_lists_old
 
     /**
      * The level text of an APK file's risk (`RiskLevel` name), only for a complete «Sin coincidencias» (spec §5.3:
@@ -140,6 +148,30 @@ object FileTexts {
             verdict == FileVerdict.NO_MATCH && readEmpty -> R.string.files_issue_read_empty
             else -> null
         }
+
+    /**
+     * The one decision of what the two cards of a file say (a chosen or shared one, and a stored row). [listsOld]: the
+     * hash list that the file was compared with is old now, or its date is not known ([ListsAge]). Then a complete
+     * analysis with no match is «Análisis parcial», and `check_lists_old` stands where its note was; a risk and an
+     * analysis already partial get that line under what they say. Every other verdict stays as it is: bad news is never
+     * lowered, and a file not analysed or read empty claims nothing.
+     */
+    fun verdictTexts(
+        verdict: FileVerdict,
+        status: FileStatus,
+        apkReasons: Boolean,
+        readEmpty: Boolean,
+        listsOld: Boolean,
+    ): VerdictTexts {
+        val title = verdictTitle(verdict, status, readEmpty)
+        val notes = listOfNotNull(verdictNote(verdict, status, apkReasons, readEmpty))
+        return when {
+            !listsOld -> VerdictTexts(title, notes)
+            title == R.string.files_verdict_no_match -> VerdictTexts(PARTIAL, listOf(LISTS_OLD))
+            title == PARTIAL || verdict == FileVerdict.RISK -> VerdictTexts(title, notes + LISTS_OLD)
+            else -> VerdictTexts(title, notes)
+        }
+    }
 
     /**
      * The text of a [verdictNote]. A known match names the sources of the installed hash list, [hashSources]

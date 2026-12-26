@@ -7,6 +7,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Block log and user exceptions, in the app's internal storage (never in backups: see
@@ -58,7 +59,21 @@ abstract class AppDatabase : RoomDatabase() {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
             return builder
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addCallback(WritesToTheDisk)
                 .build()
+        }
+
+        /**
+         * Every write is on the disk when it returns (`FULL`). A move writes its copy's row and only then has the
+         * original deleted: with Android's own value for a write-ahead log, a power cut could undo that row, and
+         * nothing would say where the copy is. Android keeps the statement and runs it on every connection that it
+         * opens, after its own value; a `PRAGMA` run here once would be lost with its connection. If it fails, every
+         * read and write throws: nothing is written without it.
+         */
+        private object WritesToTheDisk : Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                db.execPerConnectionSQL("PRAGMA synchronous=FULL", null)
+            }
         }
     }
 }

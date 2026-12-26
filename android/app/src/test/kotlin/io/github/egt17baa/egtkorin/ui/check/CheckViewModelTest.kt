@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.check
 
 import android.net.Uri
 import io.github.egt17baa.egtkorin.check.CheckLevel
+import io.github.egt17baa.egtkorin.check.CheckOutcome
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.CheckSignal
 import io.github.egt17baa.egtkorin.check.QrRead
@@ -37,11 +38,11 @@ class CheckViewModelTest {
     val tmp = TemporaryFolder()
 
     private val fakes = CheckFakes()
-    private val done = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+    private val done = doneNow(outcome(CheckLevel.NO_MATCH))
 
     @Test
     fun check_text_shows_the_result_and_keeps_only_memory() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val vm = fakes.vm()
 
         vm.setText("mira https://ejemplo.test/a")
@@ -66,7 +67,7 @@ class CheckViewModelTest {
     @Test
     fun live_text_goes_to_check_qr_like_image_text() {
         val payload = "  https://ejemplo.test/a?b=\u202Ec  "
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.CAUTION), null)
+        fakes.qrResult = doneNow(outcome(CheckLevel.CAUTION))
         fakes.read = QrRead.Text(payload)
         val live = fakes.vm()
         val image = fakes.vm()
@@ -91,7 +92,7 @@ class CheckViewModelTest {
             )
         for (result in results) {
             val vm = fakes.vm()
-            fakes.qrResult = CheckResult.Done(outcome(CheckLevel.DANGER), null)
+            fakes.qrResult = doneNow(outcome(CheckLevel.DANGER))
             vm.checkText("x") // an earlier result is not left on the screen
             vm.onLiveScan(result)
 
@@ -116,7 +117,7 @@ class CheckViewModelTest {
     @Test
     fun denied_camera_falls_back_and_remembers_not_to_ask() {
         val vm = fakes.vm()
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         vm.checkText("x")
 
         vm.onCameraPermission(granted = false, askAgainAllowed = true)
@@ -192,7 +193,7 @@ class CheckViewModelTest {
     fun copy_clean_copies_only_a_link_that_shows_the_button() {
         val copied = mutableListOf<String>()
         val clean = link(cleanStatus = "cleaned", cleanUrl = "https://ejemplo.test/a", removed = listOf("utm_source"))
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(clean)), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(clean)))
         val vm = fakes.vm(copy = { copied += it })
         vm.checkText("x")
 
@@ -201,7 +202,7 @@ class CheckViewModelTest {
         assertTrue(vm.state.value.copied)
 
         val danger = clean.copy(level = CheckLevel.DANGER)
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER, links = listOf(danger)), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.DANGER, links = listOf(danger)))
         vm.checkText("y")
         vm.copyClean(danger)
         assertEquals(1, copied.size)
@@ -213,7 +214,7 @@ class CheckViewModelTest {
     fun copy_clean_copies_nothing_of_a_result_of_another_text() {
         val copied = mutableListOf<String>()
         val clean = link(cleanStatus = "cleaned", cleanUrl = "https://ejemplo.test/a", removed = listOf("utm_source"))
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(clean)), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH, links = listOf(clean)))
         val vm = fakes.vm(copy = { copied += it })
         vm.checkText("x")
         // No event leaves such a state: it is written behind the model's back.
@@ -243,7 +244,7 @@ class CheckViewModelTest {
         vm.checkText("a")
         assertTrue(vm.state.value.busy)
         vm.checkText("b")
-        first.complete(CheckResult.Done(outcome(CheckLevel.NO_MATCH), null))
+        first.complete(doneNow(outcome(CheckLevel.NO_MATCH)))
 
         assertEquals(CheckView.Refused(Refusal.FAILED), vm.state.value.view)
         assertFalse(vm.state.value.busy)
@@ -255,7 +256,7 @@ class CheckViewModelTest {
      */
     @Test
     fun leaving_while_it_works_is_free_and_a_late_answer_changes_nothing() {
-        val done = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        val done = doneNow(outcome(CheckLevel.NO_MATCH))
         val image = Uri.parse("content://media/picked/1")
         val asks =
             mapOf<String, (CheckViewModel) -> Unit>(
@@ -300,7 +301,7 @@ class CheckViewModelTest {
     /** A result already shown is not lost by leaving: there is nothing late in it. */
     @Test
     fun leaving_with_a_result_keeps_it() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val vm = fakes.vm()
         vm.checkText("https://ejemplo.test")
         val shown = vm.state.value
@@ -450,7 +451,7 @@ class CheckViewModelTest {
     @Test
     fun state_is_not_saved() {
         // No SavedStateHandle: a new view model (the one after a process death) starts empty.
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         fakes.vm().apply {
             setText("https://ejemplo.test")
             checkText("https://ejemplo.test")
@@ -486,6 +487,10 @@ class CheckViewModelTest {
         return ActiveLists(at, mapOf("phishing" to phishing))
     }
 }
+
+/** [outcome] from lists of now: current by the phone's clock, so it does not age while a test looks at it. */
+internal fun doneNow(outcome: CheckOutcome): CheckResult.Done =
+    CheckResult.Done(outcome, ActiveLists(System.currentTimeMillis() / 1000, emptyMap()))
 
 /** The view model's doubles: every call recorded, in order. */
 internal class CheckFakes {
