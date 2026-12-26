@@ -456,6 +456,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   queda fuera de su propia VPN, así que los sockets del hilo Rust (y las descargas de listas) salen por la red
   física sin `VpnService.protect()`, también con «Bloquear conexiones sin VPN» (Android siempre exime a la app
   dueña de la VPN). Consecuencia: las consultas DNS de la propia app no se filtran.
+- **Otros perfiles del móvil**: el filtro solo cubre el usuario o perfil en el que está instalado EgtKorin, no los
+  demás (por ejemplo, un perfil de trabajo). La app lo dice (`limits_profile`) en «Lo que el filtro no cubre» y en «Lo
+  que el antivirus de apps no cubre».
 - **No medida**: `setMetered(false)` (siempre disponible desde Android 14); si no, con el filtro activo todas las redes contarían como
   medidas y la actualización «solo Wi-Fi» no correría nunca.
 - **Servicio en primer plano**: tipo `specialUse` (`FOREGROUND_SERVICE_SPECIAL_USE`, con la propiedad

@@ -103,6 +103,7 @@ private fun FilterLimits() {
         Text(stringResource(R.string.filter_limits_direct_ip), color = text, style = style)
         Text(stringResource(R.string.filter_limits_cname), color = text, style = style)
         Text(stringResource(R.string.filter_limits_private_dns), color = text, style = style)
+        Text(stringResource(R.string.limits_profile), color = text, style = style)
     }
 }
 

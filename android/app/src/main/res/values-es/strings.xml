@@ -135,6 +135,7 @@
     <string name="filter_limits_direct_ip">El filtro tampoco ve las conexiones que una app abre directamente a una dirección IP, sin preguntar por ningún nombre, así que no las bloquea.</string>
     <string name="filter_limits_cname">El filtro mira el nombre que pide cada app, no los alias (CNAME) que haya detrás. Si un nombre que no coincide con las listas lleva a otro que sí, no lo bloquea.</string>
     <string name="filter_limits_private_dns">Con el filtro activado, Android envía las consultas DNS a EgtKorin en lugar de usar «DNS privado: Automático», y EgtKorin las reenvía sin cifrar al DNS de salida que elijas aquí.</string>
+    <string name="limits_profile">EgtKorin solo cubre el usuario o perfil del móvil en el que está instalado. No filtra las conexiones ni analiza las apps y los archivos de los demás: por ejemplo, un perfil de trabajo, un espacio privado u otro usuario.</string>
     <string name="settings_updates">Actualización de listas</string>
     <string name="settings_wifi_only">Actualizar solo con Wi-Fi</string>
     <string name="action_update_now">Actualizar ahora</string>

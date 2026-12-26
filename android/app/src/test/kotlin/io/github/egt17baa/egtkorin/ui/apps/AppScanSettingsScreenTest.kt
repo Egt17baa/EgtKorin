@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.ui.apps
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +80,16 @@ class AppScanSettingsScreenTest {
                 "EgtKorin solo reconoce los rastreadores de su lista. Que una app no muestre ninguno no quiere " +
                     "decir que no los lleve.",
             ).assertExists()
+        val profile =
+            rule.onNodeWithText(
+                "EgtKorin solo cubre el usuario o perfil del móvil en el que está instalado. No filtra las " +
+                    "conexiones ni analiza las apps y los archivos de los demás: por ejemplo, un perfil de trabajo, " +
+                    "un espacio privado u otro usuario.",
+            )
+        profile.assertExists()
+        // The last of the card.
+        val above = rule.onNodeWithText("los rastreadores de su lista", substring = true)
+        assertTrue(profile.getUnclippedBoundsInRoot().top >= above.getUnclippedBoundsInRoot().bottom)
     }
 
     @Test

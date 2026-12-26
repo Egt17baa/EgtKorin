@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.settings
 
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -101,6 +102,16 @@ class SettingsScreenTest {
                 "El filtro mira el nombre que pide cada app, no los alias (CNAME) que haya detrás. Si un nombre " +
                     "que no coincide con las listas lleva a otro que sí, no lo bloquea.",
             ).assertExists()
+        val profile =
+            rule.onNodeWithText(
+                "EgtKorin solo cubre el usuario o perfil del móvil en el que está instalado. No filtra las " +
+                    "conexiones ni analiza las apps y los archivos de los demás: por ejemplo, un perfil de trabajo, " +
+                    "un espacio privado u otro usuario.",
+            )
+        profile.assertExists()
+        // The last of the card.
+        val above = rule.onNodeWithText("«DNS privado: Automático»", substring = true)
+        assertTrue(profile.getUnclippedBoundsInRoot().top >= above.getUnclippedBoundsInRoot().bottom)
     }
 
     /** A-I7: the limits are in English and Spanish (Gradle runs unit tests in the module directory, android/app). */
@@ -113,6 +124,7 @@ class SettingsScreenTest {
                 "filter_limits_direct_ip",
                 "filter_limits_cname",
                 "filter_limits_private_dns",
+                "limits_profile",
             )
         for (dir in listOf("values", "values-es")) {
             val xml = java.io.File("src/main/res/$dir/strings.xml").readText()

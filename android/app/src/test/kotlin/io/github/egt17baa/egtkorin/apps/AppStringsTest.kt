@@ -85,6 +85,23 @@ class AppStringsTest {
         assertEquals(english, appsStrings("values")["apps_limits_new_app"])
     }
 
+    /** Counsel's words, in the limits of the filter and of the app antivirus: one text, true of both. */
+    @Test
+    fun the_limit_of_other_profiles_is_the_opinions_text() {
+        val spanish =
+            "EgtKorin solo cubre el usuario o perfil del móvil en el que está instalado. No filtra las " +
+                "conexiones ni analiza las apps y los archivos de los demás: por ejemplo, un perfil de trabajo, " +
+                "un espacio privado u otro usuario."
+        val english =
+            "EgtKorin only covers the phone user or profile it is installed in. It does not filter the " +
+                "connections or scan the apps and files of the others: for example, a work profile, a private " +
+                "space or another user."
+        for ((dir, text) in listOf("values-es" to spanish, "values" to english)) {
+            val xml = File("src/main/res/$dir/strings.xml").readText()
+            assertTrue(dir, "<string name=\"limits_profile\">$text</string>" in xml)
+        }
+    }
+
     @Test
     fun every_reason_and_level_has_a_text() {
         val english = appsStrings("values")
