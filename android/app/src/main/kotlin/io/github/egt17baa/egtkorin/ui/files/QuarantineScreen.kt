@@ -154,8 +154,13 @@ private fun followAnswer(
     state: QuarantineScreenState,
 ): (String) -> Unit {
     var asked by rememberSaveable { mutableStateOf<String?>(null) }
-    // The same words can be said twice: which answer it is tells the new one, not what it says.
-    var older by remember { mutableStateOf<Said<QuarantineMessage>?>(null, referentialEqualityPolicy()) }
+    var answered by rememberSaveable { mutableStateOf(false) }
+    // The same words can be said twice: which answer it is tells the new one, not what it says. It cannot be saved:
+    // when the screen is made again, the answer there is now is the older one, if there was one ([answered]).
+    var older by remember {
+        val there = if (answered) state.said.firstOrNull { it.file == asked } else null
+        mutableStateOf(there, referentialEqualityPolicy())
+    }
     LaunchedEffect(state) {
         val at = state.said.indexOfFirst { it.file == asked }
         if (at >= 0 && state.said[at] !== older) {
@@ -167,6 +172,7 @@ private fun followAnswer(
     return { id ->
         asked = id
         older = state.said.firstOrNull { it.file == id }
+        answered = older != null
     }
 }
 

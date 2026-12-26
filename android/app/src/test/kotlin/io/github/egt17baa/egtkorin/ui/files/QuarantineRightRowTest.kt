@@ -273,6 +273,25 @@ class QuarantineRightRowTest {
     @Test
     fun the_answer_to_a_delete_far_down_the_list_comes_into_sight() = failsInSight(null)
 
+    /** The screen may be made again behind «Guardar como»: the answer that was there is still not the new one. */
+    @Test
+    fun an_answer_from_before_is_not_the_new_one_after_the_screen_is_made_again() {
+        val restoration = StateRestorationTester(rule)
+        val failed = QuarantineMessage.DeleteFailed("f5.apk")
+        state = QuarantineScreenState(loaded = true, items = six, said = listOf(Said("f5", failed)))
+        restoration.setContent { AuroraTheme { QuarantineScreen(state, actions) } }
+        list().performScrollToNode(hasText("f5.apk"))
+        list().performTouchInput { swipeUp() }
+        button("Borrar", "f5.apk").performClick()
+        inDialog("Borrar").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        val answer = rule.onNodeWithText("No se pudo borrar", substring = true)
+        change { it.copy(busy = true) }
+        assertFalse("the one from before", answer.isDisplayed())
+        change { it.copy(busy = false, said = listOf(Said("f5", failed.copy()))) }
+        answer.assertIsDisplayed()
+    }
+
     /** An answer about another file does not move who confirmed nothing. */
     @Test
     fun an_answer_that_nobody_here_asked_for_moves_nothing() {
