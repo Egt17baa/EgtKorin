@@ -133,6 +133,9 @@ class FakeQuarantineFs(
     var free: Long = Long.MAX_VALUE
     var copyFailure: FsFailure? = null
     val deleteFailures = mutableMapOf<String, FsFailure>()
+
+    /** The paths whose delete runs what is given, and then throws: it did more than it says. */
+    val deleteFailsAfter = mutableMapOf<String, (File) -> Unit>()
     val createFailures = mutableMapOf<String, FsFailure>()
     val unmakeable = mutableSetOf<String>()
 
@@ -258,6 +261,10 @@ class FakeQuarantineFs(
 
     override fun delete(f: File): Boolean {
         deleteFailures[f.path]?.let { throw QuarantineFsException(it, "delete failed") }
+        deleteFailsAfter[f.path]?.let {
+            it(f)
+            throw QuarantineFsException(FsFailure.OTHER, "delete failed")
+        }
         val existed = f.exists()
         if (existed) check(f.delete())
         cutter.step("delete ${f.name}")

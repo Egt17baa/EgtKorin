@@ -2259,11 +2259,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
-    borra el original (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒ `NO_PERMISSION`; un error que no se sabe nombrar ⇒
-    `OTHER`, con el texto neutro `files_move_failed_other`, que no dice causa); elegido (solo si su proveedor dice que
-    se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar nada): aviso guardado ⇒ `HELD` ⇒ se pide el borrado
-    a su proveedor, y conteste lo que conteste la copia se queda. Todo fallo anterior al borrado del original borra
-    `.part`, `.q` y la fila: el archivo sigue en su sitio y el resultado lo dice.
+    borra el original; si el borrado da un error se mira la ruta otra vez, y si ya no es ese archivo la copia se queda
+    guardada (`HELD`: puede ser la única), y si lo es no se movió (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒
+    `NO_PERMISSION`; un error que no se sabe nombrar ⇒ `OTHER`, con el texto neutro `files_move_failed_other`, que no
+    dice causa); elegido (solo si su proveedor dice que se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar
+    nada): aviso guardado ⇒ `HELD` ⇒ se pide el borrado a su proveedor, y conteste lo que conteste la copia se queda.
+    Todo fallo anterior al borrado del original borra `.part`, `.q` y la fila: el archivo sigue en su sitio y el
+    resultado lo dice.
   - **Restaurar** (la confirmación es de la interfaz): un archivo elegido o compartido da `NeedsSaveAs` y se
     restaura con `restoreTo(id, uri)` en el documento que el usuario creó con «Guardar como»: se escribe, se
     sincroniza y se cierra (un proveedor puede confirmar solo al cerrar), se vuelve a leer y solo si todo eso va
