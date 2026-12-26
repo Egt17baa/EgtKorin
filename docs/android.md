@@ -2488,8 +2488,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   para escribir, borrar) va por un cliente **inestable** (`acquireUnstableContentProviderClient`), y un proveedor que
   muere, que no está o que no da nada es un fallo como cualquier otro (`IOException`), con los textos de siempre. No se
   le vuelve a preguntar por otro camino. El cliente vive lo que vive lo que dio, y se cierra una sola vez, después de
-  cerrar el descriptor o el cursor, también si la llamada falla, se cancela o se abandona. Un trozo de archivo (un
-  desplazamiento o una longitud conocida) se rechaza y se cierra, como hace Android. `ForeignProvidersGuardTest` lee el
+  cerrar el descriptor o el cursor, también si la llamada falla, se cancela o se abandona. Un trozo de archivo se rechaza y se
+  cierra: el que tiene una longitud conocida, como hace Android, y además el que empieza en un desplazamiento. `ForeignProvidersGuardTest` lee el
   código de la app y falla si algo llama a un proveedor por otro sitio; una excepción es una línea exacta con su motivo.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
   `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el tamaño
@@ -3332,7 +3332,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   arrancar y luego ya arrancado, en una línea `photo_qr_ms=…`, sin límite propio; una lectura que agota su plazo sale
   como `agotado`),
   `OldListsEndToEndTest` (listas de hace 8 días, y un resultado que se queda en la pantalla mientras el reloj del emulador
-  avanza 8 días: nunca «Sin coincidencias»; con el reloj ahí, tampoco un archivo compartido), `HostParityTest` (host del motor frente a
+  avanza 8 días: nunca «Sin coincidencias»; con el reloj ahí, tampoco un archivo compartido; pase lo que pase, el script
+  deja después el reloj como estaba),
+  `HostParityTest` (host del motor frente a
   `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
   navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
   todos los de esas clases se exige que la app no diga «Sin coincidencias»; el mismo nombre con dos o más puntos finales
