@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.DeadObjectException
+import android.os.ParcelFileDescriptor
+import android.os.RemoteException
+import android.provider.OpenableColumns
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * The door to another app's provider: a provider that dies, throws or gives nothing is a failure like any other, and
+ * its client is closed once, after what it gave. That a client is unstable, so that Android does not end the app with
+ * the provider, only a device shows (`ProviderDeathEndToEndTest`).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ForeignProvidersTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** What happened, in order: what was asked, and each close. */
+    private val events = CopyOnWriteArrayList<String>()
+
+    /** A provider's client, whose answer to each call is [answer]. */
+    private inner class Client(
+        private val answer: (String) -> Any?,
+    ) : ProviderClient {
+        override fun query(
+            uri: Uri,
+            columns: Array<String>,
+            signal: CancellationSignal,
+        ): Cursor? = asked("query") as Cursor?
+
+        override fun openTyped(
+            uri: Uri,
+            signal: CancellationSignal,
+        ): AssetFileDescriptor? = asked("r") as AssetFileDescriptor?
+
+        override fun openAsset(
+            uri: Uri,
+            mode: String,
+            signal: CancellationSignal,
+        ): AssetFileDescriptor? = asked(mode) as AssetFileDescriptor?
+
+        override fun call(
+            method: String,
+            extras: Bundle,
+        ): Bundle? = asked("call") as Bundle?
+
+        override fun close() {
+            events += CLIENT_CLOSED
+        }
+
+        private fun asked(what: String): Any? {
+            events += what
+            return answer(what)
+        }
+    }
+
+    private fun door(answer: (String) -> Any?) = ForeignProviders({ Client(answer) })
+
+    private val document by lazy { File(tmp.root, "document").apply { writeText("content") } }
+
+    /** The document's descriptor, whose close is recorded. */
+    private fun descriptor(): ParcelFileDescriptor =
+        object : ParcelFileDescriptor(open(document, MODE_READ_WRITE)) {
+            override fun close() {
+                super.close()
+                events += "descriptor closed"
+            }
+        }
+
+    private fun whole() = AssetFileDescriptor(descriptor(), 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+
+    private fun row() =
+        object : MatrixCursor(arrayOf(OpenableColumns.SIZE)) {
+            override fun close() {
+                super.close()
+                events += "cursor closed"
+            }
+        }.apply { addRow(arrayOf<Any?>(7)) }
+
+    private fun size(c: Cursor): Long = if (c.moveToFirst()) c.getLong(0) else -1
+
+    /** Every call of the door, by its name. */
+    private val calls: Map<String, (ForeignProviders) -> Any?> =
+        mapOf(
+            "read" to { it.open(DOCUMENT, CancellationSignal()) },
+            "write" to { it.write(DOCUMENT, CancellationSignal()) {} },
+            "query" to { it.look(DOCUMENT, arrayOf(OpenableColumns.SIZE), CancellationSignal(), ::size) },
+            "delete" to { it.delete(DOCUMENT) },
+        )
+
+    // --- What a provider may do ---
+
+    @Test
+    fun a_provider_that_dies_or_is_not_there_is_an_io_failure() {
+        for ((name, call) in calls) {
+            for (death in listOf(DeadObjectException(), RemoteException("made up"))) {
+                events.clear()
+                val thrown = runCatching { call(door { throw death }) }.exceptionOrNull()
+                assertTrue("$name: $thrown", thrown is IOException && thrown !is FileNotFoundException)
+                assertEquals("$name: asked once, and closed once", 2, events.size)
+                assertEquals(CLIENT_CLOSED, events.last())
+            }
+            val none = runCatching { call(ForeignProviders({ null })) }.exceptionOrNull()
+            assertTrue("$name: $none", none is IOException)
+        }
+    }
+
+    @Test
+    fun what_a_provider_throws_is_thrown_and_the_client_closed_once() {
+        for ((name, call) in calls) {
+            events.clear()
+            val made = SecurityException("made up")
+            assertSame(name, made, runCatching { call(door { throw made }) }.exceptionOrNull())
+            assertEquals(name, 1, events.count { it == CLIENT_CLOSED })
+        }
+    }
+
+    @Test
+    fun a_provider_that_gives_nothing_gives_no_document() {
+        for (name in listOf("read", "write")) {
+            events.clear()
+            val thrown = runCatching { calls.getValue(name)(door { null }) }.exceptionOrNull()
+            assertTrue("$name: $thrown", thrown is IOException)
+            assertEquals("$name: not asked again in another mode", 2, events.size)
+            assertEquals(CLIENT_CLOSED, events.last())
+        }
+        assertNull("no cursor", calls.getValue("query")(door { null }))
+    }
+
+    /** An app that gives a part of a file in the place of a whole one: refused and closed, as Android itself does. */
+    @Test
+    fun a_part_of_a_file_is_refused_and_closed() {
+        val parts = listOf(0L to 3L, 2L to 3L, 0L to 0L)
+        for ((offset, length) in parts) {
+            events.clear()
+            val door = door { AssetFileDescriptor(descriptor(), offset, length) }
+            val thrown = runCatching { door.open(DOCUMENT, CancellationSignal()) }.exceptionOrNull()
+            assertTrue("$offset, $length: $thrown", thrown is FileNotFoundException)
+            assertEquals(listOf("r", "descriptor closed", CLIENT_CLOSED), events.toList())
+        }
+    }
+
+    // --- The mode to write ---
+
+    @Test
+    fun a_mode_wt_that_is_refused_is_asked_as_w_of_the_same_client() {
+        for (refusal in listOf(IllegalArgumentException(), UnsupportedOperationException(), FileNotFoundException())) {
+            events.clear()
+            var written = 0
+            val door = door { mode -> if (mode == "wt") throw refusal else whole() }
+            door.write(DOCUMENT, CancellationSignal()) { written++ }
+            assertEquals(1, written)
+            assertEquals(listOf("wt", "w", "descriptor closed", CLIENT_CLOSED), events.toList())
+        }
+    }
+
+    @Test
+    fun a_write_that_fails_closes_all_and_is_thrown() {
+        val made = IOException("made up")
+        val thrown = runCatching { door { whole() }.write(DOCUMENT, CancellationSignal()) { throw made } }
+        assertSame(made, thrown.exceptionOrNull())
+        assertEquals(listOf("wt", "descriptor closed", CLIENT_CLOSED), events.toList())
+    }
+
+    // --- The client lives as long as what it gave, and is closed once ---
+
+    @Test
+    fun the_client_is_closed_once_and_after_what_it_gave() {
+        val pfd = door { whole() }.open(DOCUMENT, CancellationSignal())
+        assertEquals("open while the descriptor is", listOf("r"), events.toList())
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { assertEquals("content", it.reader().readText()) }
+        pfd.close()
+        assertEquals(1, events.count { it == CLIENT_CLOSED })
+        assertTrue("$events", events.indexOf("descriptor closed") in 1 until events.indexOf(CLIENT_CLOSED))
+
+        events.clear()
+        assertEquals(7L, calls.getValue("query")(door { row() }))
+        assertEquals(listOf("query", "cursor closed", CLIENT_CLOSED), events.toList())
+    }
+
+    /** Its caller went away, or its time ended, while the provider had not answered: what it gives later is closed. */
+    @Test
+    fun a_descriptor_that_comes_too_late_is_closed_with_its_client() =
+        runBlocking {
+            for (cancelled in listOf(true, false)) {
+                events.clear()
+                val inside = CompletableDeferred<Unit>()
+                val hang = CountDownLatch(1)
+                val door =
+                    door {
+                        inside.complete(Unit)
+                        hang.await()
+                        whole()
+                    }
+                val gate = ProviderGate(AndroidDocumentCalls(door), File(tmp.root, "staging"))
+                val open =
+                    async(Dispatchers.Default) {
+                        runCatching {
+                            gate.call(if (cancelled) LONG_MS else SHORT_MS, discard = ParcelFileDescriptor::close) {
+                                door.open(DOCUMENT, it)
+                            }
+                        }
+                    }
+                inside.await()
+                if (cancelled) {
+                    open.cancel()
+                } else {
+                    assertTrue(open.await().exceptionOrNull() is TimeoutCancellationException)
+                }
+                open.join()
+                hang.countDown()
+                waitFor { CLIENT_CLOSED in events }
+                assertEquals(listOf("r", "descriptor closed", CLIENT_CLOSED), events.toList())
+            }
+        }
+
+    /** The copy of a document is abandoned half way: the descriptor is closed under it, and its client once. */
+    @Test
+    fun a_copy_that_stalls_closes_its_client_once() =
+        runBlocking {
+            val (read, write) = ParcelFileDescriptor.createReliablePipe()
+            val given = AssetFileDescriptor(read, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+            val door = door { what -> if (what == "query") null else given }
+            val calls =
+                object : DocumentCalls by AndroidDocumentCalls(door) {
+                    override fun regularFileSize(pfd: ParcelFileDescriptor): Long? {
+                        // Abandoned here, with the document open.
+                        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * SHORT_MS)
+                        while (System.nanoTime() < until) Thread.sleep(POLL_MS)
+                        return null
+                    }
+                }
+            val gate = ProviderGate(calls, File(tmp.root, "staging"))
+            assertTrue(runCatching { gate.stage(DOCUMENT, SHORT_MS) }.isFailure)
+            waitFor { gate.busyThreads == 0 }
+            assertEquals(listOf("query", CLIENT_CLOSED, "r", CLIENT_CLOSED), events.toList())
+            write.close()
+        }
+
+    // --- Real providers, through the real resolver ---
+
+    @Test
+    fun a_provider_that_only_opens_assets_still_opens() {
+        Robolectric.setupContentProvider(AssetProvider::class.java, "assets")
+        AssetProvider.file = document
+        val door = ForeignProviders(ApplicationProvider.getApplicationContext<Context>().contentResolver)
+        val uri = Uri.parse("content://assets/document/1")
+
+        val pfd = door.open(uri, CancellationSignal())
+        assertEquals("content", ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.reader().readText() })
+        door.write(uri, CancellationSignal()) { p -> FileOutputStream(p.fileDescriptor).write("other".toByteArray()) }
+        assertEquals("other", document.readText())
+        val nobody = Uri.parse("content://nobody/document/1")
+        assertTrue(runCatching { door.open(nobody, CancellationSignal()) }.exceptionOrNull() is IOException)
+    }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LONG_MS)
+        while (!condition()) {
+            check(System.nanoTime() < until) { "not in time: $events" }
+            Thread.sleep(POLL_MS)
+        }
+    }
+
+    private companion object {
+        val DOCUMENT: Uri = Uri.parse("content://provider/document/1")
+        const val CLIENT_CLOSED = "client closed"
+        const val SHORT_MS = 300L
+        const val LONG_MS = 10_000L
+        const val POLL_MS = 10L
+    }
+}
+
+/** A provider with `openAssetFile` alone, which gives the whole [file] in any mode. */
+class AssetProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun openAssetFile(
+        uri: Uri,
+        mode: String,
+    ): AssetFileDescriptor {
+        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor? = null
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    companion object {
+        lateinit var file: File
+    }
+}

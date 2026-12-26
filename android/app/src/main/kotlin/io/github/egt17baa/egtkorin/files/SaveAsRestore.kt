@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -37,7 +36,10 @@ interface SaveAsDocuments {
     fun delete(uri: Uri): Boolean
 
     /** The provider's `DISPLAY_NAME` of [uri]; null if it gives none. */
-    fun name(uri: Uri): String?
+    fun name(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String?
 
     /** The size and the date the provider gives [uri] now; null if it gives no size. */
     fun stamp(
@@ -59,23 +61,26 @@ data class DocumentStamp(
     val modifiedMs: Long?,
 )
 
-/** [SaveAsDocuments] on the device: `DocumentsContract.deleteDocument` and `OpenableColumns.DISPLAY_NAME`. */
+/** [SaveAsDocuments] on the device, through the door ([ForeignProviders]). */
 class AndroidSaveAsDocuments(
-    private val resolver: ContentResolver,
+    private val providers: ForeignProviders,
 ) : SaveAsDocuments {
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then the document stays.
     override fun delete(uri: Uri): Boolean =
         try {
-            DocumentsContract.deleteDocument(resolver, uri)
+            providers.delete(uri)
         } catch (e: Exception) {
             safeLog("save as: document not deleted", e)
             false
         }
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then it has no name.
-    override fun name(uri: Uri): String? =
+    override fun name(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): String? =
         try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            providers.look(uri, arrayOf(OpenableColumns.DISPLAY_NAME), signal) { c ->
                 val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getString(i) else null
             }
@@ -89,13 +94,13 @@ class AndroidSaveAsDocuments(
         signal: CancellationSignal,
     ): DocumentStamp? {
         val columns = arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-        return resolver.query(uri, columns, null, null, null, signal)?.use { c ->
+        return providers.look(uri, columns, signal) { c ->
             fun long(column: String): Long? {
                 val i = c.getColumnIndex(column)
                 return if (i < 0 || c.isNull(i)) null else c.getLong(i)
             }
-            if (!c.moveToFirst()) return@use null
-            long(OpenableColumns.SIZE)?.let { DocumentStamp(it, long(DocumentsContract.Document.COLUMN_LAST_MODIFIED)) }
+            val size = if (c.moveToFirst()) long(OpenableColumns.SIZE) else null
+            size?.let { DocumentStamp(it, long(DocumentsContract.Document.COLUMN_LAST_MODIFIED)) }
         }
     }
 
@@ -103,12 +108,10 @@ class AndroidSaveAsDocuments(
         uri: Uri,
         held: File,
         signal: CancellationSignal,
-    ): Comparison {
-        val pfd = resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException("document not opened")
-        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+    ): Comparison =
+        ParcelFileDescriptor.AutoCloseInputStream(providers.open(uri, signal)).use { input ->
             compareWith(input, held)
         }
-    }
 }
 
 /**
@@ -376,7 +379,7 @@ class SaveAsRestore(
     @Suppress("TooGenericExceptionCaught") // A provider may do anything: then it has no name.
     private suspend fun nameOf(uri: Uri): String? =
         try {
-            calls.call(callBudgetMs) { documents.name(uri) }
+            calls.call(callBudgetMs) { signal -> documents.name(uri, signal) }
         } catch (e: TimeoutCancellationException) {
             safeLog("save as: the document's provider gave no name in time", e)
             null

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -59,49 +58,45 @@ interface DocumentCalls {
     fun regularFileSize(pfd: ParcelFileDescriptor): Long?
 }
 
-/** [DocumentCalls] on the device, through the `ContentResolver`, each one cancellable where the API takes a signal. */
+/** [DocumentCalls] on the device, through the door ([ForeignProviders]), cancellable where the API takes a signal. */
 class AndroidDocumentCalls(
-    private val resolver: ContentResolver,
+    private val providers: ForeignProviders,
 ) : DocumentCalls {
     override fun facts(
         uri: Uri,
         signal: CancellationSignal,
     ): DocumentFacts =
-        resolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null, signal)
-            ?.use { c ->
-                if (!c.moveToFirst()) return@use null
+        providers.look(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), signal) { c ->
+            if (!c.moveToFirst()) {
+                null
+            } else {
                 val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val s = c.getColumnIndex(OpenableColumns.SIZE)
                 DocumentFacts(
                     name = if (n >= 0 && !c.isNull(n)) c.getString(n) else null,
                     declaredSize = if (s >= 0 && !c.isNull(s)) c.getLong(s) else null,
                 )
-            } ?: DocumentFacts(null, null)
+            }
+        } ?: DocumentFacts(null, null)
 
     override fun open(
         uri: Uri,
         signal: CancellationSignal,
-    ): ParcelFileDescriptor {
-        val pfd = resolver.openFileDescriptor(uri, "r", signal)
-        return pfd ?: throw FileNotFoundException("no descriptor")
-    }
+    ): ParcelFileDescriptor = providers.open(uri, signal)
 
     override fun deletes(
         uri: Uri,
         signal: CancellationSignal,
     ): Boolean =
-        resolver
-            .query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null, signal)
-            ?.use { c ->
-                val i = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
-                i >= 0 &&
-                    c.moveToFirst() &&
-                    !c.isNull(i) &&
-                    c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
-            } ?: false
+        providers.look(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), signal) { c ->
+            val i = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+            i >= 0 &&
+                c.moveToFirst() &&
+                !c.isNull(i) &&
+                c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+        } ?: false
 
-    override fun delete(uri: Uri): Boolean = DocumentsContract.deleteDocument(resolver, uri)
+    override fun delete(uri: Uri): Boolean = providers.delete(uri)
 
     override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
 
@@ -160,8 +155,8 @@ class ProviderGate internal constructor(
     private val maxThreads: Int = MAX_THREADS,
     maxAnalyses: Int = MAX_ANALYSES,
 ) {
-    constructor(resolver: ContentResolver, cacheDir: File) :
-        this(AndroidDocumentCalls(resolver), File(cacheDir, STAGING_DIR))
+    constructor(providers: ForeignProviders, cacheDir: File) :
+        this(AndroidDocumentCalls(providers), File(cacheDir, STAGING_DIR))
 
     private val bounded = BoundedCalls(maxThreads, "egtkorin-provider")
     private val analyses = Semaphore(maxAnalyses)

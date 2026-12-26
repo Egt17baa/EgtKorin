@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.QrAnalyzer
 import io.github.egt17baa.egtkorin.analyzer.QrCall
 import io.github.egt17baa.egtkorin.analyzer.QrReply
+import io.github.egt17baa.egtkorin.files.ForeignProviders
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -71,7 +72,10 @@ class QrReaderTest {
     private fun reader(
         analyzer: QrAnalyzer,
         own: (Uri) -> Boolean = { false },
-    ) = QrReader(analyzer, app.contentResolver, ProviderGate(app.contentResolver, app.cacheDir), own)
+    ): QrReader {
+        val providers = ForeignProviders(app.contentResolver)
+        return QrReader(analyzer, providers, ProviderGate(providers, app.cacheDir), own)
+    }
 
     private val imageUri: Uri = Uri.parse("content://$AUTHORITY/image.png")
 

@@ -2110,7 +2110,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (contenedores, DEX, rastreadores) corre en `FileAnalyzerService`, declarado con `android:isolatedProcess="true"`,
   `android:process=":analyzer"` y `android:exported="false"`, sin permisos ni filtros (`ManifestTest`). Un proceso
   aislado no tiene permisos, ni red, ni acceso a los datos de la app ni a la cuarentena: si un archivo lo hace caer o
-  lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen.
+  lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen. La app que da un documento es
+  tan hostil como el documento: lo que haga caer o cuelgue a su proveedor tampoco se lleva el proceso de la app
+  («`ForeignProviders`», abajo).
 - **El contrato** es la interfaz AIDL `IFileAnalyzer` (`app/src/main/aidl`, `buildFeatures.aidl = true`):
   `protocolVersion()`, `analyzeFile(fd, budgetMs)`, `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)` y, desde el
   Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`. Solo recibe descriptores de solo lectura abiertos por la app; nunca
@@ -2430,15 +2432,25 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   al girar el móvil, pero no si el proceso muere: solo están en memoria. Si no se sabe qué pasó (una excepción al
   mover, borrar o restaurar, también con «Guardar como», o `moveByUser` sin respuesta), el texto dice que no se ha
   podido confirmar, no que el archivo siga donde estaba o en la cuarentena.
+- **`ForeignProviders`: la única puerta al proveedor de otra app** (`files/ForeignProviders`). Android mata a todo
+  proceso que tiene una referencia **estable** a un proveedor cuyo proceso muere, y las llamadas de `ContentResolver`
+  la toman (un descriptor y un cursor la guardan hasta que se cierran): el proceso principal, con el filtro DNS dentro,
+  caería con cualquier app que muriera mientras se lee su documento. Por eso toda llamada (consultar, abrir para leer o
+  para escribir, borrar) va por un cliente **inestable** (`acquireUnstableContentProviderClient`), y un proveedor que
+  muere, que no está o que no da nada es un fallo como cualquier otro (`IOException`), con los textos de siempre. No se
+  le vuelve a preguntar por otro camino. El cliente vive lo que vive lo que dio, y se cierra una sola vez, después de
+  cerrar el descriptor o el cursor, también si la llamada falla, se cancela o se abandona. Un trozo de archivo (un
+  desplazamiento o una longitud conocida) se rechaza y se cierra, como hace Android. `ForeignProvidersGuardTest` lee el
+  código de la app y falla si algo llama a un proveedor por otro sitio; una excepción es una línea exacta con su motivo.
 - **`ProviderGate`: el proveedor de otra app nunca bloquea nada de la app** (tarea 24, revisión I1 e I2;
-  `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el
-  tamaño y `FLAGS`, `openFileDescriptor`, la lectura y `deleteDocument`) va por esta puerta, una sola para todo el
-  proceso: en sus propios hilos (como mucho 4, nunca `Dispatchers.IO`), con plazo y `CancellationSignal`. Pasado el
-  plazo la llamada se abandona (se cancela la señal y se cierra el descriptor; lo que devuelva luego se cierra y se
-  borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los hilos
-  ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos elegidos
-  o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo); cada
-  documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
+  `files/ProviderGate`). Toda llamada al proveedor de un documento elegido o compartido (`query` del nombre, el tamaño
+  y `FLAGS`, la apertura, la lectura y el borrado, cada una por `ForeignProviders`) va por esta clase, una sola para
+  todo el proceso: en sus propios hilos (como mucho 4, nunca `Dispatchers.IO`), con plazo y `CancellationSignal`.
+  Pasado el plazo la llamada se abandona (se cancela la señal y se cierra el descriptor; lo que devuelva luego se
+  cierra y se borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los
+  hilos ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos
+  elegidos o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo);
+  cada documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
   `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia.
   «Mover a cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin
   copia privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). Si dice que

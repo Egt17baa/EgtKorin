@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
-import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -14,7 +13,6 @@ import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -208,10 +206,10 @@ class QuarantineFsException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
-/** The real [QuarantineFs]: `Os.*`, `FileChannel.force` and `StatFs`. */
+/** The real [QuarantineFs]: `Os.*`, `FileChannel.force` and `StatFs`; a document only through [ForeignProviders]. */
 @Suppress("TooManyFunctions") // The interface's operations and two private helpers.
 class AndroidQuarantineFs(
-    private val resolver: ContentResolver,
+    private val providers: ForeignProviders,
 ) : QuarantineFs {
     override fun copyToPart(
         from: ParcelFileDescriptor,
@@ -270,7 +268,7 @@ class AndroidQuarantineFs(
         signal: CancellationSignal,
     ): Long? =
         try {
-            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null, signal)?.use { c ->
+            providers.look(uri, arrayOf(OpenableColumns.SIZE), signal) { c ->
                 val i = c.getColumnIndex(OpenableColumns.SIZE)
                 if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
             }
@@ -279,51 +277,26 @@ class AndroidQuarantineFs(
             null
         }
 
+    /**
+     * The door falls back to `"w"` where the provider refuses `"wt"` (Task 15 M-c). The document was given as empty
+     * ([documentSize]), and [hashDocument] reads it back whole, so a provider that does not truncate on `"w"` cannot
+     * leave a document taken for the file.
+     */
     override fun writeDocument(
         uri: Uri,
         from: File,
         signal: CancellationSignal,
         opened: () -> Unit,
     ) = guarded("save") {
-        val pfd = openForSave(uri, signal) ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
         // Closing the descriptor commits the document; a failure there throws and the copy stays held.
-        pfd.use { p ->
+        providers.write(uri, signal) { p ->
             opened()
-            // Not closed: it does not own the descriptor on Android, and `use` above closes it.
+            // Not closed: it does not own the descriptor on Android, and the door closes it.
             val out = FileOutputStream(p.fileDescriptor)
             FileInputStream(from).use { it.copyTo(out) }
             out.flush()
             syncOrPipe { Os.fsync(p.fileDescriptor) }
         }
-    }
-
-    /**
-     * Opens the «Guardar como» document for writing: `"wt"` (truncate), or `"w"` where the provider does not support
-     * `"wt"` (Task 15 M-c; it refuses with `IllegalArgumentException`, `UnsupportedOperationException` or
-     * `FileNotFoundException`). The document was given as empty ([documentSize]), and [hashDocument] reads it back
-     * whole, so a provider that does not truncate on `"w"` cannot leave a document taken for the file.
-     */
-    private fun openForSave(
-        uri: Uri,
-        signal: CancellationSignal,
-    ): ParcelFileDescriptor? =
-        try {
-            resolver.openFileDescriptor(uri, "wt", signal)
-        } catch (e: IllegalArgumentException) {
-            writeOnly(uri, signal, e)
-        } catch (e: UnsupportedOperationException) {
-            writeOnly(uri, signal, e)
-        } catch (e: FileNotFoundException) {
-            writeOnly(uri, signal, e)
-        }
-
-    private fun writeOnly(
-        uri: Uri,
-        signal: CancellationSignal,
-        refused: Exception,
-    ): ParcelFileDescriptor? {
-        safeLog("quarantine: mode wt refused, trying w", refused)
-        return resolver.openFileDescriptor(uri, "w", signal)
     }
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything; every failure is «unreadable».
@@ -332,8 +305,7 @@ class AndroidQuarantineFs(
         signal: CancellationSignal,
     ): String? =
         try {
-            val pfd = resolver.openFileDescriptor(uri, "r", signal)
-            pfd?.let(ParcelFileDescriptor::AutoCloseInputStream)?.use { input ->
+            ParcelFileDescriptor.AutoCloseInputStream(providers.open(uri, signal)).use { input ->
                 val digest = MessageDigest.getInstance("SHA-256")
                 digestAll(input, digest)
                 digest.digest().joinToString("") { "%02x".format(it) }

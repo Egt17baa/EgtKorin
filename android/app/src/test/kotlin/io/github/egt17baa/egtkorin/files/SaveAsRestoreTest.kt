@@ -135,7 +135,10 @@ class SaveAsRestoreTest {
                 return true
             }
 
-            override fun name(uri: Uri): String = "saved.apk"
+            override fun name(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): String = "saved.apk"
 
             /** The provider does not say when a document was written. */
             var undated = false

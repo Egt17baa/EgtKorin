@@ -176,7 +176,10 @@ class NamesInLogTest {
         object : SaveAsDocuments {
             override fun delete(uri: Uri): Boolean = false
 
-            override fun name(uri: Uri): String = "saved.apk"
+            override fun name(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): String = "saved.apk"
 
             override fun stamp(
                 uri: Uri,
