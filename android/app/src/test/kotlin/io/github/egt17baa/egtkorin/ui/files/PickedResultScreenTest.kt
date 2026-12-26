@@ -496,7 +496,12 @@ private object NoCalls : DocumentCalls {
         signal: CancellationSignal,
     ): Boolean = error("never called")
 
-    override fun delete(uri: Uri): Boolean = error("never called")
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = error("never called")
+
+    override fun inside(uri: Uri): Boolean = error("never called")
 
     override fun checkError(pfd: ParcelFileDescriptor) = Unit
 

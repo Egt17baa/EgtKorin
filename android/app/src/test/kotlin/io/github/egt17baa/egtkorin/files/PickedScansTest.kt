@@ -437,6 +437,31 @@ class PickedScansTest {
             assertTrue("never asked to delete", calls.deletes.isEmpty())
         }
 
+    /**
+     * A delete, or a write of «Guardar como», that nobody waits for any more is still inside the document's provider:
+     * what is read now may not be what is deleted later. Nothing is read, held or deleted until it has returned.
+     */
+    @Test
+    fun a_document_with_a_call_left_inside_is_not_moved_until_it_returns() =
+        runBlocking {
+            val uri = document(1)
+            known += sha("content 1")
+            val scans = scans()
+            scans.scan(listOf(uri))
+            calls.opens.clear()
+            calls.inside += uri
+
+            assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), scans.move(uri))
+            assertTrue("not read, not deleted", calls.opens.isEmpty() && calls.deletes.isEmpty())
+            assertTrue(uri in calls.documents)
+            assertNothingStored()
+            assertTrue("offered again", scans.shown().single().canMove)
+
+            calls.inside.clear()
+            assertTrue(scans.move(uri) is MoveResult.Moved)
+            assertFalse(uri in calls.documents)
+        }
+
     // --- The screen closes while a file is being moved ---
 
     /** A scanned match, to be moved by a caller that goes away. */
@@ -1154,7 +1179,15 @@ class FakeDocumentCalls : DocumentCalls {
         signal: CancellationSignal,
     ): Boolean = deletable(uri)
 
-    override fun delete(uri: Uri): Boolean {
+    /** The documents with a call that changes them left inside. */
+    val inside = CopyOnWriteArrayList<Uri>()
+
+    override fun inside(uri: Uri): Boolean = uri in inside
+
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean {
         deletes += uri
         if (deleteHangs) {
             val here = hang

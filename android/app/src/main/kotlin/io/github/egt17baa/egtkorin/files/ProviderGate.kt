@@ -48,7 +48,13 @@ interface DocumentCalls {
     ): Boolean
 
     /** Asks the provider to delete the document: true only if it answered. */
-    fun delete(uri: Uri): Boolean
+    fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean
+
+    /** Whether a write or a delete of [uri] that nobody waits for any more is still inside its provider. */
+    fun inside(uri: Uri): Boolean
 
     /** Throws if the provider of a stream read to its end died or closed it with an error. */
     fun checkError(pfd: ParcelFileDescriptor)
@@ -95,7 +101,12 @@ class AndroidDocumentCalls(
                 c.getInt(i) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
         } ?: false
 
-    override fun delete(uri: Uri): Boolean = providers.delete(uri)
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean = providers.delete(uri, signal)
+
+    override fun inside(uri: Uri): Boolean = providers.inside(uri)
 
     override fun checkError(pfd: ParcelFileDescriptor) = pfd.checkError()
 
@@ -145,7 +156,7 @@ enum class Deletion { DELETED, UNKNOWN }
  *   process (the others wait their turn, in order, without a thread); a copy holds at most [copyCap] bytes (past it,
  *   the file is not read whole) and all copies together at most [maxInFlightBytes].
  */
-@Suppress("LongParameterList") // The gate's limits, each a seam for its test.
+@Suppress("LongParameterList", "TooManyFunctions") // The gate's limits, each a seam for its test; one per question.
 class ProviderGate internal constructor(
     private val calls: DocumentCalls,
     private val stagingDir: File,
@@ -249,11 +260,14 @@ class ProviderGate internal constructor(
         budgetMs: Long,
     ): Deletion =
         try {
-            if (call(budgetMs) { calls.delete(uri) }) Deletion.DELETED else Deletion.UNKNOWN
+            if (call(budgetMs) { signal -> calls.delete(uri, signal) }) Deletion.DELETED else Deletion.UNKNOWN
         } catch (e: Exception) {
             safeLog("picked: the provider's delete did not answer", e)
             Deletion.UNKNOWN
         }
+
+    /** Whether a write or a delete of [uri] is still inside its provider ([ForeignProviders.inside]). */
+    fun inside(uri: Uri): Boolean = calls.inside(uri)
 
     /** [BoundedCalls.call] on the gate's own threads. */
     internal suspend fun <T> call(

@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.DeadObjectException
+import android.os.OperationCanceledException
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.provider.DocumentsContract
@@ -123,7 +124,7 @@ class ForeignProvidersTest {
             "read" to { it.open(DOCUMENT, CancellationSignal()) },
             "write" to { it.write(DOCUMENT, CancellationSignal()) {} },
             "query" to { it.look(DOCUMENT, arrayOf(OpenableColumns.SIZE), CancellationSignal(), ::size) },
-            "delete" to { it.delete(DOCUMENT) },
+            "delete" to { it.delete(DOCUMENT, CancellationSignal()) },
         )
 
     // --- What a provider may do ---
@@ -209,10 +210,11 @@ class ForeignProvidersTest {
         val refused = SecurityException("made up")
         for (failure in listOf(null, DeadObjectException(), none, IllegalArgumentException(none), refused)) {
             val documents = AndroidSaveAsDocuments(door { if (failure == null) null else throw failure })
-            assertFalse("$failure", documents.delete(DOCUMENT))
+            assertFalse("$failure", documents.delete(DOCUMENT, CancellationSignal()))
         }
-        assertTrue(AndroidSaveAsDocuments(door { Bundle() }).delete(DOCUMENT))
-        assertFalse("nobody there", AndroidSaveAsDocuments(ForeignProviders({ null })).delete(DOCUMENT))
+        val nobody = AndroidSaveAsDocuments(ForeignProviders({ null }))
+        assertFalse("nobody there", nobody.delete(DOCUMENT, CancellationSignal()))
+        assertTrue(AndroidSaveAsDocuments(door { Bundle() }).delete(DOCUMENT, CancellationSignal()))
     }
 
     /** The names of that call are hidden in Android: they are what `DocumentsContract.deleteDocument` sends. */
@@ -231,9 +233,68 @@ class ForeignProvidersTest {
         assertTrue(DocumentsContract.deleteDocument(resolver, uri))
         val theirs = asked()
         RecordingProvider.calls.clear()
-        assertTrue(ForeignProviders(resolver).delete(uri))
+        assertTrue(ForeignProviders(resolver).delete(uri, CancellationSignal()))
         assertEquals(1, theirs.size)
         assertEquals(theirs, asked())
+    }
+
+    // --- What is left inside a provider ---
+
+    /** A write, or a delete, whose caller stopped waiting is inside its provider until it returns, whatever it does. */
+    @Test
+    fun a_document_with_a_write_or_a_delete_inside_is_known_until_it_returns() =
+        runBlocking {
+            for (name in listOf("write", "delete")) {
+                for (fails in listOf(false, true)) {
+                    val hang = CountDownLatch(1)
+                    val door =
+                        door { what ->
+                            hang.await()
+                            if (fails) throw SecurityException("made up")
+                            if (what == "call") Bundle() else whole()
+                        }
+                    val gate = ProviderGate(AndroidDocumentCalls(door), File(tmp.root, "staging"))
+                    assertFalse(door.inside(DOCUMENT))
+                    val late = runCatching { gate.call(SHORT_MS) { calls.getValue(name)(door) } }.exceptionOrNull()
+                    assertTrue("$late", late is TimeoutCancellationException)
+
+                    assertTrue(name, door.inside(DOCUMENT))
+                    assertTrue("$name: in a folder's tree", door.inside(IN_A_TREE))
+                    assertTrue("$name: of this user", door.inside(Uri.parse("content://0@provider/document/1")))
+                    assertFalse(door.inside(Uri.parse("content://provider/document/2")))
+                    assertFalse(door.inside(Uri.parse("content://other/document/1")))
+
+                    hang.countDown()
+                    waitFor { !door.inside(DOCUMENT) }
+                    waitFor { gate.busyThreads == 0 }
+                }
+            }
+        }
+
+    /** Two of the same document: it is free when the last one returns. One that is no document goes by its URI. */
+    @Test
+    fun a_document_is_free_when_its_last_call_returns() {
+        val image = Uri.parse("content://provider/images/1")
+        val door = door { whole() }
+        door.write(IN_A_TREE, CancellationSignal()) {
+            door.write(DOCUMENT, CancellationSignal()) { assertTrue(door.inside(DOCUMENT)) }
+            assertTrue(door.inside(DOCUMENT))
+            assertFalse(door.inside(image))
+        }
+        assertFalse(door.inside(DOCUMENT))
+        door.write(image, CancellationSignal()) { assertTrue(door.inside(image)) }
+        assertFalse(door.inside(image))
+    }
+
+    /** Whoever stopped waiting before the call began has gone on: the provider is not asked at all. */
+    @Test
+    fun a_write_or_a_delete_that_was_cancelled_does_not_begin() {
+        val cancelled = CancellationSignal().apply { cancel() }
+        val door = door { whole() }
+        assertTrue(runCatching { door.write(DOCUMENT, cancelled) {} }.exceptionOrNull() is OperationCanceledException)
+        assertTrue(runCatching { door.delete(DOCUMENT, cancelled) }.exceptionOrNull() is OperationCanceledException)
+        assertEquals(emptyList<String>(), events.toList())
+        assertFalse(door.inside(DOCUMENT))
     }
 
     // --- The client lives as long as what it gave, and is closed once ---
@@ -338,6 +399,7 @@ class ForeignProvidersTest {
 
     private companion object {
         val DOCUMENT: Uri = Uri.parse("content://provider/document/1")
+        val IN_A_TREE: Uri = Uri.parse("content://provider/tree/folder/document/1")
         const val CLIENT_CLOSED = "client closed"
         const val SHORT_MS = 300L
         const val LONG_MS = 10_000L

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import android.provider.DocumentsContract
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -86,10 +87,14 @@ private class DeviceClient(
  *
  * These are blocking calls that the calling thread cannot interrupt: only ever on the threads of a [BoundedCalls].
  */
+@Suppress("TooManyFunctions") // One per thing that is asked of a provider, and the steps they share.
 class ForeignProviders internal constructor(
     /** An unstable client of the provider of this URI; null if there is none. */
     private val acquire: (Uri) -> ProviderClient?,
 ) {
+    /** The documents with a write or a delete inside their provider, once for each. */
+    private val inside = mutableListOf<String>()
+
     constructor(resolver: ContentResolver) :
         this({ uri -> resolver.acquireUnstableContentProviderClient(uri)?.let(::DeviceClient) })
 
@@ -125,7 +130,7 @@ class ForeignProviders internal constructor(
         uri: Uri,
         signal: CancellationSignal,
         write: (ParcelFileDescriptor) -> Unit,
-    ) = client(uri).use { client -> openToWrite(client, uri, signal).use(write) }
+    ) = within(uri, signal) { client(uri).use { client -> openToWrite(client, uri, signal).use(write) } }
 
     private fun openToWrite(
         client: ProviderClient,
@@ -151,10 +156,50 @@ class ForeignProviders internal constructor(
      * if the provider answered, which that method does not say: a provider that does not know the call gives null. One
      * that answers and does not delete is believed.
      */
-    fun delete(uri: Uri): Boolean {
+    fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean {
         val extras = Bundle().apply { putParcelable(EXTRA_URI, uri) }
-        return answered { client(uri).use { client -> client.call(DELETE_DOCUMENT, extras) } } != null
+        val reply =
+            within(uri, signal) { answered { client(uri).use { client -> client.call(DELETE_DOCUMENT, extras) } } }
+        return reply != null
     }
+
+    /**
+     * Whether a write or a delete of [uri] is still inside its provider, although nobody waits for it any more: it may
+     * change the document at any moment. Not known: the calls of a process that died, and what a provider does with
+     * the document after it has answered.
+     */
+    fun inside(uri: Uri): Boolean = synchronized(inside) { document(uri) in inside }
+
+    /**
+     * Runs [call], which changes [uri], as one that is [inside] its provider until it returns, on this very thread. It
+     * does not begin once [signal] was cancelled: whoever stopped waiting may have asked already.
+     */
+    private inline fun <T> within(
+        uri: Uri,
+        signal: CancellationSignal,
+        call: () -> T,
+    ): T {
+        val document = document(uri)
+        synchronized(inside) { inside += document }
+        try {
+            signal.throwIfCanceled()
+            return call()
+        } finally {
+            synchronized(inside) { inside -= document }
+        }
+    }
+
+    /** What tells one document from another: its URI in a folder's tree and its own one are the same document. */
+    private fun document(uri: Uri): String =
+        try {
+            // An authority may name its user («0@»); a document's id may have any character.
+            uri.authority.orEmpty().substringAfterLast('@') + "\n" + DocumentsContract.getDocumentId(uri)
+        } catch (_: IllegalArgumentException) {
+            uri.toString()
+        }
 
     private fun client(uri: Uri): ProviderClient = acquire(uri) ?: throw IOException("no provider")
 

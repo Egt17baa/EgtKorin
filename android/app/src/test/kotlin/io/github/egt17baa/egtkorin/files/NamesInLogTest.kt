@@ -174,7 +174,12 @@ class NamesInLogTest {
         quarantine::row,
         quarantine::restoreTo,
         object : SaveAsDocuments {
-            override fun delete(uri: Uri): Boolean = false
+            override fun delete(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): Boolean = false
+
+            override fun inside(uri: Uri): Boolean = false
 
             override fun name(
                 uri: Uri,

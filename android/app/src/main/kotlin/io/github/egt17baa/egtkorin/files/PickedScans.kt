@@ -75,7 +75,8 @@ data class PickedBatch(
  *   private copy goes into the quarantine (whose lock never waits for a provider), and only then, outside that lock,
  *   its provider is asked to delete the document. Whatever it does, the copy stays held: only the user takes it out
  *   of the quarantine. Unless the provider answered, the user is told to delete the document from its app
- *   ([PickedResult.sourceLeft]).
+ *   ([PickedResult.sourceLeft]). Nothing is moved while an earlier write or delete of that document, which nobody
+ *   waits for any more, is still inside its provider.
  * - Whatever a move leaves for the user to know is kept in the quarantine's notices, one per move, until its answer has
  *   been on the screen: a screen that closed, or a process that died, never takes it away.
  */
@@ -215,7 +216,11 @@ class PickedScans internal constructor(
         }
         val match = decision.verdict == FileVerdict.KNOWN_MALWARE
         val reason = if (match) QuarantineReason.KNOWN_MALWARE else QuarantineReason.RISK_BY_USER
-        val held = gate.oneOfFew { holdAgain(ask, sha, reason, decision.findings) }
+        val held =
+            gate.oneOfFew {
+                // A call left behind may still change it: what is read now may not be what is deleted later.
+                if (gate.inside(uri)) notOffered else holdAgain(ask, sha, reason, decision.findings)
+            }
         if (held == null) return MoveAnswer(null)
         if (held !is MoveResult.Moved) return MoveAnswer(held, notMoved(ask))
         return finish(ask, held, match)

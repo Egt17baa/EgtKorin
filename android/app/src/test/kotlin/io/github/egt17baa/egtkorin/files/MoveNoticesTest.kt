@@ -402,18 +402,23 @@ class MoveNoticesTest {
     @Test
     fun what_was_not_moved_is_kept_until_it_is_seen() =
         runBlocking {
-            for (changed in listOf(false, true)) {
+            for (why in listOf("not deletable", "changed", "a call left inside")) {
                 fresh()
                 val process = Process()
                 val uri = document()
                 process.scans.scan(listOf(uri))
-                if (changed) calls.documents.getValue(uri).writeText("something else") else calls.deletable = { false }
+                when (why) {
+                    "changed" -> calls.documents.getValue(uri).writeText("something else")
+                    "not deletable" -> calls.deletable = { false }
+                    else -> calls.inside += uri
+                }
                 val answer = process.scans.moveTold(uri)
                 calls.deletable = { true }
-                assertEquals("$changed", changed, answer.result == MoveResult.Changed)
-                assertEquals("$changed", notMoved, told(process))
+                calls.inside.clear()
+                assertEquals(why, why == "changed", answer.result == MoveResult.Changed)
+                assertEquals(why, notMoved, told(process))
                 process.scans.shown(checkNotNull(answer.notice))
-                assertEquals("$changed", told(), told(process))
+                assertEquals(why, told(), told(process))
             }
         }
 

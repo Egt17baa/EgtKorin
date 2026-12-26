@@ -2469,8 +2469,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   nadie llegó a ver (el original que puede seguir en su app, o el archivo que no se movió) lo dice la cuarentena:
   arriba, «Los avisos de un documento movido». Un proveedor colgado nunca retiene el cerrojo de la cuarentena ni la
   cola de capturas automáticas.
+  **Una llamada abandonada sigue dentro del proveedor** y puede cambiar el documento cuando ya nadie la espera.
+  `ForeignProviders` recuerda los documentos que tienen dentro una escritura o un borrado, desde que la llamada entra
+  hasta que vuelve, deje quien deje de esperarla (`inside`; el mismo documento por su URI o por la de una carpeta es
+  uno). Mientras haya una, «Guardar como» no escribe en ese documento (`Kept(other)`, antes de apuntarlo en el diario:
+  la copia sigue en la cuarentena) y ese documento no se mueve (`NotMoved(OTHER)`, antes de copiarlo). Cuando vuelve,
+  las dos cosas se pueden hacer otra vez.
   **Límites conocidos con el proveedor de otra app:**
   - A un proveedor que contesta que ha borrado el documento y no lo borra se le cree.
+  - Lo que se recuerda de las llamadas que siguen dentro es de este proceso: uno nuevo no conoce las del que murió. Y
+    un proveedor que toca el documento después de haber contestado no se ve.
 - **Motor de archivos** (tarea 14; `files/NativeFileScanEngine`, `FileVerdicts`): la copia a `cacheDir` de un
   documento elegido que llega como tubería espera los datos con `poll` en tramos cortos, se para al cancelar y cuando
   el proveedor pasa 120 s sin mandar nada (plazo de inactividad, que vuelve a empezar con cada bloque leído: un

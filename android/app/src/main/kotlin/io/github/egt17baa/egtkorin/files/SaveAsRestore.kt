@@ -33,7 +33,13 @@ data class SaveAsOutcome(
 /** The operations on the «Guardar como» documents, through their provider (a seam for the tests). */
 interface SaveAsDocuments {
     /** Asks the provider of [uri] to delete it: true only if it answered. */
-    fun delete(uri: Uri): Boolean
+    fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean
+
+    /** Whether a write or a delete of [uri] that nobody waits for any more is still inside its provider. */
+    fun inside(uri: Uri): Boolean
 
     /** The provider's `DISPLAY_NAME` of [uri]; null if it gives none. */
     fun name(
@@ -66,13 +72,18 @@ class AndroidSaveAsDocuments(
     private val providers: ForeignProviders,
 ) : SaveAsDocuments {
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then the document stays.
-    override fun delete(uri: Uri): Boolean =
+    override fun delete(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean =
         try {
-            providers.delete(uri)
+            providers.delete(uri, signal)
         } catch (e: Exception) {
             safeLog("save as: document not deleted", e)
             false
         }
+
+    override fun inside(uri: Uri): Boolean = providers.inside(uri)
 
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then it has no name.
     override fun name(
@@ -120,6 +131,8 @@ class AndroidSaveAsDocuments(
  * - The picker may return a document that already exists (DocumentsUI's «¿Sobrescribir?»; audit DNH-M3). EgtKorin
  *   never writes into a document that has content or whose size is unknown (`restoreTo` keeps the file:
  *   [RestoreResult.Kept.DOCUMENT_NOT_EMPTY]), and never deletes a document this restore did not write into.
+ * - Nothing starts while an earlier write or delete of the document, which nobody waits for any more, is still inside
+ *   its provider ([SaveAsDocuments.inside]): it could empty or remove the document once it was read back whole.
  * - Before the restore starts, the document is recorded in a journal (`<journal>/<id>`: its URI, then the name).
  *   Right before it is opened for writing the entry is marked [OPENING], and once it is open (a `"wt"` open has
  *   truncated it: that counts as writing) it is marked [WRITTEN], before its first byte. Every journal write is
@@ -182,6 +195,10 @@ class SaveAsRestore(
             if (entry.exists()) {
                 // An earlier restore of this file is not settled: its document would be forgotten, and never said.
                 return@guarded SaveAsOutcome(null, null)
+            }
+            if (documents.inside(document)) {
+                // A write or a delete left behind may still change it after this restore has read it back.
+                return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null)
             }
             val recordedName = nameOf(document).orEmpty()
             val recorded =
@@ -345,7 +362,7 @@ class SaveAsRestore(
             calls.call(lookBudgetMs) { signal ->
                 val same = isAsLeft(document, kept, left, signal)
                 signal.throwIfCanceled()
-                same && documents.delete(document)
+                same && documents.delete(document, signal)
             }
         } catch (e: TimeoutCancellationException) {
             safeLog("save as: the document's provider did not answer in time", e)

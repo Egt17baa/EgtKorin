@@ -6,9 +6,11 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -23,6 +25,7 @@ import io.github.egt17baa.egtkorin.ui.files.QuarantineMessage
 import io.github.egt17baa.egtkorin.ui.files.QuarantineSources
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -127,7 +130,15 @@ class SaveAsRestoreTest {
             @Volatile
             var hang: CountDownLatch? = null
 
-            override fun delete(uri: Uri): Boolean {
+            /** The door of the app, with what is still inside it. */
+            var door: ForeignProviders? = null
+
+            override fun inside(uri: Uri): Boolean = door?.inside(uri) ?: false
+
+            override fun delete(
+                uri: Uri,
+                signal: CancellationSignal,
+            ): Boolean {
                 hang?.await()
                 if (refuse) return false
                 deleted += uri
@@ -403,6 +414,82 @@ class SaveAsRestoreTest {
         assertTrue("no journal entry is made again", journal.listFiles().orEmpty().isEmpty())
         assertTrue(documents.deleted.isEmpty())
     }
+
+    /**
+     * A write, or a delete, that an earlier restore stopped waiting for is still inside the document's provider, and
+     * may change it at any moment: nothing is written into it until that call has returned, by whichever of its URIs.
+     */
+    @Test
+    fun a_document_with_a_call_left_inside_is_not_written_until_it_returns() =
+        runBlocking {
+            heldPicked()
+            val document = created()
+            val inATree = Uri.parse("content://downloads/tree/folder/document/saved")
+            fs.documentFiles[inATree] = fs.documentFiles.getValue(document)
+            for (leftBy in listOf("write", "delete")) {
+                val hang = CountDownLatch(1)
+                val door = hanging(hang)
+                val calls = BoundedCalls(1, "test")
+                val late =
+                    runCatching {
+                        calls.call(LEFT_MS) { signal ->
+                            if (leftBy == "write") door.write(document, signal) {} else door.delete(document, signal)
+                        }
+                    }
+                assertTrue("abandoned: $late", late.exceptionOrNull() is TimeoutCancellationException)
+                documents.door = door
+
+                for (uri in listOf(document, inATree)) {
+                    val outcome = saveAs().restore(ID, uri)
+                    assertEquals(leftBy, RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
+                    assertEquals("$leftBy: nothing written", 0L, fs.documentFiles.getValue(uri).length())
+                    assertTrue("$leftBy: not even recorded", folderSyncs.isEmpty())
+                    assertTrue(documents.deleted.isEmpty() && told().isEmpty())
+                    assertHeld()
+                }
+
+                hang.countDown()
+                while (calls.busyThreads > 0) Thread.sleep(10)
+            }
+            assertEquals(RestoreResult.Restored(""), saveAs().restore(ID, document).result)
+            assertEquals(CONTENT, fs.documentFiles.getValue(document).readText())
+        }
+
+    /** A door to a provider that answers nothing until [hang] is released. */
+    private fun hanging(hang: CountDownLatch) =
+        ForeignProviders({
+            object : ProviderClient {
+                override fun query(
+                    uri: Uri,
+                    columns: Array<String>,
+                    signal: CancellationSignal,
+                ): Cursor? = null
+
+                override fun openTyped(
+                    uri: Uri,
+                    signal: CancellationSignal,
+                ): AssetFileDescriptor? = null
+
+                override fun openAsset(
+                    uri: Uri,
+                    mode: String,
+                    signal: CancellationSignal,
+                ): AssetFileDescriptor? {
+                    hang.await()
+                    return null
+                }
+
+                override fun call(
+                    method: String,
+                    extras: Bundle,
+                ): Bundle? {
+                    hang.await()
+                    return null
+                }
+
+                override fun close() = Unit
+            }
+        })
 
     @Test
     fun a_document_with_content_is_refused_and_never_written() {
@@ -1075,6 +1162,7 @@ class SaveAsRestoreTest {
         const val THEIRS = "what they wrote"
         const val USER_BYTES = "the user's own invoice"
         const val SAVE_BUDGET_MS = 500L
+        const val LEFT_MS = 200L
         const val WAIT_MS = 20_000L
     }
 
