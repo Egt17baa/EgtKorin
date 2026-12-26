@@ -67,7 +67,7 @@ Hallazgos Minor de la revisión final del Plan 3 (M1, M2 y la parte de I1 ya cor
 - Final M4 — `.github/workflows/android.yml` — `aapt2 dump permissions` y `dump xmltree` sobre las dos APK, con `grep` negativo de `INTERNET` y positivo de `allowBackup=false`. Plan 4, antes de la primera versión.
 - Final M5 — `src/androidTest/.../EngineSmokeTest.kt` — entradas hostiles en el dispositivo (firma alterada, `nativeCheckListFile` de tamaño incorrecto): deben lanzar `KorinException` sin matar el proceso. Plan 4.
 - Final M6 — `.github/workflows/release.yml` — fallar en modo release si `verification-metadata.xml` tiene `verify-signatures` a `false`. Antes de la primera etiqueta `v*` (Plan 6), junto a DEP-001.
-- Final M7 — `docs/superpowers/plans/2026-12-04-plan-3-esqueleto-app-android.md` — casillas sin marcar: marcarlas o anotar que el registro vive en `progress.md`.
+- Final M7 — cerrado: las casillas sin marcar eran las del plan de ejecución del Plan 3, que salió del árbol al cerrar el Plan 5c.
 - Final M1 (prueba pendiente) — `HomeViewModelTest` — añadir una prueba que inyecte un `Error` distinto de `LinkageError` en `engineVersion` (el manejador ya está añadido, sin prueba porque no se pudo ejecutar Gradle aquí). Plazo: Plan 4. Al escribirla, añadir un `Log.w` al `CoroutineExceptionHandler` vacío de `HomeViewModel`, que hoy traga la excepción sin registrarla (re-revisión final, Minor).
 - Final re-revisión — resuelta: `getconf` no existe en la imagen API 26; el smoke test usa `getconf PAGE_SIZE` si imprime un número y, si no, `KernelPageSize` de `/proc/self/smaps` (× 1024); sin número, `::error::could not determine guest PAGE_SIZE` y exit 1.
 
@@ -82,4 +82,4 @@ Dictamen del 2026-12-06, no publicado (`docs/legal/fuentes-de-datos.md` §10.7).
 - `hoshsadiq/adblock-nocoin-list` (MIT) → `malware` (criptominería), formato `hosts`.
 - `AdguardTeam/cname-trackers` (MIT; excepción nominativa del usuario 2026-12-06 a «nada se copia de AdGuard», ver spec) → `trackers`, formato `domains`; solo `combined_disguised_trackers_justdomains.txt` (~294 000 dominios, 9,4 MB: comprobar el impacto en el tamaño del APK y del manifiesto); NO `clickthroughs`, `microsites` ni `mail_trackers`. Aviso MIT «Copyright 2021 Adguard Software Ltd» en NOTICE y en la ficha legal.
 - Descartadas por el usuario: ShadowWhisperer `Typo`; no se usan entonces: Volexity, WithSecure, Echap stalkerware.
-- Phishing.Database: re-verificada el 2026-12-06, sigue rechazada (`docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`).
+- Phishing.Database: re-verificada el 2026-12-06, sigue rechazada (`docs/legal/fuentes-de-datos.md` §10.7).

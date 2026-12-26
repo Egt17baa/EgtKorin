@@ -201,9 +201,22 @@ class PendientesPlan5c(unittest.TestCase):
 
     def test_every_gate_id_it_names_is_in_the_gate(self):
         named = re.findall(r"puerta `([A-Z0-9-]+)`", self.text)
-        self.assertEqual(4, len(named))
+        self.assertEqual(12, len(named))
+        self.assertEqual(len(named), len(set(named)))
         gate = (ROOT / "docs" / "release-gate.toml").read_text(encoding="utf-8")
         self.assertEqual([], [i for i in named if 'id = "%s"' % i not in gate])
+
+    def test_every_gate_item_of_plan_5c_points_at_its_row(self):
+        # Both ways: the row names the gate item, and the `source` of that item names the row.
+        for row, item in re.findall(r"^\| (5CP-\d+) \|.*puerta `([A-Z0-9-]+)`", self.text, re.M):
+            self.assertEqual("docs/superpowers/plans/%s (%s)" % (PENDIENTES_5C.name, row), gate_item(item)["source"])
+
+    def test_every_file_a_gate_source_names_exists(self):
+        import tomllib
+        items = tomllib.loads((ROOT / "docs" / "release-gate.toml").read_text(encoding="utf-8"))["item"]
+        named = {Path(n).name for it in items for n in re.findall(r"[\w./-]+\.md\b", it["source"])}
+        self.assertGreaterEqual(len(named), 5)
+        self.assertEqual([], sorted(n for n in named if not list((ROOT / "docs").rglob(n))))
 
     def test_no_row_waits_for_plan_5c(self):
         found = rows(PENDIENTES.read_text(encoding="utf-8"))

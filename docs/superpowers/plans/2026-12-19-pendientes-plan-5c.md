@@ -4,7 +4,9 @@
 
 Lo que el Plan 5c (comprobador de enlaces, mensajes y QR, y control de falsos positivos) deja para después. Una fila
 por entrada: id estable, qué es, de dónde viene y **su casa**, el plan o el momento que la recoge.
-Los informes que se citan son papeles de trabajo y no están en el árbol.
+Los informes que se citan son papeles de trabajo y no están en el árbol. Los números de tarea y de paso, aquí y en los
+comentarios del código, son los de los planes de ejecución (1, 2, 3, 4, 5a, 5b y 5c), que salieron del árbol al cerrar
+el Plan 5c y siguen en el historial de git.
 
 Casas posibles: **V1** (se cierra antes del PR a `main`; las que llevan un id de `docs/release-gate.toml` las comprueba
 además `release.yml` antes de firmar), **D1** (comprobación en el móvil del titular, antes de la V1), **Plan (ii)**
@@ -30,6 +32,23 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-14 | La prueba de estrés, repetida en la versión candidata a V1, y el pico de memoria del análisis de archivos, medido | cierre del Plan 5b | V1 |
 | 5CP-15 | La comprobación de que el código no abre ningún socket que escuche reconoce más formas de escribirlo, con una prueba por cada una. Hoy la app no abre ninguno | auditoría Android del Plan 5b (CRY-026) | V1 |
 | 5CP-16 | `release.yml` repite en el APK que publica la comprobación de que no lleva los ganchos de prueba de la app, que hoy hace `android.yml` | auditoría Android del Plan 5b (CRY-027) | V1 |
+| 5CP-17 | El fuzz largo (`core.yml` a mano, 600 s por objetivo), repetido en la cabeza de la V1 si `core/` cambia. El último, el 2026-12-26, terminó en verde en todos sus objetivos | Tarea 25, paso 1 | V1 |
+
+### Puerta de la V1 del control de falsos positivos
+
+El texto completo de cada elemento está en `docs/release-gate.toml`. Las que dicen «tras el merge» no pueden hacerse
+antes: los flujos de incidencias y de listas corren desde `main`. Se cierran antes de la primera etiqueta `v*`.
+
+| Id | Qué | Origen | Casa |
+|---|---|---|---|
+| 5CP-40 | El ensayo de las listas, en la cabeza de la V1 y con la lista de popularidad puesta, da 0 problemas en la puerta de salida | Tarea FP-6, paso 5 (1) | V1 (puerta `FP6-CONTROL`) |
+| 5CP-41 | `lists.yml` sigue desactivado hasta que `main` lleva el control; lo activa el titular, y su primera ejecución da 0 en la puerta de salida y en los canarios | Tarea FP-6, paso 5 (2) | V1 (puerta `FP6-LISTS-YML`), tras el merge |
+| 5CP-42 | Primer ejercicio del canal de avisos: el flujo contesta y cierra solo un aviso de prueba, y puede comentar en él ya cerrado y bloqueado | Tarea FP-6, paso 5 (3) | V1 (puerta `FP6-FIRST-REPORT`), tras el merge |
+| 5CP-43 | Mensaje de prueba a la vía formal: el titular lo ve y la respuesta automática es la escrita | Tarea FP-6, paso 5 (4) | V1 (puerta `FP6-FORMAL-ROUTE`), tras el merge |
+| 5CP-44 | La revisión mensual de los avisos arranca sin que el titular tenga que hacer nada | Tarea FP-6, paso 5 (5), y revisión de la Tarea FP-5d | V1 (puerta `FP6-MONTHLY-REVIEW`) |
+| 5CP-45 | Las dos pruebas de que la salida de la CI no nombra ningún dominio, en verde en la cabeza de la V1 | Tarea FP-6, paso 5 (6) | V1 (puerta `FP6-CI-OUTPUT-TESTS`) |
+| 5CP-46 | Ninguna publicación dice «y la app lo indica» desde una cabeza en la que no esté en verde la prueba de que la app lo indica | Tarea FP-6, paso 5 (7) | V1 (puerta `FP6-WITHDRAWAL-NOTE`) |
+| 5CP-47 | Pregunta abierta: las comprobaciones de merma y de suelo contra la última publicación no corren en ningún ensayo; la primera publicación real tras la V1 es su primera ejecución | Tarea FP-6, paso 5 | V1 (puerta `FP6-SHRINK-FLOOR`) |
 
 ## 2. Después de la V1 o sin prisa
 
@@ -40,6 +59,8 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-22 | Archivos ZIP de hasta 4 GiB analizados por dentro, sin acaparar la memoria, el procesador ni la batería: de uno en uno, los grandes con el móvil cargando, sin repetir un archivo que no ha cambiado, y medido en un móvil real | decisión del titular, 2026-12-22 | Plan 6 |
 | 5CP-23 | `AnalyzerClientTest.qr_read_releases_idle_analyzer` falló una vez de 2 562 con la máquina muy cargada. Espera 300 ms fijos; la causa no está demostrada | puerta local, 2026-12-22 | Plan 6 |
 | 5CP-24 | Una prueba de que `lists.yml` pasa `data/hashes-allow.txt` a la compilación de las listas | revisión de la Tarea 2 del Plan 4 | Plan 6 |
+| 5CP-25 | El texto con el que se presente la app fuera del repositorio dice, como el README, que la V1 no tiene lista de dominios de malware | Tarea FP-6 | Plan 6 |
+| 5CP-26 | Respuesta a la autorización por escrito pedida para usar una lista de webs de phishing con cobertura española. Solo vale si es escrita y cubre la redistribución en la lista publicada y en la app, y qué pasa si se retira; sin respuesta no entra nada. Se vuelve a mirar el 2027-01-19. Si llega, entra como un cambio aparte, con su ficha, su medición y su ensayo | decisión del titular, 2026-12-20 (Tarea 15) | titular |
 
 ## 3. En el móvil del titular (D1)
 
