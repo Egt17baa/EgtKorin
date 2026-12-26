@@ -33,6 +33,8 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 | 5CP-15 | La comprobación de que el código no abre ningún socket que escuche reconoce más formas de escribirlo, con una prueba por cada una. Hoy la app no abre ninguno | auditoría Android del Plan 5b (CRY-026) | V1 |
 | 5CP-16 | `release.yml` repite en el APK que publica la comprobación de que no lleva los ganchos de prueba de la app, que hoy hace `android.yml` | auditoría Android del Plan 5b (CRY-027) | V1 |
 | 5CP-17 | El fuzz largo (`core.yml` a mano, 600 s por objetivo), repetido en la cabeza de la V1 si `core/` cambia. El último, el 2026-12-26, terminó en verde en todos sus objetivos | Tarea 25, paso 1 | V1 |
+| 5CP-18 | La publicación de listas sin la clave de firma termina en error en este repositorio y en `main`, y en aviso en una copia; la frase final dice cuántas clases se retuvieron. Con su prueba | lectura de cierre del Plan 5c | V1 |
+| 5CP-19 | Una clase de peligro que se publica sin una de sus fuentes, y con menos entradas de una parte fijada, lo dice en el manifiesto firmado, sin nombrar la fuente ni el motivo, y la app la da por parcial. La parte se mide antes; el texto lo lee el abogado. Tiene que entrar antes de la primera versión de la app: una versión sin ese campo rechazaría el manifiesto | lectura de cierre del Plan 5c | V1, antes del PR |
 
 ### Puerta de la V1 del control de falsos positivos
 
