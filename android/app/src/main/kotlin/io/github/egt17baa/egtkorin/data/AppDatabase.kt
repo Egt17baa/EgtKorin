@@ -67,8 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
          * Every write is on the disk when it returns (`FULL`). A move writes its copy's row and only then has the
          * original deleted: with Android's own value for a write-ahead log, a power cut could undo that row, and
          * nothing would say where the copy is. Android keeps the statement and runs it on every connection that it
-         * opens, after its own value; a `PRAGMA` run here once would be lost with its connection. If it fails, the
-         * database is not opened.
+         * opens, after its own value; a `PRAGMA` run here once would be lost with its connection. If it fails, every
+         * read and write throws: nothing is written without it.
          */
         private object WritesToTheDisk : Callback() {
             override fun onOpen(db: SupportSQLiteDatabase) {
