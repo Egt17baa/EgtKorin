@@ -95,7 +95,7 @@
     <string name="open_allow_list">Exceptions</string>
     <string name="navigate_back">Back</string>
     <string name="action_clear_log">Clear log</string>
-    <string name="log_empty">Nothing was blocked in the last 7 days.</string>
+    <string name="log_empty">No blocks to show.</string>
     <string name="log_filter_all">All</string>
     <string name="category_ads">Ads</string>
     <string name="category_trackers">Trackers</string>

@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.log
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
@@ -110,7 +113,28 @@ class LogScreenTest {
     @Test
     fun `empty log says so`() {
         rule.setContent { AuroraTheme { LogScreen(LogState(loading = false)) } }
-        rule.onNodeWithText("No se ha bloqueado nada en los últimos 7 días.").assertExists()
+        rule.onNodeWithText("No hay bloqueos que mostrar.").assertExists()
+    }
+
+    /** What the screen does not show may have been blocked all the same: it never says that nothing was. */
+    @Test
+    fun `a filter with no rows and a cleared log do not say that nothing was blocked`() {
+        val rows = listOf(LogItem(1, "ads.example", FilterCategory.ADS, null, 0, allowed = false))
+        var log by mutableStateOf(LogState(items = rows, loading = false))
+        val actions =
+            LogActions(onFilter = { log = log.copy(filter = it) }, onClear = { log = log.copy(items = emptyList()) })
+        rule.setContent { AuroraTheme { LogScreen(log, actions = actions) } }
+        rule.onNodeWithText("No hay bloqueos que mostrar.").assertDoesNotExist()
+
+        rule.onNodeWithText("Phishing").performScrollTo().performClick()
+        rule.onNodeWithText("No hay bloqueos que mostrar.").assertExists()
+        rule.onNodeWithText("No se ha bloqueado nada", substring = true).assertDoesNotExist()
+
+        rule.onNodeWithText("Todo").performScrollTo().performClick()
+        rule.onNodeWithText("ads.example").assertExists()
+        rule.onNodeWithText("Borrar registro").performScrollTo().performClick()
+        rule.onNodeWithText("No hay bloqueos que mostrar.").assertExists()
+        rule.onNodeWithText("No se ha bloqueado nada", substring = true).assertDoesNotExist()
     }
 
     @Test

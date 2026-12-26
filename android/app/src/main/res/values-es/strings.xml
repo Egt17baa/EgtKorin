@@ -95,7 +95,7 @@
     <string name="open_allow_list">Excepciones</string>
     <string name="navigate_back">Atrás</string>
     <string name="action_clear_log">Borrar registro</string>
-    <string name="log_empty">No se ha bloqueado nada en los últimos 7 días.</string>
+    <string name="log_empty">No hay bloqueos que mostrar.</string>
     <string name="log_filter_all">Todo</string>
     <string name="category_ads">Anuncios</string>
     <string name="category_trackers">Rastreadores</string>
