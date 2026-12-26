@@ -232,6 +232,25 @@ class ScanCaptureActivityTest {
         assertEquals(LiveQrResult.Text(payload), scanResultOf(shadow.resultCode, shadow.resultIntent))
     }
 
+    /** One symbol of a content split over several (structured append) is never the text of a code, as from an image. */
+    @Test
+    fun a_part_of_a_split_code_gives_no_text() {
+        val keys = listOf(ResultMetadataType.STRUCTURED_APPEND_SEQUENCE, ResultMetadataType.STRUCTURED_APPEND_PARITY)
+        for (key in keys) {
+            val activity = ready()
+            val frame = ScanTesting.frame(ScanTesting.qr("x"), 6)
+            val source = SourceData(frame, ScanTesting.WIDTH, ScanTesting.HEIGHT, ImageFormat.NV21, 0)
+            val part = Result("https://ejemplo.es/", null, null, BarcodeFormat.QR_CODE).apply { putMetadata(key, 0) }
+
+            activity.captureManager!!.returnResult(BarcodeResult(part, source))
+
+            val shadow = shadowOf(activity)
+            assertEquals("$key", LiveQrResult.Cancelled, scanResultOf(shadow.resultCode, shadow.resultIntent))
+            assertNull("$key: nothing of it leaves", shadow.resultIntent?.extras)
+            assertTrue("$key", activity.isFinishing)
+        }
+    }
+
     @Test
     fun camera_error_shows_no_library_dialog() {
         val activity = ready()

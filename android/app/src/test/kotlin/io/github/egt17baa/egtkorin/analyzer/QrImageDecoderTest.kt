@@ -10,11 +10,14 @@ import android.os.ParcelFileDescriptor
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.common.BitMatrix
+import com.google.zxing.common.reedsolomon.GenericGF
+import com.google.zxing.common.reedsolomon.ReedSolomonEncoder
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,6 +149,15 @@ class QrImageDecoderTest {
     }
 
     @Test
+    fun a_part_of_a_split_code_is_unreadable() {
+        // The same code twice: whole, it is read; as the first of two (structured append), a part is never the text.
+        val whole = qr(PART, scale = 8, mask = 0, alter = { write(it, part = false) })
+        assertEquals(PART, text(decode(png(onWhite(whole)))))
+        val part = qr(PART, scale = 8, mask = 0, alter = { write(it, part = true) })
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), decode(png(onWhite(part))))
+    }
+
+    @Test
     fun finder_patterns_without_a_code_are_unreadable() {
         // Only the three finder patterns of a code (everything else light): patterns seen, nothing read.
         val bare = qr("https://vacio.example/", scale = 8, alter = ::keepOnlyFinderPatterns)
@@ -246,6 +258,39 @@ class QrImageDecoderTest {
         for (y in 13 until 20) for (x in 12 until 20) matrix.flip(x, y)
     }
 
+    /** [PART] written over the data of a version 1-L code with mask 0; a [part] says first that it is one of two. */
+    private fun write(
+        matrix: BitMatrix,
+        part: Boolean,
+    ) {
+        assertEquals("a version 1 code", SIDE + 8, matrix.width)
+        val head = if (part) "0011" + "00000001" + "01011010" else ""
+        val bytes = PART.toByteArray()
+        val bits = head + "0100" + byte(bytes.size) + bytes.joinToString("") { byte(it.toInt()) } + "0000"
+        val data = bits.chunked(8) { it.toString().padEnd(8, '0').toInt(2) }
+        val codewords = IntArray(DATA + ECC) { i -> data.getOrElse(i) { 0 } }
+        ReedSolomonEncoder(GenericGF.QR_CODE_FIELD_256).encode(codewords, ECC)
+        val stream = codewords.joinToString("") { byte(it) }.iterator()
+        // Two columns at a time from the right, up and down in turn, without the timing column.
+        listOf(20, 18, 16, 14, 12, 10, 8, 5, 3, 1).forEachIndexed { turn, right ->
+            val rows = if (turn % 2 == 0) SIDE - 1 downTo 0 else 0 until SIDE
+            for ((x, y) in rows.flatMap { y -> listOf(right to y, right - 1 to y) }.filter(::isData)) {
+                val dark = (stream.next() == '1') != ((x + y) % 2 == 0)
+                if (matrix.get(x + 4, y + 4) != dark) matrix.flip(x + 4, y + 4)
+            }
+        }
+        assertFalse("every bit was written", stream.hasNext())
+    }
+
+    /** Neither timing nor one of the three corners of a version 1 code. */
+    private fun isData(at: Pair<Int, Int>): Boolean {
+        val (x, y) = at
+        val corner = (x <= 8 || y <= 8) && (x <= 8 || x > 12) && (y <= 8 || y > 12)
+        return x != 6 && y != 6 && !corner
+    }
+
+    private fun byte(value: Int) = (value and 0xFF).toString(2).padStart(8, '0')
+
     /** Every module light except the three finder patterns (7 x 7 each, inside the 4-module margin). */
     private fun keepOnlyFinderPatterns(matrix: BitMatrix) {
         val n = matrix.width
@@ -263,6 +308,7 @@ class QrImageDecoderTest {
         text: String,
         scale: Int,
         inverted: Boolean = false,
+        mask: Int? = null,
         alter: (BitMatrix) -> Unit = {},
     ): Bitmap {
         val hints =
@@ -270,7 +316,7 @@ class QrImageDecoderTest {
                 EncodeHintType.CHARACTER_SET to "UTF-8",
                 EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
                 EncodeHintType.MARGIN to 4,
-            )
+            ) + listOfNotNull(mask?.let { EncodeHintType.QR_MASK_PATTERN to it })
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints).also(alter)
         val dark = if (inverted) Color.WHITE else Color.BLACK
         val light = if (inverted) Color.BLACK else Color.WHITE
@@ -322,5 +368,13 @@ class QrImageDecoderTest {
                 update(body)
             }
         out.writeInt(crc.value.toInt())
+    }
+
+    private companion object {
+        /** Short enough for a version 1 code, with the head of a part before it. */
+        const val PART = "https://a.es/"
+        const val SIDE = 21
+        const val DATA = 19
+        const val ECC = 7
     }
 }

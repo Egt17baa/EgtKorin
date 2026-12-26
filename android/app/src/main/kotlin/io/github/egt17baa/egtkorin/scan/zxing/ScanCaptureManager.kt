@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.scan.zxing
 import android.app.Activity
 import android.content.Intent
 import androidx.annotation.VisibleForTesting
+import com.google.zxing.ResultMetadataType
 import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.BarcodeResult
 import com.journeyapps.barcodescanner.CaptureManager
@@ -15,7 +16,8 @@ import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_CAMERA_ERROR
  * The library's [CaptureManager] with its two exits replaced (Plan 5c Task 21b):
  * - [returnResult] returns only the code's text and its format name. The library's version also puts the raw bytes,
  *   the byte segments and the metadata, and, if asked, writes the frame to a JPEG in the cache first
- *   (`getBarcodeImagePath`): that path is never reached from here, whatever flags were set.
+ *   (`getBarcodeImagePath`): that path is never reached from here, whatever flags were set. A code that is one part of
+ *   several returns nothing.
  * - [displayFrameworkBugMessageAndExit] keeps the library's guard and then ends with
  *   [ScanCaptureActivity.RESULT_CAMERA_ERROR] instead of the library's dialog (its title, text and button are the
  *   library's own strings, in 33 languages; counsel's texts allow none of them on screen).
@@ -32,6 +34,13 @@ class ScanCaptureManager(
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     public override fun returnResult(rawResult: BarcodeResult) {
+        // One symbol of a content split over several (structured append): a part is never handed over as the whole.
+        val metadata = rawResult.resultMetadata.orEmpty()
+        if (PART_KEYS.any(metadata::containsKey)) {
+            host.setResult(Activity.RESULT_CANCELED)
+            closeAndFinish()
+            return
+        }
         val intent =
             Intent()
                 .putExtra(Intents.Scan.RESULT, rawResult.text)
@@ -55,5 +64,10 @@ class ScanCaptureManager(
     override fun onDestroy() {
         destroyed = true
         super.onDestroy()
+    }
+
+    private companion object {
+        val PART_KEYS =
+            listOf(ResultMetadataType.STRUCTURED_APPEND_SEQUENCE, ResultMetadataType.STRUCTURED_APPEND_PARITY)
     }
 }

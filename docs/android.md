@@ -668,7 +668,7 @@ distinto de estos, o un componente de más en uno de ellos, hace fallar la CI.
   Recientes y con la ventana en `FLAG_SECURE` (abierta desde una entrada del sistema, va en la tarea de la app que
   llama, donde `excludeFromRecents` no actúa: allí la protege `FLAG_SECURE`, que deja la miniatura del tema). Ni base de datos, ni servicios, ni motor: matarlo no toca la protección.
   Abre la cámara en `onResume` y la suelta en `onPause`; devuelve al proceso principal solo el texto y el nombre del
-  formato. Lo prueban `ScanCaptureActivityTest`, `LiveDecoderTest` y `test_check_apk_manifest.py`; la apertura y el
+  formato, y nada si el código es solo una parte de un contenido repartido en varios. Lo prueban `ScanCaptureActivityTest`, `LiveDecoderTest` y `test_check_apk_manifest.py`; la apertura y el
   cierre de la cámara de verdad, las filas con cámara del emulador (Tarea 24).
 
 El conjunto de `uses-feature` también está fijado: exactamente `android.hardware.camera`,

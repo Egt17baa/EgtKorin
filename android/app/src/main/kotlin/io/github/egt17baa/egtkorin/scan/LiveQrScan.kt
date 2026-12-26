@@ -17,7 +17,7 @@ sealed interface LiveQrResult {
         val payload: String,
     ) : LiveQrResult
 
-    /** The person left the capture screen without a code, or the code read had no text (nothing to check). */
+    /** The person left the capture screen without a code, or the code read had no text or was one part of several. */
     data object Cancelled : LiveQrResult
 
     /** The camera permission is not granted (the capture never asks for it). */
