@@ -54,8 +54,17 @@ class WatchFailureTest {
     private var looks = quietLooks()
     private var onPath: (File) -> Unit = { check(!failing) { "not handed over" } }
     private var isFolder: (File) -> Boolean = { it.isDirectory }
+    private var folders: (File) -> List<File>? = { it.listFiles()?.toList() }
 
     private fun started(): FileWatcher {
+        val w = watcher()
+        w.start()
+        assertTrue("steady: ${w.live.value}", w.live.value.complete)
+        assertEquals(0, recoveries)
+        return w
+    }
+
+    private fun watcher(): FileWatcher {
         lateinit var w: FileWatcher
         w =
             FileWatcher(
@@ -68,6 +77,7 @@ class WatchFailureTest {
                     recoveries++
                     completeWhenAsked += w.live.value.complete
                 },
+                listDir = { folders(it) },
                 elapsedMs = { nowMs },
                 looks = looks,
                 claims = WatchClaims(),
@@ -78,9 +88,6 @@ class WatchFailureTest {
                     table()
                 },
             )
-        w.start()
-        assertTrue("steady: ${w.live.value}", w.live.value.complete)
-        assertEquals(0, recoveries)
         return w
     }
 
@@ -218,6 +225,55 @@ class WatchFailureTest {
         }
     }
 
+    // ---- a whole walk ----
+
+    @Test
+    fun a_walk_that_failed_is_a_loss_and_a_clean_one_ends_it() {
+        val w = started()
+        val listed = folders
+        folders = { error("not listed") }
+        w.refresh()
+        assertCounted("walk", w)
+        folders = listed
+        w.refresh()
+        assertTrue("${w.live.value}", w.live.value.complete)
+        assertEquals(1, recoveries)
+    }
+
+    @Test
+    fun a_first_walk_that_failed_does_not_stop_the_run() {
+        val listed = folders
+        folders = { error("not listed") }
+        val w = watcher()
+        assertFalse(w.start().complete)
+        assertCounted("first walk", w)
+        folders = listed
+        w.refresh()
+        assertEquals(listOf(root), w.live.value.watched)
+        assertTrue("${w.live.value}", w.live.value.complete)
+    }
+
+    /** The folder left the watch before the walk failed, and a failure a moment ago keeps the walk from asking. */
+    @Test
+    fun a_deaf_folder_found_by_a_walk_that_failed_is_not_lost() {
+        val w = started()
+        fail()
+        w.refresh()
+        assertTrue("${w.live.value}", w.live.value.complete)
+        assertEquals(1, recoveries)
+
+        checkNotNull(platform.owner(root)).stop()
+        val listed = folders
+        folders = { error("not listed") }
+        w.refresh()
+        assertFalse("${w.live.value}", w.live.value.complete)
+        assertEquals("its own recovery", 2, recoveries)
+
+        folders = listed
+        w.refresh()
+        assertEquals("watched again", listOf(root), w.live.value.watched)
+    }
+
     // ---- how many recoveries ----
 
     @Test
@@ -272,6 +328,7 @@ class WatchFailureTest {
     private var atEachPass: () -> Unit = {}
     private var passes = 0
     private var failEvents = false
+    private var failWalks = false
 
     private fun TestScope.host(): FileWatchHost {
         val background = backgroundScope.coroutineContext
@@ -306,7 +363,10 @@ class WatchFailureTest {
             quietMs = 1_000L,
             elapsedMs = { testScheduler.currentTime },
             looks = gate,
-            isFolder = { f -> if (failEvents && f.name == "new") error("not looked up") else f.isDirectory },
+            isFolder = { f ->
+                check(!(failEvents && f.name == "new") && !(failWalks && f == root)) { "not looked up" }
+                f.isDirectory
+            },
         )
     }
 
@@ -333,6 +393,45 @@ class WatchFailureTest {
             runCurrent()
             assertEquals("one recovery", before + 1, passes)
             assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().complete)
+            host.stop()
+        }
+
+    @Test
+    fun one_walk_that_failed_goes_back_to_real_time_after_its_recovery() =
+        runTest {
+            val host = host()
+            host.start()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val before = passes
+
+            failWalks = true
+            host.refresh()
+            failWalks = false
+            assertFalse("${host.changes.first()}", host.changes.first().complete)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals("one recovery", before + 1, passes)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().complete)
+            host.stop()
+        }
+
+    @Test
+    fun a_walk_that_fails_at_each_pass_is_no_loop_and_never_real_time() =
+        runTest {
+            val host = host()
+            host.start()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val before = passes
+            failWalks = true
+            host.refresh()
+            repeat(60) { minute ->
+                advanceTimeBy(60_000)
+                runCurrent()
+                assertFalse("minute $minute: ${host.changes.first()}", host.changes.first().complete)
+            }
+            assertTrue("a pass at each 15 minutes, no more: ${passes - before}", passes - before in 4..5)
             host.stop()
         }
 

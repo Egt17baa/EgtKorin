@@ -2655,8 +2655,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Lo que la vigilancia no pudo saber nunca es «Tiempo real». En cada recorrido se comprueba, con la tabla del núcleo,
     que las carpetas vigiladas lo siguen estando: si esa tabla (o uno de los descriptores de inotify) no se puede leer
     tampoco al segundo intento, la vigilancia no es completa hasta que un recorrido la lea; no pide una recuperación, y
-    se vuelve a intentar en el de 15 min. Un fallo al tratar un evento, una carpeta nueva, un paso aplazado o la entrega
-    de un archivo cuenta como pérdida y pide una recuperación, como mucho una cada 15 min (reloj monótono): si falla
+    se vuelve a intentar en el de 15 min. Un fallo de un recorrido entero, o al tratar un evento, una carpeta nueva, un
+    paso aplazado o la entrega de un archivo cuenta como pérdida y pide una recuperación, como mucho una cada 15 min (reloj monótono): si falla
     otra vez dentro de ese tiempo, la recuperación queda debida, la vigilancia no es completa, y la pide el primer
     recorrido que llega después.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una

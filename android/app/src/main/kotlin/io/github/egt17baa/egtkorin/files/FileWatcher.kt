@@ -194,7 +194,8 @@ class FileWatcher(
 
     /**
      * A watch committed by this walk is of a folder nothing watched: the files written into it before were seen by no
-     * event, so a recovery scan is asked for ([askRecovery]).
+     * event, so a recovery scan is asked for ([askRecovery]). A walk that throws is a loss ([lossOf]): its folders may
+     * not be watched, and it is no clean one.
      */
     private fun refresh(askRecovery: Boolean) {
         if (!granted()) return
@@ -207,12 +208,16 @@ class FileWatcher(
                 drops to commits
             }
         var walked = false
+        // Kept if the walk then throws: the folders found deaf are no longer watched.
+        var deaf = false
         val added: Boolean
-        // Every folder believed watched is checked against the kernel, once per walk.
-        val deaf = crossCheck()
         try {
-            walkAll()
-            walked = true
+            lossIfFailed("walk") {
+                // Every folder believed watched is checked against the kernel, once per walk.
+                deaf = crossCheck()
+                walkAll()
+                walked = true
+            }
         } finally {
             added =
                 synchronized(lock) {
