@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -28,6 +29,7 @@ import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.toldOf
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -247,6 +249,38 @@ class QuarantineRightRowTest {
         val kept = QuarantineMessage.Kept("f1.apk", RestoreResult.Kept.OTHER)
         change { it.copy(busy = false, items = six.take(2), highlight = "f1", said = listOf(Said("f1", kept))) }
         rule.onNodeWithText("No restaurado", substring = true).assertIsDisplayed()
+    }
+
+    /** «Not deleted» is a card above every row: who confirmed sees it, and sees it again when it is the same. */
+    private fun failsInSight(alert: String?) {
+        show(QuarantineScreenState(loaded = true, items = six, highlight = alert))
+        repeat(2) {
+            list().performScrollToNode(hasText("f5.apk"))
+            list().performTouchInput { swipeUp() }
+            button("Borrar", "f5.apk").performClick()
+            inDialog("Borrar").performClick()
+            change { it.copy(busy = true) }
+            val answer = rule.onNodeWithText("No se pudo borrar", substring = true)
+            assertFalse("not before it is known", answer.isDisplayed())
+            change { it.copy(busy = false, said = listOf(Said("f5", QuarantineMessage.DeleteFailed("f5.apk")))) }
+            answer.assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun the_answer_to_a_delete_from_an_alert_comes_into_sight() = failsInSight("f5")
+
+    @Test
+    fun the_answer_to_a_delete_far_down_the_list_comes_into_sight() = failsInSight(null)
+
+    /** An answer about another file does not move who confirmed nothing. */
+    @Test
+    fun an_answer_that_nobody_here_asked_for_moves_nothing() {
+        show(QuarantineScreenState(loaded = true, items = six))
+        list().performScrollToNode(hasText("f5.apk"))
+        val before = top(rule.onNodeWithText("f5.apk"))
+        change { it.copy(said = listOf(Said("f1", QuarantineMessage.DeleteFailed("f1.apk")))) }
+        assertEquals(before, top(rule.onNodeWithText("f5.apk")), 0f)
     }
 
     @Test

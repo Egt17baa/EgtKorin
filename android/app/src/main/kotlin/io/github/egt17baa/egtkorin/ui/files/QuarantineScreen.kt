@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,18 +62,22 @@ fun QuarantineScreen(
     val row = state.items.indexOfFirst { it.id == state.highlight }
     val list = rememberLazyListState()
     val leave = followAlert(list, state, if (row < 0) null else cards.size + row)
+    val awaitAnswer = followAnswer(list, state)
     val onRow =
         QuarantineActions(
             onRestore = { id ->
                 leave()
+                awaitAnswer(id)
                 actions.onRestore(id)
             },
             onDelete = { id ->
                 leave()
+                awaitAnswer(id)
                 actions.onDelete(id)
             },
             onSaveAs = { id, name ->
                 leave()
+                awaitAnswer(id)
                 actions.onSaveAs(id, name)
             },
         )
@@ -83,7 +89,10 @@ fun QuarantineScreen(
     }
 }
 
-/** What is said above the rows, in order: one entry of the list each, so that a row's place in it can be told. */
+/**
+ * What is said above the rows, in order: one entry of the list each, so that a row's place in it can be told. The
+ * messages come after [CARDS_ABOVE_MESSAGES] of them.
+ */
 private fun cardsAbove(
     state: QuarantineScreenState,
     actions: QuarantineActions,
@@ -133,6 +142,36 @@ private fun followAlert(
     }
     return leave
 }
+
+/**
+ * Brings the answer to what the person confirmed into sight, once: it is a card above every row, and a failure that is
+ * not seen would pass for done. To be called with the file's id when they confirm; the answer is the first new one of
+ * that file. No other answer moves the list.
+ */
+@Composable
+private fun followAnswer(
+    list: LazyListState,
+    state: QuarantineScreenState,
+): (String) -> Unit {
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    // The same words can be said twice: which answer it is tells the new one, not what it says.
+    var older by remember { mutableStateOf<Said<QuarantineMessage>?>(null, referentialEqualityPolicy()) }
+    LaunchedEffect(state) {
+        val at = state.said.indexOfFirst { it.file == asked }
+        if (at >= 0 && state.said[at] !== older) {
+            asked = null
+            older = null
+            list.requestScrollToItem(CARDS_ABOVE_MESSAGES + at)
+        }
+    }
+    return { id ->
+        asked = id
+        older = state.said.firstOrNull { it.file == id }
+    }
+}
+
+/** The honest limit. */
+private const val CARDS_ABOVE_MESSAGES = 1
 
 @Composable
 private fun QuarantineRow(
