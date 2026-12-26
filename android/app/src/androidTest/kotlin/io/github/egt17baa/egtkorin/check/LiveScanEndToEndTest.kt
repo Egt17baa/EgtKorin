@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import android.Manifest
+import android.app.Instrumentation
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -13,6 +14,8 @@ import android.os.SystemClock
 import android.system.OsConstants
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -25,6 +28,7 @@ import io.github.egt17baa.egtkorin.files.WatchOwner
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
+import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.ui.check.CheckView
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import kotlinx.coroutines.flow.first
@@ -42,7 +46,9 @@ import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * «Escanear QR» with the camera, end to end (Plan 5c Task 24 Step 1c): the
@@ -160,34 +166,40 @@ class LiveScanEndToEndTest {
     }
 
     /**
-     * Home right after the tap on «Escanear QR» with the permission given, over a shared text: the capture is on top of
-     * the task and has no window yet. So that this is certain and not a race, `:scan` is started by an earlier scan and
-     * then stopped (SIGSTOP) until the image is read: it cannot make a window. Android is expected to draw no starting
-     * window for a process that runs (not measured). Logged and judged as the case above; a run where the
-     * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread», unless a
-     * text is seen.
+     * Home as soon as the tap on «Escanear QR», with the permission given, has launched the capture over a shared text:
+     * the capture is on top of the task and has no window yet. So that this is certain, `:scan` is started by an
+     * earlier scan and then stopped (SIGSTOP) until the image is read: it cannot make a window. Android is expected to
+     * draw no starting window for a process that runs (not measured). The launch is told from inside this process
+     * ([CaptureLaunch]), which gives the flag no more time than the app gave it. [TAPS] times in a row, because the
+     * image depends on what Android had applied by then, and one «no» could be luck. Logged and judged as the case
+     * above; a run where the capture was not launched and on top before Home, or `:scan` was not stopped all the time,
+     * measured nothing: «unread», unless a text is seen. Each run shares a text of its own.
      *
-     * Then the same with the flag taken off after the tap (`recents_thumbnail_uncovered`): a «yes» there shows that
-     * this scene can keep the text, so that the «no» of the case is the cover's. A «no» or an
-     * «unread» there is a warning, not a red: on that version the «no» of the case proves nothing about the cover. With
-     * no flag there to take off, the tap did not cover the screen, and that is a red. So is a step of it that fails,
-     * with the case already logged.
+     * Then the same with the flag taken off after the launch, and Home once two more frames were drawn without it
+     * (`recents_thumbnail_uncovered`): a «yes» there shows that this scene can keep the text, so that the «no» of the
+     * cases is the cover's. A «no» or an «unread» there is a warning, not a red: on that version the «no» of the cases
+     * proves nothing about the cover. With no flag there to take off, the tap did not cover the screen, and that is a
+     * red. So is a step of it that fails, with the cases already logged.
      */
     @Test
     fun recents_thumbnail_right_after_the_scan_tap() {
         phase(GRANTED)
-        val look = homeRightAfterTheScanTap()
-        // After it: opening the other app again also clears the task the capture was left in.
+        val looks = LinkedHashMap<String, ThumbnailLook>()
+        for (tap in 1..TAPS) {
+            looks["home_after_the_scan_tap_over_share_$tap"] = homeRightAfterTheScanTap("$TAP_TEXT-$tap")
+            // Opening the other app again clears the task the capture was left in.
+            ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = false)
+        }
         val control = ForeignApp.controlLook(ui, "after_the_scan_tap")
-        val judged = RecentsThumbnail.log(control, mapOf("home_after_the_scan_tap_over_share" to look))
-        val uncovered =
-            RecentsThumbnail.Uncovered("home_after_the_scan_tap", homeRightAfterTheScanTap(uncover = true))
+        val judged = RecentsThumbnail.log(control, looks)
+        val look = homeRightAfterTheScanTap("$TAP_TEXT-0", uncover = true)
+        val uncovered = RecentsThumbnail.Uncovered("home_after_the_scan_tap", look)
         // Leaves no capture behind for the next test.
         ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = false)
         RecentsThumbnail.logUncovered(uncovered)
         RecentsThumbnail.assertNothingSeen(judged)
         RecentsThumbnail.assertCoverWasThere(uncovered)
-        passed("measured with :scan stopped")
+        passed("measured $TAPS times with :scan stopped")
     }
 
     // ---- the row without a camera ----
@@ -517,10 +529,10 @@ class LiveScanEndToEndTest {
     private fun overAShare(
         frame: () -> RecentsThumbnail.Frame? = ::frameWithButtons,
         cover: () -> Unit,
-    ): ThumbnailLook = somethingOver(SHARE, cover, frame, ::openAShare)
+    ): ThumbnailLook = somethingOver(SHARE, cover, frame) { openAShare() }
 
-    private fun openAShare() {
-        ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
+    private fun openAShare(text: String = CheckEndToEndTest.LISTED) {
+        ForeignApp.open(ui, text, share = true)
         ui.awaitAnswer()
     }
 
@@ -546,7 +558,7 @@ class LiveScanEndToEndTest {
             ui.activePackage() != context.packageName && ui.activePackage().isNotEmpty()
         }
 
-    /** The picker over a share, without the flag that the tap put: taken off at once, before the picker is there. */
+    /** The picker over a share, without the flag that the tap put: taken off at once, before the picker is launched. */
     private fun pickerUncovered(): ThumbnailLook {
         var flagWasOn: Boolean? = null
         val look =
@@ -630,10 +642,70 @@ class LiveScanEndToEndTest {
     }
 
     /**
-     * The thumbnail of a share's task, Home pressed at once after the tap, with a `:scan` that cannot go on; with
-     * [uncover], without the flag that the tap put.
+     * The capture launched from [share], told from inside this process, where the app runs too. The monitor counts the
+     * call as it is made, before Android gets it; [share] is paused when Android has put what was launched on top of
+     * it. Only the two in that order are a launch: a pause for another reason has no call before it. Made before
+     * the tap; [remove] after the image.
      */
-    private fun homeRightAfterTheScanTap(uncover: Boolean = false): ThumbnailLook {
+    private inner class CaptureLaunch(
+        private val share: ShareActivity,
+    ) {
+        private val calls = Instrumentation.ActivityMonitor(ScanCaptureActivity::class.java.name, null, false)
+        private val paused = CountDownLatch(1)
+
+        @Volatile
+        private var calledBeforeThePause = false
+        private val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE && paused.count > 0) {
+                    calledBeforeThePause = calls.hits > 0
+                    paused.countDown()
+                }
+            }
+
+        init {
+            instrumentation.addMonitor(calls)
+            onMain { share.lifecycle.addObserver(observer) }
+        }
+
+        /** Waits for the pause; whether the capture was launched, and is on top since then. */
+        fun awaitOnTop(): Boolean = paused.await(LAUNCH_MS, TimeUnit.MILLISECONDS) && calledBeforeThePause
+
+        fun remove() {
+            instrumentation.removeMonitor(calls)
+            onMain { share.lifecycle.removeObserver(observer) }
+        }
+    }
+
+    /** Two frames of [activity] more, drawn and committed from now on; whether they came in time. */
+    private fun awaitTwoFrames(activity: ShareActivity): Boolean {
+        val left = CountDownLatch(2)
+        val frame =
+            object : Runnable {
+                override fun run() {
+                    left.countDown()
+                    if (left.count > 0) ask()
+                }
+
+                fun ask() {
+                    val decor = activity.window.decorView
+                    decor.viewTreeObserver.registerFrameCommitCallback(this)
+                    decor.invalidate()
+                }
+            }
+        onMain { frame.ask() }
+        return left.await(LAUNCH_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * The thumbnail of the task of a share of [text], Home pressed as soon as the tap has launched the capture, with a
+     * `:scan` that cannot go on; with [uncover], once the flag that the tap put was taken off and two frames were drawn
+     * without it.
+     */
+    private fun homeRightAfterTheScanTap(
+        text: String,
+        uncover: Boolean = false,
+    ): ThumbnailLook {
         val scan = idleScan()
         Process.sendSignal(scan, OsConstants.SIGSTOP)
         try {
@@ -641,26 +713,41 @@ class LiveScanEndToEndTest {
             var frame: RecentsThumbnail.Frame? = null
             var button: ScreenNode? = null
             ui.flow("a share with its answer") {
-                openAShare()
+                openAShare(text)
                 frame = frameWithButtons()
                 button = ui.nodes().firstOrNull { it.text == ui.string(R.string.check_qr_scan) }
             }
             val before = frame ?: return ThumbnailLook(null, BUTTONS_APART)
             val task = RecentsThumbnail.taskOf(SHARE)
+            val share = onMain { shares(Stage.RESUMED).single() }
+            val launch = CaptureLaunch(share)
             var tapped = false
+            var launched = false
             var flagWasOn = false
+            var drawn = true
             val look =
-                RecentsThumbnail.take(task, before) {
-                    tapped = button?.let(ui::clickNow) == true
-                    if (uncover) flagWasOn = uncoverShare()
+                try {
+                    RecentsThumbnail.take(task, before) {
+                        tapped = button?.let(ui::clickNow) == true
+                        launched = tapped && launch.awaitOnTop()
+                        if (uncover) {
+                            flagWasOn = uncoverShare()
+                            drawn = awaitTwoFrames(share)
+                        }
+                    }
+                } finally {
+                    launch.remove()
                 }
             val over = RecentsThumbnail.taskOf(CAPTURE)
             val state = stateOf(scan)
-            val heldBack = tapped && over == task && state == STOPPED
-            val told = "why=capture_not_held_back tapped=$tapped task=$task capture_in=$over scan=$state"
+            val heldBack = launched && drawn && over == task && state == STOPPED
+            val told =
+                "why=capture_not_held_back tapped=$tapped launched=$launched drawn=$drawn task=$task " +
+                    "capture_in=$over scan=$state"
             val why = told.takeUnless { heldBack }
             if (uncover) assertTrue("the scan button took no click: $look", tapped)
-            return if (uncover) look.uncovered(flagWasOn, why) else look.unless(why)
+            // With nothing launched the app has taken its flag off already: that is no tap without a cover.
+            return if (uncover) look.uncovered(flagWasOn || !launched, why) else look.unless(why)
         } finally {
             Process.sendSignal(scan, OsConstants.SIGCONT)
         }
@@ -765,6 +852,12 @@ class LiveScanEndToEndTest {
         val HOLDER_IN_A_TASK = Regex("Hist +#\\d+: .*CameraHolderActivity")
         const val CAPTURE = "ScanCaptureActivity"
         const val BUTTONS_APART = "why=buttons_not_together"
+
+        /** How many times in a row Home goes out right after the launch of the capture. */
+        const val TAPS = 5
+
+        /** What those runs share, each with an end of its own; no other case shares it. */
+        const val TAP_TEXT = "https://phishing-ejemplo.test/toque"
         const val READER_CASE = "process_text_app_over_share"
 
         /** The label of [ReaderActivity] in the test's manifest. */
@@ -783,6 +876,9 @@ class LiveScanEndToEndTest {
         /** With its package, as `dumpsys` writes it: other apps have a `MainActivity` too. */
         const val MAIN = "io.github.egt17baa.egtkorin/.MainActivity"
         const val HOLDER = "${CheckEndToEndTest.TEST_PACKAGE}/io.github.egt17baa.egtkorin.check.CameraHolderActivity"
+
+        /** For the capture to be launched, or two frames drawn: far over the second the app itself waits. */
+        const val LAUNCH_MS = 10_000L
         const val NO_DIALOG_MS = 4_000L
         const val HELD_MS = 4_000L
         const val RELEASE_MS = 2_000L
