@@ -160,11 +160,24 @@ class NativeFileScanEngine internal constructor(
 
     // --- Opening ---
 
-    override suspend fun open(source: FileSource.Path): OpenedFile =
-        withContext(Dispatchers.IO) {
-            val pfd = opening.openPath(source.file)
-            OpenedFile(pfd, identityOf(pfd), source.file.name, null)
+    @Suppress("TooGenericExceptionCaught") // Whatever ends the call, a file already open has no other owner.
+    override suspend fun open(source: FileSource.Path): OpenedFile {
+        // Kept here too: `withContext` throws, and drops the file, if the caller is cancelled while it is opened.
+        var opened: OpenedFile? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val pfd = opening.openPath(source.file)
+                OpenedFile(pfd, identityOf(pfd), source.file.name, null).also { opened = it }
+            }
+        } catch (e: Throwable) {
+            try {
+                opened?.close()
+            } catch (closing: IOException) {
+                safeLog("file scan: a file of a cancelled scan was not closed", closing)
+            }
+            throw e
         }
+    }
 
     override fun identity(file: OpenedFile): FileIdentity? = identityOf(file.pfd)
 

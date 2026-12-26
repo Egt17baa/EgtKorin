@@ -12,6 +12,9 @@ import io.github.egt17baa.egtkorin.core.NoFilterNative
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -603,6 +606,23 @@ class FileScanEngineTest {
         assertFalse(d.issues.toString(), "no_hash_list" in d.issues)
         assertEquals(listOf("unreadable"), d.issues)
     }
+
+    /** A scan cancelled as it opens a file: the engine is the only one that knows of the descriptor. */
+    @Test
+    fun file_opened_as_its_scan_is_cancelled_is_closed() =
+        runBlocking {
+            lateinit var scan: Job
+            identityOverride = { pfd ->
+                scan.cancel()
+                FileIdentity(1, 1, pfd.statSize, 0)
+            }
+            val source = FileSource.Path(file("a.bin", ByteArray(16)))
+            scan = launch(start = CoroutineStart.LAZY) { engine().open(source) }
+            scan.join()
+
+            assertTrue(scan.isCancelled)
+            assertFalse("still open", opened.single().fileDescriptor.valid())
+        }
 
     @Test
     fun engine_down_over_256mib_is_failed() {
