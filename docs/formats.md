@@ -1398,7 +1398,9 @@ Siempre estas claves, en este orden, y ninguna más:
     (`https://b.test,x.c.test`, `https://b.test @c.test`). Por eso se mira también el host que abriría un navegador:
     si es una dirección IP o acaba en un sufijo de la lista y no es el mismo sitio (host y puerto), tiene también su
     tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
-    `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto.
+    `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto. Si la dirección lleva una `@`, los blancos
+    de su final, el `+` entre ellos, no son del host, y se lee como sin ellos, también en un fragmento:
+    `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`.
   - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
     un usuario ni una duda, aunque un navegador al que se le dé el valor entero abra `c.test`. Los dos sitios tienen su
     tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.
@@ -1407,11 +1409,12 @@ Siempre estas claves, en este orden, y ninguna más:
     blanco (un espacio, un salto o el `+` de una consulta) y después una letra o una cifra. Si falta una, es una duda y
     lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Los blancos
     codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de
-    un puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Con un `+` justo detrás del
-    nombre no hay duda, pero tampoco tarjeta del sitio del correo. Quien lo escriba a propósito (`https://b.test Aviso
-    ana@c.test`) tiene un informe completo, con el nombre de su sitio en una tarjeta. Si el texto corta el nombre de detrás
-    de la `@` (`…ana%40c.test中.d.test`, o un punto o un guion en la línea siguiente), sigue siendo una duda, salvo que haya
-    un signo antes del salto (`…ana%40c.test)⏎.z.test`, en «Límites»).
+    un puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Un `+` al final, tampoco
+    (`…+ana%40c.test+`). Solo con un `+` y más texto pegado detrás del nombre (`…+ana%40c.test+hola`) no hay duda, pero
+    tampoco tarjeta del sitio del correo. Quien lo escriba a propósito (`https://b.test Aviso ana@c.test`) tiene un informe
+    completo, con el nombre de su sitio en una tarjeta. Si el texto corta el nombre de detrás de la `@`
+    (`…ana%40c.test中.d.test`, o un punto o un guion en la línea siguiente), sigue siendo una duda, salvo que haya un signo
+    antes del salto (`…ana%40c.test)⏎.z.test`, en «Límites»).
   - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
     algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
     ese corte, se lee además con lo que sigue, hasta el primer blanco: de
@@ -1499,7 +1502,10 @@ Siempre estas claves, en este orden, y ninguna más:
     Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
     lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin
     `/` es una duda si acaba en un nombre con dos puntos o más (`https://b.test+www.b.test`,
-    `https://b.test+con+tu+D.N.I.`): puede ser un host bajo `b.test`.
+    `https://b.test+con+tu+D.N.I.`): puede ser un host bajo `b.test`. Con un `+` al final y sin ninguna `@` no hay duda,
+    aunque no haya ningún blanco entre dos nombres: de `https%3A%2F%2Fb.test%0Ax.c.test+` o `https%3A%2F%2Fb.test👟x.c.test+`
+    solo sale `https://b.test`, el informe puede ser completo, y un navegador que tome ese `+` por un espacio abre un host
+    bajo `c.test`.
 - **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
   con UTS-46, como lee un navegador el host de un enlace. **Una mala noticia puede venir de cualquier
   lectura; una buena, solo del nombre entero.** Ni un escape válido (`%` y dos cifras hexadecimales) ni un

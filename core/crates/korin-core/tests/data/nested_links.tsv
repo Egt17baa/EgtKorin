@@ -125,3 +125,6 @@ N123	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20Escribe%20
 N124	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20tiendamar%40correo-libre.test%20%23rebajas	https://tiendamar.test tiendamar@correo-libre.test #rebajas	nomatch	nomatch
 N125	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20Escribe%20a%20tiendamar%40correo-libre.test%3A	https://tiendamar.test Escribe a tiendamar@correo-libre.test:	nomatch	nomatch
 N126	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test%20ana%40corto.test%20%23rebajas	https://tiendamar.test ana@corto.test #rebajas	caution shortener	caution shortener
+N127	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test+ana%40corto.test+	https://tiendamar.test ana@corto.test	caution shortener	caution shortener
+N128	share	https://chat.test/send?text=https%3A%2F%2Ftiendamar.test+ana%40corto.test+%23rebajas	https://tiendamar.test ana@corto.test #rebajas	caution shortener	caution shortener
+N129	share	https://chat.test/send?text=https%253A%252F%252Ftiendamar.test%2Bana%2540corto.test%2B	https://tiendamar.test ana@corto.test	caution shortener	caution shortener

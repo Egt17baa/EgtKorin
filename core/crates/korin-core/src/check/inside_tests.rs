@@ -747,6 +747,185 @@ fn a_mail_ends_at_the_blank_or_the_colon_after_it() {
     }
 }
 
+/// Values after `https%3A%2F%2F`, and the links that have them: in the query, in the fragment and after a `/`,
+/// escaped once and twice.
+fn links_with(value: &str, places: &[&str]) -> Vec<String> {
+    let once = format!("https%3A%2F%2F{value}");
+    let twice = once.replace('%', "%25").replace('+', "%2B");
+    let links = places
+        .iter()
+        .flat_map(|place| [&once, &twice].map(|value| format!("https://a.test/{place}{value}")));
+    links.collect()
+}
+
+/// A `+` at the end of an address with a user is a blank, and a browser drops it: the host before it is the one that
+/// opens.
+#[test]
+fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let report_of = |link: &str| [pasted(&lists, link), qr(&lists, link)];
+    let codes = |report: &CheckReport| -> Vec<String> {
+        let all = report.items.iter().flat_map(|item| &item.signals);
+        all.map(|signal| signal.code.code().to_string()).collect()
+    };
+    // An address in numbers after a user.
+    let ends = ["+", "+++", "%20+", "+%20", "%2B"];
+    let numbers = ["1.2.3.4", "1.2.3.4:8080", "[2001:db8::1]"];
+    for (host, end) in numbers
+        .iter()
+        .flat_map(|host| ends.iter().map(move |end| (host, end)))
+    {
+        for link in links_with(&format!("b.test+@{host}{end}"), &["r?u=", "#u=", ""]) {
+            for report in report_of(&link) {
+                let codes = codes(&report);
+                let has = |code: &str| codes.iter().any(|other| other == code);
+                assert!(has("ip_host") && has("userinfo"), "{link:?}: {report:#?}");
+                assert_eq!(report.level, Level::Caution, "{link:?}");
+                assert!(!report.complete(), "{link:?}");
+            }
+        }
+    }
+    // A name after a user, and a mail in the text.
+    for (value, has_user) in [
+        ("b.test+@{}+", true),
+        ("b.test+ana%40{}+", false),
+        ("b.test+ana%40{}+%23ofertas", false),
+    ] {
+        for (host, level, code) in [
+            ("d.test", Level::NoMatch, None),
+            ("phish.test", Level::Danger, Some("list_phishing")),
+        ] {
+            let level = if has_user && level == Level::NoMatch {
+                Level::Caution
+            } else {
+                level
+            };
+            // In a fragment the `+` before a mail is a sign, so it may be a user.
+            let places = if has_user {
+                ["r?u=", "#u="].as_slice()
+            } else {
+                &["r?u="]
+            };
+            for link in links_with(&value.replace("{}", host), places) {
+                for report in report_of(&link) {
+                    let opens = |item: &&crate::check::ItemReport| item.text.ends_with(host);
+                    let own = report
+                        .items
+                        .iter()
+                        .filter(|item| item.text != link)
+                        .find(opens);
+                    let own = own.unwrap_or_else(|| panic!("{link:?}: {report:#?}"));
+                    let codes: Vec<&str> = own.signals.iter().map(|s| s.code.code()).collect();
+                    assert_eq!(own.level, level, "{link:?}: {report:#?}");
+                    assert_eq!(codes.contains(&"userinfo"), has_user, "{link:?}");
+                    assert!(code.is_none_or(|code| codes.contains(&code)), "{link:?}");
+                    assert!(
+                        report
+                            .items
+                            .iter()
+                            .any(|item| item.text == "https://b.test")
+                    );
+                    let is_whole = !has_user && level != Level::Danger;
+                    assert_eq!(report.complete(), is_whole, "{link:?}: {report:#?}");
+                }
+            }
+        }
+    }
+    // A name with a `+` in it is a doubt, and has no card.
+    for (value, of_text) in [
+        ("b.test+@c%2Bx.{}+", Some("https://b.test")),
+        // Its `@` is there one time later.
+        ("b.test%2540c%2Bx.{}+", None),
+    ] {
+        for link in links_with(&value.replace("{}", "d.test"), &["r?u=", "#u="]) {
+            for report in report_of(&link) {
+                let expected = of_text.map(|text| (text, Level::NoMatch, vec![]));
+                assert_eq!(cards(&report), Vec::from_iter(expected), "{link:?}");
+                assert!(!report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+        for link in links_with(&value.replace("{}", "phish.test"), &["r?u=", "#u="]) {
+            for report in report_of(&link) {
+                assert!(!report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
+}
+
+/// With a blank at its end a value with a user says the same as without it.
+#[test]
+fn a_blank_at_the_end_of_an_address_changes_nothing() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let says = |report: &CheckReport| {
+        let cards = cards(report).into_iter();
+        let mut cards: Vec<String> = cards.map(|card| format!("{card:?}")).collect();
+        cards.sort();
+        (
+            report.level,
+            report.complete(),
+            report.issues.clone(),
+            cards,
+        )
+    };
+    let users = ["b.test+@", "b.test%20ana%40", "b.test%2B@", "b.test,ana@"];
+    let others = ["b.test%2540", "b.test%2F@", "1.2.3.5+@", "b.test%0A@"];
+    let hosts = [
+        "c.test",
+        "c.test.",
+        "d.co.uk",
+        "1.2.3.4",
+        "[2001:db8::1]:8443",
+        "c%2Bx.d.test",
+        "x.phish.test",
+        "tienda",
+        "c.nuevo",
+    ];
+    let before = users.iter().chain(&others);
+    for value in before.flat_map(|before| hosts.map(|host| format!("{before}{host}"))) {
+        // An escape at the end is read one time more, as the one of a space.
+        for (end, same) in [("+", ""), ("+++", ""), ("%20+", "%20"), ("%2B", "%20")] {
+            let places = ["r?u=", "#u=", ""];
+            let with = links_with(&format!("{value}{end}"), &places);
+            let without = links_with(&format!("{value}{same}"), &places);
+            for (with, without) in with.iter().zip(&without) {
+                for read in [pasted, qr] {
+                    let (one, other) = (read(&lists, with), read(&lists, without));
+                    assert_eq!(says(&one), says(&other), "{with:?}");
+                }
+            }
+        }
+    }
+}
+
+/// These are the words of a text, and a `+` at their end gives no doubt. The last three are two names with no blank
+/// between them, which a browser reads as one: with no `@` before it, that `+` hides it.
+#[test]
+fn a_blank_at_the_end_of_a_text_with_no_user_is_no_doubt() {
+    let clean = lists(&[], MatchKind::Exact);
+    for value in [
+        "b.test+",
+        "b.test%0AHola+",
+        "b.test+@tienda+",
+        "b.test+con+tu+D.N.I.+",
+        "b.test+hola+www.c.test+",
+        "b.test+@c.test+hola+",
+        "b.test+Tel.+600.111.222+",
+        "b.test+desde+12.50+",
+        "b.test+hasta+el+12.09.2026+",
+        "b.test%0Awww.d.test+",
+        "b.test%F0%9F%91%9Fwww.d.test+",
+        "b.test%0Ay%2Bz.d.test+",
+    ] {
+        for link in links_with(value, &["r?u=", "#u=", ""]) {
+            for report in [pasted(&clean, &link), qr(&clean, &link)] {
+                let of_b = ("https://b.test", Level::NoMatch, vec![]);
+                assert_eq!(cards(&report), [of_b], "{link:?}");
+                assert!(report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
+}
+
 /// What may hide where the link goes is still told: nothing that a person writes is before the `@`, or what is after
 /// it is no name of a site.
 #[test]

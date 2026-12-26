@@ -429,6 +429,13 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
         let is_long = reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES;
         let short = is_long.then(|| without_dropped(authority));
         let authority = short.as_deref().unwrap_or(authority);
+        // The blanks at its end are no part of the host, and a `+` may be one also in a fragment, if a page reads it as
+        // a query: `https://b.example @c.example+`. With no `@` it stays: what is before is the text of who shares.
+        let authority = if authority.contains('@') {
+            authority.trim_end_matches(is_blank)
+        } else {
+            authority
+        };
         let mut signs = authority.match_indices('%');
         let is_escaped =
             signs.any(|(at, _)| escape_len(authority.get(at..).unwrap_or("")).is_some());
@@ -642,7 +649,7 @@ fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
     })
 }
 
-/// A blank at the start of a value. The `+` of a query is one.
+/// A blank at the start of a value, or at the end of its host. The `+` of a query is one.
 fn is_blank(c: char) -> bool {
     c <= ' ' || c == '+'
 }

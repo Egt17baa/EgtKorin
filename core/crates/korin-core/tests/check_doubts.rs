@@ -2042,3 +2042,31 @@ fn a_long_link_with_a_cut_host_is_never_clean() {
         }
     }
 }
+
+/// A `+` at the end of an address inside a link is a blank: a shortener before it is still told, after a user, in a
+/// mail and before more text, escaped once and twice.
+#[test]
+fn a_shortener_with_a_blank_after_it_inside_a_link_is_told() {
+    let lists = lists_with_shortener("corto.test");
+    for (value, is_user) in [
+        ("b.test+@corto.test+", true),
+        ("b.test+ana%40corto.test+", false),
+        ("b.test+ana%40corto.test+%23ofertas", false),
+    ] {
+        let once = format!("https%3A%2F%2F{value}");
+        let twice = once.replace('%', "%25").replace('+', "%2B");
+        for value in [once, twice] {
+            let link = format!("https://a.test/r?u={value}");
+            for report in [text(&lists, &link), qr(&lists, &link)] {
+                assert_eq!(report.level, Caution, "{link:?}: {report:#?}");
+                assert_eq!(report.complete(), !is_user, "{link:?}");
+                let mut items = report.items.iter();
+                let own = items.find(|item| item.text == "https://corto.test");
+                let own = own.expect("a card of the shortener");
+                let codes: Vec<&str> = own.signals.iter().map(|s| s.code.code()).collect();
+                assert!(codes.contains(&"shortener"), "{link:?}: {codes:?}");
+                assert_eq!(codes.contains(&"userinfo"), is_user, "{link:?}");
+            }
+        }
+    }
+}
