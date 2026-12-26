@@ -2,11 +2,14 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import android.app.Activity
 import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,6 +35,7 @@ import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
 import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
+import io.github.egt17baa.egtkorin.ui.check.RecentsScreenshotShadow
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -42,16 +46,19 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 
 /** No `MainActivity` and no `AppGraph` (decisions D5): the real navigation over view models on fakes. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "es")
+@Config(sdk = [35], qualifiers = "es", shadows = [RecentsScreenshotShadow::class])
 class AppContentTest {
     @get:Rule
     val rule = createComposeRule()
@@ -112,6 +119,7 @@ class AppContentTest {
             dispatcher = Dispatchers.Unconfined,
         )
     private var systemBack: OnBackPressedDispatcher? = null
+    private var activity: Activity? = null
     private val scans = mutableListOf<Pair<List<String>, Boolean>>()
     private val owner = TestLifecycleOwner()
     private val gate =
@@ -138,6 +146,7 @@ class AppContentTest {
                 liveQrScan = { ZxingLiveQrScan() },
             )
         rule.setContent {
+            activity = LocalActivity.current
             systemBack = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, SystemScreenUi({}))
@@ -240,6 +249,69 @@ class AppContentTest {
     @Test
     fun `the system's back leaves a check that is still at work`() =
         leavesTheCheck { rule.runOnUiThread { checkNotNull(systemBack).onBackPressed() } }
+
+    /** What Android was last told of the image of this activity for the recents; null: nothing. */
+    private fun recentsImage(): Boolean? {
+        val shadow = Shadow.extract<RecentsScreenshotShadow>(checkNotNull(activity))
+        return shadow.recentsScreenshot
+    }
+
+    private fun openTheCheck() {
+        rule.onNodeWithText("Comprobar enlace, mensaje o QR", substring = true).performScrollTo().performClick()
+    }
+
+    private fun leaveAndComeBack() {
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `no image of the checker for the recents, from its first frame`() {
+        show()
+        assertNotEquals("the other screens have theirs", false, recentsImage())
+
+        val card = rule.onNodeWithText("Comprobar enlace, mensaje o QR", substring = true).performScrollTo()
+        rule.mainClock.autoAdvance = false
+        card.performClick()
+        var frames = 0
+        while (rule.onAllNodesWithText("Pegar").fetchSemanticsNodes().isEmpty()) {
+            assertTrue("the checker was not shown", frames++ < 20)
+            rule.mainClock.advanceTimeByFrame()
+        }
+        assertEquals(false, recentsImage())
+    }
+
+    @Test
+    fun `coming back to the checker leaves it with no image for the recents`() {
+        show()
+        openTheCheck()
+        leaveAndComeBack()
+        assertEquals(false, recentsImage())
+    }
+
+    /** What is on the screen may still be the checker's last frame: it is back with the next start only. */
+    @Test
+    fun `leaving the checker does not give the image back until the next start with another screen`() {
+        show()
+        openTheCheck()
+        rule.waitForIdle()
+        tapBack()
+        rule.waitForIdle()
+        rule.onNodeWithText("Inicio").assertExists()
+        assertEquals("just left", false, recentsImage())
+
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        assertEquals("a pause is not a start", false, recentsImage())
+
+        leaveAndComeBack()
+        assertEquals(true, recentsImage())
+
+        openTheCheck()
+        rule.waitForIdle()
+        assertEquals("and entered again", false, recentsImage())
+    }
 
     private fun tapBack() {
         rule.onNodeWithText("Atrás", substring = true).performClick()

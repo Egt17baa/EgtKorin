@@ -5,7 +5,14 @@ package io.github.egt17baa.egtkorin.ui.check
 import android.app.Activity
 import android.app.Application
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.EgtKorinApplication
@@ -54,3 +61,22 @@ internal object CheckEntry {
  * the checked text and its verdict (review of Task 23, I1).
  */
 internal fun Activity.keepOutOfRecentsThumbnail() = setRecentsScreenshotEnabled(false)
+
+/**
+ * The same for the app's own checker: no image of this activity for the recents from the frame that shows it
+ * ([checker]). Leaving the checker does not give it back: Android could take it with the checker's last frame still on
+ * the screen. The next start with another screen does. Placed over all the screens, so that going from one to another
+ * is not a start.
+ */
+@Composable
+internal fun RecentsImage(checker: Boolean) {
+    val activity = LocalActivity.current
+    val shown by rememberUpdatedState(checker)
+    DisposableEffect(activity, checker) {
+        if (checker) activity?.keepOutOfRecentsThumbnail()
+        onDispose {}
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (!shown) activity?.setRecentsScreenshotEnabled(true)
+    }
+}

@@ -11,7 +11,10 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.filter.DnsClient
@@ -276,7 +279,9 @@ class CheckEndToEndTest {
      * Task 23's emulator row (a): what the recents thumbnail keeps of another app's task after «Comprobar con EgtKorin»
      * and after a share. Measured and logged (`recents_thumbnail case=…`), with the other app's own thumbnail as the
      * control: without its text seen there, a «no» of the others is «unread». An «unread» fails, and so does a «yes»
-     * whatever the control says: the app keeps both screens out of the thumbnail.
+     * whatever the control says: the app keeps both screens out of the thumbnail. The app's own checker, in the app's
+     * own task, is a case too; it is then measured again with the image given back to Android on purpose
+     * (`recents_thumbnail_uncovered`), which only says whether this version shows the text.
      */
     @Test
     fun recents_thumbnail_after_an_entry() {
@@ -292,11 +297,33 @@ class CheckEndToEndTest {
             ui.awaitAnswer()
         }
         looks["share"] = lookAt(ShareActivity::class.java.simpleName)
-        RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, looks))
+        looks[OWN_CHECKER] = ownChecker()
+        val judged = RecentsThumbnail.log(control, looks)
+        RecentsThumbnail.logUncovered(RecentsThumbnail.Uncovered(OWN_CHECKER, ownChecker(uncover = true)))
+        RecentsThumbnail.assertNothingSeen(judged)
         passed("measured ${looks.keys}")
     }
 
     // ---- steps ----
+
+    /** The app's own checker with an answer; [uncover]: with the image for the recents allowed again by the test. */
+    private fun ownChecker(uncover: Boolean = false): ThumbnailLook {
+        ui.flow("the app's own checker") {
+            ui.openChecker()
+            ui.check(LISTED)
+        }
+        if (uncover) {
+            instrumentation.runOnMainSync {
+                ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>()
+                    .single()
+                    .setRecentsScreenshotEnabled(true)
+            }
+        }
+        return lookAt(MainActivity::class.java.simpleName)
+    }
 
     private fun lookAt(activity: String): ThumbnailLook =
         RecentsThumbnail.take(RecentsThumbnail.taskOf(activity), RecentsThumbnail.frame(ui))
@@ -461,6 +488,7 @@ class CheckEndToEndTest {
                 "Incidencia en la entrega de su paquete por falta de datos. " +
                 "Actualice para poder realizar el reenvio: https://corto.test/{parecido}-ejemplo\n"
 
+        const val OWN_CHECKER = "own_checker"
         const val CLIENT_PORT = 42_100
         const val SEEN_HEX = 32
         const val RCODE_BYTE = 3

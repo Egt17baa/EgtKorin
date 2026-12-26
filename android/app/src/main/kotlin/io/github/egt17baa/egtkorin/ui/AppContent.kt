@@ -33,6 +33,7 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.check.LeavableCheckRoute
+import io.github.egt17baa.egtkorin.ui.check.RecentsImage
 import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
 import io.github.egt17baa.egtkorin.ui.home.HomeActions
 import io.github.egt17baa.egtkorin.ui.home.HomeNotice
@@ -75,6 +76,7 @@ fun AppContent(
         AppNavigation { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
             FollowFileRequests(fileRequests, navigate)
+            RecentsImage(checker = screen.route == Route.Check)
             when (screen.route) {
                 Route.Home -> {
                     val pick = rememberPickFiles(models.picked, navigate)

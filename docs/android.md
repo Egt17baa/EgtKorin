@@ -720,7 +720,9 @@ Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre de
 texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
 no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
 `setRecentsScreenshotEnabled(false)`: el sistema no hace captura de la pantalla para Recientes, así que la miniatura no
-enseña ni guarda en disco el texto comprobado ni el veredicto. Eso vale mientras la actividad de arriba es la del
+enseña ni guarda en disco el texto comprobado ni el veredicto. La pantalla propia de la app hace lo mismo en su tarea:
+`MainActivity` lo pide al entrar en el comprobador, en el mismo fotograma, y no lo quita al salir de él, sino la próxima
+vez que la app vuelve a primer plano con otra pantalla. Eso vale mientras la actividad de arriba es la del
 comprobador. Deja de serlo cuando otra ventana se pone encima: el diálogo del permiso de cámara, que es del sistema; la
 captura, que no tiene ventana hasta que arranca `:scan`; el selector de fotos; o la app que se elige en la barra de una
 selección del campo de texto (`PROCESS_TEXT`, que Compose abre por su cuenta). Por eso esos cuatro lanzamientos pasan por
@@ -1524,6 +1526,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **QR de enlace fabricado, leído con la cámara** → enseña el enlace leído y el resultado de su dominio.
 - **QR de wifi fabricado, leído con la cámara** → dice que es una red wifi y no enseña la contraseña.
 - **Negar el permiso de cámara** → sale la frase que lo explica y «Elegir imagen con QR».
+- **Recientes desde el comprobador de la app**: con un texto comprobado, abrir Recientes → la miniatura no enseña el texto
+  ni el resultado.
 - **Recientes con la pregunta del permiso de cámara abierta**: con un texto comprobado, tocar «Escanear QR», no
   responder y abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde
   «Comprobar con EgtKorin» y desde la app; después, responder → la captura de pantalla del resultado vuelve a funcionar.
@@ -3395,6 +3399,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   (`process_text_app_over_share`) selecciona el texto del campo y elige en su barra una app de la APK de pruebas
   (`ReaderActivity`), con la ventana transparente para que se vea lo que tiene debajo: con una opaca no habría nada que
   medir. La entrada de la barra se ejecuta desde la prueba, sin tocar la pantalla.
+- **El comprobador de la app** (`own_checker`) se mide con un texto comprobado, y otra vez devolviendo a Android a
+  propósito el permiso para hacer la imagen: ese segundo caso solo dice si esa versión enseña el texto.
 - **Sin la protección** (`recents_thumbnail_uncovered case=… says=…`). El selector de fotos, la app de la selección y el
   toque de «Escanear QR» se repiten en todas las filas quitando la bandera a propósito justo después del toque, durante
   la espera de la propia app, así que lo que se abre se abre sin ella. El último se intenta hasta cinco veces y para en

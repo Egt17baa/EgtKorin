@@ -1548,6 +1548,7 @@ jobs:
             nothing_persisted_after_check memory_of_one_check_is_bounded screen_reads_in_order_with_named_controls \
             recents_thumbnail_after_an_entry
           checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'
+          checker_measure 'recents_thumbnail_uncovered case=.*' 'shows_text=(no|unread)'
           checker_measure 'peak_kib=.*' 'nothing is marked here'
           checker_measure 'platform_lookups=[a-z0-9]+' 'nothing is marked here'
           e2e_run "QR of an image end to end (Plan 5c Task 24)" "$qr_test" -e e2eListsKey "$lists_key"
