@@ -6,11 +6,12 @@
 //! fuzz targets read any name in any frame. The whole sweep is `#[ignore]`d and runs in release in
 //! `core.yml`; a part of it runs always.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use korin_core::check::{
-    CheckLimits, CheckLists, CheckReport, IssueCode, Level, check_qr, check_text, parse_host,
+    CheckLimits, CheckLists, CheckReport, HostKind, IssueCode, Level, check_qr, check_text,
+    parse_host,
 };
 use korin_core::filter::MatchKind;
 
@@ -731,4 +732,171 @@ fn no_reading_is_missed_about_mixed_names() {
         assert_agrees(name);
     }
     assert_no_faults(&found);
+}
+
+// --- The host that a browser opens for an address inside a link ----------------------------------
+
+/// `text` with its `%XX` read once.
+fn read_once(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.as_bytes();
+    while let Some((&first, rest)) = bytes.split_first() {
+        let code = rest.get(..2).filter(|_| first == b'%');
+        let code = code.and_then(|code| std::str::from_utf8(code).ok());
+        let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+        out.push(code.unwrap_or(first));
+        bytes = if code.is_some() { &rest[2..] } else { rest };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What `value` may say to the page that has it, read up to three times: each time a `+` is a sign, or a blank as
+/// in a form. A page reads its query like that, and may read its fragment too.
+fn readings_of(value: &str) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    let mut last = vec![value.to_string()];
+    for _ in 0..3 {
+        let next = last
+            .iter()
+            .flat_map(|text| [text.clone(), text.replace('+', " ")]);
+        last = next.map(|text| read_once(&text)).collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+/// The host, as written, that a browser opens for `text`, if it is a whole address: the blanks around it and the
+/// breaks in it are dropped, and the host is after the last `@`.
+fn opened_by(text: &str) -> Option<String> {
+    let text = text.trim_matches(|c| c <= ' ').replace(is_a_break, "");
+    let rest = text.strip_prefix("https://")?;
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    let port = host.rfind(':').filter(|at| !host[*at..].contains(']'));
+    let (host, port) = host.split_at(port.unwrap_or(host.len()));
+    let is_port = port.chars().skip(1).all(|c| c.is_ascii_digit());
+    is_port.then(|| host.to_string())
+}
+
+fn is_a_break(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
+}
+
+/// `value` has a `+` at the end of its host and no user: the check takes what is before for the text of who shares,
+/// also if no blank is in it (`b.test\u{1F45F}www.c.test+`). `docs/formats.md` says so.
+fn is_known_limit(value: &str) -> bool {
+    let signs = (0..3).fold(value.to_string(), |text, _| read_once(&text));
+    let rest = signs.strip_prefix("https://").unwrap_or(&signs);
+    let authority = rest.split(['/', '\\', '?', '#']).next();
+    let authority = authority.unwrap_or_default().trim_end_matches(' ');
+    authority.ends_with('+') && !authority.contains('@')
+}
+
+/// A complete report about `link` does not say the host that opens for `value`, the one that `link` has inside. Only
+/// a host that somebody can have is asked: an IP address, or a name under a suffix of the list; also one that the
+/// check cannot read, if it only has a sign below that name.
+fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> {
+    if !report.complete() {
+        return None;
+    }
+    let known = |host: &str| {
+        let host = parse_host(host).ok()?;
+        let has_suffix = host.ascii.trim_end_matches('.').ends_with(".test");
+        (host.kind != HostKind::Domain || has_suffix).then_some(host.ascii)
+    };
+    if is_known_limit(value) {
+        return None;
+    }
+    let is_said = |host: &String| {
+        let mut items = report.items.iter();
+        items.any(|item| item.text != link && item.host.as_ref() == Some(host))
+    };
+    readings_of(value).iter().find_map(|text| {
+        let host = opened_by(text)?;
+        let Some(ascii) = known(&host) else {
+            // No host has a blank, a bracket or an `@` that is escaped.
+            if host.contains([' ', '[', ']', '%']) {
+                return None;
+            }
+            let below = host.split_once('.').and_then(|(_, name)| known(name));
+            let is_name = below.is_some_and(|name| name.trim_end_matches('.').ends_with(".test"));
+            return is_name.then_some(host);
+        };
+        (!is_said(&ascii)).then_some(ascii)
+    })
+}
+
+/// `count` addresses inside a link, in its query and in its fragment, made of a site, what may be between it and
+/// another host, that host, and blanks at the end. Gives the hosts that open and that a complete report hides.
+fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
+    const SITES: [&str; 5] = ["", "b.test", "www.b.test", "1.2.3.5", "tienda"];
+    const BETWEEN: [&str; 15] = [
+        "+@",
+        "%20@",
+        "+ana%40",
+        "%20Pedidos%3A%20ana@",
+        "%2B@",
+        "%2Cana@",
+        "%0Aana%40",
+        "%2F@",
+        "%2540",
+        ":80@",
+        "%0A",
+        "%F0%9F%91%9F",
+        ",",
+        "+hola+",
+        "+con+tu+",
+    ];
+    const HOSTS: [&str; 10] = [
+        "c.test",
+        "www.c.test",
+        "c.test.",
+        "1.2.3.4",
+        "1.2.3.4:8080",
+        "[2001:db8::1]",
+        "0x7f.1",
+        "c%2Bx.d.test",
+        "%C3%B1u.test",
+        "x.c.test%0Awww.d.test",
+    ];
+    const ENDS: [&str; 8] = ["", "+", "+++", "+%20", "%20+", "%2B", "%20", "+%23hola"];
+    let clean = lists([]);
+    let mut state = seed;
+    let mut pick = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 16) as usize % below
+    };
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let mut value = SITES[pick(SITES.len())].to_string();
+        for _ in 0..pick(3) {
+            value += BETWEEN[pick(BETWEEN.len())];
+            value += HOSTS[pick(HOSTS.len())];
+        }
+        value = format!("https%3A%2F%2F{value}{}", ENDS[pick(ENDS.len())]);
+        if pick(3) == 0 {
+            value = value.replace('%', "%25").replace('+', "%2B");
+        }
+        let place = ["?u=", "?x=1&u=", "#u=", "#"][pick(4)];
+        let link = format!("https://banco.test/r{place}{value}");
+        let as_code = check_qr(
+            &clean,
+            &link,
+            Instant::now() + Duration::from_secs(600),
+            &CheckLimits::default(),
+        );
+        for report in [check(&clean, &link), as_code.expect("a short code")] {
+            if let Some(host) = hidden_host(&link, &value, &report) {
+                found.push(format!("{host} in {link:?}"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn no_complete_report_hides_a_host_inside_a_link() {
+    assert_no_faults(&hosts_inside_a_link(5_000, 20_261_225));
 }

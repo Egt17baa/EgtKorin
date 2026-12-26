@@ -671,7 +671,7 @@ const NAMES: [(&str, &[&str]); 4] = [
 ];
 
 /// Where a name may be in a text, and in a QR code.
-const TEXTS: [&str; 15] = [
+const TEXTS: [&str; 17] = [
     "{}",
     "hola{}hola",
     "Entra en {}, hoy",
@@ -686,6 +686,8 @@ const TEXTS: [&str; 15] = [
     "https://tienda.test/a?b={}&c=1",
     "https://tienda.test/?{}",
     "https://tienda.test/a#{}",
+    "https://tienda.test/a?b=https%3A%2F%2F{}+",
+    "https://tienda.test/a?b=https%3A%2F%2Fbanco.test+@{}+",
     "Hola...{}...hola",
 ];
 const CODES: [&str; 40] = [
@@ -945,7 +947,43 @@ fn every_place_of_a_listed_name(whole: bool) {
         &|| beside_a_listed_name(whole),
         &|| every_sign_in_turns(whole),
         &|| every_place_and_code(whole),
+        &every_end_inside_a_link,
     ]);
+}
+
+/// The host of an address inside a link ends before the blanks at its end, and a `+` is one: with a listed name
+/// there the result is «Peligro», not only a doubt.
+fn every_end_inside_a_link() {
+    let names = NAMES.map(|(name, _)| parse_host(name).expect("a host").ascii);
+    let listed = lists(&names.each_ref().map(String::as_str), MatchKind::Exact);
+    let opens = |name: &&str| parse_host(name).is_ok_and(|host| names.contains(&host.ascii));
+    let (mut count, mut missed) = (0, Vec::new());
+    for name in every_writing().into_iter().filter(opens) {
+        let name = encoded(name, Code::Percent, || !name.is_ascii());
+        for before in ["", "banco.test+@", "banco.test+ana%40", "banco.test,ana@"] {
+            for end in ["", "+", "+++", "+%20", "%20+", "%2B", "+%23hola", "%2B/a"] {
+                let once = format!("https%3A%2F%2F{before}{name}{end}");
+                let twice = once.replace('%', "%25").replace('+', "%2B");
+                for value in [once, twice] {
+                    for place in ["?b=", "#b=", "b/"] {
+                        let link = format!("https://tienda.test/{place}{value}");
+                        for report in [pasted(&listed, &link), qr(&listed, &link)] {
+                            count += 1;
+                            if report.level != Level::Danger {
+                                missed.push(link.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "every end inside a link: {count} checks, {} missed",
+        missed.len()
+    );
+    let shown = missed.iter().take(40).collect::<Vec<_>>();
+    assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
 }
 
 fn beside_a_listed_name(whole: bool) {
