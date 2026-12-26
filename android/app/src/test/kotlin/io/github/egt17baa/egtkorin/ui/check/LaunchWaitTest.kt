@@ -161,6 +161,24 @@ class LaunchWaitTest : CoveredScreens() {
             controller.pause().stop().destroy()
         }
 
+    /** The limit counts from the last tap: the one of a tap that a pause ended does not cut the next one's wait. */
+    @Test
+    fun the_limit_of_an_ended_tap_does_not_end_the_next_one() =
+        eachTapped { case, door, controller, _ ->
+            val first = tappedAt
+            afterMs(LIMIT_MS / 2)
+            controller.underTheDialog()
+            controller.inFrontAgain()
+            tapWithNoFrame(door.button)
+            assertTrue("$case: tapped again", secure(controller.get()))
+            afterMs(first + LIMIT_MS + SLACK_MS - SystemClock.uptimeMillis())
+            assertTrue("$case: the first limit is over", secure(controller.get()))
+            assertSaid(case, null)
+            twoFrames()
+            assertEquals(case, listOf(door.launched), launchedBy(controller.get()))
+            controller.pause().stop().destroy()
+        }
+
     /** A rotation, or the end of the process: the new screen has nothing on top and nothing left to launch. */
     @Test
     fun recreated_meanwhile_launches_nothing_and_has_no_flag() {

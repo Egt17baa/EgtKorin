@@ -182,7 +182,7 @@ class CheckScreenCameraTest {
     }
 
     @Test
-    fun granted_camera_launches_the_scanner_at_once() {
+    fun granted_camera_launches_the_scanner_with_no_question() {
         withCamera(true)
         shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
         route(fakes.vm())

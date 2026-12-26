@@ -373,6 +373,26 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
+    /** [LaunchCover] alone: a focus that was back before the start leaves nothing for a later [LaunchCover.inFront]. */
+    @Test
+    fun a_focus_back_before_the_start_does_not_count_as_lost_after_it() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        front = activity
+        val cover = LaunchCover(activity.window, activity.lifecycle)
+        var started = 0
+        assertTrue(cover.begin())
+        cover.launch(answers = false) { started++ }
+        cover.focusLost()
+        cover.inFront()
+        twoFrames()
+        assertEquals(1, started)
+        cover.inFront()
+        assertTrue("not its way back", secure(activity))
+        cover.focusLost()
+        cover.inFront()
+        assertFalse("its way back", secure(activity))
+    }
+
     private companion object {
         /** From the left edge of the field, in pixels: over its text. */
         const val INSIDE_THE_TEXT = 80f

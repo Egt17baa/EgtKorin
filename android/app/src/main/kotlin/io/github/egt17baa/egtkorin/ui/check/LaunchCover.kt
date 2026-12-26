@@ -215,9 +215,10 @@ internal class LaunchCover(
 }
 
 /**
- * `FLAG_SECURE` on [window], and when Android goes by it. Putting it only changes this process's copy of the window's
- * attributes: the next frame takes it to the window manager, which applies it to what is on the screen in the pass
- * after that one. So it is in ([isIn], and [whenIn] is called) once two frames were committed with it.
+ * `FLAG_SECURE` on [window], and when Android is expected to go by it. Putting it only changes this process's copy of
+ * the window's attributes: the next frame sends it to the window manager, which applies it to what is on the screen in
+ * a later pass. Android tells nobody when it has. Two frames committed with it are expected to be enough, and then it
+ * counts as in ([isIn], and [whenIn] is called); the emulator test measures whether they are, five times in a row.
  */
 private class SecureFlag(
     private val window: Window?,
