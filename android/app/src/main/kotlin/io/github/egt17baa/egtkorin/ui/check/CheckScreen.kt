@@ -217,12 +217,20 @@ private fun ImageNotRead(read: QrRead) {
     }
 }
 
-/** Always on screen (spec §2.4): what EgtKorin can and cannot recognise, and the phishing list's scope. */
+/**
+ * Always on screen (spec §2.4): what EgtKorin can and cannot recognise, and the phishing list's scope; then, in a card
+ * of their own, so that no text is taller than a small screen with the largest letter, what it understands of a message
+ * and that the site that opens may be another.
+ */
 @Composable
 private fun HonestLimit() {
     GlassCard {
         Body(stringResource(R.string.check_honest_limit), GlassLevel.Subtle)
         Body(stringResource(R.string.lists_phishing_scope), GlassLevel.Subtle)
+    }
+    GlassCard {
+        Body(stringResource(R.string.check_limit_messages), GlassLevel.Subtle)
+        Body(stringResource(R.string.check_limit_site), GlassLevel.Subtle)
     }
 }
 
@@ -275,7 +283,7 @@ private fun Heading(
  * What the QR held (N-1): beside the heading, as text, never a link. Shown raw only as [CheckTexts.showsRawContent]
  * says, from the engine's `qr.redacted`, which follows its `WIFI` marker (`is_skipped` in
  * core/crates/korin-core/src/check/qr.rs; docs/formats.md, «marca `WIFI`»): a wifi's raw content never (its password).
- * Without a word from the engine (no [qr]) nothing of it is shown.
+ * Without a word from the engine (no [qr]) nothing of it is shown. Under it, that it may not be the code meant.
  */
 @Composable
 private fun ContentRead(
@@ -286,11 +294,13 @@ private fun ContentRead(
         CheckTexts.showsRawContent(qr) -> {
             Label(stringResource(R.string.check_content_read))
             Body(CheckTexts.untrusted(content, keepLines = true), GlassLevel.Medium)
+            Body(stringResource(R.string.check_qr_one_read), GlassLevel.Medium)
         }
 
         qr != null -> {
             Label(stringResource(R.string.check_content_read))
             Body(stringResource(R.string.check_qr_wifi_password_hidden), GlassLevel.Medium)
+            Body(stringResource(R.string.check_qr_one_read), GlassLevel.Medium)
         }
     }
 }

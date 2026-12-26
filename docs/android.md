@@ -2223,11 +2223,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     rejilla (el detector los descarta sin dejar rastro; por eso una pasada con patrones y sin símbolo no anula el
     texto que leyó la otra), da el texto del primero. Micro QR y rMQR no se leen (ZXing no los tiene). Por eso la
     pantalla del resultado (tarea 22) enseña el enlace decodificado, para que el usuario vea qué se ha comprobado
-    («Contenido leído», como texto escapado y aislado, nunca pulsable). La pantalla no decide sola si un contenido
-    puede llevar la contraseña de un wifi: usa lo que dice el motor (`qr.kind` = `wifi` o `qr.redacted`, que sigue
-    su marca `WIFI`; docs/formats.md, «Informe»). Entonces no se enseña en bruto: solo los campos del motor y «La
-    contraseña de la red no se muestra.». Sin `qr` (el motor no dijo qué es) no se enseña nada del contenido
-    (revisión de la tarea 22, C-1 e I-1).
+    («Contenido leído», como texto escapado y aislado, nunca pulsable) y le pide debajo que mire si es el código que
+    quería comprobar (`check_qr_one_read`). La pantalla no decide sola si un contenido puede llevar la
+    contraseña de un wifi: usa lo que dice el motor (`qr.kind` = `wifi` o `qr.redacted`, que sigue su marca `WIFI`;
+    docs/formats.md, «Informe»). Entonces no se enseña en bruto: solo los campos del motor y
+    `check_qr_wifi_password_hidden` (no se muestra entero el contenido, porque puede llevar la contraseña). Sin `qr`
+    (el motor no dijo qué es) no se enseña nada del contenido (revisión de la tarea 22, C-1 e I-1).
   - **En el cliente**: espera la cerradura de llamadas como mucho 5 s (`QR_QUEUE_WAIT_MS`); si sigue ocupada por un
     análisis de archivo o de app ⇒ `Busy`, sin enlazar. Ningún resultado de un QR cuenta para la pausa de 10 minutos
     ni la reinicia (C1: una imagen hostil leída tres veces no para el análisis de archivos), y durante la pausa es
@@ -2473,8 +2474,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Cambia el título** en un archivo elegido o compartido y en la ficha de un archivo: un análisis completo sin
     coincidencias pasa a «Análisis parcial», y en el sitio de su nota va la línea de listas antiguas
     (`check_lists_old`). Un APK conserva su nivel y sus motivos. «Riesgo» y un análisis ya parcial conservan lo que
-    dicen, con esa línea debajo. En la pestaña Archivos, la línea va en el sitio de «Sin coincidencias» del último
-    análisis completo.
+    dicen, con esa línea debajo. En la pestaña Archivos, la línea va en el sitio de «Sin coincidencias en lo analizado»
+    del último análisis completo.
   - **Solo se añade la línea**, una vez, en los resultados de archivos (justo antes de la cuenta), en la lista de apps
     (arriba) y en la ficha de una app (bajo el título; no en una coincidencia ni en un análisis fallido). El nivel de
     una app no cambia: sale de lo que la app declara, no de la lista.
@@ -2485,6 +2486,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     otra, manda la más antigua y la tarjeta no pone fecha de lista. Una vez antigua, esa tanda lo es hasta que empieza
     otra, aunque el reloj vuelva atrás. Si no había ninguna lista, queda solo el texto que ya lo dice.
   - **Límite:** la cuenta de archivos sin coincidencias de los resultados se queda como está, con la línea al lado.
+- **Lo que «Sin coincidencias» de un archivo no alcanza, dicho donde sale.** Que no haya coincidencias no quiere decir
+  que EgtKorin haya mirado todo lo que el archivo guarda. Por eso las dos notas de un resultado completo
+  sin coincidencias (`files_no_match_note` y, en un APK con motivos, `files_no_match_apk_note`) acaban diciendo que, si
+  guarda otros archivos en un formato que EgtKorin no conoce, no los ha mirado. Tras un análisis completo, la pestaña
+  Archivos nunca dice la palabra sola, sino «Sin coincidencias en lo analizado», y `files_honest_limit` dice que tener
+  archivos así, o de los formatos que solo se comparan por su hash, no cambia el estado del escudo.
+- **JavaScript en un PDF y macros en un documento son corrientes en archivos legítimos.** Bajo «Motivos», una nota por
+  cada una (`files_reasons_pdf_note`, `files_reasons_macro_note`), una sola vez aunque el motivo se repita, lo dice y da
+  el consejo de no abrirlo o no activarlas si no se esperaba el archivo. No sale en «Coincide con malware conocido»:
+  ahí nada debe quitarle peso al resultado.
 - **Lo que se dice de un archivo lleva su nombre y nunca sale dentro de la tarjeta de otro** (`PickedResultViewModel`,
   `FileDetailViewModel`, `QuarantineViewModel`, `MoveMessages`; textos del dictamen de 2026-12-24). El nombre se toma al
   pedir la acción y pasa por una sola función, `FileTexts.messageName`: sin controles, marcas de dirección ni caracteres
@@ -2687,15 +2698,18 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     neutra, con el límite declarado `read_empty`: no retiene el módulo, no avisa y no respalda ningún positivo
     (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra
     (`FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
-    vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
-    él y no sabe nada de su contenido. No tienes que hacer nada por esto.»; adenda F4 del abogado, I-1: dice que no
-    sabe nada del contenido, y «por esto» limita la frase a la lectura vacía, así que también es verdad en una fila de
-    fallo); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
+    vacío» y su texto pide una sola cosa, y solo si el archivo debería tener contenido («EgtKorin leyó este archivo
+    vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de su contenido. Si debería tener contenido,
+    reinicia el móvil antes de borrarlo, subirlo o compartirlo.»; adenda F4 del abogado, I-1, cambiada por él el
+    2026-12-26: antes decía que no había que hacer nada, y con ese consejo alguien podía borrar un archivo que sigue
+    entero); también es verdad en una fila de fallo, y nada en EgtKorin sugiere borrarlo. La pestaña Archivos lo dice
+    también de un archivo que se ve vacío en otra app, en una tarjeta propia tras `files_pdf_limit`
+    (`files_shown_empty`). En los resultados no está entre las filas
     listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista en el sitio (su
     flecha apunta abajo o arriba, sin «›»; TalkBack oye «Lista abierta» o «Lista cerrada» y puede abrirla o cerrarla);
     en la ficha y en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No
-    cuenta en `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta no añade «Sin coincidencias»
-    a secas al último análisis completo: dice «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
+    cuenta en `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta los cuenta en la línea
+    del último análisis completo: «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
     vacía junto a otro código de fallo es ese fallo («Análisis parcial», retiene el módulo). **Regla B**: una lectura vacía nunca
     sustituye a una fila que sabe más que una lectura vacía. Una fila sin mala noticia cede a la fila neutra en tres
     casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de
@@ -2973,9 +2987,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     La app no puede leer ese valor; en el móvil, D1 (comprobación 1), pendiente.
 16. **Límite declarado 16 — Formatos que solo se comparan por su huella** (clase A). `.gz`, `.rar`,
     `.doc` antiguos y algunos APK solo se comparan por su hash: salen «Análisis parcial» («Este formato solo se
-    compara por su hash»), nunca «Sin coincidencias», y ese motivo, y solo ese, no cambia el estado general. Aceptado
-    por el titular el 2026-12-19 («Aceptar»; confirma la decisión de diseño), para la V1 (queda
-    escrito en la documentación). Sin condición.
+    compara por su hash»), nunca «Sin coincidencias», y ese motivo, y solo ese, no cambia el estado general, como dice
+    `files_honest_limit`. Aceptado por el titular el 2026-12-19 («Aceptar»; confirma la decisión de diseño), para la V1
+    (queda escrito en la documentación). Sin condición.
 17. **Límite declarado 17 — Ninguna prueba sigue un archivo real de punta a punta hasta la cuarentena**.
     Límite de las pruebas, no de la app: está probado que un archivo real llega a la cola y se analiza entero,
     y aparte que una coincidencia va a la cuarentena con su aviso; ninguna prueba hace las dos cosas seguidas (la app

@@ -42,7 +42,8 @@ internal fun readEmptyRow(name: String): FileRow =
 
 /**
  * D-4: how the files read empty are shown. Never among the failures, never titled
- * «Análisis parcial»; one counted line, last, opens their list; their text asks nothing of the user.
+ * «Análisis parcial»; one counted line, last, opens their list; their text says to restart the phone
+ * before deleting one that should have content.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
@@ -157,10 +158,10 @@ class FilesReadEmptyScreenTest {
 
     /**
      * D-4: the sheet of a file read empty is titled «Leído vacío» and says once what was read
-     * and that nothing is asked; it is never «Análisis parcial» and has no «Lo que no se pudo ver».
+     * and to restart the phone before deleting it; it is never «Análisis parcial» and has no «Lo que no se pudo ver».
      */
     @Test
-    fun the_sheet_of_a_file_read_empty_says_what_was_read_and_asks_nothing() {
+    fun the_sheet_of_a_file_read_empty_says_what_was_read_and_to_restart_first() {
         val row =
             storedRow("/sdcard/Download/.nomedia", FileVerdict.NO_MATCH, FileStatus.PARTIAL, sha256 = sha)
                 .copy(issues = listOf("read_empty"))
@@ -168,7 +169,7 @@ class FilesReadEmptyScreenTest {
 
         val said =
             "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de " +
-                "su contenido. No tienes que hacer nada por esto."
+                "su contenido. Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o compartirlo."
         assertEquals(1, count("Leído vacío", substring = false))
         assertEquals("said once", 1, count(said))
         for (never in listOf("Análisis parcial", "Lo que no se pudo ver", "Sin coincidencias", "Mover a cuarentena")) {

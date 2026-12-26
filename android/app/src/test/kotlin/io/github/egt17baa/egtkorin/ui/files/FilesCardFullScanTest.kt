@@ -67,11 +67,11 @@ class FilesCardFullScanTest {
     }
 
     /**
-     * I-3: while files read empty are stored, the card never adds the bare «Sin coincidencias»:
-     * it says what the word covers and how many files were read empty. With none stored, the bare word is back.
+     * The card never says the bare «Sin coincidencias»: no note is beside it, so the line says what the word covers.
+     * I-3: while files read empty are stored, it also counts them.
      */
     @Test
-    fun files_read_empty_turn_the_bare_word_into_the_line_that_counts_them() {
+    fun the_word_is_never_bare_and_files_read_empty_are_counted() {
         var files by mutableStateOf(current.copy(readEmpty = 2))
         rule.setContent {
             AuroraTheme {
@@ -90,9 +90,10 @@ class FilesCardFullScanTest {
         assertEquals(1, exact("Sin coincidencias en lo analizado · 1 archivo leído vacío"))
         files = current
         rule.waitForIdle()
-        assertEquals("no file read empty: the bare word", 1, exact("Sin coincidencias"))
-        assertEquals(0, rule.onAllNodesWithText("en lo analizado", substring = true).fetchSemanticsNodes().size)
-        // The line is the bare word's: where the word is not shown, neither is the line.
+        assertEquals("the bare word, with no file read empty", 0, exact("Sin coincidencias"))
+        assertEquals("no file read empty: no count", 1, exact("Sin coincidencias en lo analizado"))
+        assertEquals(1, rule.onAllNodesWithText("en lo analizado", substring = true).fetchSemanticsNodes().size)
+        // The two lines have one condition: where one is not shown, neither is the other.
         files = current.copy(readEmpty = 2, lastCompleteFullVersion = 0)
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithText("Sin coincidencias", substring = true).fetchSemanticsNodes().size)

@@ -139,17 +139,18 @@ class FileStringsTest {
     fun a_file_read_empty_says_what_was_read() {
         val spanish = all("values-es")
         val english = all("values")
-        // D-4, m-5: it says what EgtKorin could not do and that nothing is asked of the user.
-        // Lawyer's F4 addendum I-1: it also says EgtKorin knows nothing of the content, and «por esto» / «about this»
-        // binds the sentence to the empty read, so it stays true under «Lo que no se pudo ver» on a partial row.
+        // D-4, m-5: it says what EgtKorin could not do. Lawyer's F4 addendum I-1: also that EgtKorin knows nothing of
+        // the content, so it stays true under «Lo que no se pudo ver» on a partial row. Counsel, 2026-12-26: what to do
+        // before losing a file that Android may only be showing as empty.
         assertEquals(
             "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de su " +
-                "contenido. No tienes que hacer nada por esto.",
+                "contenido. Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o compartirlo.",
             spanish["files_issue_read_empty"],
         )
         assertEquals(
             "EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it and knows nothing " +
-                "about its content. You do not need to do anything about this.",
+                "about its content. If it should have content, restart the phone before you delete, upload or share " +
+                "it.",
             english["files_issue_read_empty"],
         )
         assertEquals("Leído vacío", spanish["files_verdict_read_empty"])
@@ -159,11 +160,12 @@ class FileStringsTest {
         assertEquals("%1\$d archivos leídos vacíos", spanish["files_results_read_empty_count#other"])
         assertEquals("%1\$d file read as empty", english["files_results_read_empty_count#one"])
         assertEquals("%1\$d files read as empty", english["files_results_read_empty_count#other"])
-        // Nothing in these texts may suggest deleting the file.
+        // Nothing in these texts may suggest deleting the file: they only say what to do before.
         val deleting = Regex("""borra|elimina|delete|remove""", RegexOption.IGNORE_CASE)
+        val before = Regex("""reinicia el móvil antes de borrarlo|restart the phone before you delete""")
         for (strings in listOf(spanish, english)) {
             strings.filterKeys { "read_empty" in it }.forEach { (name, text) ->
-                assertTrue("$name: $text", !deleting.containsMatchIn(text))
+                assertTrue("$name: $text", !deleting.containsMatchIn(text.replace(before, "")))
             }
         }
     }
@@ -380,6 +382,7 @@ class FileStringsTest {
                 "files_shield_threat_detail",
                 "files_verdict_risk",
                 "files_verdict_no_match",
+                "files_full_no_match",
                 "files_verdict_partial",
                 "files_verdict_unscanned",
                 "files_hash_only_format",
@@ -389,6 +392,9 @@ class FileStringsTest {
                 "files_alert_risk_summary",
                 "files_alert_public",
                 "files_honest_limit",
+                "files_shown_empty",
+                "files_reasons_pdf_note",
+                "files_reasons_macro_note",
                 "quarantine_honest_limit",
                 "quarantine_confirm_restore_match",
                 "quarantine_confirm_restore_match_picked",

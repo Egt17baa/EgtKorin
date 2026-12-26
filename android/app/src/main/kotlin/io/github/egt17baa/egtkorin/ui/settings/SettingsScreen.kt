@@ -99,6 +99,7 @@ private fun FilterLimits() {
     val style = MaterialTheme.typography.bodyMedium
     GlassCard {
         SectionTitle(stringResource(R.string.filter_limits_title))
+        Text(stringResource(R.string.filter_limits_lists), color = text, style = style)
         Text(stringResource(R.string.filter_limits), color = text, style = style)
         Text(stringResource(R.string.filter_limits_direct_ip), color = text, style = style)
         Text(stringResource(R.string.filter_limits_cname), color = text, style = style)

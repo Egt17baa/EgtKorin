@@ -169,7 +169,10 @@ private fun Details(
     val apkReasons = risk?.reasons.orEmpty().map { apkReasonLine(it.name) }
     val findings = decision?.findings.orEmpty().map { findingLine(it.code, it.path) }
     val reasons = findings + apkReasons.takeIf { level == null }.orEmpty()
-    if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
+    if (reasons.isNotEmpty()) {
+        val notes = FileTexts.reasonNotes(verdict, decision?.findings.orEmpty().map { it.code })
+        Section(stringResource(R.string.files_detail_reasons), reasons, notes.map { stringResource(it) })
+    }
     result.scan?.let { scan ->
         val trackers =
             scan.analysis

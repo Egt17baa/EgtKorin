@@ -31,6 +31,16 @@
 >
 > Las conclusiones del dictamen no cambian.
 
+> **Nota de cambio (2026-12-26).** El abogado añade tres textos y cambia uno, para decir en la pantalla lo que el
+> resultado no alcanza. Cambian con esta fecha, solo en el Anexo A:
+> - `check_limit_messages` y `check_limit_site`, nuevos: van siempre en la pantalla, en una tarjeta propia justo debajo
+>   de la del límite honesto.
+> - `check_qr_one_read`, nuevo: debajo de «Contenido leído».
+> - `check_qr_wifi_password_hidden`. Antes decía: «La contraseña de la red no se muestra.» / «The network password is
+>   not shown.». Lo que la app asegura es que no enseña entero el contenido del código, y eso dice ahora.
+>
+> Las conclusiones del dictamen no cambian.
+
 ## 1. Conclusión
 
 1. **Los textos del Anexo A pueden publicarse tal como están**, con las condiciones del §9. Describen lo que hace
@@ -432,6 +442,8 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 |---|---|---|
 | `check_honest_limit` | EgtKorin solo reconoce los enlaces que ya figuran en sus listas y unas pocas señales de engaño. Un enlace nuevo puede ser peligroso aunque aquí no aparezca nada. EgtKorin no abre el enlace ni lo consulta en internet: lo comprueba en tu móvil, y no guarda lo que compruebas. | EgtKorin only recognises links that are already in its lists and a few signs of deception. A new link can be dangerous even if nothing shows up here. EgtKorin does not open the link or look it up online: it checks it on your phone, and it does not keep what you check. |
 | `lists_phishing_scope` | Hoy la lista de phishing viene de una fuente centrada en estafas dirigidas a usuarios de Polonia, así que reconoce menos de las que circulan en otros países. | Today the phishing list comes from a source focused on scams aimed at users in Poland, so it recognises fewer of those that circulate in other countries. |
+| `check_limit_messages` | En un mensaje, EgtKorin solo entiende las peticiones escritas en español, y un mensaje sin enlaces también puede ser una estafa. | In a message, EgtKorin only understands requests written in Spanish, and a message without links can also be a scam. |
+| `check_limit_site` | El sitio que se abre puede no ser el que ves aquí: antes de escribir una contraseña o pagar, mira la dirección en el navegador. | The site that opens may not be the one you see here: before typing a password or paying, check the address in the browser. |
 | `check_list_sources` | Fuentes de la lista: %1$s · listas del %2$s | List sources: %1$s · lists of %2$s |
 | `check_list_sources_date_only` | Listas del %1$s | Lists of %1$s |
 | `check_allowed_by_user` | Tú permitiste este dominio en el filtro, así que el filtro no lo bloquea. El resultado de esta comprobación no cambia. | You allowed this domain in the filter, so the filter does not block it. The result of this check does not change. |
@@ -445,6 +457,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `check_real_domain` | Dominio real: %1$s | Real domain: %1$s |
 | `check_unicode_form` | Se ve como: %1$s | Shown as: %1$s |
 | `check_content_read` | Contenido leído | Content read |
+| `check_qr_one_read` | Mira si es el código que querías comprobar: si hay más de uno, EgtKorin puede leer solo uno. | Check that this is the code you wanted: if there is more than one, EgtKorin may read only one. |
 
 ### A.4 Señales de los enlaces y del QR
 
@@ -532,7 +545,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `check_qr_kind_payment` | un pago | a payment |
 | `check_qr_kind_text` | un texto | text |
 | `check_qr_payment_note` | EgtKorin solo dice qué contiene este código de pago; no comprueba a quién pertenece la cuenta. | EgtKorin only says what this payment code contains; it does not check who owns the account. |
-| `check_qr_wifi_password_hidden` | La contraseña de la red no se muestra. | The network password is not shown. |
+| `check_qr_wifi_password_hidden` | EgtKorin no muestra entero el contenido de este código, porque puede llevar la contraseña de la red. | EgtKorin does not show the full content of this code, because it may hold the network password. |
 | `check_qr_security_none` | Sin contraseña (abierta) | No password (open) |
 | `check_qr_field_ssid` | Nombre de la red | Network name |
 | `check_qr_field_security` | Cifrado | Encryption |

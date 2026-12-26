@@ -123,8 +123,8 @@ data class FilesModuleState(
     val partialFailures: Int = 0,
     /**
      * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty]), those of a
-     * removable volume that is away included (re-review m-5). While there is one, the card never adds the bare
-     * «Sin coincidencias» ([fullNoMatchBare]).
+     * removable volume that is away included (re-review m-5). While there is one, the card's line of the
+     * last pass counts them ([fullNoMatchBare]).
      */
     val readEmpty: Int = 0,
     /** Folders under the watched ones left to the 15-minute check (over the 64 folders a watch may hold). */
@@ -303,8 +303,8 @@ data class FilesModuleState(
                 lastCompleteFullVersion == analyzerVersion
 
     /**
-     * I-3: [fullNoMatchShown] with no file read empty stored. Only then is the word bare;
-     * with one stored the card says what the word covers and counts them.
+     * I-3: [fullNoMatchShown] with no file read empty stored. Then the card says
+     * «Sin coincidencias en lo analizado» with no count; with one stored it counts them.
      */
     val fullNoMatchBare: Boolean get() = fullNoMatchShown && readEmpty == 0
 }

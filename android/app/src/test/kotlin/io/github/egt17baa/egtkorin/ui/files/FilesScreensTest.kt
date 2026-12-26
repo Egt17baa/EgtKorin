@@ -679,7 +679,8 @@ class FilesScreensTest {
         lazy(
             "EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los " +
                 "motivos que sus reglas señalan según lo que declara. Es una estimación: no indica que el archivo " +
-                "cause ningún daño y no garantiza nada sobre él.",
+                "cause ningún daño y no garantiza nada sobre él. Si guarda otros archivos dentro en un formato que " +
+                "EgtKorin no conoce, no los ha mirado.",
         )
     }
 

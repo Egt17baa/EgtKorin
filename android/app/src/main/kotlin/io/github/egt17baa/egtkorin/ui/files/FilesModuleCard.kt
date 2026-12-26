@@ -113,6 +113,7 @@ fun FilesModuleCard(
         LinkCard(stringResource(R.string.files_open_results), onClick = actions.onOpenResults)
         NoticeCard(stringResource(R.string.files_honest_limit))
         NoticeCard(stringResource(R.string.files_pdf_limit))
+        NoticeCard(stringResource(R.string.files_shown_empty))
     }
 }
 
@@ -293,9 +294,9 @@ private fun FullScanCard(
 
 /**
  * The full scan in words: running (files gone through), waiting (a pass half done), or the last pass that reached
- * its end, with «Sin coincidencias» only when it went through everything and found nothing (said of what was
- * analysed, with their count, while files read empty are stored), or, with an old list ([listsOld]), that the lists are
- * old in its place; then why it did not.
+ * its end, with «Sin coincidencias en lo analizado» only when it went through everything and found nothing (never the
+ * bare word: no note is beside it; with their count while files read empty are stored), or, with an old list
+ * ([listsOld]), that the lists are old in its place; then why it did not.
  */
 @Composable
 private fun fullScanLines(
@@ -320,7 +321,7 @@ private fun fullScanLines(
                 when {
                     found > 0 -> add(stringResource(R.string.files_full_last_found, found))
                     files.fullNoMatchShown && listsOld -> add(stringResource(R.string.check_lists_old))
-                    files.fullNoMatchBare -> add(stringResource(R.string.files_verdict_no_match))
+                    files.fullNoMatchBare -> add(stringResource(R.string.files_full_no_match))
                     files.fullNoMatchShown -> add(noMatchWithReadEmpty(files.readEmpty))
                 }
             }

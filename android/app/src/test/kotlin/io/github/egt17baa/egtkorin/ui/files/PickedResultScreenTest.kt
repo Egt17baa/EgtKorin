@@ -146,16 +146,17 @@ class PickedResultScreenTest {
 
     /**
      * D-4: a picked file read empty is titled «Leído vacío» and says once what was read and
-     * that nothing is asked; never «Análisis parcial», never «Sin coincidencias», no «Lo que no se pudo ver».
+     * to restart the phone before deleting it; never «Análisis parcial», never «Sin coincidencias», no «Lo que no se
+     * pudo ver».
      */
     @Test
-    fun a_picked_file_read_empty_says_what_was_read_and_asks_nothing() {
+    fun a_picked_file_read_empty_says_what_was_read_and_to_restart_first() {
         val empty = result(1, FileVerdict.NO_MATCH, status = FileStatus.PARTIAL, issues = listOf("read_empty"))
         show(PickedResultState(total = 1, analysed = 1, results = listOf(empty)))
 
         val said =
             "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de " +
-                "su contenido. No tienes que hacer nada por esto."
+                "su contenido. Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o compartirlo."
         lazy("Leído vacío")
         assertEquals("said once", 1, count(said))
         for (never in listOf("Análisis parcial", "Lo que no se pudo ver", "Sin coincidencias", "Mover a cuarentena")) {

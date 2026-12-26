@@ -113,7 +113,10 @@ private fun Details(
     val level = FileTexts.apkLevelTitle(row.apkRisk, row.verdict, row.status).takeUnless { pendingAgain }
     val apkReasons = row.apkReasons.map { apkReasonLine(it) }
     val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
-    if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
+    if (reasons.isNotEmpty()) {
+        val notes = FileTexts.reasonNotes(row.verdict, row.findings.map { it.code })
+        Section(stringResource(R.string.files_detail_reasons), reasons, notes.map { stringResource(it) })
+    }
     ApkSections(level, apkReasons, row.apkTrackers, state.trackers)
     if (row.issues.isNotEmpty() && !readEmpty) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
@@ -155,7 +158,7 @@ internal fun issueLine(code: String): String = FileTexts.issueText(code)?.let { 
 internal fun Section(
     title: String,
     lines: List<String>,
-    note: String? = null,
+    notes: List<String> = emptyList(),
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     GlassCard {
@@ -166,7 +169,7 @@ internal fun Section(
             modifier = Modifier.semantics { heading() },
         )
         lines.forEach { Text("• $it", color = text, style = MaterialTheme.typography.bodyMedium) }
-        note?.let { Text(it, color = text, style = MaterialTheme.typography.bodyMedium) }
+        notes.forEach { Text(it, color = text, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -202,7 +205,7 @@ internal fun ApkSections(
         Section(
             stringResource(R.string.apps_trackers_title),
             trackers.map { trackerLine(it, names?.get(it)) },
-            stringResource(R.string.files_detail_apk_trackers_note),
+            listOf(stringResource(R.string.files_detail_apk_trackers_note)),
         )
     }
 }

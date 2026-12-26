@@ -132,7 +132,8 @@ object FileTexts {
     /**
      * The sentence under the verdict, if it has one. [apkReasons]: the APK scorer found reasons in the file (audit
      * verdict seam I2): «Sin coincidencias» then never says that its rules saw nothing. [readEmpty]
-     * ([FileLimits.readEmpty]): what was read, and that nothing is asked of the user.
+     * ([FileLimits.readEmpty]): what was read, and to restart the phone before deleting it if it should not
+     * be empty.
      */
     fun verdictNote(
         verdict: FileVerdict,
@@ -200,6 +201,23 @@ object FileTexts {
             "misleading_name" -> R.string.files_finding_misleading_name
             "apk_high_risk" -> R.string.files_finding_apk_high_risk
             else -> null
+        }
+
+    /**
+     * The notes under «Motivos», each once however many [codes] ask for it: what many legitimate files have too, and
+     * what to do. None for a known match: nothing there may take weight from the verdict.
+     */
+    fun reasonNotes(
+        verdict: FileVerdict,
+        codes: List<String>,
+    ): List<Int> =
+        if (verdict == FileVerdict.KNOWN_MALWARE) {
+            emptyList()
+        } else {
+            listOfNotNull(
+                R.string.files_reasons_pdf_note.takeIf { "pdf_javascript" in codes },
+                R.string.files_reasons_macro_note.takeIf { "office_macro" in codes },
+            )
         }
 
     /** `files_issue_<code>`: what could not be done; null for a code without a text (shown as the code). */

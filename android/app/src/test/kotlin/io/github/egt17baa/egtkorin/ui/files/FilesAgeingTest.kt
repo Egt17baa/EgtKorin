@@ -287,12 +287,12 @@ class FilesAgeingTest {
         // The tab, not the tile of the module with the same name.
         rule.onNode(hasText(context.getString(R.string.files_tab)) and isSelectable()).performClick()
         val emptyLine = context.resources.getQuantityString(R.plurals.files_full_no_match_read_empty, 2, 2)
-        assertEquals(1, count(R.string.files_verdict_no_match))
+        assertEquals(1, count(R.string.files_full_no_match))
         assertEquals(0, count(R.string.check_lists_old))
 
         for (files in listOf(passed, passed.copy(readEmpty = 2))) {
             home = home.copy(files = files, nowMs = listMs + 7 * DAY * 1000 + 1000)
-            assertEquals(0, count(R.string.files_verdict_no_match))
+            assertEquals(0, count(R.string.files_full_no_match))
             assertEquals(0, count(emptyLine))
             assertEquals(1, count(R.string.check_lists_old))
         }
@@ -305,7 +305,7 @@ class FilesAgeingTest {
         for (files in listOf(passed.copy(lastFullFound = 3), passed.copy(lastCompleteFullVersion = 0))) {
             home = home.copy(files = files, nowMs = listMs + 8 * DAY * 1000)
             assertEquals(0, count(R.string.check_lists_old))
-            assertEquals(0, count(R.string.files_verdict_no_match))
+            assertEquals(0, count(R.string.files_full_no_match))
         }
     }
 

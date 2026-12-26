@@ -276,7 +276,7 @@ class FilesModuleVersionTest {
 
     /**
      * I-3: the stored files read empty are counted, and while there is one the last complete
-     * pass does not back the bare word; the word comes back when none is left. A row with another issue too is a
+     * pass does not back the line without a count; it comes back when none is left. A row with another issue too is a
      * failure, not a file read empty.
      */
     @Test
@@ -290,7 +290,7 @@ class FilesModuleVersionTest {
             runCurrent()
             assertEquals(2, seen.last().readEmpty)
             assertTrue("the pass still found nothing and the module protects", seen.last().fullNoMatchShown)
-            assertFalse("the bare word, with files read empty stored", seen.last().fullNoMatchBare)
+            assertFalse("no count, with files read empty stored", seen.last().fullNoMatchBare)
             rows.value = listOf(storedRow("/s/Download/a.pdf"))
             runCurrent()
             assertEquals(0, seen.last().readEmpty)
@@ -302,7 +302,7 @@ class FilesModuleVersionTest {
 
     /**
      * Re-review m-5: the files read empty of a volume that is away are still stored, so they are counted and
-     * the bare word does not come back over the pass that read them («while rows read empty are stored»).
+     * the line without a count does not come back over the pass that read them («while rows read empty are stored»).
      */
     @Test
     fun files_read_empty_on_a_card_that_is_away_are_counted_and_keep_the_bare_word_away() =
@@ -317,7 +317,7 @@ class FilesModuleVersionTest {
 
             assertEquals(1, seen.last().readEmpty)
             assertTrue("the pass still found nothing and the module protects", seen.last().fullNoMatchShown)
-            assertFalse("never the bare word while a file read empty is stored", seen.last().fullNoMatchBare)
+            assertFalse("never without a count while a file read empty is stored", seen.last().fullNoMatchBare)
         }
 
     /** Re-review-3 m-3 (mutant N19): volumes that cannot be read count every row; the state stays readable. */
