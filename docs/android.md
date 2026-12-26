@@ -703,6 +703,10 @@ a `setResult`. Las dos enseñan ellas mismas el resultado de una sola vez y no r
 mismas. Su pantalla es la del comprobador, con «Escanear QR» si hay cámara: `CAMERA` se comprueba y se pide solo al
 tocar el botón, y nada arranca la captura ni pide el permiso sin ese toque (ni el intent compartido ni el texto
 seleccionado). No toman permisos persistentes y no cambian ajustes, listas, resultados ni el estado de la protección.
+En ellas y en la pantalla propia de la app, un resultado que sigue a la vista envejece con las listas con las que se
+hizo: al volver a la pantalla, cada minuto mientras se ve y antes de copiar el enlace limpio se mira otra vez la fecha de
+esas listas, y si ya no están al día pasa a «No se pudo comprobar del todo» («Peligro» sigue siendo «Peligro»). Esa duda
+no se quita aunque el reloj cambie después.
 Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre dentro de la tarea de la app que llama (el
 texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
 no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
@@ -3303,7 +3307,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   y `ordinary_photo_time_is_measured`: el tiempo de una foto corriente con un código, primero con `:analyzer` sin
   arrancar y luego ya arrancado, en una línea `photo_qr_ms=…`, sin límite propio; una lectura que agota su plazo sale
   como `agotado`),
-  `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
+  `OldListsEndToEndTest` (listas de hace 8 días, y un resultado que se queda en la pantalla mientras el reloj del emulador
+  avanza 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
   `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
   navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
   todos los de esas clases se exige que la app no diga «Sin coincidencias»; el mismo nombre con dos o más puntos finales

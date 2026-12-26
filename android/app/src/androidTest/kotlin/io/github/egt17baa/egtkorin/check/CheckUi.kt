@@ -116,6 +116,14 @@ internal class CheckUi(
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         opened += instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(flags))
         instrumentation.waitForIdleSync()
+        openCard()
+    }
+
+    /** «‹ Atrás» of the checker, to the app's home screen: the checker's model stays. */
+    fun leaveChecker() = click("the checker's way back") { it.text == "‹ " + string(R.string.navigate_back) }
+
+    /** The checker's card tapped on the app's home screen. */
+    fun openCard() {
         click("the checker's card") { it.text?.startsWith(string(R.string.check_title)) == true }
         find("the checker's text field") { it.info.isEditable }
     }

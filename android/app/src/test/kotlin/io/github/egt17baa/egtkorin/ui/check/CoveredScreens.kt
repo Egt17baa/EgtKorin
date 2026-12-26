@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.check.CheckLevel
-import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import org.junit.After
 import org.junit.Before
@@ -56,7 +55,7 @@ abstract class CoveredScreens {
 
     @Before
     fun seams() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.DANGER))
         fakes.install()
         shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, true)
     }

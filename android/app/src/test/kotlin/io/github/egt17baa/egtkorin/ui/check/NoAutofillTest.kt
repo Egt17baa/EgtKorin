@@ -24,7 +24,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.check.CheckLevel
-import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.SelectionToolbar
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import org.junit.After
@@ -60,7 +59,7 @@ class NoAutofillTest {
 
     @Before
     fun seams() {
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER), null)
+        fakes.textResult = doneNow(outcome(CheckLevel.DANGER))
         fakes.install()
         AutofillCalls.made.clear()
     }

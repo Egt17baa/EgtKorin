@@ -1559,7 +1559,8 @@ jobs:
           checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
           checker_measure 'photo_qr_ms=[0-9a-z,]+' 'agotado|none'
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
-          require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
+          require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end \
+            a_result_left_on_the_screen_ages_with_its_lists
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
           require_passed HostParityTest engine_host_equals_chromium_url_parser
           checker_measure 'HostParityTest (seed|counts|different|not_shown|clean|other_host_clean|other_brackets|space_in_the_name|no_links).*' \
