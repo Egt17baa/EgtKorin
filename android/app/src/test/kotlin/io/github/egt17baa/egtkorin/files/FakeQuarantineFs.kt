@@ -489,6 +489,17 @@ class FakeFileScanDao(
         cutter.step("result list stamp")
     }
 
+    /** The paths stamped in each write to the disk. */
+    val stamped = mutableListOf<List<String>>()
+
+    override suspend fun setHashesListAt(
+        compared: List<Pair<String, String>>,
+        at: Long,
+    ) {
+        super.setHashesListAt(compared, at)
+        stamped += compared.map { it.first }
+    }
+
     override suspend fun upsert(r: FileScanResultEntity) {
         cutter.refuse("result upsert")
         rows.value = rows.value + (r.path to r)

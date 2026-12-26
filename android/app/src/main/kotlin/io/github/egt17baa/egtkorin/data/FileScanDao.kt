@@ -6,6 +6,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -64,6 +65,13 @@ interface FileScanDao {
         sha256: String,
         at: Long,
     )
+
+    /** [setHashesListAt] for each path and hash of [compared], in one write to the disk. */
+    @Transaction
+    suspend fun setHashesListAt(
+        compared: List<Pair<String, String>>,
+        at: Long,
+    ) = compared.forEach { (path, sha256) -> setHashesListAt(path, sha256, at) }
 
     /** Inserts or replaces the row of [r]'s path. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)

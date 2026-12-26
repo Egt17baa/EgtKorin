@@ -413,10 +413,32 @@ class FileScanQueue(
         }
         for ((i, row) in rows.withIndex()) {
             currentCoroutineContext().ensureActive()
-            if (stopForDeaths(pass)) return
+            if (stopForDeaths(pass)) break
             progressState.value = FileScanProgress(true, i, rows.size, row.path)
             rematchOne(pass, row, row.sha256!!, known[i], at)
+            if (pass.compared.size >= STAMPS_AT_ONCE) stampCompared(pass, at)
         }
+        stampCompared(pass, at)
+    }
+
+    /** Stamps the rows of [Pass.compared] together: each write waits for the disk, and there may be thousands. */
+    private suspend fun stampCompared(
+        pass: Pass,
+        at: Long,
+    ) {
+        if (pass.compared.isEmpty()) return
+        results.setHashesListAt(pass.compared.toList(), at)
+        pass.compared.clear()
+    }
+
+    /** Scans [row]'s file again, as the list of [at] knows it; what was compared before does not wait for it. */
+    private suspend fun rescanKnown(
+        pass: Pass,
+        row: FileScanResultEntity,
+        at: Long,
+    ) {
+        stampCompared(pass, at)
+        rescan(pass, row.path, row, listKnows = true)
     }
 
     /** [row] with its hash [sha], which the list of [at] knows or not ([known]): see [rematch]. */
@@ -429,7 +451,7 @@ class FileScanQueue(
     ) {
         val newMatch = known && row.verdict != FileVerdict.KNOWN_MALWARE && !restoredAs(row.path, sha)
         when {
-            newMatch -> rescan(pass, row.path, row, listKnows = true)
+            newMatch -> rescanKnown(pass, row, at)
 
             // Never analysed (cut, or restored): never stamped. A restored row is read in this
             // pass ([readStale]); a cut one waits for its retry ([retryStored]).
@@ -438,7 +460,7 @@ class FileScanQueue(
             // A known match the list no longer knows is left as it is (not stamped): never a false claim.
             row.verdict == FileVerdict.KNOWN_MALWARE && !known -> Unit
 
-            row.entries == 0 || known -> results.setHashesListAt(row.path, sha, at)
+            row.entries == 0 || known -> pass.compared += row.path to sha
 
             else -> rematchEntries(pass, row, sha, at)
         }
@@ -463,8 +485,8 @@ class FileScanQueue(
         val known = stored?.let { list -> engine.knownHashes(list.map(EntryHashes::hex)) }
         when {
             stored == null || known == null || known.size != stored.size -> pass.stale += row.path
-            known.any { it } -> rescan(pass, row.path, row, listKnows = true)
-            else -> results.setHashesListAt(row.path, sha, at)
+            known.any { it } -> rescanKnown(pass, row, at)
+            else -> pass.compared += row.path to sha
         }
     }
 
@@ -601,6 +623,9 @@ class FileScanQueue(
          * match could not run): never stamped, read by [readStale] (route S).
          */
         val stale = mutableListOf<String>()
+
+        /** Path and hash of the rows compared with the new list and not stamped yet ([stampCompared]). */
+        val compared = mutableListOf<Pair<String, String>>()
     }
 
     private enum class Outcome { SKIPPED, UNOPENED, UNCHANGED, WRITTEN, PUT_BACK }
@@ -1428,6 +1453,9 @@ class FileScanQueue(
         const val MAX_PENDING = PendingPaths.MAX_BULK
         private const val DRAIN_BATCH = 64
         private const val DEATHS_TO_STOP = 3
+
+        /** How many rows are stamped in one write; a death loses at most these, and the next pass compares them. */
+        private const val STAMPS_AT_ONCE = 200
 
         /** How old a row to retry must be before a pass takes it up on its own. */
         private const val RETRY_AFTER_MS = 60_000L
