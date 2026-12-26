@@ -28,6 +28,7 @@ import org.robolectric.annotation.Resetter
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.net.InetAddress
 
@@ -58,7 +59,10 @@ class PrivateDnsMonitorTest {
     }
 
     @After
-    fun readable() = FlakyLinkProperties.reset()
+    fun readable() {
+        FlakyLinkProperties.reset()
+        LateDefaultRegistration.accept()
+    }
 
     @Test
     @Config(shadows = [FailingPhysicalRegistration::class])
@@ -197,6 +201,126 @@ class PrivateDnsMonitorTest {
         assertEquals(StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
     }
 
+    // Android may report nothing more of a network until it is left: not known would last as long.
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `private DNS not known is read again once a minute, with no report of the network`() {
+        for (strict in listOf(false, true)) {
+            var now = 5_000L
+            FlakyLinkProperties.privateDnsFails = true
+            val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
+            monitor.start()
+            assertEquals(StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+
+            now += 60_000
+            monitor.readAgain()
+            assertEquals("still unreadable", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+
+            FlakyLinkProperties.privateDnsFails = false
+            FlakyLinkProperties.strict = strict
+            now += 59_999
+            monitor.readAgain()
+            assertEquals("within the minute", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+
+            now += 1
+            monitor.readAgain()
+            val read = if (strict) StrictPrivateDns.YES else StrictPrivateDns.NO
+            assertEquals(read, monitor.network.value.privateDnsStrict)
+            assertEquals("the servers stay", listOf("192.0.2.53:53"), monitor.network.value.operatorDns)
+            monitor.stop()
+        }
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `private DNS that is known is not read again`() {
+        for (strict in listOf(false, true)) {
+            var now = 0L
+            FlakyLinkProperties.strict = strict
+            val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
+            monitor.start()
+            FlakyLinkProperties.reads = 0
+            repeat(5) {
+                now += 60_000
+                monitor.readAgain()
+            }
+            assertEquals("strict=$strict", 0, FlakyLinkProperties.reads)
+            monitor.stop()
+        }
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `not known with no network any more is no`() {
+        var now = 0L
+        FlakyLinkProperties.privateDnsFails = true
+        val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
+        monitor.start()
+        shadowOf(cm).setActiveNetworkInfo(null)
+        now += 60_000
+        monitor.readAgain()
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `a report that comes during the read again is the one that stays`() {
+        var now = 0L
+        FlakyLinkProperties.privateDnsFails = true
+        val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
+        monitor.start()
+        FlakyLinkProperties.privateDnsFails = false
+        FlakyLinkProperties.duringRead = {
+            FlakyLinkProperties.duringRead = {}
+            FlakyLinkProperties.strict = true
+            report()
+            FlakyLinkProperties.strict = false
+        }
+        now += 60_000
+        monitor.readAgain()
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    @Config(shadows = [LateDefaultRegistration::class])
+    fun `a default network that could not be followed is asked for again, never after the stop`() {
+        var now = 0L
+        LateDefaultRegistration.refuse = true
+        val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
+        monitor.start()
+        now += 60_000
+        monitor.readAgain()
+        assertEquals("refused again", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+        assertEquals("only the physical networks' callback", 1, shadowOf(cm).networkCallbacks.size)
+
+        LateDefaultRegistration.refuse = false
+        now += 60_000
+        monitor.readAgain()
+        assertEquals("both", 2, shadowOf(cm).networkCallbacks.size)
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+        monitor.stop()
+
+        LateDefaultRegistration.refuse = true
+        val stopped = PrivateDnsMonitor(cm, elapsedMs = { now })
+        stopped.start()
+        stopped.stop()
+        LateDefaultRegistration.refuse = false
+        now += 60_000
+        stopped.readAgain()
+        assertEquals("nothing left registered", 0, shadowOf(cm).networkCallbacks.size)
+    }
+
+    /** The first report may come before the call that asks for it has returned. */
+    @Test
+    @Config(shadows = [LateDefaultRegistration::class])
+    fun `a report that comes at once is as known as any other`() {
+        shadowOf(cm).setActiveNetworkInfo(null)
+        LateDefaultRegistration.reportAtOnce = true
+        val monitor = PrivateDnsMonitor(cm)
+        monitor.start()
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
     /** The addresses of the network's DNS servers say where the phone is: outside a debug build only their number. */
     @Test
     fun `the log says how many DNS servers, and which only in a debug build`() {
@@ -223,6 +347,8 @@ class FlakyLinkProperties {
 
     @Implementation
     fun isPrivateDnsActive(): Boolean {
+        reads++
+        duringRead()
         check(!privateDnsFails) { "unreadable" }
         return strict
     }
@@ -240,10 +366,14 @@ class FlakyLinkProperties {
         var strict = false
         var privateDnsFails = false
         var serversFail = false
+        var reads = 0
+        var duringRead: () -> Unit = {}
 
         @Resetter
         @JvmStatic
         fun reset() {
+            reads = 0
+            duringRead = {}
             strict = false
             privateDnsFails = false
             serversFail = false
@@ -267,4 +397,25 @@ class FailingDefaultRegistration : ShadowConnectivityManager() {
     @Implementation
     override fun registerDefaultNetworkCallback(networkCallback: ConnectivityManager.NetworkCallback): Unit =
         throw UnsupportedOperationException("too many network requests")
+}
+
+/** A connectivity manager that refuses the default network callback for a time, or reports a network at once. */
+@Implements(ConnectivityManager::class)
+class LateDefaultRegistration : ShadowConnectivityManager() {
+    @Implementation
+    override fun registerDefaultNetworkCallback(networkCallback: ConnectivityManager.NetworkCallback) {
+        if (refuse) throw UnsupportedOperationException("too many network requests")
+        super.registerDefaultNetworkCallback(networkCallback)
+        if (reportAtOnce) networkCallback.onLinkPropertiesChanged(ShadowNetwork.newInstance(1), LinkProperties())
+    }
+
+    companion object {
+        var refuse = false
+        var reportAtOnce = false
+
+        fun accept() {
+            refuse = false
+            reportAtOnce = false
+        }
+    }
 }

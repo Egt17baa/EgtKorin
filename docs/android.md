@@ -587,6 +587,8 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   red por defecto ⇒ `privateDnsBypass` y la notificación lo dice. El modo automático no cuenta: sus consultas van
   a los servidores del túnel. Son tres valores: sí, no y no se sabe (`StrictPrivateDns`). Se lee lo primero y por
   separado en cada aviso de la red; si no se puede leer, no se sabe, y nunca vale lo de la red anterior. Sin red, no.
+  Mientras no se sabe, el tic del servicio lo vuelve a leer una vez por minuto, con el móvil despierto, y antes vuelve a
+  pedir los avisos de la red por defecto si Android los rechazó; sabido, no se lee nada más hasta el aviso siguiente.
   Mientras se filtra sin saberlo, el escudo es `Unknown` y la notificación dice que no se pudo leer el estado.
 - **Registro del sistema** (`PrivateDnsMonitor`): fuera de una compilación de depuración dice cuántos servidores DNS
   hay, nunca cuáles.

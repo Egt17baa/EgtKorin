@@ -221,6 +221,7 @@ class EgtKorinVpnService :
         // survive(): even an Error in one step must not end the loop that notices a failed filter.
         while (scope.isActive) {
             survive("tick") { runner.tick() }
+            survive("private DNS") { monitor.readAgain() }
             survive("event pump") { pump?.pump(runner.filterHandle, System.currentTimeMillis()) }
             delay(TICK_MS)
         }

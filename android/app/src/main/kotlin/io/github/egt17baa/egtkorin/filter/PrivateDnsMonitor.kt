@@ -7,6 +7,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.SystemClock
 import android.util.Log
 import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.safeLog
@@ -106,11 +107,13 @@ data class DefaultNetwork(
  * Their DNS servers feed «Operador» and the default network's private DNS state the bypass warning; every
  * change is published in [network], which is [tracker]'s own: only the tracker sets it (follow-up 3, Minor A).
  */
+@Suppress("TooManyFunctions") // One function per report and per read, each contained on its own.
 class PrivateDnsMonitor(
     private val connectivity: ConnectivityManager?,
     private val tracker: DefaultNetworkTracker = DefaultNetworkTracker(),
     /** A debug build: its log says which DNS servers the network has; any other says only how many. */
     private val debug: Boolean = BuildConfig.DEBUG,
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     val network: StateFlow<DefaultNetwork> = tracker.network
 
@@ -120,6 +123,13 @@ class PrivateDnsMonitor(
     /** Android accepted the default network callback: a change of its private DNS will be reported. */
     @Volatile
     private var followed = false
+
+    /** Between [start] and [stop]. */
+    @Volatile
+    private var running = false
+
+    /** When (by [elapsedMs]) private DNS was last read with no report ([start], [readAgain]). */
+    private var readAtMs = 0L
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
@@ -178,11 +188,9 @@ class PrivateDnsMonitor(
      */
     fun start() {
         val cm = connectivity ?: return tracker.onPrivateDns(StrictPrivateDns.UNKNOWN)
-        followed = false
-        contained {
-            cm.registerDefaultNetworkCallback(callback)
-            followed = true
-        }
+        running = true
+        readAtMs = elapsedMs()
+        follow(cm)
         contained {
             val physical =
                 NetworkRequest
@@ -205,7 +213,43 @@ class PrivateDnsMonitor(
         if (!none || !followed) onReport(active, properties)
     }
 
+    /** Asks for the default network's reports ([followed]). */
+    private fun follow(cm: ConnectivityManager) {
+        // Set before the call: the first report may come before it returns.
+        followed = true
+        var accepted = false
+        contained {
+            cm.registerDefaultNetworkCallback(callback)
+            accepted = true
+        }
+        followed = accepted
+    }
+
+    /**
+     * While private DNS is not known, one more read each [READ_AGAIN_MS] at most (the service's tick calls this while
+     * the phone is awake): Android may report nothing more of a network until it is left. Reports that were refused at
+     * [start] are asked for again first. Nothing is read while it is known.
+     */
+    fun readAgain() {
+        val now = elapsedMs()
+        val due = running && now - readAtMs >= READ_AGAIN_MS
+        if (tracker.value.privateDnsStrict != StrictPrivateDns.UNKNOWN || !due) return
+        val cm = connectivity ?: return
+        readAtMs = now
+        if (!followed) follow(cm)
+        // Stopped meanwhile, on another thread: nothing stays registered.
+        if (!running) stop()
+        val before = tracker.reports
+        contained {
+            val active = cm.activeNetwork
+            // No network: no bypass, until one is reported; not known if none would be.
+            val strict = if (active == null) StrictPrivateDns.NO else strictOf(cm.getLinkProperties(active))
+            tracker.onPrivateDnsRead(ifFollowed(strict), before)
+        }
+    }
+
     fun stop() {
+        running = false
         contained { connectivity?.unregisterNetworkCallback(callback) }
         contained { connectivity?.unregisterNetworkCallback(physicalCallback) }
     }
@@ -218,17 +262,25 @@ class PrivateDnsMonitor(
         network: Network?,
         properties: LinkProperties?,
     ) {
-        var strict = StrictPrivateDns.UNKNOWN
-        contained {
-            properties?.let { strict = StrictPrivateDns.of(it.isPrivateDnsActive, it.privateDnsServerName) }
-        }
-        // Read once and never followed: a change would not be heard.
-        if (strict == StrictPrivateDns.NO && !followed) strict = StrictPrivateDns.UNKNOWN
+        val strict = ifFollowed(strictOf(properties))
         tracker.onPrivateDns(strict)
         if (network != null && properties != null) {
             contained { onDefault(network, DefaultNetwork.of(properties.dnsServers, strict)) }
         }
     }
+
+    /** Whether private DNS is strict in [properties]; not known when it cannot be read. */
+    private fun strictOf(properties: LinkProperties?): StrictPrivateDns {
+        var strict = StrictPrivateDns.UNKNOWN
+        contained {
+            properties?.let { strict = StrictPrivateDns.of(it.isPrivateDnsActive, it.privateDnsServerName) }
+        }
+        return strict
+    }
+
+    /** [strict], but a «no» read once and never followed is not known: a change would not be heard. */
+    private fun ifFollowed(strict: StrictPrivateDns): StrictPrivateDns =
+        if (strict == StrictPrivateDns.NO && !followed) StrictPrivateDns.UNKNOWN else strict
 
     private fun onDefault(
         network: Network,
@@ -314,6 +366,9 @@ class PrivateDnsMonitor(
 
     private companion object {
         const val TAG = "EgtKorin"
+
+        /** The least time between two reads that nobody reported ([readAgain]). */
+        const val READ_AGAIN_MS = 60_000L
         val PHYSICAL_TRANSPORTS =
             listOf(
                 NetworkCapabilities.TRANSPORT_WIFI,

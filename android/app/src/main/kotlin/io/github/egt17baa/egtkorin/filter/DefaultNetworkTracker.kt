@@ -55,6 +55,11 @@ class DefaultNetworkTracker {
     private var reported: DefaultNetwork? = null
     private var vpn: Boolean? = false
 
+    /** How many reports of the default network came so far; one more read is only worth what none came after. */
+    @Volatile
+    var reports = 0L
+        private set
+
     @Synchronized
     fun onDefault(
         reported: DefaultNetwork,
@@ -62,6 +67,7 @@ class DefaultNetworkTracker {
         vpn: Boolean?,
         underlying: DefaultNetwork?,
     ): DefaultNetwork {
+        reports++
         this.reported = reported
         this.vpn = vpn
         published.value = DefaultNetwork.next(published.value, reported, getter, vpn, underlying)
@@ -74,8 +80,21 @@ class DefaultNetworkTracker {
      */
     @Synchronized
     fun onPrivateDns(strict: StrictPrivateDns) {
+        reports++
         reported = reported?.copy(privateDnsStrict = strict)
         published.value = published.value.copy(privateDnsStrict = strict)
+    }
+
+    /**
+     * As [onPrivateDns], for a read that nobody reported, begun when there were [reportsBefore] ([reports]): a report
+     * that came since is newer, and stays.
+     */
+    @Synchronized
+    fun onPrivateDnsRead(
+        strict: StrictPrivateDns,
+        reportsBefore: Long,
+    ) {
+        if (reports == reportsBefore) onPrivateDns(strict)
     }
 
     /**
@@ -86,6 +105,7 @@ class DefaultNetworkTracker {
      */
     @Synchronized
     fun onDefaultLost(): DefaultNetwork {
+        reports++
         reported = reported?.copy(privateDnsStrict = StrictPrivateDns.NO)
         published.value = published.value.copy(privateDnsStrict = StrictPrivateDns.NO)
         return published.value
