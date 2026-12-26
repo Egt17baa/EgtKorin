@@ -398,6 +398,22 @@ fn run(
             }
         }
     }
+    // And the hosts of the links past the limit. Asked now, before what is hidden takes the time, and shown the last,
+    // so that they change no other card and take no doubt away.
+    let (mut past, mut said) = (Vec::new(), signals.clone());
+    if !scan.hosts.is_empty() {
+        doubts.note_item(&danger_list_issues(lists));
+    }
+    for host in &scan.hosts {
+        if is_late(&mut doubts) {
+            break;
+        }
+        if let Some((item, all)) = look_up_name(host, &said, lists, limits) {
+            doubts.note_item(&item.issues);
+            said.extend(all.iter().cloned());
+            past.push((item, all));
+        }
+    }
     // A browser opens a host that no card shows: the cards are of its pieces.
     let is_shown =
         |host: &Option<String>| host.is_some() && items.iter().any(|item| item.host == *host);
@@ -472,6 +488,12 @@ fn run(
         }
         for (item, all) in cards {
             doubts.note_item(&item.issues);
+            signals.extend(all);
+            items.push(item);
+        }
+    }
+    for (item, all) in past {
+        if !items.iter().any(|shown| shown.host == item.host) {
             signals.extend(all);
             items.push(item);
         }

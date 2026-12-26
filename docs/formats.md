@@ -906,7 +906,7 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `list_unreadable:psl` | la PSL no se pudo leer o no valida |
 | `list_unreadable:brands` | `marcas.json` no se pudo leer o no valida |
 | `list_unreadable:params` | la lista de parámetros no se pudo leer o no valida (no lo añade ningún analizador) |
-| `too_many_items` | más enlaces o dominios, o más lecturas de un nombre (§ Informe, «Un nombre se lee entero»), que el límite: solo se comprobaron los primeros |
+| `too_many_items` | más enlaces o dominios, o más lecturas de un nombre (§ Informe, «Un nombre se lee entero»), que el límite: solo se comprobaron los primeros; de los demás, el nombre se busca en las listas de peligro (§ Informe, `more`) |
 | `link_too_long` | un enlace más largo que el límite |
 | `bad_host` | un host que el URL Standard acepta pero que no es un nombre DNS |
 | `unparsable` | un enlace que un navegador no abriría, o un nombre con un escape `%XX` o un `%` roto, con un carácter que UTS-46 cambia o con un salto de línea dentro que no se puede leer (§ Informe, «Un nombre se lee entero»); una dirección que no está escrita con sencillez, un nombre de una lista de peligro a la vista sin tarjeta que lo diga, o un texto con más que leer de lo que admite la última red (§ Informe) |
@@ -1350,7 +1350,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
 | `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
-| `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
+| `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, y si no, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto; tras ellos, las otras lecturas que dicen algo y las direcciones escritas dentro de los enlaces |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |

@@ -35,6 +35,16 @@ fn load(
     shorteners: &[&str],
     absent: Option<(ListSlot, MissingWhy)>,
 ) -> CheckLists {
+    load_sparing(listed, shorteners, absent, &[])
+}
+
+/// [`load`] with the names that must never be blocked.
+fn load_sparing(
+    listed: &[&str],
+    shorteners: &[&str],
+    absent: Option<(ListSlot, MissingWhy)>,
+    spared: &[&str],
+) -> CheckLists {
     let kfl = |names: &[&str]| {
         DomainSet::build_with_key(
             [7; 16],
@@ -58,7 +68,7 @@ fn load(
         brands: input(ListSlot::Brands, BRANDS),
         params: input(ListSlot::Params, b"utm_*\n"),
         allow: Vec::new(),
-        never_block: Vec::new(),
+        never_block: spared.iter().map(|name| name.to_string()).collect(),
     })
 }
 
@@ -1893,6 +1903,127 @@ fn what_nobody_reads_is_said_on_every_path() {
     let many: String = (0..24).map(|n| format!("h{n} www.\na{n}b ")).collect();
     let r = text(&clean, &many);
     assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
+}
+
+/// More links than the limit, then `last`: in a text, and in a code with a value for each.
+fn past_the_limit(last: &str) -> [(bool, String); 2] {
+    let clean = (0..25).map(|n| format!("https://t{n}.test/x"));
+    let all: Vec<String> = clean.chain([last.to_string()]).collect();
+    let values = all
+        .iter()
+        .map(|t| format!("URL:{};", mecard_escaped(t)))
+        .collect::<String>();
+    [
+        (false, all.join(" ")),
+        (true, format!("MECARD:N:Ana;{values};")),
+    ]
+}
+
+/// Past the limit of items, a link is still asked to the danger lists by its host, as a bare name is.
+#[test]
+fn a_listed_link_past_the_limit_is_danger() {
+    let listed = lists(&["phish.test"]);
+    for (last, host) in [
+        ("https://phish.test", "phish.test"),
+        ("https://phish.test/x", "phish.test"),
+        ("http://phish.test:8080/x?y=1#z", "phish.test"),
+        ("www.phish.test", "www.phish.test"),
+        ("https://ana@phish.test", "phish.test"),
+        ("https://sub.phish.test", "sub.phish.test"),
+        // These two were asked before.
+        ("phish.test", "phish.test"),
+        ("ana@phish.test", "phish.test"),
+    ] {
+        for (code, all) in past_the_limit(last) {
+            let read = if code { qr } else { text };
+            let r = read(&listed, &all);
+            assert_eq!((r.level, r.complete()), (Danger, false), "{last:?} {r:#?}");
+            assert!(
+                r.issues.contains(&IssueCode::TooManyItems),
+                "{last:?} {r:#?}"
+            );
+            assert!(r.more >= 6, "{last:?} {r:#?}");
+            let bad: Vec<_> = r.items.iter().filter(|i| i.level == Danger).collect();
+            assert_eq!(bad.len(), 1, "{last:?} {r:#?}");
+            assert_eq!(bad[0].host.as_deref(), Some(host), "{last:?} {r:#?}");
+            assert_eq!(r.items.len(), 21, "{last:?} {r:#?}");
+        }
+    }
+}
+
+/// Only the danger lists are asked, and only about the host: what else a link past the limit may be, or have
+/// inside, is not said.
+#[test]
+fn what_no_danger_list_names_past_the_limit_has_no_card() {
+    let lists = load(&["phish.test"], &["corto.test"], None);
+    for last in [
+        "https://corto.test/x",
+        "https://1.2.3.4/x",
+        "https://[::1]/x",
+        "https://ana@otra.test/x",
+        "http://phish",
+    ] {
+        for (code, all) in past_the_limit(last) {
+            let read = if code { qr } else { text };
+            let r = read(&lists, &all);
+            assert_eq!(
+                (r.level, r.complete()),
+                (Unchecked, false),
+                "{last:?} {r:#?}"
+            );
+            // With a user, the name before the `@` is one more in a text.
+            assert_eq!(r.items.len(), 20, "{last:?} {r:#?}");
+            assert!(r.more >= 6, "{last:?} {r:#?}");
+        }
+    }
+    // Nor what is written inside it, unless it is among the first ones of its own value.
+    for (code, all) in past_the_limit("https://otra.test/?u=https%3A%2F%2Fphish.test") {
+        let read = if code { qr } else { text };
+        let r = read(&lists, &all);
+        let level = if code { Danger } else { Unchecked };
+        assert_eq!((r.level, r.complete()), (level, false), "{r:#?}");
+    }
+    // A name cut by a line break is as it was.
+    for (code, all) in past_the_limit("https://phi\nsh.test/x") {
+        let read = if code { qr } else { text };
+        let r = read(&lists, &all);
+        assert_eq!((r.level, r.complete()), (Danger, false), "{r:#?}");
+    }
+}
+
+/// A listed link that is written again and again past the limit has one card, and a name that must never be
+/// blocked has none.
+#[test]
+fn a_host_past_the_limit_is_said_once_and_never_if_it_is_spared() {
+    let listed = lists(&["phish.test"]);
+    let many: String = (0..200)
+        .map(|n| format!(" https://phish.test/{n}"))
+        .collect();
+    let [(_, all), _] = past_the_limit(&many);
+    let r = text(&listed, &all);
+    let bad = r.items.iter().filter(|i| i.level == Danger).count();
+    assert_eq!((bad, r.items.len(), r.more), (1, 21, 205), "{r:#?}");
+    let sparing = load_sparing(&["phish.test"], &[], None, &["phish.test"]);
+    for (code, all) in past_the_limit("https://phish.test/x") {
+        let read = if code { qr } else { text };
+        let r = read(&sparing, &all);
+        assert_eq!((r.level, r.items.len()), (Unchecked, 20), "{r:#?}");
+    }
+}
+
+/// A card that another reading gives stays as it is, with its own text, and so do the doubts.
+#[test]
+fn a_host_past_the_limit_changes_no_other_card() {
+    let listed = lists(&["phish.test"]);
+    let [_, (_, all)] = past_the_limit("https://uno.test/ https://login.phish.test/ dos.test");
+    let r = qr(&listed, &all);
+    let bad: Vec<_> = r.items.iter().filter(|i| i.level == Danger).collect();
+    assert_eq!(bad.len(), 1, "{r:#?}");
+    assert_eq!(bad[0].text, "https://login.phish.test", "{r:#?}");
+    let [(_, all), _] = past_the_limit("https://phish.test/x");
+    let r = text(&listed, &all);
+    let issues = [IssueCode::TooManyItems, IssueCode::Unparsable];
+    assert_eq!(r.issues, issues, "{r:#?}");
 }
 
 /// What nobody can read in the path of an address says nothing about the address: it was read, a browser

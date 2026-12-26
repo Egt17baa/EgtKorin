@@ -334,6 +334,9 @@ pub(crate) struct Scan {
     /// The readings of the names of the text that are not its items (`check::readings`), to look
     /// up in the danger lists. At most [`MAX_ASKED`].
     pub(crate) asked: Vec<Asked>,
+    /// The names of the hosts of the links past the limit of items, to look up in the danger lists after every
+    /// other name: what they say has no other card. No bound on how many: the text and the clock are one.
+    pub(crate) hosts: BTreeSet<String>,
     /// The hosts that a browser opens for the links of the text with a tab or a line break, when none of
     /// them is inside the host ([`Joined::opened`]), and the addresses in numbers that it may open, also with
     /// a break inside ([`Joined::opened_ipv6`]) or with none at all ([`Joined::addresses_anywhere`]). `None`:
@@ -831,7 +834,7 @@ impl Scan {
         clock: &mut Clock,
     ) {
         let Some(psl) = psl else { return };
-        let mut out = Collector::new(limits.items);
+        let mut out = Collector::new(limits);
         out.stretches = self.asked.last().map_or(0, |asked| asked.stretch);
         let space = |c: char| c.is_whitespace() && !is_break(c);
         let one = address || !text.trim().contains(space);
@@ -879,6 +882,7 @@ impl Scan {
             self.doubts.note(IssueCode::TimeLimit);
         }
         self.asked.append(&mut out.asked);
+        self.hosts.append(&mut out.hosts);
     }
 
     /// Adds the scan of another text: the items that are the same are one.
@@ -891,6 +895,7 @@ impl Scan {
             if at >= limits.items {
                 self.extracted.more += 1;
                 self.doubts.note(IssueCode::TooManyItems);
+                self.hosts.extend(name_of_link(&item, limits));
                 places.push(None);
                 continue;
             }
@@ -921,6 +926,7 @@ impl Scan {
         self.extracted.more += other.extracted.more;
         self.opened.extend(other.opened);
         self.inside.extend(other.inside);
+        self.hosts.extend(other.hosts);
         self.doubts.add(other.doubts);
         self.gate.add(other.gate);
     }
@@ -953,6 +959,7 @@ impl Scan {
                 stretch: stretch + 1 + asked.stretch,
                 ..asked
             }));
+        self.hosts.extend(other.hosts);
         self.doubts.add(other.doubts);
         self.gate.add(other.gate);
     }
@@ -987,6 +994,15 @@ impl Scan {
 fn host_of(raw: &RawItem, limits: &CheckLimits) -> String {
     let host = parse_item(raw, limits).ok().and_then(|url| url.host);
     host.map_or_else(|| raw.text.clone(), |host| host.ascii)
+}
+
+/// The host of `raw`, a link past the limit of items, for the danger lists: if it can be read and is a name.
+fn name_of_link(raw: &RawItem, limits: &CheckLimits) -> Option<String> {
+    if raw.source != ItemSource::Link {
+        return None;
+    }
+    let host = parse_item(raw, limits).ok()?.host?;
+    matches!(host.kind, HostKind::Domain).then_some(host.ascii)
 }
 
 /// How a text of a QR code is read.
@@ -1072,7 +1088,7 @@ fn scan(
     mut spans: Option<&mut Vec<ItemSpan>>,
     clock: &mut Clock,
 ) -> Scan {
-    let mut out = Collector::new(limits.items);
+    let mut out = Collector::new(limits);
     out.record = spans.is_some();
     let mut ahead = Ahead::default();
     let mut i = 0usize;
@@ -1269,6 +1285,7 @@ fn scan(
         ends: out.ends,
         inside: Vec::new(),
         asked: out.asked,
+        hosts: out.hosts,
         doubts,
     }
 }
@@ -1400,7 +1417,7 @@ struct Collector {
     left_out: HashSet<u128>,
     keys: [RandomState; 2],
     more: usize,
-    limit: usize,
+    limits: CheckLimits,
     /// See [`Scan::ends`].
     ends: Vec<LinkEnd>,
     /// See [`Scan::in_path`]; `path` says whether the next item is one.
@@ -1412,6 +1429,8 @@ struct Collector {
     doubts: Doubts,
     /// Words with a dot and no known suffix, to look up and nothing more.
     plain: BTreeSet<String>,
+    /// See [`Scan::hosts`].
+    hosts: BTreeSet<String>,
     /// See [`Asked::quiet`], for the next readings.
     quiet: bool,
     /// The end of the host part of the last link: a name in it needs no known suffix.
@@ -1444,7 +1463,7 @@ impl Collector {
         }
     }
 
-    fn new(limit: usize) -> Collector {
+    fn new(limits: &CheckLimits) -> Collector {
         Collector {
             pushes: 0,
             record: false,
@@ -1454,7 +1473,7 @@ impl Collector {
             left_out: HashSet::new(),
             keys: [RandomState::new(), RandomState::new()],
             more: 0,
-            limit,
+            limits: *limits,
             path: false,
             in_path: HashSet::new(),
             ends: Vec::new(),
@@ -1462,6 +1481,7 @@ impl Collector {
             asked: Vec::new(),
             doubts: Doubts::default(),
             plain: BTreeSet::new(),
+            hosts: BTreeSet::new(),
             quiet: false,
             link_until: 0,
             asked_until: 0,
@@ -1650,7 +1670,7 @@ impl Collector {
             self.note(at);
             return;
         }
-        if self.items.len() < self.limit {
+        if self.items.len() < self.limits.items {
             let text = text.into_owned();
             let at = self.items.len();
             self.kept.insert(text.clone(), at);
@@ -1667,6 +1687,9 @@ impl Collector {
         if self.left_out.insert(key) {
             self.doubts.note(IssueCode::TooManyItems);
             self.more += 1;
+            let text = text.into_owned();
+            self.hosts
+                .extend(name_of_link(&RawItem { text, source }, &self.limits));
         }
     }
 }
