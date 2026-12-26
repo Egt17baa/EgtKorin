@@ -488,6 +488,28 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
+    /** The camera, its permission and the picker give an answer: until it comes, however long, no other tap goes on. */
+    @Test
+    fun a_tap_does_nothing_while_what_was_opened_still_owes_its_answer() {
+        for ((entry, intent) in entries) {
+            for (door in listOf("permission", "capture", "picker")) {
+                val case = "${entry.simpleName} $door"
+                val controller = opened(entry, intent)
+                controller.windowFocusChanged(true)
+                compose.waitForIdle()
+                doors(controller.get()).getValue(door)()
+                twoFrames()
+                assertNotNull("$case: opened", shadowOf(controller.get()).nextStartedActivity)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+                tapWithNoFrame(R.string.check_pick_image)
+                twoFrames()
+                assertNull("$case: opened another", shadowOf(controller.get()).nextStartedActivity)
+                assertTrue("$case: covered", secure(controller.get()))
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
     /** The explanation of a scan has the focus while it is open: its closing is not the way back of an earlier app. */
     @Test
     fun an_explanation_after_another_app_keeps_the_flag_when_it_closes() {

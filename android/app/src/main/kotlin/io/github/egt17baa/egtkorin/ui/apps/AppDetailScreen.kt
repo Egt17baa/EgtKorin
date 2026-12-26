@@ -163,6 +163,8 @@ private fun LevelVerdict(
     if (gravity(shown) in LEVELS && !shown.undetermined) {
         Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
     }
+    // With any level, none included: a low one must not be read as "nobody is watching".
+    Body(stringResource(R.string.apps_limits_watching), GlassLevel.Medium)
 }
 
 @Composable

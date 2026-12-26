@@ -285,8 +285,8 @@ class CheckStringsTest {
          */
         val COUNSEL_READ =
             mapOf(
-                "values" to "759b0334a6eda38d66067952cb0404712b11a53b9074d93f78af7026e5a05a81",
-                "values-es" to "b71848598db66d237e4aee4d20f2e7a05b5aebd456f704356e4472b399d72ea1",
+                "values" to "3b8deecfe90b8736e685ee28bf7e36e52d68ae1a2a2f14228f34d7e4193ff90d",
+                "values-es" to "c1aa2f14a7a0143821d014f45fa211cca1a14333ae548ab16179fc0eb96f6cf4",
             )
 
         /** docs/formats.md § Niveles: the code and the key of its heading. */

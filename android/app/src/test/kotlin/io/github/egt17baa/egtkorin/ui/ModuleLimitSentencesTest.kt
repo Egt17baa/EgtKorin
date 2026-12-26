@@ -3,8 +3,13 @@
 package io.github.egt17baa.egtkorin.ui
 
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailActions
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailScreen
+import io.github.egt17baa.egtkorin.ui.apps.AppDetailState
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsState
+import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.files.QuarantineScreen
 import io.github.egt17baa.egtkorin.ui.files.QuarantineScreenState
 import io.github.egt17baa.egtkorin.ui.settings.SettingsScreen
@@ -27,6 +32,7 @@ class ModuleLimitSentences(
     val trackers: String,
     val alerts: String,
     val watching: String,
+    val level: String,
     val profile: String,
     val filterTitle: String,
     val lists: String,
@@ -46,7 +52,8 @@ private val SPANISH =
                 "de apps.",
         watching =
             "EgtKorin no reconoce todas las apps que sirven para vigilar a una persona. Si crees que alguien te " +
-                "vigila, no te fíes solo de este resultado y pide ayuda desde otro dispositivo de confianza.",
+                "vigila, no te fíes solo de lo que diga EgtKorin y pide ayuda desde otro dispositivo de confianza.",
+        level = "El nivel de riesgo es una estimación de EgtKorin",
         profile = "EgtKorin solo cubre el usuario o perfil del móvil",
         filterTitle = "Lo que el filtro no cubre",
         lists =
@@ -68,7 +75,8 @@ private val ENGLISH =
                 "and the app list.",
         watching =
             "EgtKorin does not recognise every app that can be used to watch a person. If you think someone is " +
-                "watching you, do not rely on this result alone, and ask for help from another device you trust.",
+                "watching you, do not rely only on what EgtKorin says, and ask for help from another device you trust.",
+        level = "The risk level is EgtKorin's estimate",
         profile = "EgtKorin only covers the phone user or profile",
         filterTitle = "What the filter does not cover",
         lists =
@@ -104,6 +112,16 @@ abstract class ModuleLimitSentencesTest(
         rule.assertWhole(say.alerts)
         rule.assertWhole(say.watching)
         rule.assertReadNext(say.trackers, say.alerts, say.watching, say.profile)
+    }
+
+    /** Beside the result too, where a person who is worried about it looks: after what the level is. */
+    @Test
+    fun the_sheet_of_an_app_says_that_not_every_app_used_to_watch_is_recognised() {
+        val row = scanRow("com.example.app", verdict = AppVerdict.LOW)
+        val state = AppDetailState(packageName = row.packageName, loaded = true, row = row, enabled = true)
+        rule.setContent { AuroraTheme { AppDetailScreen(state, row.packageName, AppDetailActions()) } }
+        rule.assertWhole(say.watching)
+        rule.assertReadNext(say.level, say.watching)
     }
 
     @Test

@@ -42,8 +42,9 @@ private val SPANISH =
             "En un mensaje, EgtKorin solo entiende las peticiones escritas en español, y un mensaje sin enlaces " +
                 "también puede ser una estafa.",
         site =
-            "El sitio que se abre puede no ser el que ves aquí: antes de escribir una contraseña o pagar, mira la " +
-                "dirección en el navegador.",
+            "El sitio que se abre puede no ser el que ves aquí, y EgtKorin puede no reconocer uno de sus listas si " +
+                "está escrito de otra forma: antes de escribir una contraseña o pagar, mira la dirección en el " +
+                "navegador.",
         oneRead =
             "Mira si es el código que querías comprobar: si hay más de uno, EgtKorin puede leer solo uno.",
         wifiHidden =
@@ -59,8 +60,8 @@ private val ENGLISH =
             "In a message, EgtKorin only understands requests written in Spanish, and a message without links can " +
                 "also be a scam.",
         site =
-            "The site that opens may not be the one you see here: before typing a password or paying, check the " +
-                "address in the browser.",
+            "The site that opens may not be the one you see here, and EgtKorin may miss one from its lists if it is " +
+                "written another way: before typing a password or paying, check the address in the browser.",
         oneRead =
             "Check that this is the code you wanted: if there is more than one, EgtKorin may read only one.",
         wifiHidden =

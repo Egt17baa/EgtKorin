@@ -228,6 +228,46 @@ class AppDetailScreenTest {
         absent(riskNote)
     }
 
+    /** Where a person worried about being watched reads the result: with any level, and with none. */
+    private fun saysWatching(row: AppScanResultEntity) {
+        show(row)
+        text(WATCHING, substring = true)
+    }
+
+    @Test
+    fun `the watching limit is said with HIGH`() = saysWatching(scanRow(pkg, verdict = AppVerdict.HIGH))
+
+    @Test
+    fun `the watching limit is said with MEDIUM`() = saysWatching(scanRow(pkg, verdict = AppVerdict.MEDIUM))
+
+    @Test
+    fun `the watching limit is said with LOW`() = saysWatching(scanRow(pkg, verdict = AppVerdict.LOW))
+
+    @Test
+    fun `the watching limit is said with no level`() = saysWatching(scanRow(pkg, verdict = AppVerdict.NOT_RATED))
+
+    @Test
+    fun `the watching limit is said with an undetermined risk`() =
+        saysWatching(scanRow(pkg, verdict = AppVerdict.LOW, reasons = listOf("?" + RiskReason.SMS.name)))
+
+    @Test
+    fun `the watching limit is said with an incomplete analysis`() =
+        saysWatching(
+            scanRow(pkg, verdict = AppVerdict.LOW, status = ScanStatus.PARTIAL, failure = ScanFailure.TIME_LIMIT),
+        )
+
+    @Test
+    fun `the watching limit is not said of a known match`() {
+        show(knownRow())
+        absent(WATCHING)
+    }
+
+    @Test
+    fun `the watching limit is not said of a failed analysis`() {
+        show(scanRow(pkg, verdict = AppVerdict.LOW, status = ScanStatus.FAILED, failure = ScanFailure.ENGINE_ERROR))
+        absent(WATCHING)
+    }
+
     @Test
     fun failed_app_never_shown_as_low() {
         show(
@@ -693,6 +733,7 @@ private fun sheetTitle(row: AppScanResultEntity): Int =
 /** Enough swipes to reach the end of the longest confirmation text. */
 private const val SWIPES = 6
 
+private const val WATCHING = "EgtKorin no reconoce todas las apps que sirven para vigilar a una persona."
 private const val MIXED = "Este nombre mezcla letras de distintos alfabetos dentro de una palabra."
 private const val UNKNOWN_ACCESSIBILITY =
     "EgtKorin no pudo leer si el servicio de accesibilidad de esta app está activado."

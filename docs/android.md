@@ -743,8 +743,8 @@ llegan en 1 s, tampoco se lanza nada, y se dice, igual que si lo que se iba a ab
   resultado, que la persona estaba leyendo y no se toca. La pantalla se desplaza hasta la frase, que se va al
   cerrarla, con el siguiente toque o al salir.
 
-En todos los casos la bandera se quita, y nada se abre encima de una pantalla sin cubrir. `LaunchWaitTest` y
-`SelectionCoverTest` lo comprueban en la JVM, con los fotogramas dados por la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
+En todos estos casos no se abre nada y la bandera se quita. `LaunchWaitTest` y `SelectionCoverTest` lo comprueban en la
+JVM, con los fotogramas dados por la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
 (código, cancelada, Atrás, fallo de la cámara, sin cámara) o del selector (imagen elegida, cancelado, Atrás), si lo
 lanzado no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el foco sin respuesta (por ejemplo, si
 muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. La puerta abre una
@@ -2077,7 +2077,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo «EgtKorin no ha
     podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de» («Paquete:
     <nombre>», sin limpiar); con un nivel (alto, medio o bajo), una nota fija que dice qué es el nivel («El nivel de
-    riesgo es una estimación de EgtKorin…», no con coincidencia ni sin analizar); los rastreadores, como «SDK de
+    riesgo es una estimación de EgtKorin…», no con coincidencia ni sin analizar); con cualquier nivel, también sin él,
+    que EgtKorin no reconoce todas las apps que sirven para vigilar a una persona (`apps_limits_watching`, que sale
+    también en los ajustes del módulo; no con coincidencia ni si el análisis falló); los rastreadores, como «SDK de
     <nombre> (<categoría>)» con la nota de que no indican qué datos se envían ni cambian el riesgo.
 - **Tiendas conocidas (`KnownStores.INSTALLERS`)** (comprobado el 2026-12-08). Un nombre erróneo es inocuo (no
   coincide con nada, y desde CRY-016 un nombre solo cuenta si el instalador es app del sistema o está fijado, así que
@@ -2484,10 +2486,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   sin coincidencias (`files_no_match_note` y, en un APK con motivos, `files_no_match_apk_note`) acaban diciendo que, si
   guarda otros archivos en un formato que EgtKorin no conoce, no los ha mirado. Tras un análisis completo, la pestaña
   Archivos nunca dice la palabra sola, sino «Sin coincidencias en lo analizado», y `files_honest_limit` dice que tener
-  archivos así, o de los formatos que solo se comparan por su hash, no cambia el estado del escudo.
+  archivos así, o de los formatos que solo se comparan por su hash, no cambia por sí solo el estado del escudo.
 - **JavaScript en un PDF y macros en un documento son corrientes en archivos legítimos.** Bajo «Motivos», una nota por
   cada una (`files_reasons_pdf_note`, `files_reasons_macro_note`), una sola vez aunque el motivo se repita, lo dice y da
-  el consejo de no abrirlo o no activarlas si no se esperaba el archivo. No sale en «Coincide con malware conocido»:
+  el consejo de no abrirlo ni activarlas si no se esperaba el archivo. No sale en «Coincide con malware conocido»:
   ahí nada debe quitarle peso al resultado.
 - **Lo que se dice de un archivo lleva su nombre y nunca sale dentro de la tarjeta de otro** (`PickedResultViewModel`,
   `FileDetailViewModel`, `QuarantineViewModel`, `MoveMessages`; textos del dictamen de 2026-12-24). El nombre se toma al

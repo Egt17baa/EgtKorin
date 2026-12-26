@@ -64,8 +64,8 @@ private val SPANISH =
         noMatchInWhatWasAnalysed = "Sin coincidencias en lo analizado",
         fourGb = "de los de más de 4 GB, solo el nombre. ",
         shield =
-            "Tener archivos de esos formatos, o de uno que EgtKorin no conoce, no cambia el estado: el escudo puede " +
-                "decir «Protección activa» sin que EgtKorin haya mirado lo que llevan dentro.",
+            "Tener archivos de esos formatos, o de uno que EgtKorin no conoce, no cambia por sí solo el estado: el " +
+                "escudo puede decir «Protección activa» sin que EgtKorin haya mirado lo que llevan dentro.",
         pdfLimit = "En un PDF, EgtKorin solo busca JavaScript",
         shownEmpty =
             "Si un archivo que acabas de guardar con otra app se ve vacío, reinicia el móvil antes de borrarlo, " +
@@ -78,7 +78,8 @@ private val SPANISH =
         pdfForms =
             "Muchos formularios legítimos usan JavaScript. Si no esperabas este archivo, no lo abras.",
         officeMacros =
-            "Muchas plantillas y hojas de cálculo legítimas usan macros. Si no esperabas este archivo, no las actives.",
+            "Muchas plantillas y hojas de cálculo legítimas usan macros. Si no esperabas este archivo, no lo abras " +
+                "ni actives las macros.",
     )
 
 private val ENGLISH =
@@ -89,8 +90,8 @@ private val ENGLISH =
         noMatchInWhatWasAnalysed = "No matches in what was analysed",
         fourGb = "for files larger than 4 GB, only the name. ",
         shield =
-            "Having files in those formats, or in one EgtKorin does not know, does not change the status: the " +
-                "shield may say “Protection on” although EgtKorin has not looked at what is inside them.",
+            "Having files in those formats, or in one EgtKorin does not know, does not by itself change the status: " +
+                "the shield may say “Protection on” although EgtKorin has not looked at what is inside them.",
         pdfLimit = "In a PDF, EgtKorin only looks for JavaScript",
         shownEmpty =
             "If a file you have just saved with another app looks empty, restart the phone before you delete, " +
@@ -105,7 +106,7 @@ private val ENGLISH =
             "Many legitimate forms use JavaScript. If you were not expecting this file, do not open it.",
         officeMacros =
             "Many legitimate templates and spreadsheets use macros. If you were not expecting this file, do not " +
-                "enable them.",
+                "open it or enable the macros.",
     )
 
 /**
