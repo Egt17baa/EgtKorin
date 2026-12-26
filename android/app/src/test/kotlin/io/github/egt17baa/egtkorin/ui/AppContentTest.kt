@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui
 
+import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -13,6 +15,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.check.CheckResult
@@ -22,8 +26,11 @@ import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
+import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
+import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
+import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
@@ -50,6 +57,8 @@ class AppContentTest {
     val rule = createComposeRule()
 
     private val requests = AppDetailRequests()
+    private var now = (LIST_AT + 6 * DAY) * 1000
+    private val stored = scanRow("com.example.stored")
     private val home =
         HomeViewModel(
             NativeLoader {},
@@ -67,7 +76,7 @@ class AppContentTest {
     private val detail =
         AppDetailViewModel(
             AppDetailSources(
-                row = { flowOf(null) },
+                row = { name -> flowOf(stored.takeIf { it.packageName == name }) },
                 trust = flowOf(emptyList()),
                 settings = flowOf(Settings(appScanEnabled = true)),
                 capabilities = { ActiveCapabilities(null, null, null) },
@@ -80,9 +89,18 @@ class AppContentTest {
                     scans += names.toList() to force
                     0
                 },
-                clock = { 0 },
+                clock = { now },
             ),
             dispatcher = Dispatchers.Unconfined,
+        )
+    private val list =
+        AppListViewModel(
+            flowOf(Settings(appScanEnabled = true)),
+            flowOf(listOf(stored)),
+            flowOf(emptyList()),
+            Dispatchers.Unconfined,
+            hashListAt = flowOf(LIST_AT),
+            clock = { now },
         )
     private val answer = CompletableDeferred<CheckResult>()
     private val check =
@@ -112,7 +130,7 @@ class AppContentTest {
                 allowList = { error("not shown") },
                 settings = { error("not shown") },
                 appScanSettings = { error("not shown") },
-                appList = { error("not shown") },
+                appList = { list },
                 appDetail = { detail },
                 licenses = { error("not shown") },
                 check = { check },
@@ -131,6 +149,7 @@ class AppContentTest {
     fun tearDown() {
         home.close()
         detail.close()
+        list.close()
     }
 
     @Test
@@ -183,6 +202,37 @@ class AppContentTest {
         assertEquals("b, unforced, once; nothing for a", listOf(listOf("com.example.b") to false), scans)
     }
 
+    /** The list of hashes ages while the app is behind another one: the screen says so when it is seen again. */
+    @Test
+    fun the_list_of_apps_asks_the_clock_when_it_is_seen_again() {
+        show()
+        rule.onNodeWithText("Apps").performClick()
+        rule.onNodeWithText("Lista de apps", substring = true).performScrollTo().performClick()
+        rule.onNodeWithContentDescription("stored", substring = true).assertExists()
+        agesWhileHidden()
+    }
+
+    @Test
+    fun the_details_of_an_app_ask_the_clock_when_they_are_seen_again() {
+        show()
+        requests.request(stored.packageName)
+        rule.waitForIdle()
+        rule.onNodeWithText(stored.packageName, substring = true).assertExists()
+        agesWhileHidden()
+    }
+
+    private fun agesWhileHidden() {
+        val old = ApplicationProvider.getApplicationContext<Context>().getString(R.string.check_lists_old)
+        rule.onNodeWithText(old).assertDoesNotExist()
+
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
+        now = (LIST_AT + 7 * DAY + 1) * 1000
+        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.waitForIdle()
+
+        rule.onNodeWithText(old).assertExists()
+    }
+
     @Test
     fun `the check screen's back leaves a check that is still at work`() = leavesTheCheck { tapBack() }
 
@@ -215,5 +265,9 @@ class AppContentTest {
         val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
 
         override val lifecycle: Lifecycle get() = registry
+    }
+
+    private companion object {
+        const val DAY = 24L * 60 * 60
     }
 }
