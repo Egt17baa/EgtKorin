@@ -12,12 +12,19 @@ import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.check.QR_READ_BOUND_MS
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.QrReader
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -32,6 +39,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -930,6 +938,113 @@ class AnalyzerClientTest {
         )
 
         fun awaitOne(): Boolean = ended.tryAcquire(5, TimeUnit.SECONDS)
+    }
+
+    // ---- The call lock comes back, whatever ends the wait for it ----
+
+    /** A free lock is taken without a look at the cancellation: the wait then throws, with the lock held. */
+    @Test
+    fun `qr_read_cancelled_as_it_takes_the_lock_gives_it_back`() =
+        runBlocking {
+            for (cancelledAt in 1..3) {
+                val client = QrRig().client
+                val asked = AtomicInteger()
+                lateinit var qr: Deferred<QrCall>
+                val remainingMs = {
+                    if (asked.incrementAndGet() == cancelledAt) qr.cancel()
+                    40_000L
+                }
+                qr = async(Dispatchers.Default, CoroutineStart.LAZY) { client.decodeQr(pfd(), 10_000, remainingMs) }
+                qr.join()
+
+                assertTrue("cancelled as it asks what is left, time $cancelledAt", qr.isCancelled)
+                assertAnswersAFile("cancelled at $cancelledAt", client)
+            }
+        }
+
+    /** The time runs out once the lock is granted and before the wait has said so: it says that there was none. */
+    @Test
+    fun `qr_read_whose_wait_runs_out_as_it_gets_the_lock_gives_it_back`() =
+        runBlocking {
+            val inCall = CountDownLatch(1)
+            val hang = CountDownLatch(1)
+            val rig = QrRig()
+            rig.fileAnswer = {
+                inCall.countDown()
+                hang.await()
+                byteArrayOf(9)
+            }
+            val clock = RunsOutWhenResumed()
+            val file = async(Dispatchers.Default) { rig.client.analyzeFile(pfd(), 60_000) }
+            val qr = async(clock) { rig.client.decodeQr(pfd(), 10_000, A_WHOLE_READ) }
+            try {
+                assertTrue(inCall.await(5, TimeUnit.SECONDS))
+                val asked = CountDownLatch(1)
+                rig.onCheck = { check(asked.await(5, TimeUnit.SECONDS)) { "the read did not wait for its check" } }
+                clock.step() // to the check of its descriptor
+                asked.countDown()
+                clock.step() // to the lock, which the file's call holds
+            } finally {
+                hang.countDown()
+            }
+            assertTrue(file.await() is AnalyzerOutcome.Reply)
+            withTimeout(5_000) { qr.await() }
+
+            assertTrue("the wait ran out", clock.ranOut)
+            assertAnswersAFile("timed out", rig.client)
+        }
+
+    private suspend fun assertAnswersAFile(
+        case: String,
+        client: AnalyzerClient,
+    ) {
+        val outcome = withTimeoutOrNull(5_000) { client.analyzeFile(pfd(), 1_000) }
+        assertTrue("$case: the next call finds the lock free, not $outcome", outcome is AnalyzerOutcome.Reply)
+    }
+
+    /**
+     * Runs a coroutine one step (up to its next suspension) each time the test says so, until something resumes it
+     * inside a time limit: that limit is over just then, and the coroutine goes on in place from there. No other
+     * limit ever ends.
+     */
+    @OptIn(InternalCoroutinesApi::class)
+    private class RunsOutWhenResumed :
+        CoroutineDispatcher(),
+        Delay {
+        private val ready = LinkedBlockingQueue<Runnable>()
+
+        @Volatile private var limit: Runnable? = null
+
+        @Volatile var ranOut = false
+            private set
+
+        fun step() = checkNotNull(ready.poll(5, TimeUnit.SECONDS)) { "no step to run" }.run()
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean {
+            val ending = limit.takeUnless { ranOut } ?: return !ranOut
+            ranOut = true
+            ending.run()
+            return false
+        }
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) = ready.put(block)
+
+        override fun invokeOnTimeout(
+            timeMillis: Long,
+            block: Runnable,
+            context: CoroutineContext,
+        ): DisposableHandle {
+            if (limit == null) limit = block
+            return DisposableHandle {}
+        }
+
+        override fun scheduleResumeAfterDelay(
+            timeMillis: Long,
+            continuation: CancellableContinuation<Unit>,
+        ) = error("nothing here waits for a fixed time")
     }
 
     // ---- Task 21 review I-2: one deadline from the tap; M-1: a timed-out decoder's process is not lent ----

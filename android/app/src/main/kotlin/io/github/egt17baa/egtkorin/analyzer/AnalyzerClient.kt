@@ -166,19 +166,17 @@ class AnalyzerClient(
         if (first <= 0) return QrCall.Done(AnalyzerOutcome.TimedOut)
         val valid = withContext(Dispatchers.IO) { argumentsValid(listOf(fd), first, 0, isReadOnly) }
         if (!valid) return QrCall.Done(AnalyzerOutcome.Unavailable)
+        // Set where the lock is taken: `lock` gives it back only if it does not return. A wait that ends, or a caller
+        // cancelled, just after it does, comes out as a wait without the lock, or as an exception, with the lock held.
+        var locked = false
         return try {
-            // A lock acquired as the wait times out is given back by `lock` itself (its cancellation contract).
-            val locked = withTimeoutOrNull(minOf(queueWaitMs, remainingMs())) { mutex.lock() } != null
-            if (!locked) {
-                QrCall.Busy
-            } else {
-                try {
-                    QrCall.Done(decodeQrHoldingLock(fd, callBudget))
-                } finally {
-                    mutex.unlock()
-                }
+            withTimeoutOrNull(minOf(queueWaitMs, remainingMs())) {
+                mutex.lock()
+                locked = true
             }
+            if (locked) QrCall.Done(decodeQrHoldingLock(fd, callBudget)) else QrCall.Busy
         } finally {
+            if (locked) mutex.unlock()
             drainRelease()
             releaseIfIdle()
         }
