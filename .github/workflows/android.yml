@@ -1558,7 +1558,38 @@ jobs:
           checker_measure 'analyzer memory .*' 'nothing is marked here'
           checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
           checker_measure 'photo_qr_ms=[0-9a-z,]+' 'agotado|none'
+          # That test moves the device's clock and puts it back. If its process dies midway, the clock would stay moved for
+          # every row after it: it is looked at here, whatever the test gave, and put back if it is not as it was.
+          device_clock() { adb shell date +%s 2>/dev/null | tr -d '\r' || true; }
+          clock_moved() {
+            local now
+            now="$(device_clock)"
+            [[ "$now" =~ ^[0-9]+$ ]] || return 0
+            now=$(( now - $(date +%s) - $1 ))
+            [ "${now#-}" -gt 60 ]
+          }
+          clock_back() {
+            local offset="$1" automatic="$2" root
+            for root in "" "su 0 "; do
+              clock_moved "$offset" || break
+              echo "::warning::API $sdk: the device's clock was left moved; putting it back"
+              adb shell "${root}cmd alarm set-time $(( ($(date +%s) + offset) * 1000 ))" || true
+            done
+            case "$automatic" in
+              0 | 1) adb shell settings put global auto_time "$automatic" || true ;;
+              *) adb shell settings delete global auto_time || true ;;
+            esac
+            if clock_moved "$offset"; then
+              echo "::error::API $sdk: the device's clock could not be put back; the rows after this one run with it wrong"
+              fail_check "device clock after the old lists"
+            fi
+          }
+          clock_before="$(device_clock)"
+          [[ "$clock_before" =~ ^[0-9]+$ ]] || clock_before="$(date +%s)"
+          clock_offset=$(( clock_before - $(date +%s) ))
+          clock_automatic="$(adb shell settings get global auto_time 2>/dev/null | tr -d '\r' || true)"
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
+          clock_back "$clock_offset" "$clock_automatic"
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end \
             a_result_left_on_the_screen_ages_with_its_lists
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"

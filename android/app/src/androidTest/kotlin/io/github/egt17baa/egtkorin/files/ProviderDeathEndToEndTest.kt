@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.check.QR_BUDGET_MS
 import io.github.egt17baa.egtkorin.check.QrImages
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.core.KorinNative
@@ -25,6 +26,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -35,6 +37,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -128,11 +131,21 @@ class ProviderDeathEndToEndTest {
         val id = "holdread-code.png"
         val uri = put(id, QrImages.screenshot("https://example.test/provider-death"))
 
-        val read = dieWhileOpen(id) { graph.qrReader.read(uri) }
+        val read = dieWhileOpen(id) { graph.qrReader.read(uri).also { assertInTime(it) } }
 
         assertEquals("the image was not read", QrRead.Unreadable, read)
         assertAlive()
         passed("unreadable")
+    }
+
+    /** The death has to fit in the time that the analyzer gives an image: a device too slow for it is told as that. */
+    private fun assertInTime(read: QrRead) {
+        if (read == QrRead.TimedOut) {
+            fail(
+                "NOT JUDGED, the device was too slow: the analyzer's $QR_BUDGET_MS ms ran out before the provider's " +
+                    "death was over. It says nothing of what that death does to the app",
+            )
+        }
     }
 
     /** «Guardar como»: the provider dies in the middle of the write. Nothing is restored and the copy stays held. */
@@ -205,13 +218,18 @@ class ProviderDeathEndToEndTest {
             }
             val other = checkNotNull(end).also { ends += it }
             val provider = providerPid()
-            assertTrue("its document is still open", working.isActive)
+            assertOpen(working)
             assertNull("the provider answered its own end", call(TestDocumentsProvider.METHOD_DIE, retry = false))
             awaitDead(provider)
-            assertTrue("the document was open through the death: the test proves nothing", working.isActive)
+            assertOpen(working)
             other.close()
             working.await()
         }
+
+    /** [working] has not ended: its document is open. If it has, its own failure is told, or what it gave. */
+    private suspend fun assertOpen(working: Deferred<*>) {
+        if (!working.isActive) fail("not open through the death, nothing is proved: ${working.await()}")
+    }
 
     @Suppress("DEPRECATION") // getParcelable(String, Class) would need the class loader set too.
     private fun held(id: String): ParcelFileDescriptor? =
