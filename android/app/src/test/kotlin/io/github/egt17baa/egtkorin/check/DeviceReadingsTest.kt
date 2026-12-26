@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.check
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -83,6 +84,34 @@ class DeviceReadingsTest {
         assertEquals("nothing_proven_it_was_shown_here_before", no.withoutCover(shownBefore = true))
         assertEquals("nothing_proven", ThumbnailLook(null, "").withoutCover(shownBefore = true))
         assertEquals("the_cover_was_missing", yes.uncovered(flagWasOn = false, null).withoutCover(shownBefore = true))
+    }
+
+    /** The first «yes» ends the tries; without one, a try that was not read counts more than a «no». */
+    @Test
+    fun a_look_without_the_cover_is_tried_until_the_text_is_seen() {
+        val no = ThumbnailLook(false, "")
+        val yes = ThumbnailLook(true, "")
+        val unread = ThumbnailLook(null, "")
+        val missing = no.uncovered(flagWasOn = false, null)
+        val cases =
+            listOf(
+                Triple(listOf(yes, no), yes, 1),
+                Triple(listOf(no, unread, yes, no), yes, 3),
+                Triple(listOf(no, no, no, no, yes), yes, 5),
+                Triple(listOf(no, no, no, no, no, yes), no, 5),
+                Triple(listOf(no, unread, no, no, no), unread, 5),
+                Triple(listOf(no, missing, yes), missing, 2),
+            )
+        for ((looks, told, tries) in cases) {
+            val asked = mutableListOf<Int>()
+            val look =
+                ThumbnailLook.untilSeen(5) {
+                    asked += it
+                    looks[it - 1]
+                }
+            assertSame("$looks", told, look)
+            assertEquals("$looks", (1..tries).toList(), asked)
+        }
     }
 
     @Test

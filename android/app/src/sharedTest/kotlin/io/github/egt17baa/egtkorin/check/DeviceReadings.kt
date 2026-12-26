@@ -86,6 +86,23 @@ internal class ThumbnailLook(
         /** Of the [looks] of the images of one task, the one that counts: a text seen, or one not read, or none. */
         fun worstOf(looks: List<ThumbnailLook>): ThumbnailLook =
             looks.firstOrNull { it.shows == true } ?: looks.firstOrNull { it.shows == null } ?: looks.first()
+
+        /**
+         * A look without the cover, [take]n up to [times] times: the first text seen ends it, because one is enough to
+         * know that it can be seen; so does a cover that was missing. If neither comes, the [worstOf] them all.
+         */
+        fun untilSeen(
+            times: Int,
+            take: (Int) -> ThumbnailLook,
+        ): ThumbnailLook {
+            val looks = mutableListOf<ThumbnailLook>()
+            for (time in 1..times) {
+                val look = take(time)
+                if (look.shows == true || look.coverMissing) return look
+                looks += look
+            }
+            return worstOf(looks)
+        }
     }
 }
 

@@ -3413,12 +3413,14 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   (`ReaderActivity`), con la ventana transparente para que se vea lo que tiene debajo: con una opaca no habría nada que
   medir. La entrada de la barra se ejecuta desde la prueba, sin tocar la pantalla.
 - **Sin la protección** (`recents_thumbnail_uncovered case=… says=…`). El selector de fotos, la app de la selección y el
-  toque de «Escanear QR» se repiten en todas las filas quitando la bandera a propósito (en el último, tras el
-  lanzamiento, e Inicio espera a dos fotogramas más sin ella). Solo un «yes» ahí, un «no» en el
-  caso de antes y el control de cada una de las dos pruebas en «yes» prueban que la protección actúa. Un «no» sale como aviso y no prueba nada de
-  ella: solo que esa versión no lo enseña (`this_version_does_not_show_it`). Para el selector de fotos, la fila que lo
-  prueba es la 36, la única donde se vio el texto antes de protegerlo; un «no» ahí queda sin explicar
-  (`nothing_proven_it_was_shown_here_before`). Si el toque no había puesto la bandera, la prueba falla, y un texto visto se
+  toque de «Escanear QR» se repiten en todas las filas quitando la bandera a propósito justo después del toque, durante
+  la espera de la propia app, así que lo que se abre se abre sin ella. El último se intenta hasta cinco veces y para en
+  el primer «yes», que basta: solo tiene que enseñar que en esa versión la prueba puede ver el texto. Cada intento sale
+  en `recents_uncovered_try`, y `flag_off_before_the_launch` dice si la bandera se quitó antes de lanzar la captura.
+  Solo un «yes» ahí, un «no» en el caso de antes (los cinco, en el del toque) y el control de cada una de las dos
+  pruebas en «yes» prueban que la protección actúa. Un «no» sale como aviso y no prueba nada de ella: solo que
+  esa versión no lo enseña (`this_version_does_not_show_it`). Para el selector de fotos, la fila que lo prueba es la 36, la única donde se vio el texto antes de protegerlo; para el toque de «Escanear QR» son la 35 y la 36.
+  Un «no» ahí queda sin explicar (`nothing_proven_it_was_shown_here_before`). Si el toque no había puesto la bandera, la prueba falla, y un texto visto se
   escribe «yes»; «unread» queda para cuando la bandera estaba, se quitó y falló otra parte de la escena.
 - **Qué más se anota.** `recents_look` da en cada medida la actividad de encima de la tarea (paquete y clase), y
   `recents_activity_snapshots`, qué había antes y después en `/data/system_ce/0/activity_snapshots`, otra carpeta de
