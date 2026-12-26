@@ -268,6 +268,33 @@ class FilterNotificationsTest {
         }
     }
 
+    /**
+     * The three texts of the filter on, by themselves: only with every list and private DNS known is it just «on»; with
+     * any list missing it says so; with private DNS not known it does not say that it is on.
+     */
+    @Test
+    @Config(sdk = [35], qualifiers = "es")
+    fun `the notice of the filter on is whole, partial or not known`() {
+        fun shown(
+            missing: Set<FilterCategory>,
+            bypass: StrictPrivateDns,
+        ) = notifications
+            .status(FilterState.Active(missing), bypass)
+            .extras
+            .getCharSequence(Notification.EXTRA_TEXT)
+            .toString()
+
+        assertEquals("Filtro DNS activo", shown(emptySet(), StrictPrivateDns.NO))
+        val partial = "Filtro DNS activo; algunas categorías están desactivadas o aún no están disponibles"
+        for (kind in FilterCategory.entries) {
+            assertEquals("$kind missing", partial, shown(setOf(kind), StrictPrivateDns.NO))
+        }
+        for (missing in listOf(emptySet(), setOf(FilterCategory.MALWARE), FilterCategory.entries.toSet())) {
+            val unknown = shown(missing, StrictPrivateDns.UNKNOWN)
+            assertEquals("$missing", "No se pudo leer el estado de la protección.", unknown)
+        }
+    }
+
     /** Private DNS that could not be read may be strict: the notice then never says that the filter is on. */
     @Test
     fun `private DNS not known is said while filtering, and changes no other state`() {
