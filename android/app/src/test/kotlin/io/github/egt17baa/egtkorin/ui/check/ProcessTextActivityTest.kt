@@ -270,7 +270,9 @@ class ProcessTextActivityTest {
             .extract<RecentsScreenshotShadow>(activity)
             .recentsScreenshot
 
+    /** After two frames: what a screen launches by itself would wait for them too ([LaunchCover]). */
     private fun assertNoCameraYet(activity: Activity) {
+        repeat(2) { commitFrame(activity) }
         assertNull("no permission asked without a tap", shadowOf(activity).lastRequestedPermission)
         assertFalse("no capture without a tap", scanStarted(activity))
     }
@@ -290,7 +292,11 @@ class ProcessTextActivityTest {
         return vm
     }
 
+    /** As [assertNoCameraYet], of anything at all. */
     private fun assertNothingStarted(activity: Activity) {
+        compose.waitForIdle()
+        repeat(2) { commitFrame(activity) }
+        compose.waitForIdle()
         val app = shadowOf(context as Application)
         assertNull("no activity started", app.nextStartedActivity)
         assertNull("no activity started by the screen", shadowOf(activity).nextStartedActivity)

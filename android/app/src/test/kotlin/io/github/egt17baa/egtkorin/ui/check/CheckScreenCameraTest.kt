@@ -110,6 +110,11 @@ class CheckScreenCameraTest {
         @StringRes id: Int,
     ) {
         rule.onNodeWithText(str(id)).performClick()
+        twoFrames()
+    }
+
+    /** Whatever the screen launched goes out with them, so only after them does «nothing» say something. */
+    private fun twoFrames() {
         rule.waitForIdle()
         repeat(2) { commitFrame(activity) }
         rule.waitForIdle()
@@ -144,6 +149,7 @@ class CheckScreenCameraTest {
         val said = rule.onNodeWithText(str(R.string.check_camera_privacy)).getUnclippedBoundsInRoot()
         assertTrue("$button $said", said.top >= button.bottom)
         assertTrue("$button $said", said.top - button.bottom < 32.dp)
+        twoFrames()
         assertFalse(scanStarted())
 
         tap(R.string.check_qr_scan)
@@ -194,7 +200,7 @@ class CheckScreenCameraTest {
         fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
         val vm = fakes.vm()
         route(vm)
-        rule.waitForIdle()
+        twoFrames()
         assertFalse(scanStarted())
 
         vm.setText("https://ejemplo.test")
