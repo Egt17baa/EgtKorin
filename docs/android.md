@@ -1658,9 +1658,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `BIND_ACCESSIBILITY_SERVICE` o `BIND_NOTIFICATION_LISTENER_SERVICE`, receptor con `BIND_DEVICE_ADMIN`.
   - Cada lectura secundaria va contenida y, si falla, ese hecho queda en `null` («desconocido»), con un `safeLog`:
     etiqueta (se usa el nombre del paquete), instalador, superposición, actividad de lanzador y firma. La
-    superposición se lee con `AppOpsManager.checkOpNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)` solo si la app pide
-    `SYSTEM_ALERT_WINDOW` (si no, `false`); `MODE_DEFAULT` remite al permiso concedido; AppOps suele negar
-    (`SecurityException`) la consulta sobre otra app, y entonces queda en `null` y el puntuador usa «lo pide».
+    superposición se lee con `AppOpsManager.unsafeCheckOpRawNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)`, el modo tal como está
+    puesto, solo si la app pide `SYSTEM_ALERT_WINDOW` (si no, `false`); `MODE_DEFAULT` remite al permiso concedido; con
+    otro modo que no sea permitir o negar, o si la consulta falla, queda en `null` y el puntuador usa «lo pide».
   - `capabilities()`: una lectura por lote: accesibilidad activa
     (`AccessibilityManager.getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK)`), administradores activos
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo

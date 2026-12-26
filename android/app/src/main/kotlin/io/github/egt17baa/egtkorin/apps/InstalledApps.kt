@@ -298,10 +298,11 @@ private fun PackageManager.allInstalledPackages(): List<PackageInfo> {
     return getInstalledPackages(noFlags)
 }
 
+@Suppress("DEPRECATION") // unsafeCheckOpRawNoThrow: its successor is not on every version the app runs on
 private fun appOpsOverlayMode(context: Context): (Int, String) -> Int =
     { uid, packageName ->
-        // checkOpNoThrow: what unsafeCheckOpNoThrow (API 29+, deprecated in the current SDK) also calls.
+        // Raw: the mode as it is set. The other calls evaluate MODE_FOREGROUND to what holds at that moment.
         context
             .getSystemService(AppOpsManager::class.java)
-            .checkOpNoThrow(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, uid, packageName)
+            .unsafeCheckOpRawNoThrow(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, uid, packageName)
     }

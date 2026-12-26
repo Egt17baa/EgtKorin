@@ -299,9 +299,7 @@ class InstalledAppsTest {
      * Rereview n4: only a real denial is «not allowed»: MODE_IGNORED, MODE_ERRORED (what Settings' «Mostrar sobre otras
      * apps» sets), and MODE_DEFAULT with the permission not granted. A mode the code does not take as a known answer
      * (MODE_FOREGROUND, an OEM's or a newer one) is unknown (null): asking for the overlay then counts, never a known
-     * absence. This pins the mapping of the seam's value only: the device does not deliver MODE_FOREGROUND through
-     * `checkOpNoThrow`, which evaluates it to MODE_ALLOWED or MODE_IGNORED (review m1 of the D-apps follow-up; an op
-     * set to «foreground» reads «not allowed» while the app is idle, a register row for Plan 6).
+     * absence. This pins the mapping of the seam's value; the next test, the call that gives it.
      */
     @Test
     fun overlay_mode_only_a_real_denial_is_not_allowed() {
@@ -318,6 +316,27 @@ class InstalledAppsTest {
         assertNull(overlay(UNKNOWN_MODE))
         val facts = checkNotNull(apps(overlayMode = { _, _ -> UNKNOWN_MODE }).facts("com.example.overlay", noCaps))
         assertTrue(RiskReason.OVERLAY in RiskScorer.score(facts).reasons)
+    }
+
+    /** The mode is read as it is set, not as it stands at that moment: MODE_FOREGROUND reaches the mapping. */
+    @Test
+    fun overlay_mode_is_read_as_it_is_set() {
+        val name = "com.example.overlay"
+        val uid = 10_321
+        install(name, permissions = mapOf("android.permission.SYSTEM_ALERT_WINDOW" to false)) {
+            checkNotNull(applicationInfo).uid = uid
+        }
+        val appOps = shadowOf(context.getSystemService(AppOpsManager::class.java))
+
+        fun overlay(mode: Int): Boolean? {
+            appOps.setMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, uid, name, mode)
+            return checkNotNull(AndroidInstalledApps(context).facts(name, noCaps)).overlayAllowed
+        }
+
+        assertNull(overlay(AppOpsManager.MODE_FOREGROUND))
+        assertEquals(true, overlay(AppOpsManager.MODE_ALLOWED))
+        assertEquals(false, overlay(AppOpsManager.MODE_IGNORED))
+        assertEquals(false, overlay(AppOpsManager.MODE_ERRORED))
     }
 
     @Test
