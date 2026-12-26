@@ -297,7 +297,7 @@ class EngineConfigTest {
             listOf("10.111.222.1", "192.0.2.53", "127.0.0.1", "fe80::1", "2001:db8::53", "fd6b:6f72:696e:1::1")
                 .map(InetAddress::getByName)
 
-        val network = DefaultNetwork.of(servers, privateDnsActive = true, privateDnsServerName = null)
+        val network = DefaultNetwork.of(servers, StrictPrivateDns.of(active = true, serverName = null))
 
         // Android prints IPv6 compressed, the JVM in full: compare the addresses, not the text.
         assertEquals(
@@ -305,8 +305,9 @@ class EngineConfigTest {
             network.operatorDns.map(::parseEndpoint),
         )
         assertTrue(network.operatorDns[1].startsWith("[2001:db8:"))
-        assertFalse(network.privateDnsStrict) // opportunistic private DNS still goes through the tunnel
-        assertTrue(DefaultNetwork.of(emptyList(), true, "dns.example").privateDnsStrict)
+        // Opportunistic private DNS still goes through the tunnel.
+        assertEquals(StrictPrivateDns.NO, network.privateDnsStrict)
+        assertEquals(StrictPrivateDns.YES, StrictPrivateDns.of(active = true, serverName = "dns.example"))
     }
 
     @Test

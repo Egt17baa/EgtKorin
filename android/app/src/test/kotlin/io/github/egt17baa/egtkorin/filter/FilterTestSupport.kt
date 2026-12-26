@@ -40,6 +40,9 @@ internal class FakeFilterNative : KorinNativeApi {
     val configs = mutableListOf<String>()
     var failStart = false
 
+    /** Runs at each native start, before its result. */
+    var onStart: () -> Unit = {}
+
     /** Kinds whose list file does not load: a start or reload naming it fails, and so does its validation. */
     var badLists = emptySet<String>()
 
@@ -154,6 +157,7 @@ internal class FakeFilterNative : KorinNativeApi {
     ): Long {
         if (libraryMissing) throw UnsatisfiedLinkError("no libkorin_jni.so")
         starts += tunFd to configJson
+        onStart()
         if (failStart) throw KorinException("invalid list ads")
         refuseBadLists(configJson)
         configs += configJson

@@ -67,8 +67,11 @@ sealed interface FilterState {
 class FilterStatus {
     val state = MutableStateFlow<FilterState>(FilterState.Off)
 
-    /** Strict private DNS is on: Android sends DNS over TLS to that server and the filter sees nothing. */
-    val privateDnsBypass = MutableStateFlow(false)
+    /**
+     * Whether strict private DNS is on (Android sends DNS over TLS to that server and the filter sees nothing), or
+     * could not be read.
+     */
+    val privateDnsBypass = MutableStateFlow(StrictPrivateDns.NO)
 
     /**
      * «Operador» is chosen but the network offers no usable DNS server (none, or only link-local ones), so the
@@ -92,7 +95,7 @@ class FilterStatus {
     fun publish(
         token: Any,
         newState: FilterState? = null,
-        bypass: Boolean? = null,
+        bypass: StrictPrivateDns? = null,
         operatorStandIn: Boolean? = null,
     ): Boolean =
         synchronized(lock) {

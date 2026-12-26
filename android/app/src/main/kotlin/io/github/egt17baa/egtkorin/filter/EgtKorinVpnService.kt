@@ -283,7 +283,7 @@ class EgtKorinVpnService :
 
     private fun enterForeground() {
         val watching = contained("file watch") { graph.fileWatch.filterHosting.value } == true
-        val n = notifications.status(graph.filterStatus.state.value, bypass = false, watching = watching)
+        val n = notifications.status(graph.filterStatus.state.value, StrictPrivateDns.NO, watching = watching)
         contained("startForeground") {
             startForeground(FilterNotifications.ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }

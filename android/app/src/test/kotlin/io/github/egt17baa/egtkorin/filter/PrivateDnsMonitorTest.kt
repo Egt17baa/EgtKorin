@@ -7,8 +7,12 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,7 +23,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.annotation.Resetter
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowConnectivityManager
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.net.InetAddress
 
@@ -48,6 +56,9 @@ class PrivateDnsMonitorTest {
             .invoke(lp, InetAddress.getByName("192.0.2.53"))
         shadowOf(cm).setLinkProperties(network, lp)
     }
+
+    @After
+    fun readable() = FlakyLinkProperties.reset()
 
     @Test
     @Config(shadows = [FailingPhysicalRegistration::class])
@@ -90,16 +101,153 @@ class PrivateDnsMonitorTest {
         val tracker = DefaultNetworkTracker()
         val monitor = PrivateDnsMonitor(cm, tracker)
         monitor.start()
-        val strict = DefaultNetwork(listOf("192.0.2.53:53"), privateDnsStrict = true)
+        val strict = DefaultNetwork(listOf("192.0.2.53:53"), privateDnsStrict = StrictPrivateDns.YES)
         tracker.onDefault(strict, getter = null, vpn = false, underlying = null)
-        assertTrue(monitor.network.value.privateDnsStrict)
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
 
         val network = checkNotNull(cm.activeNetwork)
         shadowOf(cm).networkCallbacks.forEach { it.onLost(network) }
 
-        assertFalse("no network, no bypass", monitor.network.value.privateDnsStrict)
+        assertEquals("no network, no bypass", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
         val dns = monitor.network.value.operatorDns
         assertEquals("one reload per network switch, as before", listOf("192.0.2.53:53"), dns)
+    }
+
+    /** Hands [properties] to the monitor's callbacks as a report of the active network. */
+    private fun report(properties: LinkProperties = LinkProperties()) {
+        val network = checkNotNull(cm.activeNetwork)
+        shadowOf(cm).networkCallbacks.forEach { it.onLinkPropertiesChanged(network, properties) }
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `private DNS that cannot be read is not known - never the state of the network before`() {
+        val monitor = PrivateDnsMonitor(cm)
+        monitor.start()
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+
+        for (known in listOf(false, true)) {
+            FlakyLinkProperties.strict = known
+            report()
+            val before = if (known) StrictPrivateDns.YES else StrictPrivateDns.NO
+            assertEquals(before, monitor.network.value.privateDnsStrict)
+
+            FlakyLinkProperties.privateDnsFails = true
+            report()
+            assertEquals("after $before", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+            FlakyLinkProperties.privateDnsFails = false
+        }
+
+        FlakyLinkProperties.strict = false
+        report()
+        assertEquals("read again", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `private DNS is read on its own - DNS servers that cannot be read do not hide it`() {
+        val monitor = PrivateDnsMonitor(cm)
+        monitor.start()
+
+        FlakyLinkProperties.strict = true
+        FlakyLinkProperties.serversFail = true
+        report()
+
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+        assertEquals("the servers stay", listOf("192.0.2.53:53"), monitor.network.value.operatorDns)
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `the first read fails - not known, and no network is no`() {
+        FlakyLinkProperties.privateDnsFails = true
+        val monitor = PrivateDnsMonitor(cm)
+        assertEquals("nothing read yet", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+
+        monitor.start()
+        assertEquals(StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+        assertEquals("the servers are read all the same", listOf("192.0.2.53:53"), monitor.network.value.operatorDns)
+
+        val network = checkNotNull(cm.activeNetwork)
+        shadowOf(cm).networkCallbacks.forEach { it.onLost(network) }
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    fun `a start with readable properties never passes through not known`() {
+        val tracker = DefaultNetworkTracker()
+        val seen = mutableListOf<StrictPrivateDns>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        scope.launch { tracker.network.collect { seen += it.privateDnsStrict } }
+
+        PrivateDnsMonitor(cm, tracker).start()
+        report()
+
+        scope.cancel()
+        assertEquals(setOf(StrictPrivateDns.NO), seen.toSet())
+    }
+
+    @Test
+    @Config(shadows = [FailingDefaultRegistration::class])
+    fun `a default network that cannot be followed is never a known no`() {
+        val monitor = PrivateDnsMonitor(cm)
+
+        monitor.start()
+
+        assertEquals(StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+    }
+
+    /** The addresses of the network's DNS servers say where the phone is: outside a debug build only their number. */
+    @Test
+    fun `the log says how many DNS servers, and which only in a debug build`() {
+        // Unreadable capabilities: the report is always logged.
+        shadowOf(cm).setNetworkCapabilities(checkNotNull(cm.activeNetwork), null)
+        for (debug in listOf(true, false)) {
+            ShadowLog.clear()
+            PrivateDnsMonitor(cm, debug = debug).start()
+
+            val lines = ShadowLog.getLogs().map { it.msg }.filter { it.startsWith("default network:") }
+            assertTrue("logged", lines.isNotEmpty())
+            for (line in lines) {
+                assertEquals(line, debug, "192.0.2.53" in line)
+                assertEquals(line, !debug, "reported DNS 1," in line)
+            }
+        }
+    }
+}
+
+/** Link properties with one part that cannot be read, or with strict private DNS on. */
+@Implements(LinkProperties::class)
+class FlakyLinkProperties {
+    @RealObject private lateinit var real: LinkProperties
+
+    @Implementation
+    fun isPrivateDnsActive(): Boolean {
+        check(!privateDnsFails) { "unreadable" }
+        return strict
+    }
+
+    @Implementation
+    fun getPrivateDnsServerName(): String? = "dns.example".takeIf { strict }
+
+    @Implementation
+    fun getDnsServers(): List<InetAddress> {
+        check(!serversFail) { "unreadable" }
+        return Shadow.directlyOn(real, LinkProperties::class.java, "getDnsServers")
+    }
+
+    companion object {
+        var strict = false
+        var privateDnsFails = false
+        var serversFail = false
+
+        @Resetter
+        @JvmStatic
+        fun reset() {
+            strict = false
+            privateDnsFails = false
+            serversFail = false
+        }
     }
 }
 

@@ -240,7 +240,7 @@ class FilterRunner(
         stopNative()
         host.closeTunnel()
         host.cancelResume()
-        status.publish(this, final, bypass = false, operatorStandIn = false)
+        status.publish(this, final, bypass = StrictPrivateDns.NO, operatorStandIn = false)
         status.release(this)
     }
 

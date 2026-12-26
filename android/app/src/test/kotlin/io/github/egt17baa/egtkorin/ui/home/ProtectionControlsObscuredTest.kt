@@ -58,7 +58,6 @@ class ProtectionControlsObscuredTest {
             engine = EngineStatus.Ready("0.1.0"),
             checking = false,
             filter = FilterState.Active(emptySet()),
-            privateDnsBypass = false,
             settings = Settings(filterEnabled = true, categories = FilterCategory.entries.toSet()),
             apps = PROTECTING,
         )

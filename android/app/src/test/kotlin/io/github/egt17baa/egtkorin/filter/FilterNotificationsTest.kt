@@ -223,12 +223,12 @@ class FilterNotificationsTest {
 
     @Test
     fun `pausing needs authentication, resuming does not`() {
-        val active = notifications.status(FilterState.Active(emptySet()), bypass = false)
+        val active = notifications.status(FilterState.Active(emptySet()), StrictPrivateDns.NO)
         assertEquals(Notification.VISIBILITY_PRIVATE, active.visibility)
         assertEquals(3, active.actions.size)
         assertTrue(active.actions.all { it.isAuthenticationRequired })
 
-        val paused = notifications.status(FilterState.Paused(Long.MAX_VALUE), bypass = false)
+        val paused = notifications.status(FilterState.Paused(Long.MAX_VALUE), StrictPrivateDns.NO)
         assertFalse(paused.actions.single().isAuthenticationRequired)
     }
 
@@ -261,10 +261,31 @@ class FilterNotificationsTest {
                 FilterState.Error("e"),
             )
         for (state in states) {
-            for (bypass in listOf(false, true)) {
+            for (bypass in StrictPrivateDns.entries) {
                 val behaviour = notifications.status(state, bypass).foregroundServiceBehavior()
                 assertEquals("$state bypass=$bypass", Notification.FOREGROUND_SERVICE_IMMEDIATE, behaviour)
             }
+        }
+    }
+
+    /** Private DNS that could not be read may be strict: the notice then never says that the filter is on. */
+    @Test
+    fun `private DNS not known is said while filtering, and changes no other state`() {
+        fun shown(
+            state: FilterState,
+            bypass: StrictPrivateDns,
+        ) = notifications
+            .status(state, bypass)
+            .extras
+            .getCharSequence(Notification.EXTRA_TEXT)
+            .toString()
+
+        val active = FilterState.Active(emptySet())
+        assertEquals(context.getString(R.string.state_failed), shown(active, StrictPrivateDns.UNKNOWN))
+        assertEquals(context.getString(R.string.filter_private_dns), shown(active, StrictPrivateDns.YES))
+        val others = listOf(FilterState.Starting, FilterState.Paused(Long.MAX_VALUE), FilterState.Retrying)
+        for (state in others) {
+            assertEquals(shown(state, StrictPrivateDns.NO), shown(state, StrictPrivateDns.UNKNOWN))
         }
     }
 
@@ -273,17 +294,17 @@ class FilterNotificationsTest {
     fun status_says_the_filter_watches_files_when_it_hosts_the_watch() {
         val suffix = context.getString(io.github.egt17baa.egtkorin.R.string.watch_filter_notification_suffix)
         val active = FilterState.Active(emptySet())
-        assertFalse(notifications.status(active, bypass = false).text().contains(suffix))
-        for (bypass in listOf(false, true)) {
+        assertFalse(notifications.status(active, StrictPrivateDns.NO).text().contains(suffix))
+        for (bypass in StrictPrivateDns.entries) {
             assertTrue(notifications.status(active, bypass, watching = true).text().contains(suffix))
         }
-        notifications.postStatus(active, bypass = false, watching = true)
+        notifications.postStatus(active, StrictPrivateDns.NO, watching = true)
         assertTrue(posted().single().text().contains(suffix))
     }
 
     @Test
     fun status_tap_reuses_the_open_activity() {
-        val tap = shadowOf(notifications.status(FilterState.Active(emptySet()), bypass = false).contentIntent)
+        val tap = shadowOf(notifications.status(FilterState.Active(emptySet()), StrictPrivateDns.NO).contentIntent)
 
         val intent = tap.savedIntent
         assertEquals(ComponentName(context, MainActivity::class.java), intent.component)

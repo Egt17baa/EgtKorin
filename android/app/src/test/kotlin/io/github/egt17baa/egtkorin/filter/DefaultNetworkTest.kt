@@ -3,8 +3,6 @@
 package io.github.egt17baa.egtkorin.filter
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
 
@@ -78,17 +76,17 @@ class DefaultNetworkTest {
     fun `strict private DNS reported on our VPN is a bypass (regression of e198ff9 on API 37)`() {
         val next = DefaultNetwork.next(emulatorDns, tunnelStrict, getter = null, vpn = true, underlying = null)
 
-        assertTrue(next.privateDnsStrict)
+        assertEquals(StrictPrivateDns.YES, next.privateDnsStrict)
         assertEquals(listOf("10.0.2.3:53"), next.operatorDns)
     }
 
     @Test
     fun `strict private DNS switched off on our VPN clears the bypass`() {
-        val before = emulatorDns.copy(privateDnsStrict = true)
+        val before = emulatorDns.copy(privateDnsStrict = StrictPrivateDns.YES)
 
         val next = DefaultNetwork.next(before, reported = tunnel, getter = null, vpn = true, underlying = emulatorDns)
 
-        assertFalse(next.privateDnsStrict)
+        assertEquals(StrictPrivateDns.NO, next.privateDnsStrict)
     }
 
     @Test
@@ -97,7 +95,7 @@ class DefaultNetworkTest {
 
         val next = DefaultNetwork.next(none, reported = strictNoDns, getter = emulatorDns, vpn = false)
 
-        assertTrue(next.privateDnsStrict)
+        assertEquals(StrictPrivateDns.YES, next.privateDnsStrict)
         assertEquals(listOf("10.0.2.3:53"), next.operatorDns)
     }
 
@@ -106,7 +104,6 @@ class DefaultNetworkTest {
         strict: Boolean = false,
     ) = DefaultNetwork.of(
         dns.map(InetAddress::getByName),
-        privateDnsActive = strict,
-        privateDnsServerName = if (strict) "dns.google" else null,
+        if (strict) StrictPrivateDns.YES else StrictPrivateDns.NO,
     )
 }

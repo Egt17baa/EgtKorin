@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.home
 
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.DAY_MS
@@ -107,7 +108,7 @@ class HomeViewModelTest {
             assertEquals(Shield.Protected(), vm.state.value.shield)
             assertTrue(vm.state.value.settings.filterEnabled)
 
-            controls.privateDnsBypass.value = true
+            controls.privateDnsBypass.value = StrictPrivateDns.YES
             controls.operatorFallback.value = true
             testScheduler.advanceUntilIdle()
             assertEquals(Shield.PrivateDns, vm.state.value.shield)

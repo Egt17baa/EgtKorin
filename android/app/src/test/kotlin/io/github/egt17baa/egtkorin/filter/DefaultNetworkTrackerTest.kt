@@ -5,9 +5,7 @@ package io.github.egt17baa.egtkorin.filter
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.net.NetworkCapabilities.TRANSPORT_WIFI
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
@@ -71,7 +69,7 @@ class DefaultNetworkTrackerTest {
         val after = tracker.onPhysicalChange { cellDns }
 
         assertEquals(listOf("10.177.0.34:53"), after?.operatorDns)
-        assertTrue(after?.privateDnsStrict == true)
+        assertEquals(StrictPrivateDns.YES, after?.privateDnsStrict)
         assertEquals(after, tracker.value)
     }
 
@@ -109,9 +107,9 @@ class DefaultNetworkTrackerTest {
         val lost = tracker.onDefaultLost()
         val after = tracker.onPhysicalChange { cellDns }
 
-        assertFalse(lost.privateDnsStrict)
+        assertEquals(StrictPrivateDns.NO, lost.privateDnsStrict)
         assertEquals(listOf("192.168.1.1:53"), lost.operatorDns)
-        assertFalse(after?.privateDnsStrict == true)
+        assertEquals(StrictPrivateDns.NO, after?.privateDnsStrict)
         assertEquals(listOf("10.177.0.34:53"), after?.operatorDns)
     }
 
@@ -186,7 +184,6 @@ class DefaultNetworkTrackerTest {
         strict: Boolean = false,
     ) = DefaultNetwork.of(
         dns.map(InetAddress::getByName),
-        privateDnsActive = strict,
-        privateDnsServerName = if (strict) "dns.google" else null,
+        if (strict) StrictPrivateDns.YES else StrictPrivateDns.NO,
     )
 }

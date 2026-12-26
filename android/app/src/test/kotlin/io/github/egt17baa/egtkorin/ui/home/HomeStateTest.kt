@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.FilterCategory.ADS
@@ -39,7 +40,7 @@ class HomeStateTest {
 
     private fun state(
         filter: FilterState,
-        bypass: Boolean = false,
+        bypass: StrictPrivateDns = StrictPrivateDns.NO,
         categories: Set<FilterCategory> = all,
         apps: AppsModuleState = PROTECTING,
         files: FilesModuleState = FilesModuleState(),
@@ -83,7 +84,7 @@ class HomeStateTest {
                 state(FilterState.Fallback),
                 state(FilterState.Error("x")),
                 state(FilterState.Active(emptySet())).copy(checking = true),
-                state(FilterState.Active(emptySet()), bypass = true),
+                state(FilterState.Active(emptySet()), bypass = StrictPrivateDns.YES),
             )
         notProtected.forEach { assertFalse(it.toString(), it.shield is Shield.Protected) }
     }
@@ -106,7 +107,23 @@ class HomeStateTest {
 
     @Test
     fun `shield_shows_private_dns_warning - strict private DNS is never Protected`() {
-        assertEquals(Shield.PrivateDns, state(FilterState.Active(emptySet()), bypass = true).shield)
+        assertEquals(Shield.PrivateDns, state(FilterState.Active(emptySet()), bypass = StrictPrivateDns.YES).shield)
+    }
+
+    /** Private DNS that could not be read may be strict: nothing then claims that the filter sees the DNS. */
+    @Test
+    fun `private DNS not known is an unknown shield while filtering, and no filter card is Active`() {
+        val unread = state(filtering, bypass = StrictPrivateDns.UNKNOWN)
+
+        assertEquals(Shield.Unknown, unread.shield)
+        val filterCards = unread.modules.filter { it.kind.category != null }
+        assertTrue(filterCards.toString(), filterCards.all { it.status == ModuleStatus.NotActive && it.enabled })
+        // What matches the malware list stays above it.
+        val threat = state(filtering, bypass = StrictPrivateDns.UNKNOWN, apps = PROTECTING.copy(knownMalware = 2))
+        assertEquals(Shield.Threat(2), threat.shield)
+        // While the filter does not filter, its own state says it all: nothing unknown for a moment at the start.
+        val others = listOf(FilterState.Off, FilterState.Starting, FilterState.Paused(42), FilterState.Fallback)
+        for (f in others) assertEquals(state(f).shield, state(f, bypass = StrictPrivateDns.UNKNOWN).shield)
     }
 
     @Test
@@ -175,7 +192,7 @@ class HomeStateTest {
     /** General audit A-I8: with strict private DNS the filter sees nothing, so no filter card says «Activo». */
     @Test
     fun `strict private DNS leaves no filter card Active`() {
-        val bypassed = state(filtering, bypass = true)
+        val bypassed = state(filtering, bypass = StrictPrivateDns.YES)
 
         assertEquals(Shield.PrivateDns, bypassed.shield)
         val filterCards = bypassed.modules.filter { it.kind.category != null }
@@ -359,7 +376,7 @@ class HomeStateTest {
                 state(FilterState.Off, apps = found),
                 state(FilterState.Error("x"), apps = found),
                 state(FilterState.Paused(42), apps = found),
-                state(filtering, bypass = true, apps = found),
+                state(filtering, bypass = StrictPrivateDns.YES, apps = found),
                 state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING, apps = found),
                 state(filtering, apps = found.copy(initialDone = false)),
                 state(filtering, apps = found).copy(engine = EngineStatus.Unavailable),
@@ -421,7 +438,7 @@ class HomeStateTest {
             state(FilterState.Error(ENGINE_UNAVAILABLE_REASON)),
             state(filtering).copy(checking = true),
             state(filtering).copy(engine = EngineStatus.Unavailable),
-            state(filtering, bypass = true),
+            state(filtering, bypass = StrictPrivateDns.YES),
             state(filtering).copy(filterFailed = true),
             state(filtering).copy(settingsFailed = true),
             state(filtering, apps = AppsModuleState()),
@@ -530,7 +547,7 @@ class HomeStateTest {
             listOf(
                 state(filtering, files = found),
                 state(FilterState.Off, files = found),
-                state(filtering, bypass = true, files = found),
+                state(filtering, bypass = StrictPrivateDns.YES, files = found),
                 state(filtering, files = found.copy(initialFullDone = false, access = false)),
             )
         whateverTheFilterDoes.forEach { assertEquals(it.toString(), Shield.Threat(0, 2), it.shield) }

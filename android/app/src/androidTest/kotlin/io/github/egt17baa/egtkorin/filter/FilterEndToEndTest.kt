@@ -181,14 +181,14 @@ class FilterEndToEndTest {
             E2e.shell("settings put global private_dns_specifier dns.google")
             E2e.shell("settings put global private_dns_mode hostname")
             E2e.waitUntil("bypass reported", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
-                graph.filterStatus.privateDnsBypass.value
+                graph.filterStatus.privateDnsBypass.value == StrictPrivateDns.YES
             }
         } finally {
             restore("private_dns_mode", mode)
             restore("private_dns_specifier", specifier)
         }
         E2e.waitUntil("bypass cleared", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
-            !graph.filterStatus.privateDnsBypass.value
+            graph.filterStatus.privateDnsBypass.value == StrictPrivateDns.NO
         }
     }
 

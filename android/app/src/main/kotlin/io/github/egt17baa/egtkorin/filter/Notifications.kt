@@ -244,16 +244,25 @@ class FilterNotifications internal constructor(
     }
 
     /**
-     * The foreground notification for [state] (and the private DNS warning if [bypass]). While the filter's service
-     * hosts the file watch ([watching], spec Plan 5b §5.4, §5.7), it says so on a second line
-     * (`watch_filter_notification_suffix`): one ongoing notification, never a second one.
+     * The foreground notification for [state] (and the private DNS warning if [bypass]; while filtering with [bypass]
+     * not known, that the state could not be read). While the filter's service hosts the file watch ([watching], spec
+     * Plan 5b §5.4, §5.7), it says so on a second line (`watch_filter_notification_suffix`): one ongoing notification,
+     * never a second one.
      */
     fun status(
         state: FilterState,
-        bypass: Boolean,
+        bypass: StrictPrivateDns,
         watching: Boolean = false,
     ): Notification {
-        val base = if (bypass) ctx.getString(R.string.filter_private_dns) else text(state)
+        val base =
+            when {
+                bypass == StrictPrivateDns.YES -> ctx.getString(R.string.filter_private_dns)
+
+                state !is FilterState.Active || bypass == StrictPrivateDns.NO -> text(state)
+
+                // Whether the filter sees the DNS is not known: never «Filtro DNS activo».
+                else -> ctx.getString(R.string.state_failed)
+            }
         val shown = if (watching) base + "\n" + ctx.getString(R.string.watch_filter_notification_suffix) else base
         val builder =
             Notification
@@ -280,7 +289,7 @@ class FilterNotifications internal constructor(
 
     fun postStatus(
         state: FilterState,
-        bypass: Boolean,
+        bypass: StrictPrivateDns,
         watching: Boolean = false,
     ) {
         manager?.notify(ID_STATUS, status(state, bypass, watching))

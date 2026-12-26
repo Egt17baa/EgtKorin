@@ -69,6 +69,16 @@ class DefaultNetworkTracker {
     }
 
     /**
+     * Whether private DNS is strict on the network reported now, set before the rest of its report ([onDefault]) is
+     * read, so that a failure there leaves nothing of the network before. The DNS servers stay.
+     */
+    @Synchronized
+    fun onPrivateDns(strict: StrictPrivateDns) {
+        reported = reported?.copy(privateDnsStrict = strict)
+        published.value = published.value.copy(privateDnsStrict = strict)
+    }
+
+    /**
      * The default network was lost and none replaced it yet: the strict private DNS warning goes (there is no network
      * whose DNS Android could send elsewhere, spec 5b §6 M11), the operator's DNS servers stay. Without a network no
      * query leaves the phone, and the next network's report replaces them: one filter reload per switch, not two
@@ -76,8 +86,8 @@ class DefaultNetworkTracker {
      */
     @Synchronized
     fun onDefaultLost(): DefaultNetwork {
-        reported = reported?.copy(privateDnsStrict = false)
-        published.value = published.value.copy(privateDnsStrict = false)
+        reported = reported?.copy(privateDnsStrict = StrictPrivateDns.NO)
+        published.value = published.value.copy(privateDnsStrict = StrictPrivateDns.NO)
         return published.value
     }
 

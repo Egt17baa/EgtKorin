@@ -97,7 +97,6 @@ internal fun homeShield(files: FilesModuleState): Shield =
         engine = EngineStatus.Ready("1"),
         checking = false,
         filter = FilterState.Active(emptySet()),
-        privateDnsBypass = false,
         settings = Settings(filterEnabled = true, appScanEnabled = true),
         apps = PROTECTING,
         files = files,

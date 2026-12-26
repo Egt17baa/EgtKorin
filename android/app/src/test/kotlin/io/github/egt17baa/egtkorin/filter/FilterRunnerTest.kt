@@ -226,15 +226,27 @@ class FilterRunnerTest {
 
     @Test
     fun `private_dns_strict_sets_bypass_flag - strict private DNS raises the flag, stop clears it`() {
-        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
-        assertTrue(status.privateDnsBypass.value)
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.YES)))
+        assertEquals(StrictPrivateDns.YES, status.privateDnsBypass.value)
 
-        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = false)))
-        assertFalse(status.privateDnsBypass.value)
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.NO)))
+        assertEquals(StrictPrivateDns.NO, status.privateDnsBypass.value)
 
-        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.YES)))
         runner.stop()
-        assertFalse(status.privateDnsBypass.value)
+        assertEquals(StrictPrivateDns.NO, status.privateDnsBypass.value)
+    }
+
+    @Test
+    fun `private_dns_not_known_is_published_as_such - before the state that says Active`() {
+        val seen = mutableListOf<Pair<StrictPrivateDns, FilterState>>()
+        native.onStart = { seen += status.privateDnsBypass.value to status.state.value }
+
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.UNKNOWN)))
+
+        assertEquals(listOf(StrictPrivateDns.UNKNOWN to FilterState.Starting), seen)
+        assertEquals(StrictPrivateDns.UNKNOWN, status.privateDnsBypass.value)
+        assertEquals(FilterState.Active(emptySet()), status.state.value)
     }
 
     @Test
@@ -297,16 +309,16 @@ class FilterRunnerTest {
 
     @Test
     fun `stale_runner_keeps_out_of_the_status - an old instance stopping late does not report Off`() {
-        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
+        runner.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.YES)))
         val newer = FilterRunner(native, FakeHost(), status, clock)
         newer.claim()
-        newer.apply(inputs(network = DefaultNetwork(privateDnsStrict = true)))
+        newer.apply(inputs(network = DefaultNetwork(privateDnsStrict = StrictPrivateDns.YES)))
 
         runner.stop() // the old instance's teardown lands after the new one is Active
         runner.revoke()
 
         assertEquals(FilterState.Active(emptySet()), status.state.value)
-        assertTrue(status.privateDnsBypass.value)
+        assertEquals(StrictPrivateDns.YES, status.privateDnsBypass.value)
         assertFalse(status.isIdle())
         newer.stop()
         assertEquals(FilterState.Off, status.state.value)

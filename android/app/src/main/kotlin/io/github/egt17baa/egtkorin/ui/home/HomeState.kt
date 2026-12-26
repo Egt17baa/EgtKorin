@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.home
 
 import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
@@ -110,7 +111,8 @@ sealed interface Shield {
     data object Unavailable : Shield
 
     /**
-     * The filter state or the app scanner's state could not be read: never shown as protected. Settings that
+     * The filter state or the app scanner's state could not be read, or, while filtering, whether strict private DNS
+     * takes the DNS past the filter: never shown as protected. Settings that
      * cannot be read alone do not make it unknown ([HomeState.settingsUnreadable]).
      */
     data object Unknown : Shield
@@ -182,7 +184,7 @@ data class HomeState(
     val engine: EngineStatus = EngineStatus.Unavailable,
     val checking: Boolean = true,
     val filter: FilterState = FilterState.Off,
-    val privateDnsBypass: Boolean = false,
+    val privateDnsBypass: StrictPrivateDns = StrictPrivateDns.NO,
     val operatorFallback: Boolean = false,
     val settings: Settings = Settings(),
     /** `generated_at` of the installed lists (seconds), null while none are installed or it is unknown. */
@@ -283,8 +285,12 @@ data class HomeState(
         val filesGap = files.gap
         val lists = listsGap(dangerous)
         return when {
-            privateDnsBypass -> {
+            privateDnsBypass == StrictPrivateDns.YES -> {
                 Shield.PrivateDns
+            }
+
+            privateDnsBypass == StrictPrivateDns.UNKNOWN -> {
+                Shield.Unknown
             }
 
             dangerous.isEmpty() && gap == null && filesGap == null && lists == null -> {
@@ -341,10 +347,11 @@ data class HomeState(
                 val category = kind.category ?: return@map antivirusCard()
                 val enabled = category in settings.categories
                 val active = filter as? FilterState.Active
-                // Strict private DNS (A-I8): Android sends DNS elsewhere and the filter sees nothing.
+                // Strict private DNS (A-I8), or not known: Android may send DNS elsewhere, past the filter.
+                val unseen = privateDnsBypass != StrictPrivateDns.NO
                 val status =
                     when {
-                        failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
+                        failed || active == null || !enabled || unseen -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
                         category in active.noList -> ModuleStatus.NoList
                         category in DANGEROUS && !listsCurrent -> ModuleStatus.ListsNotCurrent

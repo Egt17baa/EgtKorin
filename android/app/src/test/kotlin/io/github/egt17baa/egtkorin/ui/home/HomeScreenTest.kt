@@ -34,6 +34,7 @@ import io.github.egt17baa.egtkorin.filter.DefaultNetwork
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -63,7 +64,7 @@ class HomeScreenTest {
     private fun state(
         filter: FilterState = FilterState.Active(emptySet()),
         categories: Set<FilterCategory> = all,
-        bypass: Boolean = false,
+        bypass: StrictPrivateDns = StrictPrivateDns.NO,
         apps: AppsModuleState = PROTECTING,
     ) = HomeState(
         engine = EngineStatus.Ready("0.1.0"),
@@ -258,7 +259,7 @@ class HomeScreenTest {
 
     @Test
     fun `shield_shows_private_dns_warning`() {
-        show(state(bypass = true))
+        show(state(bypass = StrictPrivateDns.YES))
         rule.onNodeWithText("El DNS privado está activado").assertExists()
         rule.onNodeWithText("Protección activa").assertDoesNotExist()
     }

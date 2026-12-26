@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.data.DomainNames
 import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** [FilterControls] double: records every command as a string, keeps the exceptions in memory. */
 internal class FakeFilterControls : FilterControls {
     override val state = MutableStateFlow<FilterState>(FilterState.Off)
-    override val privateDnsBypass = MutableStateFlow(false)
+    override val privateDnsBypass = MutableStateFlow(StrictPrivateDns.NO)
     override val operatorFallback = MutableStateFlow(false)
     val calls = mutableListOf<String>()
     val allowed = MutableStateFlow<List<AllowedDomainEntity>>(emptyList())

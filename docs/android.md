@@ -585,7 +585,11 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
 - **DNS privado estricto** (`PrivateDnsMonitor`): `isPrivateDnsActive` con nombre de servidor en la
   red por defecto ⇒ `privateDnsBypass` y la notificación lo dice. El modo automático no cuenta: sus consultas van
-  a los servidores del túnel.
+  a los servidores del túnel. Son tres valores: sí, no y no se sabe (`StrictPrivateDns`). Se lee lo primero y por
+  separado en cada aviso de la red; si no se puede leer, no se sabe, y nunca vale lo de la red anterior. Sin red, no.
+  Mientras se filtra sin saberlo, el escudo es `Unknown` y la notificación dice que no se pudo leer el estado.
+- **Registro del sistema** (`PrivateDnsMonitor`): fuera de una compilación de depuración dice cuántos servidores DNS
+  hay, nunca cuáles.
 - **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
   atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` siempre («app desconocida» solo si el sistema no da el dueño;
   la etiqueta de la app solo si el sistema deja ver el paquete; las etiquetas se guardan por UID, como mucho 64)

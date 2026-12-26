@@ -8,27 +8,45 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
+import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.StateFlow
 import java.net.InetAddress
+
+/** Whether private DNS is strict (a server name is set and active): Android then sends the DNS past the filter. */
+enum class StrictPrivateDns {
+    NO,
+    YES,
+
+    /** It could not be read: never taken for [NO]. */
+    UNKNOWN,
+    ;
+
+    companion object {
+        /** From the network's private DNS state (`isPrivateDnsActive`, server name). */
+        fun of(
+            active: Boolean,
+            serverName: String?,
+        ): StrictPrivateDns = if (active && !serverName.isNullOrEmpty()) YES else NO
+    }
+}
 
 /** What the filter needs from the default (physical) network. */
 data class DefaultNetwork(
     /** «Operador» resolvers as `ip:53`, tunnel and non-unicast addresses removed, in the network's order. */
     val operatorDns: List<String> = emptyList(),
-    /** Strict private DNS (a server name is set and active): the filter does not see DNS traffic. */
-    val privateDnsStrict: Boolean = false,
+    /** Strict private DNS: the filter does not see DNS traffic. [StrictPrivateDns.NO] while there is no network. */
+    val privateDnsStrict: StrictPrivateDns = StrictPrivateDns.NO,
 ) {
     companion object {
-        /** From the network's DNS servers and its private DNS state (`isPrivateDnsActive`, server name). */
+        /** From the network's DNS servers and what is known of its private DNS. */
         fun of(
             dnsServers: List<InetAddress>,
-            privateDnsActive: Boolean,
-            privateDnsServerName: String?,
+            privateDnsStrict: StrictPrivateDns,
         ): DefaultNetwork =
             DefaultNetwork(
                 operatorDns = dnsServers.filter(::usable).map(VpnConfig::dnsEndpoint).distinct(),
-                privateDnsStrict = privateDnsActive && !privateDnsServerName.isNullOrEmpty(),
+                privateDnsStrict = privateDnsStrict,
             )
 
         /**
@@ -91,11 +109,17 @@ data class DefaultNetwork(
 class PrivateDnsMonitor(
     private val connectivity: ConnectivityManager?,
     private val tracker: DefaultNetworkTracker = DefaultNetworkTracker(),
+    /** A debug build: its log says which DNS servers the network has; any other says only how many. */
+    private val debug: Boolean = BuildConfig.DEBUG,
 ) {
     val network: StateFlow<DefaultNetwork> = tracker.network
 
     @Volatile
     private var lastDefault: Network? = null
+
+    /** Android accepted the default network callback: a change of its private DNS will be reported. */
+    @Volatile
+    private var followed = false
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
@@ -103,7 +127,7 @@ class PrivateDnsMonitor(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
-                contained { onDefault(network, read(linkProperties)) }
+                onReport(network, linkProperties)
             }
 
             // Our VPN's transports follow the network it runs on (Wi-Fi to cellular).
@@ -149,11 +173,16 @@ class PrivateDnsMonitor(
     /**
      * Starts listening, in three steps, each contained on its own so that one failing does not skip the next
      * (follow-up 3, Minor B): the default network callback, the physical networks callback, the initial read.
-     * A failure is logged; with all three failed the defaults stay (no operator DNS, no bypass).
+     * A failure is logged; with all three failed there is no operator DNS, and whether private DNS is strict is not
+     * known.
      */
     fun start() {
-        val cm = connectivity ?: return
-        contained { cm.registerDefaultNetworkCallback(callback) }
+        val cm = connectivity ?: return tracker.onPrivateDns(StrictPrivateDns.UNKNOWN)
+        followed = false
+        contained {
+            cm.registerDefaultNetworkCallback(callback)
+            followed = true
+        }
         contained {
             val physical =
                 NetworkRequest
@@ -163,16 +192,42 @@ class PrivateDnsMonitor(
                     .build()
             cm.registerNetworkCallback(physical, physicalCallback)
         }
+        // The same handling as a callback: the default network may already be our VPN (a quick restart).
+        var active: Network? = null
+        var properties: LinkProperties? = null
+        var none = false
         contained {
-            // The same handling as a callback: the default network may already be our VPN (a quick restart).
-            val network = cm.activeNetwork ?: return@contained
-            cm.getLinkProperties(network)?.let { onDefault(network, read(it)) }
+            active = cm.activeNetwork
+            none = active == null
+            properties = active?.let(cm::getLinkProperties)
         }
+        // No network: no bypass, until one is reported; not known if none would be.
+        if (!none || !followed) onReport(active, properties)
     }
 
     fun stop() {
         contained { connectivity?.unregisterNetworkCallback(callback) }
         contained { connectivity?.unregisterNetworkCallback(physicalCallback) }
+    }
+
+    /**
+     * A report of the default network. Whether private DNS is strict is read first and on its own: neither its failure
+     * nor that of the rest leaves the state of the network before in its place. Unreadable: not known.
+     */
+    private fun onReport(
+        network: Network?,
+        properties: LinkProperties?,
+    ) {
+        var strict = StrictPrivateDns.UNKNOWN
+        contained {
+            properties?.let { strict = StrictPrivateDns.of(it.isPrivateDnsActive, it.privateDnsServerName) }
+        }
+        // Read once and never followed: a change would not be heard.
+        if (strict == StrictPrivateDns.NO && !followed) strict = StrictPrivateDns.UNKNOWN
+        tracker.onPrivateDns(strict)
+        if (network != null && properties != null) {
+            contained { onDefault(network, DefaultNetwork.of(properties.dnsServers, strict)) }
+        }
     }
 
     private fun onDefault(
@@ -184,16 +239,16 @@ class PrivateDnsMonitor(
         val caps = cm.getNetworkCapabilities(network)
         val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         val wantGetter = vpn != true && reported.operatorDns.isEmpty()
-        val getter = if (wantGetter) cm.getLinkProperties(network)?.let(::read) else null
+        val getter = if (wantGetter) cm.getLinkProperties(network)?.let(::dnsOf) else null
         val underlying = if (vpn == true) underlyingOf(cm, caps) else null
         val chosen = tracker.onDefault(reported, getter, vpn, underlying)
         // Kept in the log: which network Android reported and where the operator's DNS came from (I5).
         if (vpn != false || chosen.operatorDns != reported.operatorDns) {
             Log.i(
                 TAG,
-                "default network: vpn=$vpn, reported DNS ${reported.operatorDns}, " +
-                    "getter ${getter?.operatorDns}, underlying ${underlying?.operatorDns}, " +
-                    "using ${chosen.operatorDns}, strict ${chosen.privateDnsStrict}",
+                "default network: vpn=$vpn, reported DNS ${logged(reported.operatorDns)}, " +
+                    "getter ${logged(getter?.operatorDns)}, underlying ${logged(underlying?.operatorDns)}, " +
+                    "using ${logged(chosen.operatorDns)}, strict ${chosen.privateDnsStrict}",
             )
         }
     }
@@ -212,7 +267,7 @@ class PrivateDnsMonitor(
             tracker.onPhysicalChange {
                 underlyingOf(cm, lastDefault?.let(cm::getNetworkCapabilities))
             } ?: return
-        if (chosen != before) Log.i(TAG, "physical network under our VPN: using ${chosen.operatorDns}")
+        if (chosen != before) Log.i(TAG, "physical network under our VPN: using ${logged(chosen.operatorDns)}")
     }
 
     /**
@@ -235,18 +290,17 @@ class PrivateDnsMonitor(
                     vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
                     internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
                     validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-                    dns = cm.getLinkProperties(n)?.let(::read),
+                    dns = cm.getLinkProperties(n)?.let(::dnsOf),
                 )
             }
         return underlyingAmong(vpnTransports, candidates)
     }
 
-    private fun read(lp: LinkProperties): DefaultNetwork =
-        DefaultNetwork.of(
-            dnsServers = lp.dnsServers,
-            privateDnsActive = lp.isPrivateDnsActive,
-            privateDnsServerName = lp.privateDnsServerName,
-        )
+    /** The servers only: private DNS is the report's own ([onReport]). */
+    private fun dnsOf(lp: LinkProperties) = DefaultNetwork.of(lp.dnsServers, StrictPrivateDns.UNKNOWN)
+
+    /** What the log says of [servers]: which ones only in a debug build, since they say where the phone is. */
+    private fun logged(servers: List<String>?): String = (if (debug) servers else servers?.size).toString()
 
     // A bug or a platform quirk here must never take the VPN service down with it.
     @Suppress("TooGenericExceptionCaught")

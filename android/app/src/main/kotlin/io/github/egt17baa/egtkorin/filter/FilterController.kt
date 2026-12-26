@@ -97,8 +97,8 @@ class FilterCommands(
 interface FilterControls {
     val state: StateFlow<FilterState>
 
-    /** Strict private DNS is on: the filter sees no DNS traffic. */
-    val privateDnsBypass: StateFlow<Boolean>
+    /** Whether strict private DNS is on (the filter then sees no DNS traffic), or could not be read. */
+    val privateDnsBypass: StateFlow<StrictPrivateDns>
 
     /** «Operador» chosen but the network has no usable DNS: the filter uses the Quad9 stand-in. */
     val operatorFallback: StateFlow<Boolean>
@@ -147,7 +147,7 @@ class FilterController(
     }
 
     override val state: StateFlow<FilterState> = graph.filterStatus.state.asStateFlow()
-    override val privateDnsBypass: StateFlow<Boolean> = graph.filterStatus.privateDnsBypass.asStateFlow()
+    override val privateDnsBypass: StateFlow<StrictPrivateDns> = graph.filterStatus.privateDnsBypass.asStateFlow()
     override val operatorFallback: StateFlow<Boolean> = graph.filterStatus.operatorFallback.asStateFlow()
 
     /** The system's VPN consent screen to show first, or null if the app may already open the tunnel. */
