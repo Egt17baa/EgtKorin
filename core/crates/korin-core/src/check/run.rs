@@ -46,7 +46,7 @@
 //!   says nothing about the address. A listed name in it is still found, a link that is too long is
 //!   always said, and a word before a slash (`Oferta/`) is no address.
 //! - **Inside a link.** An address written in the path, the query or the fragment of a link
-//!   (`check::inside`) has its own card after all the others, with its scheme and its host and every signal
+//!   (`check::inside`) has its own card after those of the text, with its scheme and its host and every signal
 //!   but the one of `http`; or it is a doubt. It is looked at once everything else has been said, and takes
 //!   no doubt away.
 //! - **Deadline.** It is looked at while the text is searched and judged, in the context of the message, before
@@ -398,7 +398,7 @@ fn run(
             }
         }
     }
-    // And the hosts of the links past the limit. Asked now, before what is hidden takes the time, and shown the last,
+    // And the hosts of the items past the limit. Asked now, before what is hidden takes the time, and shown the last,
     // so that they change no other card and take no doubt away.
     let (mut past, mut said) = (Vec::new(), signals.clone());
     if !scan.hosts.is_empty() {

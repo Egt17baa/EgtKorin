@@ -1951,6 +1951,30 @@ fn a_listed_link_past_the_limit_is_danger() {
     }
 }
 
+/// A listed name on the line after a link whose host ends its line: the readers go on over the break, so the name
+/// was taken for a part of that host and, past the limit, nobody asked for it.
+#[test]
+fn a_listed_name_on_the_line_after_the_last_link_is_danger() {
+    let listed = lists(&["phish.test"]);
+    for between in ["\n", "\r\n", "\n\n"] {
+        for last in ["phish.test", "phish.test/x", "https://\nphish.test/x"] {
+            for links in [19, 20, 21, 40] {
+                let clean: String = (0..links)
+                    .map(|n| format!("https://t{n}.test{between}"))
+                    .collect();
+                let all = format!("{clean}{last}");
+                for r in [text(&listed, &all), qr(&listed, &all)] {
+                    assert_eq!(r.level, Danger, "{links} {between:?} {last:?} {r:#?}");
+                    let hosts = r.items.iter().filter_map(|i| i.host.as_deref());
+                    let bad = hosts.filter(|host| *host == "phish.test").count();
+                    assert_eq!(bad, 1, "{links} {between:?} {last:?} {r:#?}");
+                    assert!(links < 20 || !r.complete(), "{links} {last:?} {r:#?}");
+                }
+            }
+        }
+    }
+}
+
 /// Only the danger lists are asked, and only about the host: what else a link past the limit may be, or have
 /// inside, is not said.
 #[test]

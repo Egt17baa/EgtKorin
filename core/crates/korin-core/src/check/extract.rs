@@ -334,7 +334,7 @@ pub(crate) struct Scan {
     /// The readings of the names of the text that are not its items (`check::readings`), to look
     /// up in the danger lists. At most [`MAX_ASKED`].
     pub(crate) asked: Vec<Asked>,
-    /// The names of the hosts of the links past the limit of items, to look up in the danger lists after every
+    /// The names of the hosts of the items past the limit, to look up in the danger lists after every
     /// other name: what they say has no other card. No bound on how many: the text and the clock are one.
     pub(crate) hosts: BTreeSet<String>,
     /// The hosts that a browser opens for the links of the text with a tab or a line break, when none of
@@ -895,7 +895,7 @@ impl Scan {
             if at >= limits.items {
                 self.extracted.more += 1;
                 self.doubts.note(IssueCode::TooManyItems);
-                self.hosts.extend(name_of_link(&item, limits));
+                self.hosts.extend(name_past_the_limit(&item, limits));
                 places.push(None);
                 continue;
             }
@@ -996,11 +996,8 @@ fn host_of(raw: &RawItem, limits: &CheckLimits) -> String {
     host.map_or_else(|| raw.text.clone(), |host| host.ascii)
 }
 
-/// The host of `raw`, a link past the limit of items, for the danger lists: if it can be read and is a name.
-fn name_of_link(raw: &RawItem, limits: &CheckLimits) -> Option<String> {
-    if raw.source != ItemSource::Link {
-        return None;
-    }
+/// The host of `raw`, an item past the limit, for the danger lists: if it can be read and is a name.
+fn name_past_the_limit(raw: &RawItem, limits: &CheckLimits) -> Option<String> {
     let host = parse_item(raw, limits).ok()?.host?;
     matches!(host.kind, HostKind::Domain).then_some(host.ascii)
 }
@@ -1689,7 +1686,7 @@ impl Collector {
             self.more += 1;
             let text = text.into_owned();
             self.hosts
-                .extend(name_of_link(&RawItem { text, source }, &self.limits));
+                .extend(name_past_the_limit(&RawItem { text, source }, &self.limits));
         }
     }
 }
