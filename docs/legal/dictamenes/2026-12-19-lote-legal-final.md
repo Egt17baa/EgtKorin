@@ -5,7 +5,7 @@
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un abogado
   colegiado.
 - **Fecha de referencia:** 2026-12-19.
-- **Modificado el 2026-12-26:** §2 (B-4), §6.1, §7.1 y §7.2. El resto es el texto del 2026-12-19.
+- **Modificado el 2026-12-26:** §1 (c), §2 (B-4), §5.2.1 (motivo 4), §6.1, §7.1 y §7.2. El resto es el texto del 2026-12-19.
 - **Destinatario:** Egt17baa, titular de EgtKorin (antimalware para Android, gratuito, sin ánimo de lucro, sin
   anuncios ni donaciones, GPL-3.0-only, usuarios en España y la UE). Copia a la dirección del proyecto.
 - **Regla del titular:** «no quiero que me demanden». Ante la duda, la redacción más prudente.
@@ -26,6 +26,7 @@
 > **Nota de corrección (2026-12-25).** Dos textos de este dictamen han cambiado; vale el de `strings.xml`:
 > - §5.3.1 (y B-7, §2), `quarantine_save_as_left_behind`. Decía como hechos que el archivo «sigue en la cuarentena», que «quedó una copia incompleta» y «bórrala». El aviso se da también cuando EgtKorin no ha podido comprobar qué hay en el destino, y sigue a la vista aunque después se borre el archivo de la cuarentena. Ahora dice que puede haber quedado una copia, quizá incompleta, y pide no borrar un archivo propio.
 > - §5.2.1, `files_honest_limit`. Se precisa qué se mira de los archivos muy grandes y se añade que la vigilancia y el análisis completo no miran los que tienen un nombre temporal de descarga mientras lo conserven, ni los de la papelera de Android.
+> - Desde el 2026-12-26, §5.1.1 (`files_no_match_apk_note`) y §5.2.1 (`files_honest_limit`): dicen además que EgtKorin no mira lo que un archivo guarda dentro en un formato que no conoce, y el segundo, que tener archivos así no cambia por sí solo el estado del escudo.
 >
 > La condición B-7 (no destruir un documento que ya existía) no cambia.
 
@@ -43,8 +44,8 @@ Ningún texto de la app llama malware a un archivo, a una app o a una web como h
 «limpio». Lo que queda son tres tipos de problema: (a) textos que tranquilizan más de lo que el producto puede
 sostener (M10, el resto de clase B en pantalla); (b) textos inexactos sobre lo que hace la app (M1, M3, M5, LEG-M3,
 `files_issue_manifest` y, sobre todo, la frase del README «solo se conecta a internet para descargar sus listas»,
-que no es verdad con el filtro DNS); y (c) documentos que no existen (aviso legal, política de privacidad, página de
-límites para el usuario).
+que no es verdad con el filtro DNS); y (c) documentos que no existen (aviso legal y política de privacidad). La
+página de límites que se pedía aquí no se hará: cada límite se dice en la pantalla de la app donde importa (§7.2).
 
 ## 2. Lo que debe bloquear la V1
 
@@ -195,7 +196,7 @@ ortografía británica («analyse», «recognises»): se mantiene en todas las c
    el texto, si se equivoca, lo hace del lado prudente. **[NOTA: ajustar si el Plan 6 cambia el tope o el
    tratamiento de los formatos que EgtKorin nunca abre.]**
 4. **No se añaden aquí** el 19 ni la clase C: el primero ya se explica en su fila con `files_issue_result_limit`;
-   el segundo va en la página de límites (§7.1, respuesta 3).
+   de la segunda, cada límite se dice en la pantalla de la app donde importa (§7.2).
 
 #### 5.2.2 M5, `files_no_access_only_analyze` (paquete §2.2) — **Cambio**
 

@@ -19,7 +19,7 @@ use korin_core::filter::MatchKind;
 mod check_oracle;
 use check_oracle::{
     Fault, Frame, HIDDEN_DOTS, assert_agrees, check, faults, has_card_of, has_clean_piece,
-    has_no_suffix, has_open_end, host_of, is_unseen, lists, path_fault, right_of, www_pair_of,
+    has_no_suffix, has_open_end, host_of, is_not_asked, lists, path_fault, right_of, www_pair_of,
 };
 
 /// Where the character is written.
@@ -228,12 +228,12 @@ fn the_rows_that_the_oracle_does_not_ask_for() {
     // The last three are no host for a browser.
     for name in ["ple", "ejemplo-pago", "PLE", "ph%zish", "a%20b", "a..test"] {
         let text = frame.text(name);
-        assert!(is_unseen(name, frame, &text), "{name}");
+        assert!(is_not_asked(name, frame, &text), "{name}");
         let r = read(&text);
         assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
         assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
         let alone = text.replace("Entra en ", "");
-        assert!(!is_unseen(name, frame, &alone), "{name}");
+        assert!(!is_not_asked(name, frame, &alone), "{name}");
     }
     // A name of two labels under a suffix that is not in the list.
     let r = read(&frame.text("phish.invalid"));
@@ -247,7 +247,7 @@ fn the_rows_that_the_oracle_does_not_ask_for() {
         "phish.invalid",
     ] {
         let text = frame.text(name);
-        assert!(!is_unseen(name, frame, &text), "{name}");
+        assert!(!is_not_asked(name, frame, &text), "{name}");
         assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
     }
     let r = read(&frame.text("ph%zish.test"));

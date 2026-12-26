@@ -3,7 +3,7 @@
 # Pendientes del Plan 5b (cierre, 2026-12-17)
 
 Todo lo que la revisión final del Plan 5b (tres revisores: motor `core/`, `android/` y CI/scripts/datos/docs) y la
-decisión del director dejaron **fuera** de la ola de correcciones. Una fila por entrada: id
+decisión del proyecto dejaron **fuera** de la ola de correcciones. Una fila por entrada: id
 estable, qué es, de dónde viene y **su casa** (el plan que la recoge). Nada de aquí es «quizá»: lo que sigue abierto
 lo recoge el plan de su última columna antes de la V1 (la PR a `main` es lo último).
 
@@ -11,14 +11,15 @@ Casas posibles: **Plan 5c** (fuentes ampliadas y vigilante de licencias), **Plan
 espía»), **Plan 6** (release y endurecimiento), **plan del aviso legal**, **titular** (decisión o acción de la
 persona propietaria), **FIX-IN-5B (final wave)** (se corrige en la ola final del Plan 5b, antes de la PR a `main`) y
 **Cerrado** (con la evidencia en la fila). Una fila «Plan 6» cuyo origen decía «endurecimiento del motor» sin plan lo
-asigna esta lista al Plan 6; el director puede moverla. Las entradas «obligatorio antes de la primera `v*`» están
+asigna esta lista al Plan 6; el proyecto puede moverla. Las entradas «obligatorio antes de la primera `v*`» están
 además en `docs/release-gate.toml`, que `release.yml` comprueba antes de firmar (§6).
 
 La prueba `scripts/test_docs_lists.py` comprueba que cada id de las tres tablas de clasificación de la revisión final
 y cada «Condición abierta» de la ficha de Echap están en este fichero, y que cada fila tiene una de esas casas.
 Un menor nuevo que aparezca después se añade aquí con su id y se amplía la lista de la prueba.
+Los informes que se citan son papeles de trabajo y no están en el árbol.
 
-## 1. Aparcado por decisión del director
+## 1. Aparcado por decisión del proyecto
 
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
@@ -168,7 +169,7 @@ Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST,
 titular anotada en la fila (fecha y motivo); sin ella, la PR a `main` espera a su arreglo (re-revisión n2; lo
 comprueba `test_docs_lists.py`). Vale para AND-P03, AND-P11, AND-P12, CORE-P25, GAN-M1, GAN-M2, GAN-M3 y AST-M5.
 Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
-GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controlador (invariante n.º 1, revisión
+GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del proyecto (invariante n.º 1, revisión
 `review-ci-lane.md` I-2); los corrige en la ola final el carril que nombra su fila.
 
 | Id | Qué | Origen | Casa |
@@ -177,7 +178,7 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | AST-M2 | Minor — `files/Quarantine.kt:622-623`: `restoredResult` inventa un sello (`mtimeMs = 0`) cuando `stat` falla; usar -1 e identidad nula (§4 de la auditoría: el arreglo de AND-P03 debe llegar aquí) | audit-stale-trust M2 | Cerrado (2026-12-19: 258fe31, e96bae5; prueba `QuarantineTest.restored_row_without_a_stat_has_no_made_up_stamp`) |
 | AST-M3 | Minor — `files/FileScanQueue.kt:842-870`: nombres temporales (`*.part`, `*.tmp`, `*.crdownload`, `.pending-*`, `.trashed-*`) nunca se analizan, por viejos que sean; saltarlos solo mientras son recientes y siempre analizarlos en la pasada completa | audit-stale-trust M3 | Plan 6 |
 | AST-M4 | Minor — los reintentos automáticos de mover no distinguen la falta de espacio | audit-stale-trust M4 | Plan 6 |
-| AST-M5 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: herencia Q3) — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción y no dejar que anule Malware/Phishing salvo si se dio contra ellas | audit-stale-trust M5 | Cerrado (2026-12-19: 2a8690f; prueba `dns_engine.rs::exception_covers_only_its_granted_categories`) |
+| AST-M5 | **Important** (era Minor; decisión del proyecto, invariante n.º 1, revisión I-2: herencia Q3) — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción y no dejar que anule Malware/Phishing salvo si se dio contra ellas | audit-stale-trust M5 | Cerrado (2026-12-19: 2a8690f; prueba `dns_engine.rs::exception_covers_only_its_granted_categories`) |
 | AST-M6 | Minor — `FullScanRoots.of`: (dev, ino, ctime) es débil en tarjetas SD FAT/exFAT; necesita comprobación en dispositivo | audit-stale-trust M6 | Plan 6 (lista del emulador / dispositivo) |
 | ASS-C5 | Minor — `files/FileWatcher.kt:96-97`: `IN_Q_OVERFLOW` se pierde; pedir `requestRecovery()` ante una avalancha de eventos | audit-silent-stop-cost C-5 | Plan 6 |
 | ASS-C6 | Minor — `ui/files/FilesModuleCard.kt:104`, `FilesModuleState.kt:108`: avisos revocados con la vigilancia en marcha solo dan una pista en la tarjeta; el escudo sigue «Estás protegido» | audit-silent-stop-cost C-6 | Plan 6 |
@@ -203,9 +204,9 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | GCI-M5 | Minor — `.github/workflows/core.yml:138-148, 318-328`: `cargo-deny-action` instala paquetes sin fijar (= DEP-5a-06, CI-8b-1) | general-audit-ci-lists-legal M5 | Plan 6 |
 | GCI-M6 | Minor — `scripts/check_no_listeners.py:32-35`: un alias de importación esquivaba la comprobación | general-audit-ci-lists-legal M6 | Cerrado (commit 40911be) |
 | GCI-M7 | Minor — `core/crates/korin-cli/src/build.rs:737-749`, `lists.yml`: la deriva de formato (líneas saltadas) no falla; va con I1 | general-audit-ci-lists-legal M7 | Cerrado (2026-12-19: 4405873, 5a87a5d; prueba `cli.rs::skipped_share_over_bound_fails_with_2`) |
-| GAN-M1 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: entrada no verificable que acaba en positivo) — `filter/FilterRunner.kt:466-473`: tras 2 s sin red VPN se publica Active igualmente; publicar Partial/Starting con nota o seguir comprobando | general-audit-android A-M1 | Cerrado (2026-12-19: fcdb9ab; prueba `FilterRunnerTest.an_unconfirmed_vpn_network_is_never_active - Starting, then a failure`) |
-| GAN-M2 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: positivo viejo) — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado, así que Active sigue sin red VPN | general-audit-android A-M2 | Cerrado (2026-12-19: 885dbd7; prueba `FilterRunnerTest.a_lost_vpn_network_lowers_the_state - Starting until it is back` y `VpnNetworkWatchTest.losing the last vpn network is told once, after being ready`) |
-| GAN-M3 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2) — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes de que termine el primer análisis y con todas las filas FAILED | general-audit-android A-M3 | Cerrado (2026-12-19: bd29d81; prueba `HomeStateTest.antivirus_card_is_active_only_once_the_first_scan_is_done_without_failures`) |
+| GAN-M1 | **Important** (era Minor; decisión del proyecto, invariante n.º 1, revisión I-2: entrada no verificable que acaba en positivo) — `filter/FilterRunner.kt:466-473`: tras 2 s sin red VPN se publica Active igualmente; publicar Partial/Starting con nota o seguir comprobando | general-audit-android A-M1 | Cerrado (2026-12-19: fcdb9ab; prueba `FilterRunnerTest.an_unconfirmed_vpn_network_is_never_active - Starting, then a failure`) |
+| GAN-M2 | **Important** (era Minor; decisión del proyecto, invariante n.º 1, revisión I-2: positivo viejo) — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado, así que Active sigue sin red VPN | general-audit-android A-M2 | Cerrado (2026-12-19: 885dbd7; prueba `FilterRunnerTest.a_lost_vpn_network_lowers_the_state - Starting until it is back` y `VpnNetworkWatchTest.losing the last vpn network is told once, after being ready`) |
+| GAN-M3 | **Important** (era Minor; decisión del proyecto, invariante n.º 1, revisión I-2) — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes de que termine el primer análisis y con todas las filas FAILED | general-audit-android A-M3 | Cerrado (2026-12-19: bd29d81; prueba `HomeStateTest.antivirus_card_is_active_only_once_the_first_scan_is_done_without_failures`) |
 | GAN-M4 | Minor — `ui/home/HomeState.kt:176`, `settings/SettingsRepository.kt:43-55`: un `IOException` de ajustes emite valores por defecto y oculta una amenaza | general-audit-android A-M4 | Plan 6 |
 | GAN-M5 | Minor — revisar cuándo vuelve a avisar una app ya avisada (el escudo sigue rojo) | general-audit-android A-M5 | Plan 6 |
 | GAN-M6 | Minor — `AppGraph.kt:787-797`: `rematchHashesSoon()` tras un cambio de listas corre fuera del worker y puede esperar hasta ~24 h | general-audit-android A-M6 | Plan 6 |
@@ -266,7 +267,7 @@ publicación del Plan 6.
 
 ## 10. Aparcado en la ronda de cierre
 
-Lo que el director aparcó al cerrar el 5b: la auditoría «no hacer daño» (`audit-no-harm.md` = DNH), los menores m-a
+Lo que el proyecto aparcó al cerrar el 5b: la auditoría «no hacer daño» (`audit-no-harm.md` = DNH), los menores m-a
 y m-b de la re-revisión 3 de trk (`rereview-trk-3.md` = TRK), n6 de la re-revisión de D-apps (`rereview-dapps-1.md`) y
 m1 de su revisión de seguimiento (`review-dapps-followup.md`) (= DAP), y el endurecimiento del olfateo de gzip; en
 un documento privado. I-1 e I-2 son de coste, no del invariante (§48.3: ni
@@ -290,17 +291,17 @@ Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt1
 | TRK-M1 | Minor (m-a) — cuatro propiedades dictaminadas de `check_live` (`scripts/publish_lists.py`) se cumplen pero ninguna prueba las fija (sin manifiesto vivo ⇒ caducada; la comprobación antes de `create_release`/`update_release_body`; `--expect-live` ausente o mal formado ⇒ error sin llamadas; `none` con manifiesto ilegible ⇒ fallo sin escrituras). Arreglo: cuatro aserciones con `FakeApi` (solo pruebas) | rereview-trk-3.md m-a; la decisión del proyecto | Plan 6 (con el siguiente cambio de trk) |
 | TRK-M2 | Minor (m-b) — un ensayo (`dry_run`) puede salir rojo en una carrera con una publicación (`.github/workflows/lists.yml:146-156, :435`): un rojo falso, seguro, que alguien puede «arreglar» relanzando a ciegas. Arreglo: en el ensayo, decir «sería una ejecución caducada» y salir con 0, o decirlo en el resumen | rereview-trk-3.md m-b; la decisión del proyecto | Plan 6 (con el siguiente cambio de trk) |
 | DAP-N6 | Minor (n6) — `ui/allow/AllowListViewModel.kt:70-74`: con el registro de bloqueos ilegible, una excepción de peligro con `covers` no muestra «No se aplica» (`ui/allow/AllowListScreen.kt:120-124`); falla cerrado pero engaña. Arreglo: mientras el registro no se lee, cada fila de peligro muestra `allow_may_not_apply` | rereview-dapps-1.md n6; la decisión del proyecto | Plan 6 |
-| DAP-M1 | Minor (m1) — `apps/InstalledApps.kt` (`checkOpNoThrow` y el mapeo de modos): una operación de superposición puesta en «foreground» se lee «no permitida» mientras la app está en reposo (los Ajustes de AOSP nunca la ponen; sí `adb`, una ROM o una herramienta de gestión del dispositivo). Arreglo: leer el modo crudo (`unsafeCheckOpRawNoThrow`) | review-dapps-followup.md m1; la decisión del proyecto | Plan 6 (con R-100; fila del registro) |
+| DAP-M1 | Minor (m1) — `apps/InstalledApps.kt`: leer el modo crudo de la operación de superposición (`unsafeCheckOpRawNoThrow`) | review-dapps-followup.md m1; la decisión del proyecto | Plan 6 (con R-100; fila del registro) |
 | GZIP-P1 | Minor — el olfateo de gzip de dos bytes marca `hash_only_format` en contenido que no es gzip (unos 5,8e-5 por adjunto; solo malas noticias: una fila de límite declarado que no retiene el módulo). Arreglo en el motor: exigir también CM = 8 y los bits reservados de FLG a 0 (RFC 1952) | progress.md (comprobación `.sgbak` del 2026-12-19); la decisión del proyecto | Plan 6 (endurecimiento del motor; `core/` congelado en el 5b) |
 | LEG-M3 | Minor (texto) — `files_no_match_apk_note` (`values/strings.xml:312`, `values-es/strings.xml:312`): el aviso dice que los motivos salen de lo que el APK declara, pero `UNKNOWN_SOURCE` («no viene de una tienda») se añade siempre (`ApkFileFacts.of` pone `InstallOrigin.UNKNOWN`) y no sale del manifiesto; el texto de hoy es igual de inexacto que el propuesto (F4 M-3). Vuelve al abogado con ese hecho | rb-report.md ítem 4; review-rb.md m6; la decisión del proyecto | plan del aviso legal (lote legal final) |
 | LEG-G2 | Minor (texto) — `ui/files/FileDetailScreen.kt` (`Details`): la ficha de un «Sin coincidencias» comparado con otra lista usa como título el plural `files_gap_not_rematched` («Hay archivos que aún no…»); es cierto y no tranquiliza, pero habla de varios archivos. Falta un título en singular (§23.5) | rb-report.md ítem 9; la decisión del proyecto | plan del aviso legal (lote legal final) |
 | GAP1-M1 | Minor (coste) — con la lista instalada pero sin poder cargarse, un acierto conocido que se conserva (§49.2) intenta su copia a cuarentena en cada pasada, fuera de `MOVE_RETRIES` (`files/FileScanQueue.kt`, `moveKnown`); no cambia ningún resultado, espaciado de 1 min | rereview-ra-1.md m-1; la decisión del proyecto | Plan 6 (antes de la PR V1) |
-| GAP1-M2 | Minor — tras revocar una clave, el almacén de listas quita su suelo anti-retroceso e instala las listas de fábrica, que pueden ser más antiguas: un acierto restaurado puede retirarse y una lectura COMPLETE limpia guardar «Sin coincidencias». **Puerta: no se publica ninguna revocación de clave mientras esté abierto** | rereview-ra-1.md m-2; la decisión del proyecto | Plan 6 (revisión de listas) |
+| GAP1-M2 | Minor — tras revocar una clave, revisar qué listas se instalan y qué se hace con los resultados guardados. **Puerta: no se publica ninguna revocación de clave mientras esté abierto** | rereview-ra-1.md m-2; la decisión del proyecto | Plan 6 (revisión de listas) |
 
 ## 11. Lote legal final: menores del dictamen del 2026-12-12 y `files_issue_manifest`
 
 Nueve menores del dictamen del abogado del 2026-12-12 (M1–M6, M8–M10) nunca se aplicaron ni tenían fila, y el cambio
-de `files_issue_manifest` que pidió el director tampoco (R-82: una orden perdida sin seguimiento).
+de `files_issue_manifest` que pidió el proyecto tampoco (R-82: una orden perdida sin seguimiento).
 Ninguno es un positivo de seguridad falso (§55.2). Se aplican en el lote legal final, antes del PR de V1, con la
 respuesta final del abogado (`docs/legal/dictamenes/2026-12-19-lote-legal-final.md`, en
 un documento privado; cada fila cita su sección y lleva su texto final).
@@ -320,12 +321,12 @@ la ronda B-7.
 | DIC-M6 | Minor (texto) — `files_folders_overflow`: «análisis periódico» se confunde con el análisis completo semanal; propuesta «…solo se revisan cada 15 minutos», en plural; comprobar antes qué hace hoy el código con las carpetas que sobran (paquete 2.3) | dictamen 2026-12-12 M6; `docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §5.2.3; la decisión del proyecto | plan del aviso legal (lote legal final) |
 | DIC-M8 | Minor (texto) — `files_full_last_found`: «archivos para revisar» cuando el contador suma coincidencias y riesgos (`FullScanCursor.found`); propuesta «…archivos con coincidencia o riesgo», en plural (paquete 2.4) | dictamen 2026-12-12 M8; `docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §5.2.4; la decisión del proyecto | plan del aviso legal (lote legal final) |
 | DIC-M9 | Minor (texto) — ortografía y comillas: `files_detail_list` («Lista de hashes del %1$s», sin dos puntos), `files_analyzer_unstable` (EN «analyser») y `quarantine_restored` (EN comillas “…”) (paquete 1.5) | dictamen 2026-12-12 M9; `docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §5.1.5; la decisión del proyecto | plan del aviso legal (lote legal final) |
-| LEG-S53 | Minor (texto) — `files_issue_manifest` (`ui/files/FileTexts.kt:84`): «No se pudo leer el manifiesto de la app del APK» solo es verdad cuando no se leyó; el código `manifest` sale también cuando se leyó de una forma que el motor no puede garantizar. Mala noticia que exagera un fallo, nunca un positivo. **El abogado ya dictaminó:** rechaza la propuesta del director («…no se pudo leer por completo», falsa en el segundo caso) y da el texto final: «No se pudo leer entero o de forma fiable el manifiesto del APK (donde declara sus permisos y componentes)» / «The APK's manifest (where it declares its permissions and components) could not be read in full or reliably». No se aplica ahora; puede ir con la ronda B-7 | la decisión del proyecto; `docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §5.1.3 | plan del aviso legal (lote legal final, o con la ronda B-7) |
+| LEG-S53 | Minor (texto) — `files_issue_manifest` (`ui/files/FileTexts.kt:84`): «No se pudo leer el manifiesto de la app del APK» solo es verdad cuando no se leyó; el código `manifest` sale también cuando se leyó de una forma que el motor no puede garantizar. Mala noticia que exagera un fallo, nunca un positivo. **El abogado ya dictaminó:** rechaza la propuesta del proyecto («…no se pudo leer por completo», falsa en el segundo caso) y da el texto final: «No se pudo leer entero o de forma fiable el manifiesto del APK (donde declara sus permisos y componentes)» / «The APK's manifest (where it declares its permissions and components) could not be read in full or reliably». No se aplica ahora; puede ir con la ronda B-7 | la decisión del proyecto; `docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §5.1.3 | plan del aviso legal (lote legal final, o con la ronda B-7) |
 
-## 12. Órdenes del director sin fila (tabla de órdenes)
+## 12. Órdenes sin fila (tabla de órdenes)
 
 La tabla de órdenes del cierre (`tabla-ordenes.md`, en un documento privado)
-encontró cuatro órdenes del director que no tenían ni commit ni fila. P6-07 (arriba) se corrigió con la misma tabla.
+encontró cuatro órdenes que no tenían ni commit ni fila. P6-07 (arriba) se corrigió con la misma tabla.
 
 | Id | Qué | Origen | Casa |
 |---|---|---|---|

@@ -4,6 +4,7 @@
 
 Lo que el Plan 5c (comprobador de enlaces, mensajes y QR, y control de falsos positivos) deja para después. Una fila
 por entrada: id estable, qué es, de dónde viene y **su casa**, el plan o el momento que la recoge.
+Los informes que se citan son papeles de trabajo y no están en el árbol.
 
 Casas posibles: **V1** (se cierra antes del PR a `main`; las que llevan un id de `docs/release-gate.toml` las comprueba
 además `release.yml` antes de firmar), **D1** (comprobación en el móvil del titular, antes de la V1), **Plan (ii)**
@@ -45,6 +46,10 @@ además `release.yml` antes de firmar), **D1** (comprobación en el móvil del t
 Los pasos están en `docs/android.md`, «Comprobaciones manuales pendientes», grupo «Comprobador de enlaces, mensajes y
 QR». Hasta que se hagan, **la lectura de un QR con la cámara está sin probar**: los emuladores no tienen un código
 delante.
+
+| Id | Qué | Origen | Casa |
+|---|---|---|---|
+| 5CP-30 | En el móvil: reloj atrasado y tareas periódicas; atributos ilegibles del manifiesto de un APK; avisos descartados por Android; el texto «las listas ya estaban al día» | lectura de los límites, 2026-12-26 | D1 |
 
 ## 4. Límites aceptados
 

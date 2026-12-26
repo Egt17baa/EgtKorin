@@ -597,13 +597,13 @@ class Run(unittest.TestCase):
     # The reader's known limit (W-D re-review N1): it reads lines and is no YAML parser. Expected failures
     # on purpose: the day a real parser replaces the reader they turn into "unexpected success".
     @unittest.expectedFailure
-    def test_known_limit_alias_key_in_a_flow_mapping_is_not_seen(self):
+    def test_known_limit_of_the_line_reader_1(self):
         self.write("wf/a.yml", WORKFLOW + "      - {name: &k uses}\n      - {*k:actions/checkout@v4}\n")
         rc, out, _ = self.run_check()
         self.assertNotEqual(rc, 0, out)
 
     @unittest.expectedFailure
-    def test_known_limit_explicit_key_in_a_flow_mapping_is_not_seen(self):
+    def test_known_limit_of_the_line_reader_2(self):
         self.write("wf/a.yml", WORKFLOW + '      - {?"u\\\n          ses":actions/checkout@v4}\n')
         rc, out, _ = self.run_check()
         self.assertNotEqual(rc, 0, out)

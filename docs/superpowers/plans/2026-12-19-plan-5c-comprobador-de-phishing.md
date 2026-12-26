@@ -971,7 +971,7 @@ párrafo «Orden de ejecución y dependencias»; empiezan ya R: 10; S: 13; C: 21
 **Spec:** §8, §10, §13.1. Skills: `desarrollo-movil-senior`, `doctor-rust-phd:doctor-rust`,
 `abogado-digital:propiedad-intelectual-ia`.
 
-**Ficheros:** crear la auditoría previa (papel de trabajo, en la historia de git).
+**Ficheros:** crear la auditoría previa (papel de trabajo).
 
 **Interfaces:** ninguna de código. Produce: versiones fijadas de `idna` y de `com.google.zxing:core`, el árbol de
 indirectas de `idna`, y la lista de candidatas «necesita aprobación del usuario» (se espera vacía).

@@ -1,7 +1,7 @@
 # Pendientes para el Plan 3 (heredados del Plan 2)
 
 Notas que dejaron las revisiones del Plan 2 (canal de listas firmadas). Se tienen en cuenta al
-escribir el Plan 3 (app Android).
+escribir el Plan 3 (app Android). Los informes que se citan son papeles de trabajo y no están en el árbol.
 
 ## Requisitos de la app
 - Cargar `data/trackers.json`: el núcleo no lo incrusta y sin `--trackers` la base está vacía.

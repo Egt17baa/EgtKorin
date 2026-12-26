@@ -5,7 +5,7 @@
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un abogado
   colegiado.
 - **Fecha de referencia:** 2026-12-19.
-- **Modificado el 2026-12-26:** §4 (M-5) y §6 (RT-L5). El resto es el texto del 2026-12-19.
+- **Modificado el 2026-12-26:** §4 (nota en I-1, y M-5) y §6 (RT-L5). El resto es el texto del 2026-12-19.
 - **Destinatario:** Egt17baa, titular de EgtKorin (antimalware para Android, gratuito, sin ánimo de lucro, sin
   anuncios ni donaciones, GPL-3.0-only, usuarios en España y la UE).
 - **Regla del titular:** «no quiero que me demanden». Ante la duda, la redacción más prudente.
@@ -71,6 +71,11 @@ literal vigente está pendiente de verificar**, como en los dictámenes del 2026
 ## 4. Hallazgos que piden un cambio
 
 ### I-1 (Importante, condición de cierre): `files_issue_read_empty`
+
+> **Cambiado el 2026-12-26.** El texto propuesto aquí ya no es el de la app; vale el de `strings.xml`. En lugar de «No
+> tienes que hacer nada por esto» dice: «Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o
+> compartirlo.» El consejo anterior podía acabar en el borrado de un archivo que sigue entero. El punto 3 del motivo
+> queda sustituido en lo que dice de no pedir nada al usuario.
 
 | | Texto |
 |---|---|

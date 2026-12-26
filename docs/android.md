@@ -363,7 +363,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   leer (`invalid manifest JSON`): `BAD_FILE`. Tipos: `ads`, `trackers`, `phishing`, `malware`, `hashes` (`.khs`) y,
   desde el Plan 5c (tarea 11), los de «Precaución» `shorteners`, `hosting` y `psl` (`.kps`; `CAUTION_KINDS`), que se
   instalan y comprueban igual pero nunca entran en el `configJson` del filtro ni pasan por nunca bloquear. Una entrada
-  de un tipo que esta versión no conoce se ignora entera (dictamen §99): el motor la cuenta en `ignored`, y la app no
+  de un tipo que esta versión no conoce se ignora entera: el motor la cuenta en `ignored`, y la app no
   la descarga, ni la carga, ni la instala, ni la cuenta como lista instalada. Cada lista con nombre
   `<kind>-<16 hex del sha256>.<kfl|khs|kps>`, tamaño y
   SHA-256 comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
@@ -686,7 +686,7 @@ del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nun
 **Toques ocultos (CRY-020).** «Confío en esta app», «Restaurar», «Borrar» y «Conceder acceso a todos los archivos»
 usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
 `FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
-una confirmación cuyo botón hace lo mismo. La activación por accesibilidad o teclado no pasa por ahí. Falta la prueba
+una confirmación cuyo botón hace lo mismo. Quien usa TalkBack o un teclado puede activarlos igual. Falta la prueba
 con una superposición real (lista manual, fila «CRY-020, toque sobre Confío en esta app»).
 
 ### Seguridad: sin puerta de gestión
@@ -1326,7 +1326,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   | 37.0 | — | — | sí, 6041 | — | — | no |
   | 37.2 | — | — | sí, 6061 | — | — | no |
 
-  «—»: la ejecución no llegó a ese paso (la tarea 27 estaba en rojo antes); el controlador midió las tres ejecuciones
+  «—»: la ejecución no llegó a ese paso (la tarea 27 estaba en rojo antes); se midieron las tres ejecuciones
   con `FileObserver` visto en todas las imágenes. El resto de medidas:
 
   | API | `FileWatchService` tras reiniciar | tras matar el proceso | reemplazo en segundo plano | archivos/s semanal | escritura del cursor (ms) | `unlisted` |
@@ -2091,7 +2091,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   |---|---|---|---|
   | Google Play | `com.android.vending` | primaria | Ayuda de Play Console: «the package name for the Google Play Store is com.android.vending» |
   | F-Droid | `org.fdroid.fdroid` | primaria | `f-droid.org/packages/org.fdroid.fdroid` |
-  | F-Droid Basic | `org.fdroid.basic` | primaria | `f-droid.org/packages/org.fdroid.basic` («F-Droid Basic»); incluido como F-Droid (decisión del controlador) |
+  | F-Droid Basic | `org.fdroid.basic` | primaria | `f-droid.org/packages/org.fdroid.basic` («F-Droid Basic»); incluido como F-Droid (decisión del proyecto) |
   | F-Droid Privileged Extension | `org.fdroid.fdroid.privileged` | primaria | `f-droid.org/packages/org.fdroid.fdroid.privileged`; instala en nombre de F-Droid, incluido como F-Droid |
   | Neo Store | `com.machiav3lli.fdroid` | primaria | `f-droid.org/packages/com.machiav3lli.fdroid` |
   | Droid-ify | `com.looker.droidify` | primaria | `f-droid.org/packages/com.looker.droidify` |

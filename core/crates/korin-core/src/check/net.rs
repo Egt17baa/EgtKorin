@@ -11,7 +11,7 @@
 //! in every text received (of a QR code, its whole content and each of its values), as it is and
 //! decoded, again and again until nothing changes ([`readings`]), and there:
 //!
-//! - white space other than U+0020 may be anywhere, and is a side too;
+//! - some white space may be anywhere, and is a side too;
 //! - each character is read as the Standard maps it (case, width, compatibility forms, its dots), and
 //!   as nothing if the Standard ignores it. What is not ASCII as written is a side, whatever it reads
 //!   as: `①phish.test`, `ªphish.test`.
@@ -42,7 +42,7 @@ const NAME: usize = 253;
 const LABEL: usize = 63;
 /// What a browser drops from an address before it reads it, and may be inside an escape.
 const BREAKS: [char; 3] = ['\t', '\n', '\r'];
-/// Where something that some reader drops was. As any white space but U+0020, it may be anywhere in a
+/// Where something that some reader drops was. As some white space, it may be anywhere in a
 /// name and is a side of one, and here it may be in an escape too: so a reading with it is the one of who
 /// drops that, and also of who does not.
 const SEAM: char = '\u{B}';

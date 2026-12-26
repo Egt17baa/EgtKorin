@@ -3,7 +3,8 @@
 Hallazgos de las auditorías de la Tarea 12 (cripto, dependencias y Rust) que
 **no** se corrigen en la ronda de arreglos, con su motivo y el plan que los recoge. Los que sí se corrigieron
 (CRY-007, 008, 009, 010, 012, 014, 015; I1, M1, M3, M4, M9 de Rust) no figuran aquí. Una línea por hallazgo:
-ID, qué es, motivo del aplazamiento, plan de destino.
+ID, qué es, motivo del aplazamiento, plan de destino. Los informes que se citan son papeles de trabajo y no están en
+el árbol.
 
 ## Estado tras el Plan 5a
 
@@ -31,10 +32,16 @@ su commit, y lo que queda tiene un plan en `docs/superpowers/plans/2026-12-09-pe
   `exportSchema = false`, migración escrita a mano `MIGRATION_1_2`, `eed3202`);
   la especificación y el plan lo decidieron así a sabiendas (especificación §12 y el plan). El esquema sigue sin
   exportarse: **Plan 6**, junto a `exportSchema`.
-- **Restos de M10 de la revisión final** (la marca `revoked`, el modelo de un hilo de `RestartRaceTest`, el
-  relanzamiento): **Plan 5b**.
-- **Restos de M11** (el aviso de DNS privado estricto que se queda viejo sin red, `Unknown` en lugar de
-  `Fallback`/`Error`, la redacción «en este proceso»): **Plan 5b**; la especificación del 5a (§2.7) solo toma una parte.
+- **Comprobación manual de M10** («siempre activa» y el bloqueo sin VPN, en un móvil): **Plan 6**.
+
+**Cerrado en el Plan 5b:**
+
+- **Restos de M10 de la revisión final:** la marca `revoked` y el arranque de «VPN siempre activa», y la prueba con
+  hilos de verdad (`RestartRaceTest`, `restart_race_with_real_threads`), en `0d1f556` y `43f1fa0`; el relanzamiento,
+  en `ab6725e`.
+- **Restos de M11:** el aviso de DNS privado estricto se quita al perder la red, el fallo de los ajustes tiene su
+  propio estado (`HomeState.settingsUnreadable`) y la redacción «en este proceso» ya no está (`ProcessWordingTest`), en
+  `0d1f556`.
 
 ## Plan 5 (motor)
 
@@ -111,7 +118,7 @@ Aplazados, con su motivo y destino:
 - **I6** — la APK R8 (release/prueba), la única que instalará el usuario, nunca se ejecuta en un dispositivo. Motivo:
   necesita un job nuevo en `android.yml` que instale la APK prueba firmada con la clave efímera de rama, abra
   `MainActivity`, conceda la VPN con `appops`, encienda el filtro y compruebe en logcat que no hay `FATAL EXCEPTION`
-  y que llega a `Active`; el controlador lo aplazó. **Plan 6, PUERTA OBLIGATORIA: antes de que el usuario instale
+  y que llega a `Active`; se aplazó por decisión del proyecto. **Plan 6, PUERTA OBLIGATORIA: antes de que el usuario instale
   cualquier APK.**
 - **M7** — el actualizador carga cada lista entera en el montón de Java (`ListsUpdater`, hasta 64 MiB por copia). Motivo:
   la solución es un `nativeCheckListFile` por ruta, que cambia la API JNI del motor. Plan 5.
@@ -123,11 +130,13 @@ Aplazados, con su motivo y destino:
 - **M10** — restos de la re-revisión 2 de la Tarea 11: la marca `revoked` descarta un arranque posterior de «VPN siempre
   activa»; al modelo de `RestartRaceTest` le falta concurrencia real (la cola serie de I1 reduce lo que puede
   intercalarse, pero el modelo sigue siendo de un hilo); el relanzamiento depende del desvinculado. Motivo: pulido, sin
-  riesgo de seguridad. Plan 5b; la comprobación manual de «siempre activa» y del bloqueo sin VPN en un móvil va en el
+  riesgo de seguridad. **Cerrado en el Plan 5b** (`0d1f556`, `43f1fa0`, `ab6725e`); la comprobación manual de «siempre
+  activa» y del bloqueo sin VPN en un móvil va en el
   Plan 6.
 - **M11** — cosméticos de las Tareas 9 y 10: caché de etiquetas sin invalidar al actualizarse una app (`EventPump`),
   aviso de DNS privado estricto que se queda viejo sin red (`PrivateDnsMonitor`), `Unknown` en lugar de
-  `Fallback`/`Error` cuando solo fallan los ajustes, redacción «en este proceso». Motivo: pulido. Plan 5b.
+  `Fallback`/`Error` cuando solo fallan los ajustes, redacción «en este proceso». Motivo: pulido. **Cerrado:** la caché
+  en el Plan 5a (`d96f964`) y el resto en el Plan 5b (`0d1f556`).
 - **Registro (7)** — ensayo de `release.yml` con push a una rama antes de la primera etiqueta `v*` (los pasos nuevos
   solo se ejercitan en una ejecución real del flujo). Motivo: exige crear una rama y ejecutar el flujo de publicación,
   fuera de esta ronda. Plan 6, antes de la primera `v*`.

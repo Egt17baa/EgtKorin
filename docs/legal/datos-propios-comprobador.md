@@ -63,14 +63,11 @@
    en un mensaje; sin logotipos, colores ni descripciones. Las marcas se nombran solo para decir qué marca puede
    suplantarse (uso referencial, art. 37.1.c) y 37.2 de la Ley 17/2001); ninguna marca ha participado en esta lista
    ni la respalda.
-5. **Tokens y nombres.** Un token de 3 letras (`dhl`, `mrw`, `gls`, `dgt`) solo casa como una parte entera y exacta del
-   nombre del servidor, nunca por parecido. Un nombre que, plegado, es una palabra corriente o un lugar
-   (`scripts/testdata/palabras_corrientes.txt`, `scripts/testdata/lugares.txt`) va solo en `names_cased`, escrito
-   como se escribe normalmente (`Correos`, `Santander`), y casa solo escrito así; en mayúsculas solo las siglas que
-   también son palabras (`ING`, `UPS`, `ONCE`, `DIA`). Un nombre de `names_cased` solo cuenta como remitente cuando es
-   todo el texto antes de los dos puntos o toda la primera línea («Correos:» sí; «Correos electrónicos:» no). Con su
-   segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
-   escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
+5. **Tokens y nombres.** Las reglas son las mismas para todas las entidades y miran solo cómo es el nombre, no de
+   quién es. Un token corto casa solo como una parte entera del nombre del servidor. Un nombre que, plegado, es una
+   palabra corriente o un lugar (`scripts/testdata/palabras_corrientes.txt`, `scripts/testdata/lugares.txt`) va solo en
+   `names_cased`, escrito como se escribe normalmente; los demás van en `names`. La regla del remitente está en
+   `docs/formats.md`. Dos marcas no comparten ningún nombre plegado.
 6. **Homónimos (`homonyms`):** un dominio que no figura como oficial y es de uno de estos
    cuatro tipos: **de otro titular con el mismo nombre** (un ayuntamiento, un periódico, el servicio postal de otro
    país); **del propio titular para páginas de sus usuarios** (`paypal.me`, `t.me`); **del propio titular para enlaces

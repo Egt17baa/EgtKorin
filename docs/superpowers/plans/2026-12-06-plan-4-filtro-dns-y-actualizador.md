@@ -543,7 +543,7 @@ Igual que la Tarea 8 del Plan 3: auditorías de solo lectura en paralelo
 (`auditor-android-cripto:revisor-cripto` sobre actualizador, claves, firma de la variante y
 superficie de la VPN; `auditor-android-cripto:revisor-dependencias` sobre las dependencias
 nuevas; Doctor Rust `revisar-codigo-rust` + `unsafe-ffi` sobre `tunnel` y el JNI nuevo, con
-fuzzing ampliado), informes en papeles de trabajo (en la historia de git), corrección de
+fuzzing ampliado), informes en papeles de trabajo, corrección de
 Critical/Important y menores a pendientes del Plan 5.
 
 - [ ] **Paso 1:** auditorías.

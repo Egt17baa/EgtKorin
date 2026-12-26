@@ -708,11 +708,9 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     línea o que solo tiene delante palabras de la lista cerrada `aviso`, `avisos`, `info`,
     `informacion`, `notificacion`, `alerta`, `mensaje`, `comunicado`, `de`, `del` (comparadas
     plegadas: «Información del Bultrek:», «Aviso de Bultrek:», «Bultrek informa:» sí; «Tu pedido con
-    Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:` («Correos:»
-    sí; «Correos electrónicos:», «Aviso de Correos:» no).
+    Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:`.
 
-  Un nombre seguido de un guion con espacios («Bultrek - …») **no** es una forma de remitente
-  (un titular compartido es corriente). Un elemento oficial está en posición de remitente si es toda
+  Un elemento oficial está en posición de remitente si es toda
   la primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
 - **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada para ese
   elemento (por el texto o por otro elemento) o cuelga
@@ -761,7 +759,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     `incidencia`, `incidencias`, `no entregado`, `no entregada`, `retenido`, `retenida`, `aduana`,
     `aduanas`, `tasas`, `falta de datos`, `direccion incompleta`, `direccion incorrecta`,
     `direccion erronea`, `podido entregar`, `pudo entregar`, `podido ser entregado`, `pudo ser
-    entregado` (nunca `entregar` suelto: «vamos a entregar tu paquete» es corriente);
+    entregado`;
   - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
     `caducada`. Límite aceptado: la clase de tarjeta no cambia nada, y «su tarjeta de residente
@@ -770,17 +768,12 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     de estafa que dicen lo mismo («su tarjeta regalo de 500 euros caduca hoy, recógela en <enlace>»);
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`,
     `importe reducido`; B `pendiente`, `pendientes`, `pague`, `abone`, `liquide`, `reclame`,
-    `evite el recargo`. `importe reducido`, `liquide` y `evite el recargo` solo cuentan si el mismo
-    mensaje, en cualquier frase, dice `denuncia`, `denunciado` o `denunciada`: sin denuncia son avisos
-    corrientes («abone el importe reducido de la matrícula», «liquide su deuda con la comunidad»,
-    «evite el recargo por devolución tardía»). Límite aceptado: esas palabras cuentan en cualquier frase
+    `evite el recargo`. `importe reducido`, `liquide` y `evite el recargo` solo cuentan junto a otra
+    palabra del mensaje: solas las usan avisos corrientes. Límite aceptado: esas palabras cuentan en cualquier frase
     del mensaje y en cualquier sentido, también como verbo y aunque no hablen del pago: «Un vecino
     denuncia ruidos en el patio. Abone la cuota de la comunidad con el importe reducido… <enlace>», aviso
-    corriente de una comunidad de propietarios, da «Precaución». No `paga`: es también un nombre y el «tú» de las tiendas
-    («paga en 3 plazos, devolución gratis»). Sin infinitivos (`pagar`, `tramitar`,
-    `reclamar`; se midió): los usan los avisos de un ayuntamiento o de una tienda, y
-    sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
-    casa con el sustantivo «trámite» («su devolución está en trámite», filas LV14 y LV15).
+    corriente de una comunidad de propietarios, da «Precaución». Las listas son cortas a propósito:
+    las demás formas las usan también los avisos verdaderos y las tiendas.
 
   Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
   es oficial de una marca nombrada **para ese elemento**. Nunca sin enlace; las palabras de
@@ -801,8 +794,8 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   usan los avisos verdaderos y las tiendas.
   **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
   cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
-  un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
-  Actualice la tarjeta» no tiene par). `expected` nunca está vacío: si la regla no da ningún código
+  un enlace que no es oficial de una marca nombrada para él; si no, no la espera. `expected` nunca está vacío: si la
+  regla no da ningún código
   del mensaje, lleva las señales que la fila da de verdad (S23: `brand_in_domain`).
 - **Una redirección en un dominio oficial**: un enlace a un dominio oficial de la marca que firma calla las señales
   de marca de ese enlace, pero
@@ -1346,15 +1339,10 @@ Siempre estas claves, en este orden, y ninguna más:
     de su final, el `+` entre ellos, no son del host, y se lee como sin ellos, también en un fragmento:
     `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`.
   - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
-    un usuario ni una duda, aunque un navegador al que se le dé el valor entero abra `c.test`. Los dos sitios tienen su
+    un usuario ni una duda. Los dos sitios tienen su
     tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.
-    Hacen falta tres cosas: lo de delante es un sitio (una dirección IP o un nombre con un sufijo de la lista); lo que
-    va tras la última `@` es un nombre con un sufijo de la lista y sin puerto; y entre ese sitio y esa `@` hay un
-    blanco (un espacio, un salto o el `+` de una consulta) y después una letra o una cifra. Si falta una, es una duda y
-    lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Los blancos
-    codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de
-    un puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Un `+` al final, tampoco
-    (`…+ana%40c.test+`). Si el texto corta el nombre de detrás de la `@`, suele seguir siendo una duda.
+    Si no se lee así, es una duda y lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`,
+    `https://b.test ana@93.184.216.34`. Si el texto corta el nombre de detrás de la `@`, suele seguir siendo una duda.
   - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
     algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
     ese corte, se lee además con lo que sigue, hasta el primer blanco: de
@@ -1381,8 +1369,7 @@ Siempre estas claves, en este orden, y ninguna más:
     nombre (`https://xn--a.b.test`, o letras de los dos sentidos en una etiqueta), si tiene la forma de una dirección
     IPv6 (`https://[::01.2.3.4]`), si el signo es `|`, `^`, `<` o `>` y lleva detrás una marca que se combina con él
     (`|` y U+0301), o si, sin un blanco, tiene un `%XX` que solo lo es al cambiar sus caracteres y da un signo de un
-    nombre (`https://b％2Etest`, con U+FF05): algún navegador abre uno así. Una `/`, `\`, `?` o `#` codificada es del
-    texto si hay un blanco antes de la última `@` (`https://b.test%20%23rebajas%20@tienda` solo da `https://b.test`). Si
+    nombre (`https://b％2Etest`, con U+FF05): algún navegador abre uno así. Si
     el propio enlace no se pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
   - **Límites.** No toda dirección escrita dentro de un enlace tiene su tarjeta: se puede escribir de formas que
     EgtKorin no reconoce. Un nombre de una lista de peligro que esté a la vista sale como «Peligro» o impide que el
@@ -1407,8 +1394,8 @@ Siempre estas claves, en este orden, y ninguna más:
     un elemento nunca es un corte en crudo (`202026.zip`), un nombre que nadie escribió.
     Un espacio escrito tal cual en el host de un enlace separa
     igual: de `https://exa mple.phish.test/`, que ningún navegador abre, hay una tarjeta de lo que sigue al
-    espacio (`mple.phish.test`), y con `phish.test` en la lista es `danger`. Un nombre partido también se busca
-    unido en las listas de peligro, y si está en una es `danger` igual.
+    espacio (`mple.phish.test`), y con `phish.test` en la lista es `danger`. Algunos nombres partidos
+    también se buscan unidos en las listas de peligro, y si uno está en una es `danger` igual.
   - **Un `%` roto**, sin dos cifras hexadecimales detrás o con bytes que no son UTF-8, seguido de más nombre:
     con una letra justo a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
     (`ph%zish.test`), como con esquema. Con una cifra justo a su izquierda, sea lo que sea lo de antes, o
@@ -1419,13 +1406,11 @@ Siempre estas claves, en este orden, y ninguna más:
     `www.` (también justo tras un signo, `Banco™www.`) no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y un nombre suelto
     sin sufijo conocido (`Hola.Gracias`, `phish.invalid`), también disfrazado o cortado por un salto de
     línea, se busca en las listas de peligro entero, sin los signos de alrededor y por los trozos entre dos
-    signos: sin coincidencia no dice nada.
+    signos.
   - **Tras la primera `/`, `?` o `#`** de una dirección sin esquema, un escape no dice nada de su host:
     `tienda.example/buscar?q=camisa%20roja` da lo mismo que con `https://`. Lo escrito ahí se lee ya
     descodificado (`?u=https%3A%2F%2Fsocio.test` da `socio.test`), y un nombre de una lista de peligro se
-    busca igual. Es el único sitio donde algo que no se puede leer no es un problema, y solo si la dirección
-    se leyó (dio un elemento): una palabra delante de una barra (`Oferta/ph%zish.test`, `y/https://…`) no es
-    una dirección. Un enlace de más de 4 096 bytes cuyo host se lee es `link_too_long`, esté donde esté; si
+    busca igual. Un enlace de más de 4 096 bytes cuyo host se lee es `link_too_long`, esté donde esté; si
     un salto o un signo cortan su host, su elemento es el nombre cortado, con `unparsable`. En los dos casos
     su host se busca en las listas de peligro y el informe nunca es completo.
     Un trozo que queda de un escape de un escape (`2Fphish.test` de `%252Fphish.test`), o que corta un salto
@@ -1453,8 +1438,7 @@ Siempre estas claves, en este orden, y ninguna más:
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
     Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: Chromium
     abre algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
-    En un texto con espacios, la regla vale si ese host es una dirección IP, escrita como sea
-    (`Entra en https://banco.test⇥@⏎0x7f.1`). **Una dirección IPv6** se reconoce por su forma: entre los
+    En un texto con espacios la regla es más corta. **Una dirección IPv6** se reconoce por su forma: entre los
     corchetes hay `::` o seis `:` o más, y solo los signos que puede llevar una (cifras hexadecimales, `:`, `.` y `x`). Se
     lee en el orden del código de Chromium: se quitan los saltos, se leen los `%XX`, se cambia cada carácter como UTS-46 y se
     leen los `%XX` otra vez, porque un `％` solo es un `%` tras ese cambio (`［::1］:80`, `%5B::1%5D:80` y
@@ -1467,15 +1451,12 @@ Siempre estas claves, en este orden, y ninguna más:
     Una dirección IPv6 se busca además en dos sitios, como texto y como QR. Si el texto empieza por `http:` o `https:`,
     tras la última `@` que va antes de la primera `/`, `\`, `?` o `#` del host, aunque el usuario lleve espacios o saltos: de
     `https://ana maria@[::1]/` un navegador abre `[::1]`, y la tarjeta es de `ana`. Y tras cada `http:` o `https:` del texto,
-    diga lo que diga la línea de antes: `Hola⏎http:⏎[::1]/`. En esos dos sitios se busca también **un número que es una
-    dirección IPv4** y que casi nunca es otra cosa: con una `/`, una `\` o un puerto justo detrás, con una parte en
-    `0x`, y cuyo primer byte va de 1 a 223, donde puede haber un servidor (`https://banco.test seguro@0x7f000001/`,
-    `Hola⏎http:⏎0x7f000001/`). Una hora, una fecha corta y un color de seis cifras caen en `0.0.0.0/8` (`@10:30`,
-    `@24/12`, `@0xFF00FF/negro`).
+    diga lo que diga la línea de antes: `Hola⏎http:⏎[::1]/`. En esos dos sitios se buscan también **algunos números que son
+    una dirección IPv4** (`https://banco.test seguro@0x7f000001/`, `Hola⏎http:⏎0x7f000001/`).
     En esos mismos dos sitios es una duda, sin tarjeta, **un host con un escape que solo está tras el cambio de UTS-46**: un `%` y
     dos cifras hexadecimales, y al menos uno de los tres signos escrito con otro carácter. Chromium hace de `％` (U+FF05) y
-    de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. No lo es un
-    host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`). Solo cuenta un escape que da un punto o
+    de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. Solo
+    cuenta un escape que da un punto o
     un signo que puede ir en un nombre, también si un navegador lo cambia o lo quita. Un porcentaje corriente no
     dice nada, salvo si lo que va detrás da un signo de un nombre.
     Un enlace se puede escribir de formas en que ninguna tarjeta dice el sitio que abre un navegador, y el informe
@@ -1538,7 +1519,7 @@ Siempre estas claves, en este orden, y ninguna más:
     cuatro cifras hexadecimales en cualquiera de sus lecturas, también con tabuladores, saltos de línea u otras
     `\` entre medias, nunca es completo (`unparsable`), haya o no un nombre de la lista. Por eso sale sin comprobar
     del todo un QR corriente con sus acentos escritos así (`Garc\u00eda`), por ejemplo un JSON.
-  - Dentro del nombre puede haber cualquier espacio en blanco menos U+0020. Cada carácter cuenta como lo lee
+  - Dentro del nombre puede haber espacios en blanco de varias clases. Cada carácter cuenta como lo lee
     UTS-46 (mayúsculas, ancho, formas de compatibilidad, puntos; los que ignora, como nada), y el nombre se
     compone (NFC). A los lados cuenta el carácter como está escrito: `①phish.test` y `phish.test™` tienen el
     nombre a la vista.

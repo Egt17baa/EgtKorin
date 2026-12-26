@@ -268,10 +268,8 @@ pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String>
     (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
 
-/// The host after a user with breaks, in a text with spaces, has no card and no doubt, however long the
-/// link is, if it is not two labels with a dot between them. Its lines are read as the ones of a message.
-/// A name of two labels is never one of them, readable or not, nor is an IP address.
-pub fn is_unseen(name: &str, frame: Frame, text: &str) -> bool {
+/// The rows after a user with breaks that the oracle does not ask for.
+pub fn is_not_asked(name: &str, frame: Frame, text: &str) -> bool {
     let host = frame.host(name);
     let is_none = match parse_host(&host) {
         Ok(host) => host.kind == HostKind::Domain && !host.ascii.contains('.'),
@@ -516,7 +514,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     }
     // With a line break the link as written ends there, and it is short.
     let one_line = name.is_ascii() && !name.contains(is_break);
-    let unseen = is_unseen(name, frame, &text);
+    let unseen = is_not_asked(name, frame, &text);
     if frame.is_link() && frame.after == "/acceso" && one_line && !unseen {
         let limits = CheckLimits {
             link_bytes: 300,

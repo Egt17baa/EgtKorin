@@ -4,6 +4,7 @@
   abogado colegiado).
 - **Fecha de referencia del análisis:** 2026-12-09. Código revisado: `07b9451` (base del plan:
   `b0a3915`).
+- **Modificado el 2026-12-26:** A.4, una frase acortada. La valoración no cambia.
 - **Destinatario:** Egt17baa, titular de EgtKorin (Apache-2.0; GitHub y F-Droid; app gratuita).
 - **Antecedentes:**
   - `docs/superpowers/specs/2026-12-08-plan-5a-antivirus-de-apps-design.md`, §4 (solo una
@@ -422,9 +423,9 @@ Todo lo anterior se ha comprobado leyendo los archivos.
 - **En la ficha:** `AppDetailScreen.kt:137-138`. Es una línea de `AboutCard` con `row.packageName`,
   que llega «as the system gives it» y no pasa por `AlertPolicy.label`. Es lo correcto: el
   identificador debe ser el del sistema, no un texto recortado.
-- **Valoración: conforme.** Con esto I2 queda resuelto en lo que pidió el dictamen. Las etiquetas
-  con caracteres de relleno invisibles o con letras parecidas pasan al Plan 5b (decisión del
-  director). Eso es seguridad y no cambia la valoración jurídica: el nombre del paquete ya
+- **Valoración: conforme.** Con esto I2 queda resuelto en lo que pidió el dictamen. El resto
+  de CRY-018 (la etiqueta la elige el autor de la app) pasa al Plan 5b (decisión del director). Eso es seguridad y no
+  cambia la valoración jurídica: el nombre del paquete ya
   distingue la app analizada de la auténtica.
 - **Pendiente:** queda para la lista manual el aspecto en un dispositivo, es decir, el título más
   largo y la línea visible al desplegar el aviso. **No comprobado aquí.**

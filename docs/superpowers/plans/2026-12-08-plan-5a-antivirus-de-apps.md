@@ -900,7 +900,7 @@ terceros ni malware real.
 ### Task 17: Revisión de seguridad y legal del Plan 5a
 
 Como la Tarea 12 del Plan 4: auditorías de solo lectura en paralelo, informes en papeles de
-trabajo (en la historia de git):
+trabajo:
 - Doctor Rust (`revisar-codigo-rust` + `unsafe-ffi` + `seguridad-cripto-rust`) sobre `scan::app`, el
   registro de contextos y los puntos JNI nuevos, con fuzzing largo (`fuzz_seconds` 600 en
   `jni_scan_app`, `zip_walk`, `dex`, `forwarder_ops`);

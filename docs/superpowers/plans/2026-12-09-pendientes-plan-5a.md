@@ -5,6 +5,7 @@ Hallazgos de las auditorías de la Tarea 17 (`rust.md`, `android-seguridad.md`, 
 que **no** se corrigen en el Plan 5a. Decisión del titular: todo plan, paso y comprobación se hace antes de la V1 y la
 PR a `main` es lo último; por eso «pendiente» aquí no significa «quizá», sino «en el Plan 5b o en el 6, antes de la
 V1». Una línea por entrada: qué es, su informe de origen, su coste mientras siga abierto y el plan que la recoge.
+Los informes que se citan son papeles de trabajo y no están en el árbol.
 
 ## Plan 5b
 
@@ -13,7 +14,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   por hash. 17c-A (A1, A2) cierra las dos formas conocidas de provocarlo (directorio central sin tope y reservas
   grandes que abortan), no la clase. Informe: `rust.md` (I1, M3) y la decisión del proyecto. Coste abierto: una forma
   de fallo aún no conocida puede dar «No se pudo analizar» en una app cuyo hash sí coincide. **Primera tarea del Plan
-  5b**, con un diseño del director.
+  5b**, con un diseño del proyecto.
 - **Rust M1: campo extra «Unicode Path» del ZIP.** Hecho en el motor (`unicode_path`). Informe: `rust.md` (M1).
 - **CRY-017: intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha). Informe:
   `android-seguridad.md`. Estado: sospechoso (solo lectura). Coste abierto: otra app que declare el mismo filtro
