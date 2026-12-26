@@ -10,7 +10,8 @@ import java.io.File
 /**
  * One door for the calls to another app's provider ([ForeignProviders]): a call by any other way may hold a stable
  * reference, and then Android ends EgtKorin's process when that provider's process dies. It reads the code as text, so
- * it knows only the names of [CALLS]. What is not a provider's is in [ALLOWED], a line at a time, with its reason.
+ * it knows only the names of [CALLS], and those of [CHANGES] when they are asked of a resolver. What is not a
+ * provider's is in [ALLOWED], a line at a time, with its reason.
  */
 class ForeignProvidersGuardTest {
     private val root = File("src/main/kotlin/io/github/egt17baa/egtkorin")
@@ -28,8 +29,10 @@ class ForeignProvidersGuardTest {
     private fun calls(text: String): List<String> {
         val code = code(text)
         val lines = text.lines()
-        return CALLS
-            .findAll(code)
+        val resolvers = RESOLVER.findAll(code).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }
+        val names = (resolvers + "\\w*[rR]esolver").distinct().joinToString("|")
+        val changes = Regex("""\b(?:$names)(?:\(\))?\s*(?:!!\s*)?(?:\?\.|\.|::)\s*(?:$CHANGES)\b""")
+        return (CALLS.findAll(code) + changes.findAll(code))
             .map { m -> code.substring(0, m.range.last + 1).count { it == '\n' } }
             .distinct()
             .map { lines[it].trim() }
@@ -82,11 +85,23 @@ class ForeignProvidersGuardTest {
                 "val slashes = \"//\"; resolver.query(uri, null, null, null, null)",
                 "val inside = \"\${resolver.getType(uri)}\"",
                 "ContentResolver.wrap(client)",
+                "resolver.insert(uri, values)",
+                "context.contentResolver.update(uri, values, null)",
+                "context.contentResolver\n    ?.delete(uri, null, null)",
+                "context.getContentResolver().refresh(uri, null, null)",
+                "resolver.bulkInsert(uri, rows)",
+                "resolver.applyBatch(authority, operations)",
+                "val other: ContentResolver = given; other.delete(uri, null, null)",
+                "val other = context.contentResolver; other.insert(uri, values)",
+                "resolver.getStreamTypes(uri, \"*/*\")",
+                "ImageDecoder.createSource(resolver, uri)",
+                "player.setDataSource(context, uri)",
             )
         assertEquals("not seen", emptyList<String>(), ways.filter { calls("fun f() {\n    $it\n}").isEmpty() })
         val none = "/** `resolver.query(x)` */ // resolver.call(x)\nCharacter.getType(c)"
         assertEquals(emptyList<String>(), calls(none))
         assertEquals(emptyList<String>(), calls("DocumentsContract.isDocumentUri(context, uri)"))
+        assertEquals("a file's, a row's", emptyList<String>(), calls("file.delete(); dao.insert(row)"))
     }
 
     private companion object {
@@ -104,10 +119,18 @@ class ForeignProvidersGuardTest {
                 """\b(?:open(?:File|Asset(?:File)?|TypedAsset(?:File)?|AssetFile|TypedAssetFile)(?:Descriptor)?""" +
                     """|open(?:Input|Output)Stream|acquire(?:Unstable)?ContentProviderClient|loadThumbnail""" +
                     """|(?:delete|create|rename|copy|move|remove)Document|getDocument(?:Thumbnail|Metadata)""" +
-                    """|findDocumentPath|createWebLinkIntent|ejectRoot)\b""" +
+                    """|findDocumentPath|createWebLinkIntent|ejectRoot""" +
+                    """|getStreamTypes|createSource|setDataSource)\b""" +
                     """|(?:\.|::)\s*(?:query|call)\b|(?<!\bCharacter)\.getType\(|\bContentResolver\.wrap\b""",
             )
 
+        /** Names that files, rows and lists have too: a provider's only when a resolver is asked. */
+        const val CHANGES = "insert|bulkInsert|update|delete|refresh|applyBatch"
+
+        /** A name that a file gives to a resolver, by its type or by where it comes from. */
+        val RESOLVER = Regex("""\b(\w+)\s*:\s*ContentResolver\b|\bval\s+(\w+)\s*=\s*[\w.]*\bcontentResolver\b""")
+
+        private const val IN_MEMORY = "val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes, 0, length))"
         private const val OWN_THREADS = "BoundedCalls: the app's own threads, whose work goes through the door"
 
         /** Each line, exactly, that has one of these names and calls no provider: file and line, and why. */
@@ -120,6 +143,9 @@ class ForeignProvidersGuardTest {
                     "foreign.call(saveBudgetMs) { signal -> fs.writeIntoEmpty(document, stored(row), signal, write) }",
                 "check/QrReader.kt" to
                     "gate.call(timeoutMs, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->",
-            ).associateWith { OWN_THREADS }
+            ).associateWith { OWN_THREADS } +
+                mapOf(
+                    ("analyzer/QrImageDecoder.kt" to IN_MEMORY) to "bytes already read, in the analyzer: no URI",
+                )
     }
 }
