@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
@@ -36,10 +38,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
@@ -121,9 +125,7 @@ fun CheckScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Input(state, actions)
-            if (state.appNotOpened) {
-                MessageCard(stringResource(R.string.check_app_not_opened), actions.onCloseMessage)
-            }
+            if (state.appNotOpened) AppNotOpened(actions.onCloseMessage)
             if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             when (val view = state.shown) {
                 null -> Unit
@@ -136,6 +138,17 @@ fun CheckScreen(
             HonestLimit()
         }
     }
+}
+
+/** Under the field, which grows with its text: once the card has its place, the screen scrolls to it. */
+@Composable
+private fun AppNotOpened(onClose: () -> Unit) {
+    val place = remember { BringIntoViewRequester() }
+    LaunchedEffect(place) {
+        withFrameNanos {}
+        place.bringIntoView()
+    }
+    MessageCard(stringResource(R.string.check_app_not_opened), onClose, Modifier.bringIntoViewRequester(place))
 }
 
 @Composable

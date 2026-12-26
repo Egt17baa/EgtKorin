@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -317,6 +318,22 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
+    /** Under a field so long that what comes after it is off the screen: the screen goes to the message, all of it. */
+    @Test
+    fun the_message_is_on_the_screen_with_a_long_text() {
+        for ((entry, intent) in entries) {
+            val (controller, _) = withASelection(entry, intent)
+            compose.onNode(hasSetTextAction()).performTextReplacement(TEXT + "\nuna línea más".repeat(LINES))
+            selectAll(controller.get()).tapTheOtherApp()
+            afterTheLimit()
+            val said = compose.onNodeWithText(context.getString(R.string.check_app_not_opened))
+            said.assertIsDisplayed()
+            val node = said.fetchSemanticsNode()
+            assertEquals("${entry.simpleName}: whole", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+            controller.pause().stop().destroy()
+        }
+    }
+
     /** Another screen of the app in place of the checker: its view model hears nothing of what was waiting. */
     @Test
     fun the_screen_left_meanwhile_says_nothing() {
@@ -396,6 +413,7 @@ class SelectionCoverTest : CoveredScreens() {
     private companion object {
         /** From the left edge of the field, in pixels: over its text. */
         const val INSIDE_THE_TEXT = 80f
+        const val LINES = 40
         val LIMIT: Duration = Duration.ofSeconds(1)
         const val READER = "Lector"
         const val TEXT = "https://ejemplo.test/seleccionado"

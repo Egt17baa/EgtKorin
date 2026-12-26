@@ -742,7 +742,8 @@ llegan en 1 s, tampoco se lanza nada, y se dice, igual que si lo que se iba a ab
   elegir una imagen;
 - el selector de fotos: «Ahora no se puede leer el QR. Inténtalo en un momento.», también en el lugar del resultado;
 - la app elegida para el texto seleccionado: «No se ha podido abrir la app elegida. Inténtalo de nuevo.», al lado del
-  resultado, que la persona estaba leyendo y no se toca; se va al cerrarlo, con el siguiente toque o al salir.
+  resultado, que la persona estaba leyendo y no se toca. La pantalla se desplaza hasta la frase, que se va al
+  cerrarla, con el siguiente toque o al salir.
 
 En todos los casos la bandera se quita, y nada se abre encima de una pantalla sin cubrir. `LaunchWaitTest` y
 `SelectionCoverTest` lo comprueban en la JVM, con los fotogramas dados por la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
