@@ -13,9 +13,12 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -120,7 +124,15 @@ data class AppListState(
     val system: List<AppRow> = emptyList(),
     /** The rows, the trust list or the settings could not be read (logged, retried). */
     val unreadable: Boolean = false,
-)
+    /** `generated_at` of the hash list installed now; null: none, or it cannot be read. */
+    val hashListAt: Long? = null,
+    /** The clock, asked when the screen becomes visible and every minute while it is; 0: not asked yet. */
+    val nowMs: Long = 0,
+) {
+    /** There is some stored row and the installed hash list is old, or dated after the clock: said once, above. */
+    val listsOld: Boolean
+        get() = (main.isNotEmpty() || system.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
+}
 
 class AppListActions(
     val onOpen: (String) -> Unit = {},
@@ -128,21 +140,28 @@ class AppListActions(
 )
 
 /** The app list (decisions D13): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
+@Suppress("LongParameterList") // One source per part of the list, by name.
 class AppListViewModel(
     settings: Flow<Settings>,
     rows: Flow<List<AppScanResultEntity>>,
     trust: Flow<List<TrustedAppEntity>>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     log: (String, Throwable?) -> Unit = ::safeLog,
+    /** `generated_at` of the verified hash list installed now; null or a failure: none or unknown. */
+    hashListAt: Flow<Long?> = flowOf(null),
+    /** Wall clock (ms) for its age. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("app list failed", e) })
     private val mutableState = MutableStateFlow(AppListState())
     val state: StateFlow<AppListState> = mutableState.asStateFlow()
+    private val ages = WhileVisible(scope) { mutableState.update { it.copy(nowMs = clock()) } }
 
     init {
         scope.launch {
-            combine(settings, rows, trust) { s, r, t -> read(s, r, t) }
+            val listAt = hashListAt.unknownWhileFailing(log, "hash list")
+            combine(settings, rows, trust, listAt) { s, r, t, at -> read(s, r, t, at) }
                 .retryWithBackoff { e ->
                     log("app list unreadable", e)
                     mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -150,10 +169,14 @@ class AppListViewModel(
         }
     }
 
+    /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
+    fun visible(shown: Boolean) = ages.visible(shown)
+
     private fun read(
         settings: Settings,
         rows: List<AppScanResultEntity>,
         trust: List<TrustedAppEntity>,
+        hashListAt: Long?,
     ): AppListState {
         val trustBy = trust.associateBy { it.packageName }
         val sections = appSections(rows.map { appRow(it, trustBy[it.packageName]) })
@@ -162,6 +185,8 @@ class AppListViewModel(
             enabled = settings.appScanEnabled,
             main = sections.main,
             system = sections.system,
+            hashListAt = hashListAt,
+            nowMs = clock(),
         )
     }
 
@@ -174,8 +199,9 @@ class AppListViewModel(
             settings: () -> Flow<Settings>,
             rows: () -> Flow<List<AppScanResultEntity>>,
             trust: () -> Flow<List<TrustedAppEntity>>,
+            hashListAt: () -> Flow<Long?>,
         ): ViewModelProvider.Factory {
-            val create = { AppListViewModel(settings(), rows(), trust()) }
+            val create = { AppListViewModel(settings(), rows(), trust(), hashListAt = hashListAt()) }
             return viewModelFactory { initializer { create() } }
         }
     }

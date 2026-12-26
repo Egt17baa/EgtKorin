@@ -187,6 +187,8 @@ class ObscuredTouchTest {
             }
         }
         val trust = string(R.string.apps_action_trust)
+        // The card is a lazy list, and the button is under what is composed at first.
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(trust))
         checkProtected(trust, trust, string(R.string.apps_trusted_note)) { trusted }
 
         page.intValue = 1

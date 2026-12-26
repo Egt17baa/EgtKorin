@@ -127,19 +127,7 @@ private fun VerdictCard(
             }
 
             else -> {
-                // A level on an analysis that is not complete is never heard alone.
-                val title = stringResource(verdictTitle(appRow(row, null)))
-                val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
-                Heading(listOfNotNull(title, partial).joinToString(" · "))
-                row.reasons
-                    .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
-                    .mapNotNull { reasonText(it) }
-                    .forEach { Body(stringResource(it), GlassLevel.Medium) }
-                // Legal opinion M3: only a level (high, medium, low) needs saying what it is.
-                val shown = appRow(row, null)
-                if (gravity(shown) in LEVELS && !shown.undetermined) {
-                    Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
-                }
+                LevelVerdict(state, row)
             }
         }
         if (incomplete(row.status)) {
@@ -152,6 +140,28 @@ private fun VerdictCard(
             Body(stringResource(R.string.apps_trusted_note), GlassLevel.Medium)
         }
         if (state.signerChanged) Body(stringResource(R.string.apps_detail_signer_changed), GlassLevel.Medium)
+    }
+}
+
+/** The level of an app that was analysed and matches nothing, with its reasons; and that its hash list is old. */
+@Composable
+private fun LevelVerdict(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+) {
+    // A level on an analysis that is not complete is never heard alone.
+    val title = stringResource(verdictTitle(appRow(row, null)))
+    val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
+    Heading(listOfNotNull(title, partial).joinToString(" · "))
+    if (state.listsOld) Body(stringResource(R.string.check_lists_old), GlassLevel.Medium)
+    row.reasons
+        .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
+        .mapNotNull { reasonText(it) }
+        .forEach { Body(stringResource(it), GlassLevel.Medium) }
+    // Legal opinion M3: only a level (high, medium, low) needs saying what it is.
+    val shown = appRow(row, null)
+    if (gravity(shown) in LEVELS && !shown.undetermined) {
+        Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
     }
 }
 
@@ -169,6 +179,7 @@ private fun AboutCard(row: AppScanResultEntity) {
             },
         )
         Body(stringResource(R.string.apps_detail_scanned_at, Formats.dateTime(row.scannedAtMs)))
+        row.hashesListAtUnix?.let { Body(stringResource(R.string.files_detail_list, Formats.date(it))) }
         // As the system gives it, never through the label's cleaner (legal opinion I2).
         Body(stringResource(R.string.apps_detail_package, row.packageName))
         // CRY-018: a label that mixes alphabets within a word; a neutral line beside the package it points to.

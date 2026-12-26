@@ -13,12 +13,15 @@ import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import io.github.egt17baa.egtkorin.ui.ListsAge
+import io.github.egt17baa.egtkorin.ui.WhileVisible
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -119,8 +122,23 @@ data class AppDetailState(
     val unreadable: Boolean = false,
     /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
     val matchSources: HashSources = HashSources(),
+    /**
+     * The clock, asked when the screen becomes visible and every minute while it is: the age of the row's list
+     * ([listsOld]). 0, not asked yet: that age is not known, never current.
+     */
+    val nowMs: Long = 0,
 ) {
     private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
+
+    /**
+     * The hash list that the app was compared with is old, or its date is not known: one line says so, and neither the
+     * level nor the title changes (the level comes from what the app declares). Never on a known match or a failed
+     * analysis, nor beside the text that there was no list.
+     */
+    val listsOld: Boolean
+        get() =
+            row != null && !known && row.status != ScanStatus.FAILED && row.failure != ScanFailure.NO_HASH_LIST &&
+                ListsAge.isStale(row.hashesListAtUnix, nowMs)
 
     /** A failed analysis is not rated, whatever verdict was stored before (decisions D11). */
     private val rated: Boolean
@@ -182,9 +200,13 @@ class AppDetailViewModel(
         CoroutineScope(
             SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("app details failed", e) },
         )
-    private val mutableState = MutableStateFlow(AppDetailState())
+    private val mutableState = MutableStateFlow(AppDetailState(nowMs = sources.clock()))
     val state: StateFlow<AppDetailState> = mutableState.asStateFlow()
     private var reading: Job? = null
+    private val ages = WhileVisible(scope) { mutableState.update { it.copy(nowMs = sources.clock()) } }
+
+    /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
+    fun visible(shown: Boolean) = ages.visible(shown)
 
     /**
      * Shows [packageName]: its row, trust and the module setting, followed; capabilities, the live facts and trackers
@@ -198,7 +220,7 @@ class AppDetailViewModel(
         }
         reading?.cancel()
         if (packageName != mutableState.value.packageName) {
-            mutableState.value = AppDetailState(packageName = packageName)
+            mutableState.value = AppDetailState(packageName = packageName, nowMs = sources.clock())
         }
         reading =
             scope.launch {

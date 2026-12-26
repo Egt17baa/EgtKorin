@@ -235,6 +235,7 @@ private fun AppListRoute(
     navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     AppListScreen(state, AppListActions(onOpen = { navigate(Screen(Route.AppDetail, it)) }, onBack = back))
 }
@@ -251,6 +252,7 @@ private fun AppDetailRoute(
     launch: (Intent) -> Unit,
     back: () -> Unit,
 ) {
+    FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm, packageName) { vm.show(packageName) }
     var resumed by remember { mutableStateOf(false) }
