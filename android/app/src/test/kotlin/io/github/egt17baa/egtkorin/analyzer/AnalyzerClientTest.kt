@@ -889,9 +889,15 @@ class AnalyzerClientTest {
                     val qr = async { client.decodeQr(pfd(), 10_000, A_WHOLE_READ) }
                     assertTrue(inCall.await(5, TimeUnit.SECONDS))
                     val steps = Steps()
-                    rig.onCheck = { check(steps.awaitOne()) { "the file call did not wait for its check" } }
+                    val firstStepSeen = CountDownLatch(1)
+                    rig.onCheck = {
+                        check(steps.awaitOne()) { "the file call did not wait for its check" }
+                        firstStepSeen.countDown()
+                    }
                     val file = async(steps) { client.analyzeFile(pfd(), 60_000) }
-                    // Its first step ends as it asks for the check of its descriptor, its second one at the lock.
+                    // Its first step ends as it asks for the check of its descriptor, and only the check may take it:
+                    // taken here, the check would wait for the second one, which ends at the lock and after the check.
+                    assertTrue("the file call is checked", firstStepSeen.await(5, TimeUnit.SECONDS))
                     assertTrue("the file call waits", steps.awaitOne())
                     hang.countDown()
                     assertTrue((qr.await() as QrCall.Done).outcome is AnalyzerOutcome.Reply)
