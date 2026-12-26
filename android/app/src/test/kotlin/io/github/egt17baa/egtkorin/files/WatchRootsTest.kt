@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review NR3-1 (director decisions-7 §15.1): the watch's roots are read again at every walk. Only `Download` is
+ * Review NR3-1: the watch's roots are read again at every walk. Only `Download` is
  * required (missing while it is gone); a messaging folder is watched while it exists, one that appears is watched and
  * its files offered, one that is gone is no gap.
  */
@@ -112,7 +112,7 @@ class WatchRootsTest {
     }
 
     /**
-     * Test 5 of §15.1: `Download` stays required beside the messaging roots: gone, it is missing (never complete); made
+     * Test 5: `Download` stays required beside the messaging roots: gone, it is missing (never complete); made
      * again, it is watched and the watch is complete.
      */
     @Test
@@ -140,7 +140,7 @@ class WatchRootsTest {
     }
 
     /**
-     * Test 4 of §15.1, through the host: a messaging root that appears is watched and its files offered at the next
+     * Test 4, through the host: a messaging root that appears is watched and its files offered at the next
      * recovery (a MediaStore change asks for one); deleted, it is not missing; made again, it is watched again and its
      * files are offered. The coverage the screen lists is the one watched now.
      */

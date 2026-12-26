@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application>
-        <!-- Director decisions 6 §11, §14 (re-review of 27+28 N1): CI drives the app scan's background replace from
+        <!-- Re-review of 27+28 N1: CI drives the app scan's background replace from
              the shell, outside any instrumentation. Only the shell (DUMP) can send to it. -->
         <receiver
             android:name=".E2eAppScanReceiver"

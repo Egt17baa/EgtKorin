@@ -200,7 +200,7 @@ class AppIntentsTest {
 
     @Test
     fun nothing_is_uninstalled_but_through_the_details_screen_button() {
-        // Task 29 (legal opinion C1 (i), director decisions 6 §18): nothing is removed automatically. The only
+        // Task 29 (legal opinion C1 (i)): nothing is removed automatically. The only
         // uninstall there is, the system's dialog (`ACTION_DELETE`, built once in AppIntents), is launched only by
         // the details screen's «Desinstalar» (for a known match after «Antes de eliminar», AppDetailScreenTest); no
         // API that removes a package by itself is used, and the manifest cannot ask for one.

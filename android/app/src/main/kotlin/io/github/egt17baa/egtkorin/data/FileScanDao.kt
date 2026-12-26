@@ -48,7 +48,7 @@ interface FileScanDao {
     suspend fun notComparedWith(at: Long): List<FileScanResultEntity>
 
     /**
-     * The rows with no match analysed by another analyzer version than [version] (decisions-7 §17 V4): those of them
+     * The rows with no match analysed by another analyzer version than [version]: those of them
      * that would back a positive bring the full pass forward. A row with no analyzer (-1) is listed too.
      */
     @Query("SELECT * FROM file_scan_results WHERE verdict = 'NO_MATCH' AND analyzerVersion != :version")

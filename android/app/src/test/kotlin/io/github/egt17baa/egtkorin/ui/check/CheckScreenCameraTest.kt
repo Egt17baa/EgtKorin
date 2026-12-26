@@ -11,10 +11,12 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckLevel
 import io.github.egt17baa.egtkorin.check.CheckResult
@@ -118,7 +120,25 @@ class CheckScreenCameraTest {
         route(fakes.vm())
 
         assertNotShown(str(R.string.check_qr_scan))
+        assertNotShown(str(R.string.check_camera_privacy))
         assertShown(str(R.string.check_pick_image))
+    }
+
+    /** Beside the button and before any tap: the button stays as it was, and one tap still goes to the camera. */
+    @Test
+    fun what_the_camera_does_is_said_beside_the_button_before_it_opens() {
+        withCamera(true)
+        shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
+        route(fakes.vm())
+
+        val button = rule.onNodeWithText(str(R.string.check_qr_scan)).getUnclippedBoundsInRoot()
+        val said = rule.onNodeWithText(str(R.string.check_camera_privacy)).getUnclippedBoundsInRoot()
+        assertTrue("$button $said", said.top >= button.bottom)
+        assertTrue("$button $said", said.top - button.bottom < 32.dp)
+        assertFalse(scanStarted())
+
+        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        assertTrue(scanStarted())
     }
 
     @Test

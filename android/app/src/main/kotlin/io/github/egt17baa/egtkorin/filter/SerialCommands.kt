@@ -20,7 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * land in the order the requests were made, so the last request always wins. A command that throws is
  * logged and the queue goes on, whatever it throws.
  *
- * Nothing may hang (director decision 3): a command that has not ended [limitMs] after it started is
+ * Nothing may hang (decision 3): a command that has not ended [limitMs] after it started is
  * cancelled and abandoned, and the next one starts. Each command runs in a coroutine of its own in the
  * queue's scope, not inside the consumer, so the queue moves on even when the command sits in a call that
  * ignores cancellation (a binder call, blocking I/O); that call keeps its thread until it returns, and

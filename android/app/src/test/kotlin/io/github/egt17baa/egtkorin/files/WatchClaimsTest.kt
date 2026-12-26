@@ -7,7 +7,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * R-111's claims (director decisions-7 §30.2.2, §33.3; re-review of lane 1 round 2, m-2): a live holder is taken over
+ * The claims (re-review of lane 1 round 2, m-2): a live holder is taken over
  * only when its path is known to lead elsewhere now. A holder's path whose identity cannot be read (a transient EIO or
  * EACCES on `stat`) is unknown, so the claim is TAKEN (the folder goes to the overflow and a recovery), never a
  * takeover that would create a second observer of the same inode.

@@ -64,10 +64,10 @@ import java.nio.file.Paths
  *   (`engine_unavailable`, `analyzer_unavailable`, and `no_hash_list` once there is a list) and a pending move [S9]
  *   (a known match with no `moveFailure` that the user did not restore). A FAILED row by `analyzer_died` (or
  *   `analyzer_timeout`), and a RISK row kept through that death (PARTIAL: a re-read of the same bytes that was not
- *   COMPLETE carries the old risk, director §48 GAP-1), is not read again until its bytes or the analyzer change,
+ *   COMPLETE carries the old risk), is not read again until its bytes or the analyzer change,
  *   since it would kill the analyzer again; but like any row it is skipped only when skippable, so a file first read
  *   inside the racy window (written just before) is read once more, and may kill the analyzer once more: at most two
- *   deaths for a fresh file, and no third once its row is skippable (director decisions-7 §44.2).
+ *   deaths for a fresh file, and no third once its row is skippable.
  * - **A short read** (Tasks 27+28 round 4): a row whose hash step could not read the whole file (no hash and
  *   `unreadable`: «No se pudo analizar») is read again at the same size and date, since a cache that served it short
  *   may serve it whole later, but bounded: on the next pass, then after 15 min, 1 h, 4 h and 16 h
@@ -93,10 +93,10 @@ import java.nio.file.Paths
  *   `analyzer_unavailable`: such a file is put back, once, at the end of the pass, and if the analyzer is still not
  *   there it keeps its HASHED row (the next pass takes it again); it is never stored as «No se pudo analizar». A
  *   known match does not wait for the analyzer: its hash is the verdict, and it is moved.
- * - **A read of 0 bytes** is never a result (director decisions-7 §42.1): through the mount an empty file and one
+ * - **A read of 0 bytes** is never a result: through the mount an empty file and one
  *   Android hands over empty cannot be told apart, and what the watch heard is in memory only. With a `MODIFY` or a
- *   move known it is §33.2's failure row ([readEmptyAfterModify]); else it never replaces a row that knows more
- *   ([emptyReadKeeps], Rule B, §43.2), and where it may write it is the neutral row `read_empty` (Rule A, the floor,
+ *   move known it is the failure row ([readEmptyAfterModify]); else it never replaces a row that knows more
+ *   ([emptyReadKeeps], Rule B), and where it may write it is the neutral row `read_empty` (Rule A, the floor,
  *   in [FileVerdicts.decide]): «Leído vacío», a declared limit, never «Sin coincidencias».
  * - **Three analyzer deaths in a row**, on different files, stop the pass ([PassResult.stoppedForCrashes]) and set
  *   [analyzerUnstable] until the next pass; an answer of the analyzer sets the count back to 0.
@@ -142,11 +142,11 @@ class FileScanQueue(
     /** Whether an offered path goes before the bulk ([FilePriority.urgent], audit D-1). */
     private val urgent: (String) -> Boolean = FilePriority::urgent,
     /**
-     * Where rows and the entry hashes of containers are written (route S, decisions-7 §6.3). Rows only by default: then
+     * Where rows and the entry hashes of containers are written (route S). Rows only by default: then
      * no container is matched with a new list without a read.
      */
     private val rows: FileRows = FileRows.rowsOnly(results),
-    /** Lists a folder again (null: it could not be): whether a file that could not be opened is gone (§19.1). */
+    /** Lists a folder again (null: it could not be): whether a file that could not be opened is gone. */
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     /**
      * The shared-storage roots of now (the full scan's): a file's absence is established climbing up to the root it
@@ -154,22 +154,22 @@ class FileScanQueue(
      */
     private val roots: () -> List<File> = { emptyList() },
     /**
-     * Director decisions-7 §33.2 (detection (b) step 1), §35.3: whether the gate cannot say «no `MODIFY` was heard» of
+     * Detection (b), step 1: whether the gate cannot say «no `MODIFY` was heard» of
      * a path ([LookGate.mayHaveBeenWritten]); one whose read finds 0 bytes is a contradiction, never «complete». The
      * process's gate, which the watch tells.
      */
     private val written: (String) -> Boolean = LookGate.process::mayHaveBeenWritten,
-    /** §35.1: each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
+    /** Each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
     private val looked: (String, Long) -> Unit = LookGate.process::read,
-    /** §40.1: the first look at a path since its arrival ([Arrivals.firstLook]); the process's gate in the app. */
+    /** The first look at a path since its arrival ([Arrivals.firstLook]); the process's gate in the app. */
     private val firstLook: (String) -> Boolean = LookGate.process.arrivals::firstLook,
     /**
-     * Director decisions-7 §43.2, case 2: whether the gate vouches that a path names a new file, never written
+     * Case 2: whether the gate vouches that a path names a new file, never written
      * ([LookGate.vouchesNew]). The process's gate in the app.
      */
     private val vouched: (String) -> Boolean = LookGate.process::vouchesNew,
     /**
-     * Director decisions-7 §43.2, case 3: the wall time this boot started at, to compare with a row's `scannedAtMs`
+     * Case 3: the wall time this boot started at, to compare with a row's `scannedAtMs`
      * ([clock]). Null (the default, and when it cannot be known): no row counts as stored before this boot.
      */
     private val bootedAtMs: () -> Long? = { null },
@@ -196,7 +196,7 @@ class FileScanQueue(
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**
-     * A batch taken by [offer] and thrown away unscanned (decisions-7 §31.2, R-112): the running watch counts a loss.
+     * A batch taken by [offer] and thrown away unscanned: the running watch counts a loss.
      * No replay: a watch that starts later runs its own start recovery.
      */
     override val losses: Flow<Unit> = lossState.asSharedFlow()
@@ -205,7 +205,7 @@ class FileScanQueue(
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /**
-     * Director decisions-7 §40.1 (R-108, the twin): a `CREATE` or `MOVED_TO` whose first look found the file the stored
+     * The twin: a `CREATE` or `MOVED_TO` whose first look found the file the stored
      * row already describes (same device and inode, no end heard before it): one file cannot explain that arrival, so
      * the running watch counts a loss and its recovery lists the folder. No replay.
      */
@@ -320,8 +320,8 @@ class FileScanQueue(
      * one that failed, ends the drain, and the paths of its batch it did not reach wait again (review I1): the next
      * offer's drain scans them. The drain ends in the same lock in which it finds nothing waiting, so no offered path
      * is left behind. A cancelled drain (the process is going) leaves them to the recovery scan. A batch thrown away
-     * because the pass could not run (the module off or the access unreadable at that moment) is a loss ([thrownAway],
-     * R-112), never dropped in silence.
+     * because the pass could not run (the module off or the access unreadable at that moment) is a loss ([thrownAway]),
+     * never dropped in silence.
      */
     @Suppress("TooGenericExceptionCaught") // Contained: a failed pass ends the drain; the paths left wait for the next.
     private suspend fun drain() {
@@ -368,7 +368,7 @@ class FileScanQueue(
     }
 
     /**
-     * Decisions-7 §31.2 (R-112): a batch [offer] took and the drain threw away unscanned is a loss ([losses]), as a
+     * A batch [offer] took and the drain threw away unscanned is a loss ([losses]), as a
      * refused offer is: the watch is behind and a recovery offers those files again. Always, whatever stopped the pass
      * (review m-1 of lane 2): no second read of the settings that could disagree with the one that stopped it. With the
      * module switched off nobody claims anything, so the extra bad news is harmless.
@@ -396,7 +396,7 @@ class FileScanQueue(
      * any file, in one batch. Each, in order: a new match (a row not already a known match, nor restored by the user)
      * is scanned again the normal way, its hash computed again first, so a file that changed since is analysed as it
      * is now and never moved for what it was; a row the list does not know is stamped as compared with it. A container
-     * is matched whole through the entry hashes its analysis stored ([rematchEntries], route S, decisions-7 §6.3):
+     * is matched whole through the entry hashes its analysis stored ([rematchEntries], route S):
      * none known ⇒ stamped; one known ⇒ scanned again the normal way; none stored, or the match could not run ⇒ never
      * stamped, and read later in the pass ([readStale]). Resumable: what was not stamped or scanned again is still
      * stale, and a stale row is never «unchanged». Without a list, or when the match cannot run, nothing is stamped.
@@ -431,7 +431,7 @@ class FileScanQueue(
         when {
             newMatch -> rescan(pass, row.path, row, listKnows = true)
 
-            // Never analysed (cut, or restored: decisions-7 §16.1): never stamped. A restored row is read in this
+            // Never analysed (cut, or restored): never stamped. A restored row is read in this
             // pass ([readStale]); a cut one waits for its retry ([retryStored]).
             row.status == FileStatus.HASHED -> if (FileScanRules.unread(row)) pass.stale += row.path
 
@@ -448,7 +448,7 @@ class FileScanQueue(
      * A container ([row], with entries) the list of [at] does not know by its own hash [sha]: its stored entry hashes
      * are matched with the list, without reading the file. None known ⇒ stamped; one known ⇒ scanned again the normal
      * way (its hash computed again first, a match moved). No complete list stored for this content, a list walked by
-     * another analyzer version than the pass's (§17 V2), or a match that could not run ⇒ not stamped (NOT_REMATCHED
+     * another analyzer version than the pass's, or a match that could not run ⇒ not stamped (NOT_REMATCHED
      * holds) and left to [readStale].
      */
     private suspend fun rematchEntries(
@@ -457,7 +457,7 @@ class FileScanQueue(
         sha: String,
         at: Long,
     ) {
-        // Decisions-7 §17 V2: a list walked by another analyzer (or an unknown one) is not trusted for a new list.
+        // A list walked by another analyzer (or an unknown one) is not trusted for a new list.
         val current = pass.version != null && row.analyzerVersion == pass.version
         val stored = if (current) rows.entriesOf(row.path, sha) else null
         val known = stored?.let { list -> engine.knownHashes(list.map(EntryHashes::hex)) }
@@ -518,7 +518,7 @@ class FileScanQueue(
     ): Boolean {
         val old = now - row.scannedAtMs >= RETRY_AFTER_MS || now < row.scannedAtMs
         return (pendingMove(row) && (atOnce || old)) ||
-            // Decisions-7 §16.1: a restored file not read yet, at once (its offer may have been lost).
+            // A restored file not read yet, at once (its offer may have been lost).
             FileScanRules.unread(row) ||
             (old && (FileScanRules.mustRetry(row, pass.listAt != null, now) || retryMove(row)))
     }
@@ -550,12 +550,15 @@ class FileScanQueue(
                 val sha = hash.sha256 ?: return@serial null
                 if (!sha.equals(sha256, ignoreCase = true)) return@serial null
                 val source = FileSource.Path(File(path))
-                val result = quarantine.move(it, source, sha, reason, row.findings)
-                if (result is MoveResult.Moved) {
-                    afterMove(row, result.id)
-                } else if (result is MoveResult.NotMoved && reason == QuarantineReason.KNOWN_MALWARE) {
-                    val again = result.why != row.moveFailure
-                    store(row.copy(moveFailure = result.why), alert = true, newContent = again)
+                // Answered even if whoever asked went away meanwhile: its row and its alert follow what was done.
+                val result = quarantine.moveAnswered(it, source, sha, reason, row.findings)
+                withContext(NonCancellable) {
+                    if (result is MoveResult.Moved) {
+                        afterMove(row, result.id)
+                    } else if (result is MoveResult.NotMoved && reason == QuarantineReason.KNOWN_MALWARE) {
+                        val again = result.why != row.moveFailure
+                        store(row.copy(moveFailure = result.why), alert = true, newContent = again)
+                    }
                 }
                 result
             }
@@ -595,7 +598,7 @@ class FileScanQueue(
 
         /**
          * Containers the new list could not be matched with without a read (no complete entry list stored, or the
-         * match could not run): never stamped, read by [readStale] (route S, decisions-7 §6.3).
+         * match could not run): never stamped, read by [readStale] (route S).
          */
         val stale = mutableListOf<String>()
     }
@@ -669,7 +672,7 @@ class FileScanQueue(
 
     /**
      * [path] scanned again from scratch, whatever is stored for it. [listKnows]: a new list matched its stored hash or
-     * one of its stored entry hashes (decisions-7 §23.3, for a file that cannot be opened now).
+     * one of its stored entry hashes (for a file that cannot be opened now).
      */
     private suspend fun rescan(
         pass: Pass,
@@ -689,7 +692,7 @@ class FileScanQueue(
     }
 
     /**
-     * Decisions-7 §19.1: a file that could not be opened is silent only when it is gone, its absence established as
+     * A file that could not be opened is silent only when it is gone, its absence established as
      * the full scan's forgetting establishes it (its folder listed again without it, the access still granted): on
      * Android a refused open and a missing file throw the same. Otherwise it is there and was not read: a failure row
      * of the existing unreadable class (no hash, `unreadable`; retried within the short-read bounds, and at every pass
@@ -710,7 +713,7 @@ class FileScanQueue(
         when {
             gone || (badNews && retried == null) -> return Outcome.UNOPENED
 
-            // §23.3: a failed move tried again that cannot be opened is one more failed move (the existing bound).
+            // A failed move tried again that cannot be opened is one more failed move (the existing bound).
             retried != null -> store(retried.copy(shortReads = retried.shortReads + 1), false, entries = kept(retried))
 
             known != null -> matchNotOpened(pass, known)
@@ -721,10 +724,10 @@ class FileScanQueue(
     }
 
     /**
-     * Decisions-7 §23.3: a new list knows [row]'s stored hash (or a stored entry hash) and the file cannot be opened
-     * now. Bad news may be old (§0): a known match not moved ([MoveFailure.OTHER], «No se pudo mover. El archivo sigue
-     * donde estaba.»), alerted, its hash and entries kept, tried again within the bound of failed moves; once it opens,
-     * the normal read decides.
+     * A new list knows [row]'s stored hash (or a stored entry hash) and the file cannot be opened
+     * now. Bad news may be old: a known match not moved ([MoveFailure.OTHER], «No se pudo mover. Puede que el
+     * archivo siga donde estaba.»), alerted, its hash and entries kept, tried again within the bound of failed moves;
+     * once it opens, the normal read decides.
      */
     private suspend fun matchNotOpened(
         pass: Pass,
@@ -748,7 +751,7 @@ class FileScanQueue(
         row.sha256?.let { rows.entriesOf(row.path, it) }?.map(EntryHashes::hex)
 
     /**
-     * [written], contained: a gate that cannot be read is «may have been written» (§35.3, review I-2 Q0): an unknown
+     * [written], contained: a gate that cannot be read is «may have been written» (review I-2 Q0): an unknown
      * never ends «complete».
      */
     @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
@@ -774,9 +777,9 @@ class FileScanQueue(
     }
 
     /**
-     * Director decisions-7 §33.2 (detection (b) step 1): a `MODIFY` was heard on [path] and this read found 0 bytes. A
-     * contradiction (a writer that wrote, a read that saw nothing): never «complete». It ends as §19.1's failure row
-     * ([storeNotRead]: no hash, `unreadable`, retried within the short-read bounds), and a later read with bytes
+     * Detection (b), step 1: a `MODIFY` was heard on [path] and this read found 0 bytes. A
+     * contradiction (a writer that wrote, a read that saw nothing): never «complete». It ends as the unreadable failure
+     * row ([storeNotRead]: no hash, `unreadable`, retried within the short-read bounds), and a later read with bytes
      * settles it; a file truncated to empty gets the same row (bad news that may be wrong, which is allowed). An older
      * row with bad news is kept as it is, as in [notOpened].
      */
@@ -793,7 +796,7 @@ class FileScanQueue(
     }
 
     /**
-     * Director decisions-7 §42.1 and §43.2, Rule B: this read of [path] found 0 bytes ([emptySha]) and no `MODIFY` is
+     * Rule B: this read of [path] found 0 bytes ([emptySha]) and no `MODIFY` is
      * known (the gate is in-process memory: after a restart it has heard nothing). **An empty read never replaces a
      * row that knows more than an empty read does**: whether the row stored for it stays.
      *
@@ -807,8 +810,8 @@ class FileScanQueue(
      *    phone, so the file is empty.
      *
      * Bad news always stays. Otherwise the row stays until a read with bytes or a listing that proves the name gone
-     * (the recovery's and the full pass's forgetting); a heard `DELETE` alone removes no row. Step 1's own row (§19.1:
-     * there and not read) is then counted as one more such read, so its retries keep the short-read bounds, as when
+     * (the recovery's and the full pass's forgetting); a heard `DELETE` alone removes no row. Step 1's own row
+     * (there and not read) is then counted as one more such read, so its retries keep the short-read bounds, as when
      * the `MODIFY` is still known ([readEmptyAfterModify]).
      *
      * The rows judged: the one stored now and, on the first try, [previous] (read before the open). On the second try
@@ -861,7 +864,7 @@ class FileScanQueue(
             null
         }
 
-    /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
+    /** A file there and not read: a failure row of the existing unreadable class. */
     private suspend fun storeNotRead(
         pass: Pass,
         path: String,
@@ -919,12 +922,12 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
-        // §43.2, case 2: asked before the gate is told of the read, which uses a close's mark up.
+        // Case 2: asked before the gate is told of the read, which uses a close's mark up.
         val empty = hash.sha256?.takeIf { hash.size == 0L }?.let { EmptyRead(it, vouchedNew(path), retryChanged) }
         if (hash.sha256 != null) tellGate(path, hash.size)
-        // §33.2: a MODIFY heard and 0 bytes read: never «complete».
+        // A MODIFY heard and 0 bytes read: never «complete».
         if (empty != null && heardWritten(path)) return readEmptyAfterModify(pass, path, previous)
-        // §42.1, §43.2, Rule B: 0 bytes read, nothing heard: it never replaces a row that knows more.
+        // Rule B: 0 bytes read, nothing heard: it never replaces a row that knows more.
         if (empty != null && emptyReadKeeps(pass, path, previous, empty)) return Outcome.UNOPENED
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
@@ -935,7 +938,7 @@ class FileScanQueue(
         val newContent = FileScanRules.newContent(previous, hash.sha256, another)
         // Read before step 1 drops them: a final row kept as it was ([keepFinal]) stores its own list again.
         val previousEntries = carried ?: entriesKept(path, previous, hash.sha256)
-        // §48 (GAP-1): step 1 keeps [previous]'s bad news about these bytes: a death before the final row loses none.
+        // GAP-1: step 1 keeps [previous]'s bad news about these bytes: a death before the final row loses none.
         val stepOne = FileScanRules.carried(previous, hashedRow(pass, path, file, hash, listAt))
         val hashed = stepOne.copy(shortReads = FileScanRules.counted(stored, stepOne))
         store(hashed, alert = false)
@@ -962,7 +965,7 @@ class FileScanQueue(
             if (retryChanged) return rescanChanged(pass, path, previous, previousEntries)
             return keepFinal(pass, previous, hashed, another, previousEntries)
         }
-        // §48 (GAP-1): a read that is not COMPLETE never says less than [previous]'s bad news about the same bytes.
+        // GAP-1: a read that is not COMPLETE never says less than [previous]'s bad news about the same bytes.
         val clean = FileIdentities.skippable(file.identity, after, readStart)
         val row = FileScanRules.carried(previous, finalRow(hashed, outcome, clean))
         val sha = row.sha256
@@ -1291,7 +1294,7 @@ class FileScanQueue(
     // --- What is not scanned again ---
 
     /**
-     * §40.1: the first look at [path] since a `CREATE` or `MOVED_TO` with no end heard before it found the file
+     * The first look at [path] since a `CREATE` or `MOVED_TO` with no end heard before it found the file
      * [previous] already describes (same device and inode; the ctime is not required, so a touch of the twin does not
      * hide it): that arrival was of another entry with the same name, a loss ([unexplained]).
      */
@@ -1374,7 +1377,7 @@ class FileScanQueue(
     @Suppress("TooGenericExceptionCaught") // A file that cannot be opened (gone, denied) is left as it is.
     private suspend fun openOrNull(path: String): OpenedFile? =
         try {
-            // §40.2: an open by path is a lookup too; traced before it is made (debug only).
+            // An open by path is a lookup too; traced before it is made (debug only).
             FileStamps.lookup("open", path)
             engine.open(FileSource.Path(File(path)))
         } catch (e: CancellationException) {
@@ -1446,7 +1449,7 @@ internal object FileScanRules {
     const val NO_ANALYZER = -1
 
     /**
-     * A row never analysed by a known analyzer and only hashed: a restored file not read yet (decisions-7 §16.1), or a
+     * A row never analysed by a known analyzer and only hashed: a restored file not read yet, or a
      * read whose analyzer version was unknown. Read at once by the next pass that takes up what is stored, never
      * stamped by a list, never unchanged.
      */
@@ -1458,7 +1461,7 @@ internal object FileScanRules {
     /**
      * [previous] when it is a final row (not HASHED) of [hashed]'s content, now with [hashed]'s identity and stamp and
      * never skippable: what a read that did not stay steady keeps (review F-I3). Null otherwise. Stamped by this read
-     * (re-review m-3 of §43): its content was read now, so the row is never «stored before this boot» (Rule B, case
+     * (re-review m-3): its content was read now, so the row is never «stored before this boot» (Rule B, case
      * 3) nor before the run that read it ([Absence.stampedBefore]).
      */
     fun keptFinal(
@@ -1478,14 +1481,14 @@ internal object FileScanRules {
     }
 
     /**
-     * Director decisions-7 §48 (R14 GAP-1): [row], a read of a file that is not COMPLETE (step 1's HASHED row, or a
+     * R14 GAP-1: [row], a read of a file that is not COMPLETE (step 1's HASHED row, or a
      * final row of any other status), with the bad news of [previous] (a risk: its verdict or findings) carried over
      * when both are about the same content (sha256): the findings of both, RISK (a known match stays one), the higher
      * APK level with its reasons and trackers, and [row]'s own issues; a final row reads PARTIAL. Step 1's row carries
      * it too, so a process death before the final row loses nothing. Else [row] as it is: a COMPLETE read decides
      * alone (one with nothing found withdraws the risk), and other content, or no hash, carries nothing.
      *
-     * §49.2 (review-ra M-1): a known match is the list's word, and the list speaks only when it was asked. When
+     * Review-ra M-1: a known match is the list's word, and the list speaks only when it was asked. When
      * [row]'s hash step compared the hash with no loaded list, or with one older than [previous]'s ([listAsked]),
      * «not known» is no answer: [previous]'s known match of the same content stays one (the queue then treats it as
      * any known match: its move, its failed moves counted, its `moveFailure` and mark), and a final row reads PARTIAL.
@@ -1513,13 +1516,13 @@ internal object FileScanRules {
         )
     }
 
-    /** §48: [row] is not COMPLETE and [same] (the same content) holds a risk: its verdict or findings. */
+    /** [row] is not COMPLETE and [same] (the same content) holds a risk: its verdict or findings. */
     private fun carriesRisk(
         same: FileScanResultEntity,
         row: FileScanResultEntity,
     ): Boolean = row.status != FileStatus.COMPLETE && (same.verdict == FileVerdict.RISK || same.findings.isNotEmpty())
 
-    /** §49.2: [same] (the same content) is a known match that [row] is not, and [row]'s hash step asked no list. */
+    /** [same] (the same content) is a known match that [row] is not, and [row]'s hash step asked no list. */
     private fun keepsMatch(
         same: FileScanResultEntity,
         row: FileScanResultEntity,
@@ -1529,7 +1532,7 @@ internal object FileScanRules {
     }
 
     /**
-     * §49.2: whether [row]'s hash step compared its hash with a loaded list (its list stamp) not older than the one
+     * Whether [row]'s hash step compared its hash with a loaded list (its list stamp) not older than the one
      * [previous]'s known match came from. A match whose list is not known (a restore's) yields to any loaded list.
      */
     private fun listAsked(
@@ -1554,7 +1557,7 @@ internal object FileScanRules {
     private const val NO_HASH_LIST = "no_hash_list"
     private const val UNREADABLE = "unreadable"
 
-    /** The issue of a file that is there and could not be read (decisions-7 §19.1): the short-read class. */
+    /** The issue of a file that is there and could not be read: the short-read class. */
     const val NOT_READ = UNREADABLE
 
     /** Reads of a file at one size and date that may come out short before it is no longer read on its own. */
@@ -1693,7 +1696,7 @@ internal object FileScanRules {
     ): Boolean = previous?.sha256 == null || previous.sha256 != sha256 || another
 
     /**
-     * Director decisions-7 §43.2, Rule B: whether [row] yields to a read of 0 bytes whose hash is [emptySha]. A
+     * Rule B: whether [row] yields to a read of 0 bytes whose hash is [emptySha]. A
      * no-match that holds nothing does ([FileLimits.yieldsToEmptyRead]). Bad news never does. Any other row does in
      * three cases only: (1) its hash is [emptySha], so it knows nothing more than that read; (2) [vouchedNew], the gate
      * vouches the name a new file never written; (3) it was stored before this boot ([bootedAtMs]; null: unknown, so

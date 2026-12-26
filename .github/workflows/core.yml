@@ -309,7 +309,7 @@ jobs:
       # No listening socket in product code (no door for other apps or the network): docs/android.md, "Seguridad".
       - name: no listening sockets
         run: python3 scripts/check_no_listeners.py
-      # Every FileObserver of the app's process feeds the watch's one event counter (decisions-7 §30.4, §33.1.2).
+      # Every FileObserver of the app's process feeds the watch's one event counter.
       - name: one file observer, one counter
         run: python3 scripts/check_one_file_observer.py
       # Every own file is GPL-3.0-only with the section 7 pointer; only data/hashes-allow.txt (own data) keeps

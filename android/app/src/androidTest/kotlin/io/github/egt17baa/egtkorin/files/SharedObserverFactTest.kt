@@ -16,7 +16,7 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Director decisions-7 §30.2.1, a fact (tests only), in EgtKorin's process (where FileWatcher's observers live): two
+ * A fact (tests only), in EgtKorin's process (where FileWatcher's observers live): two
  * `FileObserver`s on one folder; the second is stopped; a file is written. Does the first still hear it? Run by CI only
  * (`-e e2eLook observers`, scripts/realtime_matrix.sh), on every version of the matrix.
  *
@@ -29,7 +29,7 @@ import java.util.Collections
  * `alone` (the first alone, a control), `both_first` and `both_second` (both started), `after_stop_first` (the second
  * stopped: the fact) and `fresh` (a third observer started afterwards, a control that the folder still raises events).
  * The line is `rt8 look observers paths=one|two …`; scripts/look_rows.py makes it a row. The test fails only when it
- * cannot run; «does not hear» is a fact for the director, not a failure.
+ * cannot run; «does not hear» is a fact for review, not a failure.
  */
 @RunWith(AndroidJUnit4::class)
 class SharedObserverFactTest {

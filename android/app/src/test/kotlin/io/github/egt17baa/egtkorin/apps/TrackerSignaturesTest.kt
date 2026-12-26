@@ -89,7 +89,7 @@ class TrackerSignaturesTest {
 
     @Test
     fun `shared_fixtures_agree - the app accepts and refuses the same trackers_json files as the engine`() {
-        // decisions-7 §18.4: fixtures/json/trackers/ is shared with the engine (trackers.rs) and the data check
+        // fixtures/json/trackers/ is shared with the engine (trackers.rs) and the data check
         // (scripts/test_data_files.py). accept-*.json is accepted, reject-*.json refused, by every reader.
         val files = File("../../fixtures/json/trackers").listFiles().orEmpty().sortedBy { it.name }
         assertTrue("only ${files.size} fixtures", files.size >= FIXTURES_AT_LEAST)

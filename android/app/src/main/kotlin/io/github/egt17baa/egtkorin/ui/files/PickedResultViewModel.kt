@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
+import io.github.egt17baa.egtkorin.files.MoveAnswer
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -101,6 +103,7 @@ class PickedResultActions(
     val onDismiss: (Uri) -> Unit = {},
     val onBack: () -> Unit = {},
     val onDismissLate: (MoveMessage) -> Unit = {},
+    val onSeen: (MoveMessage) -> Unit = {},
 )
 
 /**
@@ -194,17 +197,19 @@ class PickedResultViewModel(
         val name = FileTexts.messageName(file.name)
         val key = shown.fileOf(uri)
         updateBatch(shown.batch) { it.copy(moving = uri, said = it.said - uri) }
-        scope.launch {
-            val outcome =
+        // Undispatched: a screen that closes right after the tap does not take the tap with it, unsaid.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val answer =
                 try {
-                    FileMoveOutcome.of(scans.move(uri, shown.batch))
+                    scans.moveTold(uri, shown.batch)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     log("picked: move failed", e)
-                    FileMoveOutcome.Unknown
+                    MoveAnswer(null)
                 }
-            val message = MoveMessage(name, outcome)
+            val outcome = FileMoveOutcome.of(answer.result)
+            val message = MoveMessage(name, outcome, answer.notice)
             mutableState.update {
                 if (it.batch == shown.batch) {
                     val late = it.saidLate.without(key)
@@ -217,6 +222,21 @@ class PickedResultViewModel(
             }
             // It may have been restored or deleted before this answer came.
             if (outcome is FileMoveOutcome.Moved) held.lookOnce(outcome.id, log, ::notHeld)
+        }
+    }
+
+    /** [message] has been in front of the user, or they closed it: the quarantine does not tell it again. */
+    @Suppress("TooGenericExceptionCaught") // Not stored: it may be told once more, after a restart.
+    fun seen(message: MoveMessage) {
+        val notice = message.notice ?: return
+        scope.launch {
+            try {
+                scans.shown(notice)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("picked: notice not withdrawn", e)
+            }
         }
     }
 
@@ -239,9 +259,15 @@ class PickedResultViewModel(
             null
         }
 
-    fun dismissMessage(uri: Uri) = mutableState.update { it.copy(said = it.said - uri) }
+    fun dismissMessage(uri: Uri) {
+        state.value.said[uri]?.let(::seen)
+        mutableState.update { it.copy(said = it.said - uri) }
+    }
 
-    fun dismissLate(message: MoveMessage) = mutableState.update { it.copy(saidLate = it.saidLate.closing(message)) }
+    fun dismissLate(message: MoveMessage) {
+        seen(message)
+        mutableState.update { it.copy(saidLate = it.saidLate.closing(message)) }
+    }
 
     fun close() = scope.cancel()
 

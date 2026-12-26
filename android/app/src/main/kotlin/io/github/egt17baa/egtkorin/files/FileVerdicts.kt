@@ -35,9 +35,9 @@ data class FileDecision(
  *    (`unreadable`, no hash: a short read) read nothing either, whatever the analysis says besides (round 4 of Tasks
  *    27+28, m-R3-1): what it saw is not the file that was opened;
  * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH].
- *    A read of 0 bytes is always here or above (decisions-7 §42.1, Rule A, the floor): its hash step adds
+ *    A read of 0 bytes is always here or above (Rule A, the floor): its hash step adds
  *    [READ_EMPTY], for every caller (the queue, a picked or shared file), since through the mount an empty file and
- *    one Android hands over empty cannot be told apart (R-106);
+ *    one Android hands over empty cannot be told apart;
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
  * A known match or a risk with anything missing is [FileStatus.PARTIAL]. Nothing incomplete is ever «Sin
@@ -117,7 +117,7 @@ object FileVerdicts {
     private fun hashIssuesOf(hash: FileHash): LinkedHashSet<String> {
         val issues = linkedSetOf<String>()
         hash.hashIssue?.let(issues::add)
-        // Decisions-7 §42.1, Rule A (the floor): 0 bytes hashed whole is a record of what was read, never a result.
+        // Rule A (the floor): 0 bytes hashed whole is a record of what was read, never a result.
         if (hash.sha256 != null && hash.size == 0L) issues += READ_EMPTY
         if (!hash.nameRuleRan) issues += ENGINE_UNAVAILABLE
         // Item 20: the name rule saw the name's tail only; the result was shortened.

@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
  * own thread. The device's download service reaches it on the loopback, so the download needs no
  * internet. [requests] counts the requests answered.
  *
- * With [pauseAfterHalfMs] > 0 (row 3b, director decisions 7 §18.2: the ordinary slow download) the body is sent in two
+ * With [pauseAfterHalfMs] > 0 (row 3b: the ordinary slow download) the body is sent in two
  * halves: the first, flushed, then a pause of that long, then the rest, on the same connection (the length is the
  * whole body's from the start, as a real server sends it). Each request's pause, as measured around it, is kept in
  * [pausesMs] (review-mx2 m1: row 3b asserts the pause happened).
@@ -46,7 +46,7 @@ class LoopbackHttpServer(
                     } catch (_: SocketException) {
                         break // closed
                     }
-                // Each client on its own thread (decisions-7 §33.4: 100 downloads a server, each pausing up to X +
+                // Each client on its own thread (100 downloads a server, each pausing up to X +
                 // 100 ms, would otherwise queue behind one another past the download service's timeouts).
                 thread(name = "e2e-http-client", isDaemon = true) {
                     try {

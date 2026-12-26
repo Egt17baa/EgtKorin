@@ -11,16 +11,22 @@
 - **Objeto:** `paquete-abogado-textos.md` (código `c9fcf0d`), 49 elementos: 18 textos de la app agrupados por
   pantalla (§1 a §7 del paquete), 2 ratificaciones (§8), 3 documentos legales (§9), la pregunta transversal de los
   límites (§10.0), los 24 límites y la línea M-2 (§10.1 a §10.24).
-- **Prioridad del director** (decisiones 7 §55.2 y §55.5): M10 («webs peligrosas») y M1 (diálogo de confianza)
+- **Prioridad del director**: M10 («webs peligrosas») y M1 (diálogo de confianza)
   encabezan el lote; el límite 20 usa la palabra vigente del escudo, «Protección activa».
 - **Antecedentes propios:** `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md` (y su adenda) y
   `abogado-f4-adenda.md` (2026-12-19).
-- **Método:** se han leído el paquete, mis dos dictámenes anteriores, `limites-para-el-titular.md`, decisiones 7
-  §45, §51, §52 y §55, `docs/android.md` (vigilancia, límites, túnel DNS, almacenamiento), `README.md`, `NOTICE`,
+- **Método:** se han leído el paquete, mis dos dictámenes anteriores, `limites-para-el-titular.md`, la decisión del proyecto,
+  `docs/android.md` (vigilancia, límites, túnel DNS, almacenamiento), `README.md`, `NOTICE`,
   `SECURITY.md`, `docs/release-gate.toml`, el manifiesto, `data_extraction_rules.xml` y las cadenas y el código que
   se citan en cada punto (`ObscuredTouch.kt`, `Trust.kt`, `AlertPolicy.kt`, `Settings.kt`, `VpnConfig.kt`,
   `Entities.kt`, `FileDetailScreen.kt`). No se ha visto nada en pantalla ni en un móvil, no se ha ejecutado ninguna
   prueba y no se ha editado nada.
+
+> **Nota de corrección (2026-12-25).** Dos textos de este dictamen han cambiado; vale el de `strings.xml`:
+> - §5.3.1 (y B-7, §2), `quarantine_save_as_left_behind`. Decía como hechos que el archivo «sigue en la cuarentena», que «quedó una copia incompleta» y «bórrala». El aviso se da también cuando EgtKorin no ha podido comprobar qué hay en el destino, y sigue a la vista aunque después se borre el archivo de la cuarentena. Ahora dice que puede haber quedado una copia, quizá incompleta, y pide no borrar un archivo propio.
+> - §5.2.1, `files_honest_limit`. Se precisa qué se mira de los archivos muy grandes y se añade que la vigilancia y el análisis completo no miran los que tienen un nombre temporal de descarga mientras lo conserven, ni los de la papelera de Android.
+>
+> La condición B-7 (no destruir un documento que ya existía) no cambia.
 
 ## 1. Veredicto y recuento
 
@@ -50,7 +56,7 @@ límites para el usuario).
 | B-5 | **Límites aceptados solo para el cierre del 5b (6, 18, 19, 21, 22, 23, 24) y la línea M-2: arreglados o medidos como seguros**; el 7 con su puerta R-108; el 15 con la evidencia de R-105; el 14 con la medida de D1. | Es lo que el titular aceptó: el 5b se cierra con ellos abiertos, la V1 no. El 21 es además el único con un posible fallo que tumba el filtro y la vigilancia (memoria sin medir). | Fila de cierre de cada uno, con su evidencia. |
 | B-6 | **Clase C: D1 sin ningún archivo atascado y la prueba de «Guardar como» ejecutada en verde.** | Es la única forma conocida en que EgtKorin podría dejar inservible (vacío hasta reiniciar) un archivo de otra app. El titular lo aceptó «con D1». Un archivo atascado en D1, o una prueba de «Guardar como» no ejecutada, deja el límite sin la condición que lo hacía aceptable. | Informe de D1 y la prueba en verde. Si D1 encuentra uno, vuelve al titular y a este despacho: no se publica con un texto solo en la documentación. |
 | B-7 | **DNH-M3 arreglado: «Guardar como» no puede destruir un documento que ya existía**, y `quarantine_save_as_left_behind` con el texto del §5.3.1. | Una restauración fallida que borra un documento del usuario es un daño a sus datos causado por la app (art. 1902 CC), y el texto actual no lo dice. Ya está previsto «antes de la V1»; el despacho lo marca como bloqueo. | Arreglo con prueba; texto del §5.3.1. |
-| B-8 | **El lote de textos de este dictamen aplicado**, empezando por M10 y M1. | Lo ordenó el director (§55.2: «antes del PR de V1»). Jurídicamente pesan M10 (califica webs de terceros y promete más de lo que hace), M1 (dice «Confías» antes de confirmar), LEG-M3 y `files_issue_manifest` (afirmaciones inexactas). | Commit del lote y pruebas que fijan los textos. |
+| B-8 | **El lote de textos de este dictamen aplicado**, empezando por M10 y M1. | Lo ordenó el director («antes del PR de V1»). Jurídicamente pesan M10 (califica webs de terceros y promete más de lo que hace), M1 (dice «Confías» antes de confirmar), LEG-M3 y `files_issue_manifest` (afirmaciones inexactas). | Commit del lote y pruebas que fijan los textos. |
 
 No bloquean: la Directiva (UE) 2024/2853, el Reglamento de Ciberresiliencia, la DSA y el Reglamento de IA (§3), con
 la condición de que el proyecto siga sin actividad comercial.
@@ -651,7 +657,7 @@ incidencia es pública, para no invitar a publicar datos personales.
 
 1. **Dónde.** En tres capas, cada una con su función:
    - **`docs/android.md` (técnico, en español):** cada límite con la marca «Límite declarado», su número, la
-     respuesta del titular con fecha, el tipo de aceptación y su puerta (decisiones 7 §55.4). Es el registro de lo
+     respuesta del titular con fecha, el tipo de aceptación y su puerta. Es el registro de lo
      aceptado. Debe estar al cierre del 5b.
    - **Una página para el usuario, `docs/limites-conocidos.md`, en español y en inglés:** los textos del §7.2, sin la
      línea «Estado». Se enlaza desde el README (la sección actual «Límites conocidos del antivirus de apps» pasa a
@@ -875,7 +881,7 @@ estado. El Plan 6 decide si lee por MediaStore.
 > it shows “Could not be analysed” and the file protection stays “partial” until the file has content, you delete it
 > or you restart the phone.
 
-**Estado:** aceptado por el titular el 2026-12-19 (decisiones 7 §43.5). **[NOTA: la pregunta original decía «en el
+**Estado:** aceptado por el titular el 2026-12-19. **[NOTA: la pregunta original decía «en el
 5b»; la lista del titular lo cuenta entre los de la V1. Confirmar con el titular en el informe de cierre, con una
 línea.]** Es una mala noticia que puede ser falsa: no hay riesgo jurídico en aceptarlo para la V1.
 
@@ -939,7 +945,7 @@ R-105 tenga su evidencia de cierre**. Mientras no la tenga, no vale como aceptad
 > ever (almost every phone has some), that reason on its own does not change the overall status: **the shield may
 > say “Protection on” even if you have such files**, whose content has not been examined.
 
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Es una decisión de diseño (decisiones 7 §5.2) que el
+**Estado:** aceptado por el titular el 2026-12-19 para la V1. Es una decisión de diseño que el
 titular puede revocar. *(La frase en negrita es necesaria: sin ella, la página callaría una palabra buena del
 escudo sobre contenido no examinado.)*
 
@@ -1000,8 +1006,8 @@ en el Plan 6 antes del PR de V1.
 > at “Risk not determined” and counts as not analysed. If the phone never allows it (it depends on the maker), the
 > app stays like that and the shield does not reach “Protection on”.
 
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Usa la palabra vigente del escudo, «Protección activa»
-(decisiones 7 §55.5); el fondo aceptado no cambia. Es una mala noticia, nunca un positivo.
+**Estado:** aceptado por el titular el 2026-12-19 para la V1. Usa la palabra vigente del escudo, «Protección activa»;
+el fondo aceptado no cambia. Es una mala noticia, nunca un positivo.
 
 **Límite 21. Consumo con muchos archivos** *(coste)*
 
@@ -1076,7 +1082,7 @@ texto: el nuevo vendrá a este despacho. Un contenedor grande (ZIP, APK, PDF, Of
 > same name; that opening could fall at the wrong moment of the Android fault above.
 
 **Estado:** aceptado por el titular el 2026-12-19 con la condición de D1, **solo para el cierre del 5b**: se arregla
-en el Plan 6 antes del PR de V1 (decisiones 7 §51.1; DNH-M2). Si se arregla, sale de la página; en `docs/android.md`
+en el Plan 6 antes del PR de V1 (DNH-M2). Si se arregla, sale de la página; en `docs/android.md`
 queda como límite cerrado con su commit.
 
 ## 8. Lo que no se ha hecho

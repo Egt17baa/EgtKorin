@@ -27,9 +27,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §33.1 (it replaces §25.3.2's look at X) through the host as the app wires it: a file another
+ * The gate's rule on `MODIFY` (it replaces the look at X) through the host as the app wires it: a file another
  * app writes and never closes is offered a quiet time after its `MODIFY` (T3 on the device), and nothing looks it up
- * before then; a file created and never written holds nothing behind (§28.1's state is gone with the look at X).
+ * before then; a file created and never written holds nothing behind (that state is gone with the look at X).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -154,7 +154,7 @@ class LookHostTest {
     )
 
     /**
-     * §33.1: a file created and never written is empty by the kernel's word: the watch stays complete, nothing behind;
+     * A file created and never written is empty by the kernel's word: the watch stays complete, nothing behind;
      * written, it is offered a quiet time after its MODIFY.
      */
     @Test
@@ -173,7 +173,7 @@ class LookHostTest {
             r.scope.cancel()
         }
 
-    /** §35.1 (m-4, §29.4 narrowed): no recovery reads a name created and never written, the periodic check included. */
+    /** M-4: no recovery reads a name created and never written, the periodic check included. */
     @Test
     fun no_recovery_reads_a_name_created_and_never_written_the_periodic_check_included() =
         runTest {

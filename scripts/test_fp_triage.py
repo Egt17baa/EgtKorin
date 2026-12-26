@@ -694,7 +694,7 @@ BLOCK_EN = ("- **Fuente A**: https://a.test/\n"
 
 
 class Multi(unittest.TestCase):
-    """Counsel's T6m and T8m (director §114.1): a kind formed from several sources."""
+    """Counsel's T6m and T8m: a kind formed from several sources."""
 
     def ads(self, sources=ADS_SOURCES):
         return release(lists={"ads": [("propio.test", False), ("tercero.test", False)],

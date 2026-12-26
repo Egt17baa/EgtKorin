@@ -242,7 +242,7 @@ def _load(manifest_path):
 
 def _known_kinds(doc):
     """`doc` without the list entries of a kind this version does not know: korin verified the manifest and ignores
-    them whole (director §99.4), so nothing of them is fetched, written or matched against list-licences.json. An
+    them whole, so nothing of them is fetched, written or matched against list-licences.json. An
     entry that is not an object with a string kind stays, for _entries to refuse."""
     lists = doc.get("lists")
     if isinstance(lists, list):
@@ -417,7 +417,7 @@ def run(args):
             copyleft = sorted(k for k, (_, _, src) in _expected_licences(doc).items() if src is not None)
             if copyleft:
                 raise SnapshotError("copyleft list(s) %s: the APK release does not attach their source assets yet "
-                                    "(R-145, Plan 5c Task 25 Step 4), so the APK cannot bundle them; nothing "
+                                    "(Plan 5c Task 25 Step 4), so the APK cannot bundle them; nothing "
                                     "written" % ", ".join(copyleft))
         legal = []
         if legal_out is not None:
@@ -471,7 +471,7 @@ def main(argv=None):
                    "copyleft lists, checked, to this directory (next to the snapshot, never inside it)")
     p.add_argument("--refuse-copyleft", action="store_true",
                    help="fail if a list of the snapshot is copyleft: the APK release does not attach their source "
-                        "assets yet (R-145, Plan 5c Task 25 Step 4)")
+                        "assets yet (Plan 5c Task 25 Step 4)")
     p.add_argument("--base-url", help=argparse.SUPPRESS)  # tests only: http is accepted for 127.0.0.1
     args = p.parse_args(argv)
     if not REPO_RE.match(args.repo):

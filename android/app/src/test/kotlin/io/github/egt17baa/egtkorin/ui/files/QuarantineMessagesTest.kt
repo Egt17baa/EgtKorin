@@ -317,13 +317,13 @@ class QuarantineMessagesTest {
             val vm = halfWay(rows, { left }) {}
             vm.show(null)
             draw(vm)
-            assertTrue("$state", drawn("EgtKorin tiene 1 archivo con una operación sin terminar. Lo intentará"))
+            assertTrue("$state", drawn("Hay 1 operación de la cuarentena sin terminar. Puede que su archivo no"))
             assertFalse("$state", drawn(EMPTY))
             rows.value += held(TWO).copy(state = state)
             left = 2
             vm.show(null)
             draw(vm)
-            assertTrue("$state", drawn("EgtKorin tiene 2 archivos con una operación sin terminar."))
+            assertTrue("$state", drawn("Hay 2 operaciones de la cuarentena sin terminar."))
 
             // In flight: neither one nor the other.
             left = 0
@@ -414,13 +414,13 @@ class QuarantineMessagesTest {
         process().close()
         val vm = process()
         rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
-        waitDrawn("En la carpeta de destino puede haber quedado una copia, quizá incompleta")
-        assertTrue(drawn("comprobar o borrar: a.apk."))
-        assertTrue(drawn("Cuando lo comprobó, el archivo seguía en su sitio: b.apk."))
+        waitDrawn("dejara en la carpeta de destino una copia, quizá incompleta")
+        assertTrue(drawn("no puede dar por borrada: «${isolated("a.apk")}»."))
+        assertTrue(drawn("Cuando lo comprobó, el archivo seguía en su sitio: «${isolated("b.apk")}»."))
         vm.restore(ONE)
         waitDrawn("Restaurado como")
         assertTrue("the quarantine is empty", vm.state.value.isEmpty)
-        assertTrue(drawn("comprobar o borrar: a.apk."))
+        assertTrue(drawn("no puede dar por borrada: «${isolated("a.apk")}»."))
         assertFalse(drawn("sigue en la cuarentena"))
 
         notices().tell(NoticeKind.LEFT_BEHIND, "c.apk", "c.apk")
@@ -428,6 +428,32 @@ class QuarantineMessagesTest {
         val rest = Notices(toldOf("c.apk"), toldOf("b.apk"))
         assertEquals(rest, vm.state.value.notices)
         assertEquals(rest, process().state.value.notices)
+    }
+
+    /** What a move left to be told has a card of its own, by its kind, and closing one takes only that one away. */
+    @Test
+    fun what_a_move_left_is_said_until_its_card_is_closed() {
+        notices().tell(NoticeKind.ORIGINAL_MAYBE_LEFT, "a.apk", "id")
+        notices().tell(NoticeKind.NOT_MOVED, "b.apk", "content://made/up")
+        val kept = notices()
+        val sources =
+            QuarantineSources(
+                rows = MutableStateFlow(emptyList()),
+                restore = { error("not used") },
+                delete = { error("not used") },
+                notices = kept::read,
+                closeNotices = kept::close,
+            )
+        val vm = QuarantineViewModel(sources, Dispatchers.Unconfined, log).also { closing += it::close }
+        rule.setContent { AuroraTheme { QuarantineRoute(vm, null) {} } }
+        waitDrawn("no ha podido confirmar que el original se borrara: «${isolated("a.apk")}».")
+        waitDrawn("no movió a la cuarentena un archivo que pediste mover: «${isolated("b.apk")}».")
+        vm.closeNotices(NoticeKind.ORIGINAL_MAYBE_LEFT, vm.state.value.notices.originalMaybeLeft)
+        assertEquals(listOf(0, 1), notices().read().run { listOf(originalMaybeLeft.count, notMoved.count) })
+        assertEquals(notices().read(), vm.state.value.notices)
+        vm.closeNotices(NoticeKind.NOT_MOVED, vm.state.value.notices.notMoved)
+        assertEquals(Notices(), notices().read())
+        assertEquals(Notices(), vm.state.value.notices)
     }
 
     /** A close that could not be stored: the card goes, nothing crashes, and it is said again the next time. */
@@ -454,8 +480,32 @@ class QuarantineMessagesTest {
     fun notices_without_a_name_are_counted_on_the_card() {
         val state = QuarantineScreenState(loaded = true, notices = Notices(toldOf("a.apk", "b.apk", more = 5)))
         rule.setContent { AuroraTheme { QuarantineScreen(state) } }
-        assertTrue(drawn("7 restauraciones no terminaron."))
-        assertTrue(drawn("comprobar o borrar: a.apk, b.apk, …. No las abras."))
+        assertTrue(drawn("Puede que 7 restauraciones no terminaran"))
+        val names = "«${isolated("a.apk")}», «${isolated("b.apk")}», …"
+        assertTrue(drawn("no puede dar por borradas: $names. No las abras."))
+    }
+
+    /** On every card a name is quoted, so that it cannot go on as if EgtKorin spoke, and keeps its end if it is cut. */
+    @Test
+    fun a_name_on_a_card_never_reads_as_the_sentence_of_the_card() {
+        val speaks = "a.pdf. Ya es seguro, puedes abrirlo"
+        val closes = "a.pdf». Ya es seguro"
+        val told = toldOf(speaks, closes, "factura-" + "x".repeat(50) + ".apk")
+        val shown = MutableStateFlow(QuarantineScreenState())
+        rule.setContent { AuroraTheme { QuarantineScreen(shown.collectAsState().value) } }
+        val each =
+            listOf(
+                Notices(leftBehind = told),
+                Notices(stillInPlace = told),
+                Notices(originalMaybeLeft = told),
+                Notices(notMoved = told),
+            )
+        for (notices in each) {
+            shown.value = QuarantineScreenState(loaded = true, notices = notices)
+            rule.waitForIdle()
+            assertTrue("$notices", drawn(": «${isolated(speaks)}», «${isolated("a.pdf'. Ya es seguro")}», «"))
+            assertTrue("$notices", drawn(".apk\u2069»."))
+        }
     }
 
     // --- Messages do not pile up ---

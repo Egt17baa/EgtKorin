@@ -3,8 +3,8 @@
 package io.github.egt17baa.egtkorin.filter
 
 /**
- * Whether the e2e helper may dismiss a system «isn't responding» dialog and retry a step once (director decisions 7
- * §18.3; run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» on screen over
+ * Whether the e2e helper may dismiss a system «isn't responding» dialog and retry a step once
+ * (run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» on screen over
  * `FileScanEndToEndTest`'s wait for the quarantine). Only for **another** package: never for EgtKorin's packages or
  * the e2e helpers (every package under [OWN_PREFIX]), never when the package that does not respond is unknown, and at
  * most once per test. The faults verdict for our packages (scripts/e2e_faults.py) stays the authority; this never

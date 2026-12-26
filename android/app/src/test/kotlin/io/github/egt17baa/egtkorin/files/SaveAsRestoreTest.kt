@@ -537,9 +537,13 @@ class SaveAsRestoreTest {
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
 
-    /** Kills the process with [holds] in the document that it was writing. */
-    private fun cutWith(holds: String): Uri {
+    /** Kills the process with [holds] in the document that it was writing; [once] the file is held. */
+    private fun cutWith(
+        holds: String,
+        once: () -> Unit = {},
+    ): Uri {
         heldPicked()
+        once()
         val document = created()
         cutter.cutAt = "writeDocument"
         cutRestore(document)
@@ -617,8 +621,8 @@ class SaveAsRestoreTest {
      */
     @Test
     fun a_file_whose_document_could_not_be_told_is_not_deleted_until_it_is() {
-        val inTheWay = File(tmp.root, "nobackup/notices.tmp").apply { assertTrue(mkdirs()) }
-        val document = cutWith(CONTENT)
+        val inTheWay = File(tmp.root, "nobackup/notices.tmp")
+        val document = cutWith(CONTENT) { assertTrue(inTheWay.mkdirs()) }
         val save = saveAs()
         val sources =
             QuarantineSources(

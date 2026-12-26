@@ -267,7 +267,7 @@ class CalibrationCases {
 
     @Test
     fun factory_assistant_with_sms_under_root_is_high() {
-        // Director decisions 1, row 8, on the user's rule: rooted ⇒ every app is analysed alike, so H1 keeps applying
+        // Row 8, on the user's rule: rooted ⇒ every app is analysed alike, so H1 keeps applying
         // to a factory app. It is the only HIGH a system app can get, and it needs an accessibility service the user
         // turned on, the overlay and SMS granted.
         assertTrue(rootSuspected.check().isNotEmpty())

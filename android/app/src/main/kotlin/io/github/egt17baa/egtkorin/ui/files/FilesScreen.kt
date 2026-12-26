@@ -41,18 +41,19 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
 /**
  * The file results (spec Plan 5b §5.8): only the files with something to say, by gravity; the «Sin coincidencias» are
  * only counted. The honest limit is always on this screen (legal opinion C2), first. The files read empty are never
- * among the listed rows (decisions-7 §43.4): one counted line, last, opens their list, each titled «Leído vacío».
+ * among the listed rows: one counted line, last, opens their list, each titled «Leído vacío».
  */
 @Composable
 fun FilesScreen(
     state: FilesListState,
     actions: FilesListActions = FilesListActions(),
 ) {
-    // Decisions-7 §43.4 (D-4): the files read empty are one counted line, last, that opens and closes their list.
+    // D-4: the files read empty are one counted line, last, that opens and closes their list.
     var readEmptyOpen by rememberSaveable { mutableStateOf(false) }
     val ready = state.loaded && !state.unreadable
     SubScreen(stringResource(R.string.files_results_title), actions.onBack) {
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+        item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
         if (ready && state.rows.isEmpty() && state.readEmpty.isEmpty()) {
             item { NoticeCard(stringResource(R.string.files_results_empty)) }
@@ -61,11 +62,11 @@ fun FilesScreen(
         if (ready) {
             item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
         }
-        // Decisions-7 §17 V1: never «sin coincidencias» for a result of another analyzer version.
+        // Never «sin coincidencias» for a result of another analyzer version.
         if (ready && state.pendingAgain > 0) {
             item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
         }
-        // GAP-2 (§48.2): nor for a result compared with an older hash list, or with none installed now.
+        // GAP-2: nor for a result compared with an older hash list, or with none installed now.
         if (ready && state.notRematched > 0) {
             val gap = if (state.noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
             item { NoticeCard(stringResource(gap)) }
@@ -75,7 +76,7 @@ fun FilesScreen(
 }
 
 /**
- * Decisions-7 §43.4 (D-4): the line that counts the files read empty ([rows]; none: nothing) and, while [open], their
+ * D-4: the line that counts the files read empty ([rows]; none: nothing) and, while [open], their
  * rows under it, each titled «Leído vacío». A tap on the line opens or closes the list ([onToggle]).
  */
 private fun LazyListScope.readEmptyItems(
@@ -91,7 +92,7 @@ private fun LazyListScope.readEmptyItems(
 }
 
 /**
- * Re-review m-6 of §43: the counted line opens its list in place, so it is no `LinkCard` (whose «›» opens another
+ * Re-review m-6: the counted line opens its list in place, so it is no `LinkCard` (whose «›» opens another
  * screen): its chevron points down or up and is not read out; TalkBack hears whether the list is [open] (its state)
  * and may open or close it (expand, collapse), as a tap does ([onToggle]). One ≥ 56 dp target.
  */
@@ -174,7 +175,7 @@ internal data class FileRowTexts(
 
 /**
  * The list row's texts of [row]: the verdict's title, an APK's level where [FileRow.apkRisk] is set, or that it waits
- * for a read where [FileRow.pendingAgain] is set (decisions-7 §23.6).
+ * for a read where [FileRow.pendingAgain] is set.
  */
 @Composable
 internal fun fileRowTexts(row: FileRow): FileRowTexts {

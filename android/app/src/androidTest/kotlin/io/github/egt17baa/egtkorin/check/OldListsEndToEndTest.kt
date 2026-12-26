@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The old side, end to end (Plan 5c Task 24 Step 1b; director decisions-7 §68.2; Invariant 1): the same lists dated 8
+ * The old side, end to end (Plan 5c Task 24 Step 1b; Invariant 1): the same lists dated 8
  * days back by the store's own pointer, no clock touched, and the same link. What it catches is a checker wired to a
  * constant «up to date».
  */

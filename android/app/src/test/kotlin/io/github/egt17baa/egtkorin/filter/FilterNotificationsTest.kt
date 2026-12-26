@@ -244,7 +244,7 @@ class FilterNotificationsTest {
     }
 
     /**
-     * Director decisions 6 §8: the status notification is the VPN service's foreground notification
+     * The status notification is the VPN service's foreground notification
      * (`startForeground`), so it asks to be shown at once in every state, not after Android 12+'s deferral of about
      * 10 s (states without actions, such as Starting, are not exempt from it on their own).
      */

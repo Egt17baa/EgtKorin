@@ -7,7 +7,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Director decisions-7 §37.2: the hash of a path for [EvictedNames], keyed so that no app can choose two names that
+ * The hash of a path for [EvictedNames], keyed so that no app can choose two names that
  * collide: HMAC-SHA256 (`javax.crypto`, the platform's) over the path's UTF-16 code units, with a 32-byte key from
  * [SecureRandom] made at the first use and held by this object only (one per [LookGate], so one per process), cut to
  * its first 64 bits; 0 is kept for an empty slot and becomes 1. With the key unknown, a collision is chance only.

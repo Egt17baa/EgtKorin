@@ -91,7 +91,7 @@ class FileScanQueueTest {
     /** The entry hashes of containers (route S); null: rows only, as before version 6. */
     private var fileRows: FakeFileRows? = null
 
-    /** The paths a committed restore asked the queue to read (decisions-7 §16.1 point 3). */
+    /** The paths a committed restore asked the queue to read. */
     private val restoreOffers = Collections.synchronizedList(mutableListOf<String>())
 
     /** What a committed restore's offer does besides being recorded (a test may drain it at once: review m-A). */
@@ -180,7 +180,7 @@ class FileScanQueueTest {
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
         }
 
-        /** Names of files that exist but whose open is refused (decisions-7 §19.1: the same exception as «gone»). */
+        /** Names of files that exist but whose open is refused (the same exception as «gone»). */
         val refused = mutableSetOf<String>()
 
         /** What the re-`fstat` after the read reports instead of the file's real identity, if set. */
@@ -631,7 +631,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * Director decisions 7 §13.2 (register R-95): the half of «a real trigger ends in quarantine» the real-time matrix
+     * The half of «a real trigger ends in quarantine» the real-time matrix
      * cannot show on the emulator (the app's own lists cannot know EICAR there). A path OFFERED as a watcher offers it,
      * not handed to [FileScanQueue.scanPaths], goes through the drain with a matching engine and ends held in
      * quarantine and alerted, with the app's own alert wiring (`AppGraph.kt:242`, `:251-265`, `:383-399`): the real
@@ -992,7 +992,8 @@ class FileScanQueueTest {
     /**
      * Audit C1: a known match that changed again when it was scanned once more is not left pending without a word (an
      * attacker's file that changes at every move would never be moved nor alerted): it fails its move as `OTHER`
-     * («No se pudo mover. El archivo sigue donde estaba.») and is alerted; the next pass tries again and moves it.
+     * («No se pudo mover. Puede que el archivo siga donde estaba.») and is alerted; the next pass tries again and
+     * moves it.
      */
     @Test
     fun changed_twice_is_alerted_and_tried_again_next_pass() {
@@ -1416,7 +1417,7 @@ class FileScanQueueTest {
         assertEquals("RISK", row(f)?.alertedKind)
     }
 
-    // --- Director §48 (R14 GAP-1): bad news is never erased by a read of the same content that is not COMPLETE ---
+    // --- R14 GAP-1: bad news is never erased by a read of the same content that is not COMPLETE ---
 
     /**
      * [f]'s row after a read of its same bytes that was not complete: still the risk of the first read (its verdict,
@@ -1546,7 +1547,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * GAP-1 and the API 34 case (decisions-7 §44.2, H-E): a freshly written risk read again in the racy window kills
+     * GAP-1 and the API 34 case (H-E): a freshly written risk read again in the racy window kills
      * the analyzer, and once more outside it (two deaths at most); the row is skippable then, and no third read comes.
      */
     @Test
@@ -1666,7 +1667,7 @@ class FileScanQueueTest {
         assertEquals(2, row(f)?.shortReads)
     }
 
-    // --- Director §49.2 (review-ra M-1): a known match is the list's word, only when the list was asked ---
+    // --- Review-ra M-1: a known match is the list's word, only when the list was asked ---
 
     /** [rel], a known match whose move fails (NOT_MOVED, alerted), whose later analyses die. */
     private fun notMovedMatch(rel: String): File {
@@ -1691,7 +1692,7 @@ class FileScanQueueTest {
         assertTrue(f.exists())
     }
 
-    /** §49.2: a loaded list, not older than the one that matched, does not know the hash: the match is withdrawn. */
+    /** A loaded list, not older than the one that matched, does not know the hash: the match is withdrawn. */
     @Test
     fun m1_a_list_asked_that_no_longer_knows_the_hash_withdraws_the_match() {
         val f = notMovedMatch("Download/evil.apk")
@@ -1711,7 +1712,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * §49.2: a retry with the list unavailable (the hash step compared with no list) and a read that is not COMPLETE:
+     * A retry with the list unavailable (the hash step compared with no list) and a read that is not COMPLETE:
      * «not known» is no answer. Step 1's row and the final row stay the known match, its move failure and its alert.
      */
     @Test
@@ -1731,7 +1732,7 @@ class FileScanQueueTest {
         assertNotEquals(FileStatus.COMPLETE, row(f)?.status)
     }
 
-    /** §49.2: a list older than the one that gave the match is not asked either: the match stays. */
+    /** A list older than the one that gave the match is not asked either: the match stays. */
     @Test
     fun m1_a_read_against_an_older_list_keeps_the_not_moved_match_and_its_alert() {
         val f = notMovedMatch("Download/evil.apk")
@@ -1746,7 +1747,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * §49.2 / §54: a COMPLETE read against a loaded list older than the one that gave the match, which does not know
+     * A COMPLETE read against a loaded list older than the one that gave the match, which does not know
      * the hash: that list was not asked. The known match stays (PARTIAL, its move failure and mark), never «Sin
      * coincidencias».
      */
@@ -1766,7 +1767,7 @@ class FileScanQueueTest {
         assertEquals("stamped with the list it was compared with", LIST_AT - DAY_MS / 1000, row(f)?.hashesListAtUnix)
     }
 
-    /** §49.2 / §54: a restored known match (its row has no list date) yields to a loaded list that does not know it. */
+    /** A restored known match (its row has no list date) yields to a loaded list that does not know it. */
     @Test
     fun m1_a_restored_match_without_a_list_date_yields_to_a_loaded_list() {
         val f = knownMalware("Download/evil.apk")
@@ -1805,7 +1806,7 @@ class FileScanQueueTest {
         assertEquals(FileStatus.COMPLETE, row(f)?.status)
     }
 
-    // --- Decisions-7 §19.1: not opened is silent only when the file is gone ---
+    // --- Not opened is silent only when the file is gone ---
 
     /** A failure row of a file that is there and was not read: the existing unreadable class, never «unchanged». */
     private fun assertNotRead(f: File) {
@@ -1902,9 +1903,9 @@ class FileScanQueueTest {
     }
 
     /**
-     * Decisions-7 §23.3 (re-review-3 m-2): a new list knows the stored hash of a file that cannot be opened now. Bad
-     * news may be old (§0): it ends as a known match not moved (the existing state, its text «No se pudo mover. El
-     * archivo sigue donde estaba.» and its retry limits), its hash kept, never a generic failure with the hash erased.
+     * Re-review-3 m-2: a new list knows the stored hash of a file that cannot be opened now. Bad
+     * news may be old: it ends as a known match not moved (the existing state, its text «No se pudo mover. Puede
+     * que el archivo siga donde estaba.» and its retry limits), its hash kept, never a generic failure without it.
      */
     @Test
     fun a_new_list_that_knows_the_hash_of_a_file_that_cannot_be_opened_keeps_it_a_known_match_not_moved() {
@@ -1927,7 +1928,7 @@ class FileScanQueueTest {
         assertEquals("alerted once, as a match not moved", listOf(FileVerdict.KNOWN_MALWARE), alerted)
     }
 
-    /** §23.3, route S: an entry the new list knows, in a container that cannot be opened now; its entries are kept. */
+    /** Route S: an entry the new list knows, in a container that cannot be opened now; its entries are kept. */
     @Test
     fun route_s_an_entry_the_new_list_knows_in_a_container_that_cannot_be_opened_keeps_it_a_known_match() {
         val stored = FakeFileRows(results)
@@ -1946,7 +1947,7 @@ class FileScanQueueTest {
         assertEquals("its entry hashes are written again with it", 2, stored.storedFor(f.path, sha)?.size)
     }
 
-    /** §23.3: such a match is tried again on its own within the existing bound of failed moves, then waits. */
+    /** Such a match is tried again on its own within the existing bound of failed moves, then waits. */
     @Test
     fun a_known_match_that_cannot_be_opened_is_tried_again_within_the_move_bound() {
         val f = file("Download/evil.apk", "MALWARE")
@@ -2373,7 +2374,7 @@ class FileScanQueueTest {
         assertTrue(engine.opens.isEmpty())
     }
 
-    // --- N-2 route S (decisions-7 §6.3): a new list matched with a container's stored entries, without a read ---
+    // --- N-2 route S: a new list matched with a container's stored entries, without a read ---
 
     /** A container scanned with [answer] while the list of [LIST_AT] is installed, then a new list comes. */
     private fun containerThenNewList(
@@ -2465,7 +2466,7 @@ class FileScanQueueTest {
 
     @Test
     fun route_s_a_declared_limit_container_is_stamped_without_a_read_and_stays_partial() {
-        // An APK with a `.gz` asset (decisions-7 §5.2 b2): every entry hashed, the `.gz` only by its hash.
+        // An APK with a `.gz` asset: every entry hashed, the `.gz` only by its hash.
         fileRows = FakeFileRows(results)
         val f = containerThenNewList("Download/app.apk", Answer.ContainerOf(3, listOf("hash_only_format")))
 
@@ -2496,7 +2497,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * F7 / R-19 (decisions-7 §6.5): archives of 3 000, 5 000 and 9 000 entries analysed complete. Up to the cap the
+     * F7: archives of 3 000, 5 000 and 9 000 entries analysed complete. Up to the cap the
      * entries are stored (96 000 bytes) and the new list needs no read; over it nothing is stored and the file is
      * read, never stamped without one.
      */
@@ -2554,7 +2555,7 @@ class FileScanQueueTest {
         assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
     }
 
-    // --- Decisions-7 §16.1: a restore writes only what it knows, and every restored file is read once ---
+    // --- A restore writes only what it knows, and every restored file is read once ---
 
     /**
      * [rel] scanned with [answer] (a risk), moved by the user and restored: the file back at its path. The offer the
@@ -2603,7 +2604,7 @@ class FileScanQueueTest {
         assertTrue("and alerted: $published", published.any { it.second?.reason == QuarantineReason.KNOWN_MALWARE })
     }
 
-    /** Review-dfiles Important (§16.1 point 6): the reviewer's scenario off an emulated volume (an SD card). */
+    /** Review-dfiles Important: the reviewer's scenario off an emulated volume (an SD card). */
     @Test
     fun restored_risk_container_off_emulated_is_read_and_moved_when_the_list_learns_an_entry() =
         restoredContainerThenEntryListed(emulated = false)
@@ -2751,7 +2752,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * Decisions-7 §17 V2 (review m1): an entry list walked by another analyzer version never stamps the container: it
+     * Review m1: an entry list walked by another analyzer version never stamps the container: it
      * goes to a read, and the read (at the current version) stamps it.
      */
     @Test
@@ -2769,7 +2770,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * Decisions-7 §17 V3/V5: an unchanged complete «Sin coincidencias» is read again when a pass reaches it at a new
+     * V3/V5: an unchanged complete «Sin coincidencias» is read again when a pass reaches it at a new
      * analyzer version (on an emulated volume and off one), and only once: a second pass at that version reads nothing.
      */
     @Test
@@ -3012,6 +3013,28 @@ class FileScanQueueTest {
         assertEquals(held.id, published.single().second?.id)
     }
 
+    /** The sheet closes while its file is being moved: the file is not left in the list, nor its alert. */
+    @Test
+    fun a_move_by_user_whose_sheet_closed_still_takes_its_row_away() {
+        val f = file("Download/doc.docm")
+        engine.script["doc.docm"] = mutableListOf(Answer.Risky)
+        scan(f)
+        val sha = row(f)!!.sha256!!
+        val q = queue()
+        published.clear()
+        cutter.pauseAt = "row HELD"
+        runBlocking {
+            val move = async(Dispatchers.IO) { q.moveByUser(f.path, sha) }
+            withTimeout(TIMEOUT_MS) { cutter.paused.await() }
+            move.cancel()
+            withTimeout(TIMEOUT_MS) { move.join() }
+        }
+        assertFalse(f.exists())
+        assertEquals(QuarantineState.HELD, quarantined().single().state)
+        assertNull("still listed", row(f))
+        assertEquals("its alert is retired", f.path, published.single().first?.path)
+    }
+
     // --- The analyzer's version [N8] ---
 
     @Test
@@ -3194,7 +3217,7 @@ class FileScanQueueTest {
     }
 
     /**
-     * Decisions-7 §31.2 (R-112): a batch the drain throws away because the access cannot be read at that moment is a
+     * A batch the drain throws away because the access cannot be read at that moment is a
      * loss, said on [FileScanQueue.losses], so the watch is behind and a recovery takes those files when the access is
      * back. It never vanishes in silence.
      */

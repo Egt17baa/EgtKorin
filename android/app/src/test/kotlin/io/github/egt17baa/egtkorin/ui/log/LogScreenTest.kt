@@ -54,7 +54,7 @@ class LogScreenTest {
     }
 
     /**
-     * Director §123: «Permitir este dominio» is offered for a `trackers` block as for an `ads` one (at once, with no
+     * «Permitir este dominio» is offered for a `trackers` block as for an `ads` one (at once, with no
      * confirmation), and the exception it asks for is for that block's domain and category.
      */
     @Test

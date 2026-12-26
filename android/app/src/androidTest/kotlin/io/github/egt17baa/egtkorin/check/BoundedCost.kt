@@ -75,7 +75,7 @@ internal class CostReport(
 
     /**
      * Logs every value first, so the figures are there whatever fails. The median peak is at most three times the lists
-     * and 32 MiB (§63.5.3); one over 96 MiB is marked for the director even if that bound holds (§64.1).
+     * and 32 MiB; one over 96 MiB is marked for review even if that bound holds.
      */
     fun logAndAssertMemory() {
         val sdk = Build.VERSION.SDK_INT
@@ -84,13 +84,13 @@ internal class CostReport(
         val bound = LISTS_FACTOR * listBytes + MARGIN
         val director = if (peak > DIRECTOR) " to_director=yes" else ""
         E2e.log("$test peak_mib=${peak / MIB} lists_mib=${listBytes / MIB} bound_mib=${bound / MIB}$director sdk=$sdk")
-        assertTrue("native peak $peak B over $bound B: to the director", peak <= bound)
+        assertTrue("native peak $peak B over $bound B: for review", peak <= bound)
     }
 
     fun assertAtMost(
         name: String,
         bound: Long,
-    ) = assertTrue("$name ${median(name)} over $bound: to the director, not loosened here", median(name) <= bound)
+    ) = assertTrue("$name ${median(name)} over $bound: for review, not loosened here", median(name) <= bound)
 
     fun summary(): String = values.keys.joinToString(" ") { "$it=${median(it)}" }
 

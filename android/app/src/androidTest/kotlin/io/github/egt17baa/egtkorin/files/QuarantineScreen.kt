@@ -12,8 +12,8 @@ import org.junit.Assert.assertEquals
 
 /**
  * The quarantine screen as `FileScanEndToEndTest`'s delete test drives it ([N15]): opened by the alert's «Borrar»,
- * then a real tap on «Borrar» and one on the confirmation (`input tap`). Each step runs under [anr] (director decisions
- * 7 §18.3): a system «isn't responding» dialog of another package over it is closed and the step runs once more, so
+ * then a real tap on «Borrar» and one on the confirmation (`input tap`). Each step runs under [anr]:
+ * a system «isn't responding» dialog of another package over it is closed and the step runs once more, so
  * each step finds what it needs again. Only on that retry does a step skip what the screen already shows done; the
  * first run always checks exactly one «Borrar» and exactly one confirm button, as before the guard (review-mx2 m2).
  */

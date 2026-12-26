@@ -152,7 +152,7 @@ class CheckViewModelTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.1): a «Peligro» from the copy kept for a withheld kind takes the sources and the date
+     * FP-7 round 2: a «Peligro» from the copy kept for a withheld kind takes the sources and the date
      * of that copy's own signed manifest, never the active generation's (which has another date and other sources).
      */
     @Test

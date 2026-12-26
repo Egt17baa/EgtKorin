@@ -62,7 +62,7 @@ class FileWatchServiceTest {
 
     @Before
     fun setUp() {
-        // No SDK has real time until CI measured it (RealtimeSupport, director decisions 6 §14): the service is tested
+        // No SDK has real time until CI measured it (RealtimeSupport): the service is tested
         // with the debug build's `force-realtime` flag (the unit tests run on the debug variant), read when the graph
         // makes its watch.
         realtimeFlag.parentFile?.mkdirs()
@@ -141,7 +141,7 @@ class FileWatchServiceTest {
     }
 
     /**
-     * Decisions-7 §30.1: the ongoing notification is true in every state the service runs. Each notice has its own
+     * The ongoing notification is true in every state the service runs. Each notice has its own
      * existing text: «Revisando…» only while a watcher of the service runs; an access that cannot be read says so.
      */
     @Test
@@ -162,7 +162,7 @@ class FileWatchServiceTest {
     }
 
     /**
-     * §30.1: the service enters the foreground before it hosts the watch, so its first notification does not say
+     * The service enters the foreground before it hosts the watch, so its first notification does not say
      * «Revisando…»; once its watcher runs, the notification says it.
      */
     @Test
@@ -417,7 +417,7 @@ class FileWatchServiceTest {
         }
 
     /**
-     * Director decisions-7 §11 (backstop): while the host runs, it re-walks its folders every 15 minutes by itself: a
+     * Backstop: while the host runs, it re-walks its folders every 15 minutes by itself: a
      * folder that slipped in (no event) is watched within one period and its file is offered; a host whose re-walks
      * are not clean for two periods does not read complete.
      */
@@ -474,7 +474,7 @@ class FileWatchServiceTest {
         }
 
     /**
-     * Director decisions-7 §12.3: a MediaStore change in the Files collection asks for the recovery of every watched
+     * A MediaStore change in the Files collection asks for the recovery of every watched
      * root: a file saved into a messaging folder that raised no inotify event is offered.
      */
     @Test

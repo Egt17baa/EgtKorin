@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review NR3-3 (director decisions-7 §15.4): a folder created in a watched one waits for its hand-off (off the
+ * Review NR3-3: a folder created in a watched one waits for its hand-off (off the
  * observers' thread) before its watch starts. Until then a file closed in it raises no event, so the watch is not
  * complete; a hand-off that cannot be made leaves the folder unwatched: a drop, until a clean re-walk watches it.
  */

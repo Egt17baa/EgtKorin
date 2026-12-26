@@ -105,7 +105,7 @@ class WatchCoordinatorTest {
 
         @Volatile var granted = granted
 
-        /** Set: the next reads of the access throw (an app op that cannot be read, decisions-7 §30.1). */
+        /** Set: the next reads of the access throw (an app op that cannot be read). */
         @Volatile var unreadable = unreadable
         val access =
             StorageAccessMonitor(
@@ -230,7 +230,7 @@ class WatchCoordinatorTest {
         }
 
     /**
-     * Director decisions-7 §22.1 (W1): a run behind (a possible loss no recovery has covered yet) is not
+     * W1: a run behind (a possible loss no recovery has covered yet) is not
      * «Tiempo real»; once a recovery clears it, «Tiempo real» comes back.
      */
     @Test
@@ -522,7 +522,7 @@ class WatchCoordinatorTest {
         }
 
     /**
-     * Decisions-7 §30.1 (NI-2): a granted access that can no longer be read stops the watchers, and the service stays
+     * NI-2: a granted access that can no longer be read stops the watchers, and the service stays
      * (Android may refuse to start it again from the background); its notification says the access could not be read,
      * never «Revisando…». A read that finds it granted again brings the watch and the text back.
      */
@@ -549,7 +549,7 @@ class WatchCoordinatorTest {
             assertEquals(WatchMode.REALTIME, c.mode.value)
         }
 
-    /** §30.1: an access that could not be read from the first read on is said so, never «Revisando…». */
+    /** An access that could not be read from the first read on is said so, never «Revisando…». */
     @Test
     fun access_unreadable_from_the_start_is_said_by_the_service_notice() =
         watch(unreadable = true) { f ->
@@ -560,7 +560,7 @@ class WatchCoordinatorTest {
         }
 
     /**
-     * §30.1: «Revisando…» only while a watcher of the service runs. Before the service hosts the run, and while its run
+     * «Revisando…» only while a watcher of the service runs. Before the service hosts the run, and while its run
      * watches no folder, the notice is the stopped one (with the 15-minute check enqueued, it says so).
      */
     @Test
@@ -609,7 +609,7 @@ class WatchCoordinatorTest {
         }
 
     /**
-     * Lane B review m4 (director §52): the filter's suffix «También revisa los archivos nuevos de Descargas» names
+     * Lane B review m4: the filter's suffix «También revisa los archivos nuevos de Descargas» names
      * `Download`, so it follows the service's own condition: not while the run watches only a messaging folder and
      * `Download` is missing.
      */
@@ -663,7 +663,7 @@ class WatchCoordinatorTest {
             assertEquals(ServiceNotice.ACCESS_UNKNOWN, c.serviceNotice.value)
         }
 
-    /** §30.1: the filter hosts the watch; the service's own notification never claims it (it is not wanted). */
+    /** The filter hosts the watch; the service's own notification never claims it (it is not wanted). */
     @Test
     fun service_notice_is_not_watching_while_the_filter_hosts() =
         watch { f ->

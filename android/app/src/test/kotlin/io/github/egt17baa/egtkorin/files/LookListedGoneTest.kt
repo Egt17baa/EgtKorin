@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * Re-review 1 of look, m-A (F10), as director decisions-7 §32.1 now says: a listing that no longer has a name the gate
+ * Re-review 1 of look, m-A (F10): a listing that no longer has a name the gate
  * knew of (here: created and never written, so no walk looks it up) forgets it (`LookGate.listed`,
  * `RecoveryScan.noteListed`). The name went while no event was heard: a later file at that name, also unheard, is then
  * read. Red with either call removed.
@@ -95,7 +95,7 @@ class LookListedGoneTest {
             assertTrue("still unwritten", looks.unwritten(made.path))
         }
 
-    /** §36.4 m-4: the listings' starts are kept for the running pass only, not for every folder ever listed. */
+    /** The listings' starts are kept for the running pass only, not for every folder ever listed. */
     @Test
     fun the_listing_starts_are_cleared_at_the_start_of_each_pass() =
         runTest {

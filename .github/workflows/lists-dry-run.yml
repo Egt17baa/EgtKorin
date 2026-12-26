@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #
-# Dry run of lists.yml for a working branch (Plan 5c Task 0e, R-146). lists.yml is disabled on GitHub so that
+# Dry run of lists.yml for a working branch (Plan 5c Task 0e). lists.yml is disabled on GitHub so that
 # main does not publish, and that also stopped the push-triggered dry runs it used to make on every branch. This
 # workflow makes them again and can do nothing else:
 # - no secret and a read-only token; one job, no sign or publish job, no environment;
-# - nothing leaves the run: no artifact, cache or release upload, and no action at all (director §82: before the
+# - nothing leaves the run: no artifact, cache or release upload, and no action at all (before the
 #   source clean-up the build uses sources without the false-positive control, so nothing built here is shared);
 # - the build job's steps are those of lists.yml's build job that run in a dry run, copied line for line (the
 #   steps that only run when signing or publishing, the artifact uploads among them, are left out), and
@@ -127,7 +127,7 @@ jobs:
             exit 1
           fi
           echo "lists-current state: $state"
-          # decisions-7 §21: the sha256 of the live manifest.json this build saw, verified or not, or none.
+          # The sha256 of the live manifest.json this build saw, verified or not, or none.
           # publish_lists (--expect-live) touches the release only while that is still what is live, or this
           # run's own manifest: a later or re-run publish job never acts on a release that changed since.
           live="$RUNNER_TEMP/live"
@@ -258,9 +258,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
-      # Plan 5c Task FP-4 (decisions-7 §66.3.6): the published lists-current against the day's references (never-block,
+      # Plan 5c Task FP-4: the published lists-current against the day's references (never-block,
       # official brand domains, PSL, platforms, popularity (the same file and cut as the build and the exit gate), canaries). A match goes to the run
-      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); a
+      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name; a
       # publishing run replaces the lists (not a dry run). It deletes nothing, switches nothing off and never fails the run.
       - name: live release check
         continue-on-error: true
@@ -278,13 +278,13 @@ jobs:
             gh release download lists-current --repo "$REPO" --dir "$live" -p '*.kfl' || echo "live release: lists not downloaded"
           fi
           python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000
-      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2; director §63.3, §64.1, §119): the licence documents of
+      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2): the licence documents of
       # every source against their fingerprints (docs/legal/huellas-de-licencias.json). A changed or gone document, or
       # one unreachable for more than 14 days since its last good check (or with no valid state at all), adds
       # `<id>:licence|gone|unverified` to the holds of the fetch (never printed nor uploaded), which the build passes to
       # korin as --hold. It prints totals only (counsel's T-HOLD, condition (a)) and writes the new state. A publishing
       # run fails while a fingerprint waits for counsel's approval or counsel's issue title is pending.
-      # No cache here (director §82: nothing leaves a dry run; §119: only the daily build and the weekly watch keep the
+      # No cache here (nothing leaves a dry run; only the daily build and the weekly watch keep the
       # state): the state is always missing, so every source counts as never checked and a failed check holds it.
       - name: licence watch
         run: python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"
@@ -301,7 +301,7 @@ jobs:
           fi
           # Plan 5c Task FP-3: the holds of the fetch (ids and reasons only, never printed), and the previous release's per-source
           # counts for the growth alarm (absent: only its absolute cap, and the build says so). The report of removed
-          # entries by name is never written here: it is read only in a local build (R-143).
+          # entries by name is never written here: it is read only in a local build.
           holds=()
           while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"
           if [ -n "${PREVIOUS_COUNTS:-}" ]; then holds+=(--previous-counts "$PREVIOUS_COUNTS"); fi
@@ -343,7 +343,7 @@ jobs:
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
           cat "$RUNNER_TEMP/build.out"
           # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
-          # kinds and counts, never a name (R-143) nor why a source is held (counsel's T-HOLD, condition (a)): each
+          # kinds and counts, never a name nor why a source is held (counsel's T-HOLD, condition (a)): each
           # `held <id>` becomes counsel's one public line (T-HOLD-LOG).
           grep -E '^(fp|fp-guard|kind_withheld|growth-baseline) ' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true
           sed -nE 's/^held ([a-z0-9-]{1,32})$/source \1: not used in this publication (project publication rules; not an assessment of the source or its data)/p' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY"
@@ -357,12 +357,12 @@ jobs:
           # Published as source-counts.json by publish_lists.py (Plan 5c Task FP-2).
           cp "$RUNNER_TEMP/upstream.json" "$out/upstream.json"
           ls -l "$out"
-      # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
+      # Plan 5c Task FP-4 (decision (b)): the exit gate, a second implementation in Python of
       # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
       # plus the canaries and the must-have shorteners, and a dump for every gated kind the manifest publishes (none
       # for a withheld kind), with rule 5 on the same popularity file and cut as the build (review of FP-4, I-3). Any problem
       # fails the job: nothing is signed or published. It
-      # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included (§66.3.2).
+      # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included.
       # Then the live check's lines go into out/build.out, where the release notes read them.
       - name: false-positive exit gate
         run: |
@@ -387,7 +387,7 @@ jobs:
       # source-<kind>-<16 hex>.tar.gz (its entries text, checked against every value of the built list; the downloads
       # of its copyleft sources; BUILD.json with the korin version and this commit), published in the same release.
       # publish_lists.py, the dry run included, publishes nothing while a copyleft list has no source asset or a
-      # permissive list has one. Prints asset names and counts only, never an entry (R-143).
+      # permissive list has one. Prints asset names and counts only, never an entry.
       - name: source assets of copyleft lists
         run: python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"
       # Every dry run exercises sign and verify end to end with a throwaway keypair that exists only in this

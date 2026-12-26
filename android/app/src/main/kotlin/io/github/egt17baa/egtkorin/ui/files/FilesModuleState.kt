@@ -53,7 +53,7 @@ enum class FilesGap {
     SOME_UNANALYSED,
 
     /**
-     * Decisions-7 §17 V1 (R-99): some file that would back a positive was analysed by another analyzer version (or the
+     * Some file that would back a positive was analysed by another analyzer version (or the
      * current one cannot be read): it waits for its read at the current version.
      */
     ANALYZER_UPDATED,
@@ -111,19 +111,19 @@ data class FilesModuleState(
     val accessUnknown: Boolean = false,
     /**
      * Rows with no match whose analysis is incomplete (listed as «Análisis parcial», never «Sin coincidencias»). A
-     * file read empty is not one of them (decisions-7 §43.4): it is counted in [readEmpty].
+     * file read empty is not one of them: it is counted in [readEmpty].
      */
     val partial: Int = 0,
     /**
-     * Of [partial], the rows whose incompleteness is a **failure** (decisions-7 §5.2 b2): every issue but a declared
-     * limit alone ([FileLimits.declaredOnly]: `hash_only_format`, and `read_empty`, a read of 0 bytes, §42.1), an
+     * Of [partial], the rows whose incompleteness is a **failure**: every issue but a declared
+     * limit alone ([FileLimits.declaredOnly]: `hash_only_format`, and `read_empty`, a read of 0 bytes), an
      * unknown code and a partial row without any issue included. Only these hold the module; a format only hashed is
      * still listed and counted in [partial], a file read empty in [readEmpty], and neither is ever «Sin coincidencias».
      */
     val partialFailures: Int = 0,
     /**
-     * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty], decisions-7 §43.3), those of a
-     * removable volume that is away included (re-review m-5 of §43). While there is one, the card never adds the bare
+     * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty]), those of a
+     * removable volume that is away included (re-review m-5). While there is one, the card never adds the bare
      * «Sin coincidencias» ([fullNoMatchBare]).
      */
     val readEmpty: Int = 0,
@@ -149,7 +149,7 @@ data class FilesModuleState(
     val realtimeSetting: Boolean = true,
     /**
      * Whether this Android version is one where real time was measured ([RealtimeSupport]): on any other the switch is
-     * not shown (legal opinion of the final review, I2 and its condition C11; director decisions 6 §15, §18), since
+     * not shown (legal opinion of the final review, I2 and its condition C11), since
      * only the 15-minute check runs there.
      */
     val realtimeAvailable: Boolean = RealtimeSupport.supported(Build.VERSION.SDK_INT),
@@ -183,14 +183,14 @@ data class FilesModuleState(
     val queued: Int = 0,
     /**
      * A possible loss (the queue refused an offer, the debouncer's cap, an inotify burst, an unreadable stamp), and no
-     * recovery scan that started after it has offered everything since (director decisions-7 §22.1).
+     * recovery scan that started after it has offered everything since.
      */
     val watchBehind: Boolean = false,
     /** When the 15-minute check last ran to its end (null: no record). */
     val periodicStamp: CheckStamp? = null,
     /** The clocks now, read again every minute (null: not read, so every age is unknown and overdue). */
     val clock: ClockNow? = null,
-    /** The analyzer's version now (`ANALYZER_VERSION`); null when it cannot be read (decisions-7 §17 V1). */
+    /** The analyzer's version now (`ANALYZER_VERSION`); null when it cannot be read. */
     val analyzerVersion: Int? = null,
     /** [analyzerVersion] has been read, or its read failed (then it is null). False only until the first read. */
     val analyzerVersionRead: Boolean = true,
@@ -243,7 +243,7 @@ data class FilesModuleState(
 
     /**
      * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, and the 15-minute check
-     * in 45 minutes, both whatever the mode (director decisions-7 §26.5: the check is the net for what the watch cannot
+     * in 45 minutes, both whatever the mode (the check is the net for what the watch cannot
      * see); a delayed watch is a gap of its own ([watchDelayed], review I-1); and a file alert can be shown (C-6: a
      * risk found while they are off reaches no one).
      */
@@ -259,11 +259,11 @@ data class FilesModuleState(
 
     /**
      * What keeps the files' analysis from backing the claim, whatever the access and the first pass. Ruling m6 as
-     * amended (decisions-7 §5.2 b2): a partial analysis that is a failure (a time or size limit, an encrypted or
+     * amended: a partial analysis that is a failure (a time or size limit, an encrypted or
      * broken archive, any code this app does not know) keeps the module partial until the file is analysed complete
      * or gone; it is never acknowledged away. A declared limit alone (`hash_only_format`) does not: the file stays
-     * «Análisis parcial», counted in [partial]. Decisions-7 §17 V1: a row that would back a positive
-     * ([positiveVersions]) of another analyzer version does not either. Decisions-7 §19.3 4a: an analyzer that cannot
+     * «Análisis parcial», counted in [partial]. A row that would back a positive
+     * ([positiveVersions]) of another analyzer version does not either. An analyzer that cannot
      * say its version ([analyzerVersion] null once read) is not answering, whatever rows exist.
      */
     private val analysisGap: FilesGap?
@@ -293,7 +293,7 @@ data class FilesModuleState(
     val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
 
     /**
-     * Decisions-7 §23.1, one rule: the last complete pass found nothing, the module protects now (no gap of any kind:
+     * One rule: the last complete pass found nothing, the module protects now (no gap of any kind:
      * a row not compared with the list installed now, an overdue pass, …) and that pass ran wholly at the current,
      * known analyzer version. Only then may the card add «Sin coincidencias» to it.
      */
@@ -303,7 +303,7 @@ data class FilesModuleState(
                 lastCompleteFullVersion == analyzerVersion
 
     /**
-     * Decisions-7 §43.3 (I-3): [fullNoMatchShown] with no file read empty stored. Only then is the word bare;
+     * I-3: [fullNoMatchShown] with no file read empty stored. Only then is the word bare;
      * with one stored the card says what the word covers and counts them.
      */
     val fullNoMatchBare: Boolean get() = fullNoMatchShown && readEmpty == 0
@@ -314,7 +314,7 @@ data class FilesModuleState(
  * access, then the first full scan, then the watch (Task 19 concern 1, Task 22 [S14]). Never «Tiempo real» without
  * [WatchMode.REALTIME], nor «cada 15 minutos» without [WatchMode.PERIODIC] or [WatchMode.STOPPED] (CRY-025: an
  * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop). A running watch whose 15-minute check is overdue
- * says so, before the delayed line: that check is the watch's own net (director decisions-7 §27.2).
+ * says so, before the delayed line: that check is the watch's own net.
  */
 fun filesCardText(files: FilesModuleState): Int =
     when {
@@ -431,20 +431,20 @@ class FilesSources(
     val periodicLast: Flow<CheckStamp?> = flowOf(null),
     /**
      * The clocks, read again every minute, so that ages grow while nothing else changes. Cold: each collection reads
-     * the clocks at once (R-115: a new stamp collects it again, so it is never judged against an older read).
+     * the clocks at once (a new stamp collects it again, so it is never judged against an older read).
      */
     val clock: Flow<ClockNow?> = flowOf(null),
     /** The analyzer's version now (a native call, never on the main thread); null or a failure: unknown. */
     val analyzerVersion: Flow<Int?> = flowOf(null),
     /**
-     * The storage volumes there now (decisions-7 §19.2); null, or a failure: unknown, and then every row counts. Its
+     * The storage volumes there now; null, or a failure: unknown, and then every row counts. Its
      * rows of a removable volume that is not there count neither as positive nor as a gap.
      */
     val volumes: Flow<StorageRootsNow?> = flowOf(null),
 )
 
 /**
- * The primary shared storage and the volumes mounted now (decisions-7 §19.2). A row is **away** when its path is under
+ * The primary shared storage and the volumes mounted now. A row is **away** when its path is under
  * neither: a removable volume (an SD card) that is not there. The primary storage is never away, whatever the list of
  * volumes says, so no «storage not seen» can empty the count; rows away are kept (never forgotten) and count again
  * when their volume is back.
@@ -513,7 +513,7 @@ fun filesModule(
                 }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
         }
         launch {
-            // Decisions-7 §17 V1: a version that cannot be read is unknown (fail-safe), retried with backoff.
+            // A version that cannot be read is unknown (fail-safe), retried with backoff.
             sources.analyzerVersion
                 .retryWithBackoff { e ->
                     log("files module: analyzer version unreadable", e)
@@ -562,7 +562,7 @@ private fun CoroutineScope.followReads(
             }
     }
     launch {
-        // An unreadable list of volumes is unknown: every row counts (decisions-7 §19.2).
+        // An unreadable list of volumes is unknown: every row counts.
         val volumes = sources.volumes.catch { emit(null) }
         combine(sources.cursor, sources.rows, sources.quarantine, volumes, ::stored)
             .retryWithBackoff { e ->
@@ -620,14 +620,14 @@ private fun withFaults(
         settingRead = s.settingRead && FilesFault.SETTINGS !in faults,
     )
 
-/** What one good read of the stored sources (and of the volumes there now, §19.2) sets on the state. */
+/** What one good read of the stored sources (and of the volumes there now) sets on the state. */
 private fun stored(
     cursor: FullScanCursor,
     all: List<FileScanResultEntity>,
     quarantine: QuarantineUsage,
     volumes: StorageRootsNow?,
 ): (FilesModuleState) -> FilesModuleState {
-    // Decisions-7 §19.2: the rows of a removable volume that is not there back nothing and hold nothing (bad news
+    // The rows of a removable volume that is not there back nothing and hold nothing (bad news
     // aside: a known match or a risk is still shown); they count again when it is back.
     val rows = if (volumes == null) all else all.filterNot { volumes.away(it.path) }
     val noMatch = rows.filter { it.verdict == FileVerdict.NO_MATCH }
@@ -656,7 +656,7 @@ private fun stored(
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
             partialFailures =
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
-            // Re-review m-5 of §43: every stored one, a volume away too (the card's word, not the module's hold).
+            // Re-review m-5: every stored one, a volume away too (the card's word, not the module's hold).
             readEmpty = all.count(FileLimits::readEmpty),
             positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,

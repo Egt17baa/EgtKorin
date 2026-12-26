@@ -313,7 +313,7 @@ class ListsUpdater(
 
     /**
      * The verified manifest's [info] as the app reads it; malformed or unacceptable is a bad file. A kind this
-     * version does not know (director §99) is never downloaded, loaded or installed: only its count is logged.
+     * version does not know is never downloaded, loaded or installed: only its count is logged.
      */
     private fun signedManifest(info: String): SignedManifest {
         val manifest =
@@ -532,11 +532,11 @@ private inline fun <T> network(block: () -> T): T =
     } catch (_: StorageException) {
         abort(UpdateFailure.STORAGE)
     } catch (e: UntrustedCertificateException) {
-        safeLog("lists download: ${e.message}") // host and certificate names only
+        safeLog("lists download: certificate not trusted", e)
         abort(UpdateFailure.UNTRUSTED_CERTIFICATE)
     } catch (e: ForeignRedirectException) {
-        // Only a host name (never a user's domain) is logged: the closed list may need an update.
-        safeLog("lists download: ${e.message}")
+        // The closed list of hosts may need an update.
+        safeLog("lists download: redirect refused", e)
         abort(UpdateFailure.REDIRECT_REFUSED)
     } catch (_: IOException) {
         abort(UpdateFailure.NETWORK)

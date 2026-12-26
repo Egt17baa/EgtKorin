@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
+import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.StateFlow
 import java.net.InetAddress
 
@@ -253,7 +254,7 @@ class PrivateDnsMonitor(
         try {
             block()
         } catch (e: RuntimeException) {
-            Log.w(TAG, "default network monitor", e)
+            safeLog("default network monitor", e)
         }
     }
 

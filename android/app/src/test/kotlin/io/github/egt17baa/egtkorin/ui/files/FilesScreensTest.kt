@@ -13,9 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -92,6 +94,7 @@ class FilesScreensTest {
 
     private val calls = mutableListOf<String>()
     private val honestLimit = "EgtKorin solo reconoce archivos que ya están en su lista de malware conocido"
+    private val pdfLimit = "En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo."
     private val sha = "0123456789abcdef".repeat(4)
     private val id = "123e4567-e89b-12d3-a456-426614174000"
 
@@ -245,7 +248,7 @@ class FilesScreensTest {
 
     @Test
     fun no_realtime_switch_where_real_time_was_not_measured() {
-        // Legal opinion of the final review, I2 (C11); director decisions 6 §15 and §18.
+        // Legal opinion of the final review, I2 (C11).
         showTab(FilesTabState(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC, realtimeAvailable = false)))
 
         assertEquals(0, count("Vigilancia de Descargas en tiempo real", substring = false))
@@ -300,6 +303,15 @@ class FilesScreensTest {
         assertEquals(listOf("notifications"), calls)
     }
 
+    /** The limit on PDFs is the next text after the honest limit. */
+    private fun assertPdfLimitFollows() {
+        val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+        val said = texts.map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
+        val limit = said.indexOfFirst { it.startsWith(honestLimit) }
+        assertTrue("$said", limit >= 0)
+        assertEquals(pdfLimit, said.getOrNull(limit + 1))
+    }
+
     @Test
     fun honest_limit_always_visible() {
         var screen by mutableIntStateOf(0)
@@ -314,10 +326,14 @@ class FilesScreensTest {
             }
         }
         text(honestLimit, substring = true)
+        text(pdfLimit)
+        assertPdfLimitFollows()
         for (i in 1..2) {
             screen = i
             rule.waitForIdle()
             lazy(honestLimit, substring = true)
+            lazy(pdfLimit).assertIsDisplayed()
+            assertPdfLimitFollows()
         }
         screen = 3
         rule.waitForIdle()
@@ -340,7 +356,7 @@ class FilesScreensTest {
             listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt"),
             sorted.map { it.name },
         )
-        // Decisions-7 §43.4 (m-6): in any list the files read empty come last, a name that starts with a dot too.
+        // M-6: in any list the files read empty come last, a name that starts with a dot too.
         assertEquals(
             listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt", ".nomedia", "a.bin"),
             sortFileRows(listOf(readEmptyRow("a.bin"), readEmptyRow(".nomedia")) + rows).map { it.name },
@@ -363,7 +379,7 @@ class FilesScreensTest {
         assertEquals(listOf("/sdcard/Download/e.apk"), calls)
     }
 
-    /** Decisions-7 §17 V1: results of another analyzer version are said to wait for a read, never no-match. */
+    /** Results of another analyzer version are said to wait for a read, never no-match. */
     @Test
     fun results_of_another_analyzer_version_are_said_to_wait_for_a_read() {
         rule.setContent { AuroraTheme { FilesScreen(FilesListState(loaded = true, noMatch = 0, pendingAgain = 3)) } }
@@ -401,7 +417,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Review NA-1 (decisions-7 §6.1): only a complete «Sin coincidencias» APK shows its level in the list. Every other
+     * Review NA-1: only a complete «Sin coincidencias» APK shows its level in the list. Every other
      * verdict and status of an APK with risk reasons keeps its verdict's title, on the visible line and in the TalkBack
      * text: a known match (moved or not) never reads «Riesgo bajo», a partial analysis stays «Análisis parcial». The
      * table runs over every value of both enums, so a new value is covered (or fails) by itself.
@@ -443,7 +459,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Review NB-1 (decisions-7 §7): on the sheet of an APK with risk reasons, only a complete «Sin coincidencias» has
+     * Review NB-1: on the sheet of an APK with risk reasons, only a complete «Sin coincidencias» has
      * the section with its level. Every other verdict and status (RISK included) lists the reasons under «Motivos»,
      * with no level; the verdict's title is the first heading after the screen's own. Over every value of both enums.
      */
@@ -478,7 +494,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Decisions-7 §19.3 4b (re-review-2 m-1): the sheet opened straight on a «Sin coincidencias» of another analyzer
+     * Re-review-2 m-1: the sheet opened straight on a «Sin coincidencias» of another analyzer
      * version, or with the version unknown (an alert's tap, a restored back stack), never says «Sin coincidencias» nor
      * that analysis's APK level: it says the file waits for a read at the current version. The same decision as the
      * list ([FileTexts.pendingAgain]).
@@ -501,7 +517,7 @@ class FilesScreensTest {
             }
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // Decisions-7 §23.5: one file's title is the singular text, never the module's plural gap line.
+        // One file's title is the singular text, never the module's plural gap line.
         val pending = "Pendiente de analizar de nuevo con la versión actual de EgtKorin"
         val plural = context.getString(R.string.files_gap_analyzer_updated)
         val noMatch = context.getString(R.string.files_verdict_no_match)
@@ -519,7 +535,7 @@ class FilesScreensTest {
         assertEquals(0, count(pending))
     }
 
-    /** Decisions-7 §23.6: a pending row in the list says it waits for a read: no «Sin coincidencias», no level. */
+    /** A pending row in the list says it waits for a read: no «Sin coincidencias», no level. */
     @Test
     fun a_pending_row_in_the_list_says_it_waits_for_a_read() {
         val row =
@@ -577,7 +593,9 @@ class FilesScreensTest {
             AuroraTheme { FileDetailScreen(state.value, FileDetailActions(onMove = { calls += "retry" })) }
         }
 
-        lazy("No queda espacio en el móvil para moverlo. El archivo sigue donde estaba.")
+        lazy(
+            "No se pudo mover: no queda espacio suficiente en el móvil. EgtKorin no lo ha borrado de donde estaba.",
+        )
         assertEquals("a match is never offered «Mover a cuarentena»", 0, count("Mover a cuarentena"))
         lazy("Reintentar").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf("retry"), calls)
@@ -589,7 +607,7 @@ class FilesScreensTest {
     }
 
     /**
-     * Task 23b (R-144) and review M-4: a known match names the installed hash list's sources only when it was made
+     * Task 23b and review M-4: a known match names the installed hash list's sources only when it was made
      * with that very generation; another generation, an unknown one or no source known: none (no parenthesis).
      */
     @Test
@@ -744,7 +762,7 @@ class FilesScreensTest {
                 notices = Notices(leftBehind = toldOf("factura.pdf")),
             ),
         )
-        lazy("que EgtKorin no ha podido comprobar o borrar: factura.pdf", substring = true)
+        lazy("que EgtKorin no puede dar por borrada: «\u2068factura.pdf\u2069».", substring = true)
         assertEquals(0, count("Restaurar", false))
         assertEquals(0, count("Borrar", false))
     }

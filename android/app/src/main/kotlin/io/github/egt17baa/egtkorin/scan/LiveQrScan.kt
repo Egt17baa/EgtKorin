@@ -6,7 +6,7 @@ import android.app.Activity
 import androidx.activity.result.contract.ActivityResultContract
 
 /**
- * The narrow door to the live camera QR scan (Plan 5c Task 21b, director decisions-7 §87): the rest of the app knows
+ * The narrow door to the live camera QR scan (Plan 5c Task 21b): the rest of the app knows
  * only this file. The capture runs in its own `:scan` process, behind `scan/zxing/`, the only package that may import
  * the camera library; what comes back here is one of these results, and a [Text] is untrusted input for the checker,
  * like a pasted text. No image, no raw bytes, no other field crosses.

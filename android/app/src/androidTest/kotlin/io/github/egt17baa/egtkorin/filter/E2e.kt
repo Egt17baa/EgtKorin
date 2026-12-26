@@ -108,13 +108,13 @@ object E2e {
     }
 
     /**
-     * Director decisions 6 §4.2 and §5 (n-3, o-2): a test that makes one of the app's processes fault on purpose
+     * N-3, o-2: a test that makes one of the app's processes fault on purpose
      * declares it here, **before** the fault. CI (scripts/e2e_faults.py) reads every crash, fatal signal, tombstone,
      * ANR or unexplained death of the app (`main`) or of its `analyzer` process in the step's logs and accepts exactly
      * the declared ones: per process and [kind], each fault must come after a declaration with a count left, and the
      * process instances that faulted must use the sum of [count]. An undeclared fault, one of another kind or
-     * process, one before its declaration, and a declared one that does not happen are all red. Director decisions-7
-     * §44.2: with [atLeast] below [count], the count is an upper bound: at most [count] faults, at least [atLeast].
+     * process, one before its declaration, and a declared one that does not happen are all red. With [atLeast] below
+     * [count], the count is an upper bound: at most [count] faults, at least [atLeast].
      */
     fun declareFault(
         process: String,
@@ -313,14 +313,14 @@ object E2e {
     }
 
     /**
-     * One test's guard against a system «isn't responding» dialog of **another** package over a UI step (director
-     * decisions 7 §18.3; run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» over the wait
+     * One test's guard against a system «isn't responding» dialog of **another** package over a UI step
+     * (run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» over the wait
      * for the quarantine). [step] runs the step; if it fails and such a dialog is on screen, the dialog is closed
      * («Close app», the other package) and the step runs once more. Never for EgtKorin's packages or the e2e helpers,
      * never when the package is unknown, at most once per test (a second dialog fails the test): [ForeignAnr.decide].
      * It logs [FOREIGN_ANR_DISMISSED] with the test, the step and the package; the test's pass line carries [note]; CI
      * counts the lines in the job summary, so that the rate can be seen (more than one run in three on a version goes
-     * to the director: an app that starves the launcher would look the same). One guard per test instance.
+     * for review: an app that starves the launcher would look the same). One guard per test instance.
      */
     class ForeignAnrGuard(
         private val test: String,

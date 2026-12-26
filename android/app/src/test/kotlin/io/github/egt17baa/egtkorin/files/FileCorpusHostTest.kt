@@ -40,7 +40,7 @@ import java.io.FileDescriptor
 import java.io.FileInputStream
 
 /**
- * F7 (decisions-7 §46.2, director's ruling on R-19): the ordinary files a person has in Descargas, scanned by the real
+ * F7: the ordinary files a person has in Descargas, scanned by the real
  * [NativeFileScanEngine] over the host build of the engine (`libkorin_jni.so`), with an analyzer that makes the very
  * call of the isolated one (`nativeAnalyzeFileFd` on a context without a hash list) in this process; then
  * [FileVerdicts] and the module ([filesModule]) on the stored row. The table says, for each file, what it comes out
@@ -51,7 +51,7 @@ import java.io.FileInputStream
  * process ([HostPfd]).
  *
  * The rule of the closing round (F7): an ordinary file that comes out FAILED or UNSCANNED is a stop, reported to the
- * director before any push; [no_ordinary_file_comes_out_failed_or_unscanned] says it apart from the table.
+ * review before any push; [no_ordinary_file_comes_out_failed_or_unscanned] says it apart from the table.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileCorpusHostTest {
@@ -134,7 +134,7 @@ class FileCorpusHostTest {
                 "file over the structure cap (256 MiB, sparse)" to partial("structure_too_large", holds = true),
                 ".tar.gz" to partial("hash_only_format", holds = false),
                 "RAR header" to partial("hash_only_format", holds = false),
-                // R-19: a reply holds about 2 900 entry hashes (256 KiB); past that the result is cut, and the cut
+                // A reply holds about 2 900 entry hashes (256 KiB); past that the result is cut, and the cut
                 // (`result_limit`) is not a declared limit: the module stays «parcial» while the file is there.
                 "ZIP of 2 000 entries" to complete,
                 "ZIP of 3 000 entries" to partial("result_limit", holds = true),

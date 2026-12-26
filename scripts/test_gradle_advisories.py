@@ -514,7 +514,7 @@ class Run(unittest.TestCase):
         self.assertIn("CVE-2026-1225\\udc80x", text)
 
 
-    # ---- W-D: what cannot be read is never green, row by row (task-WD-report.md) --------------------------
+    # ---- W-D: what cannot be read is never green, row by row --------------------------
 
     SHA = "8da46b539cd8fe6ab27ca75128919a18d757604c"
 
@@ -594,7 +594,7 @@ class Run(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("Workflow `uses` keys found: 4, read: 4", out)
 
-    # The reader's known limit (director, W-D re-review N1): a `uses` key reached only through an anchor and
+    # The reader's known limit (W-D re-review N1): a `uses` key reached only through an anchor and
     # alias, or an explicit key, in a flow mapping with no space after the indicator. Real YAML parsers read
     # both as `uses: actions/checkout@v4`; this line reader does not, and the run is green. Expected failures
     # on purpose: the day a real parser replaces the reader they turn into "unexpected success".

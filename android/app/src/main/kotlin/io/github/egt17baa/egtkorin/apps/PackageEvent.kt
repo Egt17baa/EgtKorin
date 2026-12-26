@@ -4,7 +4,11 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 /** An app was installed, updated or removed (the dynamic receiver, Task 11). */
 sealed interface PackageEvent {
@@ -37,5 +41,24 @@ suspend fun collectPackageEvents(
         } catch (e: Exception) {
             safeLog("app scan: package event failed", e)
         }
+    }
+}
+
+/**
+ * The one collector of [events], started once for all who ask. [start] returns only when it is subscribed, also to one
+ * who asks while another is still starting it: a receiver registered after it never sends an event that nobody hears.
+ */
+class PackageCollector(
+    private val scope: CoroutineScope,
+    private val events: Flow<PackageEvent>,
+    private val scanner: () -> AppScanner,
+) {
+    // One lock for all who ask: the second one waits here while the first one subscribes.
+    private val collecting: Job by lazy {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { collectPackageEvents(events, scanner) }
+    }
+
+    fun start() {
+        collecting.start()
     }
 }

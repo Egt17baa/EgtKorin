@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §33.1 (MODIFY, reading (c)) and §32.1, through the host as the app wires it, on the fake
+ * `MODIFY`, reading (c), and the names a listing no longer has, through the host as the app wires it, on the fake
  * observer: a name is looked up by the events the kernel gives, not by a timer. A `CREATE` with no `MODIFY` is an empty
  * file and nobody looks it up, also after its close; a `MODIFY` is first looked at a quiet time ([Q]) after the last
  * one, with no close needed (both droppers); a walk skips a name with a `MODIFY` inside [Q]; what the gate knows of a
@@ -129,7 +129,7 @@ class ModifyHostTest {
     }
 
     /**
-     * §35.1: a `CREATE` with no `MODIFY` and no close is never looked up by the watch; a close always leads to a look
+     * A `CREATE` with no `MODIFY` and no close is never looked up by the watch; a close always leads to a look
      * after the debounce, `MODIFY` heard or not (detection of a closed file never depends on `MODIFY`).
      */
     @Test
@@ -151,7 +151,7 @@ class ModifyHostTest {
             r.stop()
         }
 
-    /** §35.1 (m-4): the 15-minute check does not look up an unwritten name either. */
+    /** M-4: the 15-minute check does not look up an unwritten name either. */
     @Test
     fun the_periodic_check_does_not_look_up_an_unwritten_name() =
         runTest {
@@ -273,7 +273,7 @@ class ModifyHostTest {
         }
 
     /**
-     * §35.2 (I-1): after a real gap, an unwritten name is unvouched: no walk or recovery that is not periodic looks it
+     * I-1: after a real gap, an unwritten name is unvouched: no walk or recovery that is not periodic looks it
      * up, the watch reads behind while it is, and the 15-minute check's one look settles it (and reads what the gap
      * hid). [gap] makes the gap on the rig [r] and returns the rig the name is watched by afterwards.
      */
@@ -354,7 +354,7 @@ class ModifyHostTest {
         }
 
     /**
-     * §36.4 m-1: an unvouched name whose folder was deleted unheard after the gap is forgotten by the next successful
+     * An unvouched name whose folder was deleted unheard after the gap is forgotten by the next successful
      * listing that began after the gap and no longer has the folder; «Tiempo real» is back after the 15-minute check.
      */
     @Test
@@ -387,7 +387,7 @@ class ModifyHostTest {
         }
 
     /**
-     * §35.2.1 (I-1): more than [Debouncer.MAX_WAITING] waits is a debounce overflow, not a gap: every event was heard.
+     * I-1: more than [Debouncer.MAX_WAITING] waits is a debounce overflow, not a gap: every event was heard.
      * An unwritten name in another folder is not looked up by the overflow's recovery, and stays unwritten.
      */
     @Test
@@ -415,7 +415,7 @@ class ModifyHostTest {
         }
 
     private companion object {
-        /** The debounce's quiet time, Q (= X, §33.1). */
+        /** The debounce's quiet time, Q (= X). */
         const val Q = LookGate.X_MS
 
         /** One step of the virtual clock past a bound. */

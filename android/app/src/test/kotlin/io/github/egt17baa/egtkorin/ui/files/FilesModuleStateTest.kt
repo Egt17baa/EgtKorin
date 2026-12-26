@@ -273,7 +273,7 @@ class FilesModuleStateTest {
         }
 
     /**
-     * Decisions-7 §42.1, Rule A: a file read empty (`read_empty` alone, a declared limit) is listed and counted as
+     * Rule A: a file read empty (`read_empty` alone, a declared limit) is listed and counted as
      * «Análisis parcial», never in «Sin coincidencias», backs no positive, and does not hold the module; mixed with a
      * failure it holds it.
      */
@@ -286,7 +286,7 @@ class FilesModuleStateTest {
             runCurrent()
             assertTrue("a file read empty held the module", seen.last().protects)
             assertNull(seen.last().gap)
-            assertEquals("§43.4: never among «Análisis parcial»", 0, seen.last().partial)
+            assertEquals("Never among «Análisis parcial»", 0, seen.last().partial)
             assertEquals(0, seen.last().partialFailures)
             assertEquals("counted apart", 1, seen.last().readEmpty)
             assertEquals("it backs no positive", emptySet<Int>(), seen.last().positiveVersions)
@@ -308,7 +308,7 @@ class FilesModuleStateTest {
         }
 
     /**
-     * Decisions-7 §5.2 b2 (ruling m6 amended): a file whose only issue is `hash_only_format` (a declared limit: its
+     * Ruling m6 amended: a file whose only issue is `hash_only_format` (a declared limit: its
      * whole hash compared, its format never opened) stays «Análisis parcial» on the file, listed and counted, never
      * «Sin coincidencias», but does not hold the module. Any failure class, an unknown code, no issue at all on a
      * partial row, or a declared limit mixed with a failure still does.
@@ -441,12 +441,12 @@ class FilesModuleStateTest {
         assertEquals(FilesGap.PERIODIC_OVERDUE, behind.copy(periodicStamp = late).gap)
         assertEquals(Shield.Partial(emptySet(), emptySet(), filesGap = FilesGap.WATCH_DELAYED), homeShield(behind))
         assertEquals(R.string.files_gap_watch_delayed, filesGapText(FilesGap.WATCH_DELAYED))
-        // §26.5: not delayed either, «Tiempo real» no longer stands in for the 15-minute check.
+        // Not delayed either, «Tiempo real» no longer stands in for the 15-minute check.
         assertEquals(FilesGap.PERIODIC_OVERDUE, FILES_PROTECTING.copy(periodicStamp = late).gap)
     }
 
     /**
-     * Director decisions-7 §26.5 (fact 2): the 15-minute check is the net under the watch for what the watch cannot
+     * The 15-minute check is the net under the watch for what the watch cannot
      * see, so its lateness shows whatever the mode, with the existing text: over every mode, overdue (late, never ran,
      * dated ahead) is the gap and backs no claim; in time, it is not that gap.
      */
@@ -469,7 +469,7 @@ class FilesModuleStateTest {
     /**
      * Audit C-4 and K-3: «Cada 15 minutos» only while the 15-minute check ran within three periods; overdue (or with
      * its last run in the future), the card and the watch line say it is late, and without real time the module no
-     * longer backs the shield; with real time neither (§26.5).
+     * longer backs the shield; with real time neither.
      */
     @Test
     fun overdue_15_minute_check_is_never_every_15_minutes() {
@@ -489,11 +489,11 @@ class FilesModuleStateTest {
         val future = periodic.copy(periodicStamp = FILES_CHECKED.copy(boot = 2, wallMs = FILES_NOW.wallMs + 86_400_000))
         assertEquals(FilesGap.PERIODIC_OVERDUE, future.gap)
         assertEquals(FilesGap.PERIODIC_OVERDUE, periodic.copy(periodicStamp = null).gap)
-        assertFalse("§26.5: real time no longer stands in for it", FILES_PROTECTING.copy(periodicStamp = late).protects)
+        assertFalse("Real time no longer stands in for it", FILES_PROTECTING.copy(periodicStamp = late).protects)
     }
 
     /**
-     * Director decisions-7 §27.2: the 15-minute check is the watch's own net, so wherever a delayed watch makes a
+     * The 15-minute check is the watch's own net, so wherever a delayed watch makes a
      * «Tiempo real» text yield, an overdue check does too, and before the delayed line. Over mode × overdue × delayed:
      * overdue, no line says real time, incomplete watching or «cada 15 minutos», and the card in REALTIME and PARTIAL
      * says the check is late; in time, the old lines stand.

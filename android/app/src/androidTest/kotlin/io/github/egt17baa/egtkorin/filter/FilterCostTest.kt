@@ -20,7 +20,7 @@ import java.io.File
 
 /**
  * The filter's load with the ads and trackers lists of the size Plan 5c Task 17 gives them, and larger phishing and
- * malware ones (Task 24 Step 4; director §63.5.3, §64.1): from the start of the engine to its first answer to a query,
+ * malware ones (Task 24 Step 4): from the start of the engine to its first answer to a query,
  * and the native memory, with the rules of `CheckCostTest`.
  */
 @RunWith(AndroidJUnit4::class)

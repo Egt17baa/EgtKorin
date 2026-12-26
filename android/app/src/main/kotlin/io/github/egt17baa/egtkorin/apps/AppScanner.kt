@@ -69,8 +69,8 @@ fun interface AppAlertSink {
  * [TrackerIssue.ANALYZER_DIED] or [TrackerIssue.ANALYZER_TIMEOUT] stop step 2 for the rest of the call: the apps after
  * them are left HASHED (pending, never marked), and the stop is recorded in the scan cursor. An unchanged row left
  * PARTIAL by such a failure gets step 2 again only once [analyzerVersion] differs from the one the cursor stored at
- * the end of the last healthy full pass, which also clears the stop (director decisions 5 §2, Minor 8;
- * decisions 6 §1). Every public method takes the queue, first runs
+ * the end of the last healthy full pass, which also clears the stop (Minor 8).
+ * Every public method takes the queue, first runs
  * [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends
  * ([AppTrackerAnalyzer.release]), runs on [dispatcher] (I/O), checks cancellation between apps, opens at most one
  * native session per call, writes each app in its own short statement (never one transaction for a pass)
@@ -718,7 +718,7 @@ class AppScanner(
 
     /**
      * Three apps in a row whose step 2 ended with the analyzer dead or timed out stop step 2 for the rest of [batch]
-     * (spec Plan 5b §5.12's «tres caídas seguidas», applied to apps by director decisions 5 §2): the fault is probably
+     * (spec Plan 5b §5.12's «tres caídas seguidas», applied to apps): the fault is probably
      * the analyzer's, and three timeouts already cost minutes. Any other outcome of a call resets the count.
      */
     private suspend fun countAnalyzerFailure(
@@ -932,7 +932,7 @@ class AppScanner(
     /**
      * A full pass ([scanAll], [reconcile]) ran to its end: when it was healthy ([Batch.healthy]), one cursor write
      * records the analyzer's version it ran with (the next pass retries the analyzer's failures only if it changes)
-     * and clears the stop of an earlier pass (director decisions 6 §1, N2 and N3). Not when step 2 was stopped or met
+     * and clears the stop of an earlier pass (N2 and N3). Not when step 2 was stopped or met
      * an unavailable analyzer: the apps waiting for a retry keep it, and the stop has not been seen to go away. A
      * cancelled pass never gets here; [scanPackages] never calls it.
      */

@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §26.6 (§25.3.5, the reviewer's L3, L5 and L7–L9): one lookup per entry per walk step. Each
+ * The reviewer's L3, L5 and L7–L9: one lookup per entry per walk step. Each
  * lookup is one more chance to land on another app's first write, and a cost: an entry's type (and, for the
  * recovery, its stamp) come from one `lstat`.
  */

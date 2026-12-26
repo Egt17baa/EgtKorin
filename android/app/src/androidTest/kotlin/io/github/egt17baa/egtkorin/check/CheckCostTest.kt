@@ -19,8 +19,8 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * One check with lists of the published size and half as much again (Plan 5c Task 24 Step 4; director §63.5.3, §64.1,
- * R-130; `scripts/make_big_test_lists.py`): the open, the check and the whole, and the native memory. The median of
+ * One check with lists of the published size and half as much again (Plan 5c Task 24 Step 4;
+ * `scripts/make_big_test_lists.py`): the open, the check and the whole, and the native memory. The median of
  * [CostReport.REPETITIONS] is held to each bound, every value is logged, and a bound passed is never loosened here.
  */
 @RunWith(AndroidJUnit4::class)

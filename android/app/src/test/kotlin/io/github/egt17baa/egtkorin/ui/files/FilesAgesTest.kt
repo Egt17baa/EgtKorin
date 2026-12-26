@@ -24,7 +24,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * R-115 (decisions-7 §38.1): the ages on the Files card. A stamp is always judged against a clock read at or after it;
+ * The ages on the Files card. A stamp is always judged against a clock read at or after it;
  * a stamp truly ahead of a clock read after it stays overdue (audit K-3).
  */
 class FilesAgesTest {
@@ -62,7 +62,7 @@ class FilesAgesTest {
         }
 
     /**
-     * R-115 (decisions-7 §38.1): a 15-minute check's stamp that arrives between two clock ticks is judged against a
+     * A 15-minute check's stamp that arrives between two clock ticks is judged against a
      * clock read at or after it, so a check that just ran never reads overdue (the run 50353233727 on API 34 showed
      * «atrasada» for up to a minute after each check).
      */
@@ -79,7 +79,7 @@ class FilesAgesTest {
             assertFalse("a check that just ran read overdue: ${seen.last()}", seen.last().periodicOverdue)
         }
 
-    /** R-115, audit K-3 kept: a stamp truly ahead of a clock read after it is still overdue (no tolerance added). */
+    /** Audit K-3 kept: a stamp truly ahead of a clock read after it is still overdue (no tolerance added). */
     @Test
     fun a_periodic_stamp_ahead_of_a_later_clock_read_is_still_overdue() =
         runTest {
@@ -91,7 +91,7 @@ class FilesAgesTest {
         }
 
     /**
-     * R-115, the same question for the weekly stamp: a complete pass whose cursor is written between two ticks (its
+     * The same question for the weekly stamp: a complete pass whose cursor is written between two ticks (its
      * start-time fallback is the end, `FullScanRunner`) is judged against a clock read at or after it.
      */
     @Test
@@ -106,7 +106,7 @@ class FilesAgesTest {
             assertFalse("a pass that just ended read overdue: ${seen.last()}", seen.last().weeklyOverdue)
         }
 
-    /** R-115, audit K-3 kept for the weekly stamp: ahead of a clock read after it by more than the tolerance. */
+    /** Audit K-3 kept for the weekly stamp: ahead of a clock read after it by more than the tolerance. */
     @Test
     fun a_weekly_stamp_ahead_of_a_later_clock_read_is_still_overdue() =
         runTest {

@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
  * ([WatchCoordinator.serviceRefused]: the 15-minute check covers) and stops. Its callbacks only post work; nothing
  * blocks the main thread.
  *
- * Its notification is true in every state it runs (decisions-7 §30.1): it follows [WatchCoordinator.serviceNotice],
+ * Its notification is true in every state it runs: it follows [WatchCoordinator.serviceNotice],
  * so «Revisando los archivos nuevos de Descargas» only while a watcher of this service runs; while the access cannot
  * be read, the existing «no pudo leer si tiene el permiso… se vuelve a intentar»; else the stopped text.
  *
@@ -79,7 +79,7 @@ class FileWatchService : Service() {
             }
             contained("package receiver") { graph.packageWatch.hold(token) }
             scope.launch { coordinator.serviceWanted.collect { wanted -> if (wanted == false) stopNow() } }
-            // Decisions-7 §30.1: the notification follows what the service does now (its first one was posted above).
+            // The notification follows what the service does now (its first one was posted above).
             scope.launch { coordinator.serviceNotice.collect { update(it) } }
         }
         return START_STICKY
@@ -177,7 +177,7 @@ class FileWatchService : Service() {
         }
 
         /**
-         * The ongoing notification: what the service does now ([notice], decisions-7 §30.1), never a file name; a tap
+         * The ongoing notification: what the service does now ([notice]), never a file name; a tap
          * opens the app. Each text is an existing one, true in its state.
          */
         fun notification(

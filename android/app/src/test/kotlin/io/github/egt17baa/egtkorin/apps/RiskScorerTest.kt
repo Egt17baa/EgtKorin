@@ -392,7 +392,7 @@ class RiskScorerTest {
     }
 
     /**
-     * Decisions-7 §9.2 ruling 1: the scorer scores twice, each unknown fact absent and present. For each of the six
+     * The scorer scores twice, each unknown fact absent and present. For each of the six
      * facts, a case where its presence raises the level is undetermined (no level), and a case where it does not keeps
      * the level, complete. The overlay is not one of them: unread, asking for it counts (review C1, see below).
      */
@@ -478,7 +478,7 @@ class RiskScorerTest {
     }
 
     /**
-     * Decisions-7 §9.2 [lead]: a store's package name that cannot be checked (its flags unreadable, no pinned signer)
+     * A store's package name that cannot be checked (its flags unreadable, no pinned signer)
      * is UNREADABLE, and no longer silences the rules that need an unknown source: H3's app is undetermined, never LOW.
      * One that names a store which is not installed (a dropper that removed itself) is no system app: UNKNOWN, accused.
      */

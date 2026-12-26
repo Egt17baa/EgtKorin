@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Licence watch of the data sources (Plan 5c Task 18; spec §13.2 with the owner's decision O2 of 2026-12-20;
-director §63.3, §64.1).
+"""Licence watch of the data sources (Plan 5c Task 18; spec §13.2 with the owner's decision O2 of 2026-12-20).
 
 Every source of data/sources.json has at least one fingerprint in docs/legal/huellas-de-licencias.json: the SHA-256
 of its licence document, whole or of a section between two literal markers. A fingerprint that changed, or a
@@ -12,7 +11,7 @@ approves the new fingerprint in a commit. A network failure (three attempts) is 
 the source is held (`<id>:unverified`) until a good check or counsel's approval in a commit (an `approved` date of
 that very fingerprint newer than the last good check counts as one, but only next to a valid state).
 
-The state (licence-check.json, {id: date of the last good check}) is never published (director §119 (b)): every
+The state (licence-check.json, {id: date of the last good check}) is never published: every
 checking run (lists.yml's daily build, licence-watch.yml) restores it from the Actions cache, checks, and writes it
 back for the cache. The state absent, unreadable, not valid or dated after today makes every source count as never
 verified: no days of grace, and no approval counts as a good check either, so a check that fails that day after its
@@ -25,7 +24,7 @@ Subcommands:
   fails the run.
 - watch (licence-watch.yml, twice a week): the same check and state; exit 2 when a source needs review (changed, gone or
   held); a network failure within the days is a warning (exit 0).
-- issue: the title and body of the watch's issue. It names no source (director §119 (a)): the details are only in a
+- issue: the title and body of the watch's issue. It names no source: the details are only in a
   local run with --details.
 
 What it prints is public (Actions logs, summary): totals only, never a source id nor why it is held (counsel's
@@ -48,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_sources  # noqa: E402
 import strict_json  # noqa: E402
 
-# Fixed by the director (§64.1): the number of the owner's question and of the opinion (§2.6, §5.2.6); no lawyer round.
+# Fixed by the project: the number of the owner's question and of the opinion (§2.6, §5.2.6); no lawyer round.
 HOLD_AFTER_DAYS = 14
 ATTEMPTS = 3
 TIMEOUT = 60
@@ -68,7 +67,7 @@ GONE_STATUSES = (404, 410)
 # fail (the red run is the signal) rather than publish a text counsel has not read, and no publishing run goes on (m-1).
 ISSUE_TITLE = "Data sources check needs review"
 ISSUE_TITLE_PENDING = "the issue title is counsel's text and is still pending; no issue written"
-# The body of the watch's issue: no id, no count, no reason (director §119 (a)); counsel's text (lote 5c final, 2.2).
+# The body of the watch's issue: no id, no count, no reason; counsel's text (lote 5c final, 2.2).
 ISSUE_BODY = ("The scheduled check of the data sources needs a review by the maintainers. This issue names no source "
               "and gives no reason, and it is not an assessment of any source, of its maintainers or of its data. The "
               "details are not published: they are only shown by a local run (see README.md).\n")
@@ -220,7 +219,7 @@ def check(sources, prints, fetch, today, last_verified):
     excuses it), else for `unverified` when a document is unreachable and the effective last good check of that
     fingerprint is missing or more than HOLD_AFTER_DAYS days old. The effective last good check is the source's date
     in the state, or counsel's approval of that same fingerprint (never after today) if later, and the approval
-    counts only next to a valid state (director §119, m-2). A source without fingerprints is WatchError: nothing is
+    counts only next to a valid state (m-2). A source without fingerprints is WatchError: nothing is
     built."""
     state_valid = last_verified is not None
     last_verified = last_verified or {}
@@ -327,7 +326,7 @@ def merge_holds(existing_text, held):
 
 
 def issue_text():
-    """(title, body) of the watch's issue: no source id, no count, no reason (director §119 (a)). WatchError while
+    """(title, body) of the watch's issue: no source id, no count, no reason. WatchError while
     counsel's title is pending."""
     if ISSUE_TITLE is None:
         raise WatchError(ISSUE_TITLE_PENDING)

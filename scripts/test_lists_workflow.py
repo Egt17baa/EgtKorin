@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Pins .github/workflows/lists-dry-run.yml (Plan 5c Task 0e, R-146): the dry run of lists.yml, runnable on a
+"""Pins .github/workflows/lists-dry-run.yml (Plan 5c Task 0e): the dry run of lists.yml, runnable on a
 working branch while lists.yml stays disabled, with no secret, no publish and nothing that leaves the run.
 
 Read as text (no YAML parser, no new dependency, like test_workflow_needs.py). lists.yml is not changed: the dry
@@ -24,8 +24,8 @@ NOT_IN_A_DRY_RUN = {
     "upload unsigned lists (for the publish job)": "if: env.PUBLISH == 'true'",
     "keep the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     "upload the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
-    # Plan 5c Task 18, director §119 (b): the licence watch's state is kept in the Actions cache by the daily build
-    # and the weekly watch only; a dry run uses no action and nothing leaves it (§82), so its state is always missing
+    # Plan 5c Task 18: the licence watch's state is kept in the Actions cache by the daily build
+    # and the weekly watch only; a dry run uses no action and nothing leaves it, so its state is always missing
     # (every source never checked, test_licence_watch.test_lost_state_and_failed_check_holds_today).
     "restore licence state": None,
     "save licence state": "if: github.ref == 'refs/heads/main'",
@@ -42,7 +42,7 @@ OVERRIDES = {
         "          INPUT_BOOTSTRAP: ${{ inputs.bootstrap }}": "          INPUT_BOOTSTRAP: 'false'",
     },
 }
-# What counts as reading or printing a file, for the R-143 allowlist: shell readers and filters, interpreters, `$(<f)`,
+# What counts as reading or printing a file, for the allowlist: shell readers and filters, interpreters, `$(<f)`,
 # `read` (as in `while read … < file`), `mapfile`/`readarray`, `curl`/`wget`, `gh api`, `gh release download` to
 # stdout (`-O -`, `--output -`), `gzip -dc`/`zcat`, `tar` extracting to stdout (`-O`, `-xO`, `--to-stdout`), any
 # write to `/dev/stdout`, `/dev/stderr` or `/dev/fd/`, and Python's open/read idioms and its print and write calls.
@@ -56,9 +56,9 @@ FILE_READER = re.compile(
     r"|sh|bash|read|mapfile|readarray|curl|wget)\b|\$\(<|\bopen\(|read_text|read_bytes|\.read\(|readlines|readline"
     r"|\bprint\(|sys\.std(out|err)\.write|\bgh\s+release\s+download\b.*\s(-O|--output)(\s+|=)-(\s|$)"
     r"|\bgh\s+api\b|\bgzip\b|\btar\b.*(\s-[A-Za-z]*O|--to-stdout)|/dev/(stdout|stderr|fd/)")
-# Every command of lists-dry-run.yml that reads or prints a file, reviewed for R-143 (step, command). Change one only
-# after checking it prints no downloaded entry, built list or fp-report line.
-# Counsel's T-HOLD-LOG for each `held <id>` line of build.out, in the run summary (textos-FP-3 §1).
+# Every command of lists-dry-run.yml that reads or prints a file, reviewed so that none names a domain (step, command).
+# Change one only after checking it prints no downloaded entry, built list or fp-report line.
+# Counsel's T-HOLD-LOG for each `held <id>` line of build.out, in the run summary.
 SUMMARY_HELD = ("sed -nE 's/^held ([a-z0-9-]{1,32})$/%s/p' \"$RUNNER_TEMP/build.out\" >> \"$GITHUB_STEP_SUMMARY\""
                 % ("source \\1: not used in this publication (project publication rules; not an assessment of the "
                    "source or its data)"))
@@ -122,7 +122,7 @@ FILE_READERS = [
     ('build lists',
      'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
     # Plan 5c Task FP-4: reads the live release and the day's references; prints (and writes to the summary) only
-    # «live-release …» lines: kind, rule and the first 12 hex of a name's SHA-256, never a name (R-143).
+    # «live-release …» lines: kind, rule and the first 12 hex of a name's SHA-256, never a name.
     # Plan 5c Task 18: fetches the licence documents and prints (and writes to the summary) only totals and a warning
     # of totals (no id, no reason: counsel's T-HOLD (a)); the holds go to holds.txt, which nothing prints
     # (test_licence_watch.test_ci_output_names_no_source_nor_reason).
@@ -209,7 +209,7 @@ JOB_SETTINGS_NOT_COMPARED = {"outputs": "read only by the sign and publish jobs"
 EXPRESSIONS_IN_RUN = {"${{ github.repository }}", "${{ github.sha }}", "${{ job.status }}"}
 EXPRESSIONS_ELSEWHERE = {"${{ github.token }}", "${{ github.workspace }}", "${{ github.repository }}",
                          "${{ github.event_name }}", "${{ github.ref }}"}
-# Steps of today's dry run named by the director (§82) and the brief: present in lists.yml, so copied.
+# Steps of today's dry run named when the dry run was written: present in lists.yml, so copied.
 REQUIRED_DRY_STEPS = ("check data files (approved sources only)", "build korin", "plan", "previous manifest",
                       "fetch sources", "build lists", "Echap hashes source", "NOTICE covers the built lists",
                       "sign and verify (throwaway key)", "remove throwaway keys", "publish (dry run)", "summary")
@@ -436,7 +436,7 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertIn("          ON_MAIN: 'false'", plan)
 
     def test_dry_run_workflow_uploads_no_artifact(self):
-        # Director §82: 0e runs before the source clean-up, on out-of-V1 sources without the false-positive
+        # 0e runs before the source clean-up, on out-of-V1 sources without the false-positive
         # control, so nothing built here may leave the run: no artifact, cache, page or release upload, and no
         # action at all (the build job of lists.yml uses actions only to upload).
         t = text(DRY)
@@ -447,7 +447,7 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertEqual([l for l in lines(DRY) if re.match(r"^\s*(- )?uses:", l)], [])
 
     def test_dry_run_workflow_uploads_and_prints_nothing_named(self):
-        # R-143: no fp-report or entry dump is uploaded or printed. An allowlist (review M3): every command that
+        # No fp-report or entry dump is uploaded or printed. An allowlist (review M3): every command that
         # reads or prints a file (a shell reader, a pipe filter, python3, or a Python open/read) must be one of
         # FILE_READERS, each reviewed: today's dry run prints the plan, per-source counts, `ls -l` of out/ and the
         # publish dry-run log. Two steps read more and print counts only: the Echap step (scripts/check_echap.py since
@@ -459,7 +459,7 @@ class DryRunWorkflow(unittest.TestCase):
             self.assertAbsent(word, t)
         found = [(n, c) for n, c in run_commands(DRY) if FILE_READER.search(c)]
         unknown = [x for x in found if x not in FILE_READERS]
-        self.assertEqual(unknown, [], "unreviewed commands that read or print files (R-143)")
+        self.assertEqual(unknown, [], "unreviewed commands that read or print files")
         self.assertEqual(sorted(found), sorted(FILE_READERS))
 
     def test_dry_run_workflow_builds_like_lists_yml(self):
@@ -563,12 +563,12 @@ class PublishJobNames(unittest.TestCase):
         publish = self.alternatives(self.name_re("publish", "join and check contents"))
         self.assertEqual(sorted(publish), sorted(build + [r"manifest\.sig"]))
         self.assertIn(r"upstream\.json", publish)
-        self.assertNotIn(r"licence-check\.json", publish)  # director §119 (b): never a release file
+        self.assertNotIn(r"licence-check\.json", publish)  # never a release file
         self.assertEqual(self.alternatives("^(a|(b|c)d|e)$"), ["a", "(b|c)d", "e"])
 
 
 class FpReportNeverUploaded(unittest.TestCase):
-    """Plan 5c Task FP-3, amendment 70 (R-143): what the CI uploads is published."""
+    """Plan 5c Task FP-3, amendment 70: what the CI uploads is published."""
 
     # A path an upload may never hold: the removed-entry report, its folder, or a dump of entries (FP-4).
     FORBIDDEN = ("fp-report", "fp-local", "dump")

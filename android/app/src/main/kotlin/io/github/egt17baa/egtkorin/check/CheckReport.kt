@@ -111,10 +111,10 @@ enum class Refusal { TOO_LONG, ENGINE_UNAVAILABLE, TIMED_OUT, FAILED }
 /** What the screen writes as a heading (Task 22 shows only this, never [CheckLevel]). */
 enum class CheckHeading { DANGER, CAUTION, CAUTION_INCOMPLETE, NO_MATCH, UNCHECKED, NOTHING_FOUND }
 
-/** The result's heading (§63.2): «Precaución» of an incomplete check says so; «Peligro» stays «Peligro». */
+/** The result's heading: «Precaución» of an incomplete check says so; «Peligro» stays «Peligro». */
 fun CheckOutcome.heading(): CheckHeading = headingFor(level, complete)
 
-/** [link]'s heading, by its own issues and the result's (§63.2). */
+/** [link]'s heading, by its own issues and the result's. */
 fun CheckOutcome.headingOf(link: CheckedLink): CheckHeading = headingFor(link.level, isCompleteFor(link))
 
 /** Nothing is missing for [link]: neither the result's [CheckOutcome.issues] nor its own. */
@@ -162,7 +162,7 @@ object CheckReportParser {
         )
     internal val SEVERITIES: Map<String, Severity> = mapOf("danger" to Severity.DANGER, "caution" to Severity.CAUTION)
 
-    // R-04: the codes of docs/formats.md, «Códigos del informe» (every_engine_code_has_a_kotlin_mapping).
+    // The codes of docs/formats.md, «Códigos del informe» (every_engine_code_has_a_kotlin_mapping).
     val LEVEL_CODES: Set<String> = LEVELS.keys
     val SEVERITY_CODES: Set<String> = SEVERITIES.keys
     val SIGNAL_CODES: Set<String> =
@@ -249,7 +249,8 @@ object CheckReportParser {
     }
 
     /**
-     * The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. A report
+     * The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. With
+     * `report_too_large`, `more` counts cards of links that were checked: the engine names the unchecked ones. A report
      * that says `complete: false` and yet names no issue anywhere is not understood (review I-1): it gets
      * [REPORT_UNREADABLE], so that no link of it is complete or «Sin coincidencias» either.
      */
@@ -260,7 +261,7 @@ object CheckReportParser {
     ): List<String> {
         val seen = raw.issues + raw.links.flatMap { it.issues }
         val issues = raw.issues + missing.filter { it !in seen }
-        val more = listOf("too_many_items").takeIf { raw.more > 0 }.orEmpty()
+        val more = listOf("too_many_items").takeIf { raw.more > 0 && "report_too_large" !in raw.issues }.orEmpty()
         val old = listOf(LISTS_OLD).takeIf { age != ListsAgeState.CURRENT }.orEmpty()
         val global = (issues + more + old).distinct()
         val silent = !raw.complete && global.isEmpty() && seen.isEmpty()

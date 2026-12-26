@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §25.3.1 and .6: at an event the watch looks nothing up. A folder is told by the event's
+ * At an event the watch looks nothing up. A folder is told by the event's
  * `IN_ISDIR` bit; a file's `CREATE` only tells the debouncer when it was first seen ([FileWatcher]'s `onCreated`); its
  * `CLOSE_WRITE` or `MOVED_TO` hands it on as before; the debug trace of the event carries no `stat` either.
  */
@@ -118,7 +118,7 @@ class LookAtEventTest {
         assertTrue(TestHooks.traced("rt8 ev mask=100 dir=false path=${f.path}"))
     }
 
-    /** §26.2: a file's DELETE and MOVED_FROM tell the debouncer it went (the kernel's word); a folder's do not. */
+    /** A file's DELETE and MOVED_FROM tell the debouncer it went (the kernel's word); a folder's do not. */
     @Test
     fun a_file_delete_or_move_away_is_told_without_a_lookup() {
         val w = watcher()

@@ -38,7 +38,7 @@ enum class FileScanMode {
     WEEKLY,
 
     /**
-     * Decisions-7 §17 V4: the full pass brought forward (charging and idle, as [WEEKLY]) while a stored result of
+     * The full pass brought forward (charging and idle, as [WEEKLY]) while a stored result of
      * another analyzer version would back a positive; it does nothing once that is no longer so.
      */
     CATCH_UP,

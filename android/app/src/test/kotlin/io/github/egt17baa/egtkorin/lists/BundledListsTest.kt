@@ -129,7 +129,7 @@ class BundledListsTest {
         assertEquals(setOf("ads", "phishing"), checkNotNull(store.active()).files.keys)
 
         // One with them installs too, each list under its own name (`.kps` for the public suffixes), and one that
-        // also names a kind this version does not know installs the rest and never that one (§99).
+        // also names a kind this version does not know installs the rest and never that one.
         val caution =
             listOf("ads", "phishing", "shorteners", "hosting", "psl").map { testList(it, "$it list") }
         val later = """{"id":"later","kind":"later","file":"later-0123456789abcdef.kfl","weight":3}"""

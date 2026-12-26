@@ -123,7 +123,7 @@ private fun notHigher(
 ): Boolean = verdict in RATED_VERDICTS && rank(verdict) <= rank(stored.verdict)
 
 /**
- * Decisions-7 §9.2 ruling 3: a new undetermined verdict (NOT_RATED: [holds] only sees full analyses) never lowers a
+ * A new undetermined verdict (NOT_RATED: [holds] only sees full analyses) never lowers a
  * stored HIGH or MEDIUM. A stored LOW is not kept as a level over it: not knowing never stands as a low risk.
  */
 private fun keepsOverUndetermined(

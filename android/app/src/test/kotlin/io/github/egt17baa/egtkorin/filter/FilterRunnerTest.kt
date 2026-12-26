@@ -477,7 +477,7 @@ class FilterRunnerTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.2): the copy kept for a withheld kind filters only while its own signed manifest's
+     * FP-7 round 2: the copy kept for a withheld kind filters only while its own signed manifest's
      * date is current by the app's stale threshold; at the first tick past it the filter reloads without it, in place,
      * once. Its kind is missing all along.
      */

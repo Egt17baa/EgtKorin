@@ -21,7 +21,7 @@ data class TrackerInfo(
  * `copyTrackers`). [open] gives a fresh stream of the asset (AppGraph: `{ assets.open("trackers.json") }`). The engine
  * validates it again when a scan context is opened (`nativeScanOpen`); [entries] applies the same rules
  * (docs/formats.md, «trackers.json»), so the app and the engine accept and refuse the same documents: the shared
- * fixtures `fixtures/json/trackers/` pin it (decisions-7 §18.4).
+ * fixtures `fixtures/json/trackers/` pin it.
  */
 class TrackerSignatures(
     private val open: () -> InputStream,

@@ -32,7 +32,7 @@ class WatchedFoldersTest {
 
     @Test
     fun the_messaging_folders_are_watched_when_they_exist() {
-        // Director decisions-7 §12.3: watched by path when they exist (nothing is promised about any app).
+        // Watched by path when they exist (nothing is promised about any app).
         val folders =
             listOf(
                 "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",

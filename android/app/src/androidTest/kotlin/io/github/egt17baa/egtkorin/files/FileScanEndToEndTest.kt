@@ -112,7 +112,7 @@ class FileScanEndToEndTest {
     private var providerUsed = false
 
     /**
-     * A system «isn't responding» dialog of another package over a UI step (director decisions 7 §18.3; API 35, the
+     * A system «isn't responding» dialog of another package over a UI step (API 35, the
      * launcher's): closed and the step retried once, logged, carried on the pass line. One per test instance.
      */
     private val anr by lazy { E2e.ForeignAnrGuard(testName.methodName) }
@@ -290,10 +290,10 @@ class FileScanEndToEndTest {
     /**
      * The analyzer aborts on a file (`EGTKORIN-TEST-HOOK:crash`) handed by the app's own queue while the real watch
      * runs: the file's row is FAILED, `UNSCANNED`, `analyzer_died`, **with its hash**; the app's process, its watch
-     * (the same mode, its service still running) and its queue (the next file is analysed) go on. Director decisions-7
-     * §44.2 (facts run 093ad8b, API 34: two SIGABRTs on this file): a result read inside the racy window is not
-     * trusted, `analyzer_died` included, so the freshly written file may be read, and kill the analyzer, once more:
-     * at most 2 deaths, and no third read once its row may be skipped.
+     * (the same mode, its service still running) and its queue (the next file is analysed) go on. Facts run 093ad8b,
+     * API 34: two SIGABRTs on this file: a result read inside the racy window is not trusted, `analyzer_died` included,
+     * so the freshly written file may be read, and kill the analyzer, once more: at most 2 deaths, and no third read
+     * once its row may be skipped.
      */
     @Test
     fun analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive() {
@@ -302,8 +302,8 @@ class FileScanEndToEndTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         E2e.waitUntil("the watch decided", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value != null }
         val ownerBefore = graph.fileWatch.owner.value
-        // Review h42 m-1: the mode before is read once «Tiempo real» holds, not inside a recovery's ≤ 3 s PARTIAL
-        // (§42.2 H-8): a watch that never reaches REALTIME fails here, bounded, and cannot pass as «unchanged».
+        // Review h42 m-1: the mode before is read once «Tiempo real» holds, not inside a recovery's ≤ 3 s PARTIAL:
+        // a watch that never reaches REALTIME fails here, bounded, and cannot pass as «unchanged».
         if (ownerBefore == WatchOwner.SERVICE) {
             E2e.waitUntil("the watch reads REALTIME before the crash", MODE_BACK_MS, 250) {
                 graph.fileWatch.mode.value == WatchMode.REALTIME
@@ -311,7 +311,7 @@ class FileScanEndToEndTest {
         }
         val modeBefore = graph.fileWatch.mode.value
         val pid = Process.myPid()
-        // Declared before the file exists: the watch itself may hand it to the queue first. §44.2: at least one death,
+        // Declared before the file exists: the watch itself may hand it to the queue first. At least one death,
         // at most two (the first read inside the racy window is not trusted, and the file is read once more).
         E2e.declareFault(
             "analyzer",
@@ -332,7 +332,7 @@ class FileScanEndToEndTest {
         assertTrue("analyzer_died: ${row.issues}", "analyzer_died" in row.issues)
         assertEquals("the hash is kept", sha256Of(crash.readBytes()), row.sha256?.lowercase())
         val kept = skippableCrashRow(crash)
-        // §44.2, no third: offered again once its row may be skipped, the file is not read again.
+        // No third: offered again once its row may be skipped, the file is not read again.
         runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
         val again = checkNotNull(fileRow(crash)) { "the crash file's row is gone" }
         E2e.log("$TEST crash row once skippable, offered again: $again")
@@ -343,8 +343,8 @@ class FileScanEndToEndTest {
         val next = checkNotNull(fileRow(clean)) { "the queue did not analyse the next file" }
         assertEquals("the next file is analysed", FileStatus.COMPLETE, next.status)
         assertEquals("the app's process", pid, Process.myPid())
-        // Director decisions-7 §42.2 H-8 (facts run b26a714, 34/35/37.2): a recovery that meets a folder changed within
-        // X defers it and the watch reads PARTIAL for up to 3 s, as designed (§25.3.4). Read at one instant inside that
+        // Facts run b26a714, 34/35/37.2: a recovery that meets a folder changed within
+        // X defers it and the watch reads PARTIAL for up to 3 s, as designed. Read at one instant inside that
         // window, the mode was not the one before. It is waited for, bounded, as the matrix's row 7 waits for the
         // claim.
         E2e.waitUntil("the watch's mode back to $modeBefore after the crash", MODE_BACK_MS, 250) {
@@ -644,7 +644,7 @@ class FileScanEndToEndTest {
             .maxByOrNull { it.addedMs }
 
     /**
-     * Director decisions-7 §44.2: the crash file's row once it may be skipped. A row read inside the racy window
+     * The crash file's row once it may be skipped. A row read inside the racy window
      * ([FileIdentities.RACY_WINDOW_NS] after the file's last change) is not; the file is offered again after the window
      * (the watch may offer it too), and the read that follows kills the analyzer once more and stores a skippable row.
      * At most [RACY_OFFERS] offers.
@@ -773,12 +773,12 @@ class FileScanEndToEndTest {
     }
 
     /**
-     * Director decisions-7 §83.2: the stored mark of [file]'s [alert], already up, on either path of the product.
+     * The stored mark of [file]'s [alert], already up, on either path of the product.
      * Fast: the sweep that posted it found it listed and marked it. Slow (`file alert: not listed by the system yet,
      * left pending`): the system listed it a moment after `notify`, the alert stays pending and only the next publish
      * writes the mark (`FileAlerts.postOrConfirm`). The test then causes that publish, the product's own sweep, and
      * requires the mark and the same notification: same `postTime` and `when`, not posted again. On that path, no
-     * mark or a second post is a product finding (§83.2 point 5), never retried here.
+     * mark or a second post is a product finding, never retried here.
      */
     private fun awaitMark(
         file: File,
@@ -804,7 +804,7 @@ class FileScanEndToEndTest {
             "alertedKind=$mark postTime=${alert.postTime}->${now?.postTime} " +
                 "when=${alert.notification.`when`}->${now?.notification?.`when`}"
         E2e.log("$TEST mark path=slow $line")
-        val finding = "[§83.2 product finding] slow path, after the next publish"
+        val finding = "[product finding] slow path, after the next publish"
         assertNotNull("$finding: no mark: $line", mark)
         assertNotNull("$finding: the alert is gone: $line", now)
         assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)
@@ -972,10 +972,10 @@ class FileScanEndToEndTest {
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
 
-        /** §42.2 H-8: how long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
+        /** How long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
         const val MODE_BACK_MS = 30_000L
 
-        /** §44.2: offers of the crash file after the racy window, and the margin past the window. */
+        /** Offers of the crash file after the racy window, and the margin past the window. */
         const val RACY_OFFERS = 2
         const val RACY_MARGIN_MS = 500L
         const val NS_PER_MS = 1_000_000L

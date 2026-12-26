@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The §18.3 count reaches the job summary on every exit of the emulator smoke script, and never changes its rc.
+"""The foreign «isn't responding» count reaches the job summary on every exit of the emulator smoke script, and never
+changes its rc.
 
-Director decisions 7 §18.3 (review-mx2 m3): the smoke script (`smoke.sh`, written by `.github/workflows/android.yml`)
+Review-mx2 m3: the smoke script (`smoke.sh`, written by `.github/workflows/android.yml`)
 counts the system ANR dialogs of another package that the e2e helper closed, and the rate («more than one run in
 three on a version») is read from the job summaries. Most red paths `exit 1` without `dump_failure`, so the line must
 come from the EXIT trap. Read as text (no YAML parser); the functions run under bash with a fake `adb`.
@@ -73,13 +74,13 @@ class ForeignAnrOnEveryExit(unittest.TestCase):
     def test_a_red_exit_writes_the_count_and_keeps_its_rc(self):
         rc, written = self.run_exit(3)
         self.assertEqual(rc, 3)
-        self.assertIn("system ANR dialogs of another package closed and the step retried (§18.3), API 35: 1", written)
+        self.assertIn("system ANR dialogs of another package closed and the step retried, API 35: 1", written)
 
     def test_a_green_exit_stays_green(self):
         # As the real green path runs it (review-mx3 m-d): foreign_anr_summary at the script's end, then the trap.
         rc, written = self.run_exit(0, before_exit="foreign_anr_summary")
         self.assertEqual(rc, 0)
-        self.assertEqual(written.count("§18.3"), 1)
+        self.assertEqual(written.count("system ANR dialogs of another package"), 1)
 
     def test_every_exit_trap_after_the_steps_start_runs_on_exit(self):
         # Each trap set once the log stream runs (the stream is restarted after the reboot) goes through on_exit.

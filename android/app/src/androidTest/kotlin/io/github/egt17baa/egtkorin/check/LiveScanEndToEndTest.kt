@@ -45,7 +45,7 @@ import java.io.RandomAccessFile
 import java.util.concurrent.FutureTask
 
 /**
- * «Escanear QR» with the camera, end to end (Plan 5c Task 24 Step 1c; director decisions-7 §87.2, §87.4): the
+ * «Escanear QR» with the camera, end to end (Plan 5c Task 24 Step 1c): the
  * permission granted, refused and refused for good, a row without a camera, what the `:scan` process holds, its death,
  * a camera another app has, and what is left behind. Reading a code through the lens is proven on a real phone only
  * (D1).
@@ -194,7 +194,7 @@ class LiveScanEndToEndTest {
 
     /**
      * No camera: either the button is not there, or its tap ends in the fallback sentence of a camera that cannot be
-     * opened, which offers the image (director §131.2: `NoCamera` too). Never a result. Which of the two is logged.
+     * opened, which offers the image (`NoCamera` too). Never a result. Which of the two is logged.
      */
     @Test
     fun no_camera_row_never_gives_a_result() {
@@ -225,7 +225,7 @@ class LiveScanEndToEndTest {
     fun camera_granted_reaches_the_capture_screen_in_scan() {
         val pid = openCapture()
         assertNotEquals("the capture is not in the app's main process", Process.myPid(), pid)
-        E2e.waitUntil("the camera opened by the capture (to the director if not, §87.4)", CheckUi.STEP_MS, diagnose = {
+        E2e.waitUntil("the camera opened by the capture (for review if not)", CheckUi.STEP_MS, diagnose = {
             E2e
                 .shell("dumpsys media.camera")
                 .lineSequence()
@@ -270,7 +270,7 @@ class LiveScanEndToEndTest {
 
     /**
      * `:scan` killed (declared) while it scans, with the filter on and the files watched. Android opens the capture
-     * again in a new process (`stateNotNeeded`, director §131.1): the main process, the filter, the VPN and the watch
+     * again in a new process (`stateNotNeeded`): the main process, the filter, the VPN and the watch
      * go on, nothing reached the checker from the dead process, and leaving the new capture says no code was read. With
      * the filter on, the watch runs in the filter's service (`WatchOwner.FILTER`), so that is the service looked at.
      */

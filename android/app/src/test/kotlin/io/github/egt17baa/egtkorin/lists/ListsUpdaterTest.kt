@@ -125,7 +125,7 @@ class ListsUpdaterTest {
 
     @Test
     fun unknown_kind_is_skipped_not_installed() {
-        // §99: an entry of a kind this version does not know is ignored whole, whatever its fields; never downloaded,
+        // An entry of a kind this version does not know is ignored whole, whatever its fields; never downloaded,
         // loaded or installed, and never one of the installed lists.
         val later =
             """{"id":"later","kind":"later","file":"later-0123456789abcdef.kfl","mirrors":[1],"meta":{"x":null}}"""
@@ -161,7 +161,7 @@ class ListsUpdaterTest {
         }
     }
 
-    /** Amendment 67, §72.1, FP-7: a manifest with `withheld` is read, never a [JsonException]. */
+    /** Amendment 67, FP-7: a manifest with `withheld` is read, never a [JsonException]. */
     @Test
     fun signed_manifest_accepts_withheld() {
         val ads = """{"kind":"ads","file":"${ads1.file}","sha256":"${ads1.sha256}","size":3}"""
@@ -355,7 +355,7 @@ class ListsUpdaterTest {
         assertDropped(withholdAgain())
     }
 
-    // FP-7 round 2 (director §121.3): a check of a kept copy that cannot finish now (storage, not a verdict) never puts
+    // FP-7 round 2: a check of a kept copy that cannot finish now (storage, not a verdict) never puts
     // an unverified copy to use. At a switch it installs nothing: the copy in use stays the one verified at its own
     // switch, and the next run verifies it again. The trust of the VPN restart is refused.
 
@@ -1168,7 +1168,7 @@ class ListsUpdaterTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.3): at a key change, a kept copy that cannot be checked now (storage, not a verdict)
+     * FP-7 round 2: at a key change, a kept copy that cannot be checked now (storage, not a verdict)
      * changes nothing: the pointer keeps the copy verified at its switch and the old fingerprint, so the next run
      * verifies it again with the keys of now, and keeps it only then.
      */

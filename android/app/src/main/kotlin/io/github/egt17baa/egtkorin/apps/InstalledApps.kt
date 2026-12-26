@@ -224,6 +224,15 @@ private const val SYSTEM_FLAGS = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.
 private fun AccessibilityServiceInfo.packageNameOrNull(): String? =
     resolveInfo?.serviceInfo?.packageName ?: ComponentName.unflattenFromString(id.orEmpty())?.packageName
 
+/**
+ * The permission that AppOps asks for to answer about another app, when that is what [e] says is missing: the CI counts
+ * these lines, and the log never has the text of an exception.
+ */
+private fun missingPermission(e: Exception): String =
+    if (e is SecurityException && APP_OPS_STATS in e.message.orEmpty()) ": no $APP_OPS_STATS" else ""
+
+private const val APP_OPS_STATS = "UPDATE_APP_OPS_STATS"
+
 /** One contained read: any failure is logged and gives null ("unknown"). */
 @Suppress("TooGenericExceptionCaught") // Any failure of one read is logged and gives "unknown" (null).
 private inline fun <T> read(
@@ -233,7 +242,7 @@ private inline fun <T> read(
     try {
         block()
     } catch (e: Exception) {
-        safeLog("installed apps: $what unreadable", e)
+        safeLog("installed apps: $what unreadable${missingPermission(e)}", e)
         null
     }
 

@@ -8,7 +8,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 
 /**
  * Where the file scan queue writes a file's row and, for a container, the entry hashes of the analysis it holds
- * (decisions-7 §6.3, route S), so a new list is matched with them without reading the file.
+ * (route S), so a new list is matched with them without reading the file.
  */
 interface FileRows {
     /**

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §79.3 (H-6, run 50573601147 on API 37.2: `nonutf8-nd` «not run: leftover» after
+"""H-6 (run 50573601147 on API 37.2: `nonutf8-nd` «not run: leftover» after
 `twin_first_cleanup by=root … said=unrooted`): realtime_matrix.sh's root_rm and as_root try `adb root` as oracle()
-does since §42.2 H-5, at most three tries 2 s apart, each one logged. The functions are taken from the script as they
+does, at most three tries 2 s apart, each one logged. The functions are taken from the script as they
 are and run against the stand-in `adb` of test_realtime_matrix_h42.py; one whole run checks that what as_root returns
 to its callers carries no log line."""
 import os

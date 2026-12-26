@@ -15,12 +15,12 @@ Reads the APK's merged (final) manifest with the pinned build-tools aapt2 and pa
   there: an extra or missing action, category or data element on a listed component fails too. A component
   without android:exported counts as exported if it has an intent filter. A provider is never allowed to be exported, even if listed.
   EgtKorin has no door for other apps or the network: this file is reviewed line by line.
-- the processes are pinned (Plan 5c Task 21b, director decisions-7 §87.2): besides the main one, only `:analyzer`
+- the processes are pinned (Plan 5c Task 21b): besides the main one, only `:analyzer`
   (exactly FileAnalyzerService, android:isolatedProcess=true) and `:scan` (exactly ScanCaptureActivity, explicitly
   not exported, no intent filter, excludeFromRecents=true); no other android:process value, none on <application>;
 - the uses-feature set is exactly the three camera features, each android:required=false (CAMERA would make
   `camera` and `camera.autofocus` required otherwise): a feature a library brings later fails until it is reviewed;
-- the library's own com.journeyapps.barcodescanner.CaptureActivity is not in the APK (§92.3), and no service has a
+- the library's own com.journeyapps.barcodescanner.CaptureActivity is not in the APK, and no service has a
   `camera` foregroundServiceType.
 Exit 0 on success, 1 on any failure (reasons on stderr). Standard library only.
 """

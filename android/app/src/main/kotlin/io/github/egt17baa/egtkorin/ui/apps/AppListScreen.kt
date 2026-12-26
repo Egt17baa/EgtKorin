@@ -77,7 +77,7 @@ private fun AppListRow(
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val details = rowDetails(row)
-    // Decisions-7 §9.3: the name first (a list is browsed by name), framed as a name, never heard as a statement.
+    // The name first (a list is browsed by name), framed as a name, never heard as a statement.
     val description = (listOf(stringResource(R.string.apps_label_named, row.label)) + details).joinToString(". ")
     Column(
         Modifier

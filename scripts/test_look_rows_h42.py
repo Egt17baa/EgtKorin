@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §42.1 and §42.2, the rows the harness lane adds or changes: §36.2 judged three times
+"""The rows the harness lane adds or changes: the stuck files judged three times
 (stuck-watched as before, stuck-renamed, stuck-restart), the reads through MediaStore (media-reads: a missing line is
 a harness red), and a lost log stream or a leftover folder as `not run`, never as a count or a pass."""
 import sys
@@ -33,7 +33,7 @@ class RowsTest(unittest.TestCase):
 
 
 class StuckRenamedTest(unittest.TestCase):
-    """§42.1: the files under `renamed/` are judged, no longer «predicted red»: every one proven stuck has a row that
+    """The files under `renamed/` are judged, no longer «predicted red»: every one proven stuck has a row that
     is not COMPLETE."""
 
     def row(self, line):
@@ -69,7 +69,7 @@ class StuckRenamedTest(unittest.TestCase):
 
 
 class StuckRestartTest(unittest.TestCase):
-    """§42.1, P-1: the same judgement over the rows a new EgtKorin process dumped after it started and passed."""
+    """P-1: the same judgement over the rows a new EgtKorin process dumped after it started and passed."""
 
     def row(self, old, new):
         return verdicts(all_green().replace(old, new))["stuck-restart"]
@@ -108,7 +108,7 @@ class StuckRestartTest(unittest.TestCase):
 
 
 class MediaReadsRowTest(unittest.TestCase):
-    """§42.2: the fact owed for step 2. A missing line is a harness red: every path asked has its answer."""
+    """The fact owed for step 2. A missing line is a harness red: every path asked has its answer."""
 
     def row(self, new):
         return verdicts(all_green().replace(READS, new))["media-reads"]
@@ -120,7 +120,7 @@ class MediaReadsRowTest(unittest.TestCase):
         self.assertIn("budget", r.reason)
 
     def test_nothing_asked_is_not_judged(self):
-        # Director decisions-7 §53.3, §57.3 H3: the row is never red; nothing asked is no fact, «not judged».
+        # The row is never red; nothing asked is no fact, «not judged».
         r = self.row("rt8 look stuck_watched media_reads=0 asked=0 match=0 reason=no_stuck_list")
         self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
         self.assertIn("no_stuck_list", r.reason)
@@ -139,7 +139,7 @@ class MediaReadsRowTest(unittest.TestCase):
 
 
 class LostStreamTest(unittest.TestCase):
-    """§42.2 H-3: a lost stream is `not_run reason=log_lost`; a case that could not start clean is `leftovers`."""
+    """A lost stream is `not_run reason=log_lost`; a case that could not start clean is `leftovers`."""
 
     def test_an_oracle_case_whose_stream_was_lost_is_not_run(self):
         for reason in ("log_lost", "leftovers"):
@@ -157,7 +157,7 @@ class LostStreamTest(unittest.TestCase):
 
 
 class OracleApartTest(unittest.TestCase):
-    """look_oracle.py: the stuck files under the apart folder get their own verdict (§42.1)."""
+    """look_oracle.py: the stuck files under the apart folder get their own verdict."""
 
     @staticmethod
     def line(rows):

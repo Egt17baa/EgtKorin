@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Fails unless every FileObserver of the app's process feeds the watch's one event counter (decisions-7 §30.4).
+"""Fails unless every FileObserver of the app's process feeds the watch's one event counter.
 
-The burst rule's reading (c) (decisions-7 §29, §33.1.2) holds only if the counter sees every event the process's one
+The burst rule's reading (c) holds only if the counter sees every event the process's one
 inotify descriptor delivers. So, in product code (android/app/src, every source set except test*/androidTest*;
 comments and string contents ignored):
 - `FileObserver(` (a construction, or a class extending it) appears exactly once, in files/FileWatcher.kt;
 - no alias of FileObserver (`import ... as`, a type alias, a `::FileObserver` reference);
 - `BurstCounter(` is constructed only in files/BurstCounter.kt (its one `process` counter);
 - FileWatcher's `burst` parameter defaults to `BurstCounter.process`, and no product code passes `burst =`;
-- the observer's mask (the `val mask =` just before the construction) includes `FileObserver.MODIFY` (§33.1).
+- the observer's mask (the `val mask =` just before the construction) includes `FileObserver.MODIFY`.
 Exit 0 if all hold, 1 otherwise (findings on stderr). Standard library only.
 """
 import argparse

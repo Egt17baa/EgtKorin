@@ -58,7 +58,7 @@ import java.util.UUID
  * by it) and the scan cursor those runs advance; a later test that needs them reads its own. CI's cap for the class is
  * 900 s.
  *
- * Each `FULL` run also records its foreground timeline ([ForegroundTimeline], director decisions 6 §2, Task 6d): it
+ * Each `FULL` run also records its foreground timeline ([ForegroundTimeline], Task 6d): it
  * is logged (`timeline` and `shape` lines, tagged with `-e e2eRunTag`) before the run's assertions, which it does not
  * change, and its shape is in the «passed» line. [full_scan_replaced_while_running_keeps_the_foreground] runs only
  * with `-e e2eForegroundReplace true` (CI's manual stress input).
@@ -180,7 +180,7 @@ class AppScanWorkerEndToEndTest {
     }
 
     /**
-     * The directed reproduction of director decisions 6 §2 step 6, run only by CI's manual stress input: a `FULL` run
+     * The directed reproduction, run only by CI's manual stress input: a `FULL` run
      * is replaced («Analizar ahora» again) as soon as it runs with its notification shown, [REPLACES] times, and the
      * last one runs to its end. The timeline covers every work. It fails on reading (ii) or (iii) only (service not
      * in the foreground while a work ran, or a notification left behind); (i) is logged in the shape.
@@ -220,7 +220,7 @@ class AppScanWorkerEndToEndTest {
         val mine = last.filter { it.state != WorkInfo.State.CANCELLED }
         assertEquals("one FULL work not replaced: ${describe(last)}", 1, mine.size)
         assertEquals("the last FULL work's end: ${describe(last)}", WorkInfo.State.SUCCEEDED, mine.single().state)
-        // Rules 1, 5 and 6 (director decisions 6 §3.2, §5) over every work; rules 2-4 are the class tests' (a replaced
+        // Rules 1, 5 and 6 over every work; rules 2-4 are the class tests' (a replaced
         // run may be cancelled before its flagged notification is seen).
         val faults = timeline.violations().filter { it.take(2) in setOf("R1", "R5", "R6") }
         assertTrue(
@@ -235,7 +235,7 @@ class AppScanWorkerEndToEndTest {
     /**
      * Starts `FULL` [REPLACES] times, each start replacing the run before it, and waits each time until the new work is
      * RUNNING with its own notification **and** its own foreground has been seen: its own FG3 service sample, and a
-     * later look that saw it RUNNING ([ForegroundTimeline.ownForegroundSeen], director decisions 6 §12). A work
+     * later look that saw it RUNNING ([ForegroundTimeline.ownForegroundSeen]). A work
      * replaced earlier (the look that shows its notification is stamped 5-40 ms before the post, and the service's FG3
      * sample may start after it) has only its pre-foreground samples, which no rule may count.
      */
@@ -281,7 +281,7 @@ class AppScanWorkerEndToEndTest {
     /**
      * Deletes every row of the app scan, starts `FULL` as «Analizar ahora» does and waits for it to end, recording its
      * foreground timeline and its memory; [during] sees the filter's state at each look. The foreground is asserted
-     * by the five rules of director decisions 6 §3.2 ([ForegroundRules]) over the timeline.
+     * by the five rules of [ForegroundRules] over the timeline.
      */
     private fun runFull(
         test: String,
@@ -327,7 +327,7 @@ class AppScanWorkerEndToEndTest {
         val end = mine.single().state
         assertEquals("the FULL work's end: ${describe(last)}\n${diagnostics()}", WorkInfo.State.SUCCEEDED, end)
         assertTrue("the FULL work was never seen RUNNING: ${describe(last)}", seenRunning)
-        // The five rules (director decisions 6 §3.2): the service in the foreground with id 3 at every sample; the
+        // The five rules: the service in the foreground with id 3 at every sample; the
         // flagged notification seen; a plain one only at the start, with the service foreground, for at most 2 s;
         // none after the flagged one; none 5 s after the end. They replace the check of the first notification seen.
         val violations = timeline.violations()
@@ -352,7 +352,7 @@ class AppScanWorkerEndToEndTest {
     }
 
     /**
-     * The on-device negative of rule 5 (director decisions 6 §3.2): after the run, the test itself (in the app's
+     * The on-device negative of rule 5: after the run, the test itself (in the app's
      * process) posts a plain notification with id 3, looks once more, and the rules must report it as left behind
      * (rule 5 only); then it is cancelled and gone before the next test.
      */
@@ -390,7 +390,7 @@ class AppScanWorkerEndToEndTest {
         }
     }
 
-    // ---- the foreground timeline (director decisions 6 §2) ----
+    // ---- the foreground timeline ----
 
     /**
      * One look: every `FULL` work and the id-3 notification, recorded in [timeline] with the time taken before the
@@ -433,7 +433,7 @@ class AppScanWorkerEndToEndTest {
             ?.let { "previous FULL ${it.key.short()} first seen finished ${startAt - it.value}ms before the enqueue" }
             ?: "no earlier FULL seen finished in this process"
 
-    /** Logs the run's memory (CI's memory table, director decisions 6 §3.3). */
+    /** Logs the run's memory (CI's memory table). */
     private fun logMemory(
         test: String,
         memory: MemorySampler,

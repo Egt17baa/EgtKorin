@@ -44,7 +44,7 @@ class FileWatchHost(
     private val prepare: suspend () -> Unit = {},
     private val recoveryQuietMs: Long = RECOVERY_QUIET_MS,
     private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
-    /** Its names read empty and still open are behind (director decisions-7 §28.1 step 1). */
+    /** Its names read empty and still open are behind. */
     private val looks: LookGate = LookGate.process,
 ) : WatchRun {
     private val lock = Any()
@@ -72,9 +72,9 @@ class FileWatchHost(
             behindState.value = true
             looping = true
         }
-        // Decisions-7 §31.2 (R-112): a batch the queue took and threw away unscanned is a loss, as a refused offer is.
+        // A batch the queue took and threw away unscanned is a loss, as a refused offer is.
         scope.launch { queue.losses.collect { loss(CAUSE_QUEUE_DROPPED) } }
-        // §40.1 (R-108): an arrival whose first look found the stored row's own file is a loss.
+        // An arrival whose first look found the stored row's own file is a loss.
         scope.launch { queue.unexplained.collect { loss(CAUSE_ARRIVAL) } }
         val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
@@ -82,7 +82,7 @@ class FileWatchHost(
             contained("prepare") { prepare() }
             recoverWhileAsked()
         }
-        // The watcher's own backstop (director decisions-7 §11, §15.5): a tick every minute of awake time re-walks the
+        // The watcher's own backstop: a tick every minute of awake time re-walks the
         // folders once a period passed since the last walk (by the monotonic clock, which counts deep sleep: the first
         // tick after a night asleep re-walks before it publishes), then publishes the coverage as it reads now, so a
         // re-walk that is not clean for two periods shows (never «Tiempo real»).
@@ -105,7 +105,7 @@ class FileWatchHost(
     private var backoffMs = 0L
 
     /**
-     * Under [lock]: every possible loss so far, counted here only (director decisions-7 §22.1; review NR3-2): the
+     * Under [lock]: every possible loss so far, counted here only (review NR3-2): the
      * debouncer's cap, an unreadable stamp, a refused offer, and whatever the watcher reports (an inotify burst, files
      * of a folder it did not hand on, a folder it watches only now). A recovery pass clears «behind» only if none came
      * after it started: one that came later may have lost files this pass listed before they were there. A folder walk
@@ -113,7 +113,7 @@ class FileWatchHost(
      */
     private var losses = 0L
 
-    /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
+    /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1). */
     override val changes: Flow<WatchCoverage>
         get() =
             combine(watcher.live, behindState) { c, b -> c.copy(behind = c.behind || b) }
@@ -159,7 +159,7 @@ class FileWatchHost(
 
     /**
      * A possible loss ([cause]): the watch is behind, so never complete, until a recovery scan that started after it
-     * has ended with nothing refused ([recoverWhileAsked], director decisions-7 §22.1).
+     * has ended with nothing refused ([recoverWhileAsked]).
      */
     fun loss(cause: String) {
         synchronized(lock) {
@@ -204,13 +204,13 @@ class FileWatchHost(
             }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
-            // Taken right before the scan starts (§22.1): a loss counted up to here, the walk's included, is covered.
+            // Taken right before the scan starts: a loss counted up to here, the walk's included, is covered.
             val (before, lossesBefore) = synchronized(lock) { refusals to losses }
             val result = contained("recovery") { recovery.run() }
             val wait =
                 synchronized(lock) {
                     // A pass that failed (null) or could not list a folder (unread) did not compare everything: tried
-                    // again like a refusal, never caught up (director decisions-7 §22.1).
+                    // again like a refusal, never caught up.
                     val refused = result == null || result.refused > 0 || result.unread > 0 || refusals != before
                     if (refused) {
                         backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
@@ -219,7 +219,7 @@ class FileWatchHost(
                         backoffMs = 0
                     }
                     // Caught up only when this pass offered everything, nothing was refused meanwhile, and no loss
-                    // came after this pass started (review NR3-2, §22.1: it may have listed too early).
+                    // came after this pass started (review NR3-2: it may have listed too early).
                     if (!refused && losses == lossesBefore) behindState.value = false
                     if (TestHooks.TRACING) {
                         TestHooks.trace(
@@ -281,7 +281,7 @@ class FileWatchHost(
          * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
          * [queue]. A file is first looked up a quiet time after its last `MODIFY`, or at its close; one created and
-         * never written is not looked up (director decisions-7 §33.1). Everything runs in a child of [parent], which
+         * never written is not looked up. Everything runs in a child of [parent], which
          * [stop] cancels. [fileObserver] and [mediaStore] are true in the app; the emulator tests turn one off to
          * measure the other alone.
          */
@@ -305,10 +305,10 @@ class FileWatchHost(
             looks: LookGate = LookGate.process,
             /** Whether an entry is a folder (a lookup); the tests' model of shared storage records each one. */
             isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
-            /** A listed entry's type by one `lstat` (§26.6); the tests' model records each one too. */
+            /** A listed entry's type by one `lstat`; the tests' model records each one too. */
             typeOf: (File) -> EntryType = FileStamps::entry,
             /**
-             * R-111 (§30.2.2): the inodes the process's inotify descriptors watch ([InotifyProbe.processInodes]), the
+             * The inodes the process's inotify descriptors watch ([InotifyProbe.processInodes]), the
              * walks' cross-check; used only with [fileObserver] (no observer, nothing to check).
              */
             kernelWatches: (() -> Set<Long>?)? = null,
@@ -354,7 +354,7 @@ class FileWatchHost(
                 )
             val observer =
                 DownloadsObserver(resolver, handler) {
-                    // §29.3: a MediaStore change names no folder: every folder waits X before a walk looks into it.
+                    // A MediaStore change names no folder: every folder waits X before a walk looks into it.
                     looks.anyEvent()
                     if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE)
                 }

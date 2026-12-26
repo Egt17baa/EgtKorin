@@ -86,7 +86,7 @@
     <string name="state_failed">The protection status could not be read.</string>
     <string name="module_status_not_ready">Not available yet</string>
     <string name="module_status_lists_not_current">Lists not up to date</string>
-    <!-- Plan 5c Task FP-7 (ModuleStatus.NoList): the card's status instead of «Activo» when the installed manifest names no list for it; counsel's text (lane L, L.2). -->
+    <!-- Plan 5c Task FP-7 (ModuleStatus.NoList): the card's status instead of «Activo» when the installed manifest names no list for it; counsel's text. -->
     <string name="module_status_no_list">No list available</string>
     <string name="module_malware_sites">Malware sites</string>
     <string name="open_settings">Settings</string>
@@ -292,7 +292,7 @@
     <string name="apps_action_accessibility_settings">Open accessibility settings</string>
     <string name="apps_action_uninstall">Uninstall</string>
     <string name="apps_uninstall_note">EgtKorin uninstalls nothing by itself: Android will ask you to confirm.</string>
-    <!-- Task 29, legal opinion C1 (Option A) and director decisions 6 §18: before the system's uninstall dialog of a
+    <!-- Task 29, legal opinion C1 (Option A): before the system's uninstall dialog of a
          known match. -->
     <string name="apps_uninstall_safety_title">Before you remove it</string>
     <string name="apps_uninstall_safety">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge. If you think someone installed it to watch you, bear in mind that they may notice that you uninstall it. In an emergency, call your local emergency number (112 in the EU). If you fear for your safety, before you uninstall it, ask for help from another device you trust and, with that help, decide how to change your passwords. Uninstalling it may erase evidence: if you are thinking of reporting it, first ask for advice on how to keep the evidence (for example, screenshots and the app\'s name). In Spain, 016 helps victims of violence against women: it is free and confidential, and its phone line is open 24 hours. It also answers on WhatsApp at 600 000 016 (messages only). Calls and messages may stay on the phone you use to make them. For cybersecurity questions, there is INCIBE\'s 017, every day from 8:00 to 23:00.</string>
@@ -399,17 +399,17 @@
     <string name="files_alert_details">See details</string>
     <string name="files_alert_quarantine">Move to quarantine</string>
     <string name="files_action_retry_move">Try again</string>
-    <!-- Archivos: por qué no se pudo mover (siempre con motivo; el archivo sigue en su sitio). -->
-    <string name="files_not_moved_sd_read_only">The SD card does not allow writing to it. The file is still where it was.</string>
-    <string name="files_not_moved_no_permission">The “All files access” permission is missing. The file is still where it was.</string>
+    <!-- Archivos: por qué no se pudo mover (siempre con motivo). -->
+    <string name="files_not_moved_sd_read_only">It could not be moved: the storage is read-only (this can happen with a locked SD card). EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_no_permission">It could not be moved: Android did not allow it. Check that EgtKorin has the “All files access” permission. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_provider_refused_delete">The app the file comes from does not allow deleting it, so it could not be moved. You can delete it from that app.</string>
-    <string name="files_not_moved_no_space">There is not enough space on the phone to move it. The file is still where it was.</string>
-    <string name="files_move_failed_other">It could not be moved. The file is still where it was.</string>
+    <string name="files_not_moved_no_space">It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_move_failed_other">It could not be moved. The file may still be where it was.</string>
     <!-- Archivos: qué hizo un «Mover a cuarentena», con el nombre del archivo. -->
     <string name="files_moved_named">«%1$s» is now in the quarantine.</string>
     <string name="files_moved_source_left_named">«%1$s» is in the quarantine, but it may also still be in the app it comes from. If it is still there and you want to delete it, do it from that app.</string>
-    <string name="files_not_moved_sd_read_only_named">«%1$s» could not be moved: the SD card does not allow writing to it. EgtKorin has not deleted it from where it was.</string>
-    <string name="files_not_moved_no_permission_named">«%1$s» could not be moved: the “All files access” permission is missing. EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_sd_read_only_named">«%1$s» could not be moved: the storage is read-only (this can happen with a locked SD card). EgtKorin has not deleted it from where it was.</string>
+    <string name="files_not_moved_no_permission_named">«%1$s» could not be moved: Android did not allow it. Check that EgtKorin has the “All files access” permission. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_no_space_named">«%1$s» could not be moved: there is not enough space on the phone. EgtKorin has not deleted it from where it was.</string>
     <string name="files_not_moved_source_named">«%1$s» could not be moved: EgtKorin cannot delete it from the app it comes from. If you want to delete it, do it from that app.</string>
     <string name="files_not_moved_other_named">«%1$s» could not be moved to the quarantine. EgtKorin has not deleted it from where it was.</string>
@@ -417,7 +417,7 @@
     <string name="files_move_unknown_named">EgtKorin could not confirm whether «%1$s» was moved. Look in the quarantine; if it is not there, it may still be where it was.</string>
     <string name="files_late_move_title">About a file you asked to move earlier</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
-    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder and, if they exist on the phone, a few messaging document folders; Android may delay the 15-minute check. Even in real time, in a few uncommon cases a new or changed file waits until that check; and if Android closes EgtKorin, nothing is watched until it starts again, even if its notification is still showing. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. EgtKorin cannot see inside the private folders of other apps. For some formats (RAR, 7z, tar, gzip and old Office documents) and for files larger than 256 MB, only the hash and the name are checked; for files larger than 4 GB, only the name. Files larger than 256 MB that you choose or share yourself are not scanned. Watching and the full scan do not look at files with a temporary download name (such as .crdownload, .part, .partial, .download or .tmp) until they have their final name, nor at files in Android\'s trash.</string>
+    <string name="files_honest_limit">EgtKorin only recognises files that are already in its known-malware list and applies a few risk rules. A new file can be dangerous even if it does not show up here. Watching, in real time or every 15 minutes, only covers the Downloads folder and, if they exist on the phone, a few messaging document folders; Android may delay the 15-minute check. Even in real time, in a few uncommon cases a new or changed file waits until that check; and if Android closes EgtKorin, nothing is watched until it starts again, even if its notification is still showing. Your other files are checked by the full scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. EgtKorin cannot see inside the private folders of other apps. For some formats (RAR, 7z, tar, gzip and old Office documents) and for files larger than 256 MB, only the hash and the name are checked; for files larger than 4 GB, only the name. Files larger than 256 MB that you choose or share yourself are not scanned. Watching and the full scan do not look at files with a temporary download name (such as .crdownload, .part, .partial, .download or .tmp) for as long as they keep it, nor at files in Android\'s trash.</string>
     <string name="files_pdf_limit">In a PDF, EgtKorin only looks for JavaScript outside the compressed parts of the file.</string>
     <string name="files_access_explainer">To watch your downloads and examine your files, Android asks for the “All files access” permission. EgtKorin uses it only to read the files; to move to its quarantine, by itself, one that matches the known-malware list; to move a risky file there when you ask it to; and to put back in its folder what you restore. You can restore anything that is moved. It never deletes a file of yours without your confirmation. Everything happens on your phone: no file, name or result leaves it. You can withdraw the permission at any time in Android\'s settings. Without it you can only use “Analyse file” and “Share with EgtKorin” with the files you choose.</string>
     <string name="files_tab">Files</string>
@@ -541,8 +541,8 @@
     <string name="files_action_view_quarantine">See it in the quarantine</string>
     <string name="quarantine_empty">The quarantine is empty.</string>
     <plurals name="quarantine_unfinished">
-        <item quantity="one">EgtKorin has %1$d file with an unfinished operation. It will try again when you open this screen again.</item>
-        <item quantity="other">EgtKorin has %1$d files with an unfinished operation. It will try again when you open this screen again.</item>
+        <item quantity="one">There is %1$d unfinished quarantine operation. Its file may not appear in the list. EgtKorin will try to settle it when you open this screen again.</item>
+        <item quantity="other">There are %1$d unfinished quarantine operations. Their files may not appear in the list. EgtKorin will try to settle them when you open this screen again.</item>
     </plurals>
     <string name="quarantine_unreadable">The quarantine could not be read; trying again.</string>
     <string name="quarantine_item_folder">From: %1$s</string>
@@ -555,7 +555,7 @@
     <string name="quarantine_deleted_named">«%1$s» has been deleted from the quarantine.</string>
     <string name="quarantine_delete_failed_named">«%1$s» could not be deleted. If it is still in the quarantine, try again; if the phone is low on space, free some first.</string>
     <string name="quarantine_delete_unknown_named">EgtKorin could not confirm whether «%1$s» was deleted. If it is still in the quarantine, try again.</string>
-    <string name="quarantine_restore_unknown_named">EgtKorin could not confirm whether «%1$s» was restored. Look in the quarantine: if it is still there, try again; if it is not, look for it in the destination folder.</string>
+    <string name="quarantine_restore_unknown_named">EgtKorin could not confirm whether «%1$s» was restored. Look in the quarantine: if it is still there, try again; if it does not appear, it may be in the destination folder.</string>
     <string name="quarantine_kept_folder_unavailable">Not restored: the original folder is not available. The file stays in the quarantine.</string>
     <string name="quarantine_kept_no_permission">Not restored: EgtKorin has no access to the original folder. The file stays in the quarantine.</string>
     <string name="quarantine_kept_names_exhausted">Not restored: no free name was found in the folder. The file stays in the quarantine.</string>
@@ -567,9 +567,17 @@
         <item quantity="one">EgtKorin did not finish moving a file to the quarantine. When it checked, the file was still in its place: %2$s.</item>
         <item quantity="other">EgtKorin did not finish moving %1$d files to the quarantine. When it checked, the files were still in their place: %2$s.</item>
     </plurals>
+    <plurals name="quarantine_original_maybe_left">
+        <item quantity="one">EgtKorin put in the quarantine a copy of a file you asked to move, but could not confirm that the original was deleted: %2$s. It may still be in the app you chose or received it from. Look for it there and, if it is still there, do not open it; if you want to delete it, do it from that app.</item>
+        <item quantity="other">EgtKorin put in the quarantine copies of %1$d files you asked to move, but could not confirm that the originals were deleted: %2$s. They may still be in the apps you chose or received them from. Look for them there and, if they are still there, do not open them; if you want to delete them, do it from those apps.</item>
+    </plurals>
+    <plurals name="quarantine_not_moved_after_close">
+        <item quantity="one">EgtKorin did not move to the quarantine a file you asked to move: %2$s. It may still be in the app you chose or received it from. If it is still there, do not open it; if you want to delete it, do it from that app.</item>
+        <item quantity="other">EgtKorin did not move to the quarantine %1$d files you asked to move: %2$s. They may still be in the apps you chose or received them from. If they are still there, do not open them; if you want to delete them, do it from those apps.</item>
+    </plurals>
     <plurals name="quarantine_save_as_left_behind">
-        <item quantity="one">A restore did not finish. A copy, perhaps incomplete, that EgtKorin could not check or delete may have been left in the destination folder: %2$s. Do not open it. If you have not saved anything of yours in it, delete it from that folder.</item>
-        <item quantity="other">%1$d restores did not finish. Copies, perhaps incomplete, that EgtKorin could not check or delete may have been left in the destination folders: %2$s. Do not open them. If you have not saved anything of yours in them, delete them from those folders.</item>
+        <item quantity="one">A restore may not have finished, and may have left in the destination folder a copy, perhaps incomplete, that EgtKorin cannot confirm as deleted: %2$s. Do not open it. If it is not another file of yours with that name, and you have not saved anything in it, delete it from that folder.</item>
+        <item quantity="other">%1$d restores may not have finished, and may have left in the destination folders copies, perhaps incomplete, that EgtKorin cannot confirm as deleted: %2$s. Do not open them. If they are not other files of yours with those names, and you have not saved anything in them, delete them from those folders.</item>
     </plurals>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
@@ -726,6 +734,6 @@
     <string name="check_qr_unavailable">The QR code cannot be read right now. Try again in a moment.</string>
     <string name="check_qr_busy">The QR code could not be read now because EgtKorin is analysing a file. Try again in a moment.</string>
     <string name="check_qr_photo_tips">To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections.</string>
-    <!-- Plan 5c Tasks FP-7 and 22 (amendment 66, §94.1; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (lane L, L.2; Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
+    <!-- Plan 5c Tasks FP-7 and 22 (amendment 66; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">No list available: %1$s</string>
 </resources>

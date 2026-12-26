@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A failing analyzer on apps (director decisions 5 §2, Minor 8): three failures in a row stop step 2 for the pass,
+ * A failing analyzer on apps (Minor 8): three failures in a row stop step 2 for the pass,
  * and only a new analyzer version retries the apps it left incomplete. Verdicts and alerts never change.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -178,7 +178,7 @@ class AppScannerAnalyzerFailuresTest : AppScannerFixture() {
             assertEquals(1, cursor.state.value.analyzerVersion)
         }
 
-    // ---- director decisions 6 §1: the version is recorded and the stop cleared only after a healthy full pass ----
+    // ---- The version is recorded and the stop cleared only after a healthy full pass ----
 
     @Test
     fun retried_row_that_meets_an_unavailable_analyzer_keeps_its_retry() =

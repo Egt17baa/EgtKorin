@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §42.2 and §42.3, realtime_matrix.sh run whole against a stand-in `adb` that plays a device:
+"""realtime_matrix.sh run whole against a stand-in `adb` that plays a device:
 the look cases' folders (named by the script, always deleted, leftovers said), a lost log stream, `adb root` retried,
-the positive control repeated once, §36.2 judged again after a restart and for `renamed/`, the reads through
-MediaStore asked from inside an app, and row 9's logs (R-116)."""
+the positive control repeated once, the stuck files judged again after a restart and for `renamed/`, the reads through
+MediaStore asked from inside an app, and row 9's logs."""
 import os
 import re
 import subprocess
@@ -48,7 +48,7 @@ def files(d):
         two = [(f"{d}/two/p-0.txt", "frozen" if os.environ.get("FAKE_FROZEN") else False), (f"{d}/two/p-1.txt", False)]
         return [(f"{d}/f-{i}.txt", i < n) for i in range(3)] + two
     if "stuck_watched" in d:
-        # §57.3 H2 (FAKE_NO_STUCK): the view healed before the listing (37.x, H-B), nothing reads empty.
+        # FAKE_NO_STUCK: the view healed before the listing (37.x, H-B), nothing reads empty.
         stuck = not os.environ.get("FAKE_NO_STUCK")
         return [(f"{d}/f-0.txt", stuck), (f"{d}/f-1.txt", stuck), (f"{d}/renamed/f-9.txt", stuck),
                 (f"{d}/f-2.txt", False)]
@@ -62,7 +62,7 @@ def outcome(case, pid):
                 "rows=4 complete_empty=1")
     return ""
 def nonutf8_end(pid, phase):
-    """§57.3 H4: the twin-first run ends with its fields; the main run with the judged line (its twin-first fields as
+    """The twin-first run ends with its fields; the main run with the judged line (its twin-first fields as
     the script handed them, `-e e2eLookFirst`)."""
     if phase == "twin_first":
         return (f"rt8 look nonutf8 twin_first_done twin_first=written first_triggers=file-observer "
@@ -115,7 +115,7 @@ elif line == "shell id -u": print(0 if (fake / "rooted").exists() else 2000)
 elif line == "devices": print("List of devices attached\nemulator-5554\tdevice")
 elif "egtkorin-nonutf8-" in line and "printf" in line: print("refused: x left=0")
 elif args[:1] == ["shell"] and "echo \"left=" in line and "/data/media/0/" in line:
-    # §57.3 H4: what root sees of the twin-first folder after removing it (FAKE_TWIN_LEFT: an entry is still there).
+    # What root sees of the twin-first folder after removing it (FAKE_TWIN_LEFT: an entry is still there).
     print("left=1 dir=yes" if os.environ.get("FAKE_TWIN_LEFT") else "left=0 dir=no")
 elif line.startswith("shell am force-stop"): (fake / "stopped").write_text("1")
 elif line.startswith("shell am start"): (fake / "stopped").unlink(missing_ok=True)
@@ -141,7 +141,7 @@ elif "am instrument" in line:
         run = f" run={run_of(read('nonutf8-phase'))}" if case == "nonutf8" else ""
         print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}{run}")
         if os.environ.get("FAKE_COUNT_ROWS"):
-            # §57.3 H1: the rows the case dumped, as it logs them (FAKE_COUNT_WRONG: the cases whose count is off).
+            # The rows the case dumped, as it logs them (FAKE_COUNT_WRONG: the cases whose count is off).
             n = sum(1 for ln in read("rows-" + case).splitlines() if ln.startswith("row "))
             print(f"\nrt8 look rows_dumped rows={n + 2 if case in env('FAKE_COUNT_WRONG') else n}")
         if outcome(case, pid): print("\n" + outcome(case, pid))
@@ -300,7 +300,7 @@ class WholeRunTest(unittest.TestCase):
         self.assertEqual(2, sum(1 for c in self.calls if "--method looked_burst" in c))
 
     def test_stuck_files_are_judged_again_by_a_new_process_and_under_renamed(self):
-        """§42.1: P-1 as the fake device plays it (a stuck file's row COMPLETE with size 0 after the restart) is red
+        """P-1 as the fake device plays it (a stuck file's row COMPLETE with size 0 after the restart) is red
         in `stuck-restart` while the first judgement and `renamed/` are green."""
         watched = next(ln for ln in self.look.splitlines() if ln.startswith("look case=stuck_watched config=both f"))
         self.assertIn("stuck=3 stuck_judged=2 stuck_complete=0", watched)
@@ -351,7 +351,7 @@ class WholeRunTest(unittest.TestCase):
         self.assertIn("LookOracleTest row=frozen-prefix result=pass", self.out["rows.txt"])
 
     def test_the_twin_case_runs_clean_and_reads_its_pid_without_run_as(self):
-        """§42.4: no case folder is left before the non-UTF-8 case, so twin-first can be judged on 35."""
+        """No case folder is left before the non-UTF-8 case, so twin-first can be judged on 35."""
         probe = next(ln for ln in self.look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
         self.assertRegex(probe, r"pid_before=(\d+) pid_after=\1 .* log_lost=no ")
         self.assertIn("rt8 look deleted case=nonutf8 config=both dir=Download/egtkorin-look-nonutf8-7 left=no",
@@ -371,7 +371,7 @@ class WholeRunTest(unittest.TestCase):
         self.assertNotIn("log_lost", row)
 
     def test_row_9_logs_what_r116_needs(self):
-        """§42.3: the pid at each poll, the services dump, the system and events buffers after the kill, how many
+        """The pid at each poll, the services dump, the system and events buffers after the kill, how many
         stops came before, and whether the watch's notification was still shown."""
         polls = self.out["row9-polls.txt"]
         self.assertRegex(polls, r"row 9 on API 34: main_pid=411 stops_before=\d+ notification_before=yes")
@@ -508,7 +508,7 @@ class StickyLeftoverTest(unittest.TestCase):
 
 class MissingMediaAnswerTest(unittest.TestCase):
     def test_a_path_with_no_answer_is_said_and_the_row_is_red(self):
-        """§42.2: a missing line is a harness red."""
+        """A missing line is a harness red."""
         look, _, out = run(env={"FAKE_MEDIA_DROP": "1"},
                            files={"rows-stuck_watched": STUCK_ROWS, "rows-stuck_restart": STUCK_ROWS})
         self.assertRegex(look, r"rt8 look stuck_watched media_read path=\S+/f-1.txt row=FAILED where=judged "
@@ -555,7 +555,7 @@ class ReviewH42RunTest(unittest.TestCase):
 
     def test_i1_only_an_answer_with_no_error_and_a_cursor_counts(self):
         reads = [ln for ln in self.look.splitlines() if ln.startswith("rt8 look stuck_watched media_read path=")]
-        # §44.5 (n-4): an error after the row was found is `read_failed`, a fact with the control passing.
+        # N-4: an error after the row was found is `read_failed`, a fact with the control passing.
         self.assertTrue(reads[0].endswith(" answer=read_failed"), reads[0])
         self.assertTrue(reads[1].endswith(" answer=no_cursor"), reads[1])
         self.assertTrue(reads[2].endswith(" answer=ok"), reads[2])

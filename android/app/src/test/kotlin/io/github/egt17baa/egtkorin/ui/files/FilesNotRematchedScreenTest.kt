@@ -24,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * GAP-2 (director decisions-7 §48.2): a «Sin coincidencias» compared with another hash list than the one installed
+ * GAP-2: a «Sin coincidencias» compared with another hash list than the one installed
  * now (`NOT_REMATCHED`) is never titled nor counted «Sin coincidencias» in the Files tab, with the existing texts only.
  */
 @RunWith(RobolectricTestRunner::class)

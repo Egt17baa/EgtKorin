@@ -170,7 +170,7 @@ internal fun PickedResultRoute(
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate))
+    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate, vm::seen))
 }
 
 /**

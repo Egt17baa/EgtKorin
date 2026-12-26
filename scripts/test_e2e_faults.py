@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests for e2e_faults.py (Task 6d, Task 7; director decisions 6 §4, §5 n-1 to n-3): made-up log excerpts in the
+"""Tests for e2e_faults.py (Task 6d, Task 7): made-up log excerpts in the
 formats of AOSP's AndroidRuntime, libc, debuggerd, tombstoned, ActivityManager (and its event log), lmkd and the
 kernel low-memory killer."""
 import io
@@ -218,7 +218,7 @@ class Kinds(unittest.TestCase):
 
 
 class NamedLines(unittest.TestCase):
-    """Director decisions 6 §13 (replaces n-1's «reused pid ⇒ red» pin): a fault line that names its process is
+    """Replaces n-1's «reused pid ⇒ red» pin: a fault line that names its process is
     attributed by the name. The lines are those of push run 48846651633 (API 37.2): the image's UWB HAL
     (`android.hardwar`) crash-looping on pids that had been the analyzer's, and the declared analyzer crash
     (`AnalyzerService`, the last 15 characters of the isolated analyzer's name)."""
@@ -238,7 +238,7 @@ class NamedLines(unittest.TestCase):
         self.assertVerdict(ef.GREEN, run(added))
 
     def test_tombstone_paired_with_a_foreign_crash_on_our_old_pid_is_not_ours(self):
-        # Director decisions 6 §18 (replaces review of 27+28 m1's pin for tombstoned's line): tombstoned's line takes
+        # Replaces review of 27+28 m1's pin for tombstoned's line: tombstoned's line takes
         # the name of its crash's header. The real order (37.2): libc's line, tombstoned's, then debuggerd's header.
         added = [line(1, self.UWB_FATAL % (ANALYZER, ANALYZER)),
                  line(2, "I tombstoned: received crash request for pid %s" % ANALYZER),
@@ -347,7 +347,7 @@ class NamedLines(unittest.TestCase):
 
 
 class TombstonedPairing(unittest.TestCase):
-    """Director decisions 6 §18: tombstoned's «received crash request for pid N» is attributed by debuggerd's header of
+    """Tombstoned's «received crash request for pid N» is attributed by debuggerd's header of
     the same crash, which comes after it (Task 29 review m1), N being that crash's pid or one of its thread ids; with no
     such header it keeps the pid rule. The lines are those of run 48910483970 (API 34 and 37.2), with this file's pids."""
     TOMB = "I tombstoned: received crash request for pid %s"
@@ -444,7 +444,7 @@ class TombstonedPairing(unittest.TestCase):
 
 
 class KillReasons(unittest.TestCase):
-    """Task 7 review m5 (director decisions 6 §14): only a listed ActivityManager reason explains a death."""
+    """Task 7 review m5: only a listed ActivityManager reason explains a death."""
 
     def assertVerdict(self, want, result):
         verdict, report = result
@@ -713,7 +713,7 @@ class Stream(unittest.TestCase):
 
 
 class CostWarning(unittest.TestCase):
-    """Director decisions 6 §17: warn only above 10 s in a step, or above 10 % of a step longer than 60 s."""
+    """Warn only above 10 s in a step, or above 10 % of a step longer than 60 s."""
 
     def test_rule(self):
         for check, step, want in (

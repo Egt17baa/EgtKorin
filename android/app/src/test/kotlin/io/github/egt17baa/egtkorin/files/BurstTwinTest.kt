@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §33.1.2, reading (c) of §29: the kernel merges an event identical to the last unread one in
+ * Reading (c): the kernel merges an event identical to the last unread one in
  * its queue, so two identical events delivered one after the other prove the queue was empty when the second was
  * queued, and a drained full queue never holds them. The burst rule counts such a twin once: one download (thousands
  * of `MODIFY` of one name) is not a burst; two files written in turn still count; one counter, fed by every observer.
@@ -97,7 +97,7 @@ class BurstTwinTest {
         assertEquals(1, losses)
     }
 
-    /** §30.4: every observer feeds the one counter: an event of another watcher between two twins breaks the pair. */
+    /** Every observer feeds the one counter: an event of another watcher between two twins breaks the pair. */
     @Test
     fun an_event_of_another_watcher_between_twins_breaks_them() {
         val shared = BurstCounter()

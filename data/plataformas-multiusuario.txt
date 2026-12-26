@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# EgtKorin own list: multi-tenant platforms (false-positive control of the channel build only, decisions-7 §66.2).
+# EgtKorin own list: multi-tenant platforms (false-positive control of the channel build only).
 # Build only: never an app asset, and it never changes the checker's hosting «Caution».
 # Written by the project: each line is a platform whose subdomains belong to different customers, as the platform's
 # own page shows (documentation, terms or product page; never another list), with that page and the date it was read.
 # Each line is the narrowest name whose children are tenants. In doubt, a candidate stays out: a wrong line takes a
 # company's subdomains out of the popularity rule. No wildcard line.
 # A name the PSL already lists needs no line (R(E) already uses the PSL). Links to customers' sites without a
-# sentence on the operator's page are not proof (decisions-7 §104.1).
+# sentence on the operator's page are not proof.
 # Format: three fields separated by a tab: apex, URL of the platform's own page, YYYY-MM-DD.
 anondns.net	https://anondns.net/	2026-12-20
 b-cdn.net	https://support.bunny.net/hc/en-us/articles/207790269-How-to-create-your-first-Pull-Zone	2026-12-20

@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review NR3-2 (director decisions-7 §15.3; the reviewer's `ReviewRaceTest`): a debouncer overflow while a recovery
+ * Review NR3-2 (the reviewer's `ReviewRaceTest`): a debouncer overflow while a recovery
  * pass runs, after that pass listed the folder. That pass cannot have offered the dropped files, so it must not clear
  * «behind»: until a pass that started after the overflow has offered them, the watch never reads complete and caught
  * up.

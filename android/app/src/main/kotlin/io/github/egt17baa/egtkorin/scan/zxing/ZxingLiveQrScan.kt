@@ -12,7 +12,7 @@ import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.scan.liveQrResultOf
 
 /**
- * The live scan behind [LiveQrScan] (Plan 5c Task 21b, design A of decisions-7 §92.2): an explicit intent to
+ * The live scan behind [LiveQrScan] (Plan 5c Task 21b, design A): an explicit intent to
  * [ScanCaptureActivity] with no extras (the activity builds its own options and reads none), and a result read by
  * [liveQrResultOf] only. Neither the library's `ScanOptions` nor its `ScanContract`/`ScanIntentResult` is used.
  */

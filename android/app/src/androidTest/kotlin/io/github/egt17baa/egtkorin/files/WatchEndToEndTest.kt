@@ -69,7 +69,7 @@ import java.io.File
  * (`printf … > /sdcard/Download/<name>`). The debug build's flags ([io.github.egt17baa.egtkorin.TestHooks.flag])
  * leave one trigger alone (`watch-only-file-observer`, `watch-only-media-store`; read when the watch's host is made)
  * or force «no real time» (`force-no-realtime`), or allow real time on an SDK that [RealtimeSupport] does not list
- * yet (`force-realtime`, so that it can be measured; director decisions 6 §14). Both are read when the process makes
+ * yet (`force-realtime`, so that it can be measured). Both are read when the process makes
  * its watch coordinator, so CI arms them with `run-as` before the run; `force-no-realtime` wins.
  *
  * CI gives the app «Acceso a todos los archivos» and `POST_NOTIFICATIONS` before the runs and installs the decoy
@@ -130,7 +130,7 @@ class WatchEndToEndTest {
 
     /**
      * `FileObserver` alone: the shell's write in `Download` reaches the queue within 30 s (logged either way). On an
-     * SDK in [RealtimeSupport.MEASURED_SDKS] it must, on every run (director decisions 6 §15: a hard assertion, one
+     * SDK in [RealtimeSupport.MEASURED_SDKS] it must, on every run (a hard assertion, one
      * miss is red); on any other the measurement is logged.
      */
     @Test
@@ -149,7 +149,7 @@ class WatchEndToEndTest {
 
     /**
      * The MediaStore observer alone (a recovery scan on its change), on the shell's write: a measurement, logged and
-     * never asserted (director decisions 6 §15: a shell write does not go through MediaStore, so this times the
+     * never asserted (a shell write does not go through MediaStore, so this times the
      * indexer, not our observer; it gates nothing and says nothing of «Tiempo real»).
      */
     @Test
@@ -162,9 +162,9 @@ class WatchEndToEndTest {
     private fun listed(): Boolean = Build.VERSION.SDK_INT in RealtimeSupport.MEASURED_SDKS
 
     /**
-     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay», director decisions 6 §14 (I4, I5) and §15:
+     * Spec §5.4 «Nunca se dice Tiempo real si no lo hay» (I4, I5):
      * [RealtimeSupport.MEASURED_SDKS] holds this SDK exactly when the `FileObserver` trigger saw the write. Fails both
-     * ways: listed but not seen (to the director), and seen but not listed (the SDK to add, from several runs).
+     * ways: listed but not seen (for review), and seen but not listed (the SDK to add, from several runs).
      */
     @Test
     fun unsupported_versions_match_measurements() {
@@ -177,7 +177,7 @@ class WatchEndToEndTest {
     }
 
     /**
-     * Task 17+18 (director decisions 6 §14): on shared storage (FUSE), a file given a known modification time reads it
+     * Task 17+18: on shared storage (FUSE), a file given a known modification time reads it
      * back through the watch's own `stat` ([FileStamps.read]: `st_mtim` to the millisecond), and its size.
      */
     @Test
@@ -507,7 +507,7 @@ class WatchEndToEndTest {
     }
 
     /**
-     * Phase `sticky-check` (Task 19, director decisions 6 §14): CI started the app with the module on, real time and
+     * Phase `sticky-check` (Task 19): CI started the app with the module on, real time and
      * the filter off (`boot-prepare`'s settings), saw `FileWatchService` in the foreground, declared a `kill` of `main`
      * and killed the main process (`kill -9`), then read whether the service came back in a new process before this
      * run (`-e e2eStickyService running|absent`, `-e e2eStickySeconds`).

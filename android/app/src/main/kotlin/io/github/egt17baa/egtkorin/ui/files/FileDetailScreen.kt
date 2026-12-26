@@ -73,6 +73,7 @@ fun FileDetailScreen(
         val moved = (state.shownOutcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
+        item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
     }
 }
 
@@ -80,21 +81,21 @@ fun FileDetailScreen(
 private fun Details(
     row: FileScanResultEntity,
     trackers: Map<String, TrackerInfo>?,
-    /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read (decisions-7 §19.3). */
+    /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read. */
     pendingAgain: Boolean,
     /** `generated_at` of the hash list installed now; null: none, or unknown. */
     hashListAt: Long?,
     /** The installed hash list's sources, named by a known match's sentence of that generation (Tasks 23b, M-4). */
     hashSources: HashSources,
 ) {
-    // [FileTexts.notRematched] (GAP-2, §48.2): not «Sin coincidencias» nor its note; the existing text that files have
+    // [FileTexts.notRematched] (GAP-2): not «Sin coincidencias» nor its note; the existing text that files have
     // not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
     val notRematched = FileTexts.notRematched(row, hashListAt)
     // No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2).
     val noHashList = hashListAt == null
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
-    // Decisions-7 §43.4 (D-4): a file read empty has its own title and says what was read under it, never under
+    // D-4: a file read empty has its own title and says what was read under it, never under
     // «Lo que no se pudo ver» with the failures.
     val readEmpty = FileLimits.readEmpty(row)
     GlassCard(level = GlassLevel.Medium) {

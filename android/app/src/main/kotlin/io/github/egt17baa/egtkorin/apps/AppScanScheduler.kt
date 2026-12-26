@@ -38,7 +38,7 @@ enum class FirstScan {
  * Schedules [AppScanWorker] (spec Plan 5a §11 bis). Only the `AppGraph` observer calls [enable] and [disable];
  * «Pausar», «Reanudar» and «Analizar ahora» go through `AppGraph.pauseAppScan()` and `AppGraph.resumeAppScan()` only.
  *
- * No constraint on any work (director decisions 4, M4): the periodic run is the only detector with the filter off.
+ * No constraint on any work (M4): the periodic run is the only detector with the filter off.
  * The backoff is WorkManager's default (exponential from 30 s, at most 5 h) and there is no retry cap: `FULL` owns the
  * first pass, so it must finish, be paused or stay enqueued, never end in `Result.failure()`.
  */

@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Decisions-7 §23.1: the card's line about the last complete pass says «Sin coincidencias» only when the module
+ * The card's line about the last complete pass says «Sin coincidencias» only when the module
  * protects now (no gap of any kind) and that pass ran at the current, known analyzer version; otherwise it gives the
  * date and the count, and no positive word.
  */
@@ -67,7 +67,7 @@ class FilesCardFullScanTest {
     }
 
     /**
-     * Decisions-7 §43.3 (I-3): while files read empty are stored, the card never adds the bare «Sin coincidencias»:
+     * I-3: while files read empty are stored, the card never adds the bare «Sin coincidencias»:
      * it says what the word covers and how many files were read empty. With none stored, the bare word is back.
      */
     @Test

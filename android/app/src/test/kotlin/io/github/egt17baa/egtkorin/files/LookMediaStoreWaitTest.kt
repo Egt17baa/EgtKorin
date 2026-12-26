@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Re-review 2 of look, m-2 (director decisions-7 §29.3): a MediaStore change names no folder, so every folder waits X
+ * Re-review 2 of look, m-2: a MediaStore change names no folder, so every folder waits X
  * after it before a walk looks into it, even one whose date says it is quiet. Through the host as the app wires it
  * (the `DownloadsObserver` callback): red with `looks.anyEvent()` removed from it (G12).
  */

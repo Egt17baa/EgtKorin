@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Plan 5c Task 19: the link checker's texts, as counsel read them (spec §2.4, §2.5, §4, §11 bis; director §102). They
+ * Plan 5c Task 19: the link checker's texts, as counsel read them (spec §2.4, §2.5, §4, §11 bis). They
  * never accuse or reassure, there is one for every code the engine can send, and they exist in English and Spanish.
  */
 class CheckStringsTest {
@@ -139,7 +139,7 @@ class CheckStringsTest {
         assertTrue(english, "does not open the link" in english && "does not keep what you" in english)
     }
 
-    /** §63.2: an incomplete «Precaución» says so in its own heading, never «Precaución» alone. */
+    /** An incomplete «Precaución» says so in its own heading, never «Precaución» alone. */
     @Test
     fun caution_incomplete_heading_says_not_fully_checked() {
         assertTrue("No se pudo comprobar del todo" in all("values-es").getValue("check_level_caution_incomplete"))
@@ -147,7 +147,7 @@ class CheckStringsTest {
         assertEquals("No se pudo comprobar del todo", all("values-es")["check_level_unchecked"])
     }
 
-    /** §63.5.1: a host where anyone can publish pages has its own text, which judges no platform. */
+    /** A host where anyone can publish pages has its own text, which judges no platform. */
     @Test
     fun user_content_host_text_present() {
         assertTrue("cualquiera puede publicar" in all("values-es").getValue("check_signal_user_content_host"))
@@ -172,7 +172,7 @@ class CheckStringsTest {
         }
     }
 
-    /** Amendment 73 (§93): the message signal texts name no brand or body; the name only comes as `%1$s`. */
+    /** Amendment 73: the message signal texts name no brand or body; the name only comes as `%1$s`. */
     @Test
     fun message_signal_texts_name_no_brand() {
         val brands = MiniJson.parse(File("../../data/marcas.json").readText()) as Map<*, *>
@@ -193,7 +193,7 @@ class CheckStringsTest {
         }
     }
 
-    /** §94.3: «Peligro» says source and date, and has a form with the date alone (never an invented source). */
+    /** «Peligro» says source and date, and has a form with the date alone (never an invented source). */
     @Test
     fun list_sources_texts_present() {
         for (dir in languages) {
@@ -204,7 +204,7 @@ class CheckStringsTest {
     }
 
     /**
-     * §94.4: the scope of today's phishing list, with the comment that pins the phishing source ids right before it
+     * The scope of today's phishing list, with the comment that pins the phishing source ids right before it
      * (`phishing_scope_text_pins_phishing_sources` in scripts/test_data_files.py compares it with data/sources.json).
      */
     @Test
@@ -220,7 +220,7 @@ class CheckStringsTest {
     }
 
     /**
-     * Director §102.1, §103.2(e) and amendment 72: these values are byte for byte the ones counsel read (Annex A of
+     * Amendment 72: these values are byte for byte the ones counsel read (Annex A of
      * docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, which scripts/test_strings_annex.py compares key by
      * key). A change of one letter makes a text unread: it goes back to counsel, and only then does this digest change.
      */
@@ -244,7 +244,7 @@ class CheckStringsTest {
             .sorted()
             .toList()
 
-    /** `list_missing:<slot>` and `list_unreadable:<slot>` are a template and a slot label (lane L §4.5). */
+    /** `list_missing:<slot>` and `list_unreadable:<slot>` are a template and a slot label. */
     private fun issueKey(code: String): String =
         when {
             code.startsWith("list_missing:") -> "check_issue_list_missing"
@@ -326,7 +326,7 @@ class CheckStringsTest {
 
         /**
          * Task 10b's three message signals (amendment 73), taken from the plan because docs/formats.md does not list
-         * them yet (director §102.2). If `asks_action` is cut, its entry and its string leave in that same fix.
+         * them yet. If `asks_action` is cut, its entry and its string leave in that same fix.
          */
         val MESSAGE_SIGNALS = listOf("brand_named_elsewhere", "brand_in_path", "asks_action")
 
@@ -365,7 +365,7 @@ class CheckStringsTest {
                 QrRead.Busy,
             )
 
-        /** The seven camera keys of amendment 71 (lane L, L.1). */
+        /** The seven camera keys of amendment 71. */
         val CAMERA_KEYS =
             listOf(
                 "check_qr_scan",

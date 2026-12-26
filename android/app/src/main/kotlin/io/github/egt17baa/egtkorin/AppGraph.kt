@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.storage.StorageManager
-import android.util.Log
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
@@ -29,13 +28,13 @@ import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.InstalledApps
 import io.github.egt17baa.egtkorin.apps.IsolatedTrackerAnalyzer
 import io.github.egt17baa.egtkorin.apps.NativeScanEngine
+import io.github.egt17baa.egtkorin.apps.PackageCollector
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.PackageWatch
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.apps.androidRootSignals
-import io.github.egt17baa.egtkorin.apps.collectPackageEvents
 import io.github.egt17baa.egtkorin.apps.followAppScanSetting
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.apps.sweepsOnPermissionRead
@@ -122,7 +121,6 @@ import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -275,19 +273,11 @@ class AppGraph(
 
     /** The one owner of the package receiver: the filter's service and the file watch's hold it while they run. */
     val packageWatch: PackageWatch by lazy {
-        PackageWatch(appContext, background, ::startPackageCollector, ::emitPackageEvent)
+        PackageWatch(appContext, background, packageCollector::start, ::emitPackageEvent)
     }
 
-    private val packageCollectorStarted = AtomicBoolean(false)
-
-    /**
-     * Once per process: [packageEvents] reach the app scanner from the moment this returns (undispatched, so it is
-     * subscribed by then: an event with no collector is lost). Each event is contained by the collector.
-     */
-    private fun startPackageCollector() {
-        if (!packageCollectorStarted.compareAndSet(false, true)) return
-        background.launch(start = CoroutineStart.UNDISPATCHED) { collectPackageEvents(packageEvents) { appScanner } }
-    }
+    /** [packageEvents] to the app scanner, once per process; each event is contained by the collector. */
+    private val packageCollector by lazy { PackageCollector(background, packageEvents) { appScanner } }
 
     /** What Android says about the installed apps: one instance, for the app scan queue and its background runs. */
     val installedApps: InstalledApps by lazy { AndroidInstalledApps(appContext) }
@@ -425,7 +415,7 @@ class AppGraph(
             clock = System::currentTimeMillis,
             ids = { UUID.randomUUID().toString() },
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
-            // Decisions-7 §16.1: every restored file is read once; the row alone carries the need if this is lost.
+            // Every restored file is read once; the row alone carries the need if this is lost.
             onRestored = { fileQueue.offer(it) },
         )
     }
@@ -489,10 +479,10 @@ class AppGraph(
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
             emulated = ::onEmulatedVolume,
-            // Route S (decisions-7 §6.3): a container's entry hashes kept with its row, for a new list's match.
+            // Route S: a container's entry hashes kept with its row, for a new list's match.
             rows = FileRows.of(db.fileEntryHashes()),
             roots = ::sharedStorageRoots,
-            // Decisions-7 §43.2, case 3: when this boot started, by the clock the rows are stamped with.
+            // Case 3: when this boot started, by the clock the rows are stamped with.
             bootedAtMs = { BootTime.wallMs(fileClock(), SystemClock.elapsedRealtime()) },
         )
     }
@@ -530,8 +520,8 @@ class AppGraph(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + failures("file watch")),
             settings = settings.stored,
             access = storageAccess,
-            // Debug-only flags of the emulator tests (Task 28): `force-realtime` lets an SDK not yet listed be measured
-            // (director decisions 6 §14), `force-no-realtime` tests the periodic-only watch and wins.
+            // Debug-only flags of the emulator tests (Task 28): `force-realtime` lets an SDK not yet listed be
+            // measured, `force-no-realtime` tests the periodic-only watch and wins.
             realtimeSupported =
                 (RealtimeSupport.supported(Build.VERSION.SDK_INT) || TestHooks.flag("force-realtime")) &&
                     !TestHooks.flag("force-no-realtime"),
@@ -609,7 +599,7 @@ class AppGraph(
         fileWatch.refresh()
         return PeriodicFileCheck(
             checkAccess = storageAccess::check,
-            // A pass not timed by the writer (director decisions-7 §29.4); it looks up no unwritten name (§35.1).
+            // A pass not timed by the writer; it looks up no unwritten name.
             recovery = { recoveryScan(it, periodic = true) },
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
@@ -617,7 +607,7 @@ class AppGraph(
     }
 
     /**
-     * Decisions-7 §17 V4: while a stored result of another analyzer version would back a positive, the full pass is due
+     * While a stored result of another analyzer version would back a positive, the full pass is due
      * at the next charging-and-idle window (`files-catch-up`), not after 7 days; read at every 15-minute check.
      */
     private val catchUp: FullScanCatchUpRun by lazy {
@@ -700,7 +690,7 @@ class AppGraph(
         return fullScanCursor.read().passStartedMs == null || !filesOn()
     }
 
-    /** Decisions-7 §17 V4: the full pass brought forward (`files-catch-up`). */
+    /** The full pass brought forward (`files-catch-up`). */
     suspend fun catchUpFileScan(): Boolean = catchUp.run()
 
     private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
@@ -741,16 +731,16 @@ class AppGraph(
             periodicLast = periodicChecks.last,
             clock = clockTicks.flowOn(Dispatchers.Default),
             analyzerVersion = analyzerVersionNow(),
-            // Decisions-7 §19.2: read again every minute, so a card taken out or put back is seen.
+            // Read again every minute, so a card taken out or put back is seen.
             volumes = clockTicks.map { storageRootsNow() }.flowOn(Dispatchers.Default),
         )
 
-    /** The primary shared storage and the volumes mounted now (decisions-7 §19.2). */
+    /** The primary shared storage and the volumes mounted now. */
     private fun storageRootsNow(): StorageRootsNow =
         StorageRootsNow(Environment.getExternalStorageDirectory().path, sharedStorageRoots().map { it.path })
 
     /**
-     * The analyzer's version now (decisions-7 §17 V1), read off the main thread once the library is loaded. A version
+     * The analyzer's version now, read off the main thread once the library is loaded. A version
      * that cannot be read is a failure of this source (re-review-2 I-1), so its readers retry with backoff; meanwhile
      * they hold it unknown, and no stored «Sin coincidencias» backs anything.
      */
@@ -796,7 +786,7 @@ class AppGraph(
     private fun newWatchHost(): FileWatchHost =
         FileWatchHost.create(
             // `Download` whether or not it is there now: not there, it is missing until it is (audit C-2). The
-            // messaging folders are read again at every walk, never fixed at the start (review NR3-1, §15.1).
+            // messaging folders are read again at every walk, never fixed at the start (review NR3-1).
             roots = WatchedFolders.required(Environment.getExternalStorageDirectory()),
             optionalRoots = ::messagingWatchRoots,
             access = StorageAccess { storageAccess.check() },
@@ -809,7 +799,7 @@ class AppGraph(
             // Debug-only flags: the emulator tests measure each trigger alone (Task 28); never armed otherwise.
             fileObserver = !TestHooks.flag("watch-only-media-store"),
             mediaStore = !TestHooks.flag("watch-only-file-observer"),
-            // R-111 (§30.2.2): each walk checks the folders it believes watched against the kernel's own list.
+            // Each walk checks the folders it believes watched against the kernel's own list.
             kernelWatches = InotifyProbe::processInodes,
         )
 
@@ -904,7 +894,7 @@ class AppGraph(
     private val started = AtomicBoolean(false)
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO + failures("lists maintenance"))
 
-    private fun failures(what: String) = CoroutineExceptionHandler { _, e -> Log.w(TAG, "$what failed", e) }
+    private fun failures(what: String) = CoroutineExceptionHandler { _, e -> safeLog("$what failed", e) }
 
     /**
      * The filter restarted and found no installed lists (re-review N6): install the bundled snapshot if the
@@ -938,7 +928,7 @@ class AppGraph(
                 .distinctUntilChanged()
                 .collect { UpdateScheduler.schedule(appContext, it) }
         }
-        startPackageCollector()
+        packageCollector.start()
         background.launch {
             followAppScanSetting(
                 settings.stored,
@@ -1079,6 +1069,5 @@ class AppGraph(
         const val RECEIVER_WAIT_MS = 8_000L
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
-        const val TAG = "EgtKorin"
     }
 }

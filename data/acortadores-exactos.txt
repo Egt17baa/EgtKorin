@@ -3,6 +3,6 @@
 # Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
 # not copied from any other list.
 # Inclusion criterion: a host whose provider's own page shows it as a public link shortener, and whose subdomains
-# carry the provider's own links (maps.app.goo.gl), which are not shortened links of anybody (director §105.3).
+# carry the provider's own links (maps.app.goo.gl), which are not shortened links of anybody.
 # Format: one host per line, matched as the name itself, never a name under it; '#' starts a comment.
 goo.gl

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 1.97 (edición 2024, crates existentes), Python 3 (solo stdlib, `unittest`), GitHub Actions, API REST de GitHub.
 
-**Spec:** `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md` (§4, §5, §8.4, §9, §10). Formatos: `docs/formats.md`. Hallazgos aparcados del Plan 1: `.superpowers/sdd/2026-12-04-plan-1-nucleo-rust/final-review.md` (filas «Plan 2»).
+**Spec:** `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md` (§4, §5, §8.4, §9, §10). Formatos: `docs/formats.md`. Hallazgos aparcados del Plan 1: un documento privado (filas «Plan 2»).
 
 > **Enmienda (2026-12-04, revisión final):** se han quitado de este plan las menciones al secreto `ABUSECH_AUTH_KEY`. El dictamen legal rechazó URLhaus y MalwareBazaar (spec §8.4 y §11), así que ninguna fuente aprobada necesita clave de acceso (`auth` siempre `null`) y el secreto no existe.
 

@@ -13,7 +13,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * Director decisions-7 §40.2 (review I-2, R-106): every lookup by path is traced with its path under
+ * Review I-2: every lookup by path is traced with its path under
  * [TestHooks.TRACING] (debug only), as `rt8 lookup <kind> path=<path>`, before it is made, so the matrix's held_empty
  * case counts each of them, not only the scans. The queue's open and the full pass's attributes have their own tests
  * (ModifyReadsEmptyTest, FullScanWalkerTest).
@@ -75,7 +75,7 @@ class LookupTraceTest {
         traced("deb", f)
     }
 
-    /** §41.2 m-5: the offered paths' order reads each file's first bytes: an open by path, traced as `open`. */
+    /** The offered paths' order reads each file's first bytes: an open by path, traced as `open`. */
     @Test
     fun the_pending_paths_sniff_is_traced_as_an_open() {
         val f = File(tmp.root, "sniffed.bin").apply { writeText("PK") }

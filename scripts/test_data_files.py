@@ -60,13 +60,13 @@ CHECKER_SOURCES = {
 }
 # Measured on 2026-12-20 with `korin lists build` over the real downloads (Task 15 Step 2; totals only): the
 # `source <id> entries=<n> skipped=0` lines. growth_alarm: own group, max_entries = 2 × measured, max_growth 0.5
-# (FP-3's rule for group (c), which director §120.4 calls «the rule used for the other sources»); min_entries =
-# half of the measured entries rounded down to a hundred (director §14's rule for talos-iocs).
+# (FP-3's rule for group (c), the rule used for the other sources); min_entries =
+# half of the measured entries rounded down to a hundred (the rule for talos-iocs).
 CHECKER_MEASURED = {
     "shadowwhisperer-urlshortener": 5988, "peterdavehello-shorteners": 1455,
     "shadowwhisperer-dynamic": 1463, "shadowwhisperer-free": 1875,
 }
-# Sources out of V1 (decisions-7 §66.2, §80.2.3; Plan 5c Task FP-R): no entry in data/sources.json, no attribution
+# Sources out of V1 (Plan 5c Task FP-R): no entry in data/sources.json, no attribution
 # in NOTICE or README.md. Task 15 adds the three adguard-*-firstparty ids.
 OUT_OF_V1_SOURCES = {
     "netapi-compromised", "scamsniffer-domains",
@@ -75,9 +75,9 @@ OUT_OF_V1_SOURCES = {
     # Amendment 70, D2: the three AdGuard first-party sections (Plan 5c Task 15).
     "adguard-base-adservers-firstparty", "adguard-spanish-adservers-firstparty",
     "adguard-tracking-servers-firstparty",
-    # Plan 5c Task 17 (director §123): they keep their card; not measured in the V1 / not in the V1.
+    # Plan 5c Task 17: they keep their card; not measured in the V1 / not in the V1.
     "jcoscia-evasive-ads", "perflyst-smarttv",
-    # Director §125: not in the V1; each keeps its card.
+    # Not in the V1; each keeps its card.
     "zscaler-iocs", "et-open-phishing",
 }
 # Plan 5c Task 17: the ads and trackers sources of §11: id -> (kind, format, manifest name, licence, attribution_url,
@@ -101,9 +101,9 @@ ADGUARD_SERVER_SECTIONS = {
     "adguard-base-adservers": "ads", "adguard-mobile-adservers": "ads", "adguard-spanish-adservers": "ads",
     "adguard-tracking-servers": "trackers", "adguard-mobile-tracking": "trackers",
 }
-# The director's cap (§122, §123): (valid entries, skipped lines, filtered rules) of each section as `korin lists
-# build` counts them (`source <id> entries=<n> skipped=<m> filtered=<k>`; since §123 only a malformed line is
-# skipped), 2026-12-20; and the group's max_entries the director set, 2 × their sum.
+# The project's cap: (valid entries, skipped lines, filtered rules) of each section as `korin lists
+# build` counts them (`source <id> entries=<n> skipped=<m> filtered=<k>`; only a malformed line is
+# skipped), 2026-12-20; and the group's max_entries the project set, 2 × their sum.
 ADGUARD_SECTION_COUNTS = {
     "adguard-base-adservers": (708, 0, 619), "adguard-mobile-adservers": (893, 0, 87),
     "adguard-spanish-adservers": (50, 0, 91), "adguard-tracking-servers": (1547, 0, 2798),
@@ -122,13 +122,13 @@ OUT_OF_V1_ATTRIBUTIONS = (
     "Snota418", "Copyright (c) 2022 Snota418",
     "NoCoin", "adblock-nocoin-list", "Copyright (c) 2017 Hosh",
     "uBlock", "uAssets",
-    # Plan 5c Task 17 (director §123): not in the V1.
+    # Plan 5c Task 17: not in the V1.
     "evasive-ads-blocklist", "jcoscia", "SmartTV",
-    # Director §125: not in the V1.
+    # Not in the V1.
     "Zscaler", "ThreatLabz", "threatlabz/iocs", "Copyright (c) 2022 Zscaler ThreatLabz",
     "Emerging Threats", "emerging-phishing.rules", "Copyright (c) 2003-2026, Emerging Threats", "Proofpoint",
 )
-# Director §125: NOTICE attributes only the sources of data/sources.json. Each id -> the text that is its attribution
+# NOTICE attributes only the sources of data/sources.json. Each id -> the text that is its attribution
 # in NOTICE (several ids may share one line); every data bullet of NOTICE holds the text of at least one id, but for
 # the project's own lists and the engine's Unicode file, which are not sources of the channel.
 NOTICE_SOURCE_ATTRIBUTIONS = {
@@ -168,7 +168,7 @@ MIT_COPYRIGHTS = {
     "adguard-cname-trackers": "Copyright 2021 Adguard Software Ltd",
 }
 MIT_NOTICE_HEAD = "MIT permission notice, applicable to the MIT-licensed"
-# Every CI check identifies Echap by this URL prefix, never by its name (credit removal, director S4).
+# Every CI check identifies Echap by this URL prefix, never by its name (credit removal).
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 ECHAP_REPO = "https://github.com/AssoEchap/stalkerware-indicators"
 # The NOTICE block of the Echap card (8 lines), one string: NoticeTest.kt holds the same one.
@@ -190,7 +190,7 @@ DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a
 
 
 def skip_bound_error(s):
-    """None if a source's optional skip bound is valid (decisions-7 §14), else the reason."""
+    """None if a source's optional skip bound is valid, else the reason."""
     ratio, floor = s.get("max_skipped_ratio"), s.get("min_entries")
     if "min_entries" in s and (type(floor) is not int or floor < 1):
         return "min_entries must be a positive integer"
@@ -484,7 +484,7 @@ class SourcesJson(unittest.TestCase):
                       sources_shape_error([src("a", "ads", "domains", exclude=["b"]), src("b", "ads", "suricata-et")]))
 
     def test_skip_bounds(self):
-        # decisions-7 §14: a per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.
+        # A per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.
         for s in self.doc["sources"]:
             self.assertIsNone(skip_bound_error(s), s.get("id"))
         talos = next(s for s in self.doc["sources"] if s["id"] == "talos-iocs")
@@ -595,7 +595,7 @@ class SourcesJson(unittest.TestCase):
         self.assertNotIn("DandelionSprout", notice)
 
     def test_danger_source_changed_without_new_measurement(self):
-        # decisions-7 §66.3.4: c02b_basis.definition_sha256 is the SHA-256 of the source's definition (its entry
+        # c02b_basis.definition_sha256 is the SHA-256 of the source's definition (its entry
         # without c02b_basis, canonical JSON); a definition changed without a new measurement fails here.
         import copy
         import fetch_sources
@@ -625,12 +625,12 @@ class SourcesJson(unittest.TestCase):
         self.assertEqual(cert["confidence"], "confirmed")
         self.assertEqual(cert["c02b_basis"]["via"], "channel")
         self.assertEqual(cert["c02b_basis"]["ref"],
-                         "fuentes-de-datos.md §10.9 (totales); decisions-7 §66.2, §120.4; FP-0")
+                         "fuentes-de-datos.md §10.9 (totales); FP-0")
         self.assertEqual(cert["c02b_basis"]["measured"],
                          "fp0-medicion.md §2–§4 (totales); fp0b-crux.md; FP-6 Paso 3, CrUX 2026-11 (totales)")
 
     def test_every_danger_source_has_c02b_basis_and_confidence(self):
-        # Plan 5c Task FP-6 Step 1 (decisions-7 §64.3, §120.4): on the real data/sources.json, every danger source
+        # Plan 5c Task FP-6 Step 1: on the real data/sources.json, every danger source
         # has its confidence and a complete c02b_basis that is no longer FP-2's provisional one: its ref points to
         # the public totals of fuentes-de-datos.md §10.9 (which exists), not only to private files.
         import fetch_sources
@@ -644,7 +644,7 @@ class SourcesJson(unittest.TestCase):
             self.assertIsInstance(basis, dict, s["id"])
             self.assertEqual(set(basis), fetch_sources.C02B_FIELDS, s["id"])
             self.assertTrue(all(isinstance(basis[k], str) and basis[k] for k in basis), s["id"])
-            self.assertNotEqual(basis["ref"], "decisions-7 §66.2; FP-0", s["id"])  # FP-2's provisional basis
+            self.assertNotEqual(basis["ref"], "FP-0", s["id"])  # FP-2's provisional basis
             self.assertTrue(basis["ref"].startswith("fuentes-de-datos.md §10.9"), s["id"])
             self.assertEqual(basis["definition_sha256"], fetch_sources.definition_sha256(s), s["id"])
             # Each danger source is named in the public section with its values.
@@ -653,14 +653,14 @@ class SourcesJson(unittest.TestCase):
             self.assertIn("growth_alarm", s, s["id"])
 
     def test_cert_polska_alarms_are_the_directors_values(self):
-        # Director §120.4: growth_alarm cert-polska / 262 148 (2 × 131 074) / 0.5; fp_alarm from the Step 3 dry run
+        # growth_alarm cert-polska / 262 148 (2 × 131 074) / 0.5; fp_alarm from the Step 3 dry run
         # with CrUX 2026-11: 1 removed among the first 10 000 and 380 of 130 972 removed (0.29 %), so
         # max_removed_top10k = max(10, 2 × 1 + 5) and max_removed_share = max(0.005, ceil_thousandth(2 × 0.0029)).
         import math
         cert = next(s for s in self.doc["sources"] if s["id"] == "cert-polska")
         self.assertEqual(cert["growth_alarm"], {"group": "cert-polska", "max_entries": 2 * 131074, "max_growth": 0.5})
         top10k, removed, entries = 1, 380, 130972
-        self.assertLessEqual(top10k, 5)  # over 5: back to the director, nothing written
+        self.assertLessEqual(top10k, 5)  # over 5: back for review, nothing written
         self.assertLessEqual(removed / entries, 0.005)
         share = max(0.005, math.ceil(2 * removed / entries * 1000) / 1000)
         self.assertEqual(cert["fp_alarm"], {"max_removed_top10k": max(10, 2 * top10k + 5),
@@ -668,7 +668,7 @@ class SourcesJson(unittest.TestCase):
         self.assertEqual(cert["fp_alarm"], {"max_removed_top10k": 10, "max_removed_share": 0.006})
 
     def test_every_group_c_source_has_growth_alarm(self):
-        # Plan 5c Task FP-3 (decisions-7 §64.3, §65.3.1; amendment 70): every foreign source of group (c) has a
+        # Plan 5c Task FP-3 (amendment 70): every foreign source of group (c) has a
         # growth alarm with max_growth 0.5; the AdGuard DNS server sections share the group "adguard" (the CNAME
         # list has its own); every alarm passes the checks `korin lists build` makes (validate_alarms; one group,
         # one limit: load_sources).
@@ -679,7 +679,7 @@ class SourcesJson(unittest.TestCase):
                 self.assertIn("growth_alarm", s, s["id"])
                 self.assertEqual(s["growth_alarm"]["max_growth"], 0.5, s["id"])
                 if s["id"] == "adguard-cname-trackers":
-                    # Coordinator's ruling on I-3 of the review of FP-3 (decisions-7 §115.4): another repository,
+                    # Another repository (review of FP-3, I-3),
                     # ~300 000 entries: its own group, capped at 2 × measured (298 203 on 2026-12-20).
                     self.assertEqual(s["growth_alarm"]["group"], s["id"])
                     self.assertEqual(s["growth_alarm"]["max_entries"], 2 * 298203)
@@ -718,7 +718,7 @@ class SourcesJson(unittest.TestCase):
             self.assertNotIn("max_skipped_ratio", s, s["id"])
 
     def test_every_hosting_source_has_growth_alarm(self):
-        # Director §81.2 (o) and §81.3.8: a hosting list that grows without limit puts «Precaución» on ordinary sites.
+        # A hosting list that grows without limit puts «Precaución» on ordinary sites.
         import fetch_sources
         hosting = [s for s in self.doc["sources"] if s["kind"] == "hosting"]
         self.assertTrue(hosting)
@@ -728,7 +728,7 @@ class SourcesJson(unittest.TestCase):
             self.assertEqual(fetch_sources.validate_alarms(s), [], s["id"])
 
     def test_et_open_phishing_is_not_in_v1(self):
-        # Director §120.5: et-open-phishing is not activated in V1; Task 15 goes on for the caution kinds only.
+        # Et-open-phishing is not activated in V1; Task 15 goes on for the caution kinds only.
         ids = {s["id"] for s in self.doc["sources"]}
         self.assertNotIn("et-open-phishing", ids)
         self.assertNotIn("et-open-phishing", APPROVED)
@@ -755,7 +755,7 @@ class SourcesJson(unittest.TestCase):
             self.assertIn(s["kind"], ("ads", "trackers"), sid)
 
     def test_jcoscia_and_smarttv_out_of_v1_keep_their_card(self):
-        # Director §123 (D4, D5): out of the V1, each with its card and only its one public phrase, no reason given.
+        # D4, D5: out of the V1, each with its card and only its one public phrase, no reason given.
         text = LEGAL.read_text(encoding="utf-8")
         for sid, phrase in (("jcoscia-evasive-ads", "no entra en la V1"), ("perflyst-smarttv", "no entra en la V1")):
             self.assertIn(sid, OUT_OF_V1_SOURCES)
@@ -768,9 +768,9 @@ class SourcesJson(unittest.TestCase):
 
     def test_adguard_five_server_sections_only(self):
         # Amendment 70, D2: the five server sections, only in ads and trackers and in the group "adguard"; none of
-        # the *_firstparty sections. The cap is the director's (§122, §123): 8648, 2 × the sum of the five sections'
+        # the *_firstparty sections. The cap is the project's: 8648, 2 × the sum of the five sections'
         # valid entries as the build counts them, +50 %; a section with 0, a skipped share over 5 % (malformed lines
-        # only) or a sum over 150 000 sends it back to the director.
+        # only) or a sum over 150 000 sends it back for review.
         adguard = {s["id"]: s for s in self.doc["sources"]
                    if s["id"].startswith("adguard-") and s["id"] != "adguard-cname-trackers"}
         self.assertEqual(set(adguard), set(ADGUARD_SERVER_SECTIONS))
@@ -781,7 +781,7 @@ class SourcesJson(unittest.TestCase):
         self.assertEqual(set(counts), set(ADGUARD_SERVER_SECTIONS))
         for sid, (entries, skipped, _filtered) in counts.items():
             self.assertGreater(entries, 0, sid)
-            # The filtered rules ($, path, regex, @@, IP, wildcard) never enter the share (§123).
+            # The filtered rules ($, path, regex, @@, IP, wildcard) never enter the share.
             self.assertLessEqual(skipped, 0.05 * (entries + skipped), sid)
         total = sum(e for e, _, _ in counts.values())
         self.assertLessEqual(total, 150_000)
@@ -795,7 +795,7 @@ class SourcesJson(unittest.TestCase):
             self.assertEqual(s["growth_alarm"], cap, sid)
 
     def test_watchware_line_in_the_legal_register_is_counsels_literal(self):
-        # Counsel's T-WATCHWARE (textos-FP-3 §3), literal, right after «Apps de monitorización (2026-12-20)».
+        # Counsel's T-WATCHWARE, literal, right after «Apps de monitorización (2026-12-20)».
         text = (ROOT / "docs" / "legal" / "fuentes-de-datos.md").read_text(encoding="utf-8")
         line = ("- **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y "
                 "bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-"
@@ -810,7 +810,7 @@ class SourcesJson(unittest.TestCase):
         self.assertTrue(before.startswith("Apps de monitorización (2026-12-20).**"), before[:60])
 
     def test_echap_hashes_exclude_watchware_traccar_and_bark(self):
-        # Plan 5c Task FP-3 (decisions-7 §65.1 point 2): the Echap hashes leave out the apps of its watchware.yaml,
+        # Plan 5c Task FP-3: the Echap hashes leave out the apps of its watchware.yaml,
         # Traccar and Bark.
         echap = next(s for s in self.doc["sources"] if s["id"] == "echap-stalkerware-hashes")
         self.assertEqual(echap["exclude_apps"], {
@@ -867,7 +867,7 @@ class SourcesJson(unittest.TestCase):
         return bullets
 
     def test_notice_attributes_exactly_the_sources_of_sources_json(self):
-        # Director §125, both ways: each id of data/sources.json has its attribution in NOTICE, and each data
+        # Both ways: each id of data/sources.json has its attribution in NOTICE, and each data
         # attribution of NOTICE is that of an id of data/sources.json.
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
         ids = {s["id"] for s in self.doc["sources"]}
@@ -882,7 +882,7 @@ class SourcesJson(unittest.TestCase):
             self.assertNotIn(sid, NOTICE_SOURCE_ATTRIBUTIONS)
 
     def test_mit_notice_only_while_an_mit_source_remains(self):
-        # Director §125: the MIT notice stays only while a data source is MIT, once, naming only their copyrights.
+        # The MIT notice stays only while a data source is MIT, once, naming only their copyrights.
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
         mit = {s["id"] for s in self.doc["sources"] if s["license"] == "MIT"}
         self.assertEqual(set(MIT_COPYRIGHTS), mit)
@@ -893,13 +893,13 @@ class SourcesJson(unittest.TestCase):
             self.assertEqual({n.strip() for n in named}, set(MIT_COPYRIGHTS.values()))
 
     def test_every_data_licence_text_is_used_by_a_source(self):
-        # Director §125: a licence text of LICENSES/ for data that no source uses any more leaves too.
+        # A licence text of LICENSES/ for data that no source uses any more leaves too.
         used = {s["license"] for s in self.doc["sources"]}
         for licence in ("CC-BY-SA-4.0", "MPL-2.0"):
             self.assertEqual((ROOT / "LICENSES" / ("%s.txt" % licence)).exists(), licence in used, licence)
 
-    def test_sources_out_of_v1_by_director_125_say_only_so(self):
-        # Director §125: the rows of zscaler-iocs and et-open-phishing say only «no entra en la V1», no reason.
+    def test_sources_out_of_v1_say_only_so(self):
+        # The rows of zscaler-iocs and et-open-phishing say only «no entra en la V1», no reason.
         text = LEGAL.read_text(encoding="utf-8")
         for sid in ("zscaler-iocs", "et-open-phishing"):
             self.assertNotIn(sid, {s["id"] for s in self.doc["sources"]})
@@ -931,7 +931,7 @@ class SourcesJson(unittest.TestCase):
         self.assertIn(README_ECHAP, readme.split("## Fuentes de datos", 1)[1])
 
     def test_fuentes_has_credit_removal_note(self):
-        # Condition (g): if Echap asks to remove its credit, every place that names it is listed (director S4).
+        # Condition (g): if Echap asks to remove its credit, every place that names it is listed.
         section = flat(legal_section("## 4. "))
         m = re.search(r"retire su crédito.*?(?=\s\d+\. \*\*|$)", section)
         self.assertIsNotNone(m, "§4.3 has no credit removal note")
@@ -985,8 +985,8 @@ class SourcesJson(unittest.TestCase):
         self.assertIn("These indicators are largely based on", review)
 
 
-# The Echap card's open condition on victim safety (legal opinion of the final review of Plan 5b, I3; director
-# decisions 6 §18). Its list item carries a stable id, so it is found by the id and never by its wording; plan C1
+# The Echap card's open condition on victim safety (legal opinion of the final review of Plan 5b, I3).
+# Its list item carries a stable id, so it is found by the id and never by its wording; plan C1
 # (ii)'s closing commit flips the marker to «cerrada» and removes the item from «Condiciones abiertas».
 VICTIM_ID = "[ECHAP-VICTIMAS]"
 CARD_HEADING = "### echap-stalkerware-hashes"
@@ -1050,16 +1050,16 @@ def targets_main(env):
 
 def victim_safety_gate(env, condition_open):
     """None when nothing stops the run, else why it must fail: Echap data waits for the stalkerware-protection plan
-    while the condition is open, and lists are published only from `main` (director decisions 6 §18)."""
+    while the condition is open, and lists are published only from `main`."""
     if condition_open and targets_main(env):
-        return ("the Echap card's open condition on victim safety (legal opinion 2026-12-12, I3; director decisions "
-                "6 §18) is still open: Echap data stays unpublished, so nothing reaches main until plan C1 (ii) "
+        return ("the Echap card's open condition on victim safety (legal opinion 2026-12-12, I3) "
+                "is still open: Echap data stays unpublished, so nothing reaches main until plan C1 (ii) "
                 "closes it")
     return None
 
 
 class EchapVictimSafetyGate(unittest.TestCase):
-    """Director decisions 6 §18: pinned by a check, not by memory. Red on `main` and on a pull request to `main` while
+    """Pinned by a check, not by memory. Red on `main` and on a pull request to `main` while
     the Echap card lists the victim-safety condition as open; green on any other branch and locally."""
 
     def test_condition_is_listed_with_its_owner(self):
@@ -1067,7 +1067,7 @@ class EchapVictimSafetyGate(unittest.TestCase):
         if not echap_victim_safety_open():
             return  # Closed by plan C1 (ii): victim_safety_state already checked that no item carries the id.
         item = items[0]
-        for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "§18", "C1 (ii)", "Dueño:", "commit de cierre",
+        for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "C1 (ii)", "Dueño:", "commit de cierre",
                      "EchapVictimSafetyGate", "pull request a `main`"):
             self.assertIn(part, item)
 
@@ -1191,7 +1191,7 @@ class DomainFiles(unittest.TestCase):
                 self.assertRegex(prefix, r"^L[^;]+/$", f"{t['id']}: {prefix}")
 
     def test_trackers_shared_fixtures_agree(self):
-        # decisions-7 §18.4: fixtures/json/trackers/ is shared with the engine (trackers.rs) and the app
+        # fixtures/json/trackers/ is shared with the engine (trackers.rs) and the app
         # (TrackerSignaturesTest.kt): accept-*.json accepted, reject-*.json rejected, by every reader.
         wrong = []
         files = sorted((ROOT / "fixtures" / "json" / "trackers").iterdir())
@@ -1277,14 +1277,14 @@ CHECKER_REGISTER = ROOT / "docs" / "legal" / "datos-propios-comprobador.md"
 # The six own text files of the checker, Apache-2.0 with an SPDX header (data/marcas.json admits no comment).
 CHECKER_TEXT_FILES = ("acortadores.txt", "acortadores-exactos.txt", "alojamientos.txt", "alojamientos-exactos.txt",
                       "no-precaucion.txt", "parametros-de-rastreo.txt")
-# Each own caution list and the `korin lists build` argument that brings it into the published list (§99, §105.3).
+# Each own caution list and the `korin lists build` argument that brings it into the published list.
 OWN_CAUTION_ARGS = (("acortadores.txt", "--own shorteners=data/acortadores.txt"),
                     ("acortadores-exactos.txt", "--own-exact shorteners=data/acortadores-exactos.txt"),
                     ("alojamientos.txt", "--own hosting=data/alojamientos.txt"),
                     ("alojamientos-exactos.txt", "--own-exact hosting=data/alojamientos-exactos.txt"))
-# Neutral list of brand ids the file must carry, each with a name (director §96.1.1; Task 10b checks the same ids).
+# Neutral list of brand ids the file must carry, each with a name (Task 10b checks the same ids).
 MUST_HAVE_BRANDS = ("correos", "seur", "mrw", "dhl", "bbva", "santander", "caixabank")
-# FP-4 (amendment 73, §93.1): the output gate fails without any of these in the compiled `shorteners` list.
+# FP-4 (amendment 73): the output gate fails without any of these in the compiled `shorteners` list.
 MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly",
                         "tr.ee")
 # The limits of korin-core check::limits and check::data, copied.
@@ -1293,18 +1293,18 @@ MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 3, 63
 MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS = 16, 64, 4, 3
 MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64
 CAUTION_KINDS = ("shorteners", "hosting")
-# Words that name a service, not a brand (director §101): never a brand token on its own, or every
+# Words that name a service, not a brand: never a brand token on its own, or every
 # `<word>-<anything>` host of any business would raise brand_in_domain. Compound tokens (`bookingcom`) are fine.
-# Director §100.2: the only tokens of 3 characters (each matches only as an exact whole part); `ups` and `ing` are
-# parts of ordinary names and stay out. A new one is the director's call.
+# The only tokens of 3 characters (each matches only as an exact whole part); `ups` and `ing` are
+# parts of ordinary names and stay out. A new one needs a review.
 THREE_LETTER_TOKENS = ("dhl", "mrw", "gls", "dgt")
-# Forcing lists of Task 14 (director §96.2 (c), §100.2): common words and places, lowercase without accents. A name
+# Forcing lists of Task 14: common words and places, lowercase without accents. A name
 # that folds to one of them goes in names_cased, as people write it (with a second word it is free, in names); in
-# capitals only the acronyms that are also words (director §105.2).
+# capitals only the acronyms that are also words.
 COMMON_WORDS = ROOT / "scripts" / "testdata" / "palabras_corrientes.txt"
 PLACES = ROOT / "scripts" / "testdata" / "lugares.txt"
 ACRONYM_WORDS = ("ing", "ups", "once", "dia")
-# Counsel's conditions for public bodies, health, rail, airports and metros (lane L §9, director §95.3), as written in
+# Counsel's conditions for public bodies, health, rail, airports and metros, as written in
 # the register's header and in NOTICE (e6ec990).
 BRAND_CRITERION = ("entidades, públicas o privadas, a las que suelen nombrar los mensajes sobre los que avisan las "
                    "autoridades de ciberseguridad o las propias entidades")
@@ -1315,8 +1315,8 @@ NOTICE_BRAND_DISCLAIMER = ("The names and domains in data/marcas.json are used o
                            "entity with a link that is not its own. Being listed there implies no endorsement or "
                            "assessment of the entity, and no relationship between it and EgtKorin.")
 BRAND_KINDS = ("empresa", "organismo")
-# Words that would give a reason for one entity (§76, counsel §9.4): never in the register.
-# The four kinds of homonym (director §108, §132, §134), each named in its register row, and the field's sentences in
+# Words that would give a reason for one entity (counsel §9.4): never in the register.
+# The four kinds of homonym, each named in its register row, and the field's sentences in
 # the method and above the table.
 HOMONYM_OTHER_HOLDER = "otro titular con el mismo nombre"
 HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuarios"
@@ -1331,7 +1331,7 @@ HOMONYMS_METHOD_SENTENCE = ("un dominio que no figura como oficial y es de uno d
                             "el que la fila no afirma quién es el titular.")
 HOMONYMS_SENTENCE = ("Dominios de otro titular con el mismo nombre, del propio titular para páginas de sus usuarios o para "
                      "enlaces cortos, o nombres bajo un registro reservado a un Estado (punto 6 del método).")
-# §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
+# The holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
 # are also exact user-content hosts.
 OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True),
                           "telegram.dog": ("telegram", True)}
@@ -1537,9 +1537,9 @@ class CheckerOwnData(unittest.TestCase):
         # The checker itself: a file outside any rule is refused whole.
         good = b'{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}'
         check_brands_doc(good)
-        # Director §100.2: a token of 3 characters is accepted (it matches only as an exact whole part).
+        # A token of 3 characters is accepted (it matches only as an exact whole part).
         check_brands_doc(good.replace(b'"ejemplo"]', b'"ejm"]', 1))
-        # Director §100.3: optional homonyms, domains of another holder with the same name.
+        # Optional homonyms, domains of another holder with the same name.
         with_homonyms = good.replace(b'"domains"', b'"homonyms":["ejemplo.example"],"domains"')
         check_brands_doc(with_homonyms)
         for bad in (good.replace(b'"ejemplo"]', b'"ej"]', 1), good.replace(b"ejemplo.test", b"Ejemplo.test"),
@@ -1555,7 +1555,7 @@ class CheckerOwnData(unittest.TestCase):
                 check_brands_doc(bad)
 
     def test_brands_names_follow_core_rules(self):
-        # The rules of names / names_cased (check::data::folded_names), copied. Director §100.2 withdrew «a name of
+        # The rules of names / names_cased (check::data::folded_names), copied. There is no longer «a name of
         # four letters or fewer goes in names_cased, in capitals»: a short name is welcome in names.
         for names, cased in ((["Ejemplo"], []), ([], ["EJM"]), (["Banco Ejemplo"], ["Ejemplo"]),
                              (["eJemplo", "Paquetix Express"], ["Ejemplo & Co."]), ([], ["EJM."]), (["EJM"], []),
@@ -1611,8 +1611,8 @@ class CheckerOwnData(unittest.TestCase):
 
     def test_no_homonym_is_a_public_suffix_or_listed_except_own_user_pages(self):
         # A homonym silences one brand's host signals under it: never a public suffix (it would cover every site
-        # registered under it) and never a shortener or hosting entry (those keep their own signals). Director §110.2:
-        # the one exception is an exact user-content host that is the holder's own domain for its users' pages.
+        # registered under it) and never a shortener or hosting entry (those keep their own signals). The one exception
+        # is an exact user-content host that is the holder's own domain for its users' pages.
         forbidden = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
             self.own("alojamientos.txt"))
         exact = set(self.own("alojamientos-exactos.txt"))
@@ -1641,13 +1641,13 @@ class CheckerOwnData(unittest.TestCase):
             self.assertFalse(h in rules or "*." + parent in rules, "%s: %s is a public suffix" % (bid, h))
 
     def test_the_holders_own_short_link_domain_is_a_homonym(self):
-        # Director §132.1: an upstream shorteners source lists it, so it is not official (the build would drop it from
+        # An upstream shorteners source lists it, so it is not official (the build would drop it from
         # the shorteners list, rule c3). The own files: test_brand_domain_is_not_a_shortener_or_hosting_entry.
         self.assertNotIn("apple.news", {d for b in self.brands() for d in b["domains"]})
         self.assertEqual(self.homonym_kinds().get(("apple", "apple.news")), HOMONYM_OWN_SHORT_LINKS)
 
     def test_a_state_registry_homonym_is_under_a_restricted_suffix(self):
-        # Director §134.1: the fourth kind only for a name under a suffix of data/sufijos-restringidos.txt.
+        # The fourth kind only for a name under a suffix of data/sufijos-restringidos.txt.
         self.assertEqual(self.homonym_kinds().get(("docusign", "docusign.mil")), HOMONYM_STATE_REGISTRY)
 
         def row(name):
@@ -1661,15 +1661,15 @@ class CheckerOwnData(unittest.TestCase):
                 self.homonym_kinds(row(bad))
 
     def test_official_names_on_a_hosting_source_are_the_named_ones(self):
-        # Director §132.2, §133.4 and §135.2: such a name is official only when it is the holder's own site whose
-        # function is not to host pages, files or short links of others, and its row says so. A new one goes to the
-        # director first.
+        # Such a name is official only when it is the holder's own site whose
+        # function is not to host pages, files or short links of others, and its row says so. A new one goes
+        # for review first.
         said = {(c[0], c[1]) for c in register_rows("Marcas") if OWN_SITE_ON_HOSTING_SOURCE in c[4]}
         self.assertEqual(said, {("amazon", "amazon.se")})
         self.assertIn("amazon.se", {d for b in self.brands() for d in b["domains"]})
 
     def test_an_app_association_file_never_stands_alone(self):
-        # Director §133.6: the file is public and can be copied; the row also names a datum the holder controls.
+        # The file is public and can be copied; the row also names a datum the holder controls.
         rows = [c for c in register_rows("Marcas") if "fichero de asociación" in c[4]]
         self.assertTrue(rows)
         for c in rows:
@@ -1726,7 +1726,7 @@ class CheckerOwnData(unittest.TestCase):
         self.assertEqual([c[0] for c in rows], self.own("alojamientos-exactos.txt"))
 
     def test_every_exact_shortener_entry_has_a_provider_page(self):
-        # Director §105.3: an own shortener entry whose subdomains are the provider's own first-party links (goo.gl:
+        # An own shortener entry whose subdomains are the provider's own first-party links (goo.gl:
         # maps.app.goo.gl, photos.app.goo.gl) is exact, so those links are not «enlace acortado».
         rows = register_rows("Acortadores exactos")
         for cells in rows:
@@ -1779,7 +1779,7 @@ class CheckerOwnData(unittest.TestCase):
         self.assertIn("Apache-2.0", CHECKER_REGISTER.read_text(encoding="utf-8"))
 
     def test_brand_domain_is_not_a_shortener_or_hosting_entry(self):
-        # §96.1.5: an official domain in one of these lists would never count as official.
+        # An official domain in one of these lists would never count as official.
         listed = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
             self.own("alojamientos.txt")) | set(self.own("alojamientos-exactos.txt"))
         suffixes = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt"))
@@ -1836,7 +1836,7 @@ class CheckerOwnData(unittest.TestCase):
                 if fold_for_match(n) in acronyms:
                     self.assertEqual(n, n.upper(), "%s: %r, an acronym that is also a word, is written in capitals"
                                      % (b["id"], n))
-        # Director §105.2: a common word or a place is written as people write it («Correos: su envío…»), never
+        # A common word or a place is written as people write it («Correos: su envío…»), never
         # all in capitals; the engine, not the data, keeps «Correos electrónicos: …» from counting as a sender.
         cased = {n for b in self.brands() for n in b.get("names_cased", [])}
         for n in ("Correos", "Santander", "Sabadell", "Booking", "Apple", "ING", "Telefónica", "Metro de Madrid",
@@ -1859,7 +1859,7 @@ class CheckerOwnData(unittest.TestCase):
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
         self.assertIn(HOMONYMS_METHOD_SENTENCE, text.split("## Marcas")[0].replace("**", ""))
         self.assertIn(HOMONYMS_SENTENCE, text.split("## Homónimos")[1].split("|")[0])
-        # §108: the holders' own hosts for their users' pages.
+        # The holders' own hosts for their users' pages.
         exact = set(self.own("alojamientos-exactos.txt"))
         for h, (bid, shown_as_user_pages) in OWN_USER_PAGE_HOMONYMS.items():
             self.assertEqual(kinds.get((bid, h)), HOMONYM_OWN_USER_PAGES, h)
@@ -1895,7 +1895,7 @@ class CheckerOwnData(unittest.TestCase):
             self.assertNotIn(word, lower)
 
     def test_sources_opinion_has_the_brand_criterion(self):
-        # Director §108: the register header's point «Criterio de entrada y descargo», literal, also in §12 of the
+        # The register header's point «Criterio de entrada y descargo», literal, also in §12 of the
         # sources opinion.
         header = CHECKER_REGISTER.read_text(encoding="utf-8").split("## Método")[0]
         point = flat(header.split("- **Criterio de entrada y descargo")[1].split("\n- **")[0])
@@ -1923,7 +1923,7 @@ FP_HEADER = (
 )
 FP_FILES = ("sufijos-restringidos.txt", "falsos-positivos.txt", "plataformas-multiusuario.txt",
             "excepciones-anuncios-rastreo.txt")
-# Director §126: the exceptions file of ads and trackers (exact names, no reason).
+# The exceptions file of ads and trackers (exact names, no reason).
 EXCEPTIONS_FILE = "excepciones-anuncios-rastreo.txt"
 EXCEPTIONS_ARG = "--ads-trackers-exceptions data/" + EXCEPTIONS_FILE
 DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
@@ -2008,7 +2008,7 @@ class SmsGolden(unittest.TestCase):
 
     def test_golden_sms_is_identical_everywhere(self):
         """The template CheckEndToEndTest.kt fills is, byte for byte, core's sms_golden.txt (which the Rust tests
-        include), and it names no real brand: the brand comes from marcas.json when the test runs (§95.1)."""
+        include), and it names no real brand: the brand comes from marcas.json when the test runs."""
         golden = (ROOT / "core" / "crates" / "korin-core" / "tests" / "data" / "sms_golden.txt").read_text("utf-8")
         kotlin = (ROOT / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
                   / "egtkorin" / "check" / "CheckEndToEndTest.kt").read_text("utf-8")
@@ -2069,12 +2069,12 @@ class FalsePositiveControlData(unittest.TestCase):
         self.assertEqual(sorted(set(lines) & forbidden), [])
 
     def test_rule7_reference_has_the_one_neutral_form(self):
-        # Amendment 73 (§94.5): one form for every withdrawal, whatever its cause; any other form, a section or a
+        # Amendment 73: one form for every withdrawal, whatever its cause; any other form, a section or a
         # word that would say the cause, invalidates the file.
         line = "empresa.test\t2026-12-20\t%s\tcert-polska\n"
         self.assertEqual(check_false_positives_text(FP_HEADER + line % "retirada:2026-12-20-12"), ["empresa.test"])
         for bad in ("revision-mensual:2026-12-20-1", "retirada:2026-12-20", "retirada:2026-12-20-1-reclamacion",
-                    "Retirada:2026-12-20-1", "retirada:2026-12-20-01", "§65.3", "aviso:17"):
+                    "Retirada:2026-12-20-1", "retirada:2026-12-20-01", "§5.3", "aviso:17"):
             with self.assertRaises(ValueError, msg=bad):
                 check_false_positives_text(FP_HEADER + line % bad)
 
@@ -2097,7 +2097,7 @@ class FalsePositiveControlData(unittest.TestCase):
             self.assertNotIn("*", line, "plataformas-multiusuario.txt:%d" % n)
 
     def test_ads_trackers_exceptions_file(self):
-        # Director §126: one exact name per line, no reason; the header says a line is no judgement of the name; the
+        # One exact name per line, no reason; the header says a line is no judgement of the name; the
         # project's own ads and trackers lists never hold one of its names (the exit gate would fail).
         path = ROOT / "data" / EXCEPTIONS_FILE
         text = path.read_text(encoding="utf-8")
@@ -2122,7 +2122,7 @@ class FalsePositiveControlData(unittest.TestCase):
             self.assertIn(EXCEPTIONS_ARG, gate, workflow)
 
     def test_tenancy_file_is_never_an_app_asset(self):
-        # §66.2: build only. Not copied by the app's build, not in its assets, named by no app code.
+        # Build only. Not copied by the app's build, not in its assets, named by no app code.
         name = "plataformas-multiusuario"
         self.assertNotIn(name, (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
         assets = ROOT / "android" / "app" / "src" / "main" / "assets"
@@ -2205,7 +2205,7 @@ class FalsePositiveControlData(unittest.TestCase):
                                 for p in OWN_DATA_PATTERNS), f)
 
     def test_notice_own_data_sentence_appears_once(self):
-        # §100.7: Task 14 wrote M-11's sentence; FP-1 must not add it again.
+        # Task 14 wrote M-11's sentence; FP-1 must not add it again.
         notice = flat((ROOT / "NOTICE").read_text(encoding="utf-8"))
         self.assertEqual(notice.count(OWN_DATA_SENTENCE), 1)
         self.assertEqual(notice.count("The project's own data files"), 1)

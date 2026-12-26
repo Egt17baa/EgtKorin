@@ -86,6 +86,9 @@ class Cutter {
     /** Suspends at the step named so, after signalling [paused]: lets a test cancel the caller there. */
     var pauseAt: String? = null
     val paused = CompletableDeferred<Unit>()
+
+    /** How long it stays there. */
+    var pauseMs = PAUSE_MS
     var count = 0
         private set
     val steps = mutableListOf<String>()
@@ -105,7 +108,7 @@ class Cutter {
         if (name == pauseAt) {
             pauseAt = null
             paused.complete(Unit)
-            delay(PAUSE_MS)
+            delay(pauseMs)
         }
     }
 

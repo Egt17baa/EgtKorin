@@ -27,8 +27,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * The JVM proxy of director decisions-7 §25.4's T1 and T2 (the device test is the proof; this one runs on every
- * build). Shared storage is modelled as Step 0 measured it (row8-report.md «Step 0 results»): after a lookup of a file
+ * The JVM proxy of the look oracle's T1 and T2 (the device test is the proof; this one runs on every
+ * build). Shared storage is modelled as Step 0 measured it: after a lookup of a file
  * by path between another app's create and its first write, the model's size through the mount stays 0 while the
  * bytes are whole below («stuck»). A burst of writers, each
  * pausing 0, 1 ms, 10 ms, 100 ms, 1 s or just under X between create and first write, goes to the host as the app wires
@@ -160,7 +160,7 @@ class LookBurstProxyTest {
                 model[w.file.path] = w
                 lastCreate = testScheduler.currentTime
                 observers[download]?.invoke(FileObserver.CREATE, w.file.name)
-                // §33.1: the kernel raises MODIFY at the first write, as it does on the device.
+                // The kernel raises MODIFY at the first write, as it does on the device.
                 delay(w.firstWriteAt - w.createdAt)
                 observers[download]?.invoke(FileObserver.MODIFY, w.file.name)
                 delay(w.closedAt - w.firstWriteAt)
@@ -228,7 +228,7 @@ class LookBurstProxyTest {
         const val NOTIFY_MS = 400L
         const val SETTLE_MS = 180_000L
 
-        /** §25.4 T2's pauses between create and first write, up to just under X (a longer one is a stated residue). */
+        /** The pauses between create and first write, up to just under X (a longer one is a stated residue). */
         val PAUSES = listOf(0L, 1L, 10L, 100L, 1_000L, LookGate.X_MS - 100)
     }
 }

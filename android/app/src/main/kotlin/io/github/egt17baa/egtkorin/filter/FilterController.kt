@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * The longest a filter command may run (director decision 3): one settings or database write and at most two
+ * The longest a filter command may run (decision 3): one settings or database write and at most two
  * binder calls, normally tens of milliseconds. Half the shortest broadcast limit (10 s), so a receiver
  * waiting for one abandoned command still finishes in time.
  */

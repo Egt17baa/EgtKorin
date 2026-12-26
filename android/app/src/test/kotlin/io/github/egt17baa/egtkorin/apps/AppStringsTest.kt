@@ -107,7 +107,7 @@ class AppStringsTest {
 
     @Test
     fun known_malware_match_has_its_two_forms() {
-        // Task 23b (R-144): the sources come from the installed manifest; without them, no parenthesis.
+        // Task 23b: the sources come from the installed manifest; without them, no parenthesis.
         assertEquals(
             "One of its files matches a sample in the known-malware list (list sources: %1\$s)",
             appsStrings("values")["apps_known_malware_match"],
@@ -126,7 +126,7 @@ class AppStringsTest {
         )
     }
 
-    /** Legal opinion 2026-12-09 (I1, M1, M4, M5, M6) and the director's M9: what EgtKorin observed, never a verdict. */
+    /** Legal opinion 2026-12-09 (I1, M1, M4, M5, M6), the project's own M9: what EgtKorin observed, never a verdict. */
     @Test
     fun verdict_and_reason_texts_are_worded_as_what_egtkorin_observed() {
         val english = appsStrings("values")
@@ -272,7 +272,7 @@ class AppStringsTest {
         assertEquals("Antes de eliminar", appsStrings("values-es")["apps_uninstall_safety_title"])
         assertEquals("Desinstalar de todos modos", appsStrings("values-es")["apps_uninstall_safety_confirm"])
         assertEquals("Cancelar", appsStrings("values-es")["apps_uninstall_safety_cancel"])
-        // The same screen before a known match's system settings (director decisions 6 §19.1).
+        // The same screen before a known match's system settings.
         assertEquals("Abrir ajustes de todos modos", appsStrings("values-es")["apps_settings_safety_confirm"])
         assertEquals("Open settings anyway", appsStrings("values")["apps_settings_safety_confirm"])
     }

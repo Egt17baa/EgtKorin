@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The exit gate of the false-positive control, the cross-check of sources and their measurement (plan 5c Task FP-4;
-decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6, §93.1, §100).
+"""The exit gate of the false-positive control, the cross-check of sources and their measurement (plan 5c Task FP-4).
 
 - `gate`: a SECOND implementation, in Python and without `korin-cli` (decision (b)), of the public suffix algorithm
   and of rules 1, 1b, 2 to 5 and 7 of `docs/formats.md` («Control de falsos positivos»), run on the final entries of
   each danger kind that `korin lists build --dump-entries <dir>` writes. Any entry a rule still matches, any canary
   in a danger list, any shortener of MUST_HAVE_SHORTENERS missing from the compiled `shorteners` list, and any entry
   of the published `ads` or `trackers` list that is a protected name or a suffix over one (`protected_hits`,
-  director's decision §123, D3), and any entry of them whose name is in the exceptions file, or a suffix entry over
-  one (`exception_hits`, director §126) make it exit 1: the job fails and nothing is published. What it prints is the
-  kind, the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (R-143: a
+  D3), and any entry of them whose name is in the exceptions file, or a suffix entry over
+  one (`exception_hits`) make it exit 1: the job fails and nothing is published. What it prints is the
+  kind, the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (a
   truncated hash is not anonymity, but no reader or search engine finds a name in the project's output); a missing
   shortener is printed by name (a shortener is not a name of the control). With `--popularity-pending` rule 5 is
   not checked, and the output says so. It also fails closed on a missing dump (review of FP-4, I-2): `--manifest` is
@@ -26,14 +25,14 @@ decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6,
   domain and a longer chain: rules 3 and 5 then find more, never less (the gate fails, closed); the one thing it
   would not see is rule 1 on a platform apex korin knew and did not publish. Dumping the control's set instead would
   not make the gate independent of korin either, and would check a set nobody receives.
-- `measure` (local only, never in CI): what a source would bring, measured against the popularity list (§66.3.4).
+- `measure` (local only, never in CI): what a source would bring, measured against the popularity list.
   `--measure <id>` (the plan's spelling) is the same as `measure --id <id>`.
 - `cross` (for FP-6 and Tasks 15 to 17): the names of a source equal to or under a protected one.
 
-Canaries (§66.3.3b) are the names of scripts/testdata/fp_canaries.txt and the names of
+Canaries are the names of scripts/testdata/fp_canaries.txt and the names of
 scripts/testdata/fp0_regression.tsv present in that day's popularity file. Each canary is a sample the control's own
 rules remove (test_cross_check_sources.py checks it): never a fixed list of names that «cannot be listed» (that
-would be §64.6's forbidden list, and a way to stop every publication from outside).
+would be a forbidden list, and a way to stop every publication from outside).
 
 Standard library only; no network.
 """
@@ -57,16 +56,16 @@ REGRESSION_FILE = TESTDATA / "fp0_regression.tsv"
 REGRESSION_HEADER = "name\texpected_rule\tcrux_2026_11"
 
 DANGER_KINDS = ("phishing", "malware")
-# Director's decision §123 (D3): the kinds whose published entries must not cross the protected names.
+# D3: the kinds whose published entries must not cross the protected names.
 CROSSED_KINDS = ("ads", "trackers")
 # The kinds `korin lists build --dump-entries` writes: the danger kinds, the two caution kinds the gate reads, and
 # the kinds it crosses with the protected names.
 DUMPED_KINDS = DANGER_KINDS + ("shorteners", "hosting") + CROSSED_KINDS
 PROTECTED_SETS = ("never-block", "brand-official", "app-and-system")
 
-# Hosts the app and the system must always reach (§64.3). Each one is in data/never-block.txt, itself or under a
+# Hosts the app and the system must always reach. Each one is in data/never-block.txt, itself or under a
 # parent there (test never_block_has_app_and_system_hosts). A host that would be a registrable domain of its own goes
-# to the director first (`# director §<n>` in never-block.txt): none here is one but those already listed.
+# for review first (`# reviewed` in never-block.txt): none here is one but those already listed.
 APP_AND_SYSTEM_HOSTS = (
     # The app's list updater (android/.../lists/ListsDownloader.kt): the release download and its two redirects.
     "github.com",
@@ -81,7 +80,7 @@ APP_AND_SYSTEM_HOSTS = (
     "time.android.com",
 )
 
-# Amendment 73 (§93.1): the shorteners the compiled `shorteners` list must always have; the mirror of the canaries.
+# Amendment 73: the shorteners the compiled `shorteners` list must always have; the mirror of the canaries.
 MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly",
                         "t.ly", "tr.ee")
 
@@ -94,7 +93,7 @@ class GateError(Exception):
 
 
 def sha12(name):
-    """The first 12 hex of the SHA-256 of a name: what the CI may print instead of it (R-143)."""
+    """The first 12 hex of the SHA-256 of a name: what the CI may print instead of it."""
     return hashlib.sha256(name.encode("ascii", "replace")).hexdigest()[:12]
 
 
@@ -245,7 +244,7 @@ def read_names(text, what):
 
 
 def read_exceptions(text):
-    """data/excepciones-anuncios-rastreo.txt (director §126): one exact, normalised name of two labels or more per
+    """data/excepciones-anuncios-rastreo.txt: one exact, normalised name of two labels or more per
     line and nothing else (no reason), as korin's read_ads_trackers_exceptions reads it."""
     out = set()
     for line in data_lines(text):
@@ -393,7 +392,7 @@ class Rules:
         self.tlds = {r[4:] for r in restricted if r.startswith("tld:")}
         self.cc2 = {r[4:] for r in restricted if r.startswith("cc2:")}
         self.false_positives = set(false_positives)
-        # Decisions-7 §116 (FP-5c; korin's `rule7_parents`): a suffix entry above a line of rule 7 would block the
+        # FP-5c; korin's `rule7_parents`: a suffix entry above a line of rule 7 would block the
         # withdrawn name again, so rule 7 removes it too.
         self.fp_parents = {p for n in self.false_positives for p in proper_parents(n)}
         self.popularity_checked = popularity is not None
@@ -468,7 +467,7 @@ class Rules:
 
     def rule7_lines(self, name, suffix=False):
         """The lines of rule 7 an entry would list again: the name, its pair with `www.` or a parent, and with a
-        suffix entry every line under it (decisions-7 §116), as korin's `rule7_relisted` counts them."""
+        suffix entry every line under it, as korin's `rule7_relisted` counts them."""
         out = {n for n in [name, www_pair(name)] + proper_parents(name) if n in self.false_positives}
         if suffix and name in self.fp_parents:
             out |= {n for n in self.false_positives if n.endswith("." + name)}
@@ -510,7 +509,7 @@ def output_gate(dump_dir, psl_dat, hosting, never_block, brand_official, exact_u
 
 
 def protected_hits(dump_dir, never_block, brand_official, app_and_system=APP_AND_SYSTEM_HOSTS):
-    """[(kind, name, set)]: every final entry of `ads` or `trackers` (director's decision §123, D3) that is a protected
+    """[(kind, name, set)]: every final entry of `ads` or `trackers` (D3) that is a protected
     name (never-block, a brand's official domain, APP_AND_SYSTEM_HOSTS), or a suffix entry over one, which would block
     it. An entry under a protected name blocks only itself and is no hit: the build's subtraction is the normal one."""
     sets = (("never-block", set(never_block)), ("brand-official", set(brand_official)),
@@ -528,8 +527,8 @@ def protected_hits(dump_dir, never_block, brand_official, app_and_system=APP_AND
 
 
 def exception_hits(dump_dir, exceptions):
-    """[(kind, name)]: every final entry of `ads` or `trackers` whose name is a name of the exceptions file (director
-    §126), a name entry or a suffix entry of that name, or a suffix entry over one (a parent of it), which would still
+    """[(kind, name)]: every final entry of `ads` or `trackers` whose name is a name of the exceptions file,
+a name entry or a suffix entry of that name, or a suffix entry over one (a parent of it), which would still
     block it (review of the close of Task 17, C-m1; as in protected_hits). A more specific entry (a subdomain) is no
     hit, nor is a name entry above one."""
     over = {p for n in exceptions for p in proper_parents(n)}
@@ -603,7 +602,7 @@ def must_have_shorteners_missing(compiled_shorteners):
 
 
 def cross(entries_by_source, never_block, brand_official, app_and_system):
-    """[(source id, name, set)]: every name equal to or under a protected one (§63.5.4)."""
+    """[(source id, name, set)]: every name equal to or under a protected one."""
     sets = (("never-block", set(never_block)), ("brand-official", set(brand_official)),
             ("app-and-system", set(app_and_system)))
     out = []
@@ -618,10 +617,10 @@ def cross(entries_by_source, never_block, brand_official, app_and_system):
 # --- Measurement (local only) ----------------------------------------------------------------------------------------
 
 def measure(source_id, entries, popularity, popularity_union, ctx):
-    """What `source_id` would bring (§66.3.4), against `ctx` (a Rules with no popularity) and `popularity` (hosts in
+    """What `source_id` would bring, against `ctx` (a Rules with no popularity) and `popularity` (hosts in
     rank order, or (host, bucket)): hits per rule; hits at 10 000 / 100 000 / 1 000 000; the names popular within the
     first 100 000 (for a one-by-one review); those between 100 000 and 1 000 000; what rule 5 would remove with the
-    union of the last 12 monthly files (§65.2 (iii)); and the names of rule 7 the source would list again (§95.4)."""
+    union of the last 12 monthly files; and the names of rule 7 the source would list again."""
     ranked = [(p, i + 1) if isinstance(p, str) else p for i, p in enumerate(popularity or ())]
     pop = Rules(ctx.psl, ctx.hosting, popularity=ranked)
     union = None

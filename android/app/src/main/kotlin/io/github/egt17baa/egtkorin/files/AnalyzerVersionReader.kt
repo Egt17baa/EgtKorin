@@ -12,7 +12,7 @@ import java.io.IOException
 
 /**
  * The analyzer's version (`ANALYZER_VERSION`), the one reader of it for the file queue, the app scanner, the full scan
- * and the file module (decisions-7 §17 V1, re-review-2 I-1). [version] is a native call: it is made only once
+ * and the file module (re-review-2 I-1). [version] is a native call: it is made only once
  * [available] says the native library is loaded (and loads it), never before, so a process that has not loaded the
  * library yet does not read «unknown». A version that cannot be read is null here, never a crash.
  */

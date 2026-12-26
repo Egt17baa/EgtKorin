@@ -12,7 +12,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Director decisions-7 §26.2 (rereview I-2, mechanism A): a wait that ends with no stamp is «gone» only on the kernel's
+ * Rereview I-2, mechanism A: a wait that ends with no stamp is «gone» only on the kernel's
  * own word, a DELETE or MOVED_FROM for that name after its last CREATE, CLOSE_WRITE or MOVED_TO; otherwise it is a loss
  * (a name EgtKorin cannot address is unknown, never gone). Nothing is looked up to tell.
  */
@@ -67,7 +67,7 @@ class DebouncerGoneTest {
         scope.advanceUntilIdle()
         assertEquals("CLOSE_WRITE after the DELETE", 1, losses)
 
-        // §33.1: a CREATE starts no wait (empty by the kernel's word); a MODIFY after the DELETE ends its word.
+        // A CREATE starts no wait (empty by the kernel's word); a MODIFY after the DELETE ends its word.
         val g = File(download, "created.apk")
         debouncer.modified(g)
         debouncer.deleted(g)
@@ -77,7 +77,7 @@ class DebouncerGoneTest {
     }
 
     /**
-     * Review m-3 of the look round (§26.2e): an event past the restart bound (the dirty branch) ends a DELETE's word.
+     * Review m-3 of the look round: an event past the restart bound (the dirty branch) ends a DELETE's word.
      */
     @Test
     fun a_write_event_past_the_restart_bound_after_a_delete_is_a_loss() {

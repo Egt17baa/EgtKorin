@@ -46,12 +46,12 @@ object WatchPlan {
 }
 
 /**
- * The Android versions where the watch is «Tiempo real» (spec §5.4: «Nunca se dice Tiempo real si no lo hay»;
- * director decisions 6 §14 I4 and §15): an allow-list of the SDKs on which the CI's emulator measured the
+ * The Android versions where the watch is «Tiempo real» (spec §5.4: «Nunca se dice Tiempo real si no lo hay»):
+ * an allow-list of the SDKs on which the CI's emulator measured the
  * `FileObserver` trigger seeing another app's write in `Download`, every time (`WatchEndToEndTest`'s
  * `shell_write_seen_by_file_observer_within_30s`, a hard assertion on a listed SDK on every push;
  * `unsupported_versions_match_measurements` fails when this set and the measurement disagree). 34, 35, 36 and 37 (37.0
- * and 37.2): seen in each measured run, 6.0 to 6.5 s. The MediaStore trigger is measured only (§15: a shell write does
+ * and 37.2): seen in each measured run, 6.0 to 6.5 s. The MediaStore trigger is measured only (a shell write does
  * not go through MediaStore). Every other SDK, future ones included, gets «Revisión cada 15 minutos» and no second
  * ongoing notification. Filled from CI measurements only, never guessed; the results are in docs/android.md
  * («Pruebas en el emulador», «Vigilancia»).

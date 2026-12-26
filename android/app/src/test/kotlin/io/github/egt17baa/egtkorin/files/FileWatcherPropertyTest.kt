@@ -14,13 +14,13 @@ import java.io.File
 import kotlin.random.Random
 
 /**
- * Review N1 and N2 (director decisions-7 §8, R14): «Tiempo real» is a positive result. On a real folder tree with a
+ * Review N1 and N2 (R14): «Tiempo real» is a positive result. On a real folder tree with a
  * fake inotify, after any sequence of folder creations, deletions and moves (in, out and within), beyond both caps,
  * with refreshes, watches that fail to start, folders made before a watch is registered (no event, review NR-1), and
  * changes made while a watch is starting: whenever the watch reads
  * complete, no folder within the watched depth is unwatched.
  *
- * R-111 (director decisions-7 §30.2.2, §33.3): the fake inotify behaves as the platform's `FileObserver` measured in
+ * The fake inotify behaves as the platform's `FileObserver` measured in
  * facts run ff1f9fd ([PlatformObservers]: the newest observer of a folder takes delivery; a stop of any ends the
  * folder's kernel watch), a walk may run while a watch starts (two adds of one folder close together), and at every
  * step every folder the watch holds has a live kernel watch whose owner is the observer it holds.
@@ -74,7 +74,7 @@ class FileWatcherPropertyTest {
             if (rnd.nextInt(20) == 0) error("not watching")
             PlatformObservers.inodeOf(dir)?.let { lastKey[dir] = it }
             val watch = platform.factory(dir, callback)
-            // Something changes while this watch starts (its check runs after the system call); a walk too (R-111).
+            // Something changes while this watch starts (its check runs after the system call); a walk too.
             if (!nested && rnd.nextInt(8) == 0) {
                 nested = true
                 step(allowRefresh = rnd.nextInt(3) == 0)
@@ -156,7 +156,7 @@ class FileWatcherPropertyTest {
             while (later.isNotEmpty()) later.removeFirst()()
         }
 
-        /** R-111: every folder the watch holds has a live kernel watch whose owner is the observer it holds. */
+        /** Every folder the watch holds has a live kernel watch whose owner is the observer it holds. */
         fun checkOwners(seed: Long) {
             val deaf = watcher.observersNow().filter { (dir, held) -> platform.owner(dir) !== held }.keys
             assertTrue("seed $seed: held but not heard $deaf after ${log.takeLast(LOG_TAIL)}", deaf.isEmpty())

@@ -143,7 +143,7 @@ jobs:
             exit 1
           fi
           echo "lists-current state: $state"
-          # decisions-7 §21: the sha256 of the live manifest.json this build saw, verified or not, or none.
+          # The sha256 of the live manifest.json this build saw, verified or not, or none.
           # publish_lists (--expect-live) touches the release only while that is still what is live, or this
           # run's own manifest: a later or re-run publish job never acts on a release that changed since.
           live="$RUNNER_TEMP/live"
@@ -274,9 +274,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
-      # Plan 5c Task FP-4 (decisions-7 §66.3.6): the published lists-current against the day's references (never-block,
+      # Plan 5c Task FP-4: the published lists-current against the day's references (never-block,
       # official brand domains, PSL, platforms, popularity (the same file and cut as the build and the exit gate), canaries). A match goes to the run
-      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); a
+      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name; a
       # publishing run replaces the lists (not a dry run). It deletes nothing, switches nothing off and never fails the run.
       - name: live release check
         continue-on-error: true
@@ -294,7 +294,7 @@ jobs:
             gh release download lists-current --repo "$REPO" --dir "$live" -p '*.kfl' || echo "live release: lists not downloaded"
           fi
           python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000
-      # Plan 5c Task 18, director §119 (b): the state of the licence watch (licence-check.json, the date of each source's
+      # Plan 5c Task 18: the state of the licence watch (licence-check.json, the date of each source's
       # last good check) is never published; it lives in the Actions cache. A new key per run, restored by prefix (the
       # newest one). A miss, or a file the watch finds unusable, makes every source count as never checked. Only runs
       # on the default branch save it (test_licence_watch.test_only_default_branch_runs_write_the_state).
@@ -304,7 +304,7 @@ jobs:
           path: ~/licence-state
           key: licence-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: licence-state-
-      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2; director §63.3, §64.1, §119): the licence documents of
+      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2): the licence documents of
       # every source against their fingerprints (docs/legal/huellas-de-licencias.json). A changed or gone document, or
       # one unreachable for more than 14 days since its last good check (or with no valid state at all), adds
       # `<id>:licence|gone|unverified` to the holds of the fetch (never printed nor uploaded), which the build passes to
@@ -331,7 +331,7 @@ jobs:
           fi
           # Plan 5c Task FP-3: the holds of the fetch (ids and reasons only, never printed), and the previous release's per-source
           # counts for the growth alarm (absent: only its absolute cap, and the build says so). The report of removed
-          # entries by name is never written here: it is read only in a local build (R-143).
+          # entries by name is never written here: it is read only in a local build.
           holds=()
           while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"
           if [ -n "${PREVIOUS_COUNTS:-}" ]; then holds+=(--previous-counts "$PREVIOUS_COUNTS"); fi
@@ -373,7 +373,7 @@ jobs:
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
           cat "$RUNNER_TEMP/build.out"
           # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
-          # kinds and counts, never a name (R-143) nor why a source is held (counsel's T-HOLD, condition (a)): each
+          # kinds and counts, never a name nor why a source is held (counsel's T-HOLD, condition (a)): each
           # `held <id>` becomes counsel's one public line (T-HOLD-LOG).
           grep -E '^(fp|fp-guard|kind_withheld|growth-baseline) ' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true
           sed -nE 's/^held ([a-z0-9-]{1,32})$/source \1: not used in this publication (project publication rules; not an assessment of the source or its data)/p' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY"
@@ -387,12 +387,12 @@ jobs:
           # Published as source-counts.json by publish_lists.py (Plan 5c Task FP-2).
           cp "$RUNNER_TEMP/upstream.json" "$out/upstream.json"
           ls -l "$out"
-      # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
+      # Plan 5c Task FP-4 (decision (b)): the exit gate, a second implementation in Python of
       # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
       # plus the canaries and the must-have shorteners, and a dump for every gated kind the manifest publishes (none
       # for a withheld kind), with rule 5 on the same popularity file and cut as the build (review of FP-4, I-3). Any problem
       # fails the job: nothing is signed or published. It
-      # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included (§66.3.2).
+      # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included.
       # Then the live check's lines go into out/build.out, where the release notes read them.
       - name: false-positive exit gate
         run: |
@@ -417,7 +417,7 @@ jobs:
       # source-<kind>-<16 hex>.tar.gz (its entries text, checked against every value of the built list; the downloads
       # of its copyleft sources; BUILD.json with the korin version and this commit), published in the same release.
       # publish_lists.py, the dry run included, publishes nothing while a copyleft list has no source asset or a
-      # permissive list has one. Prints asset names and counts only, never an entry (R-143).
+      # permissive list has one. Prints asset names and counts only, never an entry.
       - name: source assets of copyleft lists
         run: python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"
       # What leaves this job for the sign job is manifest.json alone; the publish
@@ -456,7 +456,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true
-      # decisions-7 §20: publish_lists deletes old list files only by the previous manifest korin verified in
+      # publish_lists deletes old list files only by the previous manifest korin verified in
       # this run, the same bytes ($PREVIOUS, downloaded once above), never a second download. No verified
       # previous manifest (no baseline, bootstrap): the marker file `none`, and nothing old is deleted.
       - name: keep the verified previous manifest (for the publish job)
@@ -465,7 +465,7 @@ jobs:
           set -eu
           d="$RUNNER_TEMP/previous"
           mkdir "$d"
-          # decisions-7 §21: what was live when this build looked (sha256, verified or not, or none).
+          # What was live when this build looked (sha256, verified or not, or none).
           echo "$EXPECTED_LIVE" > "$d/expected-live"
           if [ -n "${PREVIOUS:-}" ]; then
             cp "$PREVIOUS" "$d/manifest.json"
@@ -706,7 +706,7 @@ jobs:
         run: |
           "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
       # The previous manifest the build job verified, checked again here (the same bytes, carried as an artifact).
-      # Unverified or absent: publish_lists gets no --previous-manifest and deletes no old list file (decisions-7 §20).
+      # Unverified or absent: publish_lists gets no --previous-manifest and deletes no old list file.
       - name: verify the previous manifest
         run: |
           set -u

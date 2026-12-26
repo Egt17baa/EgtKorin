@@ -27,7 +27,7 @@ import java.nio.file.attribute.BasicFileAttributes
  */
 object FileStamps {
     /**
-     * Director decisions-7 §40.2 (review I-2, R-106): a lookup by path ([kind]: which one) of [file], traced before it
+     * Review I-2: a lookup by path ([kind]: which one) of [file], traced before it
      * is made, in the debug build only. The matrix's held_empty case counts every such line on the held file before
      * its first `MODIFY`. Inline, on a path already at hand: where [TestHooks.TRACING] is the constant false
      * (release, prueba) nothing of it is left at the call.
@@ -73,7 +73,7 @@ object FileStamps {
         }
 
     /**
-     * [file] read once without following a link (`lstat`, director decisions-7 §26.6): its type and, for a regular
+     * [file] read once without following a link (`lstat`): its type and, for a regular
      * file, its stamp, so a walk looks each entry up once. Gone (ENOENT) or unknown (any other error).
      */
     fun look(file: File): Looked =
@@ -106,7 +106,7 @@ data class Looked(
 )
 
 /**
- * What a listed entry is, read without following a link (director decisions-7 §22.1, review C-1). [mustBeRead]: an
+ * What a listed entry is, read without following a link (review C-1). [mustBeRead]: an
  * entry whose stamp could not be read and that is a file, a folder or unknown is not covered by a pass that skipped it;
  * one that is gone, a link (a dangling link has nothing to read) or another kind (a FIFO, a socket, a device) is.
  */
@@ -129,7 +129,7 @@ enum class EntryType(
  * file that is closed and opened again, or written in place with pauses (another app's writes may raise no event
  * through FUSE), is analysed once, when it is stable. A file whose [stamp] cannot be read (null) is dropped: silently
  * when the kernel said it went ([deleted]: a DELETE or MOVED_FROM after its last CREATE, CLOSE_WRITE or MOVED_TO; a
- * temporary name renamed away raises its own event), else as a loss ([onLoss], director decisions-7 §22.1, §26.2: a
+ * temporary name renamed away raises its own event), else as a loss ([onLoss]: a
  * name EgtKorin cannot address is unknown, never gone), so a recovery scan finds it; nothing is looked up to tell.
  * Each file waits on its own, in [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [emit],
  * [onOverflow] and [onLoss] are contained.
@@ -143,14 +143,14 @@ class Debouncer(
     private val maxWaiting: Int = MAX_WAITING,
     private val onOverflow: () -> Unit = {},
     private val onLoss: () -> Unit = {},
-    /** What may be looked up when (director decisions-7 §25.3, §33.1): the last `MODIFY` of each name. */
+    /** What may be looked up when: the last `MODIFY` of each name. */
     private val looks: LookGate = LookGate.process,
 ) {
     /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
     private class Wait(
         /** How many times an event started this file's wait again; past [MAX_RESTARTS] events no longer do. */
         val restarts: Int,
-        /** Started by a `MODIFY` (§33.1): looked at once quiet, with no close needed and no second read. */
+        /** Started by a `MODIFY`: looked at once quiet, with no close needed and no second read. */
         val modify: Boolean = false,
     ) {
         var job: Job? = null
@@ -158,7 +158,7 @@ class Debouncer(
         /** An event came once the wait no longer restarts (review m2): the file waits again after its hand-on. */
         var dirty = false
 
-        /** A DELETE or MOVED_FROM came after the last CREATE, CLOSE_WRITE or MOVED_TO (§26.2): gone, if unstamped. */
+        /** A DELETE or MOVED_FROM came after the last CREATE, CLOSE_WRITE or MOVED_TO: gone, if unstamped. */
         var deleted = false
 
         /** Its reads began: a `MODIFY` from now on is read by a wait of its own, after this one ([again]). */
@@ -206,7 +206,7 @@ class Debouncer(
     }
 
     /**
-     * [file] was seen created (director decisions-7 §33.1): empty by the kernel's word, so nothing waits for it; a wait
+     * [file] was seen created: empty by the kernel's word, so nothing waits for it; a wait
      * it already has no longer reads it as gone.
      */
     fun created(file: File) {
@@ -214,7 +214,7 @@ class Debouncer(
     }
 
     /**
-     * A `MODIFY` of [file] (§33.1, R-109): it is looked at a quiet time after its last `MODIFY`
+     * A `MODIFY` of [file]: it is looked at a quiet time after its last `MODIFY`
      * ([LookGate.lastModify]), with no close needed, so a writer that never closes is still read, and read again after
      * each write. O(1): a wait already there takes the new time from the gate, and a `MODIFY` is never a restart
      * ([MAX_RESTARTS]). Past
@@ -246,7 +246,7 @@ class Debouncer(
     }
 
     /**
-     * The kernel said [file] went (a DELETE or MOVED_FROM, director decisions-7 §26.2): if it waits and no stamp can be
+     * The kernel said [file] went (a DELETE or MOVED_FROM): if it waits and no stamp can be
      * read at the end of its wait, it is gone, not a loss, unless a CREATE, CLOSE_WRITE or MOVED_TO came after.
      */
     fun deleted(file: File) {
@@ -279,7 +279,7 @@ class Debouncer(
 
     /**
      * Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. Never
-     * inside a quiet time after a `MODIFY` ([quiet], §33.1). A wait started by a `MODIFY` ([Wait.modify]) is handed on
+     * inside a quiet time after a `MODIFY` ([quiet]). A wait started by a `MODIFY` ([Wait.modify]) is handed on
      * at its first read: the quiet time is the kernel's word that the writes paused.
      */
     @Suppress("ReturnCount") // Gone, or stable: each ends the wait before the next read.
@@ -312,10 +312,10 @@ class Debouncer(
     }
 
     /**
-     * Waits until [quietMs] passed since [file]'s last `MODIFY` (§33.1). Each `MODIFY` heard meanwhile pushes the
+     * Waits until [quietMs] passed since [file]'s last `MODIFY`. Each `MODIFY` heard meanwhile pushes the
      * look back; a clock that does not move (the tests' `quietLooks`) waits once per `MODIFY` heard. A wait started by
-     * a `MODIFY` ([modify]) whose `MODIFY` the gate no longer holds (pushed out past its bound) waits a full quiet time
-     * (§35.3), never reads at once.
+     * a `MODIFY` ([modify]) whose `MODIFY` the gate no longer holds (pushed out past its bound) waits a full quiet
+     * time, never reads at once.
      */
     private suspend fun quiet(
         file: File,
@@ -337,7 +337,7 @@ class Debouncer(
 
     /**
      * A wait that ended with no stamp, so nothing was handed on: a loss unless the kernel said [file] went after its
-     * last write event (§22.1 W2, §26.2). §40.1 narrows that proof: on a name a listing counted unread or duplicate
+     * last write event. That proof is narrower: on a name a listing counted unread or duplicate
      * the heard `DELETE` or `MOVED_FROM` is itself a loss, which the watch counts at the event ([Arrivals.heard]).
      */
     private fun gone(

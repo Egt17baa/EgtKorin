@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Director decisions-7 §44.5 and §45.5 (full run 093ad8b), realtime_matrix.sh run whole against the stand-in `adb` of
+"""Full run 093ad8b, realtime_matrix.sh run whole against the stand-in `adb` of
 test_realtime_matrix_h42.py: the log buffers set again before each look case and logged before and after it; a trace
 that lost its head while the case's own file says it started and ended deletes nothing and leaves only its
 trace-based parts «not judged»; the reads through MediaStore with a control; the twin-first folder's leftover; and the
@@ -79,7 +79,7 @@ class LostHeadRunTest(unittest.TestCase):
         self.assertIn("LookOracleTest row=media-reads result=pass", self.rows)
 
     def test_a_twin_first_leftover_is_not_run_leftover_and_its_folder_goes(self):
-        # §57.3 H4: the leftover is what root still sees once it removed the folder; the main run does not start.
+        # The leftover is what root still sees once it removed the folder; the main run does not start.
         self.assertIn("rt8 look nonutf8 twin_first_cleanup by=root left=1 dir=yes", self.look)
         self.assertEqual(1, sum(1 for c in self.calls if "LookOracleTest#nonutf8" in c))
         self.assertIn("look nonutf8 build=not-debuggable verdict=not_run reason=leftover left=1 dir=yes", self.look)
@@ -90,7 +90,7 @@ class LostHeadRunTest(unittest.TestCase):
 
     def test_every_dump_is_counted_for_complete_rows_of_size_0(self):
         line = next(ln for ln in self.look.splitlines() if ln.startswith("rt8 look complete_empty "))
-        # §57.3 H1: every dump is proven by its case's count (FAKE_COUNT_ROWS), so the red is the COMPLETE row of size 0.
+        # Every dump is proven by its case's count (FAKE_COUNT_ROWS), so the red is the COMPLETE row of size 0.
         self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=1 empty_dumps=\d+ "
                                r"(empty_dumps_all=\S+ )?empty_dumps_lower=\d+ unproven_dumps=0 complete_empty_all=")
         self.assertIn(f"look-stuck_restart-both.rows:{D}/f-1.txt", line)
@@ -125,7 +125,7 @@ class ControlFailsRunTest(unittest.TestCase):
         self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=0 empty_dumps=\d+")
         dumps = int(re.search(r"complete_empty dumps=(\d+)", line).group(1))
         self.assertEqual(dumps, sum(1 for name in self.out if name.endswith(".rows")))
-        # Review hz I-3: the stand-in dumps no rows for most cases; those dumps are named. §57.3 H1: this stand-in's
+        # Review hz I-3: the stand-in dumps no rows for most cases; those dumps are named. This stand-in's
         # cases log no count of the rows they dumped, so no dump is proven and the row is not run.
         empty = sorted(name.rsplit("/", 1)[-1] for name, body in self.out.items()
                        if name.endswith(".rows") and not re.search(r"(?m)^row ", body))

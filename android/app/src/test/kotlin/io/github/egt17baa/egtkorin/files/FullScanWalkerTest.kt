@@ -218,7 +218,7 @@ class FullScanWalkerTest {
         assertEquals("the root and `a` only", 2, listings.get())
     }
 
-    /** Director decisions-7 §40.2 (review I-2): the full pass's read of an entry's attributes is traced as a lookup. */
+    /** Review I-2: the full pass's read of an entry's attributes is traced as a lookup. */
     @Test
     fun an_entrys_attributes_are_traced_as_a_lookup() {
         val root = tmp.newFolder("storage")
@@ -271,7 +271,7 @@ class FullScanWalkerTest {
     }
 
     /**
-     * Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (the pass is
+     * Two entries with the same name in one listing count one unread (the pass is
      * not complete), and the file the name opens is walked once.
      */
     @Test
@@ -286,7 +286,7 @@ class FullScanWalkerTest {
     }
 
     /**
-     * §38.2: the proof listing («listed and then not there») runs once per folder per pass, however many of its names
+     * The proof listing («listed and then not there») runs once per folder per pass, however many of its names
      * do not open; still listed there, they leave the pass incomplete.
      */
     @Test

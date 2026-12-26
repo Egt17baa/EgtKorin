@@ -123,7 +123,7 @@ class FileScanWorkerTest {
     }
 
     /**
-     * Review I-1 of lane 2 (§31.2's rule, Invariant 1): the access read granted, the recovery listed new files, and
+     * Review I-1 of lane 2 (Invariant 1): the access read granted, the recovery listed new files, and
      * then the queue could not run the pass (the access unreadable at that moment). That is not «ran, 0 files»: the
      * check is not recorded as run (no stamp for the Files card) and is retried, so its recovery offers them again.
      */
@@ -191,7 +191,7 @@ class FileScanWorkerTest {
         }
     }
 
-    /** Decisions-7 §17 V4: the pass brought forward waits for charging and idle, once, and goes with the module. */
+    /** The pass brought forward waits for charging and idle, once, and goes with the module. */
     @Test
     fun catch_up_work_is_one_pass_at_the_next_charging_and_idle_window() {
         FileScanScheduler.catchUp(context)

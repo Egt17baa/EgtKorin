@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """The «Echap hashes source» step of lists.yml and lists-dry-run.yml (Plan 5b Task 7c; Plan 5c Task FP-R, amendment
-70; decisions-7 §80.2.3, §81.3.2).
+70).
 
 Echap stalkerware-indicators (CC-BY-4.0) is found by the prefix of its download URL, never by its name (its credit
 may be removed on request, docs/legal/fuentes-de-datos.md §4.3). It is a hashes-only source. Fails closed, so that no
@@ -15,7 +15,7 @@ that held the Echap source (`held <id>`, never why: e.g. its app names could not
 only when the manifest names no Echap source at all: nothing of Echap is published, and the rest is.
 
 Reads data/sources.json, the manifest and the build report only: no downloaded file and no built list, and it prints
-ids, kinds and counts, never a list entry (R-143). Exit 0 if every check passes, 1 otherwise. Standard library only.
+ids, kinds and counts, never a list entry. Exit 0 if every check passes, 1 otherwise. Standard library only.
 """
 import argparse
 import re
@@ -28,7 +28,7 @@ import publish_lists  # noqa: E402
 import strict_json  # noqa: E402
 
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-# ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12, §123); never an Echap one.
+# ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12); never an Echap one.
 SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)(?: filtered=\d+)?")
 HELD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 

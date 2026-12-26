@@ -28,21 +28,7 @@ class LinkCheckerHostTest {
 
     @Before
     fun libraryLoads() {
-        // Never skips, as KorinNativeHostTest: Gradle builds the library (task buildHostKorinJni).
-        val dir = System.getProperty("korin.jni.libdir").orEmpty()
-        assertTrue("host libkorin_jni.so not built", dir.isNotEmpty() && File(dir, "libkorin_jni.so").isFile)
-        assertTrue(NativeLoader().ensureLoaded().isSuccess)
-    }
-
-    /** The shipped files, read from the repository (Gradle runs unit tests in android/app). */
-    private object ShippedAssets : CheckerAssets {
-        private fun data(name: String) = File("../../data/$name").readText()
-
-        override fun neverBlock(): String = data("never-block.txt")
-
-        override fun brands(): String = data("marcas.json")
-
-        override fun params(): String = data("parametros-de-rastreo.txt")
+        loadHostEngine()
     }
 
     private fun checker(
@@ -106,7 +92,7 @@ class LinkCheckerHostTest {
                 "http://[::ffff:01.2.3.4]/x" to unchecked,
                 "https://banco.test@[::01.2.3.4]/x" to unchecked,
             )
-        val lists = smallLists()
+        val lists = smallLists(tmp, PHISHING_KFL)
         for ((text, card) in cards) {
             for (qr in listOf(false, true)) {
                 val result = runBlocking { checker(lists).run { if (qr) checkQr(text) else checkText(text) } }
@@ -122,7 +108,7 @@ class LinkCheckerHostTest {
     /** The reports that `HostCorpusTest` judges for the links with a space in the name are the engine's own. */
     @Test
     fun the_reports_of_the_links_with_a_space_are_the_real_ones() {
-        val lists = smallLists()
+        val lists = smallLists(tmp, PHISHING_KFL)
 
         fun outcomeOf(
             link: String,
@@ -142,34 +128,56 @@ class LinkCheckerHostTest {
         }
     }
 
-    /** Current lists of every kind: `phish.test` with its subdomains is phishing, and the others are empty. */
-    private fun smallLists(): ActiveLists {
-        fun file(
-            kind: String,
-            bytes: ByteArray,
-        ) = kind to tmp.newFile(kind).apply { writeBytes(bytes) }
-
-        val files =
-            mapOf(
-                file("phishing", PHISHING_KFL.hexToByteArray()),
-                file("malware", EMPTY_KFL.hexToByteArray()),
-                file("shorteners", EMPTY_KFL.hexToByteArray()),
-                file("hosting", EMPTY_KFL.hexToByteArray()),
-                file("psl", "KPS1\ncom\nes\ntest\n".toByteArray()),
-            )
-        return ActiveLists(System.currentTimeMillis() / MS_PER_S, files, files.keys, emptySet())
-    }
-
     private companion object {
         val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", "psl")
-        const val MS_PER_S = 1_000L
 
         /** KFL2 (docs/formats.md) of `||phish.test^`, `||sub.listado.test^` and `exacto.test`, with the key `07…07`. */
         const val PHISHING_KFL =
             "4b464c320200000003000000070707070707070707070707070707070300000000000000" +
                 "c4d9c7af5477ab2a1dca3668252cf9c85f97ef6b0703bbfc"
-
-        /** The same with no entry. */
-        const val EMPTY_KFL = "4b464c320200000000000000070707070707070707070707070707070000000000000000"
     }
 }
+
+/** Loads the host build of the engine. It never skips, as KorinNativeHostTest: Gradle builds it (buildHostKorinJni). */
+internal fun loadHostEngine() {
+    val dir = System.getProperty("korin.jni.libdir").orEmpty()
+    assertTrue("host libkorin_jni.so not built", dir.isNotEmpty() && File(dir, "libkorin_jni.so").isFile)
+    assertTrue(NativeLoader().ensureLoaded().isSuccess)
+}
+
+/** The shipped files, read from the repository (Gradle runs unit tests in android/app). */
+internal object ShippedAssets : CheckerAssets {
+    private fun data(name: String) = File("../../data/$name").readText()
+
+    override fun neverBlock(): String = data("never-block.txt")
+
+    override fun brands(): String = data("marcas.json")
+
+    override fun params(): String = data("parametros-de-rastreo.txt")
+}
+
+/** Current lists of every kind, in [tmp]: the KFL2 [phishing] (in hexadecimal), and the others are empty. */
+internal fun smallLists(
+    tmp: TemporaryFolder,
+    phishing: String,
+): ActiveLists {
+    fun file(
+        kind: String,
+        bytes: ByteArray,
+    ) = kind to tmp.newFile(kind).apply { writeBytes(bytes) }
+
+    val files =
+        mapOf(
+            file("phishing", phishing.hexToByteArray()),
+            file("malware", EMPTY_KFL.hexToByteArray()),
+            file("shorteners", EMPTY_KFL.hexToByteArray()),
+            file("hosting", EMPTY_KFL.hexToByteArray()),
+            file("psl", "KPS1\ncom\nes\ntest\n".toByteArray()),
+        )
+    return ActiveLists(System.currentTimeMillis() / MS_PER_S, files, files.keys, emptySet())
+}
+
+private const val MS_PER_S = 1_000L
+
+/** A KFL2 (docs/formats.md) with no entry. */
+private const val EMPTY_KFL = "4b464c320200000000000000070707070707070707070707070707070000000000000000"

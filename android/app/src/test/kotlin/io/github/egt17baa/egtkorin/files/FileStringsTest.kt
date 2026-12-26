@@ -132,14 +132,14 @@ class FileStringsTest {
     }
 
     /**
-     * Director decisions-7 §42.1 (Rule A): what a file read empty says. It states what EgtKorin read, not that the
+     * Rule A: what a file read empty says. It states what EgtKorin read, not that the
      * file is empty or without matches.
      */
     @Test
     fun a_file_read_empty_says_what_was_read() {
         val spanish = all("values-es")
         val english = all("values")
-        // Decisions-7 §43.4 (D-4, m-5): it says what EgtKorin could not do and that nothing is asked of the user.
+        // D-4, m-5: it says what EgtKorin could not do and that nothing is asked of the user.
         // Lawyer's F4 addendum I-1: it also says EgtKorin knows nothing of the content, and «por esto» / «about this»
         // binds the sentence to the empty read, so it stays true under «Lo que no se pudo ver» on a partial row.
         assertEquals(
@@ -168,7 +168,7 @@ class FileStringsTest {
         }
     }
 
-    /** Decisions-7 §43.4 (D-4): a file read empty has its own title and its text for a note; a failure has neither. */
+    /** D-4: a file read empty has its own title and its text for a note; a failure has neither. */
     @Test
     fun a_file_read_empty_has_its_own_title_and_note() {
         val (verdict, status) = FileVerdict.NO_MATCH to FileStatus.PARTIAL
@@ -189,7 +189,7 @@ class FileStringsTest {
     }
 
     /**
-     * Decisions-7 §43.3 (I-3): the card's line while files read empty are stored says what «Sin coincidencias»
+     * I-3: the card's line while files read empty are stored says what «Sin coincidencias»
      * covers and counts them, in both languages and every quantity.
      */
     @Test
@@ -220,16 +220,25 @@ class FileStringsTest {
     @Test
     fun unknown_move_failure_names_no_cause() {
         assertEquals(
-            "No se pudo mover. El archivo sigue donde estaba.",
+            "No se pudo mover. Puede que el archivo siga donde estaba.",
             all("values-es")["files_move_failed_other"],
         )
-        assertEquals("It could not be moved. The file is still where it was.", all("values")["files_move_failed_other"])
+        assertEquals(
+            "It could not be moved. The file may still be where it was.",
+            all("values")["files_move_failed_other"],
+        )
     }
 
     /** Legal opinion of 2026-12-24: what a move or a delete did names its file, and never says more than is known. */
     @Test
     fun what_was_done_names_its_file_in_the_opinions_words() {
         for ((key, text) in NAMED) assertEquals(key, text, listOf(all("values-es")[key], all("values")[key]))
+    }
+
+    /** Only what the system answered: the storage may be no SD card, and the permission may be there. */
+    @Test
+    fun why_a_file_was_not_moved_claims_no_cause_that_is_not_known() {
+        for ((key, text) in CAUSES) assertEquals(key, text, listOf(all("values-es")[key], all("values")[key]))
     }
 
     /**
@@ -308,7 +317,7 @@ class FileStringsTest {
     }
 
     /**
-     * Legal opinion of the final review, I2 (director decisions 6 §18): every text of the watch, real time or the
+     * Legal opinion of the final review, I2: every text of the watch, real time or the
      * 15-minute check, names Downloads, the only folder it covers; the honest limit says so and what covers the rest.
      */
     @Test
@@ -332,7 +341,7 @@ class FileStringsTest {
         assertEquals("Activado: Descargas cada 15 minutos", fileStrings("values-es")["files_card_periodic"])
         assertEquals("On: Downloads in real time", fileStrings("values")["files_card_realtime"])
         assertEquals("On: Downloads every 15 minutes", fileStrings("values")["files_card_periodic"])
-        // Director decisions-7 §12.3: the messaging folders are watched when they exist, named by no app.
+        // The messaging folders are watched when they exist, named by no app.
         assertTrue(
             "solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de " +
                 "mensajería;" in
@@ -409,7 +418,7 @@ class FileStringsTest {
         assertEquals("Coincide con malware conocido", spanish["files_verdict_known_match"])
         assertEquals("No matches", english["files_verdict_no_match"])
         assertEquals("Sin coincidencias", spanish["files_verdict_no_match"])
-        // Task 23b (R-144): the sources come from the installed manifest; without them, no parenthesis.
+        // Task 23b: the sources come from the installed manifest; without them, no parenthesis.
         assertEquals(
             "This file matches a sample in the known-malware list (list sources: %1\$s)",
             english["files_known_match_sentence"],
@@ -444,9 +453,9 @@ class FileStringsTest {
             named.forEach { assertTrue(it, FileScanRules.temporary("file$it")) }
         }
         assertTrue("no miran los archivos con un nombre temporal de descarga" in limit)
-        assertTrue("hasta que tienen su nombre definitivo, ni los que están en la papelera de Android." in limit)
+        assertTrue("mientras lo conserven, ni los que están en la papelera de Android." in limit)
         assertTrue(
-            "until they have their final name, nor at files in Android's trash." in
+            "for as long as they keep it, nor at files in Android's trash." in
                 english.getValue("files_honest_limit"),
         )
         assertTrue("si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar" in limit)
@@ -475,7 +484,33 @@ class FileStringsTest {
     private companion object {
         const val MIN_STRINGS = 100
 
-        /** Of 2026-12-24, in Spanish and in English. */
+        /** In Spanish and in English. */
+        val CAUSES =
+            mapOf(
+                "files_not_moved_sd_read_only" to
+                    listOf(
+                        "No se pudo mover: el almacenamiento es de solo lectura (puede pasar con una tarjeta SD " +
+                            "protegida). EgtKorin no lo ha borrado de donde estaba.",
+                        "It could not be moved: the storage is read-only (this can happen with a locked SD card). " +
+                            "EgtKorin has not deleted it from where it was.",
+                    ),
+                "files_not_moved_no_permission" to
+                    listOf(
+                        "No se pudo mover: Android no lo ha permitido. Comprueba que EgtKorin tiene el permiso " +
+                            "«Acceso a todos los archivos». EgtKorin no lo ha borrado de donde estaba.",
+                        "It could not be moved: Android did not allow it. Check that EgtKorin has the “All files " +
+                            "access” permission. EgtKorin has not deleted it from where it was.",
+                    ),
+                "files_not_moved_no_space" to
+                    listOf(
+                        "No se pudo mover: no queda espacio suficiente en el móvil. EgtKorin no lo ha borrado de " +
+                            "donde estaba.",
+                        "It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it " +
+                            "from where it was.",
+                    ),
+            )
+
+        /** In Spanish and in English. */
         val NAMED =
             mapOf(
                 "files_moved_named" to
@@ -492,21 +527,21 @@ class FileStringsTest {
                     ),
                 "files_not_moved_sd_read_only_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: la tarjeta SD no deja escribir en ella. EgtKorin no lo " +
-                            "ha borrado de donde estaba.",
-                        "«%1\$s» could not be moved: the SD card does not allow writing to it. EgtKorin has " +
-                            "not deleted it from where it was.",
+                        "No se pudo mover «%1\$s»: el almacenamiento es de solo lectura (puede pasar con una " +
+                            "tarjeta SD protegida). EgtKorin no lo ha borrado de donde estaba.",
+                        "«%1\$s» could not be moved: the storage is read-only (this can happen with a locked SD " +
+                            "card). EgtKorin has not deleted it from where it was.",
                     ),
                 "files_not_moved_no_permission_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: falta el permiso «Acceso a todos los archivos». " +
-                            "EgtKorin no lo ha borrado de donde estaba.",
-                        "«%1\$s» could not be moved: the “All files access” permission is missing. " +
-                            "EgtKorin has not deleted it from where it was.",
+                        "No se pudo mover «%1\$s»: Android no lo ha permitido. Comprueba que EgtKorin tiene el " +
+                            "permiso «Acceso a todos los archivos». EgtKorin no lo ha borrado de donde estaba.",
+                        "«%1\$s» could not be moved: Android did not allow it. Check that EgtKorin has the “All " +
+                            "files access” permission. EgtKorin has not deleted it from where it was.",
                     ),
                 "files_not_moved_no_space_named" to
                     listOf(
-                        "No se pudo mover «%1\$s»: no queda espacio en el móvil. EgtKorin no lo ha " +
+                        "No se pudo mover «%1\$s»: no queda espacio suficiente en el móvil. EgtKorin no lo ha " +
                             "borrado de donde estaba.",
                         "«%1\$s» could not be moved: there is not enough space on the phone. EgtKorin " +
                             "has not deleted it from where it was.",
@@ -559,9 +594,9 @@ class FileStringsTest {
                 "quarantine_restore_unknown_named" to
                     listOf(
                         "EgtKorin no ha podido confirmar si «%1\$s» se ha restaurado. Mira en la cuarentena: " +
-                            "si sigue ahí, inténtalo de nuevo; si no está, búscalo en la carpeta de destino.",
+                            "si sigue ahí, inténtalo de nuevo; si no aparece, puede que esté en la carpeta de destino.",
                         "EgtKorin could not confirm whether «%1\$s» was restored. Look in the quarantine: if " +
-                            "it is still there, try again; if it is not, look for it in the destination folder.",
+                            "it is still there, try again; if it does not appear, it may be in the destination folder.",
                     ),
                 "files_late_move_title" to
                     listOf(

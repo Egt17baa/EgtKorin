@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests for check_echap.py (Plan 5c Task FP-R, amendment 70; decisions-7 §80.2.3, §81.3.2): Echap is a hashes-only
+"""Tests for check_echap.py (Plan 5c Task FP-R, amendment 70): Echap is a hashes-only
 source, checked by the «Echap hashes source» step of lists.yml and lists-dry-run.yml."""
 import contextlib
 import io
@@ -146,7 +146,7 @@ class CheckEchap(unittest.TestCase):
             self.assertEqual(ce.echap_warnings([bad], GOOD_OUT.replace("skipped=0", "skipped=4")), [])
 
     def test_messages_name_no_list_entry(self):
-        # R-143: the step reads no downloaded file and no built list; its messages carry ids, kinds and counts only.
+        # The step reads no downloaded file and no built list; its messages carry ids, kinds and counts only.
         got = errors((DOMAINS,), m=manifest(ESET), out="", notes="")
         self.assertTrue(got)
         for e in got:
@@ -226,7 +226,7 @@ class Workflow(unittest.TestCase):
         legal = LEGAL.read_text(encoding="utf-8")
         start = legal.index("\n3. **Cambios de licencia de las fuentes.**")
         review = re.sub(r"\s+", " ", legal[start:legal.index("\n4. **", start)])
-        # The lawyer's literal (amendment 70, I-3), with the step's new name (§81.3.2).
+        # The lawyer's literal (amendment 70, I-3), with the step's new name.
         self.assertIn(
             "Si cambia la licencia o el README pasa a declarar fuentes ajenas, `echap-stalkerware-hashes` sale de "
             "`data/sources.json` (suspensión; condición (g) de su ficha, §9). La suspensión exige editar también "

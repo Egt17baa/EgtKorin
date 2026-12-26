@@ -7,8 +7,8 @@ import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
 
 /**
- * The SHA-256 of every entry of one container, as its last complete analysis reported them (version 6, decisions-7
- * §6.3, route S): a new hash list can be matched against them without reading the file again. One row per
+ * The SHA-256 of every entry of one container, as its last complete analysis reported them (version 6,
+ * route S): a new hash list can be matched against them without reading the file again. One row per
  * [FileScanResultEntity] ([path], the same key), never loaded with the result rows.
  *
  * - Bound to the content: [sha256] is the container's own hash, the row's at the time of storing. It is read back only
@@ -46,22 +46,22 @@ data class EntryHashesUsage(
 )
 
 /**
- * The first issue of a **declared limit** (decisions-7 §5.2 b2, amended ruling m6): the file's whole hash was computed
+ * The first issue of a **declared limit** (amended ruling m6): the file's whole hash was computed
  * and compared, and the only thing not done is what the spec's «No objetivos» says the product never does: open this
  * format.
  */
 const val HASH_ONLY_FORMAT = "hash_only_format"
 
 /**
- * The issue of a **read of 0 bytes** (decisions-7 §42.1, Rule A, the floor): through the mount EgtKorin cannot tell an
- * empty file from one Android hands over empty although it has content (R-106), so an empty read is a record of what
+ * The issue of a **read of 0 bytes** (Rule A, the floor): through the mount EgtKorin cannot tell an
+ * empty file from one Android hands over empty although it has content, so an empty read is a record of what
  * was read, never a result about the file. A declared limit: it does not hold the module and raises no alert; it
  * backs no positive. Alone on a row it is shown as «Leído vacío», counted apart and last, never among the failures
- * nor as «Análisis parcial» (decisions-7 §43.4, [FileLimits.readEmpty]).
+ * nor as «Análisis parcial» ([FileLimits.readEmpty]).
  */
 const val READ_EMPTY = "read_empty"
 
-/** The two classes of «not fully read» of a stored row (decisions-7 §5.2 b2, §42.1). */
+/** The two classes of «not fully read» of a stored row. */
 object FileLimits {
     /** The declared limits: every other code, a code this app does not know included, is a failure. */
     private val DECLARED = setOf(HASH_ONLY_FORMAT, READ_EMPTY)
@@ -77,12 +77,12 @@ object FileLimits {
     /**
      * Whether [issues] says the file's whole content was hashed and compared and only its format was not opened: not
      * empty, and every code is [HASH_ONLY_FORMAT]. Narrower than [declaredOnly]: a read of 0 bytes ([READ_EMPTY]) is
-     * a declared limit, but it says nothing about the file (decisions-7 §42.1).
+     * a declared limit, but it says nothing about the file.
      */
     fun comparedWhole(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
 
     /**
-     * Whether [row] is a read of 0 bytes and nothing else (decisions-7 §42.1, §43.3): no match, not complete, and
+     * Whether [row] is a read of 0 bytes and nothing else: no match, not complete, and
      * [READ_EMPTY] its only issue. With any other code beside it the row is a failure, not a file read empty.
      */
     fun readEmpty(row: FileScanResultEntity): Boolean = readEmpty(row.verdict, row.status, row.issues)
@@ -97,7 +97,7 @@ object FileLimits {
             issues.isNotEmpty() && issues.all { it == READ_EMPTY }
 
     /**
-     * Whether [row] would back a positive (decisions-7 §17 V1): no match, and an analysis complete or cut only by a
+     * Whether [row] would back a positive: no match, and an analysis complete or cut only by a
      * format never opened ([comparedWhole]). Such a row backs it only at the current analyzer version; a failure row
      * never does, and neither does a read of 0 bytes ([READ_EMPTY]): nothing unknown backs a positive.
      */
@@ -106,7 +106,7 @@ object FileLimits {
 
     /**
      * Whether [row] knows no more than a read of 0 bytes and holds nothing, so such a read may always write over it
-     * (decisions-7 §42.1, §43.2, Rule B): a no-match, complete or cut by declared limits alone. For any other row the
+     * (Rule B): a no-match, complete or cut by declared limits alone. For any other row the
      * queue decides (`FileScanRules.yieldsToEmptyRead`): bad news never yields, the rest in three named cases.
      */
     fun yieldsToEmptyRead(row: FileScanResultEntity): Boolean =
@@ -120,7 +120,7 @@ object EntryHashes {
 
     /**
      * The most hashes one container may store: 3 000, 96 000 bytes. The analyzer's reply holds about 2 900 distinct
-     * entry hashes (decisions-7 §6.3 and §6.5, «about 93 KB for the largest archive»); a longer list is not stored, so
+     * entry hashes («about 93 KB for the largest archive»); a longer list is not stored, so
      * that container waits for a read, as without this table.
      */
     const val MAX_HASHES = 3_000

@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * «The other app» of RealtimeMatrixTest (director decisions 7 §12.2): each {@link #call} method makes a file arrive
+ * «The other app» of RealtimeMatrixTest: each {@link #call} method makes a file arrive
  * the way another app makes it arrive, as this app's own uid and process. Paths are relative to the primary shared
  * storage ({@code /storage/emulated/0}) and never hold {@code ..}. Every method answers a Bundle with {@code ok}
  * (and {@code error} when false), never throws for an I/O failure, so that CI's {@code adb shell content call} prints
@@ -56,19 +56,19 @@ import java.util.concurrent.TimeoutException;
  * {@code id}), {@code download_status} (arg: id; answers {@code status}, {@code reason}, {@code uri}) and
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
- * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), §48.4's {@code save_as} (arg: folder; extras {@code pausesMs},
- * {@code each}, {@code reopenMs}; answers {@code count}), {@code hold} / {@code release} (arg: path),
+ * and the look oracle's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
+ * {@code emptyFirst}; answers {@code count}), the «Guardar como» case's {@code save_as} (arg: folder; extras {@code
+ * pausesMs}, {@code each}, {@code reopenMs}; answers {@code count}), {@code hold} / {@code release} (arg: path),
  * {@code hold_late} (arg: path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path),
  * {@code self_look} (arg: folder; extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and
- * {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
- * extra {@code count}; answers {@code looked}; extra {@code prefixCount}: §43.6's two-write files under {@code two/}
- * with a second looker, answers {@code prefix}), and the looker's {@code looker_start} (arg: folder; extra
- * {@code look}: §36.2, read each new name's attributes at its CREATE), {@code looker_state} and {@code looker_stop}
+ * {@code media_row} (arg: path; answers {@code uri}, {@code size}), and the positive control's {@code looked_burst}
+ * (arg: folder; extra {@code count}; answers {@code looked}; extra {@code prefixCount}: the two-write files under
+ * {@code two/} with a second looker, answers {@code prefix}), and the looker's {@code looker_start} (arg: folder; extra
+ * {@code look}: read each new name's attributes at its CREATE), {@code looker_state} and {@code looker_stop}
  * (arg: folder; answer its state, with {@code looked}; extra {@code modifyByName}: also the MODIFY count of each name)
  * and {@code looker_lines} (arg: folder; extras {@code from}, {@code count}; answers {@code lines}, a piece of the
  * names' events, and {@code total}). A stopped looker still answers both until the next {@code looker_start} on its
- * folder (director decisions-7 §42.2 H-2: one answer with every name was larger than a binder transaction).
+ * folder (one answer with every name was larger than a binder transaction).
  * {@code resolve} (arg: a name; answers {@code address}) asks Android's resolver as this app: WorkProfileTest.
  */
 public final class WriterProvider extends ContentProvider {
@@ -76,34 +76,34 @@ public final class WriterProvider extends ContentProvider {
     /** How long the positive control's looker may still read the burst's last names after it ends. */
     private static final long LOOKER_DRAIN_MS = 2_000L;
     private static final long SELF_LOOK_PAUSE_MS = 50L;
-    /** Director decisions-7 §33.2: the most files {@code self_look} writes until one is stuck by its own look. */
+    /** The most files {@code self_look} writes until one is stuck by its own look. */
     private static final int MAX_SELF_LOOK_TRIES = 2_000;
     /**
-     * Director decisions-7 §33.2: the positive control's looker writes each name's events here (this app's files),
+     * The positive control's looker writes each name's events here (this app's files),
      * read by the host as root, so the oracle tells a stuck file that showed MODIFY from one that did not.
      */
     static final String PC_EVENTS = "pc-events.txt";
     /**
-     * Director decisions-7 §42.2 H-4: the positive control is a race; per name, the microseconds from just before
+     * The positive control is a race; per name, the microseconds from just before
      * its create to the looker's stat of it, and whether that stat ended before the file's close. This app's files.
      */
     static final String PC_TIMING = "pc-timing.txt";
-    /** §43.6: what the second looker read of each two-write file of the positive control. */
+    /** What the second looker read of each two-write file of the positive control. */
     static final String PC_PREFIX = "pc-prefix.txt";
     /**
-     * Director decisions-7 §44.5 H-C: how long a two-write file's writer waits for the looker's answer (its stat of
+     * How long a two-write file's writer waits for the looker's answer (its stat of
      * the file, asked after the first write) before its second write. A later answer is not «between the writes».
      */
     private static final long PREFIX_ANSWER_MS = 2_000L;
-    /** §42.2 H-2: the most names one {@code looker_lines} answer carries (about 100 KB of a 1 MB transaction). */
+    /** The most names one {@code looker_lines} answer carries (about 100 KB of a 1 MB transaction). */
     private static final int LOOKER_PAGE_MAX = 500;
     private static final String TAG = "EgtKorinE2E";
-    /** §28.1.2: the size of each write of {@code big_writes}, and the largest file it writes. */
+    /** The size of each write of {@code big_writes}, and the largest file it writes. */
     private static final int BIG_CHUNK = 8 * 1024;
     private static final long BIG_MAX = 64L * 1024 * 1024;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final Map<String, Looker> LOOKERS = new ConcurrentHashMap<>();
-    /** §42.2 H-2: the lookers stopped and not started again: their state is still read, in pieces. */
+    /** The lookers stopped and not started again: their state is still read, in pieces. */
     private static final Map<String, Looker> STOPPED = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
@@ -159,7 +159,7 @@ public final class WriterProvider extends ContentProvider {
             case "looked_burst":
                 out.putInt("looked", lookedBurst(arg, in.getInt("count"), new File(getContext().getFilesDir(), PC_EVENTS),
                         new File(getContext().getFilesDir(), PC_TIMING), out));
-                // Director decisions-7 §43.6: after the burst, the two-write files and their own looker.
+                // After the burst, the two-write files and their own looker.
                 out.putString("prefix", twoWrites(new File(file(arg), "two"), in.getInt("prefixCount", 0),
                         new File(getContext().getFilesDir(), PC_PREFIX)));
                 break;
@@ -243,7 +243,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Row 8's diagnostic (director decisions-7 §18.1, step 0): each path as this app sees it, one line each, in order:
+     * Row 8's diagnostic (step 0): each path as this app sees it, one line each, in order:
      * {@code s=<stat size> m=<mtime ns> c=<ctime ns> i=<inode> read=<bytes read>}, or {@code stat=<error>} and
      * {@code read=<error>}. It only reads.
      */
@@ -319,7 +319,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * The ordinary slow download (director decisions 7 §18.2, row 3b): EICAR into [file] by one open stream, the first
+     * The ordinary slow download (row 3b): EICAR into [file] by one open stream, the first
      * half written and synced, then [pauseMs] (at most a minute) with the file open, then the rest, synced, closed.
      * Returns the time between the end of the first half and the start of the rest, in ms, as measured here.
      */
@@ -357,7 +357,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * {@link #burst(File, int, boolean)}; with [createdNs] and [closedNs] (§42.2 H-4), each file's
+     * {@link #burst(File, int, boolean)}; with [createdNs] and [closedNs], each file's
      * {@link System#nanoTime} just before its create and just after its close, by its number.
      */
     private static long burst(File dir, int count, boolean eicarLast, long[] createdNs, long[] closedNs)
@@ -376,11 +376,11 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §27.3, the positive control of the device oracle: [count] files written back to back into
+     * The positive control of the device oracle: [count] files written back to back into
      * [dir] (made first) as {@link #burst} does, while a {@link FileObserver} in this app (a process other than
      * EgtKorin's) reads each new name's attributes once at its CREATE. Measured afterwards by the host: files whose
      * size through the mount differs from their size on the lower file system. Answers how many names were read. The
-     * looker also records CREATE, MODIFY and CLOSE_WRITE by name (director decisions-7 §33.2: whether a stuck file
+     * looker also records CREATE, MODIFY and CLOSE_WRITE by name (whether a stuck file
      * showed MODIFY, `stuck_modify`), written as the oracle's event lines into [events].
      */
     private static int lookedBurst(String relative, int count, File events, File timing, Bundle answer)
@@ -405,7 +405,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §42.2 H-4: one line per file into [file] ({@code t <name> create_to_stat_us=<n> stat_before_close=<yes|no>}, or
+     * One line per file into [file] ({@code t <name> create_to_stat_us=<n> stat_before_close=<yes|no>}, or
      * {@code stat=none} for a name the looker did not read), and the summary the script logs.
      */
     private static String timing(Looker observer, long[] createdNs, long[] closedNs, File file) throws IOException {
@@ -438,13 +438,12 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §43.6 («no frozen prefix» was never established; the positive control's looker reads at the
-     * CREATE, before any byte): [count] files written into [dir] (made first) in two parts by one open stream. §44.5
-     * H-C, a handshake (facts run 093ad8b: with a looker driven by MODIFY and a 200 ms wait, 0 to 31 of 500 stats came
-     * between the writes): after the first part the writer asks a second looker in this app to stat the name, waits
-     * for its answer (at most {@link #PREFIX_ANSWER_MS}), then writes the second part and closes. Measured afterwards
-     * by the host: a file whose size through the mount is above 0 and below its size on the lower file system. One
-     * line per
+     * The second look («no frozen prefix» was never established; the positive control's looker reads at the
+     * CREATE, before any byte): [count] files written into [dir] (made first) in two parts by one open stream. A
+     * handshake (facts run 093ad8b: with a looker driven by MODIFY and a 200 ms wait, 0 to 31 of 500 stats came between
+     * the writes): after the first part the writer asks a second looker in this app to stat the name, waits for its
+     * answer (at most {@link #PREFIX_ANSWER_MS}), then writes the second part and closes. Measured afterwards by the
+     * host: a file whose size through the mount is above 0 and below its size on the lower file system. One line per
      * file into [file] ({@code p <name> first=<bytes> full=<bytes> stat_size=<n|none> stat_between=<yes|no>}); answers
      * the summary: files, names read, reads that came between the two writes, and reads that gave 0 or the first part.
      */
@@ -487,7 +486,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §43.6's second looker, §44.5 H-C: asked by the writer after a file's first write, it reads that name's attributes
+     * The second looker: asked by the writer after a file's first write, it reads that name's attributes
      * once, on its own thread, and answers; the writer's second write waits for the answer.
      */
     private static final class PrefixLooker {
@@ -564,7 +563,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Row 8's step 0 (director decisions-7 §22.2.3): a text file inserted through MediaStore under [relative] and
+     * Row 8's step 0: a text file inserted through MediaStore under [relative] and
      * written by one descriptor in two parts, synced, with a pause of [pauseMs] between them, then published; its path.
      */
     private String mediaStoreSlow(String name, String relative, long pauseMs) throws IOException {
@@ -619,7 +618,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §25.4 T2: for each pause of [pausesMs] (each at most a minute), [each] writers into [dir]
+     * For each pause of [pausesMs] (each at most a minute), [each] writers into [dir]
      * (made first), all at once, one thread each: a file created, the pause, its line of text written, closed
      * ({@code p<pause>-<i>.txt}); with [emptyFirst], created and closed empty, the pause, then opened again, written and
      * closed ({@code e<pause>-<i>.txt}). Answers how many were written.
@@ -668,10 +667,10 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern: for each pause of [pausesMs] (each at most a
+     * M-10, the «Guardar como» pattern: for each pause of [pausesMs] (each at most a
      * minute), [each] writers into [dir] (made first), all at once, one thread each: a file created and closed empty,
      * [reopenMs] later opened again, then, with it open, its line of text written [pause] ms after the empty close
-     * (§53.2: at the reopen when the pause is shorter), closed ({@code s<pause>-<i>.txt}). Each file's reopen and first
+     * (at the reopen when the pause is shorter), closed ({@code s<pause>-<i>.txt}). Each file's reopen and first
      * write are logged ({@code rt8 save_as reopen|write path=}), so the host can count the files EgtKorin looked at in
      * between. Answers how many were written.
      */
@@ -717,7 +716,7 @@ public final class WriterProvider extends ContentProvider {
         return threads.size();
     }
 
-    /** §25.4 T3: EICAR written into [file] and synced, its descriptor kept open until {@code release}. */
+    /** EICAR written into [file] and synced, its descriptor kept open until {@code release}. */
     private static void hold(File file) throws IOException {
         mkdirs(file.getParentFile());
         FileOutputStream stream = new FileOutputStream(file);
@@ -728,7 +727,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §33.1.4, the first dropper: [file] created and kept open empty for [waitMs], then EICAR
+     * The first dropper: [file] created and kept open empty for [waitMs], then EICAR
      * written and synced, its descriptor kept open until {@code release}.
      */
     private static void holdLate(File file, long waitMs) throws IOException {
@@ -747,7 +746,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §33.1.4, the second dropper, its first half: the first {@link #PART} bytes of EICAR written into [file] and
+     * The second dropper, its first half: the first {@link #PART} bytes of EICAR written into [file] and
      * synced, the descriptor kept open; {@code hold_rest} appends the rest after EgtKorin read this part.
      */
     private static void holdPart(File file) throws IOException {
@@ -759,7 +758,7 @@ public final class WriterProvider extends ContentProvider {
         if (before != null) before.close();
     }
 
-    /** §33.1.4: the rest of EICAR appended to the held [file] ({@code hold_part}), synced, still open. */
+    /** The rest of EICAR appended to the held [file] ({@code hold_part}), synced, still open. */
     private static void holdRest(File file) throws IOException {
         FileOutputStream stream = HELD.get(file.getPath());
         if (stream == null) throw new IOException("not held: " + file);
@@ -778,7 +777,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §25.5.2, as director decisions-7 §33.2 rules it: EICAR into {@code self-look-<i>.com} in [dir], this app reading
+     * The self look: EICAR into {@code self-look-<i>.com} in [dir], this app reading
      * its own file's attributes once between creating it and writing it, then, closed, its size once more through the
      * mount. Repeated, at most [tries] times, until that size reads 0 (the file stuck by its own writer's look): that
      * file is kept; every other one is deleted at once. Answers {@code name}, {@code tries} and {@code stuck}. Measured
@@ -820,7 +819,7 @@ public final class WriterProvider extends ContentProvider {
      * Review I-4 of the look round: [count] text files inserted one after another through MediaStore's Downloads into
      * [relative] (a folder under Download, made first) as {@code <prefix>-<i>.txt}, each published at once (no
      * IS_PENDING) and written by the stream MediaStore opens; the time taken. The files are created and written by
-     * MediaStore, not through this app's own view of the mount. With [pending] (director decisions-7 §31.4, re-review
+     * MediaStore, not through this app's own view of the mount. With [pending] (re-review
      * m-C), as apps normally write through MediaStore: each item inserted with IS_PENDING (its file a hidden
      * {@code .pending-…} name), written, then published (IS_PENDING 0, which gives the file its name).
      */
@@ -845,7 +844,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Review I-4, §25.4 T2 by MediaStore: for each pause of [pausesMs], [each] writers into [relative] at once, one
+     * Review I-4, T2 by MediaStore: for each pause of [pausesMs], [each] writers into [relative] at once, one
      * thread each: an item inserted (published, so its file exists), then with [openFirst] its stream opened, the
      * pause, the line written ({@code mo<pause>-<i>.txt}); else the pause, then the stream opened and the line written
      * ({@code me<pause>-<i>.txt}). Answers how many were written.
@@ -925,7 +924,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * Director decisions-7 §28.1.2 (a measurement): [files] files of [bytes] each written into [dir] (made first) in
+     * A measurement: [files] files of [bytes] each written into [dir] (made first) in
      * writes of [chunk] bytes; with two, one write to each in turn. Answers the time taken.
      */
     private static long bigWrites(File dir, int files, long bytes, int chunk) throws IOException {
@@ -965,7 +964,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * The look oracle's test looker (director decisions-7 §25.5.1, §28.1.2), in this app's process: Android's
+     * The look oracle's test looker, in this app's process: Android's
      * FileObserver shares one inotify descriptor per process and adds each watch without IN_MASK_ADD, so a second
      * observer of a folder in EgtKorin's process would replace EgtKorin's own watch of it (its mask and its observer),
      * and stopping it would end EgtKorin's watch. Here it has its own descriptor. It records CREATE, MODIFY and
@@ -977,9 +976,9 @@ public final class WriterProvider extends ContentProvider {
         private final Map<String, StringBuilder> kinds = new java.util.LinkedHashMap<>();
         private final Map<String, Integer> modifies = new java.util.TreeMap<>();
         private final File dir;
-        /** The positive control (§27.3): each new name's attributes read once at its CREATE. */
+        /** The positive control: each new name's attributes read once at its CREATE. */
         private final boolean statAtCreate;
-        /** §42.2 H-4: when ({@link System#nanoTime}) the stat of each name read at its CREATE returned. */
+        /** When ({@link System#nanoTime}) the stat of each name read at its CREATE returned. */
         private final Map<String, Long> statNs = new java.util.HashMap<>();
         private int events;
         private int looked;
@@ -1038,7 +1037,7 @@ public final class WriterProvider extends ContentProvider {
         }
 
         /**
-         * The counts. The names are not in it (§42.2 H-2: with one string per name the answer for 6 050 names was
+         * The counts. The names are not in it (with one string per name the answer for 6 050 names was
          * larger than a binder transaction): {@link #lines} hands them over in pieces; with [byName], the MODIFY count
          * of each name (the case that asks for it has a few names).
          */
@@ -1068,7 +1067,7 @@ public final class WriterProvider extends ContentProvider {
             return lines;
         }
 
-        /** §42.2 H-2: at most [count] of the names' lines from the [from]-th on, and how many there are. */
+        /** At most [count] of the names' lines from the [from]-th on, and how many there are. */
         synchronized void lines(int from, int count, Bundle out) {
             List<String> all = allLines();
             int start = Math.max(0, Math.min(from, all.size()));
@@ -1080,7 +1079,7 @@ public final class WriterProvider extends ContentProvider {
 
     /**
      * Starts the looker on [relative] (made first: inotify cannot watch a folder that is not there yet). With [look]
-     * (director decisions-7 §36.2, the case {@code stuck_watched}), it reads each new name's attributes once at its
+     * (the case {@code stuck_watched}), it reads each new name's attributes once at its
      * CREATE, as the positive control's looker does, while EgtKorin watches the same folder.
      */
     private static void lookerStart(String relative, boolean look) throws IOException {
@@ -1095,7 +1094,7 @@ public final class WriterProvider extends ContentProvider {
 
     /**
      * The looker's counts on [relative]; with [stop], it stops. A stopped looker is kept until the next
-     * {@code looker_start} on its folder, so its counts and its lines are still read (§42.2 H-2).
+     * {@code looker_start} on its folder, so its counts and its lines are still read.
      */
     private static void lookerState(String relative, boolean stop, boolean byName, Bundle out) throws IOException {
         Looker looker = stop ? LOOKERS.remove(relative) : LOOKERS.get(relative);
@@ -1108,7 +1107,7 @@ public final class WriterProvider extends ContentProvider {
         looker.state(out, byName);
     }
 
-    /** §42.2 H-2: a piece of the lines of the looker on [relative], running or stopped. */
+    /** A piece of the lines of the looker on [relative], running or stopped. */
     private static void lookerLines(String relative, int from, int count, Bundle out) throws IOException {
         Looker looker = LOOKERS.get(relative);
         if (looker == null) looker = STOPPED.get(relative);
@@ -1117,7 +1116,7 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §42.2 H-2: the size of a looker's answer, logged before it leaves this process (a transaction too large gives
+     * The size of a looker's answer, logged before it leaves this process (a transaction too large gives
      * the caller null and no reason): its lines and the characters of its strings.
      */
     private static void answered(String method, String relative, Bundle out) {

@@ -36,11 +36,11 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Director decisions-7 §42.1 (P-1, Invariant 1). **Rule A, the floor:** a read of 0 bytes never gives «Sin
- * coincidencias», in any process, by any path: where §33.2's step 1 does not apply it is the neutral row (no match,
- * partial, the declared limit `read_empty` alone), whatever the gate knows. **Rule B:** an empty read never improves
- * a row that is failed, unscanned or bad news. The real [FileScanQueue] over real files, each gate a «process» of its
- * own: a new [LookGate] is what a restart leaves.
+ * P-1, Invariant 1. **Rule A, the floor:** a read of 0 bytes never gives «Sin
+ * coincidencias», in any process, by any path: where step 1 of detection (b) does not apply it is the neutral row (no
+ * match, partial, the declared limit `read_empty` alone), whatever the gate knows. **Rule B:** an empty read never
+ * improves a row that is failed, unscanned or bad news. The real [FileScanQueue] over real files, each gate a «process»
+ * of its own: a new [LookGate] is what a restart leaves.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -175,7 +175,7 @@ class EmptyReadFloorTest {
 
     private fun row(f: File): FileScanResultEntity = results.rows.value.getValue(f.path)
 
-    /** The neutral row of §42.1: «Leído vacío» (§43.4), a declared limit, never a positive. */
+    /** The neutral row: «Leído vacío», a declared limit, never a positive. */
     private fun assertNeutral(f: File) {
         val row = row(f)
         assertEquals(FileVerdict.NO_MATCH, row.verdict)
@@ -184,7 +184,7 @@ class EmptyReadFloorTest {
         assertTrue("a declared limit: it does not hold the module", FileLimits.declaredOnly(row.issues))
         assertFalse("it backs no positive", FileLimits.backsPositive(row))
         assertTrue("a read of 0 bytes and nothing else", FileLimits.readEmpty(row))
-        // Decisions-7 §43.4 (D-4): its own title, never «Análisis parcial» nor «Sin coincidencias».
+        // D-4: its own title, never «Análisis parcial» nor «Sin coincidencias».
         val title = FileTexts.verdictTitle(row.verdict, row.status, FileLimits.readEmpty(row))
         assertEquals(R.string.files_verdict_read_empty, title)
         assertEquals(
@@ -332,7 +332,7 @@ class EmptyReadFloorTest {
         assertEquals("no alert", emptyList<String>(), alerted)
     }
 
-    // ---- §43.2: Rule B restated. A kept row with no bad news yields in three cases, and only these ----
+    // ---- Rule B restated. A kept row with no bad news yields in three cases, and only these ----
 
     /** The row of step 1 for [f]: a `MODIFY` heard by [gate] and a read of 0 bytes. */
     private fun failureRow(
@@ -467,7 +467,7 @@ class EmptyReadFloorTest {
     }
 
     /**
-     * Re-review m-2 of §43: «no gap» holds after the close too. A gap that comes once the new file is closed (a kernel
+     * Re-review m-2: «no gap» holds after the close too. A gap that comes once the new file is closed (a kernel
      * overflow before the close's look), everywhere or under its folder, may have lost a `MODIFY`: the row stays.
      */
     @Test
@@ -495,7 +495,7 @@ class EmptyReadFloorTest {
     }
 
     /**
-     * Re-review m-4 of §43 (probe S): a name the 15-minute check settled after a gap is unwritten again, but the gate
+     * Re-review m-4 (probe S): a name the 15-minute check settled after a gap is unwritten again, but the gate
      * does not vouch it new: a `MODIFY` may have been lost in the gap. The row stays, until a new `CREATE` is heard.
      */
     @Test
@@ -633,7 +633,7 @@ class EmptyReadFloorTest {
     }
 
     /**
-     * Re-review m-1 of §43 (probe O): the gate's word «a new file, never written» ends at a read with bytes. A name
+     * Re-review m-1 (probe O): the gate's word «a new file, never written» ends at a read with bytes. A name
      * whose `CREATE` was heard and nothing since (`opened`) holds 7 bytes; the first try reads them, the file is
      * emptied while it is analysed, and the second try reads 0 bytes: the cut row of the bytes stays.
      */
@@ -678,7 +678,7 @@ class EmptyReadFloorTest {
     }
 
     /**
-     * Re-review m-3 of §43 (`keptFinal`): a final row of an earlier boot, kept by an unsteady read of the same bytes in
+     * Re-review m-3 (`keptFinal`): a final row of an earlier boot, kept by an unsteady read of the same bytes in
      * this boot, is stamped by that read. Its content was read in this boot, so a later empty read in this boot (a
      * stale view of the mount) does not find it «stored before this boot»: the row stays.
      */
@@ -771,7 +771,7 @@ class EmptyReadFloorTest {
         const val LIST_AT = 900L
         const val VERSION = 7
 
-        /** `ANALYZER_VERSION` of the engine that stored «complete, size 0» (decisions-7 §42.1). */
+        /** `ANALYZER_VERSION` of the engine that stored «complete, size 0». */
         const val VERSION_BEFORE_THE_FLOOR = 3
         const val EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }

@@ -47,34 +47,33 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Director decisions-7 §25.4 (close item R16) and §25.5's facts, in EgtKorin's process with the watch as shipped. Each
+ * The look oracle (close item R16) and its facts, in EgtKorin's process with the watch as shipped. Each
  * case runs only when CI names it (`-e e2eLook <case>`, scripts/realtime_matrix.sh's look phase), leaves its files in
  * place for the host's oracle (scripts/look_oracle.py: the lower file system through `adb root` against the FUSE view
  * and the rows dumped here), and logs `rt8 look …` lines, tag `EgtKorinE2E`.
  *
  * - `burst` (T1): 5 000 files by the other app under `-e e2eLookTriggers` both, file-observer, media-store or walks
  *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker in the other app
- *   ([Looker]) subscribed to CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events
- *   (§25.5.1).
- * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
+ *   ([Looker]) subscribed to CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events.
+ * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s between create and
  *   first write; files closed empty and written later; two-part writes whose second part comes about X after the
  *   create, when the watch first looks at an open file.
  * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS], then
- *   quarantined, or detected and alerted (§33.5); it fails here otherwise.
- * - `self_look` (§25.5.2, §33.2): the other app reads its own EICAR file's attributes once before writing it, again
+ *   quarantined, or detected and alerted; it fails here otherwise.
+ * - `self_look`: the other app reads its own EICAR file's attributes once before writing it, again
  *   until one file reads size 0 after its close; logs EgtKorin's row, MediaStore's row and whether a MediaStore
  *   descriptor opened here reads EICAR.
- * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
+ * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version.
  * - Review I-4, other ways of writing, judged by the same oracle: `burst_media` and `burst_download` (T1 by
  *   MediaStore's stream and by DownloadManager; `burst_pending` by MediaStore with IS_PENDING, re-review m-C),
  *   `writers_media` and `writers_download` (T2 by the same); `fuse_mtime`
  *   measures whether the folder's `mtime`, read through the mount, moves when another way of writing makes a file in
  *   it (what [LookGate.namesSafeAt] reads), logged per write.
- * - `modify` (director decisions-7 §28.1.2, a measurement): one 64 MiB file in 8 KiB writes, then two written in
+ * - `modify` (a measurement): one 64 MiB file in 8 KiB writes, then two written in
  *   turn; the MODIFY events the looker hears and how long after the writes end the last one arrives.
- * - `dropper_late`, `dropper_append` (director decisions-7 §33.1.4): the two droppers, never closed, each held or
+ * - `dropper_late`, `dropper_append`: the two droppers, never closed, each held or
  *   detected and alerted within [DROPPER_BOUND_MS].
- * - `stuck_watched` (director decisions-7 §36.2): the positive control's looker while EgtKorin watches; every file the
+ * - `stuck_watched`: the positive control's looker while EgtKorin watches; every file the
  *   host's oracle proves stuck must have a row that is not COMPLETE.
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
@@ -91,10 +90,10 @@ class LookOracleTest {
     private var moduleTurnedOn = false
     private val args = InstrumentationRegistry.getArguments()
 
-    /** §38 item 1: EICAR in the app's own list, for the cases whose outcome needs a match (test-only, restored). */
+    /** EICAR in the app's own list, for the cases whose outcome needs a match (test-only, restored). */
     private val eicarList = E2eEicarList(graph)
 
-    /** §38 item 1: the case's failures, asserted only once its rows are dumped (after a settle) and its end logged. */
+    /** The case's failures, asserted only once its rows are dumped (after a settle) and its end logged. */
     private val failures = mutableListOf<String>()
 
     /** Whether [settle] ran in this case: [dumpRows] settles first otherwise. */
@@ -160,11 +159,11 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern (how many apps, and Clavero, save to `Download`):
+     * M-10, the «Guardar como» pattern (how many apps, and Clavero, save to `Download`):
      * [SAVE_AS_BURSTS] bursts, each in a folder of its own, of [EACH] files per pause of [SAVE_AS_PAUSES], each
-     * created and closed empty, opened again [SAVE_AS_REOPEN_MS] later, then written that pause after the empty close
-     * (§53.2). The host's lower-layer oracle judges every file once the pass settled (and the watch caught up); a
-     * stuck one with EgtKorin on is a product red, to the director (§53.1: so is a row still the empty version's).
+     * created and closed empty, opened again [SAVE_AS_REOPEN_MS] later, then written that pause after the empty close.
+     * The host's lower-layer oracle judges every file once the pass settled (and the watch caught up); a
+     * stuck one with EgtKorin on is a product red, for review (so is a row still the empty version's).
      */
     @Test
     fun save_as() =
@@ -199,7 +198,7 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §31.4 (re-review m-C), T1 by MediaStore as apps normally write through it: [MEDIA_BURST]
+     * Re-review m-C, T1 by MediaStore as apps normally write through it: [MEDIA_BURST]
      * items inserted with IS_PENDING (a hidden `.pending-…` file), written by its stream, then published (renamed).
      */
     @Test
@@ -218,11 +217,11 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §36.2 (`stuck_watched`): the positive control's looker (another app reads each new name's
+     * `stuck_watched`: the positive control's looker (another app reads each new name's
      * attributes at its CREATE) **while EgtKorin watches**, with the writers direct ([BURST] files), MediaStore with
      * IS_PENDING ([MEDIA_BURST] items) and DownloadManager ([DOWNLOAD_BURST]). The host's oracle requires every file
      * it proves stuck to have a row that is not COMPLETE (`--stuck-not-complete`), and for each stuck file logs what a
-     * read through MediaStore's descriptor returns. Also logged, not judged (predicted red, open with the director):
+     * read through MediaStore's descriptor returns. Also logged, not judged (predicted red, open for review):
      * [STUCK_SUB_BURST] files written in `sub` under the same kind of looker, then `sub` renamed to `renamed`.
      */
     @Test
@@ -257,7 +256,7 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §42.1, the device check for P-1 (`stuck_restart`): run by the script after `stuck_watched`,
+     * The device check for P-1 (`stuck_restart`): run by the script after `stuck_watched`,
      * on the same folder (`-e e2eLookDir`), in a new EgtKorin process (each `am instrument` starts one; the script
      * compares the pids). The watch starts, its first passes end, the 15-minute check runs once more, and the folder's
      * rows are dumped again: the host's oracle requires, again, every file it proves stuck to have a row that is not
@@ -282,7 +281,7 @@ class LookOracleTest {
             val rows = dumpRows(relative)
             // Review h42 I-2: the rows count only when both settles ended idle (`settled=ok`) and the 15-minute check
             // ran to its end (`periodic=true`); `rescanned=` says how many rows this process wrote (scanned since it
-            // started), for the director. Through mark(): the stream keeps it when the log loses it.
+            // started), for review. Through mark(): the stream keeps it when the log loses it.
             val elapsedSinceStart = SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
             val startedAtMs = System.currentTimeMillis() - elapsedSinceStart
             val rescanned = rows.count { it.scannedAtMs >= startedAtMs }
@@ -295,11 +294,11 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §36.2, §42.2 (`media_reads`, a fact for §42.1's step 2): each path the script lists in
+     * `media_reads`, a fact for the reads through MediaStore: each path the script lists in
      * [MEDIA_PATHS_FILE] (the files `stuck_watched`'s oracle proved stuck, long closed by now), asked of MediaStore
      * from inside an app, this instrumentation in EgtKorin's process, as `self_look` does; in facts run b26a714 the
      * shell's query by `_data` found no row for any of them and nothing was read. One line per path, into the log and
-     * into [MEDIA_READS_FILE] (the script reads the file). Director decisions-7 §44.5 (n-4): first the control, the
+     * into [MEDIA_READS_FILE] (the script reads the file). N-4: first the control, the
      * path in [MEDIA_CONTROL_FILE] (a file of the case that is not stuck), read with the same query in this process;
      * only with the control read whole is an outcome for a stuck file a fact.
      */
@@ -473,7 +472,7 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §28.1.2 (a measurement, no product change): one file of [BIG_BYTES] written in 8 KiB writes,
+     * A measurement, no product change: one file of [BIG_BYTES] written in 8 KiB writes,
      * then two such files written in turn; per round the MODIFY events the looker heard and how long after the writes
      * ended its last event came (`drain_ms`).
      */
@@ -506,7 +505,7 @@ class LookOracleTest {
         }
 
     /**
-     * T3 (director decisions-7 §33.5): EICAR held open by its writer. First, analysed whole within [T3_BOUND_MS]; then,
+     * T3: EICAR held open by its writer. First, analysed whole within [T3_BOUND_MS]; then,
      * bounded by [T3_OUTCOME_MS], its outcome: quarantined like any other match, or, if the move was refused, its
      * detection row and its alert there. Logs the row's verdict, whether the alert is posted and whether it is held;
      * «complete» and silent fails. The writer keeps it open until the outcome is logged.
@@ -552,7 +551,7 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §33.1.4, the first dropper: the other app creates a file, keeps it open and empty for longer
+     * The first dropper: the other app creates a file, keeps it open and empty for longer
      * than X, then writes EICAR into it and never closes it. With no close, EgtKorin's look comes a quiet time after
      * the last MODIFY: quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the write.
      */
@@ -570,7 +569,7 @@ class LookOracleTest {
         }
 
     /**
-     * §33.1.4, the second dropper: the other app writes the first bytes of EICAR and keeps the file open; once
+     * The second dropper: the other app writes the first bytes of EICAR and keeps the file open; once
      * EgtKorin has a row of that part, it appends the rest, still open. The append is read again with no close:
      * quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the append.
      */
@@ -597,7 +596,7 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §38.3 (a), the judged case: in a folder watched and older than X, the other app creates a
+     * The judged case: in a folder watched and older than X, the other app creates a
      * file, keeps it open and empty for [HELD_EMPTY_MS], then writes EICAR, still open. The script judges from the
      * trace that EgtKorin did not look at it before its first MODIFY (`dropper_late` does not judge this: its folder
      * is new); the outcome is a dropper's.
@@ -621,8 +620,8 @@ class LookOracleTest {
         }
 
     /**
-     * Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it, and its failure is
-     * asserted at the case's end (§38 item 1: after its rows are dumped).
+     * Waits, bounded, for the outcome of the dropper at [path] written at [writtenAt]; logs it, and its failure is
+     * asserted at the case's end (after its rows are dumped).
      */
     private fun dropperOutcome(
         key: String,
@@ -635,10 +634,10 @@ class LookOracleTest {
                 t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - writtenAt }
             }
         }
-        // §42.2 H-1 (facts run b26a714): the queue stores the row with its match before it moves the file, so the
+        // Facts run b26a714: the queue stores the row with its match before it moves the file, so the
         // outcome above is true about 250 ms before the move ends, and `held=` read at that instant said `no` for a
         // file that was then moved. The move is waited for, bounded, before `held=` is logged; no move in that time is
-        // not a failure (§33.5: detected and alerted is an outcome too).
+        // not a failure (detected and alerted is an outcome too).
         val heldFrom = SystemClock.elapsedRealtime()
         if (outcomeMs >= 0) runCatching { E2e.waitUntil("$key: the move ended", HELD_WAIT_MS, POLL_MS) { held(path) } }
         val heldWaitMs = SystemClock.elapsedRealtime() - heldFrom
@@ -651,7 +650,7 @@ class LookOracleTest {
         expect(outcomeMs >= 0) { "$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms" }
     }
 
-    /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with its own alert posted. */
+    /** The outcome for the EICAR file at [path]: held, or its row a match with its own alert posted. */
     private fun t3Outcome(path: String): Boolean =
         held(path) ||
             (
@@ -660,7 +659,7 @@ class LookOracleTest {
             )
 
     /**
-     * Whether EgtKorin has the alert of the file at [path] posted now (§42.2 H-1: that file's, not any alert on the
+     * Whether EgtKorin has the alert of the file at [path] posted now (that file's, not any alert on the
      * channel): its row's ([FileAlerts.pathTag]) or its quarantine row's ([FileAlerts.quarantineTag]).
      */
     private fun fileAlertPosted(path: String): Boolean {
@@ -673,7 +672,7 @@ class LookOracleTest {
     }
 
     /**
-     * §25.5.2 as director decisions-7 §33.2 rules it: the other app writes EICAR files, each read by itself once
+     * The self look: the other app writes EICAR files, each read by itself once
      * between its create and its write, until one reads size 0 through the mount after its close (at most
      * [SELF_LOOK_TRIES]); then EgtKorin's row of that file, MediaStore's row, and what MediaStore's descriptor gives
      * here (the script adds what the shell, another process, reads).
@@ -708,15 +707,15 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §26.3, §38.2, §40.1 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by
+     * A file whose name is not UTF-8 (bytes 0xFF 0xFE), written by
      * the shell into a watched folder while the watch runs, on the build made not debuggable (the debug build's
-     * CheckJNI abort is the platform's, §38.2). Logs this process's pid at its start and at its end (the script
+     * CheckJNI abort is the platform's). Logs this process's pid at its start and at its end (the script
      * compares them, and looks for `JNI DETECTED ERROR`) and the name as the folder's listing gives it. Then, judged by
      * the script while the name exists, «Tiempo real» never shown, every emission of the Files tab's state seen
      * ([ShownLog]), not a poll:
      * - **the twin there first** (`shown_twin_first`, [twinFirst]): a clean file named like the mangled name, stored
      *   and under «Tiempo real» (`twin_first`, `shown_before_first`), then the unreadable file written; judged from
-     *   that write on, after [NONUTF8_TWIN_FIRST_GRACE_MS] (4X, §41.1), with the FileObserver trigger only;
+     *   that write on, after [NONUTF8_TWIN_FIRST_GRACE_MS] (4X), with the FileObserver trigger only;
      * - in the watch, no twin (`shown_watch`), from [NONUTF8_GRACE_MS] after the write; `shown_before` says the claim
      *   was shown before it;
      * - **the twin made after** (`shown_twin_after`): judged from the twin's creation on; then after the 15-minute
@@ -725,7 +724,7 @@ class LookOracleTest {
      *   entries of that name the listing still has), judged from the deletion on;
      * - after a manual full pass (`shown_full`; the pass must not end complete, `full_completed`).
      *
-     * Director decisions-7 §57.3 H4 (run c9fcf0d, 34 and 35: the shell's cleanup through the mount removed none of the
+     * H4 (run c9fcf0d, 34 and 35: the shell's cleanup through the mount removed none of the
      * twin-first folder's 5 entries, and the host's removal as root worked): two runs of this case on the same folder.
      * `-e [PHASE_ARGUMENT] twin_first`: the twin there first, then the shell's cleanup tried and logged (its stderr and
      * each step's exit status), and its fields marked (`twin_first_done`). The script then removes the twin-first
@@ -745,12 +744,12 @@ class LookOracleTest {
             val shown = ShownLog(state)
             try {
                 if (phase == PHASE_TWIN_FIRST) {
-                    // §41.1: the twin-first phase with the FileObserver trigger only, so that no MediaStore recovery
-                    // lists the folder before a §40 rule can act.
+                    // The twin-first phase with the FileObserver trigger only, so that no MediaStore recovery
+                    // lists the folder before an arrival rule can act.
                     startWatch("file-observer")
                     E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                     val first = twinFirst(dir, state, shown)
-                    // §44.5 H-D, §57.3 H4: the shell's own try, logged; the script removes the folder as root after
+                    // The shell's own try, logged; the script removes the folder as root after
                     // this run and judges a leftover on what root sees (a leftover never starts the main run).
                     cleanTwinFolder(twinFolder(dir))
                     mark(
@@ -788,9 +787,9 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §40.1, with the unreadable file in [dir] ([listed]: the folder as listed): the twin made
+     * With the unreadable file in [dir] ([listed]: the folder as listed): the twin made
      * after it, judged from its creation on, and after the 15-minute check too; the twin deleted while the unreadable
-     * file exists, judged from the deletion on; then a manual full pass (§38.2). The fields of the judged line.
+     * file exists, judged from the deletion on; then a manual full pass. The fields of the judged line.
      */
     private fun twinAfter(
         dir: File,
@@ -834,8 +833,8 @@ class LookOracleTest {
         }.isSuccess
 
     /**
-     * §40.1, the twin there first: [twin] says how far the setup got, [before] the claim before, [shown] after,
-     * [triggers] the configuration found armed when the unreadable file was written (§41, review m-C).
+     * The twin there first: [twin] says how far the setup got, [before] the claim before, [shown] after,
+     * [triggers] the configuration found armed when the unreadable file was written (review m-C).
      */
     private class TwinFirst(
         val twin: String,
@@ -845,12 +844,12 @@ class LookOracleTest {
     )
 
     /**
-     * Director decisions-7 §40.1, the twin there first, known by its stored row only (nobody heard it arrive): the
+     * The twin there first, known by its stored row only (nobody heard it arrive): the
      * mangled name is learned where nothing watches ([dir]'s `stage/deep`, below the watch's depth); a folder with a
      * clean file of that name is made there and moved into [dir], so the watch hands the file on without having heard
      * its `CREATE`; once its row is stored and «Tiempo real» shown, the shell writes the unreadable file beside it.
      * Judged from that write on, after [NONUTF8_TWIN_FIRST_GRACE_MS]: rule (b) acts at the file's close + the
-     * debounce's two quiet times + the queue (§41.1), and until then «Tiempo real» may be shown, as for any file inside
+     * debounce's two quiet times + the queue, and until then «Tiempo real» may be shown, as for any file inside
      * its debounce. The script requires the rule's own trace line for this folder. Everything is removed afterwards
      * (the next phases need the claim back). `twin_first`: `written`, or `none` (the shell cannot write such a name
      * here: nothing to judge), `move_failed`, `not_watched`, `no_row`.
@@ -861,7 +860,7 @@ class LookOracleTest {
         state: StateFlow<HomeState>,
         shown: ShownLog,
     ): TwinFirst {
-        // §44.5 H-D: a folder of its own, beside the main phase's (removed and checked by [cleanTwinFolder]).
+        // A folder of its own, beside the main phase's (removed and checked by [cleanTwinFolder]).
         val base = twinFolder(dir).apply { mkdirs() }
         E2e.waitUntil("$base watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(base) }
         val deep = File(base, "stage/deep").apply { mkdirs() }
@@ -888,7 +887,7 @@ class LookOracleTest {
             if (stored.isFailure) return TwinFirst("no_row")
             val before = claimShown(state)
             shown.since()
-            // §41 (review m-A, m-C): the judged window opens here; the script reads the trace from this line to the
+            // Review m-A, m-C: the judged window opens here; the script reads the trace from this line to the
             // phase's end line, and the row requires the configuration found armed now.
             val armed = armedTriggers()
             log("rt8 look nonutf8 twin_first_write triggers=$armed")
@@ -903,7 +902,7 @@ class LookOracleTest {
     }
 
     /**
-     * §57.3 H4: the twin-first run's fields as the script hands them to the main run (`-e [FIRST_ARGUMENT]
+     * The twin-first run's fields as the script hands them to the main run (`-e [FIRST_ARGUMENT]
      * twin_first=…,first_triggers=…,shown_before_first=…,shown_twin_first=…`), space-separated for the judged line;
      * anything else is `twin_first=unknown` (never a green: the row requires `twin_first=written`).
      */
@@ -912,13 +911,13 @@ class LookOracleTest {
         return if (FIRST_FIELDS.matches(said)) said.replace(',', ' ') else "twin_first=unknown"
     }
 
-    /** §44.5 H-D: the twin-first phase's folder, beside the main phase's [dir] (the script removes both). */
+    /** The twin-first phase's folder, beside the main phase's [dir] (the script removes both). */
     private fun twinFolder(dir: File): File = File(dir.path + "-tw")
 
     /**
-     * §44.5 H-D: [base] removed by the shell, through the mount. The shell removes the unreadable name, then every
+     * [base] removed by the shell, through the mount. The shell removes the unreadable name, then every
      * entry by its own bytes (`find -delete`); an entry still listed is removed by its inode (`find -inum`), which
-     * reaches a name that cannot be typed. §57.3 H4: everything it said (its stderr, each step's exit status, and
+     * reaches a name that cannot be typed. Everything it said (its stderr, each step's exit status, and
      * `left=<entries still there> dir=<yes|no>`) is logged on one line; it judges nothing (the script removes the
      * folder as root and judges what is left on what root sees).
      */
@@ -946,12 +945,12 @@ class LookOracleTest {
     private fun utf16(s: String): String = s.map { "%04x".format(it.code) }.joinToString("")
 
     /**
-     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app, once its first full pass is done
-     * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
+     * The three observations (fact 2), on a cleared app, once its first full pass is done
+     * ([firstPass]): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
      * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
      * long the gap takes to clear (at most [OVERDUE_CLEAR_MS]); and whether a notification is posted. Logs
      * `rt8 look overdue …` at each change, with the device's monotonic time (`el_ms`), and each check that ran
-     * (`check_ran`); it never fails: `scripts/look_overdue.sh` judges R-115 on those lines.
+     * (`check_ran`); it never fails: `scripts/look_overdue.sh` judges the overdue card on those lines.
      */
     @Test
     fun overdue() {
@@ -968,7 +967,7 @@ class LookOracleTest {
         fun observe(phase: String) {
             val files = state.value.files
             val card = context.resources.getResourceEntryName(filesCardText(files))
-            // R-115 (decisions-7 §38.1): each 15-minute check, on the device's monotonic clock, so the script can judge
+            // Each 15-minute check, on the device's monotonic clock, so the script can judge
             // the card against it. The stamp held when the observation starts ran before it (`check_before`, review
             // m-1): only a stamp that changed during the observation is a check that ran in it (`check_ran`). Review
             // m-2: the line carries when it was seen and the card then, from the same snapshot, and the next 70 s are
@@ -1022,7 +1021,7 @@ class LookOracleTest {
     }
 
     /**
-     * Director decisions-7 §33.7: the first full pass, run here until it is done (at most [OVERDUE_FIRST_PASS_MS]), so
+     * The first full pass, run here until it is done (at most [OVERDUE_FIRST_PASS_MS]), so
      * the card can get to its overdue line; logs `rt8 look overdue first_pass done=yes|no` (the script needs yes).
      */
     private fun firstPass(state: StateFlow<HomeState>) {
@@ -1081,7 +1080,7 @@ class LookOracleTest {
                 "moved_to=${isDir("moved:${FileObserver.MOVED_TO}")} " +
                 "delete=${isDir("moved:${FileObserver.DELETE}")} file=${isDir("file.bin:${FileObserver.CREATE}")}",
         )
-        // §26.4: whether the app itself can read the kernel's queue size (the script logs the shell's reading).
+        // Whether the app itself can read the kernel's queue size (the script logs the shell's reading).
         val queued =
             runCatching { File(MAX_QUEUED).readText().trim() }.getOrElse { "unreadable:${it.javaClass.simpleName}" }
         log("rt8 look inotify max_queued_events_app=$queued")
@@ -1094,7 +1093,7 @@ class LookOracleTest {
     /**
      * Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`; with
      * [eicar], EICAR's hash is in the app's list first ([E2eEicarList]). The failures [expect] collected are asserted
-     * last, after the case's rows were dumped and its premise counter and end logged (§38 item 1).
+     * last, after the case's rows were dumped and its premise counter and end logged.
      */
     private fun case(
         name: String,
@@ -1106,7 +1105,7 @@ class LookOracleTest {
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         File(out, "rows.txt").delete()
         File(out, "events.txt").delete()
-        // §42.2 H-3 (facts run b26a714): the script names the folder, so it can delete it whatever happens here (a
+        // Facts run b26a714: the script names the folder, so it can delete it whatever happens here (a
         // case's leftover folder flooded every case after it on 35 and 37.2); without it, as before, a name of its own.
         val relative = args.getString(DIR_ARGUMENT) ?: "Download/egtkorin-look-$name-${System.nanoTime()}"
         assertTrue("-e $DIR_ARGUMENT: a case folder, not $relative", relative.startsWith("Download/egtkorin-look-"))
@@ -1127,7 +1126,7 @@ class LookOracleTest {
             }
         mark("rt8 look case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}$run")
         body(relative)
-        // Director decisions-7 §35.1: closes whose look read bytes with no MODIFY and no gap, in this case's folder.
+        // Closes whose look read bytes with no MODIFY and no gap, in this case's folder.
         val broken = LookGate.process.premiseBrokenUnder(File(storage, relative).path)
         log("rt8 look premise case=$name broken=$broken")
         file.appendText("end case=$name\n")
@@ -1137,7 +1136,7 @@ class LookOracleTest {
 
     /**
      * [line] into the log and into the instrumentation's own stream (`am instrument -w` prints it): the lines the
-     * script cannot do without do not depend on the log buffer alone (§42.2 H-3; the build that is not debuggable has
+     * script cannot do without do not depend on the log buffer alone (the build that is not debuggable has
      * no `run-as`, so the app's file cannot be read there).
      */
     private fun mark(line: String) {
@@ -1214,7 +1213,7 @@ class LookOracleTest {
         relative: String,
         looker: Looker,
     ) {
-        // §42.2 H-2: the rows first, so that a looker that does not answer cannot cost them (§36.2 was not judged on
+        // The rows first, so that a looker that does not answer cannot cost them (the stuck files were not judged on
         // any version for it); then the looker stops; then its lines, in pieces.
         val rows = dumpRows(relative)
         looker.stopWatching()
@@ -1226,7 +1225,7 @@ class LookOracleTest {
     }
 
     /**
-     * Director decisions-7 §40.3 m-3: a case that holds [held] open ends here, in its `finally`: [relative]'s rows are
+     * A case that holds [held] open ends here, in its `finally`: [relative]'s rows are
      * dumped whatever its body threw (a DB read, a call to the other app), before any assert, and [held] is released
      * even when the dump throws.
      */
@@ -1243,7 +1242,7 @@ class LookOracleTest {
 
     /**
      * [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written.
-     * Settles first if the case has not (§38 item 1: rows dumped after a settle). Director decisions-7 §57.3 H1: how
+     * Settles first if the case has not (rows dumped after a settle). How
      * many rows were written goes to the log and the instrumentation's stream (`rt8 look rows_dumped rows=N`); the
      * script compares the pulled dump with it (an empty dump is a dump of 0 rows only when N is 0).
      */
@@ -1263,7 +1262,7 @@ class LookOracleTest {
 
     /**
      * [body] with a looker on [relative]; then, whatever [body] threw, the rows and the looker's events are dumped
-     * ([dump]). §42.2 H-2: the first failure is the one that surfaces; a failure of the dump is added to it, and is
+     * ([dump]). The first failure is the one that surfaces; a failure of the dump is added to it, and is
      * thrown only when [body] did not fail.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever the body threw is kept and thrown again, never swallowed.
@@ -1288,7 +1287,7 @@ class LookOracleTest {
     }
 
     /**
-     * The test looker on [relative], in the other app's process (it makes the folder first); with [look] (§36.2) it
+     * The test looker on [relative], in the other app's process (it makes the folder first); with [look] it
      * reads each new name's attributes at its CREATE, as the positive control's looker does.
      */
     private fun looker(
@@ -1297,7 +1296,7 @@ class LookOracleTest {
     ): Looker = Looker(relative).also { call("looker_start", relative) { putBoolean("look", look) } }
 
     /**
-     * CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). It
+     * CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up. It
      * runs in the other app (e2e-writer's `looker_*`), not here: Android's FileObserver shares one inotify descriptor
      * per process and adds each watch without IN_MASK_ADD, so a second observer of the case's folder in EgtKorin's
      * process would replace EgtKorin's own watch of it (mask and observer), and stopping it would end that watch.
@@ -1311,10 +1310,10 @@ class LookOracleTest {
             if (stopped == null) stopped = call("looker_stop", relative)
         }
 
-        /** The counts only (§42.2 H-2: the names come in pieces, [lines]); a stopped looker's are kept. */
+        /** The counts only (the names come in pieces, [lines]); a stopped looker's are kept. */
         private fun state(): Bundle = stopped ?: call("looker_state", relative)
 
-        /** §28.1.2: every event heard, the MODIFY events (by name), and when (elapsed ms) the last one came. */
+        /** Every event heard, the MODIFY events (by name), and when (elapsed ms) the last one came. */
         val events: Int get() = state().getInt("events")
         val lastAtMs: Long get() = state().getLong("lastAtMs")
 
@@ -1331,7 +1330,7 @@ class LookOracleTest {
         fun looked(): Int = state().getInt("looked")
 
         /**
-         * Every name's events, [LOOKER_PAGE] names a call (§42.2 H-2: one answer with 6 050 names was about 1 150 KB,
+         * Every name's events, [LOOKER_PAGE] names a call (one answer with 6 050 names was about 1 150 KB,
          * over a binder transaction's limit, and came back null). The other app answers a stopped looker too.
          */
         fun lines(): List<String> {
@@ -1432,7 +1431,7 @@ class LookOracleTest {
 
     /**
      * Until every download of [ids] ended (at most [DOWNLOAD_BOUND_MS]); unless all succeeded, the case fails at its
-     * end (§38 item 1: its rows and the oracle still run). Logs how long they took (§40.3 m-2).
+     * end (its rows and the oracle still run). Logs how long they took.
      */
     private fun awaitDownloads(
         ids: List<Long>,
@@ -1447,7 +1446,7 @@ class LookOracleTest {
             }
         }
         val ok = status.values.count { it == DownloadManager.STATUS_SUCCESSFUL }
-        // §40.3 m-2: the measured duration next to the bound, so the margin is seen in every run.
+        // The measured duration next to the bound, so the margin is seen in every run.
         log(
             "rt8 look downloads_ended what=$what n=${ids.size} ok=$ok " +
                 "duration_ms=${SystemClock.elapsedRealtime() - start} bound_ms=$DOWNLOAD_BOUND_MS",
@@ -1466,31 +1465,31 @@ class LookOracleTest {
         val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
         const val OUT_DIR = "look"
 
-        /** §42.2 H-3: the case's folder, named by the script (so it can always delete it). */
+        /** The case's folder, named by the script (so it can always delete it). */
         const val DIR_ARGUMENT = "e2eLookDir"
 
-        /** §42.2 H-3: the case's first line (case, config, folder, pid) and its end, in the app's own files. */
+        /** The case's first line (case, config, folder, pid) and its end, in the app's own files. */
         const val CASE_FILE = "case.txt"
 
-        /** §42.2: the paths `media_reads` is asked to read (the script writes it), and its lines (the script reads). */
+        /** The paths `media_reads` is asked to read (the script writes it), and its lines (the script reads). */
         const val MEDIA_PATHS_FILE = "media-paths.txt"
         const val MEDIA_READS_FILE = "media-reads.txt"
 
-        /** §44.5 (n-4): the control path of `media_reads`, a file of the case not stuck (the script writes it). */
+        /** N-4: the control path of `media_reads`, a file of the case not stuck (the script writes it). */
         const val MEDIA_CONTROL_FILE = "media-control.txt"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
 
-        /** §36.2: the files written in `sub` before it is renamed (logged, not judged). */
+        /** The files written in `sub` before it is renamed (logged, not judged). */
         const val STUCK_SUB_BURST = 1_000
 
-        /** §33.4: 8 pauses × 32 × 2 rounds = 512 files by MediaStore (ff1f9fd's 48 judged little). */
+        /** 8 pauses × 32 × 2 rounds = 512 files by MediaStore (ff1f9fd's 48 judged little). */
         const val MEDIA_EACH = 32
 
         const val DOWNLOAD_BURST = 50
 
         /**
-         * §38.5.3: 5 pauses × 40 = 200 downloads. The 37 images download one at a time (run 1ea358e: 369 of 500 in
+         * 5 pauses × 40 = 200 downloads. The 37 images download one at a time (run 1ea358e: 369 of 500 in
          * the 600 s bound); one at a time these take about 40 × (0 + 1 + 2.9 + 3 + 3.1) s = 400 s, within
          * [DOWNLOAD_BOUND_MS].
          */
@@ -1510,7 +1509,7 @@ class LookOracleTest {
         val TWO_PART_PAUSES = longArrayOf(LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
 
         /**
-         * §48.4 (M-10), §53.2: when each first write lands after the empty close, X - 100 ms and X + 100 ms,
+         * M-10: when each first write lands after the empty close, X - 100 ms and X + 100 ms,
          * 2X - 100 ms and 2X + 100 ms among them (the debouncer looks at X and 2X from the close); the first at the
          * reopen.
          */
@@ -1520,14 +1519,14 @@ class LookOracleTest {
         /** How long after the empty file's close the «Guardar como» writer opens it again. */
         const val SAVE_AS_REOPEN_MS = 500L
 
-        /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
+        /** Offered X after its CREATE, then the queue's scan: a minute is far above it. */
         const val T3_BOUND_MS = 60_000L
 
-        /** §33.5: the queue's scan, the move and the alert after the whole read: two minutes is far above them. */
+        /** The queue's scan, the move and the alert after the whole read: two minutes is far above them. */
         const val T3_OUTCOME_MS = 120_000L
 
         /**
-         * §33.1.4's bound for both droppers, stated: Q (the quiet time after the last MODIFY, 3 s) and the row's scan,
+         * The bound for both droppers, stated: Q (the quiet time after the last MODIFY, 3 s) and the row's scan,
          * the move and the alert (the design note's 10 s); no close.
          */
         const val DROPPER_BOUND_MS = LookGate.X_MS + 10_000L
@@ -1535,15 +1534,15 @@ class LookOracleTest {
         /** How much longer than X the first dropper keeps its file empty before it writes. */
         const val DROPPER_LATE_EXTRA_MS = 1_000L
 
-        /** §38.3 (a): how long the held file stays open and empty before it is written. */
+        /** How long the held file stays open and empty before it is written. */
         const val HELD_EMPTY_MS = 4_000L
 
-        /** §38.3 (a): how much older than X its folder is (watched) when the file is created. */
+        /** How much older than X its folder is (watched) when the file is created. */
         const val HELD_EMPTY_AGE_EXTRA_MS = 2_000L
 
         const val SELF_LOOK_WAIT_MS = 60_000L
 
-        /** §33.2: at most this many files until one is stuck by its own writer's look. */
+        /** At most this many files until one is stuck by its own writer's look. */
         const val SELF_LOOK_TRIES = 2_000
         const val ISDIR_WAIT_MS = 1_000L
         const val OVERDUE_FIRST_PASS_MS = 10 * 60_000L
@@ -1552,7 +1551,7 @@ class LookOracleTest {
         const val OVERDUE_CLEAR_MS = 20 * 60_000L
         const val IDLE_POLL_MS = 10_000L
 
-        // Review m-2 of R-115: after a new 15-minute stamp, the minute the script judges (and 10 s more) polls fast.
+        // Review m-2: after a new 15-minute stamp, the minute the script judges (and 10 s more) polls fast.
         const val CHECK_FAST_MS = 70_000L
         const val MAX_QUEUED = "/proc/sys/fs/inotify/max_queued_events"
 
@@ -1561,19 +1560,19 @@ class LookOracleTest {
             "twin=- shown_twin_after=no shown_twin=no twin_deleted=- left_after_delete=-1 shown_twin_deleted=no " +
                 "full_completed=- shown_full=no"
 
-        /** §57.3 H4: which run of [nonutf8] this is (`twin_first` or `main`, the default). */
+        /** Which run of [nonutf8] this is (`twin_first` or `main`, the default). */
         const val PHASE_ARGUMENT = "e2eLookPhase"
         const val PHASE_TWIN_FIRST = "twin_first"
         const val PHASE_MAIN = "main"
 
-        /** §57.3 H4: the twin-first run's fields, handed to the main run by the script ([twinFirstFields]). */
+        /** The twin-first run's fields, handed to the main run by the script ([twinFirstFields]). */
         const val FIRST_ARGUMENT = "e2eLookFirst"
         val FIRST_FIELDS = Regex("[a-z_]+=[A-Za-z0-9_-]+(,[a-z_]+=[A-Za-z0-9_-]+)*")
 
         /**
-         * §44.5 H-D: the twin-first folder's removal through the mount (`@D@`: the folder, `@N@`: [NONUTF8_NAME]); the
+         * The twin-first folder's removal through the mount (`@D@`: the folder, `@N@`: [NONUTF8_NAME]); the
          * last line says what is left. By inode: `ls -i` lists every entry's inode, and `find -inum` deletes the entry
-         * by the bytes it reads. §57.3 H4: stderr kept (into the answer) and each step's exit status said.
+         * by the bytes it reads. Stderr kept (into the answer) and each step's exit status said.
          */
         val TWIN_CLEANUP =
             """
@@ -1599,29 +1598,29 @@ class LookOracleTest {
         /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */
         const val NONUTF8_WAIT_MS = 30_000L
 
-        /** §38.2: the watch's grace after the name is written (its event, the debounce, X), not judged. */
+        /** The watch's grace after the name is written (its event, the debounce, X), not judged. */
         const val NONUTF8_GRACE_MS = LookGate.X_MS * 2
 
         /**
-         * §41.1: the twin-first phase's grace after the write. Rule (b) acts at the close + the debounce's two quiet
+         * The twin-first phase's grace after the write. Rule (b) acts at the close + the debounce's two quiet
          * times (2X) + the queue; 4X leaves the queue 2X.
          */
         const val NONUTF8_TWIN_FIRST_GRACE_MS = LookGate.X_MS * 4
 
-        /** §38.2: how long the claim is waited for before the name is written. */
+        /** How long the claim is waited for before the name is written. */
         const val NONUTF8_CLAIM_MS = 120_000L
 
-        /** §38.2, §40.1: how long each judged window lasts (the twin's three, the check's and the full pass's). */
+        /** How long each judged window lasts (the twin's three, the check's and the full pass's). */
         const val NONUTF8_JUDGE_MS = 30_000L
         const val SETTLE_BOUND_MS = 1_200_000L
         const val IDLE_MS = 30_000L
         const val STEP_TIMEOUT_MS = 60_000L
         const val POLL_MS = 500L
 
-        /** §42.2 H-2: the names one `looker_lines` call asks for (the other app caps it at the same number). */
+        /** The names one `looker_lines` call asks for (the other app caps it at the same number). */
         const val LOOKER_PAGE = 500
 
-        /** §42.2 H-1: how long a dropper's outcome waits for the move into the quarantine before it logs `held=`. */
+        /** How long a dropper's outcome waits for the move into the quarantine before it logs `held=`. */
         const val HELD_WAIT_MS = 10_000L
         val WRITER: Uri = Uri.parse("content://${E2eWriter.PACKAGE}")
         val EICAR_SHA: String = sha(E2eSamples.eicar())

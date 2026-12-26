@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Every Python reader of a lists manifest refuses what korin refuses at the JSON level (decisions-7 §20.1).
+"""Every Python reader of a lists manifest refuses what korin refuses at the JSON level.
 
 fixtures/json/manifest/ is shared with the engine (core/crates/korin-core/tests/manifest.rs
 shared_json_level_fixtures_agree): accept-*.json is read, reject-*.json refused, by each reader below. The manifest's

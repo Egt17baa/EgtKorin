@@ -160,7 +160,7 @@ class AppListScreenTest {
     }
 
     /**
-     * Decisions-7 §9.3: the row's TalkBack text keeps the name first, framed as a name: «Segura» (chosen by the app's
+     * The row's TalkBack text keeps the name first, framed as a name: «Segura» (chosen by the app's
      * author) is heard as the app's name, never as a statement, and the verdict follows it.
      */
     @Test

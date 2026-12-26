@@ -32,7 +32,7 @@ object FilePriority {
     /** The first [SNIFF_BYTES] bytes of [path] (fewer for a short file); null when it cannot be read. */
     private fun head(path: String): ByteArray? =
         try {
-            // Decisions-7 §41.2 m-5 (R-106): an open by path is a lookup; traced before it is made (debug only).
+            // An open by path is a lookup; traced before it is made (debug only).
             FileStamps.lookup("open", path)
             FileInputStream(path).use { input -> input.readNBytes(SNIFF_BYTES) }
         } catch (_: IOException) {

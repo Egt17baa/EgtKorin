@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The oracle of director decisions-7 §25.4 (close item R16): for every file of a case, its size and SHA-256 on the
+"""The look oracle (close item R16): for every file of a case, its size and SHA-256 on the
 lower file system (`/data/media/0`, read by the host through `adb root`) against the FUSE view (`/sdcard`, read by
 the shell) and, unless the case is the control, against EgtKorin's row (COMPLETE, the lower size and hash).
 
 Inputs (each read as data, never run; paths relative to the storage root):
 - `--lower-sizes`, `--fuse-sizes`: `stat -c '%s %n'` lines; `--lower-shas`, `--fuse-shas`: `sha256sum` lines;
 - `--rows`: lines `row <status> <size> <sha256|-> <path>` (LookOracleTest's dump of `file_scan_results`);
-- `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE, §25.5.1).
+- `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE).
 
 Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`;
-for an EICAR case, `judged_by=row:<id>` after the verdict (§98 (2)): that row, not this line, is its judge.
-With `--expect-stuck` (the positive control, director decisions-7 §27.3) the verdict is green only when K > 0.
-With `--stuck-not-complete` (director decisions-7 §36.2, the looker while EgtKorin watches) the verdict is green only
+for an EICAR case, `judged_by=row:<id>` after the verdict: that row, not this line, is its judge.
+With `--expect-stuck` (the positive control) the verdict is green only when K > 0.
+With `--stuck-not-complete` (the looker while EgtKorin watches) the verdict is green only
 when the oracle proves some file stuck and every stuck file has a row that is not COMPLETE; files under a folder named
-by `--apart` (the folder renamed after its files were written, open with the director) are listed apart, not judged.
+by `--apart` (the folder renamed after its files were written, open for review) are listed apart, not judged.
 Exits 0 on a green verdict and 1 on a red one (review I-2).
 A file is **stuck** when the FUSE view differs from the lower bytes; **missing** when FUSE does not list it.
 """
@@ -26,12 +26,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SHOWN = 5
-# Director decisions-7 §29.1: up to this many differing files are all listed (`diff_all=`), so look_rows.py can tell a
+# Up to this many differing files are all listed (`diff_all=`), so look_rows.py can tell a
 # predicted red from one that is not; past it, `diff_all=over`.
 DIFF_ALL_MAX = 300
-# Director decisions-7 §43.6: the positive control's two-write files are under this folder of the case's.
+# The positive control's two-write files are under this folder of the case's.
 TWO = "two"
-# Director decisions-7 §98 (2): the EICAR cases' file is quarantined, so their folder (files=0) reads `verdict=red` by
+# The EICAR cases' file is quarantined, so their folder (files=0) reads `verdict=red` by
 # design; the summary line names the look_rows.py row that judges the case, `judged_by=row:<id>`. Never read this line
 # as the verdict: the judge is the `row=` table.
 JUDGED_BY_ROW = {"never_closed": "t3", "self_look": "self-look", "dropper_late": "dropper-late",
@@ -102,7 +102,7 @@ class Result:
     stuck_no_events: int = 0
     lower: dict = field(default_factory=dict)
     fuse: dict = field(default_factory=dict)
-    # Director decisions-7 §43.6: a size through the mount above 0 and below the lower file system's («frozen prefix»).
+    # A size through the mount above 0 and below the lower file system's («frozen prefix»).
     frozen: list = field(default_factory=list)
 
     @property
@@ -148,7 +148,7 @@ def compare(lower, fuse, row_map, event_map, want_rows):
 
 @dataclass
 class Stuck:
-    """§36.2: the stuck files and their rows' status (`none`: no row), judged ones and those under the apart folder."""
+    """The stuck files and their rows' status (`none`: no row), judged ones and those under the apart folder."""
     judged: dict
     apart: dict
 
@@ -162,7 +162,7 @@ class Stuck:
 
     @property
     def apart_verdict(self):
-        """Director decisions-7 §42.1: the apart files judged the same way; `none` when no stuck file is apart."""
+        """The apart files judged the same way; `none` when no stuck file is apart."""
         if not self.apart:
             return "none"
         return "red" if any(status in ("none", "COMPLETE") for status in self.apart.values()) else "green"
@@ -179,7 +179,7 @@ def stuck_rows(r, row_map, apart=None):
 
 
 def stuck_line(case, config, r, s):
-    """§36.2's summary line: the stuck files judged by their rows, the apart ones listed with their rows' status."""
+    """The summary line: the stuck files judged by their rows, the apart ones listed with their rows' status."""
     def listed(m):
         if len(m) > DIFF_ALL_MAX:
             return "over"
@@ -194,7 +194,7 @@ def stuck_line(case, config, r, s):
         f"apart_no_row={sum(1 for st in s.apart.values() if st == 'none')} apart_verdict={s.apart_verdict}",
         f"verdict={'green' if s.green else 'red'} proven={'yes' if s.judged else 'no'}",
     ]
-    # Director decisions-7 §44.5 (n-4): a file of the case that is not stuck (both listings have it with the same size
+    # N-4: a file of the case that is not stuck (both listings have it with the same size
     # and hash, not empty), the control of the reads through MediaStore.
     parts.append("control_path=" + next(
         (p for p in sorted(r.lower) if r.lower[p][0] > 0 and r.fuse.get(p) == r.lower[p]),
@@ -207,12 +207,12 @@ def stuck_line(case, config, r, s):
 
 
 def is_green(r, expect_stuck=False):
-    """The verdict: no difference; for the positive control (§27.3), at least one stuck file."""
+    """The verdict: no difference; for the positive control, at least one stuck file."""
     return r.files > 0 and len(r.stuck) > 0 if expect_stuck else r.green
 
 
 def line(case, config, r, expect_stuck=False):
-    """The case's one summary line (the matrix keeps it). With [expect_stuck], the positive control (§27.3): green only
+    """The case's one summary line (the matrix keeps it). With [expect_stuck], the positive control: green only
     when the oracle sees at least one file whose size through the mount differs from its size on the lower file
     system (else the oracle is unproven on this device), and every such file is listed with both sizes."""
     def sizes(path):
@@ -229,7 +229,7 @@ def line(case, config, r, expect_stuck=False):
         parts.append(f"judged_by=row:{JUDGED_BY_ROW[case]}")
     if expect_stuck:
         parts.append("control=positive oracle=" + ("proven" if green else "unproven"))
-        # §43.6: logged with both sizes; look_rows.py's row `frozen-prefix` is red at one, to the director.
+        # Logged with both sizes; look_rows.py's row `frozen-prefix` is red at one, for review.
         parts.append(f"frozen={len(r.frozen)}")
         if r.frozen:
             parts.append("frozen_all=" + ",".join(sizes(p) for p in r.frozen))
@@ -251,7 +251,7 @@ def line(case, config, r, expect_stuck=False):
     if differing:
         parts.append("diff_all=" + (",".join(differing) if len(differing) <= DIFF_ALL_MAX else "over"))
     if r.stuck:
-        # Director decisions-7 §48.4 (M-10): the stuck files that read empty through the mount while the lower file
+        # M-10: the stuck files that read empty through the mount while the lower file
         # has bytes, the saved copy the user would find empty.
         parts.append(f"stuck_empty={sum(1 for p in r.stuck if r.fuse[p][0] == 0 < r.lower[p][0])}")
     return " ".join(parts)
@@ -271,10 +271,10 @@ def parser():
     p.add_argument("--fuse-shas", required=True)
     p.add_argument("--rows")
     p.add_argument("--events")
-    p.add_argument("--expect-stuck", action="store_true", help="the positive control (§27.3)")
+    p.add_argument("--expect-stuck", action="store_true", help="the positive control")
     p.add_argument("--stuck-not-complete", action="store_true",
-                   help="§36.2: every stuck file must have a row that is not COMPLETE (needs --rows)")
-    p.add_argument("--apart", help="§36.2: stuck files under a folder of this name are listed apart, not judged")
+                   help="Every stuck file must have a row that is not COMPLETE (needs --rows)")
+    p.add_argument("--apart", help="Stuck files under a folder of this name are listed apart, not judged")
     return p
 
 

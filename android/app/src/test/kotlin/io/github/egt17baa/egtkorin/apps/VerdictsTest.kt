@@ -162,7 +162,7 @@ class VerdictsTest {
     }
 
     /**
-     * Decisions-7 §9.2 ruling 2: an undetermined risk (the two scores differ) gives no level: NOT_RATED on a full
+     * An undetermined risk (the two scores differ) gives no level: NOT_RATED on a full
      * analysis, never complete. A known match does not rest on the score and stands whole.
      */
     @Test

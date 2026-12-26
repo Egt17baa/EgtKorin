@@ -14,7 +14,7 @@
 # Deja además e2e-decoy.apk (Plan 5b, tarea 28, CRY-017) desde android/e2e-decoy: paquete
 # io.github.egt17baa.e2edecoy, sin permisos ni código, con los filtros de las pantallas del sistema que abre la app;
 # WatchEndToEndTest comprueba que ninguna de ellas se resuelve a ella. Firmada con la misma clave efímera.
-# Deja además e2e-writer.apk (decisiones del director 7 §12.2, R15) desde android/e2e-writer: paquete
+# Deja además e2e-writer.apk (R15) desde android/e2e-writer: paquete
 # io.github.egt17baa.e2ewriter, «la otra app» de RealtimeMatrixTest: un proveedor cuyos métodos call() escriben
 # archivos como lo hacen otras apps (directo, renombrado, MediaStore, DownloadManager, carpetas, ráfaga). Compilado
 # contra el android.jar fijado. Firmada con la misma clave efímera; solo se instala en el emulador.

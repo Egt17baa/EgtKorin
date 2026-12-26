@@ -287,7 +287,7 @@ class HomeStateTest {
                 AppsModuleState() to AppsGap.OFF,
                 PROTECTING.copy(initialDone = false) to AppsGap.FIRST_SCAN_PENDING,
                 PROTECTING.copy(initialDone = false, paused = true) to AppsGap.FIRST_SCAN_PAUSED,
-                // Decisions-7 §8 (R-90): alerts off, or not read yet, is a gap of its own.
+                // Alerts off, or not read yet, is a gap of its own.
                 PROTECTING.copy(notificationsAllowed = false) to AppsGap.NOTIFICATIONS_OFF,
                 // Review m1: not read yet, or its read failed, is said as not known, never as «off».
                 PROTECTING.copy(notificationsAllowed = null) to AppsGap.NOTIFICATIONS_UNREAD,
@@ -463,7 +463,7 @@ class HomeStateTest {
     }
 
     /**
-     * Ruling m6 as amended (decisions-7 §5.2 b2): a file whose partial analysis is a failure keeps the shield partial
+     * Ruling m6 as amended: a file whose partial analysis is a failure keeps the shield partial
      * and the Files card not «Activo»; a declared limit alone (counted in `partial`, not in `partialFailures`) does
      * not.
      */

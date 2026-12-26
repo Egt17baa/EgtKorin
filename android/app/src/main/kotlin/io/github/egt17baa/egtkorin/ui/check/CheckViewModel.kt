@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
  * of the generation the check used, and only while it is still the installed one (`listsForSources`); [dateUnix], the
  * `generated_at` of the generation the check used. No names: `check_list_sources_date_only`.
  *
- * FP-7 round 2 (director §121.1): a kind whose list was the copy kept for a withheld kind is in [keptDates], with the
+ * FP-7 round 2: a kind whose list was the copy kept for a withheld kind is in [keptDates], with the
  * `generated_at` of that copy's own signed manifest (null: not known, and no line is written); its [names] come from
  * that manifest too (`listOrigin`). Never the active generation's date or sources for it.
  */

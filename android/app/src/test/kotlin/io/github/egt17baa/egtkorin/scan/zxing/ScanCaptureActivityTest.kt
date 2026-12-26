@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit
 import com.google.zxing.client.android.R as ZxingR
 
 /**
- * The capture activity itself (Plan 5c Task 21b, design A of decisions-7 §92.2): the wiring is read from the
+ * The capture activity itself (Plan 5c Task 21b, design A): the wiring is read from the
  * activity's own view and manager after `onCreate`, never from the starting intent or from a factory the test builds.
  */
 @RunWith(RobolectricTestRunner::class)

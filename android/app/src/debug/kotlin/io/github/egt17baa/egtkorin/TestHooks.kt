@@ -61,7 +61,7 @@ object TestHooks {
     }
 
     /**
-     * Whether the watch's detailed trace runs (row 8 of the real-time matrix, director decisions-7 §18.1): true here,
+     * Whether the watch's detailed trace runs (row 8 of the real-time matrix): true here,
      * a constant false in release and prueba, where R8 drops every `if (TestHooks.TRACING)` branch and its text.
      */
     const val TRACING = true

@@ -119,7 +119,7 @@ class PickedResultScreenTest {
     private fun count(value: String) = rule.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().size
 
     /**
-     * Review NB-1 (decisions-7 §7): a picked APK with risk reasons shows its level only as a complete «Sin
+     * Review NB-1: a picked APK with risk reasons shows its level only as a complete «Sin
      * coincidencias»; every other verdict and status lists the reasons under «Motivos» with no level, and the verdict's
      * title is the first heading after the screen's own. Over every value of both enums.
      */
@@ -144,7 +144,7 @@ class PickedResultScreenTest {
     }
 
     /**
-     * Decisions-7 §43.4 (D-4): a picked file read empty is titled «Leído vacío» and says once what was read and
+     * D-4: a picked file read empty is titled «Leído vacío» and says once what was read and
      * that nothing is asked; never «Análisis parcial», never «Sin coincidencias», no «Lo que no se pudo ver».
      */
     @Test
@@ -191,6 +191,7 @@ class PickedResultScreenTest {
         lazy("Este formato solo se compara por su hash", substring = true)
         lazy("No se pudo analizar")
         lazy("EgtKorin solo reconoce archivos", substring = true)
+        lazy("En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.")
         assertEquals("a hostile name is cleaned", 0, count("‮"))
         for (word in listOf("seguro", "limpio", "virus", "malicioso")) assertEquals(word, 0, count(word))
     }

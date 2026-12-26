@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Lane D step 0 (decisions-7 §6.3, route S): the table of a container's entry hashes. Stored only for a complete row
+ * Lane D step 0 (route S): the table of a container's entry hashes. Stored only for a complete row
  * of the same content, bounded, read back only for that content, and gone with the row.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -91,7 +91,7 @@ class FileEntryHashesDaoTest {
         }
 
     /**
-     * Lane D-files, N-2 with b2: a declared limit (`hash_only_format` alone, decisions-7 §5.2) reported every entry, so
+     * Lane D-files, N-2 with b2: a declared limit (`hash_only_format` alone) reported every entry, so
      * its list is complete and stored; any other issue, an unknown code or a COMPLETE row that carries an issue is not.
      */
     @Test
@@ -108,7 +108,7 @@ class FileEntryHashesDaoTest {
                     hashOnly.copy(issues = listOf("result_limit")),
                     hashOnly.copy(issues = listOf("hash_only_format", "no_hash_list")),
                     hashOnly.copy(issues = listOf("a_code_this_app_does_not_know")),
-                    // Decisions-7 §42.1: a read of 0 bytes reported nothing of the file.
+                    // A read of 0 bytes reported nothing of the file.
                     hashOnly.copy(issues = listOf("read_empty")),
                     hashOnly.copy(issues = listOf("hash_only_format", "read_empty")),
                     hashOnly.copy(issues = emptyList()),
@@ -149,7 +149,7 @@ class FileEntryHashesDaoTest {
         }
 
     /**
-     * F7 / R-19 (decisions-7 §6.3, §6.5): the stored size of the entry hashes of archives of 3 000, 5 000 and 9 000
+     * F7: the stored size of the entry hashes of archives of 3 000, 5 000 and 9 000
      * distinct entries, in the cell and on disk (a file database, journal TRUNCATE, so its length is its pages; free
      * pages of the rows written before are reused, so the growth can be a little under the cell). Over
      * [EntryHashes.MAX_HASHES] nothing is stored: that container waits for a read.
@@ -206,7 +206,7 @@ class FileEntryHashesDaoTest {
             assertFalse(dao.storeComplete(path, sha, atCap + hex(0)))
             assertNull(dao.hashesOf(path, sha))
             val maxBytes = EntryHashes.MAX_HASHES * EntryHashes.HASH_BYTES
-            assertTrue("bounded about 93 KB (decisions-7 §6.3)", maxBytes <= 96_000)
+            assertTrue("bounded about 93 KB", maxBytes <= 96_000)
         }
 
     @Test

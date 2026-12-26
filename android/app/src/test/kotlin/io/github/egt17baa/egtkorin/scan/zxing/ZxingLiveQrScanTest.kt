@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** The launch and the result of the live scan (Plan 5c Task 21b, design A of decisions-7 §92.2). */
+/** The launch and the result of the live scan (Plan 5c Task 21b, design A). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ZxingLiveQrScanTest {

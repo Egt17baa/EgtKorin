@@ -150,7 +150,7 @@ class FileVerdictsTest {
         assertEquals(listOf("hash_only_format"), d.issues)
     }
 
-    /** Decisions-7 §42.1, Rule A: a read of 0 bytes hashed whole is a record of what was read, never «complete». */
+    /** Rule A: a read of 0 bytes hashed whole is a record of what was read, never «complete». */
     @Test
     fun a_read_of_zero_bytes_is_never_complete() {
         val empty = FileHash(true, sha, 0, null, false, 0, true)

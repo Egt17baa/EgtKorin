@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §26.4 (R-105): the system's queue overflowed when its reader drains a full queue, whatever the
+ * The system's queue overflowed when its reader drains a full queue, whatever the
  * reader's speed. The loss rule counts events delivered back to back, not events per second: a slow reader that
  * drains 16 384 queued events at 500 a second still records a loss.
  */

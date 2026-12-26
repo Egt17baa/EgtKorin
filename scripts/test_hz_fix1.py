@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Fix round 1 of the hz harness round (review-hz.md; director decisions-7 §53):
+"""Fix round 1 of the hz harness round:
 
-- §53.2: a green `save_as` needs at least 60 files whose trace shows an EgtKorin look between the file's reopen and
+- A green `save_as` needs at least 60 files whose trace shows an EgtKorin look between the file's reopen and
   its first write (`in_window=`); the script counts them from the writer's own lines in the same trace;
-- §53.1: in the table, `red=product-detection` and `red=product-harm`, each a product red with its `::error::`;
+- In the table, `red=product-detection` and `red=product-harm`, each a product red with its `::error::`;
 - review I-2: on 37.x, with 8c proving the oracle and stuck_watched's listing showing no stuck file, stuck-watched,
   stuck-renamed, stuck-restart and media-reads read «not judged» (healed before the listing), with the
   modify-read-empty count of the case's trace as the fact; on 34, 35 and 36 they stay required;
@@ -46,7 +46,7 @@ def run_function(name, call, d):
 
 
 class InWindowRowTest(unittest.TestCase):
-    """§53.2: no green without the window hit on at least 60 files of the version."""
+    """No green without the window hit on at least 60 files of the version."""
 
     def row(self, text):
         return verdicts(text)["save-as"]
@@ -73,7 +73,7 @@ class InWindowRowTest(unittest.TestCase):
 
 
 class InWindowScriptTest(unittest.TestCase):
-    """§53.2: the count, from the trace: the writer's `rt8 save_as reopen` and `rt8 save_as write` lines for each file
+    """The count, from the trace: the writer's `rt8 save_as reopen` and `rt8 save_as write` lines for each file
     and EgtKorin's lookups (`rt8 lookup`, `rt8 scan`, `rt8 rs`) of that file between them."""
 
     TRACE = "\n".join([
@@ -121,7 +121,7 @@ class InWindowScriptTest(unittest.TestCase):
 
 
 class ProductTableTest(unittest.TestCase):
-    """§53.1: each product red has its own label in the table; both go to the director with an `::error::`."""
+    """Each product red has its own label in the table; both go for review with an `::error::`."""
 
     def table(self, text):
         table_part = SCRIPT[SCRIPT.index("\nrows=(1 2 3") + 1:]
@@ -140,8 +140,8 @@ class ProductTableTest(unittest.TestCase):
         bad = oracle.replace("row_diff=0", "row_diff=2").replace("verdict=green", "verdict=red")
         done = self.table(all_green().replace(oracle, bad))
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| PRODUCT red: detection (decisions-7 §53.1) |", rows["save-as"])
-        self.assertIn("PRODUCT reds, to the director (decisions-7 §48.4, §53.1): save-as.", done.stdout)
+        self.assertIn("| PRODUCT red: detection |", rows["save-as"])
+        self.assertIn("PRODUCT reds, for review: save-as.", done.stdout)
         self.assertIn("::error::real-time matrix on API 99: PRODUCT reds", done.stdout)
         self.assertNotIn("Reds not predicted", done.stdout)
         self.assertEqual(1, done.returncode)
@@ -168,7 +168,7 @@ class HealedTest(unittest.TestCase):
             self.assertIn("modify_read_empty=12", rows[rid].reason, rid)
 
     def assert_required(self, rows, why):
-        """The three stuck rows red; media-reads, never red (§53.3, §57.3 H3), «not judged» for nothing asked, not
+        """The three stuck rows red; media-reads, never red, «not judged» for nothing asked, not
         «healed»."""
         for rid in FOUR[:3]:
             self.assertEqual("fail", rows[rid].result, (why, rid))
@@ -209,7 +209,7 @@ class HealedTest(unittest.TestCase):
 
 
 class WorkflowCommentTest(unittest.TestCase):
-    """Review M-1: with rows «not judged» the step is green; the close table is read row by row (§45.3)."""
+    """Review M-1: with rows «not judged» the step is green; the close table is read row by row."""
 
     def test_the_comment_says_what_the_step_does(self):
         self.assertNotIn("fails the job unless every row passed", WORKFLOW)

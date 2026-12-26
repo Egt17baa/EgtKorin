@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * R-111 (director decisions-7 §33.3): wherever one run of the watch replaces another, the old run's observers are
+ * Wherever one run of the watch replaces another, the old run's observers are
  * stopped **before** the new run's are created (`WatchCoordinator.host`: `stopRun()` before `newRun()` and its
  * `start()`); in the other order the platform's shared descriptor would leave every folder deaf at once. Each place:
  * the real-time switch, the filter taking the watch over and handing it back, and a revoked access coming back.

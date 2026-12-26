@@ -9,7 +9,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Director decisions-7 §25.3: when EgtKorin may look up a name another app may be writing. A listed folder's names may
+ * When EgtKorin may look up a name another app may be writing. A listed folder's names may
  * be looked up at once only when the folder (read after the listing) has not changed for [LookGate.xMs]; else X after
  * the listing, which is at least X after each name's creation. A file read empty with no close since is not looked up
  * again but by a periodic check, until an event on it.
@@ -57,11 +57,11 @@ class LookGateTest {
         g.event(f, LookGate.Seen.CREATED)
         g.event(moved, LookGate.Seen.CREATED)
 
-        // §35.1 (m-4): not even the 15-minute check.
+        // M-4: not even the 15-minute check.
         assertTrue(g.unwritten(f))
         assertFalse(g.mayLookAgain(f, periodic = false))
         assertFalse(g.mayLookAgain(f, periodic = true))
-        // §35.1: a close ends «unwritten», MODIFY heard or not; so does a move onto the name.
+        // A close ends «unwritten», MODIFY heard or not; so does a move onto the name.
         g.event(f, LookGate.Seen.CLOSED)
         g.event(moved, LookGate.Seen.MOVED_IN)
         assertFalse(g.unwritten(f))
@@ -69,7 +69,7 @@ class LookGateTest {
         assertTrue(g.mayLookAgain(moved, periodic = false))
     }
 
-    /** §33.1: a walk, periodic or not, skips a name with a MODIFY inside the quiet time; the watch reads it after. */
+    /** A walk, periodic or not, skips a name with a MODIFY inside the quiet time; the watch reads it after. */
     @Test
     fun a_name_modified_within_the_quiet_time_is_not_looked_up() {
         var elapsed = 0L
@@ -90,7 +90,7 @@ class LookGateTest {
     }
 
     /**
-     * §35.2: a real gap turns an unwritten name unvouched (all, or under a folder): no pass but the 15-minute check
+     * A real gap turns an unwritten name unvouched (all, or under a folder): no pass but the 15-minute check
      * looks it up, and its look settles it (read empty: unwritten again). An event on it or a listing without it ends
      * it too.
      */
@@ -128,7 +128,7 @@ class LookGateTest {
     }
 
     /**
-     * §35.3 (review I-2): a gap cannot un-write a file. `written` survives a gap under its folder, a gap everywhere (a
+     * Review I-2: a gap cannot un-write a file. `written` survives a gap under its folder, a gap everywhere (a
      * stop, a burst); only a heard end on the name or a listing that finds it gone clears it.
      */
     @Test
@@ -174,7 +174,7 @@ class LookGateTest {
     }
 
     /**
-     * §36.4 m-1: an unvouched name under a subfolder (any depth) the listing no longer has is forgotten only by a
+     * An unvouched name under a subfolder (any depth) the listing no longer has is forgotten only by a
      * listing that started after its gap; one that started before the gap, or that still has the subfolder, keeps it.
      */
     @Test
@@ -221,7 +221,7 @@ class LookGateTest {
     }
 
     /**
-     * Director decisions-7 §29.3: «quiet» needs the mtime AND no event seen for X. A folder whose event record was
+     * «quiet» needs the mtime AND no event seen for X. A folder whose event record was
      * forgotten past the cap while its event was within X is not taken as quiet: every folder waits X then.
      */
     @Test
@@ -240,7 +240,7 @@ class LookGateTest {
     }
 
     /**
-     * §29.3: a MediaStore change is an event EgtKorin saw with no folder named, so every folder waits X after it; a
+     * A MediaStore change is an event EgtKorin saw with no folder named, so every folder waits X after it; a
      * write that leaves the folder's mtime unmoved is then still waited for.
      */
     @Test

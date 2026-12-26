@@ -6,7 +6,7 @@ import io.github.egt17baa.egtkorin.TestHooks
 import java.io.File
 
 /**
- * Director decisions-7 §40.1 (R-108, the twin): one name can stand for two entries (on Android 14 and 15 a name that
+ * The twin: one name can stand for two entries (on Android 14 and 15 a name that
  * is not UTF-8 is listed, and its events are named, as a valid name another file may have), and an event on that name
  * cannot say which one. So, by what the watch heard ([LookGate.event] tells it, nothing is looked up):
  * - **an arrival one file cannot explain is a loss** ([heard] answers true; the watch asks for a recovery, whose
@@ -17,12 +17,12 @@ import java.io.File
  * - **a name counted unread or duplicate by a listing is doubtful** ([doubt]) **and is settled only by a listing of its
  *   folder** that started after the doubt ([settle]: one entry that opens; [listed]: none). No event settles it, not a
  *   look that opens (it may be the twin), not a `DELETE` or `MOVED_FROM` (it may be the twin that went); any event on
- *   it is a loss, and a listing that has it and does not look it up counts it unread again. This narrows §38.2's
+ *   it is a loss, and a listing that has it and does not look it up counts it unread again. This narrows the unread
  *   «gone on a heard `DELETE` or `MOVED_FROM`» to names that are not doubtful.
  *
  * Each set keeps at most [LookGate.MAX_NAMES] names, the oldest forgotten first: a forgotten doubt is counted again by
  * the next listing that has the name; a forgotten arrival is no longer judged at the event (its stored row still is).
- * Declared limit, by its effect (R-108, RT-L5; decisions-7 §41.2 m-3): on Android 14 and 15, an app that makes on
+ * Declared limit, by its effect (RT-L5): on Android 14 and 15, an app that makes on
  * purpose two entries whose name the system hands over as one can keep «Tiempo real» shown for up to 15 minutes (the
  * next listing) while one of them is unread; no file is reported clean by it. Known shapes: the unreadable file renamed
  * in with its twin replaced in the same instant; the unreadable file made by a `CREATE` on a name with no file heard
@@ -101,7 +101,7 @@ class Arrivals(
             arrived.remove(path) == false
         }
 
-    /** A listing counted [path] unread or duplicate (§38.2): doubtful until a listing settles it. */
+    /** A listing counted [path] unread or duplicate: doubtful until a listing settles it. */
     fun doubt(path: String) {
         synchronized(lock) {
             doubtful.remove(path)

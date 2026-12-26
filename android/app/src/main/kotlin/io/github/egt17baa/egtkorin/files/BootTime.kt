@@ -3,7 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 /**
- * When this boot of the phone started, by the wall clock (director decisions-7 §43.2, case 3): a row stamped before it
+ * When this boot of the phone started, by the wall clock (case 3): a row stamped before it
  * was stored in an earlier boot, and a stale view of the mount does not outlive a restart of the phone. Nothing is
  * stored: it is the wall clock now less the time since boot (`SystemClock.elapsedRealtime`, which counts sleep).
  *

@@ -1,7 +1,7 @@
 # Shared JSON fixtures
 
-One directory per JSON document that more than one reader of the project parses
-(decisions-7 §18.4). Every reader runs every file of the directory through its
+One directory per JSON document that more than one reader of the project parses.
+Every reader runs every file of the directory through its
 parser in a test of its own: a file named `accept-*.json` must be accepted, a file
 named `reject-*.json` must be rejected, by each reader. So the readers cannot
 disagree on odd encodings (array form, duplicate keys, BOM, CR/tab whitespace,
@@ -26,6 +26,6 @@ are not UTF-8, trailing data) or on the rules of the format.
   boolean where a number goes, bytes that are not UTF-8, trailing data, comments):
   every Python reader of a manifest refuses what the engine refuses for those
   reasons (scripts/test_strict_json.py). The manifest's field rules are tested in
-  Rust only (decisions-7 §20.1).
+  Rust only.
 
 The files are bytes, not text: some are not UTF-8 on purpose. Do not reformat them.

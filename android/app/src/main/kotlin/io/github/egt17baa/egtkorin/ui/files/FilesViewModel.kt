@@ -41,12 +41,12 @@ data class FileRow(
      */
     val apkRisk: String? = null,
     /**
-     * Decisions-7 §23.6: a «Sin coincidencias» APK with reasons of another analyzer version (or with the version now
+     * A «Sin coincidencias» APK with reasons of another analyzer version (or with the version now
      * unknown). Bad news is never hidden by «pending»: it is listed, marked pending, with no level shown as current.
      */
     val pendingAgain: Boolean = false,
     /**
-     * Decisions-7 §43.4 (D-4): a read of 0 bytes and nothing else ([FileLimits.readEmpty]). Titled «Leído vacío»,
+     * D-4: a read of 0 bytes and nothing else ([FileLimits.readEmpty]). Titled «Leído vacío»,
      * never «Análisis parcial», and kept out of [FilesListState.rows]: such files are counted on one line, last.
      */
     val readEmpty: Boolean = false,
@@ -78,7 +78,7 @@ fun isNoMatch(row: FileRow): Boolean {
 
 /**
  * KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, «Sin coincidencias», and last
- * the files read empty (decisions-7 §43.4: never among the failures, in any list).
+ * the files read empty (never among the failures, in any list).
  */
 private fun gravity(row: FileRow): Int =
     when {
@@ -108,18 +108,18 @@ data class FilesListState(
     /** Files with «Sin coincidencias»: only counted. */
     val noMatch: Int = 0,
     /**
-     * Files with no match found by another analyzer version, or with the current one unreadable (decisions-7 §17 V1):
+     * Files with no match found by another analyzer version, or with the current one unreadable:
      * never counted as «Sin coincidencias»; the screen says they wait for a read at the current version. Listed only
-     * with reasons (§23.6), marked [FileRow.pendingAgain].
+     * with reasons, marked [FileRow.pendingAgain].
      */
     val pendingAgain: Int = 0,
     /**
-     * Decisions-7 §43.4 (D-4): the files read empty, by name. Never among [rows]: the screen counts them on one
+     * D-4: the files read empty, by name. Never among [rows]: the screen counts them on one
      * line, placed last, that opens their list.
      */
     val readEmpty: List<FileRow> = emptyList(),
     /**
-     * GAP-2 (director decisions-7 §48.2): files with no match whose hashes were compared with an older hash list than
+     * GAP-2: files with no match whose hashes were compared with an older hash list than
      * the one installed now, or with none or an unknown one installed ([FileTexts.notRematched]): never counted as
      * «Sin coincidencias»; the screen says they have not been compared with the installed list yet. An APK with
      * reasons among them stays listed with its level (an analysis at the current version), never «Sin coincidencias».
@@ -156,7 +156,7 @@ class FilesViewModel(
 
     init {
         scope.launch {
-            // A version that cannot be read is unknown: then no row is «Sin coincidencias» (decisions-7 §17 V1).
+            // A version that cannot be read is unknown: then no row is «Sin coincidencias».
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
             combine(rows, analyzerVersion.unknownWhileFailing(log), listAt) { stored, version, at ->
                 read(stored, version, at)
@@ -173,17 +173,17 @@ class FilesViewModel(
         listAt: Long?,
     ): FilesListState {
         val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
-        // GAP-2 (§48.2): a no-match compared with an older list (or none) is counted apart, never «Sin coincidencias».
+        // GAP-2: a no-match compared with an older list (or none) is counted apart, never «Sin coincidencias».
         val (unmatched, matched) = current.partition { r -> FileTexts.notRematched(r, listAt) }
         val (quiet, said) = matched.map(::fileRow).partition(::isNoMatch)
-        // Decisions-7 §43.4 (D-4): the files read empty are never among the listed rows; one line counts them.
+        // D-4: the files read empty are never among the listed rows; one line counts them.
         val (empty, listed) = said.partition { it.readEmpty }
-        // Decisions-7 §23.6: bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
+        // Bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
         val kept =
             old
                 .filter { r -> r.apkReasons.isNotEmpty() }
                 .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
-        // An APK with reasons stays listed with its level: that analysis is of the current version (S-I4, §23.6).
+        // An APK with reasons stays listed with its level: that analysis is of the current version (S-I4).
         val unmatchedApks = unmatched.filter { r -> r.apkReasons.isNotEmpty() }.map(::fileRow)
         val shown = sortFileRows(listed + kept + unmatchedApks)
         return FilesListState(

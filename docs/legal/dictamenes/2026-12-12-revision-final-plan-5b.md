@@ -12,7 +12,7 @@
   - `2026-12-10-ampliacion-licencias-de-datos.md`, §4.1.
   - `2026-12-11-cambio-a-gpl-3.0-only.md`.
   - `docs/legal/fuentes-de-datos.md`, §4 y §9 (ficha de Echap).
-  - `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/t29-carried.txt` (lo que otras tareas dejaron para
+  - un documento privado (lo que otras tareas dejaron para
     esta revisión).
 - **Método:** se han leído los recursos de cadenas `values{,-es}/strings.xml` (diferencia `7ebbb02..96e1f4b`) y el código
   que los muestra (`FilesModuleState.kt`, `FilesModuleCard.kt`, `QuarantineScreen.kt`, `SaveAsRestore.kt`,
@@ -22,6 +22,8 @@
   `scripts/publish_lists.py`, `.github/workflows/release.yml` y `android.yml`. No se ha ejecutado nada en un
   dispositivo. «Leído» significa que se estableció leyendo el texto o el código. «Verificado» significa que se contrastó
   con la fuente citada.
+
+> **Nota de corrección (2026-12-25).** En el §4, los textos propuestos en I2 (`files_honest_limit`) y M3 (`quarantine_save_as_left_behind`) están sustituidos. Vale el de `strings.xml`; el motivo está en la nota de `2026-12-19-lote-legal-final.md`.
 
 ## 1. Conclusión y veredicto por bloque
 

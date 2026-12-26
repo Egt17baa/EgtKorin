@@ -243,16 +243,20 @@ class FileAlertsTest {
     fun not_moved_alert_names_its_reason() {
         val expected =
             mapOf(
-                MoveFailure.SD_READ_ONLY to "The SD card does not allow writing to it. The file is still where it was.",
+                MoveFailure.SD_READ_ONLY to
+                    "It could not be moved: the storage is read-only (this can happen with a locked SD card). " +
+                    "EgtKorin has not deleted it from where it was.",
                 MoveFailure.NO_PERMISSION to
-                    "The “All files access” permission is missing. The file is still where it was.",
+                    "It could not be moved: Android did not allow it. Check that EgtKorin has the “All files " +
+                    "access” permission. EgtKorin has not deleted it from where it was.",
                 MoveFailure.PROVIDER_REFUSED_DELETE to
                     "The app the file comes from does not allow deleting it, so it could not be moved. " +
                     "You can delete it from that app.",
                 MoveFailure.NO_SPACE to
-                    "There is not enough space on the phone to move it. The file is still where it was.",
+                    "It could not be moved: there is not enough space on the phone. EgtKorin has not deleted it " +
+                    "from where it was.",
                 // §10 (A6): a cause EgtKorin does not know is never named.
-                MoveFailure.OTHER to "It could not be moved. The file is still where it was.",
+                MoveFailure.OTHER to "It could not be moved. The file may still be where it was.",
             )
         assertEquals(MoveFailure.entries.toSet(), expected.keys)
         for ((why, text) in expected) {
@@ -473,7 +477,7 @@ class FileAlertsTest {
     }
 
     /**
-     * Director decisions-7 §83.2, the slow path of a sweep's post: the system lists the alert only a moment after
+     * The slow path of a sweep's post: the system lists the alert only a moment after
      * `notify`, so the sweep that posted it writes no mark and leaves it pending. The next sweep finds it listed and
      * writes the mark without posting it again: one `notify`, the same notification, no second sound.
      */
@@ -696,7 +700,7 @@ class FileAlertsTest {
     }
 
     /**
-     * Review N4 (director decisions-7 §8): the same content whose move failed for another reason is alerted again,
+     * Review N4: the same content whose move failed for another reason is alerted again,
      * with the new reason, though the first alert was seen.
      */
     @Test

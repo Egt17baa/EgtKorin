@@ -214,7 +214,7 @@ class AppListTest {
     }
 
     /**
-     * Decisions-7 §9.2: an undetermined app (stored NOT_RATED after a full analysis, with its unknown marks) is titled
+     * An undetermined app (stored NOT_RATED after a full analysis, with its unknown marks) is titled
      * «Riesgo sin determinar», sorts with the unscanned rows, and is not the hash-only line of a system app.
      */
     @Test

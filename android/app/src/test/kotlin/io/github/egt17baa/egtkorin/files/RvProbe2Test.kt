@@ -12,9 +12,9 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The re-review's probe of NI-1 (`rereview-look-1.md`; director decisions-7 §31.1), kept as a test, as §33.1 now
+ * The re-review's probe of NI-1, kept as a test, as the gate now
  * says: a zero-byte `.nomedia` and `a.pdf` the gate heard nothing of, in a quiet folder, are ordinary names (their
- * row is §42.1's neutral one), offered by one recovery (§33.1 removed the «behind» state the probe was about).
+ * row is the neutral one), offered by one recovery (there is no longer the «behind» state the probe was about).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RvProbe2Test {

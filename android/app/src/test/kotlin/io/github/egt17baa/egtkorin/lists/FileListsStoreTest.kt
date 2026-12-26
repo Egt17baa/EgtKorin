@@ -237,7 +237,7 @@ class FileListsStoreTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.1, §121.2): a kept copy carries the `generated_at` of the signed manifest kept with
+     * FP-7 round 2: a kept copy carries the `generated_at` of the signed manifest kept with
      * it, never the active generation's; one whose date cannot be read has none (and is then never used).
      */
     @Test
@@ -259,7 +259,7 @@ class FileListsStoreTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.2): a kept copy is loaded ([withKept]) only while its own date is current by the
+     * FP-7 round 2: a kept copy is loaded ([withKept]) only while its own date is current by the
      * app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); right after it, or with no date or one past the clock,
      * it is not, and its kind (withheld) stays a fault.
      */

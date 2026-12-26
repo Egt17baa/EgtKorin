@@ -694,7 +694,7 @@ class CheckScreenTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.1): under a «Peligro» from a kept copy, the line has that copy's own sources and
+     * FP-7 round 2: under a «Peligro» from a kept copy, the line has that copy's own sources and
      * date; the active generation's date stays only under its own lists. A kept copy with no known date has no line.
      */
     @Test

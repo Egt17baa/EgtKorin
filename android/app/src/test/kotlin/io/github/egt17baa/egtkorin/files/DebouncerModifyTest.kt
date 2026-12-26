@@ -12,7 +12,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Director decisions-7 §33.1 (it replaces §25.3.2's look at X): a file seen created and never written is not looked up;
+ * It replaces the look at X: a file seen created and never written is not looked up;
  * a `MODIFY` is first looked up a quiet time after the last one, with no close needed and no second read, and again
  * after a later one; a `MODIFY` is never a restart, so a long write is never a loss.
  */
@@ -57,7 +57,7 @@ class DebouncerModifyTest {
         assertEquals(0, losses)
     }
 
-    /** §35.3: a wait a `MODIFY` started whose `MODIFY` the gate no longer holds waits a full quiet time. */
+    /** A wait a `MODIFY` started whose `MODIFY` the gate no longer holds waits a full quiet time. */
     @Test
     fun a_modify_wait_with_no_last_modify_left_waits_a_full_quiet_time() {
         // As after the gate pushed the name out past its bound: the debouncer is told, the gate holds nothing.

@@ -602,7 +602,7 @@ class FileAlerts internal constructor(
 
         /**
          * What a row's alert is about (review I-3, N4): its hash, size, date, five-field identity, and the reason its
-         * move failed (another reason is alerted again, director decisions-7 §8).
+         * move failed (another reason is alerted again).
          */
         internal fun versionOf(row: FileScanResultEntity): String =
             listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs, row.moveFailure)

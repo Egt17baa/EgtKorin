@@ -4,7 +4,7 @@
 """The emulator smoke step (`smoke.sh`, written by `.github/workflows/android.yml`) runs every check and ends red
 naming each one that failed.
 
-Director decisions-7 §83.4 (run 50588155448 on API 34, and §79.1 before it): one early red ended `smoke.sh`, so
+Run 50588155448 on API 34, and one before it: one early red ended `smoke.sh`, so
 FileScanEndToEndTest, WatchEndToEndTest and operator DNS never ran on that row. A failed check is now recorded and the
 step goes on; at its end (the EXIT trap, `on_exit`) every failed check is named and the step is red. The defect this
 guards against is a failed check with a green step. The workflow is read as text (no YAML parser), as
@@ -63,7 +63,7 @@ def run(body, verdicts=""):
                 function(script, "count_foreign_anr"),
                 function(script, "foreign_anr_summary"),
                 "failed_checks=()",
-                # Taken only when present, so that the script before §83.4 runs here too (its red is behaviour).
+                # Taken only when present, so that the script before that change runs here too (its red is behaviour).
                 *(function(script, f) for f in ("fail_check", "failed_checks_list") if "\n%s() {" % f in script),
                 function(script, "on_exit"),
                 function(script, "run_passed"),

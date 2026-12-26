@@ -92,7 +92,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, alerts.last().previous?.verdict)
         }
 
-    // ---- the downgrade hold on a rescan (director decisions 4, item B) ----
+    // ---- the downgrade hold on a rescan (item B) ----
 
     @Test
     fun rescan_holds_a_downgrade_caused_by_an_unknown_fact() =
@@ -146,7 +146,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             // Nor is a stored KNOWN_MALWARE kept when an update leaves the list, unknown facts or not.
             apps.install(appFacts("a", version = 3, accessibility = null))
             s.scanPackages(listOf("a"))
-            // Decisions-7 §9.2: the unread accessibility could make it H1, so no level (not LOW).
+            // The unread accessibility could make it H1, so no level (not LOW).
             assertEquals(AppVerdict.NOT_RATED, results.rows.getValue("a").verdict)
         }
 
@@ -181,7 +181,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
         }
 
-    // ---- a reason lost to an unknown fact (director decisions 6, 15b-1) ----
+    // ---- a reason lost to an unknown fact (15b-1) ----
 
     @Test
     fun rescore_holds_a_same_level_change_that_loses_a_reason_to_an_unknown_fact() =
@@ -504,7 +504,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
     /**
      * Review andc I1 (the exact trace): a stored COMPLETE LOW whose only reason is ACCESSIBILITY_ACTIVE. The app then
      * gets the overlay and SMS, and the accessibility read fails: the known facts are LOW, the unknown fact would make
-     * it H1. No level is stored (decisions-7 §9.2): the row carries the unknown mark and is no longer COMPLETE.
+     * it H1. No level is stored: the row carries the unknown mark and is no longer COMPLETE.
      */
     @Test
     fun rescore_hold_keeps_the_unknown_mark_and_is_not_complete() =
@@ -523,7 +523,7 @@ class AppScannerRescoreTest : AppScannerFixture() {
             val r = results.rows.getValue("a")
             assertTrue(r.status != ScanStatus.COMPLETE)
             assertEquals(listOf(RiskReason.ACCESSIBILITY_ACTIVE), unknownFacts(r.reasons))
-            // Decisions-7 §9.2 ruling 3: the hold keeps HIGH and MEDIUM; a stored LOW is never kept as a level.
+            // The hold keeps HIGH and MEDIUM; a stored LOW is never kept as a level.
             assertEquals("no level is kept", AppVerdict.NOT_RATED, r.verdict)
             assertTrue(verdictTitle(appRow(r, null)) != R.string.apps_risk_low)
             assertEquals("the second re-score writes nothing", 0, s.rescore())

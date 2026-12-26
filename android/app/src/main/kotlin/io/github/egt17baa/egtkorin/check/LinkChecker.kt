@@ -225,7 +225,7 @@ internal class CheckConfig private constructor(
         private const val MALWARE = "malware"
 
         /**
-         * [MALWARE] is absent by the manifest (amendment 66, §70.3, FP-7) only when a generation is installed, its
+         * [MALWARE] is absent by the manifest (amendment 66, FP-7) only when a generation is installed, its
          * signed manifest is known not to name it and the channel did not withhold it. Anything not known (no record
          * yet, nothing installed) is a missing list, never scope.
          */
@@ -251,7 +251,7 @@ internal class CheckConfig private constructor(
         }
 
         /**
-         * [nowMs]: a kept copy is sent only while its own date is current (FP-7 round 2, director §121.2:
+         * [nowMs]: a kept copy is sent only while its own date is current (FP-7 round 2:
          * `usableKept`); its kind is `list_missing` either way.
          */
         @Suppress("LongParameterList") // The config's inputs, each read once by the caller.

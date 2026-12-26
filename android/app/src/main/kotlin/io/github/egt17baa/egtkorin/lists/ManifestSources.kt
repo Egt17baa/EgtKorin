@@ -16,7 +16,7 @@ const val HASHES_KIND = "hashes"
 
 /**
  * The `name` of each source of the list [kind] in the signed manifest of the installed generation [installed], in the
- * manifest's order (Plan 5c Tasks 23b and 22, R-144): what a sentence may name as that list's sources. That manifest
+ * manifest's order (Plan 5c Tasks 23b and 22): what a sentence may name as that list's sources. That manifest
  * is the one verified when the generation was committed, kept beside its lists; it is read again here, and the entry
  * counts only if it names the very file [installed] uses for [kind].
  *
@@ -34,7 +34,7 @@ fun manifestSources(
 }
 
 /**
- * Where a list the DNS filter or the link checker loaded comes from (FP-7 round 2, director §121.1): the source
+ * Where a list the DNS filter or the link checker loaded comes from (FP-7 round 2): the source
  * [names] its signed manifest gives and that manifest's date ([dateUnix]).
  */
 data class ListOrigin(
@@ -119,7 +119,7 @@ fun hashSources(installed: ActiveLists?): HashSources {
 }
 
 /**
- * [names] as one phrase, the way lane L §4.11 joins them: «, » between them and, before the last one, «y» in Spanish
+ * [names] as one phrase, the way counsel's text joins them: «, » between them and, before the last one, «y» in Spanish
  * or «and» in English, with no comma before it: «ESET», «ESET y Echap», «ESET, Cisco Talos y Echap».
  */
 fun joinSourceNames(
@@ -132,7 +132,7 @@ fun joinSourceNames(
 }
 
 /**
- * A known-match sentence (lane L §4.11): [withSources], «… (fuentes de la lista: %1$s)», with [names] joined
+ * A known-match sentence: [withSources], «… (fuentes de la lista: %1$s)», with [names] joined
  * ([joinSourceNames]); with no names, [withoutSources], the sentence without the parenthesis. The joining word follows
  * the language the sentence itself resolved to (values-es or values), not a locale guessed apart from it.
  */
@@ -200,7 +200,7 @@ private fun sourcesOf(
 private const val MAX_MANIFEST_BYTES = 1 shl 20
 
 /**
- * Only the Spanish forms say «fuentes de la lista» (values-es: the two sentences of lane L §4.11 and, capitalised,
+ * Only the Spanish forms say «fuentes de la lista» (values-es: counsel's two sentences and, capitalised,
  * `check_list_sources`).
  */
 private const val SPANISH_MARK = "fuentes de la lista"

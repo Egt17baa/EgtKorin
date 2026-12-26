@@ -86,7 +86,7 @@ object FileScanScheduler {
     }
 
     /**
-     * Decisions-7 §17 V4: `files-catch-up`, mode [FileScanMode.CATCH_UP], once, at the next window where the phone is
+     * `files-catch-up`, mode [FileScanMode.CATCH_UP], once, at the next window where the phone is
      * charging and idle (as the weekly pass). One already enqueued is kept.
      */
     fun catchUp(context: Context) {

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The harness fixes H1–H5 of director decisions-7 §57.3 (the run on c9fcf0d, facts-c9fcf0d/analysis.md):
+"""The harness fixes H1–H5 (the run on c9fcf0d):
 
 - H1: each case logs how many rows it dumped (`rt8 look rows_dumped rows=N`); the script compares every pulled dump
   with that number. An empty dump is «run» only when the case logged 0; a mismatch or no count is «not run»;
 - H2: the `rt8 look sdk` line survives into look.txt (written after its truncation), so the «healed» rule can fire;
-- H3: media-reads is never red (§53.3): nothing asked reads «not judged»;
+- H3: media-reads is never red: nothing asked reads «not judged»;
 - H4: the twin-first folder is removed by root from the host, between the case's two runs, and its leftover is
   judged on what root sees; the shell's own try logs its stderr and exit status;
 - H5: save_as's empty reads inside the window (before the file's write) are no harm by themselves."""
@@ -35,7 +35,7 @@ C9_WINDOW = ("rt8 look save_as in_window=120 files=360 modify_read_empty=80 in_w
 
 
 class H3MediaReadsNeverRedTest(unittest.TestCase):
-    """§53.3: media-reads is a fact with a passing control, «not judged» without one, never red."""
+    """Media-reads is a fact with a passing control, «not judged» without one, never red."""
 
     def row(self, line):
         return verdicts(all_green().replace(MEDIA, line))["media-reads"]
@@ -50,7 +50,7 @@ class H3MediaReadsNeverRedTest(unittest.TestCase):
 
 
 class H5SaveAsEmptyReadsTest(unittest.TestCase):
-    """§57.3 H5: an empty read inside the window (before the file's write) is no harm by itself. A row not the lower
+    """An empty read inside the window (before the file's write) is no harm by itself. A row not the lower
     file's bytes with no stuck file is harm only when a file was read empty after its write (stuck, then healed before
     the listing); with every empty read before the write it is a missed write (detection); unknown names both. A file
     still stuck in the listing stays harm; nothing here is ever green."""
@@ -99,7 +99,7 @@ class H5SaveAsEmptyReadsTest(unittest.TestCase):
 
 
 class H2HealedOn37RunTest(unittest.TestCase):
-    """§57.3 H2: realtime_matrix.sh run whole on a 37 stand-in whose stuck view healed before the listing (8c proven,
+    """realtime_matrix.sh run whole on a 37 stand-in whose stuck view healed before the listing (8c proven,
     stuck_watched's listing with no stuck file): the sdk line is in look.txt, so the «healed» rule fires."""
 
     @classmethod
@@ -119,7 +119,7 @@ class H2HealedOn37RunTest(unittest.TestCase):
 
 
 class H1DumpCountTest(unittest.TestCase):
-    """§57.3 H1: the case logs how many rows it dumped and the script compares the pulled dump with it. An empty dump
+    """The case logs how many rows it dumped and the script compares the pulled dump with it. An empty dump
     is «run» only when that number is 0; a mismatch or no count is «not run». The four EICAR cases of c9fcf0d dump no
     rows (the file was quarantined) and logged 0: complete-empty is judged."""
 
@@ -186,7 +186,7 @@ class H1DumpCountTest(unittest.TestCase):
 
 
 class H1DumpCountRunTest(unittest.TestCase):
-    """§57.3 H1, realtime_matrix.sh run whole: each case's stream says how many rows it dumped (the stand-in's own
+    """realtime_matrix.sh run whole: each case's stream says how many rows it dumped (the stand-in's own
     dumps, most of them empty); held_empty's count is wrong. Only that dump is unproven."""
 
     @classmethod
@@ -221,7 +221,7 @@ def kotlin_fun(head):
 
 
 class H4TwinCleanupSourceTest(unittest.TestCase):
-    """§57.3 H4, the instrumented case: two runs. The twin-first run tries the shell's cleanup through the mount and
+    """The instrumented case: two runs. The twin-first run tries the shell's cleanup through the mount and
     logs its stderr and each step's exit status; it judges no leftover. The main run takes the twin-first fields from
     the script, which removed the folder as root and judged the leftover on what root sees."""
 
@@ -249,7 +249,7 @@ class H4TwinCleanupSourceTest(unittest.TestCase):
 
 
 class H4TwinCleanupRunTest(unittest.TestCase):
-    """§57.3 H4, realtime_matrix.sh run whole (the not-debuggable build): the twin-first run, then the folder removed
+    """realtime_matrix.sh run whole (the not-debuggable build): the twin-first run, then the folder removed
     by root from the host and judged on what root sees (here: gone), then the main run with the twin-first fields."""
 
     @classmethod

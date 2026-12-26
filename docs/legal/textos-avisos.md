@@ -5,8 +5,8 @@
 Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la tercera
 ronda de C0.2, §4.3 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7), con la vía formal puesta; T5, con la frase
 que fijó el abogado el 2026-12-22. T6m y T8m: texto del
-abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`, director
-§114.1). T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y para un
+abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`).
+T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y para un
 nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`, con sus
 condiciones de uso; la última frase de T5p, según la nota de corrección del abogado de
 `docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md`); T9 y su cierre quedan para cuando no se puede

@@ -39,7 +39,7 @@ internal fun shieldTitle(shield: Shield): Int =
  * The reasons under the title: why the phone is (not) protected and what to do. On a filtering shield ([Shield.Protected]
  * or [Shield.Partial], and [Shield.Threat] while the filter is on: FP-7 fix round 1, m-1) it always adds, after them,
  * the line «Sin lista disponible: …» for each category the installed manifest names no list for (FP-7, Q4) and the
- * scope of the phishing list ([R.string.lists_phishing_scope], §94.4).
+ * scope of the phishing list ([R.string.lists_phishing_scope]).
  */
 @Composable
 internal fun shieldDetails(state: HomeState): List<String> {
@@ -101,7 +101,7 @@ private fun threatDetails(
 
 /**
  * What the installed lists cover, said on every filtering shield: «Sin lista disponible: Webs de malware» for each
- * category in [noList] (FP-7; the card's own name as the argument, §94.1), then the phishing list's scope (§94.4).
+ * category in [noList] (FP-7; the card's own name as the argument), then the phishing list's scope.
  */
 @Composable
 private fun scopeDetails(noList: Set<FilterCategory>): List<String> =

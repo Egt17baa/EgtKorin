@@ -10,7 +10,7 @@ licence in
 LICENCE_TEXT_MARKERS, the licence's permission text (MIT, BSD, ISC) or its pointer (Apache-2.0). A licence in
 NO_NOTICE_LICENCES needs nothing. Anything else fails: a source whose repository cannot be worked out, a CC BY
 licence spelt another way, and a licence this check does not know (never «needs no notice» by default). Exit 0 if
-every source is covered, 1 otherwise (director ruling N15, Plan 5b Task 7c; audit M1: android.yml, lists.yml and
+every source is covered, 1 otherwise (Plan 5b Task 7c; audit M1: android.yml, lists.yml and
 release.yml run it). Standard library only.
 """
 import argparse

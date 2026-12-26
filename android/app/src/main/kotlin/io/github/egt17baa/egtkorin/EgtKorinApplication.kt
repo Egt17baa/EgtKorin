@@ -10,7 +10,7 @@ import io.github.egt17baa.egtkorin.apps.SweepReason
  * `:analyzer` (`FileAnalyzerService`, which reads hostile files) and `:scan` (the camera capture of Plan 5c Task 21b,
  * same UID, not isolated). There, and in any process added later, it does nothing at all (no graph, no WorkManager,
  * no alert sweep, no quarantine recovery, no test hooks), and the graph cannot be built: only the process named
- * exactly as the package is the app (director decisions-7 §87.2.1, in the positive).
+ * exactly as the package is the app (in the positive).
  */
 class EgtKorinApplication : Application() {
     private val inMainProcess: Boolean by lazy { processNameCheck() == packageName }

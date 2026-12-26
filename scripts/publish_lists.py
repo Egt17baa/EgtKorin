@@ -10,7 +10,7 @@ asset source-<kind>-<16 hex>.tar.gz (written by `publish_lists.py sources` in th
 repository's NOTICE) is attached as NOTICE.txt, and list-licences.json (the output licence of each list and its
 source asset; information, not signed) is written from the manifest.
 Before any write, --expect-live (the sha256 of the live manifest.json the build saw, or none) must still
-match the release, or this run's own manifest must be live; otherwise «stale run» (decisions-7 §21).
+match the release, or this run's own manifest must be live; otherwise «stale run».
 Order: (1) create the release if missing, (2) upload new list files and source assets (a published source asset
 with the same contents but for BUILD.json is kept), then NOTICE.txt if it changed, (3) replace build.out, then the
 signature, then the manifest, each upload right after its delete; then list-licences.json if it changed and the
@@ -60,7 +60,7 @@ USER_AGENT = "EgtKorin-lists"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # The list kinds of the signed manifest this version knows (docs/formats.md): the blocking ones and, since Plan 5c
 # Task 11, the caution kinds of the link checker (shorteners, hosting, psl). A manifest entry of any other kind is
-# ignored whole (director §99.4).
+# ignored whole.
 LIST_KINDS = ("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
 # <kind>-<16 hex>.kfl|.khs|.kps (docs/formats.md); also the only names step 4 may delete. Which extension goes with
 # which kind is korin's to check (`korin manifest check`).
@@ -136,8 +136,8 @@ HOLD_NOTE_SENTENCE = (
     "entry.")
 HOLD_LOG_LINE = ("source %s: not used in this publication (project publication rules; not an assessment of the "
                  "source or its data)")
-# §2, T-WITHHELD-1 (condition (d): true only because the same run deletes the kind's files from the live release,
-# decisions-7 §115 (b); condition (e): the copy the app of FP-7 keeps, and its 7 days, counsel's opinion on lot 5c
+# §2, T-WITHHELD-1 (condition (d): true only because the same run deletes the kind's files from the live release;
+# condition (e): the copy the app of FP-7 keeps, and its 7 days, counsel's opinion on lot 5c
 # point 9 (a): the app's stale threshold `ListsAge.STALE_AFTER_SECONDS`, tied by ListsUpdaterTest; if it changes, the
 # text goes back to counsel).
 WITHHELD_KIND_LINE = (
@@ -146,7 +146,7 @@ WITHHELD_KIND_LINE = (
     "that copy's date. A later publication may include the list again.")
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
 # these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
-# lawyer has read it again (§6.4, the lawyer's note under it; decisions-7 §72).
+# lawyer has read it again (§6.4, the lawyer's note under it).
 WITHDRAWAL_PHISHING_URLS = frozenset({"https://hole.cert.pl/domains/v2/domains.txt"})
 
 
@@ -522,13 +522,13 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
 
 HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
-# ` filtered=<k>`: the well-formed rules an adblock or suricata-et source's policy left out (Plan 5c Task 12, §118
-# I-1 (c); §123), kept in source-counts.json next to "entries"; never in the skipped ratio.
+# ` filtered=<k>`: the well-formed rules an adblock or suricata-et source's policy left out (Plan 5c Task 12),
+# kept in source-counts.json next to "entries"; never in the skipped ratio.
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+(?: filtered=([0-9]+))?")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
 # Plan 5c Task FP-5c (docs/formats.md, «Recuentos de la regla 7»; shared vectors scripts/testdata/retirada_counts.tsv):
 # the three rule-7 lines of the build's report, written at the first level of source-counts.json. Totals and one
-# date, never a name (R-143).
+# date, never a name.
 RETIRADA_FIELDS = ("retirada_lines", "retirada_relisted", "retirada_relisted_since")
 RETIRADA_LINE = re.compile(r"(retirada_lines|retirada_relisted) (0|[1-9][0-9]{0,9})|"
                            r"(retirada_relisted_since) (none|[0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -538,7 +538,7 @@ NO_GROWTH_BASELINE = "growth-baseline none"
 def holds_of(build_out):
     """(held ids, withheld kinds, whether the growth alarm had no previous counts) from the report of
     `korin lists build` (plan 5c Task FP-3: `held <id>`, `kind_withheld <kind> ...`, `growth-baseline none`). Ids
-    and kinds only: the report never names a domain (R-143) nor why a source is held (counsel's T-HOLD-RAW)."""
+    and kinds only: the report never names a domain nor why a source is held (counsel's T-HOLD-RAW)."""
     lines = build_out.decode("utf-8", "replace").split("\n") if isinstance(build_out, bytes) else \
         (build_out or "").split("\n")
     held = [m.group(1) for m in map(HOLD_LINE.fullmatch, lines) if m]
@@ -552,9 +552,9 @@ def hold_log_line(sid):
 
 
 def holds_note(build_out, withheld=()):
-    """The paragraphs of the release notes on this publication's holds (plan 5c Task FP-3; decisions-7 §63.3,
-    §64.6; counsel's texts for FP-3, §1-§2): under T-HOLD-3, each held source (T-HOLD-1, the same for every reason)
-    and each kind of the manifest's `withheld` (T-WITHHELD-1: §115 (b) deletes its files from the live release),
+    """The paragraphs of the release notes on this publication's holds (plan 5c Task FP-3;
+counsel's texts for FP-3, §1-§2): under T-HOLD-3, each held source (T-HOLD-1, the same for every reason)
+    and each kind of the manifest's `withheld` (T-WITHHELD-1: the same run deletes its files from the live release),
     then T-HOLD-2 once; and apart, whether the growth alarm had only its absolute cap. Empty without any."""
     held, _, no_baseline = holds_of(build_out)
     lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld]
@@ -564,7 +564,7 @@ def holds_note(build_out, withheld=()):
     return "\n\n".join(parts)
 
 
-# Plan 5c Task FP-4 (decisions-7 §66.3.6): the lines scripts/check_live_release.py adds to the build's report when a
+# Plan 5c Task FP-4: the lines scripts/check_live_release.py adds to the build's report when a
 # danger list of the previous publication blocked a reference name; kind, rule and truncated hash, never the name.
 LIVE_HIT_LINE = re.compile(r"live-release-hit (phishing|malware) rule=(1|3|5|canary) sha256=([0-9a-f]{12})")
 LIVE_NOTE_HEADER = ("Check of the previous publication at the start of this run: its lists below blocked a name the "
@@ -591,7 +591,7 @@ def manifest_withheld(manifest):
 def release_notes(repo, manifest, build_out=None):
     """The release notes for a parsed manifest: release_body with its licences, and with the withdrawal note when
     the manifest has no malware list: the note in force while its phishing list is exactly CERT Polska's, its
-    variant while phishing is withheld (counsel's rule, textos-FP-3 §2); PublishError otherwise (the note's phishing
+    variant while phishing is withheld (counsel's rule); PublishError otherwise (the note's phishing
     sentence would not match the manifest). Then the paragraph on this publication's holds (holds_note), from
     `build_out` (the build's report) and the manifest's `withheld`."""
     lists = manifest_list_sources(manifest)
@@ -822,7 +822,7 @@ def load_source_counts(directory, manifest, build_out=None):
     the next run without its fallback dates). Plan 5c Task FP-3: each source line of `build_out` (the build's report)
     adds that source's "entries", the baseline of the next run's growth alarm (`korin lists build
     --previous-counts`); a held source's is its `held-baseline` (its previous count), or none. An adblock or
-    suricata-et source's line also adds its "filtered" (Plan 5c Task 12, §123), a count that no run reads back."""
+    suricata-et source's line also adds its "filtered" (Plan 5c Task 12), a count that no run reads back."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)
@@ -934,8 +934,8 @@ KEPT_NO_PREVIOUS = "old list files kept: no previous manifest verified in this r
 
 def previous_files(path, warn):
     """File names of the previous manifest korin verified in this run (`--previous-manifest`: lists.yml passes
-    the very bytes it verified, never a second download); None = unknown, and then nothing is deleted
-    (decisions-7 §20)."""
+    the very bytes it verified, never a second download); None = unknown, and then nothing is deleted.
+"""
     if path is None:
         return None
     try:
@@ -950,8 +950,8 @@ def previous_files(path, warn):
 def stale_files(asset_names, new_names, prev, withheld=()):
     """Step 4's deletion set: list files neither the new manifest nor the verified previous one names. With no
     verified previous manifest (prev None) it is empty; a file the new manifest names is never in it, nor a file of
-    a kind the new manifest withholds (those go right after the new manifest: withheld_assets, decisions-7 §115.1
-    (b))."""
+    a kind the new manifest withholds (those go right after the new manifest: withheld_assets).
+"""
     if prev is None:
         return []
     return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev
@@ -989,7 +989,7 @@ EXPECT_RE = re.compile(r"^([0-9a-f]{64}|none)$")
 
 
 def withheld_assets(asset_names, withheld):
-    """Decisions-7 §115.1 (b): the assets of the withheld kinds (their list files and the source assets that hold the
+    """The assets of the withheld kinds (their list files and the source assets that hold the
     attached copy of their sources), sorted."""
     out = set()
     for n in set(asset_names):
@@ -1000,7 +1000,7 @@ def withheld_assets(asset_names, withheld):
 
 
 def served_defects(manifest, assets):
-    """Decisions-7 §115.1 (b): what a release must never be: a file of a kind the (parsed) manifest withholds still
+    """What a release must never be: a file of a kind the (parsed) manifest withholds still
     downloadable, or a file the manifest names that is not an uploaded asset. Sorted; empty when sound."""
     uploaded = {a.get("name") for a in assets if a.get("state") == "uploaded"}
     lists = manifest.get("lists") if isinstance(manifest, dict) else None
@@ -1012,7 +1012,7 @@ def served_defects(manifest, assets):
 
 
 def start_check(live_manifest, assets, out):
-    """Decisions-7 §115.1 (b): the start of a run names what an earlier run left wrong in the live release (a file
+    """The start of a run names what an earlier run left wrong in the live release (a file
     of a withheld kind still served, or a file its manifest names that is missing); this run then deletes the
     first and its end check fails while either remains."""
     try:
@@ -1029,7 +1029,7 @@ def start_check(live_manifest, assets, out):
 
 
 def check_live(api, assets, expected, own_manifest):
-    """decisions-7 §21: before any upload or delete, the release's live manifest.json (the uploaded assets of that
+    """Before any upload or delete, the release's live manifest.json (the uploaded assets of that
     name; bytes only, never parsed) must be the one this run's build saw (`expected`: its sha256, verified or
     not, or "none"), or this run's own new manifest (a cut publish being finished), or absent with "none"
     expected. Anything else is a stale run (a re-run after a newer publish would roll the release back and
@@ -1163,7 +1163,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
-    # Decisions-7 §115.1 (b): with the new manifest and signature live, no file of a withheld kind stays downloadable:
+    # With the new manifest and signature live, no file of a withheld kind stays downloadable:
     # its list files and the source assets holding the attached copy of its sources go now (checked at the end).
     for name in withheld_assets(by_name, withheld):
         delete(name)
@@ -1189,7 +1189,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     # is left alone.
     for name in stale_files(by_name, new_names, prev, withheld) + stale_sources(by_name, new_names, prev, withheld):
         delete(name)
-    # Decisions-7 §115.1 (b): the release listed again; a file of a withheld kind still served, or a file the new
+    # The release listed again; a file of a withheld kind still served, or a file the new
     # manifest names that is missing, is a red run (the next run's start check names it too).
     if api is not None and not dry_run and rid is not None:
         bad = served_defects(doc, api.list_assets(rid))
@@ -1239,7 +1239,7 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
     ap.add_argument("--expect-live", help="sha256 of the live manifest.json this run's build saw, verified or "
-                    "not, or none (decisions-7 §21); required with an API")
+                    "not, or none; required with an API")
     ap.add_argument("--previous-manifest",
                     help="the previous manifest.json korin verified in this run (the same bytes); "
                     "without it no old list file is deleted")

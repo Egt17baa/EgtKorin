@@ -21,7 +21,7 @@ import java.io.File
 @Suppress("TooManyFunctions") // One small lookup per text the file screens show.
 object FileTexts {
     /**
-     * The one decision of what a stored row may say (decisions-7 §17 V1, §19.3 4b): a complete «Sin coincidencias» (an
+     * The one decision of what a stored row may say: a complete «Sin coincidencias» (an
      * APK with reasons too: its level is that analysis') of another analyzer version, or with the [version] now
      * unknown, never says «Sin coincidencias», in the list or on its sheet, by any way in: it waits for a read.
      */
@@ -33,10 +33,10 @@ object FileTexts {
             (version == null || row.analyzerVersion != version)
 
     /**
-     * GAP-2 (director decisions-7 §48.2): a complete «Sin coincidencias» whose hashes were compared with another hash
+     * GAP-2: a complete «Sin coincidencias» whose hashes were compared with another hash
      * list than the one installed now ([listAt]: its `generated_at`), or with none or an unknown one installed (null),
      * is an old result: it never says «Sin coincidencias», in the list or on its sheet. The module already counts it
-     * as NOT_REMATCHED; the screens say it with that existing text (no new text, §48.2).
+     * as NOT_REMATCHED; the screens say it with that existing text (no new text).
      */
     fun notRematched(
         row: FileScanResultEntity,
@@ -66,8 +66,8 @@ object FileTexts {
 
     /**
      * The verdict's title. Only a hash match says «Coincide con malware conocido»; an incomplete analysis without a
-     * match is «Análisis parcial», never «Sin coincidencias». [readEmpty] ([FileLimits.readEmpty], decisions-7
-     * §43.4): a read of 0 bytes and nothing else is «Leído vacío», never among the partial analyses.
+     * match is «Análisis parcial», never «Sin coincidencias». [readEmpty] ([FileLimits.readEmpty]):
+     * a read of 0 bytes and nothing else is «Leído vacío», never among the partial analyses.
      */
     fun verdictTitle(
         verdict: FileVerdict,
@@ -97,7 +97,7 @@ object FileTexts {
 
     /**
      * The level text of an APK file's risk (`RiskLevel` name), only for a complete «Sin coincidencias» (spec §5.3:
-     * medium or low are seen only on the sheet; review NB-1, decisions-7 §7): on any other verdict or status a level
+     * medium or low are seen only on the sheet; review NB-1): on any other verdict or status a level
      * would soften or blur the verdict, so there is none, and the reasons go under «Motivos» with the findings.
      */
     fun apkLevelTitle(
@@ -124,7 +124,7 @@ object FileTexts {
     /**
      * The sentence under the verdict, if it has one. [apkReasons]: the APK scorer found reasons in the file (audit
      * verdict seam I2): «Sin coincidencias» then never says that its rules saw nothing. [readEmpty]
-     * ([FileLimits.readEmpty], decisions-7 §43.4): what was read, and that nothing is asked of the user.
+     * ([FileLimits.readEmpty]): what was read, and that nothing is asked of the user.
      */
     fun verdictNote(
         verdict: FileVerdict,

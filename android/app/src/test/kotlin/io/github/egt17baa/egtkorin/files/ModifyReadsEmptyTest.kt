@@ -32,10 +32,10 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Director decisions-7 §33.2, detection (b) step 1: a name with a `MODIFY` heard whose look reads size 0 is a
- * contradiction. It never ends «complete»: it ends as §19.1's failure row (no hash, `unreadable`, the existing
+ * Detection (b) step 1: a name with a `MODIFY` heard whose look reads size 0 is a
+ * contradiction. It never ends «complete»: it ends as the unreadable failure row (no hash, `unreadable`, the existing
  * retries), and a later look that reads bytes settles it. A zero-byte file nobody wrote to (no `MODIFY` heard) is
- * not that failure; since §42.1 (Rule A, the floor) it is not «complete» either: the neutral row `read_empty`
+ * not that failure; by Rule A (the floor) it is not «complete» either: the neutral row `read_empty`
  * ([EmptyReadFloorTest]).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -161,7 +161,7 @@ class ModifyReadsEmptyTest {
         )
     }
 
-    /** §40.1: the queue told by [gate], its arrivals included. */
+    /** The queue told by [gate], its arrivals included. */
     private fun twinQueue(gate: LookGate): FileScanQueue =
         queue(
             gate::mayHaveBeenWritten,
@@ -183,7 +183,7 @@ class ModifyReadsEmptyTest {
             n
         }
 
-    /** §40.1: a twin's row, stored by a look before any event on its name. */
+    /** A twin's row, stored by a look before any event on its name. */
     private fun twinRow(q: FileScanQueue): File {
         val twin = File(root, "Download/x-twin.txt").apply { parentFile!!.mkdirs() }.apply { writeText("clean\n") }
         val losses = unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) }
@@ -193,7 +193,7 @@ class ModifyReadsEmptyTest {
     }
 
     /**
-     * Director decisions-7 §40.1 (the reviewer's case): a twin's row, then `CREATE`, `MODIFY` and `CLOSE_WRITE` on its
+     * The reviewer's case: a twin's row, then `CREATE`, `MODIFY` and `CLOSE_WRITE` on its
      * name, and the look finds the same stamp (the other entry, unreadable, is not what opens): one file cannot
      * explain that arrival, a loss.
      */
@@ -211,7 +211,7 @@ class ModifyReadsEmptyTest {
         assertEquals("used up: a later look is no new arrival", 0, later)
     }
 
-    /** §40.1: the twin touched in the same instant (a new mtime and ctime, the same inode) is still a loss. */
+    /** The twin touched in the same instant (a new mtime and ctime, the same inode) is still a loss. */
     @Test
     fun the_twin_touched_in_the_same_instant_is_still_a_loss() {
         val gate = quietLooks()
@@ -223,7 +223,7 @@ class ModifyReadsEmptyTest {
         assertEquals(1, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
     }
 
-    /** §40.1: a rename over a file (`MOVED_TO`, another inode) is explained by one file: no loss. */
+    /** A rename over a file (`MOVED_TO`, another inode) is explained by one file: no loss. */
     @Test
     fun a_rename_over_a_file_with_a_new_inode_is_no_loss() {
         val gate = quietLooks()
@@ -238,7 +238,7 @@ class ModifyReadsEmptyTest {
         assertEquals(0, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
     }
 
-    /** §40.1: a `CREATE` after a heard `DELETE` may reuse the inode: one file explains it, no loss. */
+    /** A `CREATE` after a heard `DELETE` may reuse the inode: one file explains it, no loss. */
     @Test
     fun a_create_after_a_heard_delete_is_no_loss_whatever_its_inode() {
         val gate = quietLooks()
@@ -252,7 +252,7 @@ class ModifyReadsEmptyTest {
 
     private fun scan(f: File) = runBlocking { queue().scanPaths(listOf(f.path), ScanCause.WATCH) }
 
-    /** Director decisions-7 §40.2 (review I-2): the queue's open of a path is traced as a lookup, before it is made. */
+    /** Review I-2: the queue's open of a path is traced as a lookup, before it is made. */
     @Test
     fun the_queues_open_is_traced_as_a_lookup() {
         val f = File(root, "Download/opened-by-the-queue.txt").apply { parentFile!!.mkdirs() }
@@ -302,7 +302,7 @@ class ModifyReadsEmptyTest {
     }
 
     /**
-     * Director decisions-7 §35.1: a name created and closed with no `MODIFY` and no gap, whose close's look reads
+     * A name created and closed with no `MODIFY` and no gap, whose close's look reads
      * bytes, breaks the premise on that device: counted ([LookGate.premiseBrokenUnder], read by the matrix per way of
      * writing).
      */
@@ -344,7 +344,7 @@ class ModifyReadsEmptyTest {
         assertEquals(0, looks.premiseBrokenUnder(dir.path))
     }
 
-    // ---- §35.3 (review I-2): a MODIFY heard is never forgotten by a gap; eviction never yields «complete» ----
+    // ---- Review I-2: a MODIFY heard is never forgotten by a gap; eviction never yields «complete» ----
 
     private var wall = NOW
 
@@ -372,7 +372,7 @@ class ModifyReadsEmptyTest {
         later = { _, block -> block() },
     )
 
-    /** §42.1, Rule A: not step 1's failure, and never «complete»: no match, partial, `read_empty` alone. */
+    /** Rule A: not step 1's failure, and never «complete»: no match, partial, `read_empty` alone. */
     private fun assertNeutralRow(f: File) {
         val row = results.rows.value.getValue(f.path)
         assertEquals(FileVerdict.NO_MATCH, row.verdict)
@@ -457,7 +457,7 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
-    // ---- §36.3 (re-review I-1): a name pushed out of `written` is kept by name, not by a span of time ----
+    // ---- Re-review I-1: a name pushed out of `written` is kept by name, not by a span of time ----
 
     @Test
     fun a_long_lived_writer_pushed_out_does_not_make_an_empty_nomedia_in_its_life_a_failure_row() {
@@ -511,7 +511,7 @@ class ModifyReadsEmptyTest {
         val f = File(root, "Download/listed.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
         val g = gate()
         pushOut(g, f)
-        // §36.3: the gate no longer knows when it heard the name, so a listing cannot end it (m-3's rule).
+        // The gate no longer knows when it heard the name, so a listing cannot end it (m-3's rule).
         g.listed(f.parentFile!!, emptyList(), sinceMs = Long.MAX_VALUE)
         f.setLastModified(NOW + HOUR_MS)
 
@@ -534,7 +534,7 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
-    // ---- §37.3 (re-review fr36 I-2): past the by-name bound every span is open at its start ----
+    // ---- Re-review fr36 I-2: past the by-name bound every span is open at its start ----
 
     /** Enough names after [f]'s to push it out of its mark and then past the by-name set's bound. */
     private fun pastTheBound(
@@ -594,7 +594,7 @@ class ModifyReadsEmptyTest {
     }
 
     /**
-     * §39 m-2: past the by-name bound the mtime is not consulted at all: an empty file nobody heard of, changed later
+     * Past the by-name bound the mtime is not consulted at all: an empty file nobody heard of, changed later
      * than every time the gate saw (a clock ahead, or a file made after the push-out), is still «may have been
      * written».
      */
@@ -621,7 +621,7 @@ class ModifyReadsEmptyTest {
         assertNeutralRow(f)
     }
 
-    // ---- §36.2 (re-review I-2): a file that arrives by a move «may have been written»; no pairing ----
+    // ---- Re-review I-2: a file that arrives by a move «may have been written»; no pairing ----
 
     /** A watcher of `Download` on a gate of the test's own; the folder's observer and the gate. */
     private fun watched(): Triple<File, (Int, String?) -> Unit, LookGate> {

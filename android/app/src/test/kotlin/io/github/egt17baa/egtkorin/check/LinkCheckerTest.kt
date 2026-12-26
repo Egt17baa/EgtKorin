@@ -515,7 +515,7 @@ class LinkCheckerTest {
     }
 
     /**
-     * FP-7 round 2 (director §121.2): the kept copy is sent only while its own signed manifest's date is current by
+     * FP-7 round 2: the kept copy is sent only while its own signed manifest's date is current by
      * the app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); one second past it, it is not sent, and its kind is
      * `list_missing` either way.
      */

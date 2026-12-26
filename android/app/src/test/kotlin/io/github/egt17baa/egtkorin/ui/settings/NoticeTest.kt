@@ -134,7 +134,7 @@ class NoticeTest {
 
     @Test
     fun `bundled_notice_has_echap_cc_by_credit - the repository NOTICE holds the whole Echap CC BY block`() {
-        // The same string as ECHAP_NOTICE in scripts/test_data_files.py (Task 7c, director S7).
+        // The same string as ECHAP_NOTICE in scripts/test_data_files.py (Task 7c).
         val echap =
             "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n" +
                 "  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -\n" +
