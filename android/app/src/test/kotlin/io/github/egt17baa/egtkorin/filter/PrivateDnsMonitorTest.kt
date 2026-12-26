@@ -251,14 +251,18 @@ class PrivateDnsMonitorTest {
 
     @Test
     @Config(shadows = [FlakyLinkProperties::class])
-    fun `not known with no network any more is no`() {
+    fun `not known stays so while Android gives no network, and a loss is no`() {
         var now = 0L
         FlakyLinkProperties.privateDnsFails = true
         val monitor = PrivateDnsMonitor(cm, elapsedMs = { now })
         monitor.start()
+        val network = cm.activeNetwork!!
+        // None is given to an app whose network is blocked either: it does not say that there is none.
         shadowOf(cm).setActiveNetworkInfo(null)
         now += 60_000
         monitor.readAgain()
+        assertEquals(StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+        shadowOf(cm).networkCallbacks.toList().forEach { it.onLost(network) }
         assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
     }
 

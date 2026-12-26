@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -293,6 +294,26 @@ class QuarantineRightRowTest {
         assertFalse("the one from before", answer.isDisplayed())
         change { it.copy(busy = false, said = listOf(Said("f5", failed.copy()))) }
         answer.assertIsDisplayed()
+    }
+
+    /** The answer may come while the screen is being made again: it is the new one, by what it says. */
+    @Test
+    fun an_answer_that_comes_while_the_screen_is_made_again_comes_into_sight() {
+        val restoration = StateRestorationTester(rule)
+        val before = QuarantineMessage.Kept("f5.apk", RestoreResult.Kept.OTHER)
+        state = QuarantineScreenState(loaded = true, items = six, said = listOf(Said("f5", before)))
+        // Read once for each time the screen is made, as the state that the new one starts with.
+        restoration.setContent {
+            val first = remember { state }
+            AuroraTheme { QuarantineScreen(first, actions) }
+        }
+        list().performScrollToNode(hasText("f5.apk"))
+        list().performTouchInput { swipeUp() }
+        button("Borrar", "f5.apk").performClick()
+        inDialog("Borrar").performClick()
+        change { it.copy(said = listOf(Said("f5", QuarantineMessage.DeleteFailed("f5.apk")))) }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("No se pudo borrar", substring = true).assertIsDisplayed()
     }
 
     /** An answer about another file does not move who confirmed nothing. */

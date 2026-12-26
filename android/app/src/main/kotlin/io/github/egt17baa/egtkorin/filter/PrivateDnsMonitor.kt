@@ -241,10 +241,9 @@ class PrivateDnsMonitor(
         if (!running) stop()
         val before = tracker.reports
         contained {
-            val active = cm.activeNetwork
-            // No network: no bypass, until one is reported; not known if none would be.
-            val strict = if (active == null) StrictPrivateDns.NO else strictOf(cm.getLinkProperties(active))
-            tracker.onPrivateDnsRead(ifFollowed(strict), before)
+            // None given: there is no network, or it is blocked for this app. A loss is reported ([callback]).
+            val active = cm.activeNetwork ?: return@contained
+            tracker.onPrivateDnsRead(ifFollowed(strictOf(cm.getLinkProperties(active))), before)
         }
     }
 

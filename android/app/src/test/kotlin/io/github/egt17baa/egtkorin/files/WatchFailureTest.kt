@@ -147,7 +147,7 @@ class WatchFailureTest {
     }
 
     @Test
-    fun a_table_is_asked_for_only_with_a_folder_watched() {
+    fun an_unread_table_counts_only_with_a_folder_watched() {
         table = { null }
         started()
     }
