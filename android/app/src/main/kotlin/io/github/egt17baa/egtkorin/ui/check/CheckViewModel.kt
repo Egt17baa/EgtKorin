@@ -99,7 +99,8 @@ sealed interface CheckView {
 /**
  * The check screen's state, in memory only (spec §11 bis.6: no saved state handle, nothing stored): after a process
  * death the screen opens empty. [cameraAskAgain] false: the permission was refused for good, so a tap on «Escanear
- * QR» does not ask again (no loop).
+ * QR» does not ask again (no loop). [appNotOpened]: the app chosen for the text selected in the field did not open; it
+ * is said beside [view], which stays, until the next tap or until it is closed.
  */
 data class CheckUiState(
     val text: String = "",
@@ -107,6 +108,7 @@ data class CheckUiState(
     val view: CheckView? = null,
     val copied: Boolean = false,
     val cameraAskAgain: Boolean = true,
+    val appNotOpened: Boolean = false,
 ) {
     /**
      * What the screen draws of [view]: a result only while the field holds the very text that it judges. Every change
@@ -157,11 +159,14 @@ class CheckViewModel internal constructor(
         if (text == mutableState.value.text) return
         job?.cancel()
         ++request
-        mutableState.update { it.copy(text = text, busy = false, view = null, copied = false) }
+        mutableState.update {
+            it.copy(text = text, busy = false, view = null, copied = false, appNotOpened = false)
+        }
     }
 
     /** «Pegar»: [read] (the clipboard, read only on this tap) off the main thread; its text replaces the input's. */
     fun paste(read: () -> String?) {
+        closeAppNotOpened()
         scope.launch { withContext(io) { read() }?.let(::setText) }
     }
 
@@ -201,6 +206,15 @@ class CheckViewModel internal constructor(
         }
     }
 
+    /** No app to choose an image with was opened: said in place of the result, as an image that is not read. */
+    fun onPickerNotOpened() = settle(CheckView.ImageNotRead(QrRead.Unavailable))
+
+    /** The app chosen for the selected text was not opened: said beside the result, which the person was reading. */
+    fun onAppNotOpened() = mutableState.update { it.copy(appNotOpened = true) }
+
+    /** That message closed, or something else tapped. */
+    fun closeAppNotOpened() = mutableState.update { it.copy(appNotOpened = false) }
+
     /**
      * The answer to the camera permission: granted clears any fallback (the screen then starts the scanner);
      * refused shows the fallback, and [askAgainAllowed] false (refused for good) stops later taps from asking.
@@ -234,6 +248,7 @@ class CheckViewModel internal constructor(
 
     /** Copies [link]'s clean form, only if the result, aged to now, offers it ([CheckTexts.showsCopyClean]). */
     fun copyClean(link: CheckedLink) {
+        closeAppNotOpened()
         age()
         val result = mutableState.value.shown as? CheckView.Result ?: return
         val url = link.cleanUrl
@@ -301,7 +316,9 @@ class CheckViewModel internal constructor(
     ) {
         job?.cancel()
         val mine = ++request
-        mutableState.update { it.copy(text = text ?: it.text, busy = true, view = null, copied = false) }
+        mutableState.update {
+            it.copy(text = text ?: it.text, busy = true, view = null, copied = false, appNotOpened = false)
+        }
         job =
             scope.launch {
                 val view =
@@ -321,14 +338,15 @@ class CheckViewModel internal constructor(
     private fun settle(view: CheckView) {
         job?.cancel()
         ++request
-        mutableState.update { it.copy(busy = false, view = view, copied = false) }
+        mutableState.update { it.copy(busy = false, view = view, copied = false, appNotOpened = false) }
     }
 
     /**
      * The person leaves the screen, which they can do at any moment: what is still at work is stopped and its late
-     * answer changes nothing. The text and a result already shown stay for the next visit.
+     * answer changes nothing. The text and a result already shown stay for the next visit; a message does not.
      */
     fun leave() {
+        closeAppNotOpened()
         if (!mutableState.value.busy) return
         job?.cancel()
         ++request

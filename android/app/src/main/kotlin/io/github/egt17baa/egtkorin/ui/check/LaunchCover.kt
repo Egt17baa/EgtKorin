@@ -297,21 +297,26 @@ internal fun <I, O> rememberCoveredLauncher(
 /**
  * [content] with a context that starts activities through [cover]. The toolbar of a selection in the text field offers
  * the apps that take a text (`PROCESS_TEXT`), and Compose starts the one chosen from this context, over this screen
- * and in its task. No answer comes back: the cover ends when this screen is in front again.
+ * and in its task. No answer comes back: the cover ends when this screen is in front again. [begin] is the tap, as
+ * [LaunchCover.begin]; [notStarted] is told if no app was started.
  */
 @Composable
 internal fun CoveredStarts(
     cover: LaunchCover,
+    begin: () -> Boolean,
+    notStarted: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val base = LocalContext.current
-    val covered = remember(base, cover) { CoveredContext(base, cover) }
+    val covered = remember(base, cover, begin, notStarted) { CoveredContext(base, cover, begin, notStarted) }
     CompositionLocalProvider(LocalContext provides covered, content = content)
 }
 
 private class CoveredContext(
     base: Context,
     private val cover: LaunchCover,
+    private val begin: () -> Boolean,
+    private val notStarted: () -> Unit,
 ) : ContextWrapper(base) {
     override fun startActivity(intent: Intent) = startActivity(intent, null)
 
@@ -320,9 +325,9 @@ private class CoveredContext(
         options: Bundle?,
     ) {
         // One window at a time, as for the buttons: a second tap starts nothing.
-        if (!cover.begin()) return
+        if (!begin()) return
         // Uninstalled since the toolbar listed it: nothing opens. Without the door the app would crash on the tap.
-        cover.launch(answers = false) { super.startActivity(intent, options) }
+        cover.launch(answers = false, notLaunched = notStarted) { super.startActivity(intent, options) }
     }
 }
 

@@ -9,25 +9,36 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.rightClick
+import androidx.lifecycle.ViewModelProvider
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.SelectionToolbar
+import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
+import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import java.time.Duration
@@ -63,15 +74,31 @@ class SelectionCoverTest : CoveredScreens() {
         installReader()
         val controller = opened(entry, intent)
         controller.windowFocusChanged(true)
+        compose.onNode(hasSetTextAction()).performTextReplacement(TEXT)
+        return controller to selectAll(controller.get())
+    }
+
+    /** All of [TEXT] selected in the field of [activity], and the toolbar for it. */
+    private fun selectAll(activity: ComponentActivity): SelectionToolbar {
+        val case = activity.javaClass.simpleName
+        val toolbar = SelectionToolbar(activity.window)
+        // Only the action an accessibility service has for it, as on the emulators; the same one again is refused.
         val field = compose.onNode(hasSetTextAction())
-        field.performTextReplacement(TEXT)
-        val toolbar = SelectionToolbar(controller.get().window)
-        // Only the action an accessibility service has for it, as on the emulators.
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, false) }
+        compose.waitForIdle()
         field.performSemanticsAction(SemanticsActions.SetSelection) { assertTrue(it(0, TEXT.length, false)) }
         compose.waitForIdle()
-        assertTrue("${entry.simpleName}: ${toolbar.offered()}", READER in toolbar.offered())
-        assertFalse("${entry.simpleName}: selected", secure(controller.get()))
-        return controller to toolbar
+        assertTrue("$case: ${toolbar.offered()}", READER in toolbar.offered())
+        assertFalse("$case: selected", secure(activity))
+        return toolbar
+    }
+
+    /** How many times the screen shows the text [id]. */
+    private fun shown(id: Int): Int = compose.onAllNodesWithText(context.getString(id)).fetchSemanticsNodes().size
+
+    private fun afterTheLimit() {
+        shadowOf(Looper.getMainLooper()).idleFor(LIMIT)
+        compose.waitForIdle()
     }
 
     /** Taps the entry of the other app in the selection's toolbar, which starts it over this screen. */
@@ -154,7 +181,7 @@ class SelectionCoverTest : CoveredScreens() {
         }
     }
 
-    /** Uninstalled with the toolbar open: nothing opens, this screen goes on as it was and the buttons work. */
+    /** Uninstalled with the toolbar open: nothing opens, it is said, and the text and the buttons are as they were. */
     @Test
     fun an_app_that_is_gone_leaves_the_screen_as_it_was() {
         for ((entry, intent) in entries) {
@@ -167,6 +194,7 @@ class SelectionCoverTest : CoveredScreens() {
             assertNull(entry.simpleName, shadowOf(controller.get()).nextStartedActivity)
             assertFalse("${entry.simpleName}: not started", secure(controller.get()))
             compose.onNode(hasSetTextAction()).assertTextContains(TEXT)
+            assertEquals("${entry.simpleName}: said", 1, shown(R.string.check_app_not_opened))
             app.checkActivities(false)
             tap(R.string.check_pick_image)
             assertNotNull("${entry.simpleName}: a button", shadowOf(controller.get()).nextStartedActivityForResult)
@@ -191,6 +219,8 @@ class SelectionCoverTest : CoveredScreens() {
             twoFrames()
             assertNull("${entry.simpleName}: once", activity.nextStartedActivity)
             assertTrue("${entry.simpleName}: started", secure(controller.get()))
+            afterTheLimit()
+            assertEquals("${entry.simpleName}: said", 0, shown(R.string.check_app_not_opened))
             controller.pause().stop().destroy()
         }
     }
@@ -248,6 +278,66 @@ class SelectionCoverTest : CoveredScreens() {
             assertTrue(entry.simpleName, secure(controller.get()))
             controller.pause().stop().destroy()
         }
+    }
+
+    /**
+     * With the result of the text selected on the screen: at the limit it is said beside the result, once and read out,
+     * until it is closed or something else is tapped.
+     */
+    @Test
+    fun at_the_limit_it_is_said_beside_the_result_until_the_next_tap() {
+        val closings = listOf(R.string.action_dismiss, R.string.check_pick_image, R.string.check_qr_scan, null)
+        for ((entry, intent) in entries) {
+            val (controller, _) = withASelection(entry, intent)
+            tapWithNoFrame(R.string.check_run)
+            fakes.await(ViewModelProvider(controller.get())[CheckViewModel::class.java])
+            compose.waitForIdle()
+            assertEquals("${entry.simpleName}: a result", 1, shown(R.string.check_level_danger_detail))
+            for (closing in closings) {
+                val case = "${entry.simpleName} ${closing?.let(context::getString)}"
+                selectAll(controller.get()).tapTheOtherApp()
+                assertEquals("$case: waiting", 0, shown(R.string.check_app_not_opened))
+                afterTheLimit()
+                twoFrames()
+                assertNull("$case: started", shadowOf(controller.get()).nextStartedActivity)
+                assertFalse("$case: uncovered", secure(controller.get()))
+                assertEquals("$case: said", 1, shown(R.string.check_app_not_opened))
+                compose
+                    .onNodeWithText(context.getString(R.string.check_app_not_opened))
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                assertEquals("$case: the result", 1, shown(R.string.check_level_danger_detail))
+                if (closing == null) selectAll(controller.get()).tapTheOtherApp() else tapWithNoFrame(closing)
+                assertEquals("$case: closed", 0, shown(R.string.check_app_not_opened))
+                assertEquals("$case: the result stays", 1, shown(R.string.check_level_danger_detail))
+                // What that tap was to launch is dropped, and says nothing.
+                controller.underTheDialog()
+                controller.inFrontAgain()
+            }
+            controller.pause().stop().destroy()
+        }
+    }
+
+    /** Another screen of the app in place of the checker: its view model hears nothing of what was waiting. */
+    @Test
+    fun the_screen_left_meanwhile_says_nothing() {
+        installReader()
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        front = activity
+        val checker = mutableStateOf(true)
+        val vm = CheckFakes().vm().apply { setText(TEXT) }
+        activity.setContent { AuroraTheme { if (checker.value) CheckRoute(vm, ZxingLiveQrScan(), {}) } }
+        controller.windowFocusChanged(true)
+        compose.waitForIdle()
+        selectAll(activity).tapTheOtherApp()
+        assertTrue("waiting", secure(activity))
+        checker.value = false
+        compose.waitForIdle()
+        twoFrames()
+        afterTheLimit()
+        assertNull("started", shadowOf(activity).nextStartedActivity)
+        assertFalse("left", secure(activity))
+        assertEquals("said", CheckUiState(text = TEXT), vm.state.value)
     }
 
     /**

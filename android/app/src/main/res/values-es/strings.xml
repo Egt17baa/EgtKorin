@@ -614,6 +614,7 @@
     <!-- Plan 5c Task 19: the link checker texts, byte for byte as counsel read them (docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, Annex A). -->
     <!-- Entrada y pantalla (§4.1). -->
     <string name="check_title">Comprobar enlace, mensaje o QR</string>
+    <string name="check_app_not_opened">No se ha podido abrir la app elegida. Inténtalo de nuevo.</string>
     <string name="check_input_hint">Pega o escribe un enlace o un mensaje</string>
     <string name="check_paste">Pegar</string>
     <string name="check_pick_image">Elegir imagen con QR</string>

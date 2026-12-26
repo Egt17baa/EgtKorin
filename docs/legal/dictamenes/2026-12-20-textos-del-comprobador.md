@@ -399,6 +399,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 |---|---|---|
 | `check_title` | Comprobar enlace, mensaje o QR | Check a link, message or QR |
 | `check_input_hint` | Pega o escribe un enlace o un mensaje | Paste or type a link or a message |
+| `check_app_not_opened` | No se ha podido abrir la app elegida. Inténtalo de nuevo. | The app you chose could not be opened. Try again. |
 | `check_paste` | Pegar | Paste |
 | `check_pick_image` | Elegir imagen con QR | Choose an image with a QR code |
 | `check_run` | Comprobar | Check |

@@ -12,7 +12,7 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
@@ -33,15 +33,19 @@ import java.time.Duration
  * picker, on the three screens; the app for the selected text has the same rows in `SelectionCoverTest`.
  */
 class LaunchWaitTest : CoveredScreens() {
-    /** A button, and what it launches with the camera [granted] or not, by its intent's action or its class. */
+    /**
+     * A button, and what it launches with the camera [granted] or not, by its intent's action or its class; [unopened]
+     * is what the screen says if that could not be opened.
+     */
     private enum class Door(
         val button: Int,
         val granted: Boolean,
         val launched: String,
+        val unopened: Int,
     ) {
-        PERMISSION(R.string.check_qr_scan, false, "android.content.pm.action.REQUEST_PERMISSIONS"),
-        CAPTURE(R.string.check_qr_scan, true, ScanCaptureActivity::class.java.name),
-        PICKER(R.string.check_pick_image, true, MediaStore.ACTION_PICK_IMAGES),
+        PERMISSION(R.string.check_qr_scan, false, REQUEST, R.string.check_qr_camera_failed),
+        CAPTURE(R.string.check_qr_scan, true, ScanCaptureActivity::class.java.name, R.string.check_qr_camera_failed),
+        PICKER(R.string.check_pick_image, true, MediaStore.ACTION_PICK_IMAGES, R.string.check_qr_unavailable),
     }
 
     /** The clock just before the last tap of [eachTapped]. */
@@ -52,6 +56,19 @@ class LaunchWaitTest : CoveredScreens() {
         generateSequence { shadowOf(activity).nextStartedActivityForResult }
             .map { it.intent.action ?: it.intent.component?.className }
             .toList()
+
+    /** Of the sentences of the doors that could not open, the screen shows [sentence] alone, or none if it is null. */
+    private fun assertSaid(
+        case: String,
+        sentence: Int?,
+    ) {
+        val sentences = Door.entries.map { it.unopened } + R.string.check_app_not_opened
+        val shown =
+            sentences.distinct().filter {
+                compose.onAllNodesWithText(context.getString(it)).fetchSemanticsNodes().isNotEmpty()
+            }
+        assertEquals("$case: said", listOfNotNull(sentence), shown)
+    }
 
     private fun afterMs(ms: Long) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
@@ -92,6 +109,7 @@ class LaunchWaitTest : CoveredScreens() {
             afterMs(LIMIT_MS)
             assertEquals("$case: once", NOTHING, launchedBy(activity))
             assertTrue("$case: the limit ends no launch that went out", secure(activity))
+            assertSaid(case, null)
             controller.pause().stop().destroy()
         }
 
@@ -123,18 +141,18 @@ class LaunchWaitTest : CoveredScreens() {
             controller.pause().stop().destroy()
         }
 
-    /** Past the limit it is never launched uncovered: the scan says that the camera could not be opened. */
+    /** Past the limit it is never launched uncovered, and the screen says that it could not be opened. */
     @Test
     fun with_no_second_frame_in_time_nothing_is_launched() =
         eachTapped { case, door, controller, _ ->
             frame()
+            assertSaid("$case: still waiting", null)
             // From before the tap, so the wait has at least a millisecond left: Compose moves this clock too.
             afterMs(tappedAt + LIMIT_MS - 1 - SystemClock.uptimeMillis())
             assertTrue("$case: still waiting", secure(controller.get()))
             afterMs(SLACK_MS)
             assertFalse("$case: the limit", secure(controller.get()))
-            val failed = compose.onNodeWithText(context.getString(R.string.check_qr_camera_failed))
-            if (door == Door.CAPTURE) failed.assertExists() else failed.assertDoesNotExist()
+            assertSaid(case, door.unopened)
             twoFrames()
             assertEquals("$case: a late frame", NOTHING, launchedBy(controller.get()))
             assertFalse("$case: a late frame", secure(controller.get()))
@@ -166,7 +184,7 @@ class LaunchWaitTest : CoveredScreens() {
         }
     }
 
-    /** Another screen of the app in place of the checker: the wait goes away with it. */
+    /** Another screen of the app in place of the checker: the wait goes with it, and its view model hears nothing. */
     @Test
     fun the_screen_left_meanwhile_launches_nothing() {
         for (door in Door.entries) {
@@ -174,8 +192,9 @@ class LaunchWaitTest : CoveredScreens() {
             val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
             front = activity
             val checker = mutableStateOf(true)
+            val vm = CheckFakes().vm()
             activity.setContent {
-                AuroraTheme { if (checker.value) CheckRoute(CheckFakes().vm(), ZxingLiveQrScan(), {}) }
+                AuroraTheme { if (checker.value) CheckRoute(vm, ZxingLiveQrScan(), {}) }
             }
             compose.waitForIdle()
             tapWithNoFrame(door.button)
@@ -188,6 +207,7 @@ class LaunchWaitTest : CoveredScreens() {
             afterMs(LIMIT_MS)
             assertEquals("$door", NOTHING, launchedBy(activity))
             assertFalse("$door: afterwards", secure(activity))
+            assertEquals("$door: said", CheckUiState(), vm.state.value)
             activity.finish()
             activity.setContent {}
             compose.waitForIdle()
@@ -259,6 +279,20 @@ class LaunchWaitTest : CoveredScreens() {
         compose.waitForIdle()
     }
 
+    /** No app to choose an image with: said as when the limit is over. */
+    @Test
+    fun a_picker_that_is_not_there_leaves_no_flag_and_is_said() {
+        shadowOf(context.applicationContext as Application).checkActivities(true)
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            tap(R.string.check_pick_image)
+            assertEquals(entry.simpleName, NOTHING, launchedBy(controller.get()))
+            assertSaid(entry.simpleName, R.string.check_qr_unavailable)
+            assertFalse(entry.simpleName, secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
     /** Gone during the wait: caught when it is launched, and said as when it was not there at the tap. */
     @Test
     fun a_capture_gone_meanwhile_leaves_no_flag_and_is_said() {
@@ -271,13 +305,14 @@ class LaunchWaitTest : CoveredScreens() {
             shadowOf(context.applicationContext as Application).checkActivities(true)
             frame()
             assertEquals(entry.simpleName, NOTHING, launchedBy(controller.get()))
-            compose.onNodeWithText(context.getString(R.string.check_qr_camera_failed)).assertExists()
+            assertSaid(entry.simpleName, R.string.check_qr_camera_failed)
             assertFalse(entry.simpleName, secure(controller.get()))
             controller.pause().stop().destroy()
         }
     }
 
     private companion object {
+        const val REQUEST = "android.content.pm.action.REQUEST_PERMISSIONS"
         const val LIMIT_MS = 1_000L
 
         /** What the clock may have moved during the tap. */

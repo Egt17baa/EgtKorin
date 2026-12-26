@@ -72,6 +72,7 @@ import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
+import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -87,6 +88,7 @@ class CheckActions(
     val onPickImage: () -> Unit = {},
     val onScan: (() -> Unit)? = null,
     val onCopyClean: (CheckedLink) -> Unit = {},
+    val onCloseMessage: () -> Unit = {},
     val onBack: () -> Unit = {},
 )
 
@@ -119,6 +121,9 @@ fun CheckScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Input(state, actions)
+            if (state.appNotOpened) {
+                MessageCard(stringResource(R.string.check_app_not_opened), actions.onCloseMessage)
+            }
             if (state.busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             when (val view = state.shown) {
                 null -> Unit
@@ -433,7 +438,8 @@ private val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", 
  * Android (the system dialog; `check_camera_rationale` only when Android asks to explain), and starts [liveScan]
  * only once it is granted. Refused, refused for good (never asked again in a loop) or a camera that fails: the
  * fallback sentence, with «Elegir imagen con QR» in view; the picker never opens by itself. Whatever goes over this
- * screen goes through [LaunchCover], which covers the window from the tap until the way back.
+ * screen goes through [LaunchCover], which covers the window from the tap until the way back; what it could not open is
+ * said: a reading that was asked for, in place of the result, and the app for a selected text, beside it.
  */
 @Composable
 fun CheckRoute(
@@ -449,7 +455,15 @@ fun CheckRoute(
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     val cover = rememberLaunchCover()
     val scanner = rememberCoveredLauncher(cover, liveScan.contract, vm::onLiveScan)
-    val startScan = { scanner.launch(Unit) { vm.onLiveScan(LiveQrResult.CameraError) } }
+    val noCamera = { vm.onLiveScan(LiveQrResult.CameraError) }
+    val startScan = { scanner.launch(Unit, noCamera) }
+    val begin =
+        remember(vm, cover) {
+            {
+                vm.closeAppNotOpened()
+                cover.begin()
+            }
+        }
     val askAgain = { activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true }
     // Whether this request followed Android's own wish to explain. Only then does a refusal with no wish to explain
     // left mean «never ask again»; without it, the dialog may have been closed without a choice (review of Task 22,
@@ -462,7 +476,7 @@ fun CheckRoute(
         }
     val request = { followsRationale: Boolean ->
         afterRationale = followsRationale
-        permission.launch(Manifest.permission.CAMERA)
+        permission.launch(Manifest.permission.CAMERA, noCamera)
     }
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
@@ -483,13 +497,15 @@ fun CheckRoute(
         // Refused for good, nothing is launched and this screen stays in front: no cover.
         when {
             !granted && !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
-            !cover.begin() -> Unit
+            !begin() -> Unit
             granted -> startScan()
             askAgain() -> explaining = true
             else -> request(false)
         }
     }
-    CoveredStarts(cover) { CheckRouteContent(vm, state, cover, back, scan.takeIf { hasCamera }) }
+    CoveredStarts(cover, begin, vm::onAppNotOpened) {
+        CheckRouteContent(vm, state, cover, begin, back, scan.takeIf { hasCamera })
+    }
 }
 
 /**
@@ -524,12 +540,17 @@ fun LeavableCheckRoute(
     CheckRoute(vm, liveScan, leave)
 }
 
-/** The screen with the clipboard (read only on «Pegar») and the photo picker, and [onScan] if there is one. */
+/**
+ * The screen with the clipboard (read only on «Pegar») and the photo picker, which a tap opens only if [begin] says
+ * yes, and [onScan] if there is one.
+ */
 @Composable
+@Suppress("LongParameterList") // Its model and state, the cover with its tap, and the two ways out.
 private fun CheckRouteContent(
     vm: CheckViewModel,
     state: CheckUiState,
     cover: LaunchCover,
+    begin: () -> Boolean,
     back: () -> Unit,
     onScan: (() -> Unit)?,
 ) {
@@ -543,10 +564,11 @@ private fun CheckRouteContent(
             onPaste = { vm.paste { clipboardText(context.getSystemService(ClipboardManager::class.java)) } },
             onPickImage = {
                 val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                if (cover.begin()) picker.launch(request)
+                if (begin()) picker.launch(request, vm::onPickerNotOpened)
             },
             onScan = onScan,
             onCopyClean = vm::copyClean,
+            onCloseMessage = vm::closeAppNotOpened,
             onBack = back,
         )
     CheckScreen(state, actions)

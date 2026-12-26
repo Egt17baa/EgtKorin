@@ -731,13 +731,21 @@ propia pantalla (un desbloqueo) desde la misma actividad, sin pasar por la puert
 fuera del autorrelleno en las tres pantallas (`ContentDataType.None` y sin «Autocompletar» en su barra), y
 `NoAutofillTest` comprueba en la JVM que a Android no se le dice nada de él; con un servicio real no se ha probado. La
 bandera se pone antes de lanzar nada (también con la explicación previa de EgtKorin abierta) y no se quita entre el
-permiso concedido y la captura. Ponerla no basta para que Android ya cuente con ella: llega al gestor de ventanas con el
-siguiente fotograma y se aplica a lo que hay en pantalla en la pasada de después. Por eso lo que se lanza espera a dos
-fotogramas enviados con la bandera puesta, o a ninguno si ya los tenía (la petición tras la explicación, la captura tras
-el permiso). Si la pantalla deja de estar delante mientras tanto, no se lanza nada; si los fotogramas no llegan en 1 s,
-tampoco, y el escaneo dice que no se pudo abrir la cámara. En los dos casos la bandera se quita, y nada se abre encima
-de una pantalla sin cubrir. `LaunchWaitTest` y `SelectionCoverTest` lo comprueban en la JVM, con los fotogramas dados por
-la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
+permiso concedido y la captura. Ponerla no basta para que Android ya cuente con ella: sale hacia el gestor de ventanas
+con el siguiente fotograma y se aplica a lo que hay en pantalla en una pasada posterior, y Android no avisa de cuándo.
+Por eso lo que se lanza espera a dos fotogramas enviados con la bandera puesta, o a ninguno si ya los tenía (la petición
+tras la explicación, la captura tras el permiso). Se espera que basten dos; lo miden los emuladores, cinco veces
+seguidas. Si la pantalla deja de estar delante mientras tanto, no se lanza nada ni se dice nada. Si los fotogramas no
+llegan en 1 s, tampoco se lanza nada, y se dice, igual que si lo que se iba a abrir ya no está:
+
+- la petición del permiso y la captura: «No se ha podido abrir la cámara», en el lugar del resultado, con la salida de
+  elegir una imagen;
+- el selector de fotos: «Ahora no se puede leer el QR. Inténtalo en un momento.», también en el lugar del resultado;
+- la app elegida para el texto seleccionado: «No se ha podido abrir la app elegida. Inténtalo de nuevo.», al lado del
+  resultado, que la persona estaba leyendo y no se toca; se va al cerrarlo, con el siguiente toque o al salir.
+
+En todos los casos la bandera se quita, y nada se abre encima de una pantalla sin cubrir. `LaunchWaitTest` y
+`SelectionCoverTest` lo comprueban en la JVM, con los fotogramas dados por la prueba; lo que guarda la miniatura se mide en los emuladores. Se quita también con «Ahora no», con un permiso negado, con cualquier resultado de la captura
 (código, cancelada, Atrás, fallo de la cámara, sin cámara) o del selector (imagen elegida, cancelado, Atrás), si lo
 lanzado no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el foco sin respuesta (por ejemplo, si
 muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. La puerta abre una

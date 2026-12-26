@@ -209,6 +209,32 @@ class CheckViewModelTest {
         assertFalse(vm.state.value.copied)
     }
 
+    /** The app for the selected text did not open: said beside the result, until the next tap or the exit. */
+    @Test
+    fun an_app_not_opened_is_said_beside_the_result_until_something_else_is_done() {
+        fakes.textResult = doneNow(outcome(CheckLevel.NO_MATCH))
+        val next =
+            mapOf<String, CheckViewModel.() -> Unit>(
+                "closed" to { closeAppNotOpened() },
+                "left" to { leave() },
+                "nothing pasted" to { paste { null } },
+                "a link copied" to { copyClean(link()) },
+                "typed" to { setText("y") },
+                "checked" to { checkText("x") },
+                "scanned" to { onLiveScan(LiveQrResult.Cancelled) },
+            )
+        for ((case, act) in next) {
+            val vm = fakes.vm()
+            vm.checkText("x")
+            val before = vm.state.value
+            assertFalse(case, before.appNotOpened)
+            vm.onAppNotOpened()
+            assertEquals("$case: the result stays", before.copy(appNotOpened = true), vm.state.value)
+            vm.act()
+            assertFalse(case, vm.state.value.appNotOpened)
+        }
+    }
+
     /** The second guard: a result of another text that some event left in the state is not drawn, nor copied from. */
     @Test
     fun copy_clean_copies_nothing_of_a_result_of_another_text() {
