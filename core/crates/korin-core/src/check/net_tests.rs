@@ -2011,13 +2011,7 @@ pub(crate) fn breaks_of_a_code(block: u64, in_escapes: bool, is_dense: bool) -> 
         .collect()
 }
 
-/// The misses of [`breaks_anywhere`] that are known: a text of a QR code, the entries of the danger lists and
-/// the names that are never blocked. Only these, letter by letter: the run prints them, and any other is red.
-///
-/// An escape is cut between its two digits, in a text with two kinds of line end. Who ends a line only at a LF
-/// leaves `=6<CR> F` and joins `=7<LF> 4`, and then reads the escapes: `Fd.phish.test`. No reader that was
-/// looked at does both to a link or a text; the ones that do are of a contact or an event, and a code with one
-/// of them is not complete with these escapes. `docs/formats.md` tells it.
+/// The rows of [`breaks_anywhere`] that are fixed, letter by letter: the run prints them, and any other is red.
 type Known = (
     &'static str,
     &'static [(&'static str, MatchKind)],

@@ -1686,12 +1686,11 @@ V1 `jcoscia-evasive-ads` ni `perflyst-smarttv`, que no son fuentes de peligro; e
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
 confirmada, o dos listas que comparten el mismo error, o una entrada vieja de una lista sin fechas (dominio caducado
-y vuelto a registrar por alguien legítimo). Además, quien pueda inflar el puesto de su web en la lista de popularidad
-se libra del aviso. CrUX solo ve webs: de los 90 nombres legítimos que encontró FP-0, **CrUX no ve 46, y a 39 no los
-quita ninguna regla** (nombres de operadoras y de infraestructura, servidores de API, plataformas, webs pequeñas). La
-regla 5 protege webs conocidas y nada más.
-**La protección principal es medir cada fuente antes de admitirla y la regla 6, no la regla 5.** Para lo que se escapa
-queda el canal de avisos y la retirada del §4.2 y del §10.4.
+y vuelto a registrar por alguien legítimo). CrUX solo ve webs: de los 90 nombres legítimos que encontró FP-0, **CrUX
+no ve 46, y a 39 no los quita ninguna regla** (nombres de operadoras y de infraestructura, servidores de API,
+plataformas, webs pequeñas). La regla 5 protege webs conocidas y nada más. **La protección principal es medir cada
+fuente antes de admitirla y la regla 6, no la regla 5.** Para lo que se escapa queda el canal de avisos y la
+retirada del §4.2 y del §10.4.
 
 ## 11. Fuentes del Plan 5c
 

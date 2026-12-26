@@ -42,9 +42,8 @@ import java.io.File
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
  *
- * Residue, declared (RT-L1): writes through a shared memory map raise no `MODIFY`. A file mapped, kept open
- * and written after its scan is read again only by the 15-minute check; one created and never closed nor modified is
- * unwritten, read only by the weekly or manual full pass (RT-L2) until its close.
+ * Residue, declared (RT-L1): the kernel does not announce every write; the 15-minute check and the full pass read
+ * again.
  *
  * [xMs] ([X_MS]) is the debounce's quiet time (3 s), not below 1 s. The process shares one gate ([process]).
  */

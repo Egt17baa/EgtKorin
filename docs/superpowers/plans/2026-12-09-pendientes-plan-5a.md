@@ -15,9 +15,7 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   grandes que abortan), no la clase. Informe: `rust.md` (I1, M3) y la decisión del proyecto. Coste abierto: una forma
   de fallo aún no conocida puede dar «No se pudo analizar» en una app cuyo hash sí coincide. **Primera tarea del Plan
   5b**, con un diseño del director.
-- **Rust M1: campo extra «Unicode Path» del ZIP.** El lector y el recorrido del Plan 4 comparten el código; se arregla
-  juntos. Informe: `rust.md` (M1). Coste abierto: un informe de rastreadores que un autor puede vaciar y que sigue
-  diciendo «completo» (el reempaquetado con R8 ya hace lo mismo). No da un veredicto de malware erróneo.
+- **Rust M1: campo extra «Unicode Path» del ZIP.** Hecho en el motor (`unicode_path`). Informe: `rust.md` (M1).
 - **CRY-017: intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha). Informe:
   `android-seguridad.md`. Estado: sospechoso (solo lectura). Coste abierto: otra app que declare el mismo filtro
   podría recibir el intent. Necesita una segunda app en un dispositivo para comprobarse (ver «Comprobaciones manuales
@@ -26,10 +24,8 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   sospechoso (solo lectura). Coste abierto: una app de riesgo alto con superposición concedida podría conseguir que el
   usuario pulse «Confío». Se comprueba con una superposición real (lista manual); el arreglo, una defensa de toque
   oculto o una confirmación, cambia la interfaz.
-- **Resto de CRY-018: caracteres invisibles y parecidos en la etiqueta de la app.** El nombre del paquete ya se
-  muestra (17c, C2); queda la etiqueta que elige el autor (rellenos invisibles, letras parecidas). Informe:
-  `android-seguridad.md` (CRY-018) y dictamen I2. Coste abierto: una app con etiqueta engañosa se ve como otra, aunque
-  el paquete aparece justo debajo.
+- **Resto de CRY-018: la etiqueta de la app.** La elige su autor y puede parecerse a la de otra. El nombre del
+  paquete aparece justo debajo. Informe: `android-seguridad.md` (CRY-018) y dictamen I2.
 - **Fijar el certificado de las tiendas que 17c-B deja sin fijar** (Neo Store, Droid-ify, F-Droid Basic, Amazon y las
   tiendas de fabricante), cada una con una fuente primaria y su fecha. Informe: `task-17cB-review.md` (M1). Coste
   abierto: esas tiendas salen como origen desconocido en API 26–29 y las que no son apps del sistema, también en 30+. *(API 26–29: ya no aplica, Android 14+, 2026-12-11.)*
@@ -62,11 +58,8 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   entrada, sí hace esa búsqueda. Informe: `progress.md` (Tarea 1, «walk_zip nested») y la decisión del proyecto
   (otras preocupaciones, 4). Coste abierto: tiempo y memoria de esa búsqueda, acotados solo por el tamaño de la
   entrada anidada.
-- **Un plazo para una app entera.** Hoy el motor aplica 90 s y 512 MiB de DEX por llamada de análisis, y una app
-  usa una llamada por cada 64 archivos: unos 4 × 90 s y 4 × 512 MiB para una app con 256 archivos. Informe:
-  la decisión del proyecto («reconsiderar … para el Plan 5b, que toca los límites del análisis») y
-  `final-review-R5.md` (F1b). Coste abierto: una app hostil con 256 archivos retiene la cola unos 6 minutos en cada
-  reintento diario, y «Pausar» espera como mucho una llamada; se dirá en el informe de cierre al usuario.
+- **Un plazo para una app entera.** Hoy el plazo es por llamada, y una app grande usa varias. Informe: la decisión
+  del proyecto y `final-review-R5.md` (F1b). Coste abierto: el análisis puede tardar minutos.
 - **Capacidades desconocidas, mostradas en la ficha.** Cuando falla la lectura de una capacidad (accesibilidad,
   administrador de dispositivo, acceso a notificaciones), el análisis la trata como apagada y la pantalla no dice
   nada («capacidades desconocidas ⇒ ningún bloque», `docs/android.md`). Propuesta: una línea neutra en la ficha, del
@@ -121,17 +114,8 @@ V1». Una línea por entrada: qué es, su informe de origen, su coste mientras s
   (permisos `contents: read`, sin secretos) y podría dar `advisories ok` en falso.
 - **Leer los ficheros de flujo de trabajo con un analizador YAML de verdad** (decisión del usuario; **respondida el
   2026-12-10: solo la revisión obligatoria de `.github/` en la rama por defecto, sin analizador YAML ni dependencia
-  nueva**; el límite sigue documentado y sus dos pruebas de fallo esperado se quedan). El script
-  `scripts/gradle-advisories.py` lee las claves `uses` como texto: una clave a la que solo se llega por un ancla, un
-  alias o una clave explícita en un mapa de flujo, p. ej. `{*k:actions/checkout@v4}`, no se lee, y la ejecución sale
-  en verde. Opciones: un analizador YAML como dependencia fijada del script, o un linter que ya lo tenga; y exigir
-  revisión obligatoria sobre `.github/` en la rama por defecto, que es el control real contra un cambio hostil y no
-  cuesta código. Informe: `task-WD-review.md` (N1 de la re-revisión) y la decisión del proyecto («W-D re-review, N1»).
-  Aceptado como Minor; los dos tests marcados como fallos esperados pasan a «éxito inesperado» el día que un
-  analizador sustituya al lector. Coste abierto: una acción escondida a propósito tras una indirección de YAML no se
-  comprueba (sus fijaciones ni sus avisos); ya ocurría antes del Plan 5a con cada forma que el script no leía, ahora
-  las formas honestas fallan cerradas y el límite está dicho en `docs/android.md`. **No comprobado:** cómo lee el
-  analizador propio de GitHub la forma de clave explícita.
+  nueva**; el límite sigue documentado en `docs/android.md` y sus dos pruebas de fallo esperado se quedan). Informe:
+  `task-WD-review.md` (N1 de la re-revisión).
 - **El job `core-arm64`, si se hubiera retirado** (A4): está y es verde, así que no hay trabajo.
 - **`armeabi-v7a` (armv7, 32 bits) nunca se ejecutó.** Informe: `rust.md` (pregunta 4) y el cierre de 17c-A
   (A4). Coste abierto: un fallo propio de 32 bits (las reservas de M3 son el caso conocido)

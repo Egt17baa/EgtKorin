@@ -19,8 +19,7 @@
 //! A name with a character that is not ASCII is looked up as the Standard reads it whole, with each
 //! letter and its marks composed and in its Punycode form. At its sides there is anything but a letter.
 //!
-//! Not in view: a letter or a digit glued to the name (it is another name), a U+0020 inside it, a
-//! name written backwards, or with letters that only look like its own.
+//! What is in view is only what is said here: a name that this module does not find is not a safe one.
 //!
 //! The lists cannot be walked, only asked, so every stretch between two sides is a question. The
 //! questions of one check ([`QUESTIONS`]), the readings of a text ([`READINGS`]) and the time

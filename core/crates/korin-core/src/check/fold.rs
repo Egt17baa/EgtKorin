@@ -50,9 +50,8 @@ pub(crate) fn is_invisible_in_text(c: char) -> bool {
 }
 
 /// The hangul fillers U+115F, U+1160, U+3164 and U+FFA0: letters that show as blank. They separate
-/// words like a space (the message's words end at one, and [`fold_for_match`] reads one as a
-/// space), so «paquete<U+3164>retenido» is two words, never one that matches nothing; one inside
-/// a word splits it (a limit for list R).
+/// words like a space: the message's words end at one, and [`fold_for_match`] reads one as a
+/// space.
 pub(crate) fn is_hangul_filler(c: char) -> bool {
     matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
 }

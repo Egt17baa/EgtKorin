@@ -2134,7 +2134,7 @@ fn title_case_glued_tld_keeps_the_domain() {
         run("a@Evil.Com.Es").items,
         vec![email("Evil.Com.Es"), email("Evil.Com")]
     );
-    // Accepted limit: with no capital marking a sentence start there is nothing to go by.
+    // With no capital marking a sentence start there is nothing to go by.
     assert_eq!(
         run("evil.com.es urgente").items,
         vec![domain("evil.com.es")]

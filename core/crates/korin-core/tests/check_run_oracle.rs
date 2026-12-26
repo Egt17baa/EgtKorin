@@ -210,10 +210,10 @@ fn is_swept(c: char) -> bool {
         || !matches!(class(c.encode_utf8(&mut [0; 4])), "rejected alone")
 }
 
-/// What the oracle lets pass after a user with breaks, in a text with spaces, and nothing else: a host
-/// with no dot, or that no browser opens. A name of two labels that nobody can read is not one of them.
+/// The rows that the oracle does not ask for after a user, in a text with spaces, and nothing else. Their result is
+/// fixed here, so that a change of it is seen.
 #[test]
-fn only_a_host_with_no_dot_goes_unseen_in_a_text_with_spaces() {
+fn the_rows_that_the_oracle_does_not_ask_for() {
     let clean = lists([]);
     let frame = Frame {
         before: "Entra en ",
@@ -229,14 +229,13 @@ fn only_a_host_with_no_dot_goes_unseen_in_a_text_with_spaces() {
     for name in ["ple", "ejemplo-pago", "PLE", "ph%zish", "a%20b", "a..test"] {
         let text = frame.text(name);
         assert!(is_unseen(name, frame, &text), "{name}");
-        // It shows the name before the `@`, and is clean.
         let r = read(&text);
         assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
         assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
         let alone = text.replace("Entra en ", "");
         assert!(!is_unseen(name, frame, &alone), "{name}");
     }
-    // Of a name of two labels, only the suffix that nobody knows goes unseen.
+    // A name of two labels under a suffix that is not in the list.
     let r = read(&frame.text("phish.invalid"));
     assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
     for name in [
@@ -844,8 +843,7 @@ fn is_a_break(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r')
 }
 
-/// `value` has a `+` at the end of its host and no user: the check takes what is before for the text of who shares,
-/// also if no blank is in it (`b.test\u{1F45F}www.c.test+`). `docs/formats.md` says so.
+/// `value` has a `+` at the end of its host and no user.
 fn is_known_limit(value: &str) -> bool {
     let signs = (0..3).fold(value.to_string(), |text, _| read_once(&text));
     let authority = authority_of(&signs).unwrap_or_default();

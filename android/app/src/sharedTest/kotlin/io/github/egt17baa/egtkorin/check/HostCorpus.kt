@@ -292,7 +292,7 @@ internal enum class AppAnswer {
     /**
      * One of [SPACED_LINKS], with a card of the very name that follows the space in Chromium's host. The URL Standard
      * refuses that host and Chromium resolves no name with a space, and the card names the domain that would be opened.
-     * The exception is [CUT_LINKS], where the only card is of what is before the space.
+     * [CUT_LINKS] have a rule of their own.
      */
     SPACE_IN_THE_NAME,
 
@@ -311,8 +311,8 @@ internal enum class AppAnswer {
 
     companion object {
         /**
-         * Exactly the links of `HostParityTest` with a space in the name that the app told as clean when it was
-         * measured (WebView 113, 124, 133 and 145).
+         * Exactly the links of `HostParityTest` of the class [SPACE_IN_THE_NAME] (measured with WebView 113, 124, 133
+         * and 145).
          */
         val SPACED_LINKS: Set<String> =
             setOf(
@@ -329,8 +329,8 @@ internal enum class AppAnswer {
             )
 
         /**
-         * Those of [SPACED_LINKS] with a break or a tab inside the name that follows the space: no card has that name,
-         * and the only one is of what is before the space. The danger lists are asked about it joined.
+         * Those of [SPACED_LINKS] with a break or a tab inside the name that follows the space. The danger lists are
+         * asked about it joined.
          */
         val CUT_LINKS: Set<String> =
             setOf("https://exa mple\t.test/", "https://exa mple.tes\nt/", "https://exa mple.tes\tt/")

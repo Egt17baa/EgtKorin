@@ -95,7 +95,7 @@ pasada de `core/` que el Plan 6 recoge, salvo donde la tabla nombra el 5c.
 | CORE-P20 | Sin prueba de clave `launcher`/`package` ausente (dos casos en `api.rs`) | T11 m3 | Plan 6 (siguiente cambio de `reply.rs`) |
 | CORE-P21 | Rama final de `fit` con `apk = None` y formato `apk` (inalcanzable, falla cerrado; = M2 de la auditoría = T29 m-3) | T11 | Plan 6 (endurecimiento del motor, con tope de respuesta inyectable) |
 | CORE-P22 | RAR con APK detrás conserva `hash_only_format` (falso parcial, falla cerrado) | T11 | Plan 6 (endurecimiento del motor) |
-| CORE-P24 | PDF: `#xx` y cabecera desplazada; añadirlo a los límites documentados de `docs/formats.md` | auditoría M3 | Plan 6 (lote de docs) |
+| CORE-P24 | PDF: nombres y cabecera | auditoría M3 | Cerrado (2026-12-19: 2c58f66, con GCO-M1) |
 | CORE-P25 | **Important** (re-triage 2026-12-17). Regla de nombre en 255 bytes (`scan/names.rs:25-35`; Kotlin manda hasta 1024 unidades, `FileScanEngine.kt:437`); y la regla de doble extensión (`scan/rules.rs:93-102`) se evita con espacios (ASCII, U+2003, U+00A0, U+3000) antes del último punto: «Sin coincidencias» completo. Arreglo: recortar espacios Unicode (más U+200B, U+FEFF, U+2060) y puntos finales de los dos últimos segmentos, y aplicar la regla también a los últimos 255 bytes; pruebas rojas: `factura.pdf .apk`, `factura.pdf\u{2003}\u{2003}.apk`, `factura.pdf\u{00A0}.apk`, 300 «a» + `.pdf.apk`, y la ruta de entrada de archivo (`file.rs:611`); fuzz de `names`/`file` antes del cierre | auditoría M4, final m1 | Cerrado (2026-12-19: 0eeafe8 5aee7d4 d7c121d 74b3763; prueba `names.rs::padded_double_extension_detected`, `file_scan.rs::padded_double_extension_in_entry_name` y `FileScanEngineTest.a_name_over_the_bound_keeps_its_tail_and_is_partial`) |
 | CORE-P26 | Semillas e invariantes del fuzz | auditoría M5 | Plan 6 (fuzz) |
 | CORE-P27 | Reserva infalible de hasta 64 MiB (`archive.rs:822`): `try_reserve_exact`; confirmar en un dispositivo de 32 bits | auditoría M6 | Plan 6 (endurecimiento del motor) |
@@ -112,7 +112,7 @@ La tabla de clasificación del revisor no numera sus filas; aquí llevan el id `
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | AND-P01 | Un movimiento fallido o muerto desde la notificación no da respuesta (T17+18 m1 + m3 = m4): al volverse el RISK una coincidencia pendiente, retirar su aviso o dar respuesta | T17+18 | Plan 6 (endurecimiento) |
-| AND-P02 | CRY-023: un servicio de escucha de notificaciones puede disparar «Mover a cuarentena»; documentarlo en `docs/android.md` (el movimiento es reversible) | CRY-023 | Plan 6 (lote de docs) |
+| AND-P02 | CRY-023: documentar en `docs/android.md` lo que puede hacer una app con acceso a notificaciones (el movimiento es reversible) | CRY-023 | Plan 6 (lote de docs) |
 | AND-P03 | **Important** (re-triage 2026-12-17). CRY-024: `unchanged()` (`files/FileScanQueue.kt:740-752`) confía en tamaño y fecha; añadir `dev`, `ino` **y `ctime`** (la reescritura en el sitio con `utimensat` solo cambia `ctime`) a `FileIdentity` y a la fila (migración 4→5; una fila sin identidad nunca es «sin cambios»); y el prefiltro de `RecoveryScan.needsScan` (`files/RecoveryScan.kt:101-106`, `FileStamp` en `files/Debouncer.kt:17-38`) compara lo mismo. Pruebas rojas en `FileScanQueueTest`, `RecoveryScanTest` y de migración | CRY-024 | Cerrado (2026-12-19: e96bae5, b91ed51; prueba `FileScanQueueTest.same_size_and_restored_mtime_with_a_new_ctime_is_read_again`, `RecoveryScanTest.same_size_and_mtime_with_a_new_ctime_is_offered` y `MigrationTest.migration_4_5_adds_the_identity`) |
 | AND-P04 | CRY-028: rutas del usuario en logcat a través del texto de excepciones | CRY-028 | Plan 6 (higiene del registro) |
 | AND-P05 | T3: error de límites de argumentos solo registrado; salto de E/S en API 30+; llamada con servicio liberado que se lee como `Unavailable` (esta última cerrada por D5-M6) | T3 | Plan 6 (notas) |
@@ -137,7 +137,7 @@ La tabla de clasificación del revisor no numera sus filas; aquí llevan el id `
 | AND-P24 | `regularFileSize` sin prueba (m3) y el pin de la fuente de desinstalación no ve los literales (m4) | T29-android m3, m4 | Plan 6 (pruebas baratas) |
 | AND-P25 | Room versión 4 anotada donde el plan y el spec dicen versión 3 | la decisión del proyecto | Plan 6 (lote de docs) |
 | AND-P26 | T12 m5: seguridad de las víctimas en «Desinstalar» (decisión del usuario), junto a la puerta de Echap | T12 m5 | Plan (ii) |
-| AND-N1 | Un reparto puede hacer que EgtKorin lea, con su acceso a todos los archivos, un archivo que el remitente no podía leer (`ShareActivity.kt:115-127`): rechazar una autoridad que no sea de documentos, o dejarlo anotado como aceptado (el CRY-021 residual ya está en `docs/android.md`) | final m5 | Plan 6 |
+| AND-N1 | Compartir: comprobar los derechos de quien comparte, o dejarlo anotado como aceptado | final m5 | Plan 6 |
 | AND-N2 | Borrar tras la comprobación de identidad tiene una carrera pequeña (`Quarantine.kt:436-441`); basta una nota en el KDoc | final m6 | Plan 6 |
 | AND-N4 | Texto de `result_limit` exagerado (T29 m-4, fila 31 de la tabla del revisor del motor, que la pasó a Android): `files_issue_result_limit` (`android/app/src/main/res/values-es/strings.xml:315`, «El resultado era demasiado largo y falta una parte de la lista de lo que hay dentro») dice que falta una parte aunque el motor solo haya acortado rutas (`docs/formats.md:1276, 1368`: «se acortaron rutas o se dejó fuera parte»). Redactar «puede faltar o estar acortada una parte de la lista» (con la adenda del abogado) | T29 m-4 | Plan 6 |
 | AND-N3 | Un «Guardar como» fallido puede dejar la fila en RESTORING hasta el siguiente arranque (`Quarantine.kt:132`, `:747-761`): `recoverRestore` en `settleRestore` | final m7 | Plan 6 (con AND-P12) |
@@ -176,7 +176,7 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | AST-M1 | Minor — `files/Quarantine.kt:597`, `data/RestoredFileDao.kt`: `restored_files` no se olvida ni se ata al archivo restaurado (= AND-P12) | audit-stale-trust M1 | Cerrado (2026-12-19: 258fe31; prueba `FileScanQueueTest.a_restored_file_deleted_and_dropped_again_is_moved` y `RecoveryScanTest.recovery_deletes_rows_of_files_gone_or_renamed`) |
 | AST-M2 | Minor — `files/Quarantine.kt:622-623`: `restoredResult` inventa un sello (`mtimeMs = 0`) cuando `stat` falla; usar -1 e identidad nula (§4 de la auditoría: el arreglo de AND-P03 debe llegar aquí) | audit-stale-trust M2 | Cerrado (2026-12-19: 258fe31, e96bae5; prueba `QuarantineTest.restored_row_without_a_stat_has_no_made_up_stamp`) |
 | AST-M3 | Minor — `files/FileScanQueue.kt:842-870`: nombres temporales (`*.part`, `*.tmp`, `*.crdownload`, `.pending-*`, `.trashed-*`) nunca se analizan, por viejos que sean; saltarlos solo mientras son recientes y siempre analizarlos en la pasada completa | audit-stale-trust M3 | Plan 6 |
-| AST-M4 | Minor — `files/FileScanQueue.kt:858-961` (`MOVE_RETRIES = 3`): un `NO_SPACE` provocado agota los reintentos automáticos de mover (el aviso NOT_MOVED sí sale); no contar `NO_SPACE`/`SD_READ_ONLY` | audit-stale-trust M4 | Plan 6 |
+| AST-M4 | Minor — los reintentos automáticos de mover no distinguen la falta de espacio | audit-stale-trust M4 | Plan 6 |
 | AST-M5 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: herencia Q3) — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción y no dejar que anule Malware/Phishing salvo si se dio contra ellas | audit-stale-trust M5 | Cerrado (2026-12-19: 2a8690f; prueba `dns_engine.rs::exception_covers_only_its_granted_categories`) |
 | AST-M6 | Minor — `FullScanRoots.of`: (dev, ino, ctime) es débil en tarjetas SD FAT/exFAT; necesita comprobación en dispositivo | audit-stale-trust M6 | Plan 6 (lista del emulador / dispositivo) |
 | ASS-C5 | Minor — `files/FileWatcher.kt:96-97`: `IN_Q_OVERFLOW` se pierde; pedir `requestRecovery()` ante una avalancha de eventos | audit-silent-stop-cost C-5 | Plan 6 |
@@ -194,7 +194,7 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | AVS-M6 | Minor — `files/FileScanEngine.kt:594-603`: `validate` solo captura `KorinException` y `LinkageError`; una `RuntimeException` del JNI termina la pasada | audit-verdict-seam M6 | Plan 6 |
 | AVS-M7 | Minor — `docs/formats.md`: redacción de `analyzer_unavailable` y de «no valida ⇒ No se pudo analizar» para apps | audit-verdict-seam M7 | Plan 6 (lote de docs) |
 | AVS-M8 | Minor — `files/FileScanQueue.kt:569-571`, `FileAlertSink.kt:34`: un movimiento de coincidencia conocida que sigue lanzando queda pendiente sin `moveFailure` y nunca se avisa (sí sale en pantalla y el escudo está rojo) | audit-verdict-seam M8 | Plan 6 |
-| AVS-M9 | Minor — un analizador comprometido puede omitir hashes de entradas o hallazgos sin `result_limit` (residuo aceptado por el spec §5.1); decirlo en `docs/formats.md` «Respuesta del analizador» | audit-verdict-seam M9 | Plan 6 (lote de docs) |
+| AVS-M9 | Minor — documentar en `docs/formats.md` lo que se puede creer de la respuesta del analizador | audit-verdict-seam M9 | Plan 6 (lote de docs) |
 | AVS-M10 | Minor — `data/ScanConverters.kt:79-84`: un JSON de `findings`/`issues` ilegible se lee como vacío (RISK sin motivo); leerlo como fila FAILED/UNSCANNED reintentable | audit-verdict-seam M10 | Plan 6 |
 | GCI-M1 | Minor — `scripts/check_notice_covers.py:19`: solo CC-BY y solo en `android.yml` | general-audit-ci-lists-legal M1 | Cerrado (commit 1455ef4) |
 | GCI-M2 | Minor — `scripts/publish_lists.py:296-302`: un asset se conservaba por nombre y tamaño | general-audit-ci-lists-legal M2 | Cerrado (commit f136ec3) |
@@ -207,12 +207,12 @@ GAN-M1, GAN-M2, GAN-M3 y AST-M5 suben a **Important** por decisión del controla
 | GAN-M2 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2: positivo viejo) — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado, así que Active sigue sin red VPN | general-audit-android A-M2 | Cerrado (2026-12-19: 885dbd7; prueba `FilterRunnerTest.a_lost_vpn_network_lowers_the_state - Starting until it is back` y `VpnNetworkWatchTest.losing the last vpn network is told once, after being ready`) |
 | GAN-M3 | **Important** (era Minor; decisión del controlador, invariante n.º 1, revisión I-2) — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes de que termine el primer análisis y con todas las filas FAILED | general-audit-android A-M3 | Cerrado (2026-12-19: bd29d81; prueba `HomeStateTest.antivirus_card_is_active_only_once_the_first_scan_is_done_without_failures`) |
 | GAN-M4 | Minor — `ui/home/HomeState.kt:176`, `settings/SettingsRepository.kt:43-55`: un `IOException` de ajustes emite valores por defecto y oculta una amenaza | general-audit-android A-M4 | Plan 6 |
-| GAN-M5 | Minor — `apps/AlertPolicy.kt:41-58`: desinstalar y reinstalar la misma muestra puede no volver a avisar (el escudo sigue rojo) | general-audit-android A-M5 | Plan 6 |
+| GAN-M5 | Minor — revisar cuándo vuelve a avisar una app ya avisada (el escudo sigue rojo) | general-audit-android A-M5 | Plan 6 |
 | GAN-M6 | Minor — `AppGraph.kt:787-797`: `rematchHashesSoon()` tras un cambio de listas corre fuera del worker y puede esperar hasta ~24 h | general-audit-android A-M6 | Plan 6 |
 | GAN-M7 | Minor — `data/AppDatabase.kt:29-30`: `exportSchema = false` (= M9 del Plan 4) | general-audit-android A-M7 | Plan 6 (puerta PLAN4-M9 de `docs/release-gate.toml`) |
 | GAN-M8 | Minor — `android/gradle/verification-metadata.xml:5`: `verify-signatures=false` (= DEP-001) | general-audit-android A-M8 | Plan 6 (puerta DEP-001 de `docs/release-gate.toml`) |
 | GAN-M9 | Minor — la APK R8 nunca se ha ejecutado en un dispositivo (= I6 del Plan 4) | general-audit-android A-M9 | Plan 6 (puerta PLAN4-I6 de `docs/release-gate.toml`) |
-| GAN-M10 | Minor — `filter/Notifications.kt:22-43`: 256 avisos cada 10 minutos que una app hostil puede provocar; lo cubre el arreglo de A-I6 | general-audit-android A-M10 | Plan 6 (con A-I6) |
+| GAN-M10 | Minor — tope de avisos del filtro; lo cubre el arreglo de A-I6 | general-audit-android A-M10 | Plan 6 (con A-I6) |
 | GCO-M1 | Minor — `core/crates/korin-core/src/scan/file.rs:772-797`, `rules.rs:122-130`: evasiones de la regla de JavaScript en PDF (cabecera desplazada, nombres `#xx`) | general-audit-core M1 | Cerrado (2026-12-19: 2c58f66; prueba `file_scan.rs::pdf_offset_header_and_escaped_names_found`) |
 | GCO-M2 | Minor — `core/crates/korin-core/src/scan/dex.rs:8, 63-66`: descriptores DEX de más de 4096 bytes se saltan en silencio | general-audit-core M2 | Cerrado (2026-12-19: 1c965d8; prueba `file_scan.rs::overlong_dex_descriptor_is_partial`) |
 | GCO-M3 | Minor — `core/crates/korin-core/src/scan/axml.rs:41, 139-141, 161-163`: cadenas AXML de más de 4096 unidades se saltan sin `truncated` | general-audit-core M3 | Cerrado (2026-12-19: 703892f; prueba `axml.rs::undecoded_permission_value_is_truncated`) |
@@ -231,119 +231,37 @@ carril). Las líneas son las de la revisión, en la rama `eng3` (las rutas del m
 `core/crates/korin-core/src/` salvo que digan otra cosa; las de Android, relativas a
 `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`).
 
-**Límite aceptado del motor (REN-L1):** brotli, un flujo zlib sin envoltorio y DMG no tienen firma reconocible al
-principio del fichero (DMG solo tiene un bloque final), así que el motor no puede saber que son contenedores: quedan
-como «otro» (`Other`) y solo se calcula su hash. Lo documenta `docs/formats.md` en la rama del motor. Un APK dentro de
-uno de ellos no se ve; no se presenta como «analizado por dentro».
+**Límite aceptado del motor (REN-L1):** el motor no reconoce todos los contenedores; de uno que no reconoce solo
+calcula el hash. Lo documenta `docs/formats.md`.
 
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
-| REN-M1 | Minor — `scan/rules.rs:104-106` (`is_pad`): no recorta otros caracteres invisibles (U+00AD, U+034F, U+115F, U+1160, U+180E, U+200C, U+200D, U+2061–U+2064, U+3164, U+FFA0, selectores de variante), así que `factura.pdf\u{3164}.apk` no se marca; tampoco extensiones de documento con homoglifos (`.рdf` con р cirílica). Arreglo: recortar `General_Category = Cf` y los rellenos Hangul; valorar plegar confusables en `DOC_EXTS` | review-engine.md m1 | Plan 6 (endurecimiento del motor) |
+| REN-M1 | Minor — la regla de doble extensión no ve todas las formas de disfrazar un nombre | review-engine.md m1 | Plan 6 (adelantada a antes de la V1: 5CP-11) |
 | REN-M2 | Minor — `core/crates/korin-cli/src/main.rs:604-609`: `korin scan` sale con 1 (alguna ruta con riesgo) aunque otra sea `Incomplete`; el JSON lo lleva y `docs/formats.md:909` lo dice. Falta decirlo en el `USAGE` | review-engine.md m2 | Plan 6 (endurecimiento del motor) |
 | REN-M3 | Minor — `scan/archive.rs:1531`: la búsqueda de cabeceras locales en entradas anidadas no comprueba el plazo (la del nivel superior sí, `archive.rs:1270-1302`); es lineal y la acota el presupuesto de 512 MiB del recorrido | review-engine.md m3 | Plan 6 (endurecimiento del motor) |
 | REN-M4 | Minor — `core/crates/korin-cli/src/build.rs:824-833, 869-878`: los valores por defecto `--max-excluded-ratio 0.2` y `--max-skipped-ratio 0.5` no se han probado con las descargas actuales (miembros de los archivos de ESET y Talos, adblock de infinitytec). Si son demasiado estrictos, `lists.yml` deja de publicar (fallo seguro, pero las listas envejecen). Un sufijo público de dos etiquetas (`co.uk`) aún puede quitar hasta un 20 % de una fuente | review-engine.md m4 | titular: ensayo de `lists.yml` (`dry_run`) con el motor fusionado, antes de la primera publicación con `bootstrap` (docs/claves.md §1.11) |
 | REN-M5 | Minor — `core/fuzz/fuzz_targets/zip_walk.rs` y `axml.rs`: las comprobaciones Clean/Incomplete de `zip_walk` repiten `verdict_of` y no comprueban por sí solas que una entrada anidada de solo hash o con cabeceras locales dé `incomplete`; `axml` solo mira la geometría de atributos, no nombres ilegibles (`scan/axml.rs:908-912`) ni permisos que no son cadena | review-engine.md m5 | Plan 6 (fuzz, con GCO-M6) |
 | REN-M6 | Minor — `core/crates/korin-core/src/tunnel/events.rs:60-69`: `EventQueue::push` con la cola llena hace `position` más `VecDeque::remove`, O(1024) por evento; acotado y suficiente al ritmo de 1 Hz | review-engine.md m6 | Plan 6 (endurecimiento del motor) |
 | REN-M7 | Minor — pruebas de `android/` cambiadas en `b835df7` (respuestas falsas con la versión de una sola constante): no se compilaron (sin SDK) | review-engine.md m7 | titular: la PR a `main` espera a que `android.yml` las compile y pasen |
-| REN-L1 | Límite aceptado — `scan/file.rs` (`sniff`): brotli, zlib sin envoltorio y DMG quedan «otro» (párrafo de arriba) | review-engine.md / final-wave-engine-report.md «Remaining» | Plan 6 (endurecimiento del motor; solo si aparece una forma fiable de reconocerlos) |
+| REN-L1 | Límite aceptado — contenedores que el motor no reconoce (párrafo de arriba) | review-engine.md / final-wave-engine-report.md «Remaining» | Plan 6 (lo que dice el resultado se adelanta a antes de la V1: 5CP-10) |
 | RAC-M7 | Minor — `ui/settings/SettingsScreen.kt:49,88`: el texto de CRY-013 (DNS de salida en claro y «DNS privado: Automático») está solo en Ajustes; falta en el primer arranque del filtro, como pide A-I7. Los textos nuevos necesitan al abogado. La primera `v*` sigue bloqueada por `CRY-013` en `docs/release-gate.toml` hasta que esté | review-andc.md M7 | Plan 6 (texto del primer arranque, con CRY-013) |
-| RCI3-M1 | Minor — `scripts/plan_publish.py` (`stamp`, `check_sources`), `scripts/publish_lists.py` (paso 3), `.github/workflows/lists.yml` («previous manifest»): `build.out` está atado al manifiesto firmado por su línea `manifest-sha256`, pero no está firmado. Quien tenga escritura en el repositorio puede subir un `build.out` con la cabecera correcta y recuentos bajos (`entries=0`) y la siguiente ejecución dejaría pasar el desplome de una fuente. Ese permiso ya da control de los flujos de trabajo (puede cambiar `lists.yml`), así que no abre una vía nueva, pero sí mete un dato sin firmar en un control de publicación. Arreglo: que el trabajo `sign` firme también `build.out` (o su sha256) y «previous manifest» lo verifique, o que `korin` meta los recuentos por fuente en el manifiesto firmado. Documentado en `docs/claves.md` §1.6 punto 4 | rereview-ci-lane-3.md m1 (re-revisión 3 del carril de CI) | Plan 6 (con REN-M4) |
+| RCI3-M1 | Minor — firmar también `build.out` | rereview-ci-lane-3.md m1 (re-revisión 3 del carril de CI) | Plan 6 (con REN-M4) |
 
 ## 9. Límites declarados del tiempo real
 
-**Límite declarado (RT-L1, residuo de MODIFY):** el tiempo real decide cuándo mira un archivo por los avisos del
-núcleo (`CREATE`, `MODIFY`, el cierre). Escribir a través de una proyección de memoria compartida (`mmap`) no da
-ningún `MODIFY`. Una app que proyecta el archivo, lo deja abierto y escribe en él después del análisis no avisa:
-ese cambio solo lo lee la comprobación de cada 15 minutos. Si el archivo se creó y nunca se cerró ni dio `MODIFY`,
-es «sin escribir» y ni esa comprobación lo mira: solo la pasada completa semanal o manual
-(RT-L2). Al cerrarse, se mira. Va con los demás límites al titular en el cierre.
-
-**Límite declarado (RT-L2, nombres «sin escribir»):** un nombre con `CREATE` oído, sin `MODIFY`, sin cierre y con la
-vigilancia escuchando sin hueco está vacío según el núcleo y nadie lo mira: ni la vigilancia, ni los recorridos, ni
-las recuperaciones, ni la comprobación de cada 15 minutos. La pasada completa semanal o manual lo mira una vez por
-pasada; esa mirada puede dejarlo atascado a 0 bytes si la app que lo escribe lo hace después (R-106). Va con los
-demás límites al titular en el cierre.
-
-**Límite declarado (RT-L2b, nombres «sin confirmar» de más):** tras un hueco, cada nombre «sin escribir» pasa a «sin
-confirmar» y la vigilancia se muestra atrasada hasta que la comprobación de cada 15 minutos lo mira.
-Esa memoria guarda 4 096 nombres. Pasado ese número, el más antiguo sale (se cuenta y se registra), vuelve a
-ser un archivo cualquiera, deja de contar para «atrasada» y la siguiente recuperación que no es la de 15 minutos lo
-mira: una mirada más, acotada, que puede dejarlo atascado a 0 bytes si la app que lo escribe lo hace después (R-106).
-Es la misma clase que la salida de la memoria de nombres «sin escribir». Va con los demás
-límites al titular en el cierre.
-
-**Límite declarado (RT-L3, archivos vacíos que llegan por un movimiento):** un `MOVED_TO` oído marca el nombre de
-destino como «puede estar escrito», venga de donde venga (un renombrado mueve el hecho, no lo
-acaba; no se emparejan origen y destino por orden de entrega). Un archivo vacío que llegó por un renombrado o un
-movimiento (una descarga de 0 bytes, por ejemplo) recibe la fila de fallo de §19.1 cuando se lee vacío, hasta que
-una lectura encuentre bytes, o se oiga un `DELETE` o un `MOVED_FROM` de ese nombre. Es la misma clase que «truncado
-a vacío» (§33.2): una mala noticia que puede ser falsa. Va con los demás límites al titular en el cierre.
-
-**Límite declarado (RT-L4, nombres escritos que salen de la memoria acotada):** la memoria de nombres con `MODIFY` o
-`MOVED_TO` oído guarda 4 096. El que sale se guarda por su nombre (un resumen de 64 bits de la ruta con una clave
-secreta de cada proceso, HMAC-SHA256) en un conjunto de 65 536 nombres (2 MiB desde el
-primer nombre que sale hasta que acaba el proceso; eran 3 MiB antes de §37.3, que quitó los tramos por nombre). Una lectura vacía de ese nombre da la fila de fallo de §19.1, sea cual sea su fecha de
-cambio, hasta que se oiga un `DELETE` o un `MOVED_FROM` de ese nombre; un listado no lo acaba. Con la clave, dos
-nombres comparten resumen solo por azar. Pasado ese límite (unos 70 000 nombres escritos o movidos en la vida del
-proceso: 4 096 + 65 536), todo archivo leído vacío que EgtKorin no oyó crear da la fila de fallo («Análisis
-parcial»), sea cual sea su fecha de cambio, hasta que el proceso se reinicia (no se
-consulta la fecha del archivo ni el reloj). Una app
-puede provocarlo a propósito. Se cuenta y se registra (`pastNameBound`, en el registro a 1, 2, 4, 8… nombres, sin
-ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser falsa. Va con los demás límites al titular en el cierre.
-
-**Límite declarado (RT-L5, nombres que no son UTF-8, la decisión del proyecto, R-108):** en Android 14 y 15 un archivo cuyo
-nombre no es UTF-8 válido no se lee: ninguna lista de Java da sus bytes (`File.list` da otro nombre de apariencia
-válida y el flujo de directorio da U+FFFD), y abrir el nombre listado no llega al archivo. EgtKorin lo cuenta como
-«no leído» en cada listado (las recuperaciones, la comprobación de cada 15 minutos, los recorridos de la vigilancia y
-la pasada completa), nunca como «ya no está» ni como completo. Dos entradas con el mismo nombre en un listado cuentan
-un «no leído». **Acotado por la decisión del proyecto (el gemelo):** un nombre contado «no leído» o duplicado solo lo
-resuelve un listado de su carpeta que empezó después (una sola entrada que se abre, o ninguna); ningún evento lo
-resuelve, tampoco un `DELETE` o `MOVED_FROM` oído (puede ser el gemelo el que se fue), y cualquier evento sobre ese
-nombre pide una recuperación. La prueba «`DELETE` o `MOVED_FROM` oído» de §38.2 vale solo para un nombre que no está
-contado así. Una llegada que un solo archivo no explica es una pérdida y lanza una recuperación: un `CREATE` sobre un
-nombre que, por lo oído, ya tiene archivo (sin `DELETE` ni `MOVED_FROM` desde entonces), o un `CREATE` o `MOVED_TO`
-cuya primera mirada encuentra el archivo que la fila guardada ya describe (mismo dispositivo e inodo).
-
-**El límite, dicho por su efecto (RT-L5 y R-108):** en Android 14 y 15, una app que crea a
-propósito dos entradas cuyo nombre el sistema entrega como uno solo puede mantener «Tiempo real» mostrado hasta
-15 minutos (el siguiente listado) mientras una de ellas está sin leer; ningún archivo se da por limpio por ello.
-Formas conocidas (todas fallan hacia «Tiempo real» hasta el siguiente listado; puede haber otras, el límite es el
-efecto y no esta lista):
-1. el archivo ilegible llega con un renombrado y la app sustituye su propio gemelo en el mismo instante (decisión del proyecto);
-2. el archivo ilegible se crea con un `CREATE` (no un renombrado) sobre un nombre sin archivo oído (el gemelo no se
-   oyó, o se oyó su `DELETE`) y un gemelo con otro inodo entra por renombrado dentro de la espera del debounce;
-3. el gemelo no se oyó llegar y aún no tiene fila (los primeros segundos de una carpeta recién vigilada): no hay con
-   qué comparar la primera mirada;
-4. un nombre oído salió de los 4 096 que se guardan y no tiene fila.
-
-Las formas 2 a 4 las halló la revisión (`review-lane1-fr40.md`, m-3). El estrechamiento barato (que un listado marque
-nombres en `Arrivals`) **no se adopta**: sacaría nombres oídos de los 4 096 guardados. Leer los nombres por sus bytes
-(puerta del Plan 6) acaba con la clase entera. El titular acepta o rechaza el límite en el cierre, como todos.
-
-Una vez contado como «no leído» (en el siguiente listado, como mucho 15 minutos después), y mientras siga ahí,
-Archivos lee parcial y no muestra «Tiempo real»; cualquier app puede provocarlo (adenda F4 del abogado, M-5). En
-Android 16 y posteriores el montaje rechaza crear ese nombre. Leer esos archivos por sus bytes (nativo) sigue siendo
-una puerta de publicación del Plan 6, con un texto que nombre la carpeta. La compilación de depuración no puede
-usarse en un móvil 14/15 con ese nombre en una carpeta vigilada: CheckJNI aborta en el hilo de `FileObserver` del
-propio sistema (fallo de la plataforma, no de EgtKorin). Va con los demás límites al titular en el cierre.
-
-**Límite declarado (RT-L6, los primeros instantes de una carpeta nueva):** un archivo creado
-en una carpeta nueva antes de que su observador empiece (entre el `CREATE` de la carpeta y su observador; la traza
-`rt8 watch observer_started` da cuánto tarda en cada versión) no se oye crear: se mira X después del último cambio de
-su carpeta, y si se escribe por primera vez más de 3 s después de crearse, esa mirada lo lee una vez vacío. En la
-ejecución 1ea358e, 4 de 4 no se congelaron, y la detección siguió en pie: el `MODIFY` se oyó y el archivo se leyó
-entero. En una carpeta ya vigilada y con más de X de antigüedad no hay mirada antes del primer `MODIFY` (lo juzga la
-fila `held-empty` de la matriz). Va con los demás límites al titular en el cierre.
+Los límites del tiempo real (RT-L1 a RT-L6, con RT-L2b) y R-116 están en `docs/android.md` («Límites declarados del
+Plan 5b»), con su efecto, su aceptación y su puerta. Leer los nombres por sus bytes sigue siendo puerta de
+publicación del Plan 6.
 
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
-| RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos, o solo la pasada completa si el archivo nunca se cerró | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
-| RT-L2 | Límite declarado — `files/LookGate.kt` (`mayLookAgain`) y `files/FullScanWalker.kt`: un nombre «sin escribir» solo lo mira la pasada completa semanal o manual, una vez por pasada | la decisión del proyecto (m-4) | titular: en el cierre del 5b, con los demás límites |
-| RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | la decisión del proyecto (m-2) | titular: en el cierre del 5b, con los demás límites |
-| RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
-| RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
-| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y, una vez contado (en el siguiente listado, como mucho 15 min después) y mientras siga ahí, Archivos lee parcial (M-5); leerlo por bytes es puerta del Plan 6. `files/Arrivals.kt` (§40.1): un nombre contado así solo lo resuelve un listado. Límite por su efecto (§41.2 m-3): una app que crea a propósito dos entradas cuyo nombre el sistema entrega como uno puede mantener «Tiempo real» mostrado hasta 15 min (el siguiente listado) mientras una está sin leer; ningún archivo se da por limpio; cuatro formas conocidas listadas arriba; el estrechamiento por `Arrivals` no se adopta | la decisión del proyecto (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
-| RT-L6 | Límite declarado — `files/FileWatcher.kt` (`queueNewFolder`, `newFolder`, `deferred`): un archivo creado en una carpeta nueva antes de que empiece su observador y escrito por primera vez más de 3 s después se mira una vez vacío; en una carpeta vigilada y con más de X no hay mirada antes de su primer `MODIFY` (fila `held-empty`) | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
+| RT-L1 | Límite declarado — `docs/android.md`, límite 1 | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
+| RT-L2 | Límite declarado — `docs/android.md`, límite 2 | la decisión del proyecto (m-4) | titular: en el cierre del 5b, con los demás límites |
+| RT-L2b | Límite declarado — `docs/android.md`, límite 3 | la decisión del proyecto (m-2) | titular: en el cierre del 5b, con los demás límites |
+| RT-L3 | Límite declarado — `docs/android.md`, límite 4 | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
+| RT-L4 | Límite declarado — `docs/android.md`, límite 5 | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
+| RT-L5 | Límite declarado — `docs/android.md`, límites 6 y 7 | la decisión del proyecto (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
+| RT-L6 | Límite declarado — `docs/android.md`, límite 8 | la decisión del proyecto | titular: en el cierre del 5b, con los demás límites |
 | R-116 | Límite declarado — `files/FileWatchService.kt`: si Android cierra EgtKorin, nada vigila Descargas hasta que Android vuelve a arrancar el servicio (segundos; una vez en la CI, API 35, no volvió en 180 s, sin reproducir); mientras tanto «Revisando los archivos nuevos de Descargas» puede seguir a la vista. Texto en `docs/android.md` (vigilancia) | adenda F4 del abogado M-6; registro R-116 | titular: en el cierre del 5b, con los demás límites |
 
 ## 10. Aparcado en la ronda de cierre

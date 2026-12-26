@@ -1491,8 +1491,8 @@ pub fn is_mixed_script(label: &str) -> bool;
 ```
 La tabla entra con `include_str!` y se analiza una vez (`std::sync::LazyLock`); nada se descarga. No hay datos de
 normalización (no se añade crate): `skeleton` primero pliega con una tabla propia las letras latinas con diacrítico
-de U+00C0–U+017F a su base, y después aplica el prototipo de `confusables.txt`; la limitación (otros diacríticos no se
-pliegan) se documenta. `script_of` es una tabla propia de rangos de bloques (datos de hecho, no `Scripts.txt`, que
+de U+00C0–U+017F a su base, y después aplica el prototipo de `confusables.txt`; la tabla no
+pliega todas las letras parecidas, y se documenta. `script_of` es una tabla propia de rangos de bloques (datos de hecho, no `Scripts.txt`, que
 necesitaría otra excepción). Mezcla: ≥ 2 clases distintas de `Common`, salvo las combinaciones permitidas de UTS #39
 «Highly Restrictive» (`{Latin, Han, Hiragana, Katakana}`, `{Latin, Han, Bopomofo}`, `{Latin, Han, Hangul}` y sus
 subconjuntos); `Other` mezclado con cualquier otra clase es mezcla.

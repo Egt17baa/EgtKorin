@@ -516,8 +516,8 @@ class FalsePositiveRunbook(unittest.TestCase):
         self.assertIn("Interaction limits", self.text)
         for flood in ("`existing_users`", "409", "no puede abrir avisos, comentar, reaccionar ni editar"):
             self.assertIn(flood, self.flat)
-        self.assertIn("el dueño de una web peligrosa puede sacarla de las listas con una reclamación formal de verdad",
-                      self.flat)
+        self.assertIn("una reclamación formal puede sacar un dominio de las listas mientras se estudia, también si al "
+                      "final no tiene razón", self.flat)
 
     def test_fp_runbook_has_counsels_formal_claim_definition(self):
         self.assertIn(COUNSEL_FORMAL_CLAIM, self.flat)

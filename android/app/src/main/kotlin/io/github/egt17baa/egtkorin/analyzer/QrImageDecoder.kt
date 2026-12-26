@@ -59,10 +59,9 @@ object QrReply {
  *   read, finder patterns found in either pass ⇒ [QrReply.UNREADABLE] too: [QrReply.NONE] only when neither pass
  *   found any. Otherwise the distinct texts of **both** passes are counted: one ⇒ [QrReply.TEXT], more ⇒
  *   [QrReply.SEVERAL] (never guessed).
- * - What stays unseen (docs/android.md, «QR de una imagen»): next to a code that is read, a second one whose finder
- *   patterns ZXing does not find, or finds but cannot sample into a grid (the detector drops those without a trace,
- *   which is also why a pass with patterns and no symbol does not override a text the other pass read), still gives
- *   the first one's text; Micro QR and rMQR are not read (ZXing has neither).
+ * - The result speaks of the codes that were read, not of all that the image has (docs/android.md, «QR de una
+ *   imagen»). A pass with patterns and no symbol does not override a text the other pass read. Micro QR and rMQR are
+ *   not read.
  * - The clock is read after each pass: the deadline reached after the first, or before the second ends ⇒
  *   [QrReply.TIMED_OUT], never the first pass's text alone.
  * - Any exception, and any [OutOfMemoryError], ⇒ [QrReply.UNREADABLE]: nothing here throws.

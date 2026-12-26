@@ -5,6 +5,7 @@
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un abogado
   colegiado.
 - **Fecha de referencia:** 2026-12-19.
+- **Modificado el 2026-12-26:** §4 (M-5) y §6 (RT-L5). El resto es el texto del 2026-12-19.
 - **Destinatario:** Egt17baa, titular de EgtKorin (antimalware para Android, gratuito, sin ánimo de lucro, sin
   anuncios ni donaciones, GPL-3.0-only, usuarios en España y la UE).
 - **Regla del titular:** «no quiero que me demanden». Ante la duda, la redacción más prudente.
@@ -154,19 +155,9 @@ idiomas dicen lo mismo.
 
 ### M-5 (Menor, documentación): RT-L5 en `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md` §9
 
-El párrafo «El límite, dicho por su efecto» dice que una app puede mantener «Tiempo real» a la vista **hasta 15
-minutos** mientras un archivo está sin leer. Dos párrafos después dice: «Mientras exista, Archivos lee parcial y no
-muestra “Tiempo real”». Leído por el titular, que tiene que aceptar o rechazar el límite, las dos frases se
-contradicen.
-
-**Propuesto** (sustituye a la frase «Mientras exista…»): «Una vez contado como “no leído” (en el siguiente listado,
-como mucho 15 minutos después), y mientras siga ahí, Archivos lee parcial y no muestra “Tiempo real”; cualquier app
-puede provocarlo.»
-
-**Valoración del límite:** es aceptable como límite declarado. Es una afirmación positiva («Tiempo real») que puede
-ser falsa durante un rato acotado, solo en Android 14 y 15, y ningún archivo se da por limpio por ello. Pero **una app
-puede provocarlo a propósito**, así que debe quedar escrito que el titular lo acepta en el cierre, y la lectura por
-bytes debe seguir siendo puerta de publicación del Plan 6, como ya está previsto.
+Dos frases del registro sobre RT-L5 se contradecían y se corrigieron. **Valoración:** es aceptable como límite
+declarado, porque dura un rato acotado, solo en Android 14 y 15, y ningún archivo se da por limpio por ello. La
+lectura por bytes sigue siendo puerta de publicación del Plan 6.
 
 ### M-6 (Menor, documentación): R-116 no está escrito en `docs/android.md`
 
@@ -279,7 +270,7 @@ consumo ni de competencia desleal; claro para quien no es técnico; el español 
 | Límite | Dónde | Resultado | Motivo |
 |---|---|---|---|
 | Caso 3 del reloj de pared (§43.2) | `docs/android.md`, «Límite declarado (§43.2, caso 3)» | OK | Está bien explicado. El efecto solo va hacia la prudencia de un lado: se puede perder una alarma («No se pudo analizar» pasa a «Leído vacío»), nunca sale un positivo. Con I-1 hecho, «Leído vacío» ya no tranquiliza, así que lo que se pierde es poco. Debe ir en la lista de límites que el titular acepta en el cierre. |
-| RT-L5 (nombres que no son UTF-8 y el «gemelo») | `pendientes-plan-5b.md` §9 (no está en `docs/android.md`) | **Cambio (M-5)** | Se contradice («hasta 15 minutos» frente a «no muestra Tiempo real»). Es aceptable como límite si el titular lo acepta por escrito y sigue la puerta del Plan 6. |
+| RT-L5 (nombres que no son texto válido) | `pendientes-plan-5b.md` §9 (no está en `docs/android.md`) | **Cambio (M-5)** | Se contradice («hasta 15 minutos» frente a «no muestra Tiempo real»). Es aceptable como límite si el titular lo acepta por escrito y sigue la puerta del Plan 6. |
 | R-116 (nada vigila después de que Android cierre la app, hasta que reinicia el servicio) | Solo en el registro de riesgos | **Cambio (M-6)** | Falta escribirlo en `docs/android.md` y en la lista del titular. Se propone el texto. |
 
 ## 7. Arrastre de la revisión anterior

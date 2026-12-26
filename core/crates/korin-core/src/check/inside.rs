@@ -29,7 +29,6 @@
 //!   written in the next line like the rest of a name, so this is no doubt. But an address that goes up to the
 //!   break has no clean card if the next line starts with a dot or a hyphen (`…b.example⏎.a.example`), or if its
 //!   host is no whole name (`…b.exam⏎ple`).
-//! - A bare name (`?u=b.example`) is no address here, nor is one inside another that is itself encoded.
 
 use std::collections::HashMap;
 

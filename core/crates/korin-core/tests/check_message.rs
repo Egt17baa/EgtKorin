@@ -1761,8 +1761,7 @@ fn inverted_marks_still_end_the_sentence() {
     assert_eq!(ask(&report, "otra.test"), None);
 }
 
-/// One single word between exclamation marks is no exception: shops write it too («tu cupón
-/// ¡caduca! hoy», «sin ¡aduanas!»), so «Su paquete ¡retenido!» is not seen (a written limit).
+/// One single word between exclamation marks is no exception: shops write it too.
 #[test]
 fn one_word_between_exclamation_marks_ends_the_sentence() {
     for text in [
@@ -1929,8 +1928,7 @@ fn money_asks_for_a_reduced_amount() {
     }
 }
 
-/// Written limits (`docs/formats.md`): a town hall that orders to pay the reduced amount gets the
-/// caution, and the messages whose words are those of a true notice get nothing from their words.
+/// The words of a true notice are no signal; a town hall that orders to pay the reduced amount gets the caution.
 #[test]
 fn messages_told_apart_by_nothing_in_their_words() {
     for text in [
@@ -1975,9 +1973,7 @@ fn a_card_of_any_kind_is_an_account() {
     }
 }
 
-/// A hangul filler shows as blank: between two words it separates them like a space, so it never
-/// joins them into one word that matches nothing. Inside a word it splits the word too: a limit
-/// for list R (formats.md), never a joined pair.
+/// A hangul filler shows as blank: it separates like a space, never a joined pair.
 #[test]
 fn hangul_filler_separates_words() {
     for f in HANGUL_FILLERS {
@@ -2004,7 +2000,7 @@ fn hangul_filler_separates_words() {
             "Paquetix",
             "{text:?}"
         );
-        // The limit: inside a word it splits it.
+        // Inside a word too.
         let report = check_default(&format!("Su paq{f}uete está retenido https://otra.test/x"));
         assert_eq!(ask(&report, "otra.test"), None, "{f:?}");
     }

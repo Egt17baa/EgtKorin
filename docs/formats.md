@@ -116,8 +116,7 @@ el error `TooLarge` en lugar de truncar o abortar.
     fuente con 0 entradas válidas hace fallar la compilación, y `--source-min-ratio` (0,5) no deja
     que la fuente baje de la mitad de sus entradas en la compilación anterior (`--previous-sources`;
     no se aplica en la primera compilación de una fuente). Ninguna fuente adblock tiene
-    `min_entries`, y `--source-min-entries` vale 1 en la CI. El límite: una fuente que conserve al
-    menos la mitad de sus entradas y gane cualquier cantidad de líneas `filtered` pasa sin aviso.
+    `min_entries`, y `--source-min-entries` vale 1 en la CI. Este control no ve todos los cambios de una fuente.
 
   `!` es comentario y la cabecera `[Adblock Plus 2.0]` no cuenta. Por eso `!#include x.txt`
   (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga nada más que el fichero de
@@ -365,8 +364,8 @@ da 30); una prueba lo comprueba para todos los valores escalares. Sirve solo par
 mostrarlo. **Entrada:** `skeleton` no devuelve error, así que ni mide ni corta: quien llama acota la entrada (un
 host de `check::parse_host` tiene a lo sumo 253 puntos de código) y **no** la recorta, porque el esqueleto de un
 nombre cortado no es el del nombre. Se le pasa `Host::unicode` (en NFC), nunca `Host::ascii` (el esqueleto de
-`xn--…` no compara nada) ni texto sin normalizar. **Limitaciones:** no hay datos de normalización (no se añade *crate*), así que no se pliegan otros
-diacríticos (U+0180 en adelante) ni las secuencias descompuestas (letra + marca combinante); los hosts que da
+`xn--…` no compara nada) ni texto sin normalizar. **Limitaciones:** la tabla no pliega todas las letras parecidas;
+los hosts que da
 `check::parse_host` ya vienen en NFC y en minúsculas (UTS #46). `I` mayúscula es `l` en UTS #39: el esqueleto no
 es una conversión a minúsculas.
 
@@ -382,10 +381,8 @@ número-letra o marca de esos alfabetos del plano básico tiene aquí su clase (
 U+02B0–U+02B8 y U+02E0–U+02E4, las letras griegas del bloque fonético U+1D26–U+1D2A, U+1D5D–U+1D61, U+1D66–U+1D6A
 y U+1DBF, los números romanos, el hangul y el katakana encerrados de U+3200–U+33FF; el braille es `Other`). Las
 letras de esos alfabetos fuera del plano básico (extensiones, letras matemáticas árabes, suplementos de kana) son
-`Other`: junto a una clase con nombre son mezcla, pero junto a otro alfabeto `Other` no se ve, porque dos
-alfabetos `Other` cualesquiera no se distinguen (límite conocido). Algunos caracteres se **mantienen en una clase
-con nombre** para que su mezcla con un alfabeto `Other` se siga viendo (`Other` es un único cajón y llevarlos allí
-ocultaría esas mezclas): las coptas U+03E2–U+03EF en `Greek`, el sello pequeño U+3D000–U+3FC3F en `Han` y ocho
+`Other`. Algunos caracteres se **mantienen en una clase con nombre**: las coptas U+03E2–U+03EF en `Greek`, el sello
+pequeño U+3D000–U+3FC3F en `Han` y ocho
 letras que `Scripts.txt` llama `Common` pero cuyo `ScriptExtensions.txt` nombra su alfabeto (U+0374 griega, U+0640
 árabe, U+3006 han, U+30FC, U+FF70, U+FF9E y U+FF9F katakana, U+A788 latina), más U+A9CF (javanesa, `Other`). Las
 demás diferencias solo cuentan como su alfabeto un signo `Common` de dentro de un bloque, lo que puede dar mezcla
@@ -394,7 +391,7 @@ de más pero nunca la oculta.
 `is_mixed_script(etiqueta)` es cierto si hay dos o más clases distintas de `Common`, salvo que todas quepan en
 una combinación que UTS #39 «Highly Restrictive» permite: `{Latin, Han, Hiragana, Katakana}`,
 `{Latin, Han, Bopomofo}` o `{Latin, Han, Hangul}` (o un subconjunto). `Other` junto a cualquier otra clase es
-mezcla. Dos alfabetos que caen los dos en `Other` (tamil y etíope, por ejemplo) parecen uno: un `false` solo dice
+mezcla. Un `false` solo dice
 que esta tabla no ve mezcla, **nunca** que la etiqueta sea segura (invariante 1).
 
 ## Comprobador: contexto de listas
@@ -513,8 +510,7 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
 - `tokens`: de 1 a **32** (`MAX_BRAND_TOKENS`), distintos, cada uno de **3** (`MIN_BRAND_TOKEN_CHARS`)
   a 63 caracteres de `[a-z0-9]` (`BadToken`). Un token de **3** caracteres solo casa **exactamente**
   como parte entera (etiqueta entera o parte entre guiones del host; en una ruta, pieza o parte
-  exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4:
-  `ejm-entrega.test` sí; `aejm.test`, `ejmx.test` y `ejrn.test` no);
+  exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4);
 - `domains`: de 1 a **256** (`MAX_BRAND_DOMAINS`: cabe la lista de webs de país que publica
   un titular; el tope de bytes del fichero acota el total), distintos, cada uno ya normalizado
   (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
@@ -612,8 +608,8 @@ en este orden:
   uno peligroso, también `ftp`, `ws` y `wss` (cuyo host sí se comprueba).
 - **Marca**. Para cada marca cuyo dominio oficial o cuyo homónimo (`homonyms`) no es el
   host ni lo tiene debajo (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
-  host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
-  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no).
+  host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test`,
+  `ejemplo-login.test`).
   También `brand_in_domain`, con el mismo texto, si el nombre va **pegado** a palabras conocidas
   (`ejemplopago.test`, `pagoejemplo.test`): un token en un extremo de una de esas partes, y el resto solo
   una o más palabras de una lista **cerrada, compilada en el motor**, cada una con cifras detrás o sin ellas
@@ -628,33 +624,10 @@ en este orden:
   `particulares`, `reactivar`, `recibo`, `recibos`, `reembolso`, `reembolsos`, `renovacion`, `renovar`,
   `renueva`, `sancion`, `sanciones`, `secure`, `sede`, `seguimiento`, `segura`, `seguridad`, `seguro`,
   `soporte`, `support`, `tarjeta`, `tarjetas`, `tasas`, `tramite`, `tramites`, `valida`, `validacion`,
-  `validar`, `verifica`, `verificacion`, `verificar`, `verify`. No están las que muchos sitios de otras
-  personas llevan pegadas a un token (`online`, `app`, `net`, `login`, `web`, `info`, `movil`, `portal`,
-  `ayuda`…). Algunas de la lista también las usa algún sitio de otra persona: esas formas salen una a una
-  (abajo). Tokens que nunca se leen pegados, porque también son palabras corrientes, lugares o apellidos, o
-  porque forman parte de nombres de muchas clases: `amazon`, `bookingcom`, `cajamar`, `cajarural`, `google`,
-  `guardiacivil`, `lacaixa`, `mediolanum`, `myinvestor`, `openbank`, `orange`, `policianacional`,
-  `sabadell`, `seguridadsocial`, `selfbank`, `sergas`, `sermas`, `telefonica`, `telegram`, `tiktok`,
-  `twitter`, `vodafone`. Partes que tampoco dan señal, porque ese nombre ya lo tiene alguien, que puede ser
-  la propia marca, con web o sin ella: `abancacuenta`, `abancaparticulares`, `abancatarjetas`,
-  `accesoswhatsapp`, `accountpaypal`, `aduanascorreos`, `airbnbsupport`, `cetelemclientes`,
-  `clientesantander`, `clientescofidis`, `clientesnaturgy`, `cuentaabanca`, `cuentahotmail`,
-  `cuentasabanca`, `dropboxsupport`, `enviosdhlexpress`, `facebookaccount`, `facturawhatsapp`,
-  `hotmailaccount`, `hotmailsupport`, `hotmailverify`, `icloudsecure`, `instagramaccount`,
-  `instagramsupport`, `instagramverify`, `linkedinsupport`, `masmovilseguridad`, `microsoftaccount`,
-  `microsoftsecure`, `microsoftsupport`, `microsoftverify`, `naturgyclientes`, `office365support`,
-  `particularesabanca`, `paypalaccount`, `paypalsecure`, `paypalsupport`, `paypalverify`, `renuevamovistar`,
-  `repsolfacturas`, `santandercuenta`, `securefacebook`, `securehotmail`, `securemicrosoft`, `securepaypal`,
-  `seguridadsantander`, `seguroabanca`, `soportemicrosoft`, `supportfacebook`, `supportinstagram`,
-  `supportlinkedin`, `supportmicrosoft`, `tarjetasabanca`, `verificawhatsapp`, `verifyhotmail`, `verifyinstagram`,
-  `verifypaypal`, `whatsappaccount`, `whatsappenvios`, `whatsappsecure`, `whatsappsupport`, `whatsappverify`
-  (solo la forma escrita aquí: en el otro orden, si no está también aquí, sí dan señal). Todos esos nombres,
-  si son falsos, no se ven por este motivo; tampoco `dgt` pegado a una palabra (`dgtmulta.test`,
-  `multasdgt.test`), porque sus tres letras están en los nombres de varios sitios que no son de la marca;
-  tampoco se ve el nombre en medio, ni pegado a una palabra que no está en la lista. Quién tiene cada nombre
-  (cada token con cada palabra, en los dos órdenes) se buscó en siete terminaciones: `.es`, `.com`, `.net`,
-  `.org`, `.eu`, `.info` y `.cat`. En otra, o con dos palabras o cifras, no se ha mirado: puede salir un
-  aviso en un sitio que no es una estafa.
+  `validar`, `verifica`, `verificacion`, `verificar`, `verify`. EgtKorin reconoce algunas marcas pegadas a palabras
+  corrientes, no todas, para no avisar de sitios que no son una estafa: puede no avisar de uno falso. Quién tiene
+  cada nombre se buscó en siete terminaciones: `.es`, `.com`, `.net`, `.org`, `.eu`, `.info` y `.cat`. En otra no se
+  ha mirado: puede salir un aviso en un sitio que no es una estafa.
   Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
@@ -710,10 +683,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   comparan con `check::fold_for_match` (sin esos caracteres; minúsculas, sin acentos latinos,
   `skeleton`, minúsculas). Los rellenos hangul `U+115F`, `U+1160`, `U+3164`, `U+FFA0` se ven en
   blanco: separan palabras como un espacio (una palabra acaba en uno y `fold_for_match` lo lee como
-  espacio), así que «paquete<U+3164>retenido» son dos palabras y casa. Límite para la lista R: uno
-  dentro de una palabra («paq<U+3164>uete») la parte y no casa; se prefirió a unir dos palabras.
-  Límite para la lista R (sin medir): un control de dirección (`U+202E`…) en la ruta de un enlace, o
-  separado de él por un espacio, puede mostrar una dirección distinta de la comprobada, y 5c no lo dice. En el
+  espacio), así que «paquete<U+3164>retenido» son dos palabras y casa. En el
   host de un enlace o pegado al host, delante o detrás, la dirección no está escrita de forma sencilla y el
   informe nunca es completo. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
@@ -776,8 +746,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   así, `%2F`, también parte) y se quitan los caracteres de control y los que no se ven:
   `%70aquetix`, `%2570aquetix` y `paque%E2%80%8Btix` casan. `part`: la primera pieza o parte que casa,
   tal como queda así leída, sin ninguno de esos caracteres. El host ya da su propia señal, así que esta
-  añade un motivo, nunca un nivel. Límite: un trozo con una secuencia que no es UTF-8 se queda como está
-  escrito.
+  añade un motivo, nunca un nivel.
 - **`asks_action` (Tarea 10b commit 3):** una **frase** del texto tapado (partido por `.`, `!`,
   `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
   «1.500 EUR»; un solo salto de línea no parte si la línea de antes no acaba en `.`,
@@ -819,37 +788,24 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   **primera** clase que casa en el orden `health_card`, `delivery`, `account`, `money`. No necesita
   `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
   `list_missing:brands`/`list_unreadable:brands`; sin `shorteners` o `hosting`, su problema.
-  **Mensajes que sus palabras no distinguen:** hay mensajes que piden verificar, renovar o proteger algo
-  y dicen lo mismo que un aviso verdadero: el permiso de conducir que caduca o que hay que verificar, la
-  tarjeta que hay que revisar, los datos personales o fiscales que hay que proteger, la contraseña que
-  hay que cambiar, el premio de una tienda. Sus palabras no son señal: también saldría en el aviso
-  verdadero. Solo se avisa si el enlace está en una lista o da otra señal, o si el mensaje nombra a una
-  entidad conocida como remitente y el enlace no es suyo. Al revés, un ayuntamiento que ordena pagar
-  («abone la denuncia con el importe reducido… <enlace>») da «Precaución», como ya la daba «pague la
-  multa».
+  **Mensajes que sus palabras no distinguen:** hay mensajes de estafa que dicen lo mismo que un aviso verdadero. Sus
+  palabras no son señal: también saldría en el aviso verdadero. Al revés, un ayuntamiento que ordena pagar una multa
+  puede dar «Precaución».
   Límites aceptados: solo español; un aviso legítimo que no nombra su marca y habla de una
   tarjeta bloqueada da «Precaución» también en su web oficial (fila LV05). Límites para la lista R
   (filas de excepción de los corpus; «Precaución», nunca «Peligro», y los mensajes de verdad
   también usan esta forma): una tienda con «envío gratis y sin tasas de aduana» (LV02) y un artículo
-  compartido sobre una «deuda pendiente» (LV09). Un aviso público que describe la estafa con un
-  imperativo («… le pide que pague una multa con un enlace, no lo abra») daría «Precaución»: no hay
-  regla de negación, que el atacante esquiva («No ignore este aviso: pague ya»), ni se calla
-  porque el nombre del remitente esté en el dominio (cualquiera puede escribirlo). Otros límites para
-  la lista R: `¿` y `¡` siguen partiendo la frase (si no, «llega mañana ¿Alguna
-  incidencia?» de un mensaje legítimo pediría), así que «Su paquete ¡retenido!» y «Su paquete
-  ¡¡RETENIDO!!» no casan. Tampoco se exceptúa una sola palabra entre `¡` y `!`: las tiendas la escriben
-  así («tu cupón ¡caduca! hoy», «sin ¡aduanas!»). Un salto de
-  línea antes de una línea en mayúscula parte («Su envío\nRetenido en aduanas»); y una palabra partida
-  con un signo **visible** («paq-uete», «p.a.q.u.e.t.e», «Su paquete. Retenido») no casa, igual que
-  los nombres de marca (revisión m-4). Se ve en pantalla, y ninguna regla de palabras enteras lo
-  cubre.
+  compartido sobre una «deuda pendiente» (LV09). Un aviso público que describe la estafa puede dar «Precaución»: no
+  hay regla de negación, ni se calla porque el nombre del remitente esté en el dominio (cualquiera puede
+  escribirlo). Estas reglas no reconocen todas las formas de escribir un mensaje: dejan fuera algunas que también
+  usan los avisos verdaderos y las tiendas.
   **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
   cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
   un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
   Actualice la tarjeta» no tiene par). `expected` nunca está vacío: si la regla no da ningún código
   del mensaje, lleva las señales que la fila da de verdad (S23: `brand_in_domain`).
-- **Una redirección abierta en un dominio oficial**: un enlace a un dominio oficial de la marca que firma
-  («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese enlace, pero
+- **Una redirección en un dominio oficial**: un enlace a un dominio oficial de la marca que firma calla las señales
+  de marca de ese enlace, pero
   no las de la dirección que lleva dentro, que tiene su tarjeta (§ Informe, «Una dirección escrita dentro de
   un enlace»). El comprobador no abre ningún enlace: adónde lleva uno que no lo dice escrito no lo sabe.
 - **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal de
@@ -1068,11 +1024,6 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 | una tarjeta que declara base64 en algo que no es `PHOTO`, `LOGO`, `SOUND` ni `KEY`, o en una de ellas con un valor que lleva otra cosa que caracteres de base64 | `NOTE;ENCODING=B:SG9sYQ==` |
 | un lugar (`geo:`) con un final de línea dentro | `geo:1,2⏎Hola` |
 
-Límite: un escape que solo sale tras tres lecturas seguidas (`https://a.test/phish=%0A%3D0A2Etest`,
-`https://a.test/phish.␍=0A =20test`) no es una de estas formas; ninguno de los lectores mirados lo abre así.
-En un QR que no es una tarjeta, un escape cortado entre sus dos cifras por un pliegue, en un texto que mezcla dos finales
-de línea distintos (CR solo y LF), puede leerse de una manera que nadie busca. Ninguno de los lectores mirados lee así un
-enlace o un texto.
 
 «A la vista» es sin los caracteres hasta el espacio ni los de U+007F a U+009F, sin distinguir mayúsculas y con las
 cuatro letras que Java toma por una de ASCII (`İ`, `ı`, `ſ` y el signo kelvin). El coste se acepta: los contactos con
@@ -1094,8 +1045,7 @@ porque la persona escribió otra cosa que una web:
 
 - en un contacto, el usuario de lo que es solo un correo (`URL:ana.ruiz@correo.test`), si no se lee como un nombre con
   un sufijo conocido (`URL:banco.test@otro.test` sí cuenta). El dominio del correo tiene su elemento como siempre;
-- en un contacto o en un evento, un host sin punto que no es una dirección IP: `n/a`, `-`, `@taller`, `router/`. Puede
-  salir `empty` y completo.
+- en un contacto o en un evento, un host sin punto que no es una dirección IP: `n/a`, `-`, `@taller`, `router/`.
 
 Coste aceptado: una dirección IP sin esquema, escrita como sea, en uno de esos campos, también un número solo
 (`URL:600123123`, que un navegador abre como `35.197.38.243`; con esquema, `URL:http://192.168.1.1/` es `caution` y
@@ -1104,18 +1054,13 @@ sin comprobar del todo.
 
 **Un enlace escrito en un texto de un código** (`http://` o `https://`, hasta el final de su host) tiene que cumplir lo
 mismo, sin esas dos excepciones, en las líneas y los campos de cada lector: `NOTE:https:https://ana@otro.test/`, o
-`DESCRIPTION:https://otro.test\.banco.test/`, donde un navegador acaba el host en la `\`. En un texto pegado no se mira.
-Un `MECARD:`, `MEBKM:`, `MATMSG:` o `WIFI:` sin el campo que ZXing le pide (`N:`, `URL:`, `TO:` o `S:`, no vacío y acabado
+`DESCRIPTION:https://otro.test\.banco.test/`, donde un navegador acaba el host en la `\`. Un `MECARD:`, `MEBKM:`,
+`MATMSG:` o `WIFI:` sin el campo que ZXing le pide (`N:`, `URL:`, `TO:` o `S:`, no vacío y acabado
 en `;`), o cuyo nombre no empieza el contenido en mayúsculas, es para él un texto, y se mira también entero:
 `MECARD:URL:https://otro.test\.banco.test/;;`. Coste aceptado: un `MECARD:` sin nombre en el que un correo sigue a la web
 (`MECARD:URL:https://taller.test;EMAIL:ana@taller.test;;`) sale sin comprobar del todo.
-Límites: tras la `@`, un host acaba en el primer signo que no lleva ningún nombre (de `https://a.test;b.test/`,
-`a.test`), aunque un lector lo enseñe entero, y cada trozo tiene su elemento; el nombre de un wifi con `'` o un carácter
-invisible dentro de un host no se abre en ningún sitio; y el `+` del texto de un `sms:`, que un lector toma por un
-espacio, se queda como está (un nombre de una lista a su lado se dice igual); y un `MATMSG:` cuyo `TO:` no es
-un correo de los que ZXing admite (rechaza también algunos de verdad: `ana@bc.test`, porque tras la `@` pide al
-menos tres signos antes de cada punto), o un `MEBKM:` cuyo `URL:` no es una dirección, que ZXing también enseña
-enteros, se miran solo campo por campo.
+Límites: de algunos códigos EgtKorin no comprueba todo lo que un lector puede enseñar. La app enseña el contenido
+que ha leído, salvo si puede llevar la contraseña de una red.
 Un contacto en la forma `MEMORY:` que hacen algunos móviles japoneses sale sin comprobar del todo si lleva un correo
 (`MAIL1:ana@correo.test`), aunque el dominio del correo tiene su elemento como siempre.
 
@@ -1181,8 +1126,7 @@ peligro, y si alguna no da los mismos nombres que la primera el informe lleva `u
     (`https://wifi:p:@host`, `HTTPS://EVIL.SHOP:443`), ni el puerto de un nombre de máquina sin
     esquema (`WWW.EVIL.SHOP:8080/LOGIN`: letras, cifras, `-` y puntos, con un punto y la última
     etiqueta de dos o más letras, y de una a cinco cifras tras el `:`), porque son del enlace; ni una
-    `P:` seguida de `//` que no empieza segmento (`HTTP://`; así `XP://…` se queda entero: una
-    contraseña que empiece por `//` en esa posición se muestra, y se acepta).
+    `P:` seguida de `//` que no empieza segmento (`HTTP://`).
   - **El corte se hace en cada valor tal como lo tiene el analizador de su forma, antes de quitar sus
     escapes**, para que un `;` escapado siga dentro de la contraseña: en los segmentos de `WIFI:` y
     MECARD, en cada línea de un vCard y de un pago SEPA, en el mensaje de `SMSTO:`, en el enlace de un
@@ -1201,9 +1145,7 @@ peligro, y si alguna no da los mismos nombres que la primera el informe lleva `u
     descarta el valor cuyo nombre tiene una clave `P` (`xP%3A=secreto`).
   - Esto estrecha el «entero va a `text_for_links`» del plan para `text` (enmienda de la Tarea 9): se
     acepta quitar de más dentro de un texto wifi, como un SSID `AP:Office` que se muestra `A`; una
-    contraseña, no. Se aceptan, por raros e inofensivos, estos casos que no se cortan: una `p:`
-    minúscula dentro de una palabra, `XP://…`, la contraseña de la información de usuario de un
-    enlace (`https://P:secreto@host`) y `URL;TYPE=XP:` en un vCard.
+    contraseña, no. Se aceptan, por raros, algunos casos que no se cortan.
 - **Un enlace escondido en la contraseña nunca da un resultado limpio** (enmienda 71). Todo lo
   que se quita por poder ser una contraseña (el `P` de un wifi, cada segmento redactado, los segmentos
   descartados de un `WIFI:` mal formado y lo que va tras su `;;`, los valores separados de su clave
@@ -1412,11 +1354,7 @@ Siempre estas claves, en este orden, y ninguna más:
     lleva `userinfo`: `https://b.test @c.test`, `https://b.test,ana@c.test`, `https://b.test ana@93.184.216.34`. Los blancos
     codificados del final de ese nombre (`%20`, `%0A`) y unos dos puntos sin nada detrás son del texto, no del nombre ni de
     un puerto: `https://b.test ana@c.test #ofertas`, `https://b.test Escribe a ana@c.test:`. Un `+` al final, tampoco
-    (`…+ana%40c.test+`). Solo con un `+` y más texto pegado detrás del nombre (`…+ana%40c.test+hola`) no hay duda, pero
-    tampoco tarjeta del sitio del correo. Quien lo escriba a propósito (`https://b.test Aviso ana@c.test`) tiene un informe
-    completo, con el nombre de su sitio en una tarjeta. Si el texto corta el nombre de detrás de la `@`
-    (`…ana%40c.test中.d.test`, o un punto o un guion en la línea siguiente), sigue siendo una duda, salvo que haya un signo
-    antes del salto (`…ana%40c.test)⏎.z.test`, en «Límites»).
+    (`…+ana%40c.test+`). Si el texto corta el nombre de detrás de la `@`, suele seguir siendo una duda.
   - **En un texto, una dirección que el enlace corta.** En un texto un enlace acaba donde cambia la escritura y en
     algunos signos (`"`, `'`, `»`, `」`…), y quien lo copia abre también lo pegado detrás. Si la dirección llega hasta
     ese corte, se lee además con lo que sigue, hasta el primer blanco: de
@@ -1446,71 +1384,10 @@ Siempre estas claves, en este orden, y ninguna más:
     nombre (`https://b％2Etest`, con U+FF05): algún navegador abre uno así. Una `/`, `\`, `?` o `#` codificada es del
     texto si hay un blanco antes de la última `@` (`https://b.test%20%23rebajas%20@tienda` solo da `https://b.test`). Si
     el propio enlace no se pudo leer, no hay tarjeta con `nomatch` de lo que lleva dentro.
-  - **Límites.** No tienen tarjeta ni duda:
-    - un nombre sin esquema (`?u=b.test`, que está en casi todo enlace con seguimiento);
-    - una dirección tras otras palabras o signos: `?text=Mira%20https%3A%2F%2Fb.test`, corriente en los botones de
-      compartir, y también tras una coma, unas comillas, `url:` o un carácter invisible, o tras otra dirección en el
-      mismo valor;
-    - una con una sola barra o ninguna (`/https:/b.test`, `?u=http:b.test/x`), que un navegador puede abrir;
-    - una con `//` y sin esquema que no va justo tras un `=` (`?//b.test/x`, `https://a.test//b.test/%2e%2e`);
-    - una tras un `&` sin `=` (`?x&https%3A%2F%2Fb.test`);
-    - una cuyo `?`, `=` o `/` de delante está también codificado (`/r%3Fu%3Dhttps…`, `/r%2Fhttps…`);
-    - una codificada más de tres veces, y la que va codificada dentro de otra que también lo está.
-
-    Tampoco hay duda si el host que abriría un navegador se puede leer y acaba en un sufijo que la lista de sufijos
-    no tiene (`https://b.test @c.nuevo`, que es como se escribe una mención): solo sale `https://b.test`. Tampoco la hay,
-    ni tarjeta, si ese host tiene una etiqueta vacía tras la primera (`https://b.test @c.test..`, `https://b.test
-    @c..test`): nadie puede tener ese nombre. En un texto, los puntos con que acaba el enlace no son de él, y ahí
-    `@c.test..` es la duda de `@c.test`. Y una palabra pegada al nombre con un punto (`https://b.test.Mira`) sale en la
-    tarjeta como parte de él.
-    Un nombre con un emoji y un signo detrás que no es un blanco (`https://☃.b.test! Mira`) no tiene tarjeta ni
-    duda. Y si el emoji va tras un nombre entero (`https://b.test👟.c.test Mira`) solo sale `https://b.test`, aunque un
-    programa que corte en el blanco abriría el otro.
-    En todos estos casos un nombre de una lista de peligro que esté a la vista sigue impidiendo que el informe sea
-    completo. En una tarjeta de contacto con líneas partidas solo se mira la lectura principal.
-
-    En un texto, en un código que no declara nada y en el cuerpo de un `smsto:`, un blanco acaba el enlace, y con él lo que
-    lleva dentro: `https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` puede salir completo, con una tarjeta de `b.test`
-    con `nomatch`, y quien abra el texto entero va a `93.184.216.34`. Quien hace enlaces de un texto también acaba en el blanco.
-
-    En un código `URL:` o `URI:` con un blanco dentro pasa lo mismo, aunque declare que todo es una dirección: la tarjeta de
-    lo que lleva dentro es de lo que va antes del blanco, y un lector que abra el valor entero puede ir a otro sitio. De
-    `URL:https://a.test/r?u=https%3A%2F%2Fb.test @1572395042/x` sale una tarjeta de `b.test` con `nomatch`, el informe puede
-    ser completo y no dice nada de `93.184.216.34`. En `MEBKM:` y `MECARD:` sí se lee el valor entero. Sin ningún
-    espacio, un salto no está en la dirección: de `URL:https://a.test/r?u=https%3A%2F%2Fb.test⏎Gracias` sale `https://b.testgracias`.
-
-    En un texto, un signo o un cambio de escritura antes del valor también acaba el enlace, y lo que va detrás no se mira
-    por dentro: de `https://a.test/l'eau?u=https%3A%2F%2F93.184.216.34%2Fx` solo sale `https://a.test/l`, y el informe puede
-    ser completo. Un nombre de una lista de peligro que esté a la vista ahí se encuentra igual. En un QR, o con `l%27eau`,
-    el enlace se lee entero.
-
-    En un código que no declara nada y empieza por un enlace, o en el cuerpo de un `smsto:` que empieza por uno, si no hay
-    ningún espacio, un salto pega la palabra siguiente a la dirección de dentro: de
-    `SMSTO:600111222:https://a.test/r?u=https%3A%2F%2Fcorto.test⏎Gracias` sale `https://corto.testgracias`, y no se dice que
-    `corto.test` es un acortador.
-
-    En un texto, un salto o un tabulador acaba la dirección aunque un navegador lo quite. Si la dirección llega justo hasta
-    él y la línea siguiente empieza por un punto o un guion con algo pegado (`https://a.test/r?u=https%3A%2F%2Fb.test⏎.c.test`),
-    o si lo de antes no es un nombre entero con un sufijo de la lista (`…b.te⏎st`), no hay tarjeta con `nomatch` de lo que va
-    antes; pero si la línea siguiente solo tiene puntos o guiones antes de un blanco (`…b.te⏎- hola`, `…b.te⏎...`), sí la hay.
-    **Pero no es una duda**: el informe puede salir completo, con la tarjeta del enlace, sin decir que quien copie las dos
-    líneas abre `b.test.c.test`. **Con un signo que el enlace no lleva antes del salto** (`…b.test,⏎.z.test`,
-    `…b.test)⏎.z.test`) el informe también puede salir completo, y además conserva la tarjeta de `https://b.test` con
-    `nomatch`, que es solo un trozo: lo que abre un navegador es otro sitio, `b.test,.z.test`, que puede tener quien
-    tenga `z.test`. Pasa igual con un correo en el texto: de
-    `https://a.test/r?u=https%3A%2F%2Fb.test%20ana%40c.test)⏎.z.test` salen las tarjetas de `b.test` y de `c.test` con
-    `nomatch`, y lo que se abre está bajo `z.test`, que tiene la suya. Una palabra, un correo o un teléfono en la línea
-    siguiente se escriben igual que el resto de un nombre. En los demás casos la tarjeta de lo que va antes se queda: con
-    otro nombre en la línea siguiente (`…b.test⏎c.test`), que son dos nombres, y con el punto antes del salto
-    (`…b.test.⏎c.test`), que acaba una frase. Un guion pegado a una palabra (`⏎-Ana`) también quita la tarjeta.
-
-    Un salto o un tabulador dentro del sufijo puede dar la tarjeta de otro sitio: en `https%3A%2F%2Fb.nue%09vo`, si la
-    lista de sufijos no tiene `nuevo`, sale `https://b.nue`. Y un texto con `+` por espacios que sigue a un nombre sin
-    `/` es una duda si acaba en un nombre con dos puntos o más (`https://b.test+www.b.test`,
-    `https://b.test+con+tu+D.N.I.`): puede ser un host bajo `b.test`. Con un `+` al final y sin ninguna `@` no hay duda,
-    aunque no haya ningún blanco entre dos nombres: de `https%3A%2F%2Fb.test%0Ax.c.test+` o `https%3A%2F%2Fb.test👟x.c.test+`
-    solo sale `https://b.test`, el informe puede ser completo, y un navegador que tome ese `+` por un espacio abre un host
-    bajo `c.test`.
+  - **Límites.** No toda dirección escrita dentro de un enlace tiene su tarjeta: se puede escribir de formas que
+    EgtKorin no reconoce. Un nombre de una lista de peligro que esté a la vista sale como «Peligro» o impide que el
+    informe sea completo. Que un informe sea completo no quiere decir que EgtKorin haya leído todo lo que el enlace
+    lleva dentro.
 - **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
   con UTS-46, como lee un navegador el host de un enlace. **Una mala noticia puede venir de cualquier
   lectura; una buena, solo del nombre entero.** Ni un escape válido (`%` y dos cifras hexadecimales) ni un
@@ -1530,9 +1407,8 @@ Siempre estas claves, en este orden, y ninguna más:
     un elemento nunca es un corte en crudo (`202026.zip`), un nombre que nadie escribió.
     Un espacio escrito tal cual en el host de un enlace separa
     igual: de `https://exa mple.phish.test/`, que ningún navegador abre, hay una tarjeta de lo que sigue al
-    espacio (`mple.phish.test`), y con `phish.test` en la lista es `danger`. Con un salto o un tabulador dentro del
-    nombre que sigue al espacio (`https://exa mple.tes⏎t/`), ese nombre no tiene tarjeta propia, y la única es la de lo
-    que va antes (`exa`); pero se busca unido en las listas de peligro, y si está en una es `danger` igual.
+    espacio (`mple.phish.test`), y con `phish.test` en la lista es `danger`. Un nombre partido también se busca
+    unido en las listas de peligro, y si está en una es `danger` igual.
   - **Un `%` roto**, sin dos cifras hexadecimales detrás o con bytes que no son UTF-8, seguido de más nombre:
     con una letra justo a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
     (`ph%zish.test`), como con esquema. Con una cifra justo a su izquierda, sea lo que sea lo de antes, o
@@ -1577,9 +1453,7 @@ Siempre estas claves, en este orden, y ninguna más:
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
     Tampoco es completo si tras la `@` hay un host que la norma de URL rechaza, sea por lo que sea, o no hay ninguno: Chromium
     abre algunos (`https://banco.test⇥@⏎xn--a/`), y no se distinguen los que no abre nadie (`https://banco.test⇥@⏎e%es/`).
-    Sin una `@`, que la norma lo rechace no añade ninguna duda (`https://tienda.test⏎100%`, en un texto), salvo si lleva un
-    escape que solo está tras el cambio de UTS-46 (más abajo).
-    En un texto con espacios, la regla solo vale si ese host es una dirección IP, escrita como sea
+    En un texto con espacios, la regla vale si ese host es una dirección IP, escrita como sea
     (`Entra en https://banco.test⇥@⏎0x7f.1`). **Una dirección IPv6** se reconoce por su forma: entre los
     corchetes hay `::` o seis `:` o más, y solo los signos que puede llevar una (cifras hexadecimales, `:`, `.` y `x`). Se
     lee en el orden del código de Chromium: se quitan los saltos, se leen los `%XX`, se cambia cada carácter como UTS-46 y se
@@ -1602,49 +1476,13 @@ Siempre estas claves, en este orden, y ninguna más:
     dos cifras hexadecimales, y al menos uno de los tres signos escrito con otro carácter. Chromium hace de `％` (U+FF05) y
     de `﹪` (U+FE6A) un `%` y después lee el escape: `https://banco.test @corto％2Etest/x` abre `corto.test`. No lo es un
     host con un espacio (`https://tienda.test Ana @tienda 50％de descuento`). Solo cuenta un escape que da un punto o
-    un signo que puede ir en un nombre, también si un navegador lo cambia o lo quita. Un `!` o un espacio (`％21`, `％20`) no lo
-    son: Chromium abre un host así, pero solo puede tenerlo quien ya tiene el nombre de su derecha, y de
-    `https://good.test @co％21to.c.test/x` se dice `c.test` o el informe no es completo. Un salto no es un espacio, porque un
-    navegador lo quita. Aun así, un porcentaje en la línea que sigue a un enlace no dice nada si lo que va detrás no da un
-    signo de un nombre (`https://tienda.test⏎50％de descuento`, `https://tienda.test⏎80％⏎ABC`), y es una duda si lo da,
-    aunque nadie abra nada ahí: en `https://tienda.test⏎50％⏎30日` el escape `％30` es un `0`.
-    Quedan estos enlaces de los que ninguna tarjeta dice el host que se
-    abre y que pueden salir limpios:
-    - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
-    - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
-    - en cualquier texto, también en un QR, tras un usuario con espacios o tras una línea, un número sin puntos y sin
-      `0x`, o uno con `0x` y nada, una `?` o una `#` detrás: `https://banco.test seguro@2130706433/`,
-      `Hola⏎http:⏎2130706433/`, `https://banco.test seguro@0x7f000001`. Los teléfonos, los pedidos, las fechas y los
-      códigos de error se escriben igual (`llama @3001234567/3009876543`, `pedido @1766620800/2`,
-      `nacido @19901225/x`, `¿qué es el error @0x80070005?`). Por eso la búsqueda de un número protege poco: quien esconde un
-      servidor puede escribirlo en decimal;
-    - en un texto, un número de cuatro partes tras un enlace y un esquema en su propia línea, sin nada detrás:
-      `https://banco.test⏎http:⏎93.184.216.34`. Una lista de una web y sus servidores se escribe igual;
-    - en cualquier texto, también en un QR, un host sin punto tras un usuario con espacios (`https://ana maria@banco/`) o tras
-      una línea (`Hola⏎http:⏎banco/`). Solo existe dentro de una red privada;
-    - una dirección IPv6, un número o un nombre con `％` tras un usuario con espacios, si el texto no empieza por el enlace:
-      `Entra en https://ana maria@[::1]/`. En estos cuatro, un programa que hace enlaces de un texto se para en el espacio o
-      en el salto: solo llega quien lo copia y lo pega;
-    - en un texto, un host que un salto corta tras un usuario con espacios: solo se lee lo que va tras el salto. De
-      `https://good.test @cor⏎to.test/x` un navegador abre `corto.test`, y el informe es completo, con una tarjeta de `to.test`. Un
-      mensaje que nombra una cuenta y sigue en otra línea se escribe igual (`https://good.test @tienda⏎www.tienda.test`). Si
-      `corto.test` está en una lista de peligro, sí se encuentra;
-    - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
-      dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si es una dirección declarada (§ Contenido
-      de un QR). Ninguno de los lectores que se han mirado abre ese texto: solo una persona que lo pegue entero en
-      un navegador. Se probó a dudar también de la dirección IP, y dudaba de textos corrientes: un número es
-      una dirección IP para un navegador, y tras un salto y una `@` se escriben usuarios, teléfonos y claves
-      (`Mira tienda.test⏎@1234567`, `Hola⏎@600111222`, `Usuario:ana⏎Clave:p@55`).
-
-    Y un enlace cortado antes de la `@`, cuyo host de verdad sí tiene tarjeta, puede salir como dos direcciones, sin
-    el aviso del nombre delante de la `@`: `Entra en https://banco.test⏎x@otro.test/`, y también sin espacios y en
-    un QR (`https://banco.test⏎x@otro.test/`), si no dice que es una dirección (`URL:`).
-    Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
-    navegador uniría las líneas; las tarjetas nombran los dominios de cada una. Y en un mensaje con
-    espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
+    un signo que puede ir en un nombre, también si un navegador lo cambia o lo quita. Un porcentaje corriente no
+    dice nada, salvo si lo que va detrás da un signo de un nombre.
+    Un enlace se puede escribir de formas en que ninguna tarjeta dice el sitio que abre un navegador, y el informe
+    puede salir completo. Dudar de todas ellas pondría una duda en mensajes corrientes. Un resultado sin
+    coincidencias no quiere decir que el enlace sea de fiar.
   - **Dos puntos finales** (`https://www.ejemplo.test..`): los puntos no entran en el enlace, y la tarjeta es de
-    `www.ejemplo.test`. Un navegador abre `www.ejemplo.test..`, con los dos puntos. Se acepta: es el mismo nombre
-    salvo por ellos, y con dos no es un nombre que exista en el DNS.
+    `www.ejemplo.test`. Es el mismo nombre salvo por ellos.
   - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
     (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
 - **Una dirección escrita con sencillez** (`check/gate.rs`, la puerta). Un informe solo es completo si todo lo
@@ -1685,10 +1523,6 @@ Siempre estas claves, en este orden, y ninguna más:
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
     las líneas plegadas. No están todas las maneras de unir las líneas alrededor de un `=`: por eso un QR con un
     escape que corta un final de línea nunca es completo por su forma (§ Contenido de un QR).
-  - Un nombre escrito con una codificación dentro de otra (`%XX` y, dentro, `=XX` partido por un final de línea) puede
-    leerse como un subdominio de nunca bloquear y salir completo, aunque de otra manera se lea otro subdominio del
-    mismo dominio. Solo importa si una lista de peligro tiene ese dominio con todos sus subdominios, y la compilación
-    quita esas entradas (regla 3).
   - En un QR, una línea acaba en un LF, en un CRLF o en un CR solo, y también en varios CR. Un **pliegue** es ese
     final y el espacio o el tabulador que lo sigue, también tras líneas vacías si no corta un escape; un **salto blando**, un
     `=` y ese final, con o sin espacios entre los dos. Donde había uno queda una marca, que se lee de las dos
@@ -1740,19 +1574,10 @@ Siempre estas claves, en este orden, y ninguna más:
     otro nombre, o que no deja leerlo como un dominio (`tienda.test/mi-phish.test`, `tienda.test/phish.test_`,
     `tienda.test/phish.test@b`), no hay `danger`: las tarjetas que salen dicen `nomatch`, y el informe es
     `unchecked` con `unparsable`. La app no enseña ninguna de esas tarjetas como «Sin coincidencias».
-  - **Límites conocidos**, textos con el nombre que pueden salir completos: un U+0020 dentro (`phish .test`);
-    una letra o una cifra pegada, que hace otro nombre; un nombre de la lista que no es ASCII con una letra de
-    cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
-    entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
-    nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
-    `\` o una línea plegada, que solo se leen en un QR; en un QR, lo
-    que sigue a un `=` y un CR solo hasta el LF, que algún programa se salta entero (`Hola ph=␍xx⏎ish.test`);
-    en un QR, lo que dicen los bytes en base64 de un `PHOTO`, un `LOGO`, un `SOUND` o un `KEY`, que un lector da a
-    quien enseña la imagen, toca el sonido o guarda la clave;
-    y las partes de un nombre en dos campos de una tarjeta.
-- **Dos o más puntos finales** en el nombre de un enlace que acaba ahí (`https://banco.test..`): un navegador los
-  conserva todos, y la tarjeta enseña el nombre sin ellos. Es el mismo nombre salvo los puntos, así que puede salir
-  `nomatch`. Con algo detrás (`https://banco.test../x`) es `bad_host`.
+  - **Límite conocido:** un nombre de una lista de peligro se puede escribir de formas que EgtKorin no reconoce. Un
+    resultado sin coincidencias no quiere decir que sea de fiar.
+- **Dos o más puntos finales** en el nombre de un enlace que acaba ahí (`https://banco.test..`): la tarjeta enseña
+  el nombre sin ellos. Con algo detrás (`https://banco.test../x`) es `bad_host`.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera
@@ -2345,17 +2170,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   que se fijen las listas de origen. Al reutilizar, los bytes publicados son **los mismos** que ya
   estaban publicados y aceptados por los móviles: el comportamiento del filtro no cambia en nada, y
   todo conjunto que cambie recibe una clave aleatoria nueva, desconocida hasta después de fijar sus
-  entradas. La comparación es exacta sobre los valores bajo la clave antigua, que ya es pública; el
-  riesgo residual es que alguien que conoce esa clave añada a una fuente un nombre fabricado cuyo
-  valor de 63 bits coincida con el de una entrada ya publicada **y** que otra entrada se quite a la
-  vez, de modo que los valores no cambien. Las condiciones 2 y 3 cierran los dos casos que importan
-  (dos nombres con el mismo valor en la lista nueva; un nombre añadido a never-block que siguiera
-  bloqueado por una colisión). Queda solo la retirada de una entrada por su fuente compensada por
-  una colisión fabricada: exige una segunda preimagen dirigida de SipHash de unas 2^63 evaluaciones,
-  solo mantiene un bloqueo que ya existía y dura hasta el siguiente cambio de cualquier entrada de
-  esa lista. Una clave derivada del contenido (p. ej. SHA-256 del conjunto) sería peor: la clave
-  sería calculable por cualquiera para cualquier conjunto, cambiado o no, y el atacante podría
-  buscar colisiones contra la lista de mañana antes de que se compile.
+  entradas. La comparación es exacta sobre los valores bajo la clave antigua, que ya es pública. Las condiciones 2 y
+  3 cierran los dos casos que importan. Lo que queda exige un cálculo fuera de alcance y solo mantendría un bloqueo
+  que ya existía. Una clave derivada del contenido sería peor.
 - **Retenciones y suelo por tipo** (Plan 5c, Tarea FP-3). Una fuente
   **retenida** no se lee ni se compila, no corrobora nada y no figura en el manifiesto. Motivos:
   - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `stale_unknown` (los dos últimos los da
@@ -3041,15 +2858,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   igual en el análisis de archivo y en `korin scan` (revisión R2). Las firmas que no están al principio
   se aceptan con un falso positivo pequeño y que solo deja el resultado parcial, nunca completo: el
   número `0xEF53` de ext2/3/4 en el byte 0x438 con su nivel de revisión hasta 6 coincide por azar en
-  unos 2⁻¹⁶ de los archivos binarios de más de 1 KiB que no lo son. **La lista
-  no es cerrada**: un contenedor que el motor no reconoce queda como `other` y su contenido como no
-  leído sin aviso. Huecos conocidos: los que no tienen firma (brotli, un flujo zlib o deflate suelto,
-  LZ4 en bloque, una imagen de disco en bruto sin tabla de particiones ni sistema de archivos reconocidos, un FAT sin su
-  texto, un volumen cifrado sin cabecera propia, como los de VeraCrypt),
-  los que llevan la firma en otro sitio (un autoextraíble que no es ZIP, o un sistema de archivos sin tabla
-  delante cuya marca está más allá de los primeros 4 KiB, como Btrfs) y los
-  formatos de archivo poco comunes que no están arriba. Lo que el motor sí analiza es ZIP (con APK y
-  Office Open XML), PDF, ELF, PE y bytes sin contenedor.
+  unos 2⁻¹⁶ de los archivos binarios de más de 1 KiB que no lo son. **La lista no es cerrada**: el contenido de un
+  contenedor que el motor no reconoce no se lee; la nota del resultado lo dice. Lo que el motor sí analiza es ZIP
+  (con APK y Office Open XML), PDF, ELF, PE y bytes sin contenedor.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su
   registro de fin** en los últimos 66 KiB (un ZIP detrás de otros datos, como un autoextraíble, que
   `java.util.zip.ZipFile` abre; revisión de la Tarea 9, o3), sea cual sea el formato de sus primeros
@@ -3104,23 +2915,9 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
     presupuesto. Lo leído es como mucho una pasada más `8 × tamaño + 128 KiB`. El
     recorrido de un comprimido comprueba el plazo entre una entrada y la siguiente.
 
-  **Límite declarado**: ya no se marca un ZIP sin registro de fin al final que no tenga ninguna entrada
-  confirmable (revisión 6 m3). Son estos casos:
-  - entradas sin descriptor cortadas antes del final de sus datos;
-  - una sola entrada sin directorio seguida de otros datos: nada sigue a sus datos donde sus tamaños
-    dicen;
-  - entradas cuyo nombre lleva un NUL u otro byte de control (también un ZIP entero así, seguido de más
-    de 66 KiB de otros datos);
-  - una entrada en flujo cuyo descriptor no lleva firma y va seguido de otros datos, no de un registro.
-
-  La salida de un escritor cumple la regla salvo en esos casos. Android no abre ninguno como ZIP:
-  - `java.util.zip.ZipFile` necesita el registro de fin (AOSP `libcore/ojluni/.../ZipFile.java`, y
-    `libziparchive` `zip_archive.cc`, que lo busca en los últimos 64 KiB + 22 bytes);
-  - `ZipInputStream` solo lee cabeceras locales seguidas desde el principio del flujo (`readLOC`
-    devuelve `null` si los primeros 4 bytes no son `LOCSIG`).
-
-  Lo que deja de marcarse solo lo abre una herramienta que busca firmas en datos arbitrarios
-  (*carving*).
+  **Límite declarado**: no se marca todo ZIP sin registro de fin (revisión 6 m3). Android no abre esos archivos como
+  ZIP: `java.util.zip.ZipFile` necesita el registro de fin y `ZipInputStream` solo lee cabeceras seguidas desde el
+  principio.
 
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`

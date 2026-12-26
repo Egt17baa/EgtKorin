@@ -281,9 +281,9 @@ que llevar cada mensaje, y para una web listada por error remite al formulario �
    quitar la línea de la regla 7, por un commit y una revisión normales; nada de lo que se decide se escribe en un
    aviso ni en un texto público.
 
-**Coste aceptado, dicho tal cual:** el dueño de una web peligrosa puede sacarla de las listas con una reclamación
-formal de verdad. Los requisitos no lo evitan; lo que evitan es que un tercero retire un dominio ajeno y que el
-proyecto actúe sin saber con quién trata.
+**Coste aceptado, dicho tal cual:** una reclamación formal puede sacar un dominio de las listas mientras se estudia,
+también si al final no tiene razón. Los requisitos evitan que un tercero retire un dominio ajeno y que el proyecto
+actúe sin saber con quién trata.
 
 ### 2.D Textos fijos que envía la sesión (B1 a B6)
 

@@ -891,8 +891,7 @@ fn a_bracket_in_the_user_or_an_empty_name_is_never_complete() {
     }
 }
 
-/// What `docs/formats.md` says that is good and that some reader, none of a phone, would open; and the
-/// bytes of a picture, a sound or a key, which a reader gives to who shows it.
+/// Rows whose result is fixed here, so that a change of it is seen.
 #[test]
 fn the_known_limits_of_a_code() {
     let rows = [

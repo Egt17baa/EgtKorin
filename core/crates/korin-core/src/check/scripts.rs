@@ -14,11 +14,9 @@
 //! Hiragana, Katakana and Bopomofo has its class here, except letters outside the Basic
 //! Multilingual Plane (Latin, Greek, Cyrillic and Arabic extensions, Arabic mathematical letters,
 //! the kana supplements and extensions, a few Han and Devanagari letters), which are
-//! [`ScriptClass::Other`]: mixed with any named class, but next to another `Other` script they are
-//! not seen, since any two `Other` scripts are not told apart (a known limit). Some characters are
-//! kept on a named class so that a mix with an `Other` script is still seen (`Other` is one shared
-//! bucket; moving them there would hide such mixes): the Coptic letters U+03E2–U+03EF on Greek,
-//! Small Seal U+3D000–U+3FC3F on Han, and eight letters that `Scripts.txt` calls Common but whose
+//! [`ScriptClass::Other`]: one shared class, mixed with any named class. Some characters are kept
+//! on a named class: the Coptic letters U+03E2–U+03EF on Greek, Small Seal U+3D000–U+3FC3F on Han,
+//! and eight letters that `Scripts.txt` calls Common but whose
 //! `ScriptExtensions.txt` names their scripts (U+0374 Greek, U+0640 Arabic, U+3006 Han, U+30FC,
 //! U+FF70, U+FF9E and U+FF9F Katakana; U+A788 Latin), plus U+A9CF (Javanese, Other). The other
 //! differences only count a Common sign inside a script block as that script, which can make a

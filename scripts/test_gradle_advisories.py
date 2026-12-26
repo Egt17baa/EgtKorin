@@ -594,9 +594,7 @@ class Run(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("Workflow `uses` keys found: 4, read: 4", out)
 
-    # The reader's known limit (W-D re-review N1): a `uses` key reached only through an anchor and
-    # alias, or an explicit key, in a flow mapping with no space after the indicator. Real YAML parsers read
-    # both as `uses: actions/checkout@v4`; this line reader does not, and the run is green. Expected failures
+    # The reader's known limit (W-D re-review N1): it reads lines and is no YAML parser. Expected failures
     # on purpose: the day a real parser replaces the reader they turn into "unexpected success".
     @unittest.expectedFailure
     def test_known_limit_alias_key_in_a_flow_mapping_is_not_seen(self):

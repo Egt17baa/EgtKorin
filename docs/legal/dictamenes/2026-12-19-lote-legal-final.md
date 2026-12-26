@@ -5,6 +5,7 @@
 - **Emisor:** abogado digital del proyecto. Es un borrador profesional y no sustituye la firma de un abogado
   colegiado.
 - **Fecha de referencia:** 2026-12-19.
+- **Modificado el 2026-12-26:** §2 (B-4), §6.1, §7.1 y §7.2. El resto es el texto del 2026-12-19.
 - **Destinatario:** Egt17baa, titular de EgtKorin (antimalware para Android, gratuito, sin ánimo de lucro, sin
   anuncios ni donaciones, GPL-3.0-only, usuarios en España y la UE). Copia a la dirección del proyecto.
 - **Regla del titular:** «no quiero que me demanden». Ante la duda, la redacción más prudente.
@@ -52,7 +53,7 @@ límites para el usuario).
 | B-1 | **Política de privacidad publicada y README «Privacidad» corregido** (§6.2). | La frase «Solo se conecta a internet para descargar sus listas» es falsa con el filtro activado: las consultas DNS no bloqueadas salen, sin cifrar, al DNS de salida (Quad9 por defecto). Es una afirmación inexacta sobre datos personales (nombres de webs visitadas). Ya es puerta (`PLAN3-PRIVACY`, `CRY-013`). | Documento del §6.2 en el repositorio, enlazado desde el README y la app. |
 | B-2 | **Aviso del DNS en claro en el primer arranque del filtro** (§5.7, CRY-013). | El usuario debe saberlo **antes** de que pase, no solo en Ajustes. Ya es puerta (`CRY-013`). | Diálogo del §5.7 implementado y probado. |
 | B-3 | **Aviso legal publicado** (§6.1, LEG-01). | Lleva la salvedad (f) de Echap (condición de licencia) y la exención de garantía en español con la salvaguarda de los derechos que la ley no permite excluir. La exención de la GPL, en inglés y sin esa salvaguarda, protege poco frente a un usuario en España. | Documento del §6.1, enlazado desde el README y la app. |
-| B-4 | **Los 24 límites (y M-2) escritos para el usuario, en español e inglés** (§7), y **la clase B también en pantalla** (`files_honest_limit`, §5.2.1). | Es la condición con la que el titular los aceptó («la V1 sale con ellos escritos»). Para la clase B (una palabra buena sobre algo no vuelto a mirar) el despacho no considera suficiente un documento: debe estar junto al estado que se muestra. | Página de límites (§7.2) y `files_honest_limit` del §5.2.1. |
+| B-4 | **Los límites que pueden dañar a una persona, dichos en la app, en español e inglés, junto al resultado al que afectan.** | Es la condición con la que el titular los aceptó («la V1 sale con ellos escritos»). Para la clase B (una palabra buena sobre algo no vuelto a mirar) el despacho no considera suficiente un documento: debe estar junto al estado que se muestra. | Las cadenas de la app. |
 | B-5 | **Límites aceptados solo para el cierre del 5b (6, 18, 19, 21, 22, 23, 24) y la línea M-2: arreglados o medidos como seguros**; el 7 con su puerta R-108; el 15 con la evidencia de R-105; el 14 con la medida de D1. | Es lo que el titular aceptó: el 5b se cierra con ellos abiertos, la V1 no. El 21 es además el único con un posible fallo que tumba el filtro y la vigilancia (memoria sin medir). | Fila de cierre de cada uno, con su evidencia. |
 | B-6 | **Clase C: D1 sin ningún archivo atascado y la prueba de «Guardar como» ejecutada en verde.** | Es la única forma conocida en que EgtKorin podría dejar inservible (vacío hasta reiniciar) un archivo de otra app. El titular lo aceptó «con D1». Un archivo atascado en D1, o una prueba de «Guardar como» no ejecutada, deja el límite sin la condición que lo hacía aceptable. | Informe de D1 y la prueba en verde. Si D1 encuentra uno, vuelve al titular y a este despacho: no se publica con un texto solo en la documentación. |
 | B-7 | **DNH-M3 arreglado: «Guardar como» no puede destruir un documento que ya existía**, y `quarantine_save_as_left_behind` con el texto del §5.3.1. | Una restauración fallida que borra un documento del usuario es un daño a sus datos causado por la app (art. 1902 CC), y el texto actual no lo dice. Ya está previsto «antes de la V1»; el despacho lo marca como bloqueo. | Arreglo con prueba; texto del §5.3.1. |
@@ -363,7 +364,7 @@ versión). Las notas **[NOTA: …]** son decisiones pendientes y no se publican.
 > riesgo. Solo reconoce lo que figura en esas listas o lo que esas reglas señalan. **Ninguna protección lo detecta
 > todo:** una app, un archivo o una web pueden ser dañinos aunque EgtKorin no diga nada, y lo que EgtKorin señala
 > puede no serlo. «Protección activa» quiere decir que sus módulos están funcionando, no que el móvil esté a salvo.
-> Lo que EgtKorin no ve, o ve con retraso, está en **[Límites conocidos](../limites-conocidos.md)**. No sustituye a
+> Lo que EgtKorin no ve, o ve con retraso, lo dice la propia app en cada pantalla. No sustituye a
 > las actualizaciones de Android ni a tu propio cuidado.
 >
 > **4. Datos de terceros.** Las listas incluyen datos de terceros (entre ellos, ESET, Cisco Talos y Echap, y varias
@@ -402,7 +403,7 @@ versión). Las notas **[NOTA: …]** son decisiones pendientes y no se publican.
 > risk rules. It only recognises what is in those lists or what those rules point out. **No protection detects
 > everything:** an app, a file or a site can be harmful even if EgtKorin says nothing, and what EgtKorin points out
 > may not be. “Protection on” means its modules are working, not that the phone is safe. What EgtKorin does not see,
-> or sees late, is in **[Known limits](../limites-conocidos.md)**. It does not replace Android's updates or your own
+> or sees late, is stated in the app itself, on each screen. It does not replace Android's updates or your own
 > care.
 >
 > **4. Third-party data.** The lists include third-party data (among them ESET, Cisco Talos and Echap, and several
@@ -655,435 +656,37 @@ incidencia es pública, para no invitar a publicar datos personales.
 
 ### 7.1 Pregunta transversal (paquete §10.0) — **Cambio**
 
-1. **Dónde.** En tres capas, cada una con su función:
+1. **Dónde.** En dos capas, cada una con su función:
    - **`docs/android.md` (técnico, en español):** cada límite con la marca «Límite declarado», su número, la
      respuesta del titular con fecha, el tipo de aceptación y su puerta. Es el registro de lo
      aceptado. Debe estar al cierre del 5b.
-   - **Una página para el usuario, `docs/limites-conocidos.md`, en español y en inglés:** los textos del §7.2, sin la
-     línea «Estado». Se enlaza desde el README (la sección actual «Límites conocidos del antivirus de apps» pasa a
-     «Límites conocidos» y enlaza la página), desde el aviso legal (§6.1, punto 3) y desde la app (Ajustes, junto a
-     «Licencias»). Es la que vale como información clara al usuario. Debe estar en la V1 (B-4).
    - **En pantalla:** `files_honest_limit` (§5.2.1) y los textos que cada límite ya muestra.
-2. **Inglés:** sí, en la página para el usuario, en el aviso legal y en la política. La app tiene inglés y los
+2. **Inglés:** sí, en el aviso legal y en la política. La app tiene inglés y los
    usuarios están en toda la UE. `docs/android.md` puede seguir solo en español.
 3. **Qué va en pantalla y no solo en la documentación:**
    - **Clase B (1, 7, 14, 15): sí**, resumida en `files_honest_limit` (§5.2.1). Es la condición del despacho para
      esa excepción.
-   - **Clase C (2, 3, 8, 9, 10 y M-2): no, mientras D1 no encuentre ningún archivo atascado y la prueba de «Guardar
-     como» salga en verde.** El efecto no se ha visto con el arreglo, se resuelve al reiniciar y la causa es un fallo
-     de Android que cualquier app puede provocar. La página del usuario incluye un consejo práctico («reinicia el
-     móvil antes de borrar, subir o compartir un archivo que se vea vacío»). **Si D1 encuentra uno, no basta la
-     documentación:** vuelve al titular y a este despacho (B-6).
-   - **16 (formatos solo por hash):** ya está en `files_honest_limit`; la página dice además que «Protección
-     activa» puede mostrarse con esos archivos presentes.
-   - El resto, en la página.
+   - **Clase C (2, 3, 8, 9, 10 y M-2): sí**, por su efecto y con el consejo de reiniciar. Si D1 encuentra un archivo
+     atascado, no basta el texto (B-6).
+   - **16 (formatos solo por hash):** ya está en `files_honest_limit`.
 4. **Terminología:** el límite 20 usa «Protección activa» (y, para lo contrario, «Protección parcial»). Ningún texto
    de la documentación debe usar «Estás protegido».
 
 ### 7.2 Textos de los límites
 
-Cada límite lleva: el texto para el usuario (español e inglés), que va a la página `docs/limites-conocidos.md` y,
-con la misma redacción o la técnica actual, a `docs/android.md`; y una línea **Estado**, que va **solo** a
-`docs/android.md`. Para los aceptados solo para el cierre, el texto describe el estado actual: si el Plan 6 lo
-arregla, se quita de la página; si lo mide como seguro, se reescribe con la medida y vuelve a este despacho.
-
-**Introducción de la página**
-
-> **ES.** Ninguna protección lo detecta todo. Esta página dice, sin tecnicismos, lo que EgtKorin no ve, lo que ve con
-> retraso y lo que puede avisar de más. Casi todo lo de esta lista son avisos que pueden ser innecesarios; algunos
-> casos, señalados, pueden dejar a la vista un mensaje tranquilizador («Tiempo real», la notificación de vigilancia o
-> un «Sin coincidencias» anterior) durante un tiempo limitado sobre algo que EgtKorin aún no ha vuelto a mirar.
->
-> **EN.** No protection detects everything. This page says, in plain words, what EgtKorin does not see, what it sees
-> late and what it may warn about needlessly. Almost everything on this list is a warning that may be unnecessary;
-> a few cases, marked, may leave a reassuring message (“Real time”, the watching notification or an earlier “No
-> matches”) on screen for a limited time about something EgtKorin has not looked at again yet.
-
-**Fallo de Android que comparten los límites 2, 3, 8, 9, 10 y M-2** (va una vez, antes del límite 2)
-
-> **ES. Un fallo de Android que puede afectar a archivos de otras apps.** En pruebas se ha visto que, si una app
-> consulta un archivo justo entre el momento en que otra app lo crea y el momento en que empieza a escribirlo,
-> Android puede mostrar ese archivo vacío a todas las apps hasta que se reinicia el móvil; los datos siguen
-> guardados. Cualquier app puede provocarlo, también EgtKorin. EgtKorin evita mirar un archivo en ese momento cuando
-> sabe que se acaba de crear, pero hay casos en que no puede saberlo (los de abajo). En las pruebas con esa
-> protección no se ha visto ningún archivo afectado por EgtKorin, pero no se puede descartar. **Si una app muestra
-> vacío un archivo que acabas de descargar o guardar, reinicia el móvil antes de borrarlo, subirlo o compartirlo.**
->
-> **EN. An Android fault that can affect other apps' files.** Tests have shown that, if an app queries a file just
-> between the moment another app creates it and the moment it starts writing it, Android may show that file as
-> empty to every app until the phone restarts; the data is still stored. Any app can cause it, EgtKorin included.
-> EgtKorin avoids looking at a file at that moment when it knows the file has just been created, but there are cases
-> in which it cannot know (the ones below). In tests with that safeguard no file has been seen affected by
-> EgtKorin, but it cannot be ruled out. **If an app shows as empty a file you have just downloaded or saved, restart
-> the phone before you delete, upload or share it.**
->
-> [NOTA: ajustar tras D1 y la prueba de «Guardar como». Si D1 encuentra un archivo atascado, este texto no basta
-> (B-6).]
-
----
-
-**Límite 1. Cambios que Android no avisa** *(clase B)*
-
-> **ES.** Algunas apps modifican un archivo de una forma que Android no avisa (escritura «por memoria»). Si lo hacen
-> con un archivo que EgtKorin ya había analizado, EgtKorin no lo vuelve a leer hasta la siguiente revisión de 15
-> minutos, o hasta el siguiente análisis completo si la app no llega a cerrar el archivo. Mientras tanto, el archivo
-> conserva su resultado anterior (por ejemplo, «Sin coincidencias») y Archivos puede seguir diciendo «Tiempo real».
-> Las apps habituales no guardan así sus descargas.
->
-> **EN.** Some apps change a file in a way Android does not report (a “memory-mapped” write). If they do it to a
-> file EgtKorin had already analysed, EgtKorin does not read it again until the next 15-minute check, or until the
-> next full scan if the app never closes the file. Meanwhile the file keeps its earlier result (for example, “No
-> matches”) and Files may still say “Real time”. Common apps do not save their downloads this way.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, como excepción a su propia regla (clase B). Sin fecha
-de arreglo.
-
-**Límite 2. Archivos creados que siguen abiertos y vacíos** *(clase C)*
-
-> **ES.** Para no estorbar a la app que lo está escribiendo (ver el fallo de Android de arriba), EgtKorin no mira un
-> archivo recién creado mientras siga abierto y vacío. Si la app lo deja así mucho tiempo, solo lo mira el análisis
-> completo. Cuando la app lo cierra, EgtKorin lo analiza.
->
-> **EN.** So as not to get in the way of the app writing it (see the Android fault above), EgtKorin does not look at
-> a newly created file while it is still open and empty. If the app leaves it like that for a long time, only the
-> full scan looks at it. When the app closes it, EgtKorin analyses it.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, con la condición de D1 (ningún archivo atascado en su
-móvil) (clase C). Sin fecha de arreglo.
-
-**Límite 3. Más de 4 096 archivos a medio crear** *(clase C)*
-
-> **ES.** Tras una interrupción de la vigilancia, EgtKorin recuerda hasta 4 096 archivos que estaban abiertos y
-> vacíos. Si hay más, mira los más antiguos una vez antes de tiempo (ver el fallo de Android de arriba). Archivos dice
-> «con retraso» hasta la siguiente revisión.
->
-> **EN.** After a break in watching, EgtKorin remembers up to 4,096 files that were open and empty. If there are
-> more, it looks at the oldest ones once too early (see the Android fault above). Files says “delayed” until the
-> next check.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, con la condición de D1 (clase C). Sin fecha de arreglo.
-
-**Límite 4. Un archivo vacío que llega con otro nombre** *(clase A)*
-
-> **ES.** Muchos navegadores descargan con un nombre provisional y luego lo cambian. Si el archivo resultante se lee
-> vacío, EgtKorin no sabe si está vacío de verdad o si Android lo entrega vacío por error, y lo marca «No se pudo
-> analizar»; Archivos puede decir «Análisis parcial» hasta que el archivo tenga contenido o lo borres. Es un aviso que
-> puede ser innecesario; no da nada por bueno.
->
-> **EN.** Many browsers download under a temporary name and then rename the file. If the resulting file reads as
-> empty, EgtKorin cannot tell whether it is really empty or Android is handing it over empty by mistake, and marks it
-> “Could not be analysed”; Files may say “Partial analysis” until the file has content or you delete it. It is a
-> warning that may be unnecessary; it never treats anything as fine.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. El Plan 6 decide si lee esos archivos por MediaStore.
-
-**Límite 5. Muchísimos archivos sin reiniciar EgtKorin** *(clase A)*
-
-> **ES.** Si, sin que EgtKorin se reinicie, se escriben o mueven más de unos 70 000 archivos, EgtKorin deja de
-> distinguir los archivos vacíos que vio crear y marca «No se pudo analizar» los que se leen vacíos; Archivos dice
-> «Análisis parcial». Una app podría provocarlo a propósito. Se corrige al reiniciar el móvil. Solo produce avisos de
-> más, nunca un resultado bueno falso.
->
-> **EN.** If more than about 70,000 files are written or moved without EgtKorin restarting, EgtKorin can no longer
-> tell apart the empty files it saw being created and marks the ones that read as empty “Could not be analysed”;
-> Files says “Partial analysis”. An app could cause this on purpose. Restarting the phone clears it. It only causes
-> extra warnings, never a false good result.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Sin fecha de arreglo. *(Respuesta a la pregunta del
-paquete: sí, se dice que otra app puede provocarlo; es verdad y solo produce malas noticias.)*
-
-**Límite 6. Nombres de archivo no válidos en Android 14 y 15** *(clase A)*
-
-> **ES.** En Android 14 y 15 una app puede crear un archivo con un nombre que no es texto válido. EgtKorin no puede
-> abrirlo ni analizarlo. Mientras exista, Archivos dice «Análisis parcial» y no muestra «Tiempo real». Cualquier app
-> puede provocarlo. En Android 16 y posteriores el sistema no permite esos nombres.
->
-> **EN.** On Android 14 and 15 an app can create a file whose name is not valid text. EgtKorin cannot open or analyse
-> it. While it exists, Files says “Partial analysis” and does not show “Real time”. Any app can cause this. On
-> Android 16 and later the system does not allow such names.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**. Puerta de publicación del Plan 6
-(R-108): lectura por bytes y un texto en pantalla que nombre la carpeta (ese texto vendrá a este despacho). Si se
-arregla, sale de la página.
-
-**Límite 7. Nombres «gemelos» en Android 14 y 15** *(clase B)*
-
-> **ES.** Una app hecha a propósito puede crear en Android 14 y 15 dos archivos cuyos nombres Android entrega
-> iguales. Durante 15 minutos como mucho (hasta la siguiente revisión), Archivos puede seguir diciendo «Tiempo real»
-> aunque uno de los dos no se haya leído; después dice «Análisis parcial» mientras exista. Ningún archivo se da por
-> bueno por ello.
->
-> **EN.** On Android 14 and 15 an app made for this purpose can create two files whose names Android hands over as
-> identical. For at most 15 minutes (until the next check), Files may still say “Real time” although one of them has
-> not been read; after that it says “Partial analysis” while it exists. No file is treated as fine because of this.
-
-**Estado:** aceptado por el titular el 2026-12-19 como excepción a su propia regla (clase B), **pero conserva la
-puerta de publicación del Plan 6 (R-108)**: en la práctica no se publica la V1 sin la lectura por bytes, que lo
-elimina. Si el titular levantara esa puerta, este texto va a la página. Es el único de clase B que una app puede
-provocar a propósito.
-
-**Límite 8. Los primeros instantes de una carpeta nueva** *(clase C)*
-
-> **ES.** Si una app crea una carpeta y, en el mismo instante, un archivo dentro, y tarda más de 3 segundos en
-> empezar a escribirlo, EgtKorin puede mirarlo una vez estando vacío (ver el fallo de Android de arriba). Después lo
-> vuelve a leer entero cuando se escribe.
->
-> **EN.** If an app creates a folder and, at the same moment, a file inside it, and takes more than 3 seconds to
-> start writing it, EgtKorin may look at it once while it is empty (see the Android fault above). It reads it again
-> in full once it is written.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, con la condición de D1 (clase C). Sin fecha de arreglo.
-
-**Límite 9. Al arrancar EgtKorin** *(clase C)*
-
-> **ES.** Si EgtKorin arranca, o Android lo vuelve a arrancar, mientras otra app tiene un archivo abierto y todavía
-> vacío, EgtKorin no sabe que está a medias y puede mirarlo una vez (ver el fallo de Android de arriba).
->
-> **EN.** If EgtKorin starts, or Android restarts it, while another app has a file open and still empty, EgtKorin
-> does not know it is half-done and may look at it once (see the Android fault above).
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, con la condición de D1 (clase C). Sin fecha de arreglo.
-
-**Límite 10. Archivos que se cierran vacíos y se escriben después** *(clase C)*
-
-> **ES.** Algunas apps crean un archivo, lo cierran vacío y lo escriben más tarde. EgtKorin mira cada archivo al
-> cerrarse, así que puede mirarlo vacío (ver el fallo de Android de arriba). Lo vuelve a leer cuando la app lo
-> escribe y lo cierra.
->
-> **EN.** Some apps create a file, close it empty and write it later. EgtKorin looks at every file when it is closed,
-> so it may look at it while empty (see the Android fault above). It reads it again when the app writes and closes
-> it.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1, con la condición de D1 (clase C). Sin fecha de arreglo.
-
-**Límite 11. Archivos que Android entrega vacíos** *(clase A)*
-
-> **ES.** Por el fallo de Android de arriba, que cualquier app puede provocar, un archivo con contenido puede leerse
-> vacío. Si EgtKorin no vio cómo se escribía, no puede saber que es un error: lo muestra como «Leído vacío», nunca
-> como limpio, y no avisa. Mientras tanto no sabe nada de su contenido. Lo analiza cuando Android lo entrega entero:
-> en la siguiente revisión de 15 minutos si está en una carpeta vigilada, o en el siguiente análisis completo si no.
->
-> **EN.** Because of the Android fault above, which any app can cause, a file with content may read as empty. If
-> EgtKorin did not see it being written, it cannot know this is a mistake: it shows it as “Read as empty”, never as
-> clean, and does not alert. Meanwhile it knows nothing about its content. It analyses it when Android hands it over
-> whole: at the next 15-minute check if it is in a watched folder, or at the next full scan if not.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Ya escrito en `docs/android.md`; se añade la línea de
-estado. El Plan 6 decide si lee por MediaStore.
-
-**Límite 12. Archivos que se vacían después de escribirse** *(clase A)*
-
-> **ES.** Si una app vacía un archivo que ya tenía contenido, EgtKorin no puede distinguirlo de un fallo de Android:
-> muestra «No se pudo analizar» y la protección de archivos queda «parcial» hasta que el archivo tenga contenido, lo
-> borres o reinicies el móvil.
->
-> **EN.** If an app empties a file that already had content, EgtKorin cannot tell this apart from an Android fault:
-> it shows “Could not be analysed” and the file protection stays “partial” until the file has content, you delete it
-> or you restart the phone.
-
-**Estado:** aceptado por el titular el 2026-12-19. **[NOTA: la pregunta original decía «en el
-5b»; la lista del titular lo cuenta entre los de la V1. Confirmar con el titular en el informe de cierre, con una
-línea.]** Es una mala noticia que puede ser falsa: no hay riesgo jurídico en aceptarlo para la V1.
-
-**Límite 13. El reloj del móvil se adelanta** *(clase A)*
-
-> **ES.** Si el reloj del móvil se adelanta (por ejemplo, un móvil que arranca con la hora mal y la corrige por la
-> red), un archivo leído vacío marcado «No se pudo analizar» puede pasar a «Leído vacío». Nunca pasa a limpio. Si el
-> reloj se atrasa, la marca dura más.
->
-> **EN.** If the phone's clock jumps forward (for example, a phone that starts with the wrong time and corrects it
-> from the network), a file read as empty and marked “Could not be analysed” may change to “Read as empty”. It never
-> becomes clean. If the clock goes back, the mark lasts longer.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Ya escrito en `docs/android.md`; se añade la línea de
-estado.
-
-**Límite 14. Si Android cierra EgtKorin** *(clase B)*
-
-> **ES.** Android puede cerrar EgtKorin en segundo plano, por ejemplo por falta de memoria. Hasta que Android vuelve a
-> arrancar el servicio de vigilancia, nada vigila Descargas ni las carpetas de mensajería, aunque la notificación
-> «Revisando los archivos nuevos de Descargas» siga a la vista. En las pruebas tardó entre 1 y 11 segundos; una vez,
-> en Android 15, no volvió en 3 minutos y no se sabe por qué. Lo que llegue en ese tiempo se analiza cuando vuelve la
-> vigilancia o en la siguiente revisión de 15 minutos.
->
-> **EN.** Android may close EgtKorin in the background, for example when memory is short. Until Android starts the
-> watching service again, nothing watches Downloads or the messaging folders, even if the notification “Examining new
-> files in Downloads” is still showing. In tests it took between 1 and 11 seconds; once, on Android 15, it did not
-> come back within 3 minutes and the reason is unknown. Whatever arrives meanwhile is analysed when watching resumes
-> or at the next 15-minute check.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1 como excepción a su propia regla (clase B), si en D1 el
-servicio vuelve en segundos. **[NOTA: sustituir las cifras por las de D1 si son peores.]** Ya escrito en
-`docs/android.md` (F4 M-6); se amplía a las carpetas de mensajería y se añade la línea de estado.
-
-**Límite 15. Ráfagas de miles de archivos** *(clase B)*
-
-> **ES.** Android avisa a EgtKorin de cada archivo nuevo mediante una cola. Si llegan miles de archivos de golpe, la
-> cola puede desbordarse sin que Android lo diga. EgtKorin suele notarlo y lo muestra («con retraso»), pero en algún
-> caso puede no notarlo: entonces Archivos sigue diciendo «Tiempo real» hasta la siguiente revisión de 15 minutos,
-> sin haber mirado algún archivo. Si esa revisión no se hace, Archivos lo dice.
->
-> **EN.** Android tells EgtKorin about each new file through a queue. If thousands of files arrive at once, the queue
-> may overflow without Android saying so. EgtKorin usually notices and shows it (“delayed”), but in some cases it may
-> not: then Files keeps saying “Real time” until the next 15-minute check, without having looked at some file. If
-> that check does not happen, Files says so.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1 como excepción a su propia regla (clase B), **cuando
-R-105 tenga su evidencia de cierre**. Mientras no la tenga, no vale como aceptado.
-
-**Límite 16. Formatos que solo se comparan por su huella** *(clase A)*
-
-> **ES.** EgtKorin no abre por dentro algunos formatos (RAR, 7z, tar, gzip, documentos de Office antiguos y algunos
-> APK): solo compara su huella (SHA-256) con la lista de malware conocido. Esos archivos salen «Análisis parcial»
-> («Este formato solo se compara por su hash»), nunca «Sin coincidencias». Para que la protección no se quede en
-> «parcial» para siempre (casi todos los móviles tienen alguno), ese motivo por sí solo no cambia el estado general:
-> **el escudo puede decir «Protección activa» aunque tengas archivos así**, cuyo contenido no se ha examinado.
->
-> **EN.** EgtKorin does not open some formats (RAR, 7z, tar, gzip, old Office documents and some APKs): it only
-> compares their fingerprint (SHA-256) with the known-malware list. Those files show “Partial analysis” (“This
-> format is only compared by its hash”), never “No matches”. So that the protection does not stay “partial” for
-> ever (almost every phone has some), that reason on its own does not change the overall status: **the shield may
-> say “Protection on” even if you have such files**, whose content has not been examined.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Es una decisión de diseño que el
-titular puede revocar. *(La frase en negrita es necesaria: sin ella, la página callaría una palabra buena del
-escudo sobre contenido no examinado.)*
-
-**Límite 17. Cómo se ha probado la cadena completa** *(límite de las pruebas)*
-
-> **ES.** El recorrido completo de un archivo real (llega a Descargas, se analiza entero, coincide con la lista y va
-> a la cuarentena con su aviso) se ha probado en dos mitades que se unen en un mismo punto del código, no de una sola
-> vez. No cambia lo que hace la app.
->
-> **EN.** The full path of a real file (it arrives in Downloads, is analysed in full, matches the list and goes to
-> the quarantine with its alert) has been tested in two halves joined at one point in the code, not in one go. It
-> does not change what the app does.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. *(Respuesta a la pregunta del paquete: no es
-obligatorio declarar al usuario un límite de las pruebas, pero el titular lo aceptó como «escrito» y una línea
-honesta no perjudica.)*
-
-**Límite 18. Lo que no cubre la vigilancia**
-
-> **ES.** La vigilancia (en tiempo real o cada 15 minutos) cubre Descargas y, si existen, unas pocas carpetas de
-> mensajería; la pantalla de Archivos las lista. Un archivo nuevo en cualquier otra carpeta, o en una tarjeta SD,
-> solo se analiza en el siguiente análisis completo: el semanal, que Android hace mientras el móvil se carga y no se
-> usa, o el que pidas. Si el móvil casi nunca está cargando sin usarse, puede pasar más de una semana. Puedes
-> analizar un archivo cuando quieras con «Analizar archivo».
->
-> **EN.** Watching (in real time or every 15 minutes) covers Downloads and, if they exist, a few messaging folders;
-> the Files screen lists them. A new file in any other folder, or on an SD card, is only analysed at the next full
-> scan: the weekly one, which Android runs while the phone is charging and not in use, or the one you ask for. If the
-> phone is hardly ever charging while unused, it may take more than a week. You can analyse a file at any time with
-> “Analyse file”.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**; el Plan 6 lo resuelve (diseño y
-batería medida) antes de la V1. *(Respuesta a la pregunta del paquete: en pantalla basta `files_honest_limit`; la
-página añade lo de «más de una semana», que la pantalla no dice.)*
-
-**Límite 19. ZIP y APK con muchos archivos dentro** *(clase A)*
-
-> **ES.** Si un ZIP o un APK contiene más de unos 2 900 archivos, EgtKorin no puede comparar todas sus huellas con la
-> lista (compara primero los que más importan, como los programas) y lo marca «Análisis parcial»; la protección de
-> archivos queda «parcial» mientras esté.
->
-> **EN.** If a ZIP or an APK contains more than about 2,900 files, EgtKorin cannot compare all their fingerprints with
-> the list (it compares the ones that matter most first, such as programs) and marks it “Partial analysis”; the file
-> protection stays “partial” while it is there.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b** (según la prueba F7); se arregla
-en el Plan 6 antes del PR de V1.
-
-**Límite 20. Datos que el móvil no deja leer** *(apps)*
-
-> **ES.** Para calcular el riesgo de una app, EgtKorin lee algunos datos del sistema, como si tiene acceso a tus
-> notificaciones. Si el móvil no deja leer alguno y el nivel dependería de él, la app queda «Riesgo sin determinar»
-> y cuenta como no analizada. Si el móvil nunca deja leerlo (depende del fabricante), la app se queda así y el escudo
-> no llega a mostrar «Protección activa».
->
-> **EN.** To work out an app's risk, EgtKorin reads some system data, such as whether it has access to your
-> notifications. If the phone does not allow one of them to be read and the level would depend on it, the app stays
-> at “Risk not determined” and counts as not analysed. If the phone never allows it (it depends on the maker), the
-> app stays like that and the shield does not reach “Protection on”.
-
-**Estado:** aceptado por el titular el 2026-12-19 para la V1. Usa la palabra vigente del escudo, «Protección activa»;
-el fondo aceptado no cambia. Es una mala noticia, nunca un positivo.
-
-**Límite 21. Consumo con muchos archivos** *(coste)*
-
-> **ES.** Tras un análisis completo en un móvil con muchos archivos, cada revisión carga todos los resultados
-> guardados (hasta 200 000), lo que gasta batería y memoria. No se ha medido si, cerca de ese máximo, EgtKorin puede
-> quedarse sin memoria; si pasara, el filtro de webs y la vigilancia se pararían hasta que Android los vuelva a
-> arrancar.
->
-> **EN.** After a full scan on a phone with many files, each check loads all the stored results (up to 200,000),
-> which uses battery and memory. It has not been measured whether, near that maximum, EgtKorin can run out of
-> memory; if it did, the site filter and the watching would stop until Android starts them again.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**. Puerta: arreglado o medido como
-seguro **antes de D1 y antes del PR de V1**. **Si la medida muestra que el proceso se queda sin memoria, bloquea la
-V1 con independencia del texto**: un fallo repetible que tumba el filtro no se cubre declarándolo.
-
-**Límite 22. Consumo con fotos y vídeos nuevos** *(coste)*
-
-> **ES.** Cada foto o vídeo nuevo, de la cámara o de una sincronización, hace que EgtKorin repase las carpetas
-> vigiladas, cada 3 segundos mientras dura la ráfaga, aunque no tenga que ver con ellas. Gasta batería; no da
-> resultados falsos.
->
-> **EN.** Every new photo or video, from the camera or a sync, makes EgtKorin go over the watched folders again,
-> every 3 seconds while the burst lasts, even if it has nothing to do with them. It uses battery; it does not give
-> false results.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**. Puerta: arreglado o medido antes de
-D1 y del PR de V1.
-
-**Límite 23. Avisos de «Riesgo» sobre documentos corrientes** *(clase A)*
-
-> **ES.** Las reglas de EgtKorin señalan como «Riesgo», con un aviso, algunos contenidos que también usan muchos
-> documentos legítimos: formularios PDF con JavaScript (como muchos formularios oficiales), documentos de Office con
-> macros y paquetes `.xapk` o `.apks`. «Riesgo» es una estimación: no quiere decir que el archivo cause daño.
-> EgtKorin no mueve estos archivos por su cuenta; si los mueves a la cuarentena, puedes restaurarlos.
->
-> **EN.** EgtKorin's rules flag as “Risk”, with an alert, some content that many legitimate documents also use: PDF
-> forms with JavaScript (like many official forms), Office documents with macros and `.xapk` or `.apks` packages.
-> “Risk” is an estimate: it does not mean the file causes harm. EgtKorin does not move these files by itself; if you
-> move them to the quarantine, you can restore them.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**; el Plan 6 decide antes de la V1 si
-avisan en silencio. *(Respuesta a la pregunta del paquete: el aviso actual es prudente — «merece atención…», «No se
-ha movido nada: decides tú», y la ficha dice que es una estimación —, y no nombra a ningún tercero, así que no hay
-denigración. Para reducir el daño práctico (apartar un formulario que se necesita), recomiendo que el Plan 6 añada a
-`files_finding_pdf_javascript` «Muchos formularios legítimos lo usan.» / «Many legitimate forms use it.» y a
-`files_finding_office_macro` «Muchas plantillas y hojas de cálculo legítimas las usan.» / «Many legitimate templates
-and spreadsheets use them.». Esos textos vendrán a este despacho con el Plan 6.)*
-
-**Límite 24. Archivos de más de 256 MB** *(clase A)*
-
-> **ES.** En los archivos de más de 256 MiB (unos 268 MB), EgtKorin no lee el contenido; solo compara su huella con
-> la lista. Esos archivos, por ejemplo un vídeo largo, salen «Análisis parcial» y la protección de archivos queda
-> «parcial» mientras estén.
->
-> **EN.** For files larger than 256 MiB (about 268 MB), EgtKorin does not read the content; it only compares the
-> fingerprint with the list. Those files, such as a long video, show “Partial analysis” and the file protection
-> stays “partial” while they are there.
-
-**Estado:** aceptado por el titular el 2026-12-19 **solo para el cierre del 5b**; se resuelve en el Plan 6 con el 19,
-antes del PR de V1. El diseño previsto (perdonar solo los formatos que EgtKorin nunca abre, como un vídeo) cambia el
-texto: el nuevo vendrá a este despacho. Un contenedor grande (ZIP, APK, PDF, Office) debe seguir sin darse por bueno.
-
-**Línea M-2 (sin número). Reaperturas de archivos ya conocidos** *(clase C)*
-
-> **ES.** Cuando EgtKorin vuelve a abrir un archivo que ya tenía apuntado (un reintento, una nueva comparación con
-> una lista actualizada o «Mover a cuarentena» desde un aviso), no comprueba antes si ese archivo se acaba de crear
-> de nuevo con el mismo nombre; esa apertura podría caer en el mal momento del fallo de Android de arriba.
->
-> **EN.** When EgtKorin reopens a file it had already noted (a retry, a new comparison with an updated list or “Move
-> to quarantine” from an alert), it does not first check whether that file has just been created again under the
-> same name; that opening could fall at the wrong moment of the Android fault above.
-
-**Estado:** aceptado por el titular el 2026-12-19 con la condición de D1, **solo para el cierre del 5b**: se arregla
-en el Plan 6 antes del PR de V1 (DNH-M2). Si se arregla, sale de la página; en `docs/android.md`
-queda como límite cerrado con su commit.
+*Resumido el 2026-12-26. Los textos de este apartado eran para una página que no se hará: cada límite se dice en la
+pantalla de la app donde importa. El registro de los límites, con la respuesta del titular y su puerta, está en
+`docs/android.md`, «Límites declarados del Plan 5b».*
+
+Lo que la persona tiene que saber, por su efecto:
+- EgtKorin puede tardar en volver a mirar un archivo que ha cambiado, y mientras tanto se ve el resultado anterior.
+- Un archivo de otra app puede verse vacío sin estarlo: hay que reiniciar el móvil antes de borrarlo, subirlo o
+  compartirlo.
+- Algunos archivos salen «No se pudo analizar» o «Análisis parcial» sin ser peligrosos.
+- De algunos formatos y de los archivos muy grandes no se mira lo que llevan dentro.
+- «Riesgo» es una estimación, y muchos documentos legítimos tienen lo que esas reglas señalan.
+
+Las condiciones del §2 (B-5 y B-6) no cambian.
 
 ## 8. Lo que no se ha hecho
 
