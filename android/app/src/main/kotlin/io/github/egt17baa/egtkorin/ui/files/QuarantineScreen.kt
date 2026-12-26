@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // One small composable or text per part of the screen.
+
 package io.github.egt17baa.egtkorin.ui.files
 
 import androidx.annotation.PluralsRes
@@ -8,11 +10,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -36,33 +47,91 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
  * «Restaurar» and «Borrar», both [ConfirmedButton]s (obscured touches refused, CRY-020; a confirmation every time:
  * `quarantine_confirm_restore_match` for a match, `quarantine_confirm_restore` otherwise, and
  * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
- * tap here [N15]: an alert only highlights its row. The honest limit is always on screen. It says that it is empty only
- * when there is no row at all: one left half way is not listed, and is counted instead.
+ * tap here [N15]: an alert only highlights its row and brings it into sight. The honest limit is always there, first in
+ * the list. It says that it is empty only when there is no row at all: one left half way is not listed, and is counted
+ * instead.
  */
 @Composable
 fun QuarantineScreen(
     state: QuarantineScreenState,
     actions: QuarantineActions = QuarantineActions(),
 ) {
-    SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack) {
-        item { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
+    val cards = cardsAbove(state, actions)
+    val row = state.items.indexOfFirst { it.id == state.highlight }
+    val list = rememberLazyListState()
+    val leave = followAlert(list, state, if (row < 0) null else cards.size + row)
+    val onRow =
+        QuarantineActions(
+            onRestore = { id ->
+                leave()
+                actions.onRestore(id)
+            },
+            onDelete = { id ->
+                leave()
+                actions.onDelete(id)
+            },
+            onSaveAs = { id, name ->
+                leave()
+                actions.onSaveAs(id, name)
+            },
+        )
+    SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack, listState = list) {
+        cards.forEach { card -> item { card() } }
+        items(state.items, key = { it.id }) { item ->
+            QuarantineRow(item, highlighted = item.id == state.highlight, enabled = !state.busy, onRow)
+        }
+    }
+}
+
+/** What is said above the rows, in order: one entry of the list each, so that a row's place in it can be told. */
+private fun cardsAbove(
+    state: QuarantineScreenState,
+    actions: QuarantineActions,
+): List<@Composable () -> Unit> =
+    buildList {
+        add { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
         state.messages.forEach { message ->
-            item { MessageCard(messageText(message), { actions.onDismiss(message) }, title = messageTitle(message)) }
+            add { MessageCard(messageText(message), { actions.onDismiss(message) }, title = messageTitle(message)) }
         }
         for ((kind, told) in state.notices.byKind()) {
             if (told.count > 0) {
-                item { MessageCard(noticeText(noticeOf(kind), told), { actions.onCloseNotices(kind, told) }) }
+                add { MessageCard(noticeText(noticeOf(kind), told), { actions.onCloseNotices(kind, told) }) }
             }
         }
-        if (state.unreadable) item { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
-        if (state.unfinished > 0) item { NoticeCard(unfinishedText(state.unfinished)) }
+        if (state.unreadable) add { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
+        if (state.unfinished > 0) add { NoticeCard(unfinishedText(state.unfinished)) }
         if (state.loaded && !state.unreadable && state.isEmpty) {
-            item { NoticeCard(stringResource(R.string.quarantine_empty)) }
-        }
-        items(state.items, key = { it.id }) { item ->
-            QuarantineRow(item, highlighted = item.id == state.highlight, enabled = !state.busy, actions)
+            add { NoticeCard(stringResource(R.string.quarantine_empty)) }
         }
     }
+
+/**
+ * Keeps the alert's row, at [index] of [list] (null: no alert, or its row is not there), in sight: it goes there when
+ * the row comes, and again at each change of [state], because a card that comes above pushes the row down. It stops for
+ * good, until an alert of another file, when the person scrolls (by any means; this never counts as one:
+ * `requestScrollToItem` is not a scroll in progress) or calls what is returned: they confirmed something, and its
+ * answer is a card above, which going back to the row would hide.
+ */
+@Composable
+private fun followAlert(
+    list: LazyListState,
+    state: QuarantineScreenState,
+    index: Int?,
+): () -> Unit {
+    // The alert's file whose row the person left. Saved: a rotation does not take them back.
+    var left by rememberSaveable { mutableStateOf<String?>(null) }
+    val highlight by rememberUpdatedState(state.highlight)
+    val leave = { highlight?.let { left = it } ?: Unit }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling -> if (scrolling) leave() }
+    }
+    LaunchedEffect(state) {
+        if (index != null && left != state.highlight) {
+            left = null
+            list.requestScrollToItem(index)
+        }
+    }
+    return leave
 }
 
 @Composable
@@ -110,7 +179,7 @@ private fun Buttons(
     ConfirmedButton(
         label = restore,
         title = stringResource(R.string.quarantine_confirm_restore_title),
-        text = stringResource(restoreConfirmation(item)),
+        text = naming(item, stringResource(restoreConfirmation(item))),
         confirmLabel = restore,
         onConfirm = {
             if (item.origin == QuarantineOrigin.PICKED) {
@@ -124,11 +193,22 @@ private fun Buttons(
     ConfirmedButton(
         label = delete,
         title = stringResource(R.string.quarantine_confirm_delete_title),
-        text = stringResource(R.string.quarantine_confirm_delete),
+        text = naming(item, stringResource(R.string.quarantine_confirm_delete)),
         confirmLabel = delete,
         onConfirm = { actions.onDelete(item.id) },
     )
 }
+
+/**
+ * The [question]'s text under the name of its file, on a line of its own between the quotes that it cannot close. As
+ * the messages say it ([QuarantineItem.messageName]) and not as the row does: a long one keeps its extension, and its
+ * direction does not reach the question. In the text's own slot, which scrolls: the buttons stay in sight, and TalkBack
+ * reads the name with the text.
+ */
+private fun naming(
+    item: QuarantineItem,
+    question: String,
+): String = "«${item.messageName}»\n\n$question"
 
 /** Legal opinion C4: a match from a path, a match picked or shared, a risk picked or shared, or a risk. */
 fun restoreConfirmation(item: QuarantineItem): Int {

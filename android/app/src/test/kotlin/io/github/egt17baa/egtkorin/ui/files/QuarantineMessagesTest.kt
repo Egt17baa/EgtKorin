@@ -5,8 +5,11 @@ package io.github.egt17baa.egtkorin.ui.files
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performScrollToNode
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
@@ -62,6 +65,12 @@ class QuarantineMessagesTest {
     private fun drawn(text: String): Boolean {
         val nodes = rule.onAllNodesWithText(text, substring = true)
         return nodes.fetchSemanticsNodes().isNotEmpty()
+    }
+
+    /** Goes to [text], wherever it is in the list: fails if it is not there. */
+    private fun reach(text: String) {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text, substring = true))
+        assertTrue(text, drawn(text))
     }
 
     private fun waitDrawn(text: String) = rule.waitUntil(WAIT_MS) { drawn(text) }
@@ -123,7 +132,9 @@ class QuarantineMessagesTest {
         assertEquals(listOf(kept), vm.state.value.messages)
         rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
         rule.waitForIdle()
-        assertTrue("its name is the title, quoted", drawn("«$ONE_APK»") && drawn("No restaurado."))
+        // The alert's row is what is in sight; the answer is a card above it.
+        reach("«$ONE_APK»")
+        reach("No restaurado.")
     }
 
     /** «Guardar como» may answer in a new process, before the list was read: its file is named all the same. */
@@ -230,7 +241,9 @@ class QuarantineMessagesTest {
         rule.setContent { AuroraTheme { QuarantineRoute(vm, TWO) {} } }
         rule.waitForIdle()
         deleted.complete(false)
-        waitDrawn(
+        rule.waitForIdle()
+        // The alert's row is what is in sight; the answer is a card above it.
+        reach(
             "No se pudo borrar «$ONE_APK». Si sigue en la cuarentena, inténtalo de nuevo; " +
                 "si al móvil le queda poco espacio, libera algo antes.",
         )
