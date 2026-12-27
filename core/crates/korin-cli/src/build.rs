@@ -2237,6 +2237,26 @@ struct FpRun {
     rule7: Option<(usize, BTreeMap<String, BTreeSet<String>>)>,
 }
 
+/// The held danger sources, of any kind, that could corroborate the entries of the community source
+/// `of` (the relation of [`fp::corroborated`]): without them its list lacks entries that are not
+/// missing from its own data.
+fn held_corroborators<'a>(
+    of: &SourceSpec,
+    sources: &'a [SourceSpec],
+    is_held: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    let Some(trust) = of.trust.as_ref().filter(|t| t.community) else {
+        return Vec::new();
+    };
+    sources
+        .iter()
+        .filter(|s| matches!(s.role, Role::Publish(k) if is_danger(k)))
+        .filter(|s| s.id != of.id && is_held(&s.id) && !trust.copies.contains(&s.id))
+        .filter(|s| s.trust.as_ref().is_none_or(|t| !t.copies.contains(&of.id)))
+        .map(|s| s.id.as_str())
+        .collect()
+}
+
 /// Runs the false-positive control on the upstream sources of the danger kinds and group (c),
 /// after reading the sources and before the union; every other kind's sources join their kind
 /// unchanged (a `hosting` source loses the entries that would hide a protected name, `h3`).
@@ -2433,10 +2453,18 @@ fn apply_fp(
                     entries: entries.len(),
                     ..SourceRun::default()
                 };
+                // What it loses because a source that corroborated it is held says nothing of its
+                // own data: it is not a reason for its alarm.
+                let waived =
+                    spec(id).is_some_and(|s| !held_corroborators(s, sources, is_held).is_empty());
+                let mut uncorroborated = 0;
                 let mut keep = Vec::with_capacity(entries.len());
                 for e in entries {
                     let removed = if is_danger(kind) {
                         fp::danger_removal(ctx, e, corroborated).map(|r| {
+                            if waived && matches!(r.rule, fp::FpRule::Confidence) {
+                                uncorroborated += 1;
+                            }
                             if r.chain_rank.is_some_and(|rank| rank <= TOP_10K) {
                                 run.removed_top10k += 1;
                             }
@@ -2479,7 +2507,11 @@ fn apply_fp(
                 if is_danger(kind) {
                     if let Some(a) = spec(id).and_then(|s| s.fp_alarm.as_ref())
                         && (run.removed_top10k > a.max_removed_top10k
-                            || over_share(run.rows.len(), run.entries, a.max_removed_share))
+                            || over_share(
+                                run.rows.len() - uncorroborated,
+                                run.entries,
+                                a.max_removed_share,
+                            ))
                     {
                         new_holds.push((id.clone(), "alarm"));
                     } else if run.suffix_rules > MAX_SUFFIX_RULES {
@@ -3355,7 +3387,7 @@ fn shrunk_sources(
     out
 }
 
-/// The sources that were out of the previous publication: held in it, or not named (by URL and name)
+/// The sources that were out of the previous publication: held in it, or not named (by URL)
 /// in its list of their kind, because that kind was withheld or they are new. One of them that is not
 /// fit today stays out: it is no news for the lists, and it never stops them.
 fn out_of_previous(
@@ -3372,7 +3404,7 @@ fn out_of_previous(
                     .iter()
                     .filter(|l| s.role == Role::Publish(l.kind))
                     .flat_map(|l| &l.sources)
-                    .any(|i| i.url == s.url && i.name == s.name)
+                    .any(|i| i.url == s.url)
         })
         .map(|s| s.id.clone())
         .collect()
@@ -3509,8 +3541,8 @@ impl WholeKind {
     }
 }
 
-/// The most a held source may have given alone of its list's last whole day for the list to be
-/// published without being marked: one entry in this many. A constant, never an option.
+/// The most a held source may have given alone of its list's last whole day, and the most that day's
+/// list may be missing, for the list to be published without being marked: one entry in this many. A constant, never an option.
 const INCOMPLETE_ONE_IN: usize = 10;
 
 /// Whether a list of this kind published without a source is marked `incomplete`: the kinds whose
@@ -3528,25 +3560,33 @@ fn marks_incomplete(kind: ListKind) -> bool {
 
 /// Whether a list published with `entries` and without the sources `held` is incomplete: two or
 /// more are held, or one that alone gave over one entry in [`INCOMPLETE_ONE_IN`] of the last whole
-/// day, or whose part is not known; or less than `min_ratio` of that day is left.
+/// day, or whose part is not known; or more than one in as many of that day is missing, whatever the
+/// reason: the held source may have corroborated entries of others. With none `held`, a source of
+/// another kind is, and only this last counts.
 fn is_incomplete(
     kind: ListKind,
     entries: usize,
     held: &[&str],
     whole: Option<&WholeKind>,
     specs: &[SourceSpec],
-    min_ratio: f64,
 ) -> bool {
     if !marks_incomplete(kind) {
         return false;
     }
-    let ([id], Some(whole)) = (held, whole) else {
-        return !held.is_empty();
+    let Some(whole) = whole else {
+        return true;
     };
-    entries < floor_by_ratio(Some(whole), min_ratio)
-        || whole
+    let missing = whole.entries.saturating_sub(entries);
+    if missing.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries {
+        return true;
+    }
+    match held {
+        [] => false,
+        [id] => whole
             .weight(id, kind, specs)
-            .is_none_or(|only| only.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries)
+            .is_none_or(|only| only.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries),
+        _ => true,
+    }
 }
 
 /// The entries of a danger kind's final list that each source gives and no other one does.
@@ -4042,7 +4082,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let mut incomplete = Vec::new();
     let mut gutted: Option<String> = None;
     let mut permission_waits = false;
-    // Kinds published without a source held for permission: not compared by size.
+    // Kinds published without a source held for permission, or without what one of another kind
+    // corroborated: not compared by size.
     let mut permission_held = Vec::new();
     for kind in KINDS {
         let held_here: Vec<(&str, &str)> = sources
@@ -4051,12 +4092,26 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .filter(|s| s.role == Role::Publish(kind))
             .filter_map(|s| holds.get(&s.id).map(|r| (s.id.as_str(), *r)))
             .collect();
+        // The held sources of another danger kind that corroborated one of this kind: the list is
+        // not whole without them either.
+        let mut held_elsewhere: Vec<&str> = Vec::new();
+        if held_here.is_empty() {
+            for s in &sources.sources {
+                if s.role == Role::Publish(kind) {
+                    let held = |id: &str| holds.contains_key(id);
+                    held_elsewhere.extend(held_corroborators(s, &sources.sources, held));
+                }
+            }
+            held_elsewhere.sort_unstable();
+            held_elsewhere.dedup();
+        }
+        let is_whole = held_here.is_empty() && held_elsewhere.is_empty();
         let input = inputs.remove(&kind);
         let given = input.is_some();
         // What only each source gives, for the days one is held.
         let only = input
             .as_ref()
-            .filter(|_| held_here.is_empty() && marks_incomplete(kind))
+            .filter(|_| is_whole && marks_incomplete(kind))
             .map(|i| sole_entries(kind, i, &protected, &allowed));
         // A held source may leave nothing to build.
         let b = match input.filter(|i| held_here.is_empty() || !input_is_empty(i)) {
@@ -4071,7 +4126,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             )?,
             None => None,
         };
-        if held_here.is_empty() {
+        if is_whole {
             match b {
                 Some(b) => {
                     if sources
@@ -4097,10 +4152,30 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             }
             continue;
         }
-        // While a source of the kind is held, its last whole day is kept as it was: today's list
-        // says nothing of a whole one.
+        // While a source of the kind, or one that corroborated it, is held, its last whole day is
+        // kept as it was: today's list says nothing of a whole one.
         let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
         whole_lines.extend(whole.map(|w| w.line(kind)));
+        if held_here.is_empty() {
+            match b {
+                Some(b) => {
+                    if is_incomplete(kind, b.report.entries, &[], whole, &sources.sources) {
+                        incomplete.push(kind);
+                    }
+                    built.push(b);
+                    permission_held.push(kind);
+                }
+                None => {
+                    hold_lines.push(format!(
+                        "kind_withheld {} held={} entries=0 floor=1",
+                        kind_name(kind),
+                        held_elsewhere.join(",")
+                    ));
+                    withheld.push(kind);
+                }
+            }
+            continue;
+        }
         // Plan 5c Task FP-3: a kind with held sources is published without them while it keeps
         // its floor. Held only for permission or decay, the floor is its own (over or under half
         // of what it was: what is left is good data, and one licence must not stop the other
@@ -4127,7 +4202,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             && let Some(b) = b
         {
             let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
-            if is_incomplete(kind, entries, &ids, whole, &sources.sources, a.min_ratio) {
+            if is_incomplete(kind, entries, &ids, whole, &sources.sources) {
                 incomplete.push(kind);
             }
             built.push(b);

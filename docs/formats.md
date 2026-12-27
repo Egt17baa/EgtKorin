@@ -2185,7 +2185,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     por fuente»).
 
   «No estaba en la publicación anterior» es: el `build.out` anterior la retuvo, o el manifiesto de `--previous` no la
-  nombra (por su `url` y su nombre) en la lista de su tipo, porque el tipo se retuvo o porque es nueva. Esa fuente
+  nombra (por su `url`) en la lista de su tipo, porque el tipo se retuvo o porque es nueva. Esa fuente
   sigue fuera y nunca detiene las demás listas: la lista sale como el día anterior, con su marca si la tenía, y la
   fuente vuelve sola el día que trae bastante, porque conserva su recuento. También cuenta como de permiso si hoy cae
   en un motivo de sospecha: no quita nada de lo que ya estaba publicado. La que sí estaba y hoy encoge o no se puede
@@ -2208,7 +2208,15 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   retenida no se publica nada (`fp_psl_missing`, `popularity_unusable held`, error 2). Un tipo retenido no se compara con
   `--previous` (ni tamaño ni fuentes). Uno publicado con todas sus retenciones de permiso no se compara por **tamaño**
   (es más pequeño por una ausencia conocida), pero cada fuente presente se sigue comparando consigo misma
-  (`--source-min-ratio`). Sin ninguna retención, las comprobaciones de siempre no cambian; tampoco el error de una
+  (`--source-min-ratio`).
+
+  **Una fuente retenida de otro tipo de peligro** también puede dejar corta una lista: la de un tipo con una fuente
+  `community` a la que la retenida podía corroborar (ninguna nombra a la otra en `copies`). Ese día el tipo no cuenta
+  como entero (conserva su `whole`), no se compara por tamaño, se marca solo por lo que le falta («Lista incompleta»,
+  última condición, o si no tiene `whole`) y, si se queda sin entradas, se retiene (`kind_withheld <kind> held=<ids>
+  entries=0 floor=1`). Lo que la fuente `community` pierde así por la regla 6 no cuenta para su `fp_alarm`.
+
+  Sin ninguna retención, las comprobaciones de siempre no cambian; tampoco el error de una
   lista que queda vacía.
 - **Último día entero** (`whole`): el último día en que un tipo se compiló sin ninguna de sus fuentes retenida. Ese día
   la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
@@ -2230,10 +2238,11 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - hay dos o más fuentes del tipo retenidas a la vez;
   - no se sabe cuánto daba: no hay `whole` del tipo, o no lleva `only`, o la fuente no estaba ese
     día, o alguna de las que estaban ya no está en `sources.json`;
-  - quedan menos de `--min-ratio` × las entradas de su último día entero.
+  - a la lista le falta **más de una de cada 10** entradas de su último día entero, por lo que sea: la fuente retenida
+    podía corroborar entradas de otra (`community`), u otra fuente ha encogido mientras tanto.
 
-  El recuento no cambia mientras dura la retención, así que la marca tampoco: se quita el día en que el tipo se
-  compila otra vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.
+  El recuento no cambia mientras dura la retención; la marca se quita, como tarde, el día en que el tipo se compila otra
+  vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.
 - **Alarma de crecimiento** (`growth_alarm`): la línea base es `--previous-counts`, el `source-counts.json`
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`
   escribe con las líneas `source` de `build.out`). Ausente o ilegible: solo el tope absoluto, y la salida lo

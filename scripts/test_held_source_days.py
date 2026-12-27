@@ -244,6 +244,15 @@ class HeldSource(Days):
         self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 45 entries, under "
                       "its floor 50", self.refused("chica:exclude_unreadable", "otra:exclude_unreadable"))
 
+    def test_held_on_suspicion_the_size_is_compared_too(self):
+        # Without a last whole day to compare with, the size of yesterday's list is the only ratio there is.
+        self.two_sources(min_entries=5)
+        path = self.ch.root / "sources.txt"
+        path.write_text("".join(l for l in path.read_text(encoding="utf-8").splitlines(True)
+                                if not l.startswith("whole ")), encoding="utf-8")
+        self.assertIn("list hashes shrank from", self.refused("grande:exclude_unreadable"))
+        self.ok("grande:licence")
+
     def test_a_source_that_was_out_yesterday_and_is_suspected_today_is_as_held_for_permission(self):
         self.two_sources()
         before = self.ok("grande:licence")
@@ -554,6 +563,33 @@ class IncompleteList(Days):
         self.ch.download("grande", hashes((0, 49)))
         self.assertEqual(self.ok("chica:licence")["incomplete"], ["hashes"])
 
+    def test_less_than_nine_tenths_of_the_last_whole_list_is_marked(self):
+        # The held source gave a tenth, and the other one shrank within its own ratio meanwhile.
+        self.hashes_of([(0, 90)], [(90, 100)])
+        self.assertNotIn("incomplete", self.ok("chica:licence"))
+        self.ch.download("grande", hashes((0, 89)))
+        self.assertEqual(self.ok("chica:licence")["incomplete"], ["hashes"])
+        self.ch.download("grande", hashes((0, 50)))
+        self.assertEqual(self.ok("chica:licence")["incomplete"], ["hashes"])
+
+    def test_what_the_held_source_corroborated_counts(self):
+        # It gives 10 names alone and corroborates 40 of another source: half of the list goes with it.
+        self.ch.source("firme", "malware", "domains", names("malo", 50))
+        self.ch.source("vecinal", "malware", "domains", names("malo", 40), confidence="community")
+        self.ch.source("otra", "malware", "domains", names("peor", 50))
+        self.ok()
+        self.assertEqual(self.kept()["malware"]["only"]["firme"], 10)
+        self.assertEqual(self.ch.entries("malware"), 100)
+        for _ in range(3):
+            self.assertEqual(self.ok("firme:licence")["incomplete"], ["malware"])
+            self.assertEqual(self.ch.entries("malware"), 50)
+
+    def test_phishing_is_marked(self):
+        self.ch.source("cebo", "phishing", "domains", names("cebo", 20))
+        self.ok()
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing"])
+        self.assertNotIn("incomplete", self.ok())
+
     def test_a_hold_on_suspicion_is_marked_too(self):
         self.hashes_of([(0, 70)], [(70, 100)])
         self.three_days(["hashes"], "chica:exclude_unreadable")
@@ -583,6 +619,63 @@ class IncompleteList(Days):
         self.assertIn(line, self.ch.res.stdout)
         self.ok("chica:licence")
         self.assertIn(line, self.ch.res.stdout)
+
+
+class OtherKind(Days):
+    """A held source of a danger kind that corroborated a source of another one: that other list lacks something too."""
+
+    def lists(self, community, own=30, **fields):
+        """«vecinal», a community source of malware with `community` names that only «cebo», of phishing, corroborates."""
+        self.ch.source("cebo", "phishing", "domains", names("malo", community))
+        self.ch.source("vecinal", "malware", "domains", names("malo", community), confidence="community", **fields)
+        if own:
+            self.ch.source("firme", "malware", "domains", names("peor", own))
+        self.ok()
+        self.assertEqual(self.ch.entries("malware"), community + own)
+
+    def test_it_is_marked_and_its_last_whole_day_is_kept(self):
+        # From 150 to 30 too: it is not compared by size, and it stops no other list.
+        for community in (20, 120):
+            with self.subTest(community=community):
+                self.ch.published = None
+                self.lists(community)
+                for hold in ("cebo:licence", "cebo:gone", "cebo:licence"):
+                    self.assertEqual(self.ok(hold)["incomplete"], ["phishing", "malware"])
+                    self.assertEqual(self.ch.entries("malware"), 30)
+                    self.assertEqual(self.kept()["malware"]["entries"], community + 30)
+                self.assertNotIn("incomplete", self.ok())
+                self.assertEqual(self.ch.entries("malware"), community + 30)
+
+    def test_with_nothing_left_it_is_withheld(self):
+        self.lists(20, own=0)
+        for _ in range(3):
+            self.assertEqual(self.ok("cebo:licence")["withheld"], ["malware"])
+            self.assertIn("kind_withheld malware held=cebo entries=0 floor=1\n", self.ch.res.stdout)
+        self.assertNotIn("withheld", self.ok())
+
+    def test_a_small_loss_is_not_marked(self):
+        self.lists(5, own=95)
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing"])
+        self.assertEqual(self.ch.entries("malware"), 95)
+
+    def test_what_it_lost_is_not_an_alarm_of_the_other_source(self):
+        self.lists(120, fp_alarm={"max_removed_top10k": 10, "max_removed_share": 0.5})
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing", "malware"])
+        self.assertNotIn("held vecinal", self.ch.res.stdout)
+
+    def test_a_source_that_could_not_corroborate_it_changes_nothing(self):
+        self.ch.source("cebo", "phishing", "domains", names("malo", 20))
+        self.ch.source("copia", "malware", "domains", names("estafa", 20), confidence="community", copies=["cebo"])
+        self.ch.source("firme", "malware", "domains", names("peor", 30))
+        self.ok()
+        self.ch.download("firme", names("peor", 40))
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing"])
+        self.assertEqual(self.kept()["malware"]["entries"], 60)
+        # And a kind with confirmed sources only needs nobody.
+        self.ch.source("copia", "malware", "domains", names("estafa", 20))
+        self.ch.download("firme", names("peor", 45))
+        self.ok("cebo:licence")
+        self.assertEqual(self.kept()["malware"]["entries"], 65)
 
 
 if __name__ == "__main__":
