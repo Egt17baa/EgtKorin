@@ -90,7 +90,7 @@ class Channel:
                 "--restricted", ROOT / "data/sufijos-restringidos.txt", "--false-positives", r / "falsos-positivos.txt",
                 "--exact-user-content", r / "exactos.txt", "--brands", r / "marcas.json",
                 "--tenancy", r / "multiusuario.txt", "--ads-trackers-exceptions", r / "excepciones.txt",
-                "--popularity-pending", "--hashes-allow", r / "hashes-allow.txt", "--out", self.out,
+                "--popularity-pending", "--fp-report", r / "fp.tsv", "--hashes-allow", r / "hashes-allow.txt", "--out", self.out,
                 "--generated-at", "2026-01-%02dT04:00:00Z" % self.day]
         for h in holds:
             args += ["--hold", h]
@@ -150,6 +150,21 @@ class Days(unittest.TestCase):
         self.assertEqual(res.returncode, 2, "day %d: %s" % (self.ch.day, res.stdout + res.stderr))
         self.assertFalse(self.ch.out.exists())
         return res.stderr
+
+    def stays_out(self, sid, reason, why, *holds):
+        """A day `sid` was not fit to come back: its list is the one of the day before, marked, and the build says it as of
+        any held source. The reason and `why` are only in the local report."""
+        before = next((l for l in json.loads((self.ch.published / "manifest.json").read_bytes())["lists"]
+                       if l["kind"] == "hashes"), None)
+        m = self.ok(*holds)
+        self.assertEqual(next((l for l in m["lists"] if l["kind"] == "hashes"), None), before)
+        self.assertEqual(m.get("withheld" if before is None else "incomplete"), ["hashes"])
+        self.assertIn("held %s\n" % sid, self.ch.res.stdout)
+        for public in (reason, why):
+            self.assertNotIn(public, self.ch.res.stdout + self.ch.res.stderr)
+        report = (self.ch.root / "fp.tsv").read_text(encoding="utf-8")
+        self.assertIn("\n%s\t%s\n" % (sid, reason), report)
+        self.assertIn(why, report)
 
     def two_sources(self, **small):
         """«grande» with 60 hashes of its own and «chica» with 40."""
@@ -222,12 +237,40 @@ class HeldSource(Days):
         self.two_sources()
         self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 40 entries, under "
                       "its floor 50", self.refused("grande:exclude_unreadable"))
-        # 60 of 100 go out; later, the 45 left are under half of the last whole list, though not of yesterday's.
-        self.ok("chica:exclude_unreadable")
+        # With one that was in yesterday's list it is the last whole day that counts, not yesterday's 60.
+        self.ch.source("otra", "hashes", "hashes", hashes((100, 105)))
         self.ok("chica:exclude_unreadable")
         self.ch.download("grande", hashes((0, 45)))
         self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 45 entries, under "
-                      "its floor 50", self.refused("chica:exclude_unreadable"))
+                      "its floor 50", self.refused("chica:exclude_unreadable", "otra:exclude_unreadable"))
+
+    def test_a_source_that_was_out_yesterday_and_is_suspected_today_is_as_held_for_permission(self):
+        self.two_sources()
+        before = self.ok("grande:licence")
+        for hold in ("grande:exclude_unreadable", "grande:exclude_unreadable", "grande:licence"):
+            m = self.ok(hold)
+            self.assertEqual((m["lists"], m["incomplete"]), (before["lists"], ["hashes"]))
+        # Back in the list, and suspected the next day: half of the last whole day counts again.
+        self.ok()
+        self.assertIn("suspicious_hold_guts_kind hashes", self.refused("grande:exclude_unreadable"))
+
+    def test_the_alarms_of_the_build_on_a_source_that_was_out_yesterday(self):
+        self.ch.source("fija", "ads", "domains", names("rotulo", 30))
+        self.ch.source("subida", "ads", "domains", names("anuncio", 70),
+                       growth_alarm={"group": "subida", "max_entries": 100, "max_growth": 0.5})
+        self.ok()
+        self.ok("subida:licence")
+        self.ch.download("subida", names("anuncio", 300))
+        self.ok()
+        self.assertEqual(self.ch.entries("ads"), 30)
+
+    def test_a_source_seen_for_the_first_time_and_suspected_does_not_stop_the_others(self):
+        self.ch.source("fija", "ads", "domains", names("rotulo", 30))
+        self.ok()
+        self.ch.source("nueva", "malware", "domains", names("malo", 300),
+                       growth_alarm={"group": "nueva", "max_entries": 100, "max_growth": 0.5})
+        for _ in range(2):
+            self.assertEqual(self.ok()["withheld"], ["malware"])
 
     def test_the_total_of_the_last_whole_day_is_kept_while_a_source_is_held(self):
         self.two_sources()
@@ -242,7 +285,8 @@ class HeldSource(Days):
 
 
 class ReturningSource(Days):
-    """A source that comes back is compared with the count kept from before the hold, not with nothing."""
+    """A source that comes back is compared with the count kept from before the hold, not with nothing; one that is not
+    fit yet stays out, and never stops the other lists."""
 
     def setUp(self):
         super().setUp()
@@ -254,19 +298,74 @@ class ReturningSource(Days):
         for _ in range(2):
             self.ok("grande:licence")
         self.ch.download("grande", hashes((0, 29)))
-        self.assertIn("source grande shrank from 60 to 29 valid entries (below --source-min-ratio 0.5)",
-                      self.refused())
+        for _ in range(3):
+            self.stays_out("grande", "returned_short", "source grande shrank from 60 to 29 valid entries (below "
+                                                       "--source-min-ratio 0.5)")
         self.ch.download("grande", hashes((0, 30)))
-        self.ok()
+        self.assertNotIn("incomplete", self.ok())
         self.assertEqual(self.ch.entries("hashes"), 70)
+
+    def test_it_is_said_as_any_other_held_source(self):
+        self.ok("grande:licence")
+        self.ok("grande:licence")
+        said = self.ch.res.stdout
+        self.ch.download("grande", hashes((0, 29)))
+        self.ok()
+        self.assertEqual(self.ch.res.stdout, said)
+
+    def test_with_data_that_cannot_be_used(self):
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)), min_entries=30)
+        self.ok("grande:licence")
+        for text, why in (("", "has no valid entries"), (hashes((0, 29)), "below its min_entries 30"),
+                          (hashes((0, 60)) + "<p>\n" * 61, "of 121 lines skipped")):
+            self.ch.download("grande", text)
+            self.stays_out("grande", "returned_unfit", why)
+        self.ch.download("grande", hashes((0, 60)))
+        self.assertNotIn("incomplete", self.ok())
+        # In yesterday's list, the same data stops everything, as always.
+        self.ch.download("grande", "")
+        self.assertIn("source grande has no valid entries", self.refused())
+
+    def test_one_of_two_held_sources_returns(self):
+        self.ch.source("minima", "hashes", "hashes", hashes((100, 105)))
+        self.ok()
+        both = ("grande:licence", "minima:gone")
+        self.assertEqual(self.ok(*both)["incomplete"], ["hashes"])
+        # The big one is short: both stay out. Then it is back, and what the small one gave is under a tenth.
+        self.ch.download("grande", hashes((0, 29)))
+        self.stays_out("grande", "returned_short", "from 60 to 29", "minima:gone")
+        self.ch.download("grande", hashes((0, 60)))
+        self.assertNotIn("incomplete", self.ok("minima:gone"))
+        self.assertEqual(self.ch.entries("hashes"), 100)
+        self.assertEqual(self.kept()["hashes"]["entries"], 105)
+        self.ok()
+        # The small one back first: the big one is still missed.
+        self.ok(*both)
+        self.assertEqual(self.ok("grande:licence")["incomplete"], ["hashes"])
+        self.ok()
+        self.assertEqual(self.ch.entries("hashes"), 105)
+
+    def test_a_short_source_that_was_not_held_still_stops_everything(self):
+        self.ok("grande:licence")
+        self.ch.download("grande", hashes((0, 29)))
+        self.ch.download("chica", hashes((60, 79)))
+        self.assertIn("source chica shrank from 40 to 19", self.refused())
 
     def test_after_its_whole_kind_was_withheld(self):
         for _ in range(2):
             self.assertEqual(self.ok("grande:licence", "chica:licence")["withheld"], ["hashes"])
         self.ch.download("chica", hashes((60, 79)))
-        self.assertIn("source chica shrank from 40 to 19", self.refused())
+        self.assertEqual(self.ok()["incomplete"], ["hashes"])
+        self.assertEqual(self.ch.entries("hashes"), 60)
         self.ch.download("chica", hashes((60, 80)))
-        self.ok()
+        self.assertNotIn("incomplete", self.ok())
+
+    def test_with_its_kind_withheld_though_it_was_not_held(self):
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)), min_entries=10)
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)), min_entries=31)  # Floor 41.
+        self.assertEqual(self.ok("grande:licence")["withheld"], ["hashes"])
+        self.ch.download("chica", hashes((60, 79)))
+        self.stays_out("chica", "returned_short", "from 40 to 19", "grande:licence")
 
     def test_after_a_hold_for_growth_it_is_not_compared_with_the_grown_count(self):
         self.ch.source("subida", "ads", "domains", names("anuncio", 40),
@@ -314,8 +413,10 @@ class CountsFile(Days):
         self.short(lost)
 
     def short(self, why):
-        """A day with a source that comes back short: it is refused, never a whole list."""
-        self.assertIn("source grande shrank from 60 to 1", self.refused(), why)
+        """A day with a source that comes back short: it stays out, and the list is never a whole one."""
+        self.assertEqual(self.ok()["incomplete"], ["hashes"], why)
+        self.assertEqual(self.ch.entries("hashes"), 40, why)
+        self.assertEqual(self.kept()["hashes"]["entries"], 100, why)
 
     def test_missing_on_any_day_a_short_source_never_passes_as_whole(self):
         for lost in ((), (2,), (3,), (4,), (2, 3, 4)):

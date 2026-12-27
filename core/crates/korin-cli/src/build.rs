@@ -243,7 +243,7 @@ struct BuildArgs {
 }
 
 /// The reasons `--hold` takes (plan 5c Task FP-3). The build adds `alarm`,
-/// `growth` and `suffix_rules` itself.
+/// `growth`, `suffix_rules`, `returned_short` and `returned_unfit` itself.
 const CLI_HOLD_REASONS: [&str; 6] = [
     "licence",
     "gone",
@@ -256,8 +256,9 @@ const CLI_HOLD_REASONS: [&str; 6] = [
 /// The class of a hold reason (amendment 67).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldClass {
-    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`): a kind it
-    /// takes under its floor is withheld.
+    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`), or a source
+    /// that was out of the previous publication and is not fit to come back (`returned_short`,
+    /// `returned_unfit`): a kind it takes under its floor is withheld.
     Permission,
     /// Suspicion about today's data (`alarm`, `growth`, `suffix_rules`, `exclude_unreadable`):
     /// a kind it would take under its floor fails the build closed. Any other reason too.
@@ -266,7 +267,8 @@ pub enum HoldClass {
 
 pub fn hold_class(reason: &str) -> HoldClass {
     match reason {
-        "licence" | "gone" | "unverified" | "stale" | "stale_unknown" => HoldClass::Permission,
+        "licence" | "gone" | "unverified" | "stale" | "stale_unknown" | "returned_short"
+        | "returned_unfit" => HoldClass::Permission,
         _ => HoldClass::Suspicion,
     }
 }
@@ -1756,6 +1758,9 @@ fn read_exclude_apps(
         .collect())
 }
 
+/// Reads every source not `held` and the project's own lists. `reading` is left with the id of the
+/// source it could not use, or empty when the error is of no source in particular.
+#[allow(clippy::too_many_arguments)]
 fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
@@ -1764,6 +1769,7 @@ fn collect_inputs(
     bounds: SourceBounds,
     held: &BTreeMap<String, &'static str>,
     today: &str,
+    reading: &mut String,
 ) -> Result<Collected, BuildError> {
     let mut excluded_apps = BTreeMap::new();
     // Domains of every source named in some `exclude`, read once.
@@ -1787,6 +1793,7 @@ fn collect_inputs(
         if held.contains_key(&s.id) {
             continue;
         }
+        reading.clone_from(&s.id);
         let text = read_text(&downloads.join(&s.id), s.max_bytes)?;
         let acc = by_kind.entry(kind).or_default();
         // A downloaded source with no valid entry is broken upstream (format
@@ -1926,6 +1933,7 @@ fn collect_inputs(
             filtered,
         });
     }
+    reading.clear();
     if !own.is_dir() {
         return Err(input(format!("--own {} is not a directory", own.display())));
     }
@@ -3322,12 +3330,13 @@ fn check_previous_sources_cover(
 
 /// CI audit I1: every source keeps at least `min_ratio` of its valid entries of before
 /// ([`PreviousBuild::baseline`]). A new source is not compared; one removed from `sources.json` is a
-/// reviewed change.
-fn check_previous_sources(
+/// reviewed change. Gives each one that shrank, by id, with the message.
+fn shrunk_sources(
     previous: &HashMap<String, usize>,
     reports: &[SourceReport],
     min_ratio: f64,
-) -> Result<(), BuildError> {
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     for r in reports {
         let Some(&old) = previous.get(&r.id) else {
             continue;
@@ -3336,13 +3345,37 @@ fn check_previous_sources(
         #[allow(clippy::cast_precision_loss)]
         let shrunk = (r.entries as f64) < min_ratio * old as f64;
         if shrunk {
-            return Err(BuildError::Safety(format!(
+            let why = format!(
                 "source {} shrank from {old} to {} valid entries (below --source-min-ratio {min_ratio})",
                 r.id, r.entries
-            )));
+            );
+            out.push((r.id.clone(), why));
         }
     }
-    Ok(())
+    out
+}
+
+/// The sources that were out of the previous publication: held in it, or not named (by URL and name)
+/// in its list of their kind, because that kind was withheld or they are new. One of them that is not
+/// fit today stays out: it is no news for the lists, and it never stops them.
+fn out_of_previous(
+    specs: &[SourceSpec],
+    manifest: &Manifest,
+    build: &PreviousBuild,
+) -> HashSet<String> {
+    specs
+        .iter()
+        .filter(|s| {
+            build.held.contains(&s.id)
+                || !manifest
+                    .lists
+                    .iter()
+                    .filter(|l| s.role == Role::Publish(l.kind))
+                    .flat_map(|l| &l.sources)
+                    .any(|i| i.url == s.url && i.name == s.name)
+        })
+        .map(|s| s.id.clone())
+        .collect()
 }
 
 fn check_previous(
@@ -3378,7 +3411,7 @@ fn check_previous(
         };
         // It is smaller because a source is held for permission: a known absence, not a fault of
         // today's data, and it must not stop every other list. Each source present is still
-        // compared with itself (`check_previous_sources`).
+        // compared with itself (`shrunk_sources`).
         if permission_held.contains(&old.kind) {
             continue;
         }
@@ -3664,6 +3697,7 @@ fn write_fp_report(
     runs: &BTreeMap<String, SourceRun>,
     excluded_apps: &BTreeMap<String, BTreeMap<String, usize>>,
     holds: &BTreeMap<String, &'static str>,
+    stay_out: &BTreeMap<String, String>,
     relisted: Option<&BTreeMap<String, BTreeSet<String>>>,
 ) -> Result<(), BuildError> {
     let mut rows: Vec<&RemovedRow> = runs.values().flat_map(|r| &r.rows).collect();
@@ -3712,6 +3746,13 @@ fn write_fp_report(
         out.push_str("\nsource\theld\n");
         for (id, reason) in holds {
             out.push_str(&format!("{id}\t{reason}\n"));
+        }
+    }
+    // What was wrong with each source that was not fit to come back.
+    if !stay_out.is_empty() {
+        out.push_str("\nsource\tstays_out\n");
+        for (id, why) in stay_out {
+            out.push_str(&format!("{id}\t{why}\n"));
         }
     }
     // Plan 5c Task FP-5c: the names of rule 7 that a source outside the line's fourth field lists
@@ -3846,19 +3887,6 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         (Some(path), Some(sha)) => Some(read_previous_sources(path, sha)?),
         _ => None,
     };
-    let Collected {
-        by_kind: mut inputs,
-        reports: source_reports,
-        excluded_apps,
-    } = collect_inputs(
-        &sources,
-        &a.downloads,
-        &a.own,
-        &a.own_caution,
-        a.bounds,
-        &a.holds,
-        a.generated_at.get(..10).unwrap_or_default(),
-    )?;
     let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
     // The count each source is compared with and keeps while it is held: the previous build's. Only
     // a build without one (a first or a bootstrap run) takes them from `--previous-counts`.
@@ -3878,10 +3906,54 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             ));
         }
         check_previous_sources_cover(prev, manifest, &sources.sources)?;
-        check_previous_sources(&baselines, &source_reports, a.bounds.min_ratio)?;
     }
-    // Holds: `--hold`, then the growth alarm, then the control's own alarms.
+    let out_before = match (&previous_build, &previous) {
+        (Some(build), Some(manifest)) => out_of_previous(&sources.sources, manifest, build),
+        _ => HashSet::new(),
+    };
+    // Holds: `--hold`, then the sources that are not fit to come back, then the growth alarm, then
+    // the control's own alarms.
     let mut holds = a.holds.clone();
+    let mut stay_out = BTreeMap::new();
+    // Each pass leaves out one more source, so this ends.
+    let Collected {
+        by_kind: mut inputs,
+        reports: source_reports,
+        excluded_apps,
+    } = loop {
+        let mut reading = String::new();
+        let read = collect_inputs(
+            &sources,
+            &a.downloads,
+            &a.own,
+            &a.own_caution,
+            a.bounds,
+            &holds,
+            a.generated_at.get(..10).unwrap_or_default(),
+            &mut reading,
+        );
+        let (id, reason, why) = match read {
+            Ok(c) => {
+                let mut shrunk = match previous_build {
+                    Some(_) => shrunk_sources(&baselines, &c.reports, a.bounds.min_ratio),
+                    None => Vec::new(),
+                };
+                // One that was in the previous publication stops everything, whatever the others do.
+                shrunk.sort_by_key(|(id, _)| out_before.contains(id));
+                let Some((id, why)) = shrunk.into_iter().next() else {
+                    break c;
+                };
+                (id, "returned_short", why)
+            }
+            Err(BuildError::Safety(why)) => (reading, "returned_unfit", why),
+            Err(e) => return Err(e),
+        };
+        if !out_before.contains(&id) {
+            return Err(BuildError::Safety(why));
+        }
+        holds.insert(id.clone(), reason);
+        stay_out.insert(id, why);
+    };
     let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
     let (growth, partial_groups) =
         growth_holds(&sources.sources, &source_reports, previous_counts.as_ref());
@@ -3929,7 +4001,14 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         .unwrap_or_default();
     if let Some(report) = &a.fp_report {
         let relisted = fp_run.rule7.as_ref().map(|(_, r)| r);
-        write_fp_report(report, &fp_run.runs, &excluded_apps, &holds, relisted)?;
+        write_fp_report(
+            report,
+            &fp_run.runs,
+            &excluded_apps,
+            &holds,
+            &stay_out,
+            relisted,
+        )?;
     }
     // A held source leaves its kind's manifest entry.
     for input in inputs.values_mut() {
@@ -4027,9 +4106,18 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         // of what it was: what is left is good data, and one licence must not stop the other
         // lists), and under it the kind is withheld (named in the manifest). Held on suspicion,
         // half of its last whole day counts too, and under it the build fails.
+        // A source that was already out of the previous publication takes nothing from the list
+        // people have: suspected today, it is as one held for permission.
+        let class = |id: &str, reason: &str| {
+            if out_before.contains(id) {
+                HoldClass::Permission
+            } else {
+                hold_class(reason)
+            }
+        };
         let suspicion = held_here
             .iter()
-            .any(|(_, r)| hold_class(r) == HoldClass::Suspicion);
+            .any(|(id, r)| class(id, r) == HoldClass::Suspicion);
         let entries = b.as_ref().map_or(0, |b| b.report.entries);
         let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries);
         if suspicion {
@@ -4060,7 +4148,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             ));
             permission_waits |= held_here
                 .iter()
-                .any(|(_, r)| hold_class(r) == HoldClass::Permission);
+                .any(|(id, r)| class(id, r) == HoldClass::Permission);
             continue;
         }
         let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
