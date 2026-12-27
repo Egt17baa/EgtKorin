@@ -1413,8 +1413,9 @@ Lo que se deduce:
    espía ni malware. Esa categoría **no se construye** en ningún plan salvo decisión del titular (proyecto,
    2026-12-20). Hasta entonces, ningún dominio de esas fuentes se publica (`echap-stalkerware-domains`, §9, y
    `echap-stalkerware-websites`, §11).
-4. **Hashes de APK** (`echap-stalkerware-hashes`): el texto aprobado atribuye la clasificación a la lista y no
-   habla de malware; mientras el abogado no dictamine su texto, la compilación aplica la exclusión de su ficha (§9).
+4. **Hashes de APK** (`echap-stalkerware-hashes`): no se publican dentro de la lista `hashes`, porque el texto de esa
+   lista dice «malware conocido». Solo podrán publicarse en una lista propia de apps espía, con los textos del dictamen
+   del 2026-12-27 y sin las apps que excluye su ficha (§9). Hasta entonces la fuente sigue retenida.
 
 Prueba del Plan 5c: `monitoring_source_is_not_in_a_danger_kind`.
 
