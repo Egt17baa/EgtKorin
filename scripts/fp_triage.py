@@ -110,7 +110,7 @@ CAUTION_NAMES = {"shorteners": ("acortadores de enlaces", "link shorteners"),
                  "hosting": ("alojamientos gratuitos", "free hosting")}
 READ_KINDS = tuple(LIST_NAMES) + CAUTION_KINDS
 MANIFEST_KEYS = {"format", "generated_at", "lists"}
-MANIFEST_OPTIONAL = {"withheld"}
+MANIFEST_OPTIONAL = {"withheld", "incomplete"}
 LIST_KEYS = {"id", "kind", "file", "sha256", "size", "sources"}
 FILE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]{1,128}$")
 MARK = re.compile(r"^<!-- egtkorin-fp (\{[^<>]*\}) -->")
@@ -159,6 +159,7 @@ class Release:
     lists: dict  # kind -> ((key, max_labels, sorted values) of its KFL2, ((source name, source url), ...))
     counts: object  # {"retirada_relisted", "retirada_lines", "retirada_relisted_since"} or None (unreadable)
     withheld: tuple = ()  # kinds this publication does not bring (amendment 67): a fault, not a scope
+    incomplete: tuple = ()  # kinds published without an important part of their list
 
 
 @dataclasses.dataclass(frozen=True)
@@ -420,7 +421,7 @@ def _read_counts(path):
 def read_release(release_dir, now=None):
     """The current publication from a directory with its assets, or Unreadable (decision (j); C6): manifest.json
     strict, every domain list present with the manifest's size and SHA-256 and a valid KFL2. A manifest with
-    `withheld` is read (amendment 67). With `now`, a manifest more than 48 hours in the future is unreadable
+    `withheld` or `incomplete` is read (amendment 67). With `now`, a manifest more than 48 hours in the future is unreadable
     (CRY-004's guard of scripts/fetch_snapshot.py). source-counts.json is read apart: unreadable counts leave
     `counts` None."""
     d = Path(release_dir)
@@ -447,6 +448,11 @@ def read_release(release_dir, now=None):
         return Unreadable("withheld")
     if any(isinstance(i, dict) and i.get("kind") in withheld for i in manifest["lists"]):
         return Unreadable("a kind both published and withheld")
+    incomplete = manifest.get("incomplete", [])
+    published = [i.get("kind") for i in manifest["lists"] if isinstance(i, dict)]
+    if not isinstance(incomplete, list) or not all(isinstance(k, str) and k in published for k in incomplete) \
+            or len(set(incomplete)) != len(incomplete):
+        return Unreadable("incomplete")
     lists = {}
     for item in manifest["lists"]:
         if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
@@ -477,7 +483,7 @@ def read_release(release_dir, now=None):
             return Unreadable("list is not KFL2")
         lists[kind] = (parsed, tuple(named))
     return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"),
-                   withheld=tuple(withheld))
+                   withheld=tuple(withheld), incomplete=tuple(incomplete))
 
 
 def via_for(url, attribution_url=None):
@@ -502,7 +508,8 @@ def lookup(release, name, vias):
     every source the manifest names for the kind, in its order, each [name, via] or None for the project's own
     list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; Caution
     for counsel's T5p (no kind withheld, every blocking kind published, in none of them, in exactly one «Precaución»
-    list); UNKNOWN otherwise: a withheld kind (amendment 67: the source may still list it), a name in both
+    list); UNKNOWN otherwise: a withheld kind (amendment 67: the source may still list it) or an incomplete list of
+    names, a name in both
     «Precaución» lists or in one of a publication without every blocking kind, a danger kind with several sources
     (which of them lists the name is not known), a kind whose one source is the project's own list (never
     named as a source)."""
@@ -524,7 +531,7 @@ def lookup(release, name, vias):
             found.append((kind, listed, named))
     if found:
         return found
-    if release.withheld:
+    if release.withheld or set(release.incomplete) & set(READ_KINDS):
         return UNKNOWN
     caution = [(k, _listed_in(release.lists[k][0], name)) for k in CAUTION_KINDS if k in release.lists]
     caution = [(k, listed) for k, listed in caution if listed]

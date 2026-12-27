@@ -331,6 +331,10 @@ class GateCommand(unittest.TestCase):
             self.assertIn("gate-dump missing %s" % kind, out)
             self.assertIn("gate failed", out)
         Path(dump_dir, "malware.txt").unlink(missing_ok=True)
+        # An incomplete list is dumped and read like any other.
+        doc = json.loads(manifest.read_text(encoding="utf-8"))
+        manifest.write_text(json.dumps(dict(doc, incomplete=["phishing"])), encoding="utf-8")
+        self.assertEqual(ccs.manifest_kinds(manifest.read_bytes())[1], set())
         # A withheld kind has no dump, and that is no fault.
         write_manifest(manifest, withheld=("malware",))
         rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)

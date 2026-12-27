@@ -902,6 +902,37 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(pl.live_note(REPORT), "")
         self.assertNotIn(pl.LIVE_NOTE_HEADER, pl.release_notes("o/r", doc, REPORT.encode()))
 
+    def test_release_notes_name_an_incomplete_list_with_counsels_words(self):
+        # One line per kind of the manifest's `incomplete`, with no amount, reason nor tie to the source above it, and
+        # the fixed sentence of the holds after both.
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        doc["incomplete"] = ["phishing"]
+        notes = pl.release_notes("o/r", doc, ("held s-uno\n" + REPORT).encode())
+        self.assertTrue(notes.endswith(
+            "\n\nNot included in this publication:\n"
+            "- source s-uno: not used in this publication\n"
+            "- list phishing: published incomplete. It may miss entries that another version of the list includes."
+            "\n\n" + pl.HOLD_NOTE_SENTENCE), notes)
+        self.assertEqual(notes.count(pl.HOLD_NOTE_SENTENCE), 1)
+        for bad in (None, "phishing", {}, [1, None]):
+            self.assertNotIn("published incomplete", pl.release_notes("o/r", dict(doc, incomplete=bad), b""))
+        self.assertNotIn("published incomplete", pl.release_notes("o/r", dict(doc, incomplete=[]), b"held s-uno\n"))
+
+    def test_source_counts_keep_the_last_whole_day_of_each_kind(self):
+        (self.dir / "upstream.json").write_text(UPSTREAM_DOC, encoding="utf-8")
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+
+        def whole(*lines):
+            text = "".join(line + "\n" for line in lines) + REPORT
+            return json.loads(pl.load_source_counts(self.dir, doc, text.encode())).get("whole")
+
+        self.assertEqual(whole("whole ads entries=12", "whole hashes entries=9 only=s-dos:0,s-uno:7"),
+                         {"ads": {"entries": 12}, "hashes": {"entries": 9, "only": {"s-dos": 0, "s-uno": 7}}})
+        self.assertIsNone(whole())
+        for bad in ("whole hashes entries=0", "whole hashes entries=9 only=", "whole hashes entries=9 only=s-uno",
+                    "whole hashes entries=9 only=s-uno:-1", " whole hashes entries=9", "whole hashes entries=9 x"):
+            self.assertIsNone(whole(bad), bad)
+
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
         # Plan 5c Task FP-3, with counsel's texts: every held source and every withheld kind is
         # named with the same neutral text whatever the reason (T-HOLD-1, T-HOLD-3, T-WITHHELD-1), then T-HOLD-2
@@ -1457,6 +1488,29 @@ class MakeSourcesTests(unittest.TestCase):
         self.assertEqual(self.sources()[0], 0)
         self.assertEqual([p.name for p in self.out.iterdir() if "entries" in p.name or "phishing" in p.name
                           and p.name.startswith("source-")], [])
+
+    def test_source_bundle_leaves_out_a_source_the_list_was_built_without(self):
+        # A held source is not in the manifest: its download is not redistributed, and none is needed.
+        trackers = compile_list(self.root, "domains", "g.example\n")
+        for download in (b"held.example\n", None):
+            with self.subTest(download=download):
+                files = self.build([("gpl-src", "trackers", "GPL-3.0-or-later", "g.example\n"),
+                                    ("gpl-held", "trackers", "GPL-3.0-or-later", "held.example\n")],
+                                   {"trackers": trackers})
+                path = self.out / "manifest.json"
+                doc = json.loads(path.read_bytes())
+                doc["lists"][0]["sources"] = [s for s in doc["lists"][0]["sources"] if "gpl-held" not in s["url"]]
+                self.assertEqual(len(doc["lists"][0]["sources"]), 1)
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                if download is None:
+                    (self.dl / "gpl-held").unlink()
+                code, _, err = self.sources()
+                self.assertEqual(code, 0, err)
+                import tarfile
+                with tarfile.open(self.out / pl.source_asset_name(files["trackers"]), "r:gz") as tf:
+                    got = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
+                self.assertEqual(set(got), {"BUILD.json", "entries-trackers.txt", "gpl-src"})
+                self.assertEqual([s["id"] for s in json.loads(got["BUILD.json"])["sources"]], ["gpl-src"])
 
     def test_missing_entry_or_download_fails_and_writes_nothing(self):
         trackers = compile_list(self.root, "domains", "g.example\nlost.example\n")

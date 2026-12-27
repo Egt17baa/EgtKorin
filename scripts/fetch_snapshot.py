@@ -17,7 +17,8 @@ locked one (same SHA-256). So a build never bundles a snapshot older than the la
 normal commit recorded, while later signed snapshots need no new commit. --write-lock
 <file> verifies the snapshot the same way (with <file>, if it exists, as the floor) and
 then records it in <file> (how the floor is raised; never together with --lock).
-On success the bundled manifest's SHA-256 and generated_at are printed.
+On success the bundled manifest's SHA-256 and generated_at are printed. A list the manifest names in `incomplete` is
+bundled like any other, with a warning: the app shows it as partial until its first update.
 
 --legal-out <dir> (Plan 5c Task 13) also fetches list-licences.json (the output licence of each list and its source
 asset; legal information, not signed) when the release has it: every list file it names must be the signed
@@ -452,6 +453,10 @@ def run(args):
             if legal_stage is not None:
                 shutil.rmtree(legal_stage, ignore_errors=True)
             raise
+        for kind in publish_lists.manifest_withheld(doc, "incomplete"):
+            if kind in publish_lists.LIST_KINDS:
+                print("warning: the snapshot's %s list was published incomplete: the app shows it as partial until "
+                      "its first update" % kind, file=sys.stderr)
         if args.write_lock:
             _write_lock(args.write_lock, manifest_sha, doc["generated_at"])
     return len(entries), manifest_sha, doc["generated_at"]

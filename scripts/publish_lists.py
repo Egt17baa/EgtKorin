@@ -144,6 +144,10 @@ WITHHELD_KIND_LINE = (
     "- list %(kind)s: not included in this publication. The previous %(kind)s list is no longer offered for "
     "download here; a device that already has one may keep using the copy it downloaded for up to 7 days after "
     "that copy's date. A later publication may include the list again.")
+# A list published without an important part (the manifest's `incomplete`). Counsel's words, literal: no amount, no
+# reason, and no tie to the source line above it; HOLD_NOTE_SENTENCE follows both.
+INCOMPLETE_KIND_LINE = ("- list %(kind)s: published incomplete. It may miss entries that another version of the list "
+                        "includes.")
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
 # these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
 # lawyer has read it again (§6.4, the lawyer's note under it).
@@ -469,8 +473,14 @@ def _utc(ts):
     return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def manifest_source_names(item):
+    """{(name, url)} of the sources of one list of the manifest."""
+    return {(s.get("name"), s.get("url")) for s in item["sources"] if isinstance(s, dict)}
+
+
 def make_sources(directory, downloads, sources_path, own, korin_version, commit, out=print):
-    """Write into `directory` the source asset of each copyleft list of its manifest.json; returns their names.
+    """Write into `directory` the source asset of each copyleft list of its manifest.json; returns their names. Only
+    of the sources the manifest names for the list: one held today gave it nothing, and may have no download.
     PublishError (and nothing written) on any problem."""
     d, downloads, own = Path(directory), Path(downloads), Path(own)
     manifest = read_manifest((d / MANIFEST).read_bytes())
@@ -484,7 +494,9 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
         if source is None:
             continue
         date = date or publication_date(manifest)
-        mine = [s for s in sources if isinstance(s, dict) and s.get("kind") == kind]
+        named = next(manifest_source_names(i) for i in manifest["lists"] if i["kind"] == kind)
+        mine = [s for s in sources if isinstance(s, dict) and s.get("kind") == kind
+                and (s.get("name"), s.get("url")) in named]
         try:
             texts, rows, included = [], [], []
             for s in mine:
@@ -556,13 +568,14 @@ def hold_log_line(sid):
     return HOLD_LOG_LINE % sid
 
 
-def holds_note(build_out, withheld=()):
+def holds_note(build_out, withheld=(), incomplete=()):
     """The paragraphs of the release notes on this publication's holds (plan 5c Task FP-3;
 counsel's texts for FP-3, §1-§2): under T-HOLD-3, each held source (T-HOLD-1, the same for every reason)
-    and each kind of the manifest's `withheld` (T-WITHHELD-1: the same run deletes its files from the live release),
-    then T-HOLD-2 once; and apart, whether the growth alarm had only its absolute cap. Empty without any."""
+    and each kind of the manifest's `withheld` (T-WITHHELD-1: the same run deletes its files from the live release)
+    and of its `incomplete` (INCOMPLETE_KIND_LINE), then T-HOLD-2 once; and apart, whether the growth alarm had only its absolute cap. Empty without any."""
     held, _, no_baseline = holds_of(build_out)
-    lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld]
+    lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld] \
+        + [INCOMPLETE_KIND_LINE % {"kind": k} for k in incomplete]
     parts = [HOLD_NOTE_HEADER + "\n" + "\n".join(lines) + "\n\n" + HOLD_NOTE_SENTENCE] if lines else []
     if no_baseline:
         parts.append("- growth alarm: no previous source counts; only the absolute cap of each source applied")
@@ -587,9 +600,10 @@ def live_note(build_out):
     return LIVE_NOTE_HEADER + "\n" + "\n".join("- %s rule=%s sha256=%s" % h for h in hits)
 
 
-def manifest_withheld(manifest):
-    """The kinds a parsed manifest names in `withheld` (plan 5c Task FP-3); anything malformed adds nothing."""
-    w = manifest.get("withheld") if isinstance(manifest, dict) else None
+def manifest_withheld(manifest, field="withheld"):
+    """The kinds a parsed manifest names in `withheld` (plan 5c Task FP-3), or in `field`; anything malformed adds
+    nothing."""
+    w = manifest.get(field) if isinstance(manifest, dict) else None
     return [k for k in w if isinstance(k, str)] if isinstance(w, list) else []
 
 
@@ -598,7 +612,7 @@ def release_notes(repo, manifest, build_out=None):
     the manifest has no malware list: the note in force while its phishing list is exactly CERT Polska's, its
     variant while phishing is withheld (counsel's rule); PublishError otherwise (the note's phishing
     sentence would not match the manifest). Then the paragraph on this publication's holds (holds_note), from
-    `build_out` (the build's report) and the manifest's `withheld`."""
+    `build_out` (the build's report) and the manifest's `withheld` and `incomplete`."""
     lists = manifest_list_sources(manifest)
     withheld = manifest_withheld(manifest)
     withdrawal = "malware" not in lists
@@ -613,7 +627,7 @@ def release_notes(repo, manifest, build_out=None):
     rows = list_rows(manifest)
     date = publication_date(manifest) if any(row[3] for row in rows) else None
     body = release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
-    notes = [n for n in (holds_note(build_out, withheld), live_note(build_out)) if n]
+    notes = [n for n in (holds_note(build_out, withheld, manifest_withheld(manifest, "incomplete")), live_note(build_out)) if n]
     return "\n\n".join([body] + notes)
 
 
@@ -874,8 +888,8 @@ def load_source_counts(directory, manifest, build_out=None):
     for m in filter(None, map(WHOLE_LINE.fullmatch, lines)):
         whole[m.group(1)] = {"entries": int(m.group(2))}
         if m.group(3):
-            rows = (r.split(":") for r in m.group(3).split(","))
-            whole[m.group(1)]["only"] = {sid: int(n) for sid, n in rows}
+            pairs = (r.split(":") for r in m.group(3).split(","))
+            whole[m.group(1)]["only"] = {sid: int(n) for sid, n in pairs}
     if whole:
         doc["whole"] = whole
     doc.update(retirada_counts(lines))

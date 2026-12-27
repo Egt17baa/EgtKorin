@@ -200,6 +200,7 @@ class Cli(unittest.TestCase):
         # Plan 5c Task FP-3, amendment 67: a manifest that withholds a kind is read like any other.
         m = manifest(("Echap (hashes)", ECHAP + "samples.csv", "CC-BY-4.0"))
         m["withheld"] = ["phishing"]
+        m["incomplete"] = ["hashes"]
         self.assertEqual(self.run_main(m, "https://github.com/AssoEchap/stalkerware-indicators")[0], 0)
         self.assertEqual(self.run_main(m, "nothing")[0], 1)
 

@@ -1765,7 +1765,11 @@ el JSON.
   no es una lista de cadenas, también. El lector no exige ningún orden y acepta cualquier `kind` conocido; uno
   desconocido se descarta y los demás valen (se cuenta aparte, `Manifest::incomplete_ignored`, no en `ignored`).
   `korin manifest check` rechaza uno desconocido antes de firmar. Es un campo de primer nivel: una versión de la app
-  que no lo conozca rechaza el manifiesto entero, así que el lector tiene que estar en la primera.
+  que no lo conozca rechaza el manifiesto entero, así que el lector tiene que estar en la primera. Lo leen también
+  `publish_lists.py` (una línea por tipo en las notas de la release: «published incomplete», sin cantidad ni motivo, y
+  detrás la frase fija de las retenciones), `fetch_snapshot.py` (lo acepta y avisa: la app compilada con esa copia la da
+  por parcial hasta su primera actualización) y `fp_triage.py` (con una lista de nombres incompleta no responde que un
+  nombre no figura).
 
 ### Claves
 
@@ -2397,7 +2401,8 @@ fecha ni nombre) con
   tipo y de `data/lists/<kind>.txt`, y se comprueba contra **cada** valor del fichero compilado (su clave SipHash):
   si una sola entrada del fichero no aparece, falla y no escribe nada. En una lista KHS1, los hashes en hexadecimal;
   en una KPS1, sus reglas;
-- los ficheros descargados de sus fuentes copyleft, cada uno con el `id` de la fuente como nombre;
+- los ficheros descargados de sus fuentes copyleft que el manifiesto nombra (una fuente retenida no entra, ni hace
+  falta su descarga), cada uno con el `id` de la fuente como nombre;
 - `BUILD.json`: tipo, fichero de la lista, licencia, frase de modificación con la fecha, `generated_at`, versión de
   `korin`, *commit* de los *scripts* y de los datos propios, y por cada fuente del tipo `id`, `url`, `license`,
   `sha256`, `size`, `fetched_at` (hora de la descarga) e `included` (si su fichero va en el paquete).

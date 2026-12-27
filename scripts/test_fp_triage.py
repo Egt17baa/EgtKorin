@@ -606,6 +606,25 @@ class Unreadable(unittest.TestCase):
         bad = release(lists={"phishing": [("listado.test", False)], "hosting": b"KFL3" + bytes(40)})
         self.assertIsInstance(bad, fp.Unreadable)
 
+    def test_a_list_of_names_that_is_incomplete_never_gives_not_listed(self):
+        self.assertEqual(fp.triage(report("otro.test"), self.full(), VIAS, [], NOW).text_id, "not_listed")
+        lists = {"phishing": [("listado.test", False)], "malware": [("malo.test", False)],
+                 "ads": [("anuncio.test", False)], "trackers": [("rastreo.test", False)],
+                 "shorteners": [("corto.test", False)], "hashes": b"KHS1"}
+        rel = release(lists=lists, manifest_extra={"incomplete": ["phishing"]})
+        self.assertIsInstance(rel, fp.Release)
+        for name in ("otro.test", "corto.test"):
+            self.assertEqual(fp.triage(report(name), rel, VIAS, [], NOW).text_id, "lists_inconclusive", name)
+        self.assertEqual(fp.triage(report("malo.test"), rel, VIAS, [], NOW).text_id, "listed_facts")
+        # A list of hashes has no names: nothing to doubt.
+        rel = release(lists=lists, manifest_extra={"incomplete": ["hashes"]})
+        self.assertEqual(fp.triage(report("otro.test"), rel, VIAS, [], NOW).text_id, "not_listed")
+
+    def test_malformed_incomplete_is_unreadable(self):
+        for bad in (None, "phishing", [1], ["phishing", "phishing"], ["ads"]):
+            rel = release(manifest_extra={"incomplete": bad})
+            self.assertIsInstance(rel, fp.Unreadable, bad)
+
     def test_kind_both_published_and_withheld_is_unreadable(self):
         self.assertIsInstance(release(manifest_extra={"withheld": ["phishing"]}), fp.Unreadable)
 

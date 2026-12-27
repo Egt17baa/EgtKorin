@@ -505,6 +505,24 @@ class CautionKindsTests(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.listing(), ["ads-aaaaaaaaaaaaaaaa.kfl", "manifest.json", "manifest.sig"])
 
+    def test_fetch_snapshot_accepts_an_incomplete_list_and_warns(self):
+        self.rel.mkdir()
+        data = b"hashes list\n"
+        (self.rel / "hashes-aaaaaaaaaaaaaaaa.khs").write_bytes(data)
+        entry = {"id": "hashes", "kind": "hashes", "file": "hashes-aaaaaaaaaaaaaaaa.khs",
+                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                 "sources": [{"name": "T", "url": "https://example.org/a", "license": "MIT"}]}
+        doc = {"format": 1, "generated_at": "2026-12-04T00:00:00Z", "lists": [entry]}
+        for extra, said in (({"incomplete": ["hashes"]}, True), ({}, False)):
+            with self.subTest(extra=extra):
+                (self.rel / "manifest.json").write_text(json.dumps(dict(doc, **extra)) + "\n")
+                (self.rel / "manifest.sig").unlink(missing_ok=True)
+                sign(self.rel / "manifest.json", self.rel / "manifest.sig")
+                code, err = self.cli("--from", str(self.rel))
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.listing(), ["hashes-aaaaaaaaaaaaaaaa.khs", "manifest.json", "manifest.sig"])
+                self.assertEqual("warning: the snapshot's hashes list was published incomplete" in err, said, err)
+
     def test_unknown_kind_entry_is_neither_fetched_nor_written(self):
         self.rel.mkdir()
         data = b"ads list\n"
