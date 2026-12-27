@@ -7,7 +7,6 @@ import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -23,11 +22,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeDown
-import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
@@ -366,54 +360,54 @@ class AppDetailScreenTest {
         text("certificado de la app", substring = true)
     }
 
+    /** The node with [value] in the open dialog. */
+    private fun inDialog(
+        value: String,
+        substring: Boolean = false,
+    ) = rule.onNode(hasText(value, substring = substring) and hasAnyAncestor(isDialog()))
+
+    /**
+     * [label] opens the warning headed [title] and launches nothing; «Mantener por ahora» closes it with nothing
+     * launched; [confirm] launches one intent, which is returned.
+     */
+    private fun launchedAfterWarning(
+        label: String,
+        title: String,
+        confirm: String,
+    ): Intent {
+        button(label).performClick()
+        assertEquals("nothing launched before the choice", emptyList<Intent>(), launched)
+        inDialog(title).assertExists()
+        inDialog("Mantener por ahora").performClick()
+        assertEquals("«Mantener por ahora» launches nothing", emptyList<Intent>(), launched)
+        absent(title)
+
+        button(label).performClick()
+        inDialog(confirm).performClick()
+        assertEquals("nothing else is called", emptyList<String>(), calls)
+        absent(title)
+        return launched.single()
+    }
+
     @Test
     fun uninstall_only_launches_the_system_dialog() {
-        // An app that is not a known match: no «Antes de eliminar».
         show(scanRow(pkg, verdict = AppVerdict.HIGH))
 
         text("EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.")
-        button("Desinstalar").performClick()
+        val intent = launchedAfterWarning("Desinstalar", "Antes de eliminar", "Desinstalar de todos modos")
 
-        assertEquals(1, launched.size)
-        assertEquals(Intent.ACTION_DELETE, launched.single().action)
-        assertEquals("package:$pkg", launched.single().dataString)
-        assertEquals("nothing else is called", emptyList<String>(), calls)
+        assertEquals(Intent.ACTION_DELETE, intent.action)
+        assertEquals("package:$pkg", intent.dataString)
     }
 
     @Test
     fun known_match_uninstall_asks_before_removing_and_only_the_explicit_choice_launches() {
-        // Task 29 (legal opinion C1 (i)): «Antes de eliminar» before the system's dialog.
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
 
-        button("Desinstalar").performClick()
-        assertEquals("nothing launched before the choice", emptyList<Intent>(), launched)
-        rule.onNode(hasText("Antes de eliminar") and hasAnyAncestor(isDialog())).assertExists()
-        val parts =
-            listOf(
-                "puede notar que la desinstalas",
-                "llama al 112 o al número de emergencias de tu país",
-                "pide ayuda desde otro dispositivo de confianza",
-                "decide cómo cambiar tus contraseñas",
-                "Desinstalarla puede borrar pruebas",
-                "pide consejo antes sobre cómo guardarlas",
-                "016",
-                "600 000 016",
-                "Las llamadas y los mensajes pueden quedar en el móvil",
-                "Para dudas de ciberseguridad, está el 017 de INCIBE",
-            )
-        for (part in parts) {
-            rule.onNode(hasText(part, substring = true) and hasAnyAncestor(isDialog())).assertExists()
-        }
-        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals("«Cancelar» launches nothing", emptyList<Intent>(), launched)
-        absent("Antes de eliminar")
+        val intent = launchedAfterWarning("Desinstalar", "Antes de eliminar", "Desinstalar de todos modos")
 
-        button("Desinstalar").performClick()
-        rule.onNode(hasText("Desinstalar de todos modos") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals(1, launched.size)
-        assertEquals(Intent.ACTION_DELETE, launched.single().action)
-        assertEquals("package:$pkg", launched.single().dataString)
-        assertEquals("nothing else is called", emptyList<String>(), calls)
+        assertEquals(Intent.ACTION_DELETE, intent.action)
+        assertEquals("package:$pkg", intent.dataString)
     }
 
     @Test
@@ -427,71 +421,34 @@ class AppDetailScreenTest {
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Desinstalar"))
         button("Desinstalar").performClick()
 
-        val body = rule.onNode(hasText("112", substring = true) and hasAnyAncestor(isDialog()))
-        val layout = textLayout(body)
         val scroller = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
-        val text = layout.layoutInput.text.text
-        val lineOf = { part: String -> layout.getLineForOffset(text.indexOf(part).also { assertTrue(part, it >= 0) }) }
-        val shown = { line: Int ->
+        val shown = { part: String ->
             val viewport = scroller.fetchSemanticsNode().boundsInRoot
-            val top = body.fetchSemanticsNode().positionInRoot.y
-            top + layout.getLineTop(line) >= viewport.top && top + layout.getLineBottom(line) <= viewport.bottom
+            val node = inDialog(part, substring = true).fetchSemanticsNode()
+            val top = node.positionInRoot.y
+            top >= viewport.top && top + node.size.height <= viewport.bottom
         }
-        val last = layout.lineCount - 1
-        assertTrue("the «112» line is shown first", shown(lineOf("112")))
+        val last = "Las llamadas y los mensajes pueden quedar"
+        assertTrue("the text starts at its first sentence", shown("Esta app coincide con la lista"))
         assertFalse("on this screen the end of the text does not fit before scrolling", shown(last))
 
-        scroller.performTouchInput { repeat(SWIPES) { swipeUp() } }
-        for (part in listOf("600 000 016", "017 de INCIBE", "23:00")) assertTrue("«$part» reached", shown(lineOf(part)))
-        assertTrue("the last line is reached", shown(last))
-        body.assertIsDisplayed()
-        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        rule.onNode(hasText("Desinstalar de todos modos") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-
-        scroller.performTouchInput { repeat(SWIPES) { swipeDown() } }
-        assertTrue("and back to the «112» line", shown(lineOf("112")))
+        for (part in listOf("112", "600 000 016", "de 8:00 a 23:00", last)) {
+            inDialog(part, substring = true).performScrollTo()
+            assertTrue("«$part» reached", shown(part))
+        }
+        inDialog("Mantener por ahora").assertIsDisplayed()
+        inDialog("Desinstalar de todos modos").assertIsDisplayed()
         assertEquals("nothing launched while reading", emptyList<Intent>(), launched)
-    }
-
-    private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {
-        val results = mutableListOf<TextLayoutResult>()
-        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-        return results.single()
     }
 
     @Test
     fun `open app settings launches the app's system settings`() {
-        show(scanRow(pkg))
+        show(scanRow(pkg, verdict = AppVerdict.MEDIUM))
 
-        button("Abrir ajustes de la app").performClick()
+        val intent = launchedAfterWarning("Abrir ajustes de la app", "Antes de seguir", "Abrir ajustes de todos modos")
 
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.single().action)
-        assertEquals("package:$pkg", launched.single().dataString)
-        absent("Antes de eliminar")
-    }
-
-    @Test
-    fun `known match app settings shows before you remove it first and only the explicit choice launches`() {
-        // The system's app page can uninstall it, so a known match goes through the same
-        // «Antes de eliminar» first, its text unchanged; only «Abrir ajustes de todos modos» opens the settings.
-        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
-
-        button("Abrir ajustes de la app").performClick()
-        assertEquals("nothing launched before the choice", emptyList<Intent>(), launched)
-        rule.onNode(hasText("Antes de eliminar") and hasAnyAncestor(isDialog())).assertExists()
-        for (part in listOf("puede notar que la desinstalas", "llama al 112", "017 de INCIBE")) {
-            rule.onNode(hasText(part, substring = true) and hasAnyAncestor(isDialog())).assertExists()
-        }
-        absent("Desinstalar de todos modos")
-        rule.onNode(hasText("Cancelar") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals("«Cancelar» launches nothing", emptyList<Intent>(), launched)
-        absent("Antes de eliminar")
-
-        button("Abrir ajustes de la app").performClick()
-        rule.onNode(hasText("Abrir ajustes de todos modos") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, launched.single().action)
-        assertEquals("package:$pkg", launched.single().dataString)
-        assertEquals("nothing else is called", emptyList<String>(), calls)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+        assertEquals("package:$pkg", intent.dataString)
     }
 
     @Test
@@ -500,8 +457,9 @@ class AppDetailScreenTest {
         show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = admin)
 
         text("administradora del dispositivo", substring = true)
-        button("Abrir ajustes de seguridad").performClick()
-        assertEquals(Settings.ACTION_SECURITY_SETTINGS, launched.single().action)
+        val label = "Abrir ajustes de seguridad"
+        val intent = launchedAfterWarning(label, "Antes de seguir", "Abrir ajustes de todos modos")
+        assertEquals(Settings.ACTION_SECURITY_SETTINGS, intent.action)
         button("Desinstalar")
     }
 
@@ -511,8 +469,9 @@ class AppDetailScreenTest {
         show(scanRow(pkg, verdict = AppVerdict.HIGH), capabilities = accessibility)
 
         text("servicio de accesibilidad", substring = true)
-        button("Abrir ajustes de accesibilidad").performClick()
-        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, launched.single().action)
+        val label = "Abrir ajustes de accesibilidad"
+        val intent = launchedAfterWarning(label, "Antes de seguir", "Abrir ajustes de todos modos")
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, intent.action)
         absent("Abrir ajustes de seguridad")
     }
 
@@ -729,9 +688,6 @@ private fun sheetTitle(row: AppScanResultEntity): Int =
         row.status == ScanStatus.FAILED -> R.string.apps_verdict_failed
         else -> verdictTitle(appRow(row, null))
     }
-
-/** Enough swipes to reach the end of the longest confirmation text. */
-private const val SWIPES = 6
 
 private const val WATCHING = "EgtKorin no reconoce todas las apps que sirven para vigilar a una persona."
 private const val MIXED = "Este nombre mezcla letras de distintos alfabetos dentro de una palabra."

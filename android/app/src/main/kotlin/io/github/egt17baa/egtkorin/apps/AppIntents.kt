@@ -16,11 +16,11 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] to `MainActivity` with the package
  * in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so [requestOf] trusts neither until
- * they agree. No alert offers «Desinstalar» any more (Task 29, legal opinion C1): removing an
- * app that watches someone can be noticed by whoever installed it, so the system's uninstall dialog opens only from
- * the details screen, after «Antes de eliminar». [ACTION_APP_UNINSTALL], which an alert posted by an older version may
- * still carry, only opens the details. The system intents built here are implicit: they are only ever launched
- * through `SystemScreens`, which resolves each to a system app's explicit component (CRY-017).
+ * they agree. No alert offers «Desinstalar»: removing an app that watches someone can be noticed by whoever installed
+ * it, so the system's uninstall dialog opens only from the details screen, with its safety warning (`warnsBefore`).
+ * [ACTION_APP_UNINSTALL], which an alert posted by an older version may still carry, only opens the details. The
+ * system intents built here are implicit: they are only ever launched through `SystemScreens`, which resolves each to
+ * a system app's explicit component (CRY-017).
  */
 @Suppress("TooManyFunctions") // Every intent of the alerts and of the details screen, built in one place.
 object AppIntents {
@@ -39,8 +39,8 @@ object AppIntents {
 
     /**
      * The system's uninstall dialog for [packageName] (needs `REQUEST_DELETE_PACKAGES` from targetSdk 28). Launched
-     * only by the details screen's «Desinstalar»: for a known match, after «Antes de eliminar» and its explicit
-     * «Desinstalar de todos modos». Nothing else uninstalls or asks to (`AppIntentsTest`).
+     * only by the details screen's «Desinstalar» (`SafetyButton`), with its safety warning. Nothing else
+     * uninstalls or asks to (`AppIntentsTest`).
      */
     fun uninstall(packageName: String): Intent = Intent(Intent.ACTION_DELETE, packageUri(packageName))
 

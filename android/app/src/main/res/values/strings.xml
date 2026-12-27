@@ -296,14 +296,26 @@
     <string name="apps_action_accessibility_settings">Open accessibility settings</string>
     <string name="apps_action_uninstall">Uninstall</string>
     <string name="apps_uninstall_note">EgtKorin uninstalls nothing by itself: Android will ask you to confirm.</string>
-    <!-- Task 29, legal opinion C1 (Option A): before the system's uninstall dialog of a
-         known match. -->
-    <string name="apps_uninstall_safety_title">Before you remove it</string>
-    <string name="apps_uninstall_safety">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge. If you think someone installed it to watch you, bear in mind that they may notice that you uninstall it. In an emergency, call your local emergency number (112 in the EU). If you fear for your safety, before you uninstall it, ask for help from another device you trust and, with that help, decide how to change your passwords. Uninstalling it may erase evidence: if you are thinking of reporting it, first ask for advice on how to keep the evidence (for example, screenshots and the app\'s name). In Spain, 016 helps victims of violence against women: it is free and confidential, and its phone line is open 24 hours. It also answers on WhatsApp at 600 000 016 (messages only). Calls and messages may stay on the phone you use to make them. For cybersecurity questions, there is INCIBE\'s 017, every day from 8:00 to 23:00.</string>
-    <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
-    <string name="apps_uninstall_safety_cancel">Cancel</string>
     <string name="apps_action_app_settings">Open app settings</string>
+    <!-- The warning before a step that can be noticed, one paragraph per text, in this order. Counsel's words. -->
+    <string name="apps_uninstall_safety_title">Before you remove it</string>
+    <string name="apps_safety_title_settings">Before you continue</string>
+    <string name="apps_safety_first_malware">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge.</string>
+    <string name="apps_safety_first_other">EgtKorin does not know who installed this app or what it is used for.</string>
+    <string name="apps_safety_emergency">If you are in immediate danger, call 112 or the emergency number of your country.</string>
+    <string name="apps_safety_notice">If you think someone put it there to watch you, that person may notice that you remove it or change its permissions. If you fear for your safety, ask for help first, from a phone or computer that person could not have had access to.</string>
+    <string name="apps_safety_evidence">Removing it may erase evidence. If you are thinking of reporting it, first ask for advice on how to keep the evidence.</string>
+    <string name="apps_safety_passwords">Changing your passwords may also be noticed. Decide when with whoever is helping you, and do it from that other phone or computer.</string>
+    <string name="apps_safety_other_ways">Removing the app does not guarantee that the watching will stop: there may be other ways, such as your accounts.</string>
+    <string name="apps_safety_company">If the phone belongs to a company, check its rules first.</string>
+    <string name="apps_safety_no_hurry">You do not have to decide now.</string>
+    <string name="apps_safety_016">In Spain, 016: violence against women. Free and confidential, 24 hours by phone. It also answers on WhatsApp at 600 000 016 (messages only).</string>
+    <string name="apps_safety_017">In Spain, 017, run by INCIBE: cybersecurity questions, every day from 8:00 to 23:00. It is not an emergency number.</string>
+    <string name="apps_safety_footer">016, its WhatsApp number and 017 are Spanish services. Calls and messages may stay on the phone you use to make them: if you can, use another one.</string>
+    <string name="apps_safety_keep">Keep it for now</string>
+    <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
     <string name="apps_settings_safety_confirm">Open settings anyway</string>
+    <string name="apps_safety_link">Are you worried about who put this app here?</string>
     <string name="licenses_open">Licences</string>
     <string name="licenses_title">Licences</string>
     <string name="licenses_intro">EgtKorin is free software under the GNU General Public License, version 3 (GPL-3.0-only), and comes with no warranty, to the extent permitted by applicable law (sections 15 and 16 of the licence). Here are its legal notice (NOTICE), the full text of the licence, and the licences and notices of the code and data sources it uses. You can select and copy the text.</string>

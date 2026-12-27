@@ -234,8 +234,8 @@ class AppScanEndToEndTest {
     }
 
     /**
-     * The details screen's «Desinstalar» (for a known match, after «Antes de eliminar» and «Desinstalar de todos
-     * modos», Task 29) leads to the system's uninstall dialog: the intent resolves to it; nothing is tapped.
+     * The details screen's «Desinstalar» (after its safety warning, when it shows one) leads to the system's uninstall
+     * dialog: the intent resolves to it; nothing is tapped.
      */
     @Test
     fun uninstall_intent_resolves_to_system_dialog() {

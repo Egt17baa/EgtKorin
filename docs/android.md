@@ -1503,8 +1503,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
 - **«Ver detalles» de un aviso** → abre la ficha de esa app (el aviso ya no tiene «Desinstalar», Tarea 29). En la
-  ficha de una coincidencia, «Desinstalar» → «Antes de eliminar»; «Cancelar» no hace nada y «Desinstalar de todos
-  modos» abre el diálogo del sistema; tras desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
+  ficha, «Desinstalar» → «Antes de eliminar»; «Mantener por ahora» no hace nada y «Desinstalar de todos
+  modos» abre el diálogo del sistema (con riesgo bajo y análisis completo, el diálogo del sistema sale ya); tras
+  desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
   una versión anterior, con su «Desinstalar», solo abre la ficha.
 - **Aviso de B estando en la ficha de A:** tocar el aviso de otra app → se abre la ficha de B, sin una segunda
   `MainActivity` (Atrás no vuelve a otra copia de la app).
@@ -2011,8 +2012,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`. **Ningún aviso ofrece «Desinstalar»**
     (Tarea 29; dictamen `2026-12-12-revision-final-plan-5b.md`, C1, opción A): quien
     instaló una app para vigilar a alguien puede notar que desaparece, así que la desinstalación solo se ofrece en la
-    ficha, después de «Antes de eliminar». Las listas no guardan la fuente de cada entrada: vale para toda
-    coincidencia, no solo las de Echap.
+    ficha, con su aviso de seguridad (más abajo).
   - **Intents** (`AppIntents`). El `PendingIntent` va a `MainActivity` (explícito), con la acción
     `io.github.egt17baa.egtkorin.apps.DETAILS`, `data = package:<paquete>` (los hace distintos por
     paquete, `Intent.filterEquals`) y el extra `io.github.egt17baa.egtkorin.apps.PACKAGE` (el contrato con la tarea
@@ -2073,13 +2073,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
     una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
     dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
-    sistema (`AppIntents.uninstall`); nada se borra desde la app. Con malware conocido, «Desinstalar» abre antes
-    «Antes de eliminar» (Tarea 29; dictamen de la revisión final, C1; texto según su adenda, §3): quien la instaló
-    puede notar que se quita; en una emergencia, el 112 o el número de emergencias del país; pedir ayuda desde otro
-    dispositivo de confianza y, con ella, decidir cómo cambiar las contraseñas; desinstalar puede borrar pruebas (pedir
-    consejo antes sobre cómo guardarlas); el 016 (y su WhatsApp) y el 017 de INCIBE para dudas de ciberseguridad. Solo
-    «Desinstalar de todos modos» abre el diálogo del sistema; «Cancelar» no hace nada. El texto se desplaza cuando no
-    cabe (pantallas pequeñas, apaisado o letra grande). El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
+    sistema (`AppIntents.uninstall`); nada se borra desde la app. Antes de abrir el
+    diálogo de desinstalar o unos ajustes, la ficha muestra un aviso de seguridad («Antes de eliminar» o «Antes de
+    seguir»): quien puso la app puede notar el cambio, quitarla puede borrar pruebas, y a qué teléfonos pedir ayuda. Solo
+    sigue quien pulsa «Desinstalar de todos modos» o «Abrir ajustes de todos modos»; «Mantener por ahora», Atrás o girar el
+    móvil no abren nada. Los botones de administradora y de accesibilidad avisan siempre; «Desinstalar» y «Abrir ajustes de
+    la app», siempre menos con riesgo bajo, análisis completo y ningún dato sin leer: ahí el enlace «¿Te preocupa quién
+    puso esta app?» abre el mismo texto (`warnsBefore`). El texto se desplaza cuando no cabe, con los botones a la vista.
+    El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
     malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.

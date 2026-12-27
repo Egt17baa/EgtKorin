@@ -312,8 +312,8 @@ class AppAlerts internal constructor(
                 builder
                     .setContentTitle(ctx.getString(R.string.apps_alert_malware_title, label))
                     .body(malwareBody(row))
-                // No «Desinstalar» here (Task 29, legal opinion C1): only the details screen offers it, after «Antes
-                // de eliminar»; nothing is uninstalled from a notification.
+                // No «Desinstalar» here: only the details screen offers it, with its safety warning;
+                // nothing is uninstalled from a notification.
             }
 
             AlertKind.HIGH_RISK -> {

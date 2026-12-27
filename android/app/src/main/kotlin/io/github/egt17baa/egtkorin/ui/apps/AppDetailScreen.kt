@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
-import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.apps.reasonText
 import io.github.egt17baa.egtkorin.apps.unknownFacts
@@ -43,11 +42,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * The details of [packageName] (decisions D6, D10 to D12). A state for another package is not shown. Every action
  * goes through [actions]; «Desinstalar» and the settings buttons only launch the system's own screens (resolved to a
  * system app by `SystemScreens`, CRY-017); «Confío en esta app» ignores obscured touches and asks first (CRY-020).
- * For a known match «Desinstalar» opens «Antes de eliminar» first (Task 29, legal opinion C1):
- * whoever installed an app that watches someone may notice it is gone, so the system's dialog opens only after
- * «Desinstalar de todos modos». Lists keep no source per entry, so this is every known match, not only Echap's. The
- * same screen comes before a known match's «Abrir ajustes de la app»: EgtKorin cannot
- * guard the system's page, which can uninstall the app, but it does not send the user there without the information.
+ * Those are the steps that whoever installed the app may notice, so each is a [SafetyButton], which shows the safety
+ * warning first ([warnsBefore]). Where nothing warns, [SafetyLink] gives the same text.
  */
 @Composable
 fun AppDetailScreen(
@@ -218,7 +214,7 @@ private fun ActionsCard(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-            DetailButton(stringResource(R.string.apps_action_rescan), state.canRescan, actions.onRescan)
+            DetailButton(stringResource(R.string.apps_action_rescan), state.canRescan, onClick = actions.onRescan)
         }
         if (state.canTrust) {
             // CRY-020: an overlay must not be able to make the user trust an app; a confirmation says what it means.
@@ -232,68 +228,16 @@ private fun ActionsCard(
         val capabilities = state.capabilities
         if (capabilities?.deviceAdmins?.contains(name) == true) {
             Body(stringResource(R.string.apps_detail_admin_active))
-            DetailButton(stringResource(R.string.apps_action_admin_settings)) {
-                actions.launch(AppIntents.deviceAdminSettings())
-            }
+            SafetyButton(NoticeableStep.ADMIN_SETTINGS, state, row, actions.launch)
         }
         if (capabilities?.accessibility?.contains(name) == true) {
             Body(stringResource(R.string.apps_detail_accessibility_active))
-            DetailButton(stringResource(R.string.apps_action_accessibility_settings)) {
-                actions.launch(AppIntents.accessibilitySettings())
-            }
+            SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, row, actions.launch)
         }
-        UninstallButton(row) { actions.launch(AppIntents.uninstall(name)) }
+        SafetyLink(state, row)
+        SafetyButton(NoticeableStep.UNINSTALL, state, row, actions.launch)
         Body(stringResource(R.string.apps_uninstall_note))
-        AppSettingsButton(row) { actions.launch(AppIntents.appSettings(name)) }
-    }
-}
-
-/**
- * «Abrir ajustes de la app»: for a known match, «Antes de eliminar» first, its text unchanged (the system's page can
- * uninstall the app), and the settings open only on «Abrir ajustes de todos modos»; for any other app, at once.
- */
-@Composable
-private fun AppSettingsButton(
-    row: AppScanResultEntity,
-    open: () -> Unit,
-) {
-    val label = stringResource(R.string.apps_action_app_settings)
-    if (row.verdict == AppVerdict.KNOWN_MALWARE) {
-        ConfirmedButton(
-            label = label,
-            title = stringResource(R.string.apps_uninstall_safety_title),
-            text = stringResource(R.string.apps_uninstall_safety),
-            confirmLabel = stringResource(R.string.apps_settings_safety_confirm),
-            onConfirm = open,
-            dismissLabel = stringResource(R.string.apps_uninstall_safety_cancel),
-        )
-    } else {
-        DetailButton(label, onClick = open)
-    }
-}
-
-/**
- * «Desinstalar»: for a known match, «Antes de eliminar» first, which ignores obscured touches like every
- * confirmation (CRY-020) and launches nothing unless «Desinstalar de todos modos» is pressed; for any other app, the
- * system's dialog.
- */
-@Composable
-private fun UninstallButton(
-    row: AppScanResultEntity,
-    uninstall: () -> Unit,
-) {
-    val label = stringResource(R.string.apps_action_uninstall)
-    if (row.verdict == AppVerdict.KNOWN_MALWARE) {
-        ConfirmedButton(
-            label = label,
-            title = stringResource(R.string.apps_uninstall_safety_title),
-            text = stringResource(R.string.apps_uninstall_safety),
-            confirmLabel = stringResource(R.string.apps_uninstall_safety_confirm),
-            onConfirm = uninstall,
-            dismissLabel = stringResource(R.string.apps_uninstall_safety_cancel),
-        )
-    } else {
-        DetailButton(label, onClick = uninstall)
+        SafetyButton(NoticeableStep.APP_SETTINGS, state, row, actions.launch)
     }
 }
 
@@ -321,12 +265,17 @@ private fun Body(
 }
 
 @Composable
-private fun DetailButton(
+internal fun DetailButton(
     label: String,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+    ) {
         val color = buttonLabelColor(LocalAuroraColors.current.onGlass(GlassLevel.Subtle), enabled)
         Text(label, color = color, style = MaterialTheme.typography.labelLarge)
     }

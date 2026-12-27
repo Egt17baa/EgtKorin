@@ -246,6 +246,9 @@ internal fun withUnknownMarks(
     unknown: List<RiskReason>,
 ): List<String> = reasons.filterNot { it.startsWith(UNKNOWN_MARK) } + unknown.map { UNKNOWN_MARK + it.name }
 
+/** Whether a row's stored [reasons] mark anything as unknown, a name that this version does not know included. */
+internal fun hasUnknownMark(reasons: List<String>): Boolean = reasons.any { it.startsWith(UNKNOWN_MARK) }
+
 /** The unknown signals among a row's stored `reasons` ([storedReasons]); an unknown mark's name is skipped. */
 internal fun unknownFacts(stored: List<String>): List<RiskReason> =
     stored

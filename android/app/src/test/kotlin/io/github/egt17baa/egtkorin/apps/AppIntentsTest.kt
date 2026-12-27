@@ -202,8 +202,9 @@ class AppIntentsTest {
     fun nothing_is_uninstalled_but_through_the_details_screen_button() {
         // Task 29 (legal opinion C1 (i)): nothing is removed automatically. The only
         // uninstall there is, the system's dialog (`ACTION_DELETE`, built once in AppIntents), is launched only by
-        // the details screen's «Desinstalar» (for a known match after «Antes de eliminar», AppDetailScreenTest); no
-        // API that removes a package by itself is used, and the manifest cannot ask for one.
+        // the details screen's «Desinstalar», after its warning (SafetyWarningScreenTest); no API that removes a
+        // package by itself is used, and the manifest cannot ask for one. The settings of an app and of its accesses
+        // open from the same place only, so every one goes through the warning's rule.
         val root = File("src/main/kotlin")
         val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         val comment = Regex("""^\s*(//|/?\*)""")
@@ -217,7 +218,9 @@ class AppIntentsTest {
 
         assertTrue("main sources found", sources.size > 10)
         assertEquals(mapOf(APP_INTENTS to 1), count(Regex("""\bACTION_DELETE\b""")))
-        assertEquals(mapOf(DETAIL_SCREEN to 1), count(Regex("""\bAppIntents\.uninstall\(""")))
+        for (step in listOf("uninstall", "appSettings", "accessibilitySettings", "deviceAdminSettings")) {
+            assertEquals(step, mapOf(NOTICEABLE_STEP to 1), count(Regex("""\bAppIntents\.$step\(""")))
+        }
         val removers = Regex("""\b(PackageInstaller|deletePackage|ACTION_UNINSTALL_PACKAGE|uninstallFromAlert)\b""")
         assertEquals(emptyMap<String, Int>(), count(removers))
         val manifest = File("src/main/AndroidManifest.xml").readText()
@@ -226,6 +229,6 @@ class AppIntentsTest {
 
     private companion object {
         const val APP_INTENTS = "io/github/egt17baa/egtkorin/apps/AppIntents.kt"
-        const val DETAIL_SCREEN = "io/github/egt17baa/egtkorin/ui/apps/AppDetailScreen.kt"
+        const val NOTICEABLE_STEP = "io/github/egt17baa/egtkorin/ui/apps/NoticeableStep.kt"
     }
 }

@@ -4,7 +4,6 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -229,69 +228,17 @@ class AppStringsTest {
         }
     }
 
-    /**
-     * Task 29 (legal opinion C1 (i); its addendum §3 gives the text): «Antes de eliminar», in both languages, with its
-     * help numbers, the emergency number first, and none of the wording counsel removed.
-     */
+    /** The warning before a step that can be noticed: counsel's words, whole, in both languages. */
     @Test
-    fun before_removing_says_who_may_notice_the_evidence_and_where_to_get_help() {
-        val wants =
-            mapOf(
-                "values-es" to
-                    listOf(
-                        "puede notar",
-                        "112 o al número de emergencias de tu país",
-                        "pide ayuda desde otro dispositivo de confianza",
-                        "decide cómo cambiar tus contraseñas",
-                        "puede borrar pruebas",
-                        "pide consejo antes sobre cómo guardarlas",
-                        "por teléfono funciona las 24 horas",
-                        "600 000 016",
-                        "Las llamadas y los mensajes pueden quedar",
-                        "dudas de ciberseguridad",
-                    ),
-                "values" to
-                    listOf(
-                        "may notice",
-                        "your local emergency number (112 in the EU)",
-                        "ask for help from another device you trust",
-                        "decide how to change your passwords",
-                        "may erase evidence",
-                        "first ask for advice on how to keep the evidence",
-                        "its phone line is open 24 hours",
-                        "600 000 016",
-                        "Calls and messages may stay",
-                        "cybersecurity questions",
-                    ),
-            )
-        // Counsel's addendum: the 017 is not technical support (I-A); no screenshots before advice and no absolute
-        // «the evidence disappears» (I-B); WhatsApp's hours are not given (M1).
-        val removed =
-            listOf(
-                "ayuda técnica",
-                "technical help",
-                "desaparecen las pruebas",
-                "removes the evidence",
-                "guárdalas antes",
-                "keep the evidence first",
-            )
-        for ((dir, parts) in wants) {
-            val strings = appsStrings(dir)
-            val text = checkNotNull(strings["apps_uninstall_safety"]) { "$dir: no apps_uninstall_safety" }
-            for (part in parts + listOf("016", "017", "112")) assertTrue("$dir: «$part» in $text", part in text)
-            for (part in removed) assertFalse("$dir: «$part» not in $text", part in text)
-            assertTrue("$dir: 112 before 016", text.indexOf("112") < text.indexOf("016"))
-            for (key in listOf("_title", "_confirm", "_cancel")) {
-                val label = strings["apps_uninstall_safety$key"]
-                assertTrue("$dir: apps_uninstall_safety$key", label?.isNotBlank() == true)
-            }
+    fun the_safety_warning_is_the_opinions_text() {
+        val spanish = appsStrings("values-es")
+        val english = appsStrings("values")
+        for ((name, texts) in SAFETY_WARNING) {
+            assertEquals("values-es/$name", texts.first, spanish[name])
+            assertEquals("values/$name", texts.second, english[name])
         }
-        assertEquals("Antes de eliminar", appsStrings("values-es")["apps_uninstall_safety_title"])
-        assertEquals("Desinstalar de todos modos", appsStrings("values-es")["apps_uninstall_safety_confirm"])
-        assertEquals("Cancelar", appsStrings("values-es")["apps_uninstall_safety_cancel"])
-        // The same screen before a known match's system settings.
-        assertEquals("Abrir ajustes de todos modos", appsStrings("values-es")["apps_settings_safety_confirm"])
-        assertEquals("Open settings anyway", appsStrings("values")["apps_settings_safety_confirm"])
+        val warning = Regex("safety")
+        assertEquals(SAFETY_WARNING.keys, spanish.keys.filter { warning.containsMatchIn(it) }.toSet())
     }
 
     @Test
@@ -393,11 +340,124 @@ class AppStringsTest {
                 "apps_verdict_not_rated",
                 // Binding text (decisions E): a trusted app is still alerted on an exact known-malware match.
                 "apps_trusted_note",
-                // Task 29 (legal opinion C1): «Antes de eliminar» says what the match is, attributed to the list.
-                "apps_uninstall_safety",
+                // The warning before removing a known match says what the match is, attributed to the list.
+                "apps_safety_first_malware",
                 // Review S-I2: they name the list itself (none installed, or not compared yet), never an app.
                 "apps_shield_no_hash_list",
                 "apps_shield_not_rematched",
             )
     }
 }
+
+/** Each text of the warning, its buttons and its link: Spanish and English. */
+private val SAFETY_WARNING =
+    mapOf(
+        "apps_uninstall_safety_title" to
+            Pair(
+                "Antes de eliminar",
+                "Before you remove it",
+            ),
+        "apps_safety_title_settings" to
+            Pair(
+                "Antes de seguir",
+                "Before you continue",
+            ),
+        "apps_safety_first_malware" to
+            Pair(
+                "Esta app coincide con la lista de malware conocido. Algunas apps de ese tipo sirven " +
+                    "para vigilar a una persona sin que lo sepa.",
+                "This app matches the known-malware list. Some apps of that kind are used to watch a " +
+                    "person without their knowledge.",
+            ),
+        "apps_safety_first_other" to
+            Pair(
+                "EgtKorin no sabe quién instaló esta app ni para qué se usa.",
+                "EgtKorin does not know who installed this app or what it is used for.",
+            ),
+        "apps_safety_emergency" to
+            Pair(
+                "En peligro inmediato, llama al 112 o al número de emergencias de tu país.",
+                "If you are in immediate danger, call 112 or the emergency number of your country.",
+            ),
+        "apps_safety_notice" to
+            Pair(
+                "Si crees que alguien la puso para vigilarte, esa persona puede notar que la quitas " +
+                    "o que cambias sus permisos. Si temes por tu seguridad, pide ayuda antes, desde un " +
+                    "móvil u ordenador que esa persona no haya podido tocar.",
+                "If you think someone put it there to watch you, that person may notice that you " +
+                    "remove it or change its permissions. If you fear for your safety, ask for help " +
+                    "first, from a phone or computer that person could not have had access to.",
+            ),
+        "apps_safety_evidence" to
+            Pair(
+                "Quitarla puede borrar pruebas. Si piensas denunciar, pide consejo antes sobre cómo " +
+                    "guardarlas.",
+                "Removing it may erase evidence. If you are thinking of reporting it, first ask for " +
+                    "advice on how to keep the evidence.",
+            ),
+        "apps_safety_passwords" to
+            Pair(
+                "Cambiar tus contraseñas también se puede notar. Decide cuándo con quien te ayude y " +
+                    "hazlo desde ese otro móvil u ordenador.",
+                "Changing your passwords may also be noticed. Decide when with whoever is helping " +
+                    "you, and do it from that other phone or computer.",
+            ),
+        "apps_safety_other_ways" to
+            Pair(
+                "Quitar la app no asegura que la vigilancia acabe: puede haber otras vías, como tus " +
+                    "cuentas.",
+                "Removing the app does not guarantee that the watching will stop: there may be other " +
+                    "ways, such as your accounts.",
+            ),
+        "apps_safety_company" to
+            Pair(
+                "Si el móvil es de una empresa, consulta antes sus normas.",
+                "If the phone belongs to a company, check its rules first.",
+            ),
+        "apps_safety_no_hurry" to
+            Pair(
+                "No tienes que decidirlo ahora.",
+                "You do not have to decide now.",
+            ),
+        "apps_safety_016" to
+            Pair(
+                "En España, 016: violencia contra las mujeres. Gratuito y confidencial, 24 horas por " +
+                    "teléfono. También atiende por WhatsApp en el 600 000 016 (solo mensajes).",
+                "In Spain, 016: violence against women. Free and confidential, 24 hours by phone. It " +
+                    "also answers on WhatsApp at 600 000 016 (messages only).",
+            ),
+        "apps_safety_017" to
+            Pair(
+                "En España, 017, de INCIBE: dudas de ciberseguridad, todos los días de 8:00 a 23:00. " +
+                    "No es un teléfono de emergencias.",
+                "In Spain, 017, run by INCIBE: cybersecurity questions, every day from 8:00 to " +
+                    "23:00. It is not an emergency number.",
+            ),
+        "apps_safety_footer" to
+            Pair(
+                "El 016, su WhatsApp y el 017 son servicios de España. Las llamadas y los mensajes " +
+                    "pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.",
+                "016, its WhatsApp number and 017 are Spanish services. Calls and messages may stay " +
+                    "on the phone you use to make them: if you can, use another one.",
+            ),
+        "apps_safety_keep" to
+            Pair(
+                "Mantener por ahora",
+                "Keep it for now",
+            ),
+        "apps_uninstall_safety_confirm" to
+            Pair(
+                "Desinstalar de todos modos",
+                "Uninstall anyway",
+            ),
+        "apps_settings_safety_confirm" to
+            Pair(
+                "Abrir ajustes de todos modos",
+                "Open settings anyway",
+            ),
+        "apps_safety_link" to
+            Pair(
+                "¿Te preocupa quién puso esta app?",
+                "Are you worried about who put this app here?",
+            ),
+    )
