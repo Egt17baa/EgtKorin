@@ -32,9 +32,10 @@ class AppAlertSeenReceiver : BroadcastReceiver() {
                 null to null
             }
         if (name != null && token != null) PendingAlerts.confirmShown(context, name, token)
-        // In the background: what posts an alert may be writing to disk. Held, so the process lives until it is done.
+        // In the background: what posts an alert may be writing to disk. Held only until the first count: the app's
+        // broadcasts wait in line, one for each alert when many are cleared at once. The process does the later counts.
         val held: PendingResult? = goAsync()
-        AppAlerts(context).recountSoon().invokeOnCompletion { held?.finish() }
+        AppAlerts(context).recountSoon { held?.finish() }
     }
 
     companion object {

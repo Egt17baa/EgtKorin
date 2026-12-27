@@ -16,12 +16,23 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.After
 import org.junit.Before
 import org.robolectric.RuntimeEnvironment
 import java.io.IOException
+
+/** Ends the counts that an earlier test of the whole app left pending: they would act on the alerts of this one. */
+internal fun stopRecounts() =
+    runBlocking {
+        AppAlerts.background.coroutineContext.job.children
+            .toList()
+            .forEach { it.cancelAndJoin() }
+    }
 
 /**
  * The app alerts over a phone whose list of notifications ([shade]), stored marks ([results]) and private files
@@ -55,6 +66,8 @@ internal abstract class AppAlertFixture {
 
     @Before
     fun prepare() {
+        stopRecounts()
+        forgetMemory()
         realBackground = AppAlerts.background
         AppAlerts.background = later
         AppAlerts(context, shade).createChannel()
@@ -63,8 +76,13 @@ internal abstract class AppAlertFixture {
     @After
     fun forget() {
         AppAlerts.background = realBackground
+        forgetMemory()
+    }
+
+    private fun forgetMemory() {
         AppAlertTags.MEMORY.forget()
         PendingAlerts.MEMORY.forget()
+        AppAlerts.forget()
     }
 
     /** A new process: new objects over what is on disk; what was only in memory is gone. */
@@ -73,8 +91,7 @@ internal abstract class AppAlertFixture {
         rows: AppScanDao = results,
         port: AlertPort = shade,
     ): Process {
-        AppAlertTags.MEMORY.forget()
-        PendingAlerts.MEMORY.forget()
+        forgetMemory()
         val alerts = AppAlerts(disk, port, later) { nowMs }
         return Process(alerts, AlertSweeper(listOf(AppAlertLedger(rows, trusted, alerts)), port, alerts::canPost))
     }

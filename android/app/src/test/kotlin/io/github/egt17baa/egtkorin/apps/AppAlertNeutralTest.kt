@@ -72,6 +72,8 @@ class AppAlertNeutralTest {
 
     @Before
     fun channel() {
+        stopRecounts()
+        forgetMemory()
         AppAlerts.background = later
         AppAlerts(context, port).createChannel()
     }
@@ -85,6 +87,7 @@ class AppAlertNeutralTest {
     private fun forgetMemory() {
         AppAlertTags.MEMORY.forget()
         PendingAlerts.MEMORY.forget()
+        AppAlerts.forget()
     }
 
     // ---- what is inside ----

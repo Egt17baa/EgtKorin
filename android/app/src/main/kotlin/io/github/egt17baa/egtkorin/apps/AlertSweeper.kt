@@ -51,21 +51,31 @@ class AlertSweeper internal constructor(
             val permitted = contained(reason, "notification state", false) { canPost() }
             // A ledger whose module is off, or whose state cannot be read, is left as it is.
             val open = ledgers.filter { contained(reason, "ledger state", false) { it.enabled() } }
-            var posted = 0
-            for (ledger in open) {
-                contained(reason, "alerts without an owner", Unit) { ledger.prepare() }
-                val entries = contained(reason, "pending rows", emptyList()) { ledger.pending() }
-                if (entries.isEmpty()) continue
-                ledger.inOneRun {
-                    // Retirements first, so a group's summary is counted from what stays.
-                    for (entry in entries.sortedBy { it.action is AlertAction.Post }) {
-                        if (contained(reason, "one alert", false) { carryOut(ledger, entry, permitted) }) posted++
-                    }
-                }
+            try {
+                val posted = open.sumOf { postPending(reason, it, permitted) }
+                contained(reason, "orphan alerts", Unit) { cancelOrphans(open) }
+                posted
+            } finally {
+                open.forEach { it.sweepEnded() }
             }
-            contained(reason, "orphan alerts", Unit) { cancelOrphans(open) }
-            posted
         }
+
+    /** Carries out what is pending in [ledger]; returns how many alerts it posted. */
+    private suspend fun postPending(
+        reason: SweepReason,
+        ledger: AlertLedger,
+        permitted: Boolean,
+    ): Int {
+        contained(reason, "alerts without an owner", Unit) { ledger.prepare() }
+        val entries = contained(reason, "pending rows", emptyList()) { ledger.pending() }
+        if (entries.isEmpty()) return 0
+        return ledger.inOneRun {
+            // Retirements first, so a group's summary is counted from what stays.
+            entries.sortedBy { it.action is AlertAction.Post }.count { entry ->
+                contained(reason, "one alert", false) { carryOut(ledger, entry, permitted) }
+            }
+        }
+    }
 
     /** Runs [block] alone with every sweep and every other [exclusive] block. */
     internal suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }

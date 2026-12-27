@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.PendingAlerts
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.apps.stopRecounts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -139,7 +140,7 @@ class MainActivityAlertTest {
     /** What the start of the app counts again is over: only the tap can correct the summary now. */
     private fun startIsOver() {
         runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
-        graph.appAlerts.recountSoon().cancel()
+        stopRecounts()
     }
 
     /** Android takes a tapped alert down with no word to the app, which may be closed at once. */
@@ -185,9 +186,12 @@ class MainActivityAlertTest {
                     .appScanEnabled
             }
         assertFalse(enabled)
+        startIsOver()
         graph.appAlerts.createChannel()
         val old = Notification.Builder(context, AppAlerts.CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert)
         manager.notify("com.a", AppAlerts.ID_BASE, old.build())
+        // As after an update: this process has replaced none yet.
+        AppAlerts.forget()
 
         AppGraph(context).sweepAlerts(SweepReason.APP_START)
 

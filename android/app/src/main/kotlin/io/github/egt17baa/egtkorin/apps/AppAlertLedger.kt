@@ -67,8 +67,9 @@ class AppAlertLedger(
 
     override suspend fun prepare() = sink.adoptStrays(::claims)
 
-    override suspend fun trimStrays() =
-        sink.trimStrays { claims().filter { it.row.alertedKind != null }.mapTo(HashSet()) { it.row.packageName } }
+    override suspend fun trimStrays() = sink.trimStrays(::claims)
+
+    override fun sweepEnded() = sink.sweepEnded()
 
     /** Every row that merits an alert now. */
     private suspend fun claims(): List<AlertClaim> {

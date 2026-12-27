@@ -84,8 +84,11 @@ interface AlertLedger {
     /** Runs [block], the posts of one sweep of this source; a source whose alerts share a sound shares it here. */
     suspend fun <T> inOneRun(block: suspend () -> T): T = block()
 
-    /** At the end of a sweep: takes down what this source can tell is left over, when it does not know whose it is. */
+    /** After the posts of a sweep: takes down what this source can tell is left over. */
     suspend fun trimStrays() {}
+
+    /** The sweep is over, also when it was cancelled half way: what [prepare] found out for it no longer holds. */
+    fun sweepEnded() {}
 
     /** The key of [n] if it is one of this source's alerts, else null (never a summary, never another source's). */
     fun owns(n: StatusBarNotification): String?

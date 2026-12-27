@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.concurrent.thread
 
@@ -228,6 +229,64 @@ internal class AppAlertOnePerAppTest : AppAlertFixture() {
             assertTrue(alerts().isEmpty())
         }
 
+    /** What is posted and taken down says neither which new alert replaces which earlier one, nor whose it is. */
+    @Test
+    fun earlier_alerts_are_replaced_in_random_order_and_go_once_all_the_new_ones_are_up() {
+        val names = (1..16).map { "org.fixture.a$it" }
+        val orders =
+            (1..2).map {
+                names.forEach { postOld(it, "HIGH_RISK:e:$it") }
+                val listed = shade.active().mapNotNull { it.tag }
+                val events = mutableListOf<String>()
+                val port =
+                    object : AlertPort by shade {
+                        override fun notify(
+                            tag: String?,
+                            id: Int,
+                            notification: android.app.Notification,
+                        ) {
+                            if (tag != null) events += "new ${AppAlertTags(context).packageOf(tag)}"
+                            shade.notify(tag, id, notification)
+                        }
+
+                        override fun cancel(
+                            tag: String?,
+                            id: Int,
+                        ) {
+                            if (tag != null) events += "gone $tag"
+                            shade.cancel(tag, id)
+                        }
+                    }
+                val alerts = process(port = port).alerts
+
+                alerts.replaceOld()
+
+                val order = events.take(names.size).map { it.removePrefix("new ") }
+                assertEquals("all the new ones first", names.sorted(), order.sorted())
+                assertEquals(names.map { "gone $it" }.sorted(), events.drop(names.size).sorted())
+                assertNotEquals("not as they are listed", listed, order)
+                names.forEach(alerts::retire)
+                order
+            }
+        assertNotEquals("another order each time", orders[0], orders[1])
+    }
+
+    /** The app's alerts are handled by more than one object: the receiver of a dismissal has its own. */
+    @Test
+    fun an_earlier_alert_just_taken_down_is_brought_back_by_no_one() {
+        postOld(APP, "HIGH_RISK:e:1")
+        val alerts = process().alerts
+        shade.cancelsUnlisted = true
+        alerts.cancel(APP)
+        assertTrue(alerts().isEmpty())
+
+        AppAlerts(context, shade, later) { nowMs }.replaceOld()
+        shade.catchUp()
+        letTimePass()
+
+        assertTrue(alerts().isEmpty())
+    }
+
     // ---- something new about an app whose alert is up ----
 
     @Test
@@ -280,6 +339,91 @@ internal class AppAlertOnePerAppTest : AppAlertFixture() {
     }
 
     @Test
+    fun an_app_counts_once_while_its_earlier_alert_waits_for_the_new_one() {
+        val alerts = process().alerts
+        alerts.publish(high(APP), false)
+        alerts.publish(high(OTHER), false)
+        shade.postsUnlisted = true
+
+        alerts.publish(malware(APP), false)
+
+        assertEquals("three are up, of two apps", 3, alerts().size)
+        assertEquals(summaryOf(2), summary())
+    }
+
+    @Test
+    fun the_earlier_alert_goes_when_the_user_has_dismissed_the_new_one() {
+        val alerts = process().alerts
+        alerts.publish(high(APP), false)
+        val first = alerts().single().tag
+        shade.postsUnlisted = true
+        alerts.publish(malware(APP), false)
+        val new = alerts().single { it.tag != first }
+
+        manager.cancel(new.tag, new.id)
+        AppAlertSeenReceiver().onReceive(context, shadowOf(new.notification.deleteIntent).savedIntent)
+        letTimePass()
+
+        assertTrue("the user has seen what it said, and more", alerts().isEmpty())
+    }
+
+    /** The same when the next look at the app is a sweep's, before the count. */
+    @Test
+    fun the_earlier_alert_of_a_dismissed_one_goes_with_the_next_sweep() =
+        runTest {
+            val now = process()
+            store(high(APP))
+            now.sweeper.sweep(SweepReason.APP_START)
+            val first = alerts().single().tag
+            shade.postsUnlisted = true
+            store(malware(APP))
+            now.sweeper.sweep(SweepReason.PASS_START)
+            val new = alerts().single { it.tag != first }
+            manager.cancel(new.tag, new.id)
+            PendingAlerts(context).confirm(APP, postIdOf(new)!!)
+
+            now.sweeper.sweep(SweepReason.PASS_START)
+
+            assertTrue(alerts().isEmpty())
+            assertEquals("KNOWN_MALWARE", results.rows.getValue(APP).alertedKind)
+            assertEquals(2, shade.posts.size)
+        }
+
+    @Test
+    fun the_earlier_alert_is_remembered_through_two_new_ones_in_a_row() {
+        val alerts = process().alerts
+        alerts.publish(high(APP), false)
+        shade.postsUnlisted = true
+        alerts.publish(malware(APP), false)
+        val other = malware(APP).let { it.copy(files = it.files.map { f -> f.copy(sha256 = "b".repeat(64)) }) }
+        alerts.newAlertMerited(APP)
+        alerts.publish(other, false)
+        assertEquals(3, alerts().size)
+        val last = shade.posts.last().first
+
+        shade.catchUp()
+        letTimePass()
+
+        assertEquals(listOf(last), alerts().map { it.tag })
+    }
+
+    /** What was recorded of the new alert was dropped, and Android never showed it: nobody has seen it. */
+    @Test
+    fun a_dropped_record_does_not_take_the_earlier_alert_down() {
+        val alerts = process().alerts
+        alerts.publish(high(APP), false)
+        val first = alerts().single().tag
+        shade.limit = 1
+        alerts.publish(malware(APP), false)
+
+        alerts.newAlertMerited(APP)
+        alerts.recountSoon()
+        letTimePass()
+
+        assertEquals(listOf(first), alerts().map { it.tag })
+    }
+
+    @Test
     fun a_process_that_dies_between_the_two_leaves_one_after_the_next_sweep() =
         runTest {
             store(high(APP))
@@ -323,6 +467,21 @@ internal class AppAlertOnePerAppTest : AppAlertFixture() {
                 assertEquals(listOf(true, false, true, false), shade.posts.map { it.second })
                 listOf(APP, OTHER, THIRD, FOURTH).forEach(alerts::retire)
             }
+        }
+
+    @Test
+    fun an_alert_from_outside_the_run_counts_for_its_minute() =
+        runTest {
+            val alerts = process().alerts
+            alerts.batch {
+                alerts.publish(high(APP), false)
+                nowMs += 30_000
+                // An app installed meanwhile, on another coroutine.
+                thread { alerts.publish(high(OTHER), false) }.join()
+                nowMs += 59_999
+                alerts.publish(high(THIRD), false)
+            }
+            assertEquals(listOf(true, true, false), shade.posts.map { it.second })
         }
 
     private class ProcessDied : Error("killed")

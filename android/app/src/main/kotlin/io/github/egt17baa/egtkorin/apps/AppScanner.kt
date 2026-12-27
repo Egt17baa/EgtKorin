@@ -64,10 +64,13 @@ fun interface AppAlertSink {
     suspend fun adoptStrays(claims: suspend () -> List<AlertClaim>) {}
 
     /**
-     * Takes down the alerts whose app is no longer known that no app can still have: more than there are [alerted]
-     * apps (an alert published and still merited, read only if needed) without an alert of their own.
+     * After a sweep posted: takes down the alerts of apps that merit none now, and those whose app is no longer known
+     * that no app can still have ([claims], every app that merits one; read only if an alert is up).
      */
-    suspend fun trimStrays(alerted: suspend () -> Set<String>) {}
+    suspend fun trimStrays(claims: suspend () -> List<AlertClaim>) {}
+
+    /** The sweep is over, however it ended: what [adoptStrays] found out for it no longer holds. */
+    fun sweepEnded() {}
 }
 
 /** The app of [row] merits an alert of [kind] now, published or not. */

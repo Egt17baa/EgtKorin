@@ -4,7 +4,11 @@ package io.github.egt17baa.egtkorin.apps
 
 import android.app.Application
 import android.app.Notification
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.os.Looper
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -19,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** The summary of the app alerts ends up true, whatever Android's list said meanwhile (Robolectric, API 35). */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 internal class AppAlertSummaryTest : AppAlertFixture() {
@@ -103,6 +108,52 @@ internal class AppAlertSummaryTest : AppAlertFixture() {
     }
 
     @Test
+    fun many_changes_at_once_are_counted_as_one() {
+        val alerts = process().alerts
+        names.forEach { alerts.publish(high(it), false) }
+        letTimePass()
+        val before = shade.reads
+
+        repeat(20) { alerts.recountSoon() }
+        letTimePass()
+
+        assertTrue("${shade.reads - before} reads", shade.reads - before in 1..12)
+    }
+
+    /** The app's broadcasts wait in line: clearing many alerts must not leave the last one waiting for a minute. */
+    @Test
+    fun a_dismissal_holds_its_broadcast_until_the_first_count_and_the_others_still_come() {
+        val alerts = process().alerts
+        names.take(2).forEach { alerts.publish(high(it), false) }
+        letTimePass()
+        val gone = alerts().first()
+        val dismissal = shadowOf(gone.notification.deleteIntent).savedIntent
+        var over = false
+        val last =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context,
+                    intent: Intent,
+                ) {
+                    over = true
+                }
+            }
+        context.sendOrderedBroadcast(dismissal, null, last, null, 0, null, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("held until something is counted", !over)
+
+        later.testScheduler.advanceTimeBy(FIRST_COUNT_MS)
+        later.testScheduler.runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("over after the first count", over)
+
+        // Android's list was late: only a later count finds it right.
+        manager.cancel(gone.tag, gone.id)
+        letTimePass()
+        assertNull(summary())
+    }
+
+    @Test
     fun a_dismissal_does_not_wait_for_an_alert_being_posted() {
         val posting = CountDownLatch(1)
         val go = CountDownLatch(1)
@@ -140,5 +191,6 @@ internal class AppAlertSummaryTest : AppAlertFixture() {
 
     private companion object {
         const val WAIT_S = 10L
+        const val FIRST_COUNT_MS = 300L
     }
 }

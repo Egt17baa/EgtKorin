@@ -89,16 +89,13 @@ class AppAlerts internal constructor(
     /** Which notification is which app's; on disk too, until the alert is taken down. */
     private val tags = AppAlertTags(context)
 
-    /** No alert of an earlier version is left ([replaceOld]). */
-    private val oldReplaced = AtomicBoolean(false)
-
-    /** The tags of the earlier version's alerts already taken down: the list may still show them for a moment. */
-    private val oldGone = mutableSetOf<String>()
-
     /** When an alert last sounded, by [clock]; null: none in this process. */
     private var lastSoundMs: Long? = null
 
-    /** Apps whose alert may already be up without a record ([adoptStrays]): theirs is posted in silence. */
+    /**
+     * Apps whose alert may already be up without a record ([adoptStrays]): theirs is posted in silence. Only for the
+     * sweep that found it so, however it ends ([sweepEnded]).
+     */
     private var maybeUp: Set<String> = emptySet()
 
     /** The pending [recountSoon], if any. */
@@ -215,9 +212,10 @@ class AppAlerts internal constructor(
         val same = known?.takeIf { it.token.startsWith(prefix) }
         val waiting = pending.get(name)?.takeIf { it.token.startsWith(prefix) }
         if (waiting?.confirmed == true || (same != null && isUp(same))) {
+            // Before the record that says it was seen goes.
+            finishReplacing(name)
             // Only this alert's record goes: one a concurrent post stored meanwhile stays (re-review andc m1).
             if (waiting != null) pending.settle(name, waiting.token) else pending.remove(name)
-            finishReplacing(name)
             return Published.POSTED
         }
         val token = prefix + AppAlertTags.newId()
@@ -253,7 +251,6 @@ class AppAlerts internal constructor(
         // one was most likely never seen. While up, it only alerts once.
         val heard = name in maybeUp || (waiting != null && waiting.repeats >= MAX_SOUNDING_REPOSTS)
         val sounds = !heard && takeSound()
-        maybeUp = maybeUp - name
         val repeats = (waiting?.repeats ?: 0) + if (waiting != null && sounds) 1 else 0
         // Recorded before `notify` (re-review andc m4): an alert that went out is never without its records, whatever
         // fails or dies after it; one that did not go out is only posted again. The pending one first: a tag stored
@@ -265,8 +262,10 @@ class AppAlerts internal constructor(
         // Posted: what fails from here on is logged and does not make the alert count as not posted.
         contained("listed") { live = isUp(record) }
         if (live) {
-            pending.settle(name, record.token)
-            contained("replacement") { finishReplacing(name) }
+            contained("replacement") {
+                finishReplacing(name)
+                pending.settle(name, record.token)
+            }
         } else {
             confirmLater(name, record)
             safeLog("app alert: not listed by the system yet, left pending")
@@ -283,7 +282,7 @@ class AppAlerts internal constructor(
     private fun finishReplacing(name: String) {
         val record = tags.get(name)?.takeIf { it.earlier.isNotEmpty() } ?: return
         val waiting = pending.get(name)
-        val seen = waiting == null || (waiting.token == record.token && waiting.confirmed)
+        val seen = waiting != null && waiting.token == record.token && waiting.confirmed
         if (!seen && !isUp(record)) return
         record.earlier.forEach(::takeDown)
         tags.put(name, record.copy(earlier = emptySet()))
@@ -326,7 +325,7 @@ class AppAlerts internal constructor(
     private fun isUp(record: AppAlertTag): Boolean =
         listed().any { it.isAlert() && it.tag == record.tag && it.postId() == PendingAlerts.postIdOf(record.token) }
 
-    /** Takes down the alert [tag], which no later alert ever has. */
+    /** Takes down the alert [tag], which no later alert ever has: a random one, or an earlier version's. */
     private fun takeDown(tag: String) {
         port.cancel(tag, ID_BASE)
         GONE += tag
@@ -351,10 +350,7 @@ class AppAlerts internal constructor(
      */
     private fun cancelNow(packageName: String) {
         pending.remove(packageName)
-        if (!oldReplaced.get()) {
-            port.cancel(packageName, ID_BASE)
-            oldGone += packageName
-        }
+        if (!OLD_REPLACED.get()) takeDown(packageName)
         val record = tags.get(packageName)
         val down = record?.let { it.earlier + it.tag }.orEmpty()
         down.forEach(::takeDown)
@@ -377,21 +373,18 @@ class AppAlerts internal constructor(
      * Storage that takes no write forgets, with the process, whose each alert is and which rows were alerted. An alert
      * is not posted again for that: an app that merits one, has no mark and none known to be up takes one of the
      * alerts up without an owner (they all say the same), but only of those over the number of apps with a mark and
-     * no record, which may be theirs. When the ones left might be its own too, its alert is posted, in
-     * silence ([maybeUp]): better one twice than none.
+     * no alert known to be up, which may be theirs: a record left on a full disk may be of an older alert. When the
+     * ones left might be its own too, its alert is posted, in silence ([maybeUp]): better one twice than none.
      */
     override suspend fun adoptStrays(claims: suspend () -> List<AlertClaim>) {
         replaceOld()
         var any = false
-        locked("strays") {
-            maybeUp = emptySet()
-            any = strays().isNotEmpty()
-        }
+        locked("strays") { any = strays().isNotEmpty() }
         if (!any) return
         val merited = claims()
         locked("adoption") {
             val marked =
-                merited.count { it.row.alertedKind == it.kind.name && tags.get(it.row.packageName) == null }
+                merited.count { it.row.alertedKind == it.kind.name && !isRecordUp(it.row.packageName) }
             val waiting = merited.filter { it.row.alertedKind == null && !isKnownShown(it.row.packageName) }
             val strays = strays()
             val adopted = waiting.zip(strays.take((strays.size - marked).coerceAtLeast(0)))
@@ -405,32 +398,49 @@ class AppAlerts internal constructor(
         }
     }
 
-    /** The alert last recorded for [packageName] is up, or was seen: a record left on a full disk may be older. */
-    private fun isKnownShown(packageName: String): Boolean =
-        pending.get(packageName)?.confirmed == true || tags.get(packageName)?.let(::isUp) == true
+    /** The alert last recorded for the app [name] is up, or was seen: a record left on a full disk may be older. */
+    private fun isKnownShown(name: String): Boolean = pending.get(name)?.confirmed == true || isRecordUp(name)
+
+    private fun isRecordUp(packageName: String): Boolean = tags.get(packageName)?.let(::isUp) == true
 
     /**
+     * What a sweep leaves up is what is merited. The alert of an app that merits none goes also when its row has no
+     * mark to say so (the mark was not written, or the app was trusted just before its alert went out); one posted
+     * after [claims] was asked for stays, for the next sweep.
+     *
      * When a tag's record is lost (storage that cannot be read, and a new process) its alert cannot be told from
      * another's; as every alert says the same, only how many there are matters. The oldest ones over the number of apps
-     * with an alert and no record go; the others stay, and are not posted again (their rows are marked). Every sweep
-     * ends here, so it is followed by [recountSoon]: what a process that died left half done is finished then.
+     * with a mark and no alert known to be up go; the others stay, and are not posted again (their rows are marked).
+     * Every sweep ends here, so it is followed by [recountSoon]: what a process that died left half done is finished
+     * then.
      */
-    override suspend fun trimStrays(alerted: suspend () -> Set<String>) {
+    override suspend fun trimStrays(claims: suspend () -> List<AlertClaim>) {
         recountSoon()
         var any = false
+        var known = emptyMap<String, AppAlertTag?>()
         locked("strays") {
-            maybeUp = emptySet()
             replaceOldNow()
-            any = strays().isNotEmpty()
+            val up = listed().filter { it.isAlert() || it.isOld() }
+            any = up.isNotEmpty()
+            known = up.mapNotNull(::packageOf).toSet().associateWith(tags::get)
         }
         if (!any) return
-        val marked = alerted()
+        val merited = claims()
+        val names = merited.mapTo(HashSet()) { it.row.packageName }
+        // Of the same record as before the rows were read: not of an alert posted meanwhile.
+        val before = known.filterKeys { it !in names }
+        locked("alerts not merited") {
+            before.filter { (name, was) -> tags.get(name)?.token == was?.token }.keys.forEach(::cancelNow)
+        }
         locked("strays") {
-            val extra = strays().drop(marked.count { tags.get(it) == null }).map { it.tag }
+            val marked = merited.count { it.row.alertedKind != null && !isRecordUp(it.row.packageName) }
+            val extra = strays().drop(marked).map { it.tag }
             extra.forEach(::takeDown)
             if (extra.isNotEmpty()) updateSummary(down = extra.toSet())
         }
     }
+
+    override fun sweepEnded() = locked("sweep end") { maybeUp = emptySet() }
 
     /**
      * The alerts of an earlier version: each is replaced by one as they are now, in silence, with identifiers of its
@@ -438,24 +448,23 @@ class AppAlerts internal constructor(
      * next call (at start, before any alert is touched, in every sweep, and by [recountSoon]).
      */
     fun replaceOld() {
-        if (oldReplaced.get()) return
+        if (OLD_REPLACED.get()) return
         locked("earlier alerts") { replaceOldNow() }
         recountSoon()
     }
 
     private fun replaceOldNow() {
-        if (oldReplaced.get()) return
+        if (OLD_REPLACED.get()) return
         contained("earlier alerts") {
-            val active = port.active()
-            val old = active.filter { it.isOld() && it.tag !in oldGone }
+            val active = listed()
+            val old = active.filter { it.isOld() }
             // All the new ones, in random order, and then the old ones: which one replaces which is not told.
             old.shuffled(SecureRandom()).forEach(::postReplacement)
-            val replaced = old.map { it.tag }.filter { name -> tags.get(name)?.let(::isUp) == true }
-            replaced.forEach { port.cancel(it, ID_BASE) }
-            oldGone += replaced
+            val replaced = old.map { it.tag }.filter(::isRecordUp)
+            replaced.forEach(::takeDown)
             val oldSummary = active.any { it.id == SUMMARY_ID && it.notification.group != GROUP }
             if (old.isNotEmpty() || oldSummary) updateSummary(down = replaced.toSet())
-            oldReplaced.set(replaced.size == old.size)
+            OLD_REPLACED.set(replaced.size == old.size)
         }
     }
 
@@ -501,8 +510,11 @@ class AppAlerts internal constructor(
      * posted or cancelled, or the user took one down or opened it. A new call starts the wait again, so it ends that
      * long after the last one. What a replacement left to do is done first. It returns at once and takes no lock, so
      * it can be called on the main thread; it runs in the process's own scope, whatever becomes of the caller.
+     * [counted] is called once: after the first count, or when a new call stops the wait before it.
      */
-    fun recountSoon(): Job {
+    fun recountSoon(counted: () -> Unit = {}): Job {
+        val first = Job()
+        first.invokeOnCompletion { counted() }
         val job =
             later.launch {
                 for (wait in RECOUNT_DELAYS_MS) {
@@ -512,8 +524,10 @@ class AppAlerts internal constructor(
                         tags.all().keys.forEach(::finishReplacing)
                     }
                     locked("summary") { updateSummary() }
+                    first.complete()
                 }
             }
+        job.invokeOnCompletion { first.complete() }
         recount.getAndSet(job)?.cancel()
         return job
     }
@@ -591,9 +605,20 @@ class AppAlerts internal constructor(
         /** Posting, cancelling and counting, one at a time in the whole process. */
         private val LOCK = Any()
 
-        /** The last random tags taken down, under [LOCK]: the list may still show them for a moment. */
+        /** No alert of an earlier version is left ([replaceOld]): one answer for the process, as [GONE]. */
+        private val OLD_REPLACED = AtomicBoolean(false)
+
+        /** The last tags taken down, whoever did it, under [LOCK]: the list may still show them for a moment. */
         private val GONE = LinkedHashSet<String>()
         private const val MAX_GONE = 1_000
+
+        /** As a new process finds it: nothing taken down or replaced. */
+        @VisibleForTesting
+        internal fun forget() =
+            synchronized(LOCK) {
+                GONE.clear()
+                OLD_REPLACED.set(false)
+            }
 
         /** When [confirmLater] looks again after posting: within about 3 s in all. */
         private val CONFIRM_DELAYS_MS = listOf(100L, 300L, 800L, 2_000L)

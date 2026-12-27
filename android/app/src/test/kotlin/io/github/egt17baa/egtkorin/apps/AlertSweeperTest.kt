@@ -69,6 +69,7 @@ class AlertSweeperTest : AppScannerFixture() {
 
     @Before
     fun realSink() {
+        AppAlerts.forget()
         appAlerts.createChannel()
         sink = appAlerts
         sweeper = sweeperOver(AppAlertLedger(results, trusted, appAlerts))
