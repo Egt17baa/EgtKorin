@@ -3974,12 +3974,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         );
         let (id, reason, why) = match read {
             Ok(c) => {
-                let mut shrunk = match previous_build {
+                let shrunk = match previous_build {
                     Some(_) => shrunk_sources(&baselines, &c.reports, a.bounds.min_ratio),
                     None => Vec::new(),
                 };
-                // One that was in the previous publication stops everything, whatever the others do.
-                shrunk.sort_by_key(|(id, _)| out_before.contains(id));
                 let Some((id, why)) = shrunk.into_iter().next() else {
                     break c;
                 };

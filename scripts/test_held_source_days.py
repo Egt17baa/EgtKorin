@@ -281,6 +281,19 @@ class HeldSource(Days):
         for _ in range(2):
             self.assertEqual(self.ok()["withheld"], ["malware"])
 
+    def test_a_new_source_that_cannot_be_used_does_not_stop_the_others(self):
+        # New in a list that has others, and moved to a kind of its own.
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ch.source("movida", "ads", "domains", names("anuncio", 20))
+        self.ok()
+        self.ch.source("nueva", "ads", "domains", "")
+        self.ok()
+        self.assertIn("held nueva\n", self.ch.res.stdout)
+        self.assertEqual(self.ch.entries("ads"), 80)
+        self.ch.source("movida", "trackers", "domains", "")
+        self.assertEqual(self.ok()["withheld"], ["trackers"])
+        self.assertEqual(self.ch.entries("ads"), 60)
+
     def test_the_total_of_the_last_whole_day_is_kept_while_a_source_is_held(self):
         self.two_sources()
         self.assertEqual(self.kept()["hashes"]["entries"], 100)
@@ -463,6 +476,9 @@ class CountsFile(Days):
         self.ok()
         for _ in range(3):
             self.ok("grande:licence")
+        self.ch.download("grande", hashes((0, 29)))
+        self.stays_out("grande", "returned_short", "from 60 to 29")
+        self.ch.download("grande", hashes((0, 60)))
         self.ok()
 
     def test_the_first_publication_after_a_report_without_these_lines(self):
