@@ -12,9 +12,11 @@ import java.io.FileNotFoundException
 import java.util.zip.ZipFile
 
 /**
- * What [name] declares, in the metadata of its application or, with none there, directly under its manifest
- * ([ManifestMark]); null when its manifest does not tell. A read of its own: with the metadata of every service, the
- * one of [InstalledApps.facts] could outgrow what Android can answer. A read that fails throws.
+ * What [name] declares, in the metadata of its application or directly under its manifest ([ManifestMark]); both places
+ * weigh alike. The manifest is read when there is no mark in the metadata, and when it is [MonitoringMark.CHILD], the
+ * one that can lower a risk: another one beside it makes it [MonitoringMark.OTHER]. Null when a manifest that had to be
+ * read does not tell. A read of its own: with the metadata of every service, the one of [InstalledApps.facts] could
+ * outgrow what Android can answer. A read that fails throws.
  */
 internal fun PackageManager.monitoringMarkOf(name: String): MonitoringMark? {
     val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
@@ -24,7 +26,15 @@ internal fun PackageManager.monitoringMarkOf(name: String): MonitoringMark? {
             markUnderManifest(app)
         }
 
-        MonitoringMark.CHILD, MonitoringMark.ENTERPRISE, MonitoringMark.OTHER -> {
+        MonitoringMark.CHILD -> {
+            when (markUnderManifest(app)) {
+                null -> null
+                MonitoringMark.NONE, MonitoringMark.CHILD -> declared
+                MonitoringMark.ENTERPRISE, MonitoringMark.OTHER -> MonitoringMark.OTHER
+            }
+        }
+
+        MonitoringMark.ENTERPRISE, MonitoringMark.OTHER -> {
             declared
         }
     }

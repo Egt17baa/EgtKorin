@@ -159,6 +159,17 @@ class MonitoringManifestTest {
         assertEquals(MonitoringMark.OTHER, mark(gone, metaData = metaData("other")))
     }
 
+    @Test
+    fun child_in_the_metadata_counts_only_with_the_manifest_read_and_not_against_it() {
+        val child = metaData("child_monitoring")
+        assertEquals("none there", MonitoringMark.CHILD, mark(apk("plain"), metaData = child))
+        assertEquals("the same there", MonitoringMark.CHILD, mark(apk("child"), metaData = child))
+        assertEquals("another there", MonitoringMark.OTHER, mark(apk("flag"), metaData = child))
+        assertEquals("two there", MonitoringMark.OTHER, mark(apk("two"), metaData = child))
+        assertEquals("no base", null, mark(apk("split"), metaData = child))
+        assertEquals("no file", null, mark("/data/app/gone/base.apk", metaData = child))
+    }
+
     /** The manifest [name] followed by zeros up to [size] bytes: read as if they were not there. */
     private fun padded(
         name: String,
