@@ -44,15 +44,16 @@ sealed interface Saved {
 
 /**
  * Saves a report in the document that the person has just chosen, and nowhere else: no copy and no note of it stays in
- * EgtKorin. The document is another app's: every call goes through [providers], on the threads of [calls] and at most
- * [budgetMs] each.
+ * EgtKorin, but for the last documents where one was left behind, in memory. The document is another app's: every call
+ * goes through [providers], on the threads of [calls] and at most [budgetMs] each.
  *
  * The picker lets the person choose a file that they already had. So a document is written into only once it was read
  * and had not one byte, and it is deleted only if this very save opened it for writing and what it holds is a beginning
  * of the report. The log does not say that a report was asked for.
  *
- * One for the whole app: only the same one knows of an earlier save that is still reading its document back.
+ * One for the whole app: only the same one knows of its earlier saves.
  */
+@Suppress("TooManyFunctions") // One per step of a save, and what is known of the earlier ones.
 class ReportFile(
     private val providers: ForeignProviders,
     private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-document"),
@@ -62,6 +63,9 @@ class ReportFile(
 ) {
     /** The documents that a save writes in, reads back or takes back, once for each call that has not returned. */
     private val held = mutableListOf<Uri>()
+
+    /** The last [LEFT_MAX] documents where a save that opened them may have left something, the oldest first. */
+    private val left = LinkedHashSet<Uri>()
 
     /**
      * Once it begins it goes on to its end although the caller goes away: a report is not left half written. What it
@@ -74,31 +78,51 @@ class ReportFile(
     ): Saved =
         withContext(NonCancellable) {
             val opened = AtomicBoolean()
-            when {
-                // An earlier save may have written in it, or do it yet although nobody waits for it any more.
-                isHeld(uri) -> {
-                    Saved.Failed(leftBehind = true)
-                }
+            saved(uri, bytes, opened).also { remember(uri, it, opened.get()) }
+        }
 
-                asked { isEmpty(uri, it) } != true -> {
-                    Saved.NotTouched
-                }
+    private suspend fun saved(
+        uri: Uri,
+        bytes: ByteArray,
+        opened: AtomicBoolean,
+    ): Saved =
+        when {
+            // An earlier save may have written in it, or do it yet although nobody waits for it any more.
+            isHeld(uri) -> {
+                Saved.Failed(leftBehind = true)
+            }
 
-                asked { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } } == true -> {
-                    Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
-                }
+            // What it holds may be what an earlier save left.
+            asked { isEmpty(uri, it) } != true -> {
+                if (synchronized(left) { uri in left }) Saved.Failed(leftBehind = true) else Saved.NotTouched
+            }
 
-                // Its write is still inside: whatever is there now may be something else in a moment.
-                providers.inside(uri) -> {
-                    Saved.Failed(leftBehind = true)
-                }
+            asked { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } } == true -> {
+                Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
+            }
 
-                else -> {
-                    asked { signal -> holding(uri) { takenBack(uri, bytes, opened.get(), signal) } }
-                        ?: Saved.Failed(leftBehind = true)
-                }
+            // Its write is still inside: whatever is there now may be something else in a moment.
+            providers.inside(uri) -> {
+                Saved.Failed(leftBehind = true)
+            }
+
+            else -> {
+                asked { signal -> holding(uri) { takenBack(uri, bytes, opened.get(), signal) } }
+                    ?: Saved.Failed(leftBehind = true)
             }
         }
+
+    /** Puts [uri] in [left], or takes it out, after a save that ended as [saved] and had it open or not ([opened]). */
+    private fun remember(
+        uri: Uri,
+        saved: Saved,
+        opened: Boolean,
+    ) = synchronized(left) {
+        val known = saved is Saved.Done || saved == Saved.Failed(leftBehind = false)
+        if (known || opened) left -= uri
+        if (!known && opened) left += uri
+        if (left.size > LEFT_MAX) left -= left.first()
+    }
 
     private fun isHeld(uri: Uri): Boolean = synchronized(held) { uri in held } || providers.inside(uri)
 
@@ -214,6 +238,7 @@ class ReportFile(
 
     private companion object {
         const val CALL_THREADS = 2
+        const val LEFT_MAX = 16
         const val CALL_BUDGET_MS = 30_000L
     }
 }

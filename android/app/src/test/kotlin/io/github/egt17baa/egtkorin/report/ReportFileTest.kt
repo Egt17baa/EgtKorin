@@ -54,6 +54,9 @@ class ReportFileTest {
     private var answersDelete = true
     private var deletes = true
 
+    /** What it gives of the document: all of it, or a part. */
+    private var length = AssetFileDescriptor.UNKNOWN_LENGTH
+
     private inner class Client : ProviderClient {
         private fun ask(what: String) {
             asked += what
@@ -89,7 +92,7 @@ class ReportFileTest {
             return AssetFileDescriptor(
                 ParcelFileDescriptor.open(document, mode),
                 0,
-                AssetFileDescriptor.UNKNOWN_LENGTH,
+                length,
             )
         }
 
@@ -108,9 +111,8 @@ class ReportFileTest {
 
     private val bytes = "Datos técnicos\nNombre: Made Up\n".toByteArray()
 
-    /** With threads to spare: a call that has just answered may still hold its own for a moment. */
     private fun save(budgetMs: Long = 30_000): Saved =
-        runBlocking { ReportFile(ForeignProviders({ Client() }), BoundedCalls(8, "test"), budgetMs).save(URI, bytes) }
+        runBlocking { ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"), budgetMs).save(URI, bytes) }
 
     private fun fails(on: String) {
         before = { if (it == on) throw IOException("$URI $NAME") }
@@ -239,6 +241,80 @@ class ReportFileTest {
             assertEquals("$answer", Saved.Failed(left), save())
             assertEquals("$answer", listOf("delete", "read"), asked.takeLast(2))
             assertEquals("$answer", left, document.exists())
+        }
+    }
+
+    /** A provider that, asked again, gives a part of the document has it. */
+    @Test
+    fun a_part_of_the_document_is_not_an_absence() {
+        var reads = 0
+        deletes = false
+        before = {
+            if (it == "read" && ++reads == 1) throw IOException()
+            if (reads == 3) length = 3
+        }
+        assertEquals(Saved.Failed(leftBehind = true), save())
+        assertEquals(listOf("delete", "read"), asked.takeLast(2))
+    }
+
+    /** A save in [uri] that opens it, writes all, cannot read it back and cannot delete it. */
+    private fun leaves(
+        file: ReportFile,
+        uri: Uri,
+    ) {
+        again()
+        deletes = false
+        onceRead { throw IOException() }
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(uri, bytes) })
+        before = {}
+        asked.clear()
+    }
+
+    /** That one ended, and what it wrote is there: «not touched» would be false of the document. */
+    @Test
+    fun a_document_where_a_save_left_something_is_not_said_to_be_untouched() {
+        val file = ReportFile(ForeignProviders({ Client() }))
+
+        fun save(uri: Uri = URI) = runBlocking { file.save(uri, bytes) }
+        leaves(file, URI)
+        assertEquals(Saved.Failed(leftBehind = true), save())
+        assertFalse("write" in asked || "delete" in asked)
+        assertEquals("another one", Saved.NotTouched, save(OTHER))
+        fails("look")
+        assertEquals("nobody can tell", Saved.Failed(leftBehind = true), save())
+        before = {}
+        // Empty, it is as good as any other. Once saved, or gone, what it holds is not of that one.
+        again()
+        assertTrue(save() is Saved.Done)
+        assertEquals("saved well", Saved.NotTouched, save())
+        leaves(file, URI)
+        again()
+        deletes = true
+        onceRead { throw IOException() }
+        assertEquals(Saved.Failed(leftBehind = false), save())
+        document.writeText("theirs")
+        assertEquals("gone", Saved.NotTouched, save())
+    }
+
+    /** It was never open: whatever it holds later is not ours. */
+    @Test
+    fun a_document_that_could_not_be_opened_is_not_remembered() {
+        val file = ReportFile(ForeignProviders({ Client() }))
+        fails("write")
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+        document.writeText("theirs")
+        assertEquals(Saved.NotTouched, runBlocking { file.save(URI, bytes) })
+    }
+
+    /** The last sixteen, and no more, are kept in mind. */
+    @Test
+    fun the_oldest_document_is_forgotten() {
+        val file = ReportFile(ForeignProviders({ Client() }))
+        val uris = (0..16).map { Uri.parse("content://com.example.provider/document/n$it") }
+        uris.forEach { leaves(file, it) }
+        assertEquals(Saved.NotTouched, runBlocking { file.save(uris.first(), bytes) })
+        for (uri in uris.drop(1)) {
+            assertEquals("$uri", Saved.Failed(leftBehind = true), runBlocking { file.save(uri, bytes) })
         }
     }
 
