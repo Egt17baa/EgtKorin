@@ -40,11 +40,20 @@ pub struct Manifest {
     /// also in [`Manifest::lists`]; written only when not empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<ListKind>,
+    /// Published kinds whose list lacks a source that gave much of it, or that nobody can say how
+    /// much it gave (`docs/formats.md`, «Lista incompleta»): the app takes the list as partial.
+    /// Always also in [`Manifest::lists`]; written only when not empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incomplete: Vec<ListKind>,
     /// Entries of `lists` of a kind this version does not know: a count only, never a list (not
     /// written). A `withheld` kind this version does not know is dropped: it names nothing the
     /// app could install.
     #[serde(skip)]
     pub ignored: usize,
+    /// Names of `incomplete` this version does not know, which are dropped: a count for the strict
+    /// check before signing, never written.
+    #[serde(skip)]
+    pub incomplete_ignored: usize,
 }
 
 /// One downloadable list.
@@ -160,13 +169,25 @@ struct RawManifest {
     lists: Vec<RawItem>,
     #[serde(default)]
     withheld: Vec<RawKind>,
+    #[serde(default)]
+    incomplete: Vec<RawKind>,
 }
 
-/// One element of `withheld`: a kind this version knows, or a string it does not
+/// One element of `withheld` or `incomplete`: a kind this version knows, or a string it does not
 /// (dropped).
 enum RawKind {
     Known(ListKind),
     Unknown,
+}
+
+/// The kinds this version knows, in order.
+fn known_kinds(raw: Vec<RawKind>) -> Vec<ListKind> {
+    raw.into_iter()
+        .filter_map(|k| match k {
+            RawKind::Known(kind) => Some(kind),
+            RawKind::Unknown => None,
+        })
+        .collect()
 }
 
 impl<'de> Deserialize<'de> for RawKind {
@@ -322,19 +343,15 @@ pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, Manifes
             }
         })
         .collect();
-    let withheld = raw
-        .withheld
-        .into_iter()
-        .filter_map(|k| match k {
-            RawKind::Known(kind) => Some(kind),
-            RawKind::Unknown => None,
-        })
-        .collect();
+    let incomplete_names = raw.incomplete.len();
+    let incomplete = known_kinds(raw.incomplete);
     let manifest = Manifest {
         format: raw.format,
         generated_at: raw.generated_at,
         lists,
-        withheld,
+        withheld: known_kinds(raw.withheld),
+        incomplete_ignored: incomplete_names - incomplete.len(),
+        incomplete,
         ignored,
     };
     validate(&manifest)?;
@@ -453,6 +470,18 @@ fn validate(m: &Manifest) -> Result<(), ManifestError> {
         }
         if m.lists.iter().any(|l| l.kind == *kind) {
             return Err(ManifestError::Invalid("a kind both listed and withheld"));
+        }
+    }
+    let mut incomplete = std::collections::HashSet::new();
+    for kind in &m.incomplete {
+        if !incomplete.insert(kind) {
+            return Err(ManifestError::Invalid("duplicate incomplete kind"));
+        }
+        // So never a withheld one either.
+        if !m.lists.iter().any(|l| l.kind == *kind) {
+            return Err(ManifestError::Invalid(
+                "an incomplete kind that is not listed",
+            ));
         }
     }
     Ok(())

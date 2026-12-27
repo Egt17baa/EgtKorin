@@ -445,7 +445,7 @@ const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 /// `korin manifest check <manifest.json> --max-future-hours <n>`: the
 /// pre-signing check of the lists workflow. Accepts only what `lists build`
 /// produces: a valid manifest (`format` 1, known fields, a published `kind`
-/// only, so never `exclude` nor a kind this version does not know), at least
+/// only, so never `exclude` nor a kind this version does not know, in `lists` or in `incomplete`), at least
 /// one list, `id` = `kind`, file name `<kind>-<first 16 hex of sha256>.kfl`
 /// (`.khs` for `hashes`, `.kps` for `psl`), and
 /// `generated_at` at most `n` hours after the current time.
@@ -477,6 +477,12 @@ fn manifest_check(args: &[String]) -> Result<Verdict, String> {
         return Ok(Verdict::Rejected(format!(
             "{input}: {} list(s) of an unknown kind",
             m.ignored
+        )));
+    }
+    if m.incomplete_ignored > 0 {
+        return Ok(Verdict::Rejected(format!(
+            "{input}: {} incomplete kind(s) of an unknown name",
+            m.incomplete_ignored
         )));
     }
     for l in &m.lists {

@@ -527,8 +527,10 @@ WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entrie
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+(?: filtered=([0-9]+))?")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
 # A kind's list on the last day none of its sources was held (docs/formats.md, «Último día entero»): kept in
-# source-counts.json, and repeated by the build as it was while one of them is held.
-WHOLE_LINE = re.compile(r"whole ([a-z]{1,16}) entries=([1-9][0-9]*)")
+# source-counts.json, and repeated by the build as it was while one of them is held. `only`, in the danger kinds: the
+# entries of that list that each source gave and no other one did.
+WHOLE_LINE = re.compile(r"whole ([a-z]{1,16}) entries=([1-9][0-9]*)"
+                        r"(?: only=([a-z0-9-]{1,32}:[0-9]+(?:,[a-z0-9-]{1,32}:[0-9]+)*))?")
 # Plan 5c Task FP-5c (docs/formats.md, «Recuentos de la regla 7»; shared vectors scripts/testdata/retirada_counts.tsv):
 # the three rule-7 lines of the build's report, written at the first level of source-counts.json. Totals and one
 # date, never a name.
@@ -826,7 +828,7 @@ def load_source_counts(directory, manifest, build_out=None):
     adds that source's "entries", the baseline of the next run's growth alarm (`korin lists build
     --previous-counts`); a held source's is its `held-baseline` (its previous count), or none. An adblock or
     suricata-et source's line also adds its "filtered" (Plan 5c Task 12), a count that no run reads back. Each
-    `whole` line gives "whole": {kind: {"entries": n}}, the list of that kind on its last whole day."""
+    `whole` line gives "whole": {kind: {"entries": n, "only": {id: n}}}, the list of that kind on its last whole day."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)
@@ -868,7 +870,12 @@ def load_source_counts(directory, manifest, build_out=None):
         if m and m.group(1) in held:
             rows.setdefault(m.group(1), {})["entries"] = int(m.group(2))
     doc = {"version": 1, "sources": rows}
-    whole = {m.group(1): {"entries": int(m.group(2))} for m in map(WHOLE_LINE.fullmatch, lines) if m}
+    whole = {}
+    for m in filter(None, map(WHOLE_LINE.fullmatch, lines)):
+        whole[m.group(1)] = {"entries": int(m.group(2))}
+        if m.group(3):
+            rows = (r.split(":") for r in m.group(3).split(","))
+            whole[m.group(1)]["only"] = {sid: int(n) for sid, n in rows}
     if whole:
         doc["whole"] = whole
     doc.update(retirada_counts(lines))

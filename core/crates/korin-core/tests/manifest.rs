@@ -204,7 +204,9 @@ fn generated_at_unix_is_none_when_invalid() {
             generated_at: bad.to_string(),
             lists: Vec::new(),
             withheld: Vec::new(),
+            incomplete: Vec::new(),
             ignored: 0,
+            incomplete_ignored: 0,
         };
         assert_eq!(m.generated_at_unix(), None, "{bad:?}");
     }
@@ -694,6 +696,89 @@ fn manifest_with_kind_both_listed_and_withheld_is_invalid() {
     for bad in [r#"[1]"#, r#""phishing""#, r#"null"#, r#"[null]"#] {
         assert!(
             validate_manifest_json(with(bad).as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+/// A manifest with the lists `hashes` and `malware` and the given `incomplete` value.
+fn with_incomplete(incomplete: &str) -> String {
+    format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"malware","kind":"malware","file":"malware.kfl","sha256":"{SHA}","size":12,"sources":[]}},{{"id":"hashes","kind":"hashes","file":"hashes.khs","sha256":"{SHA}","size":12,"sources":[]}}],"withheld":["phishing"],"incomplete":{incomplete}}}"#
+    )
+}
+
+/// A kind published without a source that gave much of it is named in the signed manifest.
+#[test]
+fn incomplete_kind_is_named_in_the_signed_manifest() {
+    let parsed = verify_signed(with_incomplete(r#"["hashes"]"#).as_bytes()).unwrap();
+    assert_eq!(parsed.incomplete, vec![ListKind::Hashes]);
+    assert_eq!(parsed.incomplete_ignored, 0);
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(
+        json.ends_with(r#""withheld":["phishing"],"incomplete":["hashes"]}"#),
+        "{json}"
+    );
+    // Written only when not empty: a manifest without it keeps its exact bytes.
+    for m in [
+        manifest(1, "ads", "ads.kfl", SHA),
+        with_incomplete("[]").into_bytes(),
+    ] {
+        let plain = validate_manifest_json(&m).unwrap();
+        assert!(plain.incomplete.is_empty());
+        assert!(
+            !serde_json::to_string(&plain)
+                .unwrap()
+                .contains("incomplete")
+        );
+    }
+    // The reader asks for no order and takes any known kind.
+    let parsed = validate_manifest_json(with_incomplete(r#"["hashes","malware"]"#).as_bytes());
+    assert_eq!(
+        parsed.unwrap().incomplete,
+        vec![ListKind::Hashes, ListKind::Malware]
+    );
+}
+
+/// A kind this version does not know is dropped and counted; the known ones stay.
+#[test]
+fn unknown_incomplete_kind_is_dropped() {
+    let parsed =
+        validate_manifest_json(with_incomplete(r#"["futuro","hashes","futuro"]"#).as_bytes())
+            .unwrap();
+    assert_eq!(parsed.incomplete, vec![ListKind::Hashes]);
+    assert_eq!((parsed.incomplete_ignored, parsed.ignored), (2, 0));
+}
+
+#[test]
+fn malformed_incomplete_is_invalid() {
+    let invalid = |v: &str| match validate_manifest_json(with_incomplete(v).as_bytes()) {
+        Err(ManifestError::Invalid(m)) => m,
+        r => panic!("{v}: {r:?}"),
+    };
+    assert_eq!(
+        invalid(r#"["hashes","hashes"]"#),
+        "duplicate incomplete kind"
+    );
+    // Neither a kind that is not published nor, so, a withheld one.
+    for v in [r#"["ads"]"#, r#"["hashes","phishing"]"#] {
+        assert_eq!(invalid(v), "an incomplete kind that is not listed", "{v}");
+    }
+    for bad in [
+        "null",
+        "[null]",
+        "[1]",
+        r#""hashes""#,
+        "{}",
+        r#"[["hashes"]]"#,
+        r#"[{"hashes":null}]"#,
+        r#"["hashes"],"incomplete":["hashes"]"#,
+    ] {
+        assert!(
+            matches!(
+                validate_manifest_json(with_incomplete(bad).as_bytes()),
+                Err(ManifestError::Json(_))
+            ),
             "{bad}"
         );
     }

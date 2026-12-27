@@ -279,5 +279,112 @@ class ReturningSource(Days):
         self.ok("grande:licence")
 
 
+class IncompleteList(Days):
+    """A list of danger published without a source that gave more than a tenth of it says so in the manifest."""
+
+    def hashes_of(self, big, small):
+        self.ch.source("grande", "hashes", "hashes", hashes(*big))
+        self.ch.source("chica", "hashes", "hashes", hashes(*small))
+        m = self.ok()
+        self.assertNotIn("incomplete", m)
+
+    def three_days(self, want, *holds):
+        """`incomplete` is `want` on each day a source is held, with the same kept weight."""
+        kept = self.kept()["hashes"]
+        for _ in range(3):
+            m = self.ok(*holds)
+            self.assertNotIn("withheld", m)
+            self.assertEqual(m.get("incomplete"), want)
+            self.assertEqual(self.kept()["hashes"], kept)
+
+    def test_more_than_a_tenth_is_marked_every_day_until_the_source_returns(self):
+        self.hashes_of([(0, 89)], [(89, 100)])
+        self.assertEqual(self.kept()["hashes"], {"entries": 100, "only": {"chica": 11, "grande": 89}})
+        self.three_days(["hashes"], "chica:licence")
+        self.assertNotIn("incomplete", self.ok())
+
+    def test_exactly_a_tenth_is_not_marked(self):
+        self.hashes_of([(0, 90)], [(90, 100)])
+        self.three_days(None, "chica:licence")
+
+    def test_only_what_no_other_source_gives_counts(self):
+        self.hashes_of([(0, 95)], [(50, 100)])  # 50 hashes, 5 of its own.
+        self.assertEqual(self.kept()["hashes"], {"entries": 100, "only": {"chica": 5, "grande": 50}})
+        self.three_days(None, "chica:gone")
+
+    def test_what_is_not_published_does_not_count(self):
+        (self.ch.root / "hashes-allow.txt").write_text(hashes((95, 100)), encoding="utf-8")
+        self.hashes_of([(0, 90)], [(90, 100)])
+        self.assertEqual(self.kept()["hashes"], {"entries": 95, "only": {"chica": 5, "grande": 90}})
+        self.three_days(None, "chica:licence")
+
+    def test_two_held_sources_are_marked_whatever_they_weigh(self):
+        self.ch.source("otra", "hashes", "hashes", hashes((98, 99)))
+        self.hashes_of([(0, 98)], [(99, 100)])
+        self.three_days(None, "chica:licence")
+        self.three_days(["hashes"], "chica:licence", "otra:gone")
+
+    def test_an_unknown_weight_is_marked(self):
+        self.hashes_of([(0, 98)], [(99, 100)])
+        path = self.ch.root / "source-counts.json"
+        whole = json.loads(path.read_bytes())
+        for bad in (None, {"entries": 99}, {"entries": 99, "only": {"grande": 98}},
+                    {"entries": 99, "only": {"chica": "1", "grande": 98}},
+                    # A source of that day that is no longer configured: the share of the others is another.
+                    {"entries": 99, "only": {"chica": 1, "grande": 48, "antigua": 50}}):
+            doc = dict(whole, whole={"hashes": bad} if bad else {})
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertEqual(self.ch.build("chica:licence").returncode, 0, self.ch.res.stderr)
+            self.assertEqual(self.ch.manifest().get("incomplete"), ["hashes"], bad)
+        path.write_text(json.dumps(whole), encoding="utf-8")
+        self.assertNotIn("incomplete", self.ok("chica:licence"))
+
+    def test_a_source_added_while_another_is_held(self):
+        self.hashes_of([(0, 98)], [(99, 100)])
+        self.ok("chica:licence")
+        self.ch.source("nueva", "hashes", "hashes", hashes((200, 210)))
+        self.assertNotIn("incomplete", self.ok("chica:licence"))
+        # It has no weight yet: no whole day has seen it.
+        self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+        self.ok()
+        self.assertEqual(self.kept()["hashes"], {"entries": 109, "only": {"chica": 1, "grande": 98, "nueva": 10}})
+
+    def test_less_than_half_of_the_last_whole_list_is_always_marked(self):
+        self.hashes_of([(0, 96)], [(96, 100)])
+        self.assertNotIn("incomplete", self.ok("chica:licence"))
+        self.ch.download("grande", hashes((0, 49)))
+        self.assertEqual(self.ok("chica:licence")["incomplete"], ["hashes"])
+
+    def test_a_hold_on_suspicion_is_marked_too(self):
+        self.hashes_of([(0, 70)], [(70, 100)])
+        self.three_days(["hashes"], "chica:exclude_unreadable")
+
+    def test_the_lists_of_names(self):
+        (self.ch.root / "never-block.txt").write_text(names("libre", 5), encoding="utf-8")
+        for kind in ("malware", "ads"):
+            self.ch.source("grande-" + kind, kind, "domains", names("malo", 90))
+            self.ch.source("chica-" + kind, kind, "domains", names("peor", 9) + names("libre", 5))
+        self.ok()
+        self.assertEqual(self.kept()["malware"], {"entries": 99, "only": {"chica-malware": 9, "grande-malware": 90}})
+        self.assertEqual(self.kept()["ads"], {"entries": 99})
+        self.assertNotIn("incomplete", self.ok("chica-malware:licence"))
+        # Ads give no alert: the list is published without its source and not marked.
+        m = self.ok("grande-malware:licence", "grande-ads:licence")
+        self.assertEqual(m["incomplete"], ["malware"])
+        self.assertEqual([self.ch.entries(k) for k in ("malware", "ads")], [9, 9])
+
+    def test_a_withheld_kind_is_never_also_incomplete(self):
+        self.hashes_of([(0, 89)], [(89, 100)])
+        m = self.ok("chica:licence", "grande:licence")
+        self.assertEqual((m["withheld"], m.get("incomplete")), (["hashes"], None))
+
+    def test_the_report_of_the_kept_weights(self):
+        self.hashes_of([(0, 89)], [(89, 100)])
+        line = "whole hashes entries=100 only=chica:11,grande:89\n"
+        self.assertIn(line, self.ch.res.stdout)
+        self.ok("chica:licence")
+        self.assertIn(line, self.ch.res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1757,6 +1757,15 @@ el JSON.
   sigue `check_issue_list_missing`. `publish_lists.py` borra de la release viva los ficheros de un tipo
   retenido y su copia de fuentes (§ Publicación, paso 5): la copia conservada solo
   existe en el móvil.
+- `incomplete` (opcional): lista de los `kind` que se **publican** en esta generación sin una fuente que aportaba una
+  parte importante de su lista, o que no se sabe cuánto aportaba («Lista incompleta», abajo): `"incomplete":
+  ["hashes"]`. No dice qué fuente ni por qué. La app da ese tipo por parcial. Solo se escribe si no está vacía, así
+  que un manifiesto sin ella no cambia. Un `kind` repetido (`duplicate incomplete kind`) o que no está en `lists`
+  (`an incomplete kind that is not listed`, y por tanto tampoco uno de `withheld`) invalida el manifiesto; un valor que
+  no es una lista de cadenas, también. El lector no exige ningún orden y acepta cualquier `kind` conocido; uno
+  desconocido se descarta y los demás valen (se cuenta aparte, `Manifest::incomplete_ignored`, no en `ignored`).
+  `korin manifest check` rechaza uno desconocido antes de firmar. Es un campo de primer nivel: una versión de la app
+  que no lo conozca rechaza el manifiesto entero, así que el lector tiene que estar en la primera.
 
 ### Claves
 
@@ -1777,7 +1786,7 @@ el JSON.
   conocidos, `format` 1, `kind` publicado: nunca `exclude`), tiene al menos una lista, cada lista
   tiene `id` = `kind` y `file` = `<kind>-<16 primeros hex de su sha256>.kfl` (`.khs` para
   `hashes`), y `generated_at` no pasa de la hora actual más `n` horas. Si no, o ante un error de
-  uso o de lectura, sale con 2 y no se firma nada.
+  uso o de lectura, sale con 2 y no se firma nada. Un nombre desconocido en `incomplete` tampoco se firma.
 
 ## sources.json
 
@@ -2181,10 +2190,26 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   lista que queda vacía.
 - **Último día entero** (`whole`): el último día en que un tipo se compiló sin ninguna de sus fuentes retenida. Ese día
   la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
-  `sources.json`), y `publish_lists.py` lo guarda en el primer nivel de `source-counts.json`:
-  `"whole": {"<kind>": {"entries": <n>}}`. Mientras haya una fuente del tipo retenida, la compilación repite el de
+  `sources.json`) y, en `phishing`, `malware` y `hashes`, ` only=<id>:<n>,…`: de las entradas de la lista final (tras el
+  control de falsos positivos, nunca bloquear y `--hashes-allow`), cuántas da cada fuente y ninguna otra.
+  `publish_lists.py` lo guarda en el primer nivel de `source-counts.json`:
+  `"whole": {"<kind>": {"entries": <n>, "only": {"<id>": <n>}}}`. Mientras haya una fuente del tipo retenida, la compilación repite el de
   `--previous-counts` sin cambiarlo: una lista nunca se compara con otra a la que ya le faltaba una fuente. Sin ese
   registro, o si está mal formado, el suelo es solo el propio.
+
+  > These counts say how much each source added to the last complete list. They are not an assessment of any source.
+- **Lista incompleta** (`incomplete` del manifiesto): un tipo `phishing`, `malware` o `hashes` que se publica con
+  alguna fuente retenida, por el motivo que sea, se marca si se cumple una de estas:
+  - la fuente retenida daba ella sola **más de una de cada 10** entradas de la lista de su último día entero
+    (`only × 10 > entries`, en enteros; una de cada 10 justa no se marca). Es una constante de la compilación, no una
+    opción;
+  - hay dos o más fuentes del tipo retenidas a la vez;
+  - no se sabe cuánto daba: no hay `whole` del tipo, o no lleva `only` o está mal formado, o la fuente no estaba ese
+    día, o alguna de las que estaban ya no está en `sources.json`;
+  - quedan menos de `--min-ratio` × las entradas de su último día entero.
+
+  El recuento no cambia mientras dura la retención, así que la marca tampoco: se quita el día en que el tipo se
+  compila otra vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.
 - **Alarma de crecimiento** (`growth_alarm`): la línea base es `--previous-counts`, el `source-counts.json`
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`
   escribe con las líneas `source` de `build.out`). Ausente o ilegible: solo el tope absoluto, y la salida lo

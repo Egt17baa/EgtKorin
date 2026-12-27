@@ -1685,7 +1685,7 @@ fn build_prints_one_line_per_source() {
         lines[7..10],
         [
             "whole ads entries=3",
-            "whole hashes entries=1",
+            "whole hashes entries=1 only=h:1",
             "whole psl entries=10"
         ]
     );
@@ -6482,5 +6482,36 @@ fn a_malformed_whole_count_is_none_and_never_an_error() {
     ] {
         // Only its own floor is left, and no whole day is made up.
         assert_eq!(day(&bad), (Some(0), false), "{bad}");
+    }
+}
+
+/// `lists build` writes only names it knows: one this version would drop is not signed.
+#[test]
+fn manifest_check_takes_incomplete_kinds_it_knows_only() {
+    let lists = list_json("hashes", "hashes", "hashes-275a021bbfb6489e.khs");
+    let check = |incomplete: &str| {
+        let json = format!(
+            r#"{{"format":1,"generated_at":"{}","lists":[{lists}],"incomplete":{incomplete}}}"#,
+            timestamp(now_unix())
+        );
+        let res = check_manifest("incomplete", &json, &["--max-future-hours", "48"]);
+        let said = [res.stdout, res.stderr].concat();
+        (
+            res.status.code(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    assert_eq!(check(r#"["hashes"]"#).0, Some(0));
+    for (bad, want) in [
+        (
+            r#"["hashes","futuro"]"#,
+            "1 incomplete kind(s) of an unknown name",
+        ),
+        (r#"["ads"]"#, "an incomplete kind that is not listed"),
+        (r#"["hashes","hashes"]"#, "duplicate incomplete kind"),
+    ] {
+        let (code, said) = check(bad);
+        assert_eq!(code, Some(2), "{bad}: {said}");
+        assert!(said.contains(want), "{bad}: {said}");
     }
 }

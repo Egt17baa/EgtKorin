@@ -171,7 +171,7 @@ pub struct BuildOutput {
     pub fp: Vec<FpReport>,
     /// Plan 5c Task FP-3: `held <id>` per held source (never its reason: counsel, T-HOLD-RAW), `kind_withheld <kind> held=<ids>
     /// entries=<n> floor=<m>` per withheld kind, `growth-baseline previous|none` when a
-    /// source has a growth alarm, and `whole <kind> entries=<n>` per kind with a source and a known
+    /// source has a growth alarm, and `whole <kind> entries=<n>[ only=<id>:<n>,...]` per kind with a source and a known
     /// last whole day ([`WholeKind`]). Totals and ids only, never a domain.
     pub holds: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
@@ -620,7 +620,9 @@ fn manifest_at(generated_at: &str) -> Manifest {
         generated_at: generated_at.to_owned(),
         lists: Vec::new(),
         withheld: Vec::new(),
+        incomplete: Vec::new(),
         ignored: 0,
+        incomplete_ignored: 0,
     }
 }
 
@@ -1625,6 +1627,8 @@ struct KindInput {
     /// preferred to a source's entry of the same name.
     own: Vec<(String, MatchKind)>,
     hashes: Vec<Sha256>,
+    /// The part of `hashes`, or of `domains`, that each upstream source gave, by source id.
+    spans: Vec<(String, std::ops::Range<usize>)>,
     /// The KPS1 bytes of kind `psl`.
     psl: Option<Vec<u8>>,
     skipped: usize,
@@ -1849,7 +1853,9 @@ fn collect_inputs(
                 let skipped = skipped + (total - h.len());
                 acc.skipped += skipped;
                 let n = h.len();
+                let start = acc.hashes.len();
                 acc.hashes.extend(h);
+                acc.spans.push((s.id.clone(), start..acc.hashes.len()));
                 (n, skipped)
             }
             SourceFormat::Psl => {
@@ -2543,7 +2549,9 @@ fn apply_fp(
     for input in inputs.values_mut() {
         for (id, _) in std::mem::take(&mut input.foreign) {
             if let Some(entries) = kept.remove(&id) {
+                let start = input.domains.len();
                 input.domains.extend(entries);
+                input.spans.push((id, start..input.domains.len()));
             }
         }
     }
@@ -2682,22 +2690,28 @@ fn apply_never_block(
     entries: Vec<(String, MatchKind)>,
     protected: &HashSet<String>,
 ) -> (Vec<(String, MatchKind)>, usize) {
-    let covering: HashSet<&str> = protected.iter().flat_map(|p| proper_parents(p)).collect();
     let unique: HashSet<(String, MatchKind)> = entries.into_iter().collect();
     let total = unique.len();
-    let is_pair_protected = |name: &str| {
-        is_danger(kind) && www_pair(name).is_some_and(|pair| protected.contains(&*pair))
-    };
-    let kept: Vec<(String, MatchKind)> = unique
-        .into_iter()
-        .filter(|(name, kind)| {
-            !(protected.contains(name)
-                || is_pair_protected(name)
-                || (*kind == MatchKind::Suffix && covering.contains(name.as_str())))
-        })
-        .collect();
+    let is_removed = never_block_rule(kind, protected);
+    let kept: Vec<(String, MatchKind)> = unique.into_iter().filter(|e| !is_removed(e)).collect();
     let removed = total - kept.len();
     (kept, removed)
+}
+
+/// Whether [`apply_never_block`] removes an entry.
+fn never_block_rule(
+    kind: ListKind,
+    protected: &HashSet<String>,
+) -> impl Fn(&(String, MatchKind)) -> bool {
+    let covering: HashSet<&str> = protected.iter().flat_map(|p| proper_parents(p)).collect();
+    let is_pair_protected = move |name: &str| {
+        is_danger(kind) && www_pair(name).is_some_and(|pair| protected.contains(&*pair))
+    };
+    move |(name, matched)| {
+        protected.contains(name)
+            || is_pair_protected(name)
+            || (*matched == MatchKind::Suffix && covering.contains(name.as_str()))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3366,13 +3380,116 @@ struct PreviousCounts {
 struct WholeKind {
     /// The entries of the published list.
     entries: usize,
+    /// For the kinds of [`marks_incomplete`], the entries of that list that each source gave and
+    /// no other one did. `None`: not known.
+    only: Option<BTreeMap<String, usize>>,
 }
 
 impl WholeKind {
     /// The report's line, which `publish_lists.py` writes into the next `source-counts.json`.
     fn line(&self, kind: ListKind) -> String {
-        format!("whole {} entries={}", kind_name(kind), self.entries)
+        let only = self.only.as_ref().map_or_else(String::new, |only| {
+            let rows: Vec<String> = only.iter().map(|(id, n)| format!("{id}:{n}")).collect();
+            format!(" only={}", rows.join(","))
+        });
+        format!("whole {} entries={}{only}", kind_name(kind), self.entries)
     }
+
+    /// The entries only `id` gave, while every source of that day is still in `sources.json`:
+    /// without one of them the list is another, and so is the part of the others.
+    fn weight(&self, id: &str, kind: ListKind, specs: &[SourceSpec]) -> Option<usize> {
+        let only = self.only.as_ref()?;
+        only.keys()
+            .all(|k| {
+                specs
+                    .iter()
+                    .any(|s| s.id == *k && s.role == Role::Publish(kind))
+            })
+            .then(|| only.get(id).copied())
+            .flatten()
+    }
+}
+
+/// The most a held source may have given alone of its list's last whole day for the list to be
+/// published without being marked: one entry in this many. A constant, never an option.
+const INCOMPLETE_ONE_IN: usize = 10;
+
+/// Whether a list of this kind published without a source is marked `incomplete`: the kinds whose
+/// silence the app shows as a good sign. A new kind has to say which it is.
+fn marks_incomplete(kind: ListKind) -> bool {
+    match kind {
+        ListKind::Phishing | ListKind::Malware | ListKind::Hashes => true,
+        ListKind::Ads
+        | ListKind::Trackers
+        | ListKind::Shorteners
+        | ListKind::Hosting
+        | ListKind::Psl => false,
+    }
+}
+
+/// Whether a list published with `entries` and without the sources `held` is incomplete: two or
+/// more are held, or one that alone gave over one entry in [`INCOMPLETE_ONE_IN`] of the last whole
+/// day, or whose part is not known; or less than `min_ratio` of that day is left.
+fn is_incomplete(
+    kind: ListKind,
+    entries: usize,
+    held: &[&str],
+    whole: Option<&WholeKind>,
+    specs: &[SourceSpec],
+    min_ratio: f64,
+) -> bool {
+    if !marks_incomplete(kind) {
+        return false;
+    }
+    let ([id], Some(whole)) = (held, whole) else {
+        return !held.is_empty();
+    };
+    entries < floor_by_ratio(Some(whole), min_ratio)
+        || whole
+            .weight(id, kind, specs)
+            .is_none_or(|only| only.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries)
+}
+
+/// The entries of a danger kind's final list that each source gives and no other one does.
+fn sole_entries(
+    kind: ListKind,
+    input: &KindInput,
+    protected: &HashSet<String>,
+    allowed: &HashSet<Sha256>,
+) -> BTreeMap<String, usize> {
+    if kind == ListKind::Hashes {
+        sole_by_source(&input.hashes, &input.spans, |h| !allowed.contains(h))
+    } else {
+        let removed = never_block_rule(kind, protected);
+        sole_by_source(&input.domains, &input.spans, |e| !removed(e))
+    }
+}
+
+/// Of the `kept` items, how many each span gives and no other one does.
+fn sole_by_source<T: Eq + std::hash::Hash>(
+    items: &[T],
+    spans: &[(String, std::ops::Range<usize>)],
+    kept: impl Fn(&T) -> bool,
+) -> BTreeMap<String, usize> {
+    // The span of each item, or `None` once a second one gives it.
+    let mut owner: HashMap<&T, Option<usize>> = HashMap::new();
+    for (i, (_, span)) in spans.iter().enumerate() {
+        for item in items.get(span.clone()).unwrap_or_default() {
+            owner
+                .entry(item)
+                .and_modify(|o| *o = o.filter(|o| *o == i))
+                .or_insert(Some(i));
+        }
+    }
+    let mut counts = vec![0_usize; spans.len()];
+    for (item, i) in owner {
+        if let Some(n) = i.and_then(|i| counts.get_mut(i))
+            && kept(item)
+        {
+            *n += 1;
+        }
+    }
+    spans.iter().map(|(id, _)| id.clone()).zip(counts).collect()
 }
 
 /// Reads [`parse_previous_counts`]'s file. Absent or unreadable: `None`, and only the absolute
@@ -3382,7 +3499,8 @@ fn read_previous_counts(path: &Path) -> Option<PreviousCounts> {
 }
 
 /// `source-counts.json`: `{"version":1,"sources":{"<id>":{"entries":<n>,...}},
-/// "whole":{"<kind>":{"entries":<n>}}}`. A kind whose `whole` is absent or malformed has none.
+/// "whole":{"<kind>":{"entries":<n>,"only":{"<id>":<n>,...}}}}`. A kind whose `whole` is absent or
+/// malformed has none, and one whose `only` is has no known weights.
 fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
     let doc = korin_core::strict_json::value(bytes).ok()?;
     if doc.get("version").and_then(Value::as_u64) != Some(1) {
@@ -3403,7 +3521,12 @@ fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
     {
         let entries = row.get("entries").and_then(count).filter(|n| *n > 0);
         if let (Some(kind), Some(entries)) = (parse_kind(kind), entries) {
-            out.whole.insert(kind, WholeKind { entries });
+            let only = row.get("only").and_then(Value::as_object).and_then(|o| {
+                o.iter()
+                    .map(|(id, n)| Some((id.clone(), count(n).filter(|n| *n <= entries)?)))
+                    .collect()
+            });
+            out.whole.insert(kind, WholeKind { entries, only });
         }
     }
     Some(out)
@@ -3778,6 +3901,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let mut hold_lines = hold_lines_head;
     let mut whole_lines = Vec::new();
     let mut withheld = Vec::new();
+    let mut incomplete = Vec::new();
     let mut gutted: Option<String> = None;
     let mut permission_waits = false;
     // Kinds published without a source held for permission: not compared by size.
@@ -3791,6 +3915,11 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .collect();
         let input = inputs.remove(&kind);
         let given = input.is_some();
+        // What only each source gives, for the days one is held.
+        let only = input
+            .as_ref()
+            .filter(|_| held_here.is_empty() && marks_incomplete(kind))
+            .map(|i| sole_entries(kind, i, &protected, &allowed));
         // A held source may leave nothing to build.
         let b = match input.filter(|i| held_here.is_empty() || !input_is_empty(i)) {
             Some(i) => finish(
@@ -3814,6 +3943,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                     {
                         let whole = WholeKind {
                             entries: b.report.entries,
+                            only,
                         };
                         whole_lines.push(whole.line(kind));
                     }
@@ -3849,6 +3979,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         if entries >= floor
             && let Some(b) = b
         {
+            let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
+            if is_incomplete(kind, entries, &ids, whole, &sources.sources, a.min_ratio) {
+                incomplete.push(kind);
+            }
             built.push(b);
             if !suspicion {
                 permission_held.push(kind);
@@ -3934,6 +4068,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
 
     let mut manifest = manifest_at(&a.generated_at);
     manifest.withheld = withheld;
+    manifest.incomplete = incomplete;
     let mut reports = Vec::with_capacity(built.len());
     let mut files = Vec::with_capacity(built.len());
     if let Some(dir) = &a.dump_entries {
