@@ -2200,9 +2200,18 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   suma en el suelo de su tipo, no marca ninguna lista, no corroboraba nada, y el tipo sin ella cuenta como entero. En un
   tipo que aún no tiene `whole` no se puede saber si es nueva, y se la trata como a las demás.
 
+  **Salvo que falte alguna de las fuentes del último día entero de ese tipo** (ya no está en `sources.json`, o está con
+  otro tipo u otro `id`), o que no se sepa cuáles eran: la nueva puede estar en su lugar. Mientras esté retenida, ese día
+  no cuenta como entero: el tipo conserva su `whole` y se marca por lo que le falta («Lista incompleta», última condición).
+  Vale también para la lista de otro tipo de peligro con una fuente `community` que la nueva podría corroborar. Quitar una
+  fuente es un cambio del propio proyecto, así que el tamaño se sigue comparando (`--min-ratio`, error 2).
+
+  **Una fuente que cambia de tipo** y ese día queda retenida no era de la lista de su tipo nuevo: no suma en su suelo, y
+  cuenta como de permiso aunque el motivo sea de sospecha.
+
   `--hold` se repite; un `id` que no es de una fuente publicada, un motivo desconocido o un `id` dado dos
   veces es error 1. Suelo **propio** de un tipo: Σ, sobre **todas** sus fuentes de `sources.json` (retenidas
-  incluidas, salvo las que ninguna publicación ha tenido), de max(`min_entries`, `--source-min-entries`). Lo que queda de un tipo con retenciones:
+  incluidas, salvo las que ninguna publicación ha tenido o no eran de ese tipo en su último día entero), de max(`min_entries`, `--source-min-entries`). Lo que queda de un tipo con retenciones:
 
   | Retenciones del tipo | Entradas que quedan | Qué pasa |
   |---|---|---|
@@ -2226,11 +2235,13 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 
   Sin ninguna retención, las comprobaciones de siempre no cambian; tampoco el error de una
   lista que queda vacía.
-- **Último día entero** (`whole`): el último día en que un tipo se compiló sin ninguna de sus fuentes retenida. Ese día
+- **Último día entero** (`whole`): el último día en que un tipo se compiló sin que le faltara ninguna fuente por una
+  retención (una fuente nueva retenida no le falta, salvo en el caso dicho en «Una fuente nueva»). Ese día
   la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
   `sources.json`) y, en `phishing`, `malware` y `hashes`, ` only=<id>:<n>,…`: de las entradas de la lista final (tras el
   control de falsos positivos, nunca bloquear y `--hashes-allow`), cuántas da cada fuente y ninguna otra.
-  Mientras haya una fuente del tipo retenida, la compilación repite sin cambiarla la línea del `build.out` anterior
+  En los demás tipos, ` from=<id>,…`: sus fuentes de ese día, sin recuentos.
+  Mientras al tipo le falte así una fuente, la compilación repite sin cambiarla la línea del `build.out` anterior
   (`--previous-sources`): una lista nunca se compara con otra a la que ya le faltaba una fuente. No se lee de
   `source-counts.json`, que puede faltar o ser de otro día. Sin esa línea, el suelo es solo el propio.
   **La primera publicación con un `build.out` anterior sin líneas `whole`** funciona: sin nada retenido es como
@@ -2248,8 +2259,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     día, o alguna de las que estaban ya no está en `sources.json`;
   - a la lista le falta **más de una de cada 10** entradas de su último día entero, por lo que sea: la fuente retenida
     podía corroborar entradas de otra (`community`), u otra fuente ha encogido mientras tanto. También cuando la regla 6 le
-    quita ese día a sus fuentes `community` más de una de cada 10, estando retenida una fuente que podía corroborarlas,
-    aunque otra fuente crezca y tape la falta. Cuenta todo lo que quita la regla 6, así que puede marcar de más.
+    quita ese día a sus fuentes `community`, estando retenida una fuente que podía corroborarlas, más lo que daba ella
+    sola la retenida, más lo que daban solas las que ya no están (menos las entradas de las que no eran del tipo ese día y
+    hoy se publican), suma más de una de cada 10, aunque otra fuente crezca y tape la falta. Cuenta todo lo que quita la
+    regla 6, así que puede marcar de más.
 
   El recuento no cambia mientras dura la retención; la marca se quita, como tarde, el día en que el tipo se compila otra
   vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.
