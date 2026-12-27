@@ -63,7 +63,7 @@ class RecoveryScan(
     private val access: StorageAccess,
     /** Tests only: a file's stamp (`stat`, through a link); with [entry], it stands in for [look]. */
     private val stamp: ((File) -> FileIdentity?)? = null,
-    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    private val listDir: (File) -> List<String>? = { FullScanWalker.boundedList(it, Int.MAX_VALUE)?.toList() },
     private val hashesListAt: () -> Long? = { null },
     /** The clock the queue stamps `scannedAtMs` with: a row scanned since this run started is never forgotten. */
     private val clock: () -> Long = System::currentTimeMillis,

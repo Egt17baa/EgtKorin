@@ -215,6 +215,26 @@ class FullScanRunnerTest {
         )
     }
 
+    /**
+     * The three readers whose list of names forgets a row, as the app makes them: a folder that failed half way was
+     * not read, or a danger that is still there would leave the screen.
+     */
+    @Test
+    fun a_list_cut_half_way_is_no_list_for_those_who_forget_rows() {
+        val runner = FullScanRunner(walker(), queue(), results, restored, StorageAccess { true }, cursor, { now })
+        val recovery = RecoveryScan({ emptyList() }, results, restored, FileOffers { true }, StorageAccess { true })
+        val folder = tmp.newFolder("read").also { File(it, "a").writeText("a") }
+        for (reader in listOf(queue(), recovery, runner)) {
+            val field = reader.javaClass.getDeclaredField("listDir").apply { isAccessible = true }
+
+            @Suppress("UNCHECKED_CAST") // Its type in the three.
+            val names = field.get(reader) as (File) -> List<String>?
+            assertEquals(listOf("a"), names(folder))
+            assertNull(reader.javaClass.simpleName, names(CutFolder("a")))
+        }
+        assertNull(FullScanWalker.boundedList(CutFolder("a"), 2))
+    }
+
     private fun runner(
         walker: FullScanWalker = walker(),
         listDir: (File) -> List<String>? = { it.list()?.toList() },

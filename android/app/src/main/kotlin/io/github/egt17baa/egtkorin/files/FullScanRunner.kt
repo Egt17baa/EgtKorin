@@ -62,7 +62,7 @@ class FullScanRunner(
     private val access: StorageAccess,
     private val cursor: FullScanCursorStore,
     private val clock: () -> Long,
-    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    private val listDir: (File) -> List<String>? = { FullScanWalker.boundedList(it, Int.MAX_VALUE)?.toList() },
     private val batch: Int = BATCH,
     /** The analyzer's version now; null: unreadable. */
     private val analyzerVersion: () -> Int? = { null },

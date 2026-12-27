@@ -147,7 +147,7 @@ class FileScanQueue(
      */
     private val rows: FileRows = FileRows.rowsOnly(results),
     /** Lists a folder again (null: it could not be): whether a file that could not be opened is gone. */
-    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    private val listDir: (File) -> List<String>? = { FullScanWalker.boundedList(it, Int.MAX_VALUE)?.toList() },
     /**
      * The shared-storage roots of now (the full scan's): a file's absence is established climbing up to the root it
      * is under, as the full scan's forgetting does (re-review-3 m-1). Under none: its own folder only.
