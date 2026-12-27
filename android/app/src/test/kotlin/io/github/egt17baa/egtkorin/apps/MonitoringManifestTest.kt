@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.apps
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.res.Resources
 import android.os.Bundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -16,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 
 /**
@@ -185,5 +187,21 @@ class MonitoringManifestTest {
         assertEquals("64", MonitoringMark.CHILD, mark(apk("attributes_64")))
         assertEquals("65, not in the mark", null, mark(apk("attributes_65")))
         assertEquals("65 in the root", null, mark(apk("attributes_65_root")))
+    }
+
+    @Test
+    fun the_same_file_listed_twice_counts_once() {
+        val base = apk("child")
+        assertEquals("the same file", MonitoringMark.CHILD, mark(base, base))
+        assertEquals("another with the same content", null, mark(base, apk("child")))
+        assertEquals("both", null, mark(base, base, apk("child")))
+    }
+
+    /** The package of Android itself: its file is already among those of every app. */
+    @Test
+    fun android_itself_declares_nothing() {
+        val framework = ReflectionHelpers.callInstanceMethod<Array<Any>>(Resources.getSystem().assets, "getApkAssets")
+        val path = ReflectionHelpers.callInstanceMethod<String>(framework.first(), "getAssetPath")
+        assertEquals(MonitoringMark.NONE, mark(path, name = "android"))
     }
 }

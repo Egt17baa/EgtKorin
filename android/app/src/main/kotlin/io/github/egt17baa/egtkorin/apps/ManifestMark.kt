@@ -33,9 +33,13 @@ internal fun PackageManager.monitoringMarkOf(name: String): MonitoringMark? {
 private fun PackageManager.markUnderManifest(app: ApplicationInfo): MonitoringMark? {
     val files = listOf(app.publicSourceDir) + app.splitPublicSourceDirs.orEmpty()
     if (!ManifestMark.fits(files)) return null
+    // The file of Android itself is among those of every app, and comes again as its own.
+    val copies = files.count { it == app.publicSourceDir } + if (app.packageName == ANDROID) 1 else 0
     // By its files of now: the context of a package may still be the one of before an update.
-    return ManifestMark.of(getResourcesForApplication(app), app.packageName)
+    return ManifestMark.of(getResourcesForApplication(app), app.packageName, copies)
 }
+
+private const val ANDROID = "android"
 
 /**
  * The mark an app writes in its manifest directly under `<manifest>`: Android skips it there, and does not give it with
@@ -72,13 +76,14 @@ internal object ManifestMark {
     /**
      * What the base APK of [packageName] declares, [resources] being those of that app: [MonitoringMark.NONE] when its
      * manifest was read to the end and says nothing. The assets of an app also hold the manifests of Android itself, of
-     * its splits and of overlays, so the base is told by its content: its package, and no split name. Null when none
-     * is, when more than one is, or when there is too much to read; a manifest
+     * its splits and of overlays, so the base is told by its content: its package, and no split name. Its file may be
+     * there up to [copies] times. Null when none is, when there are more, or when there is too much to read; a manifest
      * that breaks off, or that has an element with more than [MAX_ATTRIBUTES], throws.
      */
     fun of(
         resources: Resources,
         packageName: String,
+        copies: Int = 1,
         maxEvents: Int = MAX_EVENTS,
     ): MonitoringMark? {
         val bases = mutableListOf<Int>()
@@ -90,7 +95,7 @@ internal object ManifestMark {
             misses = if (isBase == null) misses + 1 else 0
             if (isBase == true) bases += cookie
         }
-        val base = bases.singleOrNull()?.takeIf { misses == MAX_MISSES }
+        val base = bases.lastOrNull()?.takeIf { bases.size <= copies && misses == MAX_MISSES }
         return base?.let { open(resources, it) }?.use {
             if (isBase(it, packageName)) marksOf(it, resources, maxEvents) else null
         }

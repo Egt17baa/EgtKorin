@@ -24,10 +24,10 @@ class ManifestMarkEndToEndTest {
         assertEquals(MonitoringMark.OTHER, mark(instrumentation.context.packageName))
     }
 
-    /** The app itself, and one of the phone with the resources and overlays its maker gives it. */
+    /** The app itself, one of the phone with the resources and overlays its maker gives it, and Android itself. */
     @Test
     fun apps_without_the_mark_declare_nothing() {
-        for (name in listOf(instrumentation.targetContext.packageName, "com.android.settings")) {
+        for (name in listOf(instrumentation.targetContext.packageName, "com.android.settings", "android")) {
             assertEquals(name, MonitoringMark.NONE, mark(name))
         }
     }
