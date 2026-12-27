@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.InstallOrigin
+import io.github.egt17baa.egtkorin.apps.Risk
 import io.github.egt17baa.egtkorin.apps.RiskLevel
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.apps.RiskScorer
@@ -77,6 +78,50 @@ class ApkFileFactsTest {
         val risk = RiskScorer.scoreApkFile(f)
         assertEquals(RiskLevel.HIGH, risk.level)
         assertEquals("H3", risk.rule)
+    }
+
+    /** What an APK file gives today, whatever else is asked of an installed app: level, rule, reasons and unknown. */
+    @Test
+    fun apk_file_score_does_not_change() {
+        val sms = "android.permission.READ_SMS"
+        val audio = "android.permission.RECORD_AUDIO"
+        val installs = "android.permission.REQUEST_INSTALL_PACKAGES"
+        val overlay = "android.permission.SYSTEM_ALERT_WINDOW"
+        val source = RiskReason.UNKNOWN_SOURCE
+        val hidden = RiskReason.HIDDEN_FROM_LAUNCHER
+        val declared =
+            listOf(
+                source,
+                RiskReason.ACCESSIBILITY_DECLARED,
+                RiskReason.DEVICE_ADMIN_DECLARED,
+                RiskReason.NOTIFICATION_ACCESS_DECLARED,
+            )
+        val cases =
+            mapOf(
+                apk() to Risk(RiskLevel.LOW, null, listOf(source)),
+                apk(listOf(sms, audio)) to Risk(RiskLevel.LOW, null, listOf(source)),
+                apk(listOf(sms), accessibility = true, listener = true, admin = true) to
+                    Risk(RiskLevel.LOW, null, declared),
+                apk(listOf(overlay)) to Risk(RiskLevel.MEDIUM, "M3", listOf(RiskReason.OVERLAY, source)),
+                apk(listOf(installs), launcher = false) to
+                    Risk(RiskLevel.HIGH, "H3", listOf(RiskReason.INSTALLS_APPS, hidden, source)),
+                apk(listOf(sms, audio), launcher = false) to Risk(RiskLevel.LOW, null, listOf(hidden, source)),
+                apk(listOf(sms), launcher = null) to
+                    Risk(RiskLevel.LOW, null, listOf(source), unknown = listOf(hidden)),
+            )
+        for ((file, risk) in cases) {
+            assertEquals("$file", risk, RiskScorer.scoreApkFile(ApkFileFacts.of(file, "a.apk")))
+        }
+    }
+
+    @Test
+    fun an_apk_file_is_chosen_for_nothing_and_from_no_store() {
+        val f = ApkFileFacts.of(apk(), "a.apk")
+        val unread =
+            listOf(f.defaultSmsApp, f.declaresVpn, f.declaresKeyboard, f.keyboardSelected, f.declaresAutofill) +
+                listOf(f.autofillSelected, f.monitoring, f.pairValues)
+        assertTrue("$unread", unread.all { it == null })
+        assertEquals(false, f.fromGooglePlay)
     }
 
     @Test

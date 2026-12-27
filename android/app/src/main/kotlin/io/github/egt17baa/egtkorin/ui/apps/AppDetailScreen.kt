@@ -294,6 +294,9 @@ private val UNKNOWN_TEXT =
         AppCapability.ACCESSIBILITY to R.string.apps_capability_unknown_accessibility,
         AppCapability.NOTIFICATION_ACCESS to R.string.apps_capability_unknown_notification_access,
         AppCapability.DEVICE_ADMIN to R.string.apps_capability_unknown_device_admin,
+        AppCapability.SMS_APP to R.string.apps_capability_unknown_sms_app,
+        AppCapability.KEYBOARD to R.string.apps_capability_unknown_keyboard,
+        AppCapability.AUTOFILL to R.string.apps_capability_unknown_autofill,
     )
 
 /**

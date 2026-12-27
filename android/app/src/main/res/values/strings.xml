@@ -181,6 +181,11 @@
     <string name="apps_reason_accessibility_declared">Includes an accessibility service (reading the screen and tapping for you); EgtKorin does not see it switched on now</string>
     <string name="apps_reason_device_admin_declared">Can be made a device admin app; EgtKorin does not see it active now</string>
     <string name="apps_reason_notification_access_declared">Includes access to your notifications; EgtKorin does not see it switched on now</string>
+    <string name="apps_reason_keyboard_selected">It is the keyboard you use: it can read what you type</string>
+    <string name="apps_reason_autofill_selected">It is the autofill service you use: it can see the data it fills in</string>
+    <string name="apps_reason_default_sms_app">It is your SMS app: it can read, receive and send your SMS</string>
+    <string name="apps_reason_declares_vpn">Includes a VPN; EgtKorin does not know if it is connected</string>
+    <string name="apps_reason_microphone">Can use the microphone</string>
     <!-- App scan in the background (Plan 5a task 11): the foreground notification of the first full scan. -->
     <string name="apps_scan_channel">App scan</string>
     <string name="apps_scan_running">Checking the installed apps…</string>
@@ -609,6 +614,9 @@
     <string name="apps_capability_unknown_accessibility">EgtKorin could not read whether this app\'s accessibility service is switched on.</string>
     <string name="apps_capability_unknown_notification_access">EgtKorin could not read whether this app has access to your notifications switched on.</string>
     <string name="apps_capability_unknown_device_admin">EgtKorin could not read whether this app is a device admin app.</string>
+    <string name="apps_capability_unknown_sms_app">EgtKorin could not read whether this app is your SMS app.</string>
+    <string name="apps_capability_unknown_keyboard">EgtKorin could not read whether this app is the keyboard you use.</string>
+    <string name="apps_capability_unknown_autofill">EgtKorin could not read whether this app is the autofill service you use.</string>
     <string name="apps_tracker_step_stopped">The tracker analysis has stopped. It will be tried again on the next pass.</string>
     <!-- Plan 5c Task 21b: the camera texts, byte for byte as counsel read them (docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, Annex A). -->
     <string name="check_qr_scan">Scan QR code</string>

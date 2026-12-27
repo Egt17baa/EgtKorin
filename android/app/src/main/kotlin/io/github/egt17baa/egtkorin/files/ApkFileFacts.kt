@@ -46,6 +46,16 @@ object ApkFileFacts {
             installerPackage = null,
             hiddenFromLauncher = apk.launcher?.not(),
             signingDigest = null,
+            // Not installed: nobody chose it, and this reading of the file does not tell what it declares.
+            defaultSmsApp = null,
+            declaresVpn = null,
+            declaresKeyboard = null,
+            keyboardSelected = null,
+            declaresAutofill = null,
+            autofillSelected = null,
+            monitoring = null,
+            fromGooglePlay = false,
+            pairValues = null,
         )
 
     /**

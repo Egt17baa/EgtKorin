@@ -17,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The 1 to 2, 2 to 3, 3 to 4, 4 to 5, 5 to 6 and 6 to 7 migrations, on a real SQLite file created with the DDL Room 2.8.5
+ * The migrations from 1 to 2 up to 6 to 7, each on a real SQLite file created with the DDL Room 2.8.5
  * generated for version 1 and the DDL of the later migrations (versions 1 to 5 were never exported, so [OldDatabases]
  * writes them out; version 6 on is in `app/schemas`).
  * Opening it through [AppDatabase.build] makes Room validate the migrated schema against the entities.

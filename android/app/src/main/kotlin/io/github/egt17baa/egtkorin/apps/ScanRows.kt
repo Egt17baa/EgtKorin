@@ -76,6 +76,8 @@ internal class ScanRows(
             hashesListAtUnix = if (scan?.hashesLoaded == true) hashesAt else null,
             scannedAtMs = now(),
             firstInstallTime = summary.firstInstallTime,
+            monitoringMark = facts.monitoring,
+            pairValues = facts.pairValues,
         )
     }
 
@@ -103,8 +105,15 @@ internal class ScanRows(
                 )
             } ?: base
         val named =
-            facts?.let { listed.copy(label = it.label, versionName = it.versionName, signingDigest = it.signingDigest) }
-                ?: listed
+            facts?.let {
+                listed.copy(
+                    label = it.label,
+                    versionName = it.versionName,
+                    signingDigest = it.signingDigest,
+                    monitoringMark = it.monitoring,
+                    pairValues = it.pairValues,
+                )
+            } ?: listed
         return named.copy(
             files = emptyList(),
             status = ScanStatus.FAILED,

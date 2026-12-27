@@ -33,9 +33,11 @@ data class InstallerSigner(
  * [InstallOrigin.UNKNOWN].
  */
 object KnownStores {
+    const val GOOGLE_PLAY = "com.android.vending"
+
     val INSTALLERS: Set<String> =
         setOf(
-            "com.android.vending", // Google Play
+            GOOGLE_PLAY,
             "org.fdroid.fdroid", // F-Droid
             "org.fdroid.basic", // F-Droid Basic
             "org.fdroid.fdroid.privileged", // F-Droid Privileged Extension
@@ -77,6 +79,17 @@ object KnownStores {
             else -> InstallOrigin.UNKNOWN
         }
     }
+
+    /** Only Google Play believed as a known store ([originOf]); null: who installed it could not be read. */
+    fun fromGooglePlay(
+        origin: InstallOrigin,
+        installer: String?,
+    ): Boolean? =
+        when (origin) {
+            InstallOrigin.UNREADABLE -> null
+            InstallOrigin.UNKNOWN -> false
+            InstallOrigin.KNOWN_STORE -> installer == GOOGLE_PLAY
+        }
 
     private fun signedByPin(
         name: String,

@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppFacts
+import io.github.egt17baa.egtkorin.apps.Choice
+import io.github.egt17baa.egtkorin.apps.SensitivePermission
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.apps.appFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -38,7 +40,7 @@ class AppDetailViewModelTest {
     private val hashListAt = MutableStateFlow<Long?>(LIST_AT)
     private val calls = mutableListOf<String>()
     private val log = RecordingLog()
-    private var capabilities: () -> ActiveCapabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
+    private var capabilities: () -> ActiveCapabilities = { NOBODY }
     private var facts: (String, ActiveCapabilities) -> AppFacts? = { _, _ -> null }
     private var scanGate: CompletableDeferred<Unit>? = null
     private var trustGate: CompletableDeferred<Unit>? = null
@@ -105,7 +107,7 @@ class AppDetailViewModelTest {
             assertTrue(state.loaded)
             assertEquals(AppVerdict.HIGH, state.row?.verdict)
             assertTrue(state.enabled)
-            assertEquals(ActiveCapabilities(emptySet(), emptySet(), emptySet()), state.capabilities)
+            assertEquals(NOBODY, state.capabilities)
             assertEquals(TrackerInfo("Google AdMob", "ads"), state.trackers?.get("admob"))
             assertEquals("read once, on show", listOf("capabilities", "facts:$pkg"), calls)
             vm.close()
@@ -601,7 +603,7 @@ class AppDetailViewModelTest {
     fun `unknown_capability_shows_could_not_read_line - from the live facts, read with the capabilities`() =
         runTest {
             stored(scanRow(pkg))
-            capabilities = { ActiveCapabilities(null, emptySet(), null) }
+            capabilities = { NOBODY.copy(accessibility = null, notificationListeners = null) }
             var seen: ActiveCapabilities? = null
             facts = { name, caps ->
                 seen = caps
@@ -612,7 +614,7 @@ class AppDetailViewModelTest {
             vm.show(pkg)
             testScheduler.advanceUntilIdle()
 
-            assertEquals(ActiveCapabilities(null, emptySet(), null), seen)
+            assertEquals(NOBODY.copy(accessibility = null, notificationListeners = null), seen)
             assertEquals(
                 listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS),
                 vm.state.value.unknownCapabilities,
@@ -654,7 +656,7 @@ class AppDetailViewModelTest {
         }
 
     @Test
-    fun `unknown_capability_shows_could_not_read_line - when neither read answers, all three are unknown`() =
+    fun `unknown_capability_shows_could_not_read_line - when neither read answers, all are unknown`() =
         runTest {
             stored(scanRow(pkg))
             capabilities = { throw SecurityException("binder") }
@@ -664,10 +666,7 @@ class AppDetailViewModelTest {
             testScheduler.advanceUntilIdle()
 
             assertNull(vm.state.value.capabilities)
-            assertEquals(
-                listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS, AppCapability.DEVICE_ADMIN),
-                vm.state.value.unknownCapabilities,
-            )
+            assertEquals(AppCapability.entries.toList(), vm.state.value.unknownCapabilities)
 
             // A package that is not there any more (facts read, and null) claims nothing.
             facts = { _, _ -> null }
@@ -686,7 +685,7 @@ class AppDetailViewModelTest {
     fun `unknown_capability_shows_could_not_read_line - null capability sets with failing facts are unknown`() =
         runTest {
             stored(scanRow(pkg))
-            capabilities = { ActiveCapabilities(null, emptySet(), null) }
+            capabilities = { NOBODY.copy(accessibility = null, notificationListeners = null) }
             facts = { _, _ -> throw IllegalStateException("binder") }
             val vm = viewModel()
             vm.show(pkg)
@@ -711,7 +710,7 @@ class AppDetailViewModelTest {
     fun `unknown_capability_shows_could_not_read_line - a failed refresh keeps the earlier lines`() =
         runTest {
             stored(scanRow(pkg))
-            capabilities = { ActiveCapabilities(emptySet(), emptySet(), emptySet()) }
+            capabilities = { NOBODY }
             facts = { name, _ ->
                 appFacts(name, accessibility = null).copy(declaresDeviceAdmin = true, deviceAdminActive = null)
             }
@@ -750,5 +749,23 @@ class AppDetailViewModelTest {
             listOf(AppCapability.ACCESSIBILITY, AppCapability.NOTIFICATION_ACCESS, AppCapability.DEVICE_ADMIN),
             unknownCapabilities(all),
         )
+    }
+
+    /** The SMS app, the keyboard and the autofill service: one line each, only for an app that could be the one. */
+    @Test
+    fun `unknown_capability_shows_could_not_read_line - a choice not read, of an app that could be the chosen one`() {
+        val unread = liveFacts(pkg).copy(defaultSmsApp = null, keyboardSelected = null, autofillSelected = null)
+        assertEquals(emptyList<AppCapability>(), unknownCapabilities(unread))
+        val asks = setOf(SensitivePermission.RECEIVE_SMS)
+        val could = unread.copy(requested = asks, granted = asks, declaresKeyboard = true, declaresAutofill = true)
+        val choices = listOf(AppCapability.SMS_APP, AppCapability.KEYBOARD, AppCapability.AUTOFILL)
+        assertEquals(choices, unknownCapabilities(could))
+        val read = could.copy(defaultSmsApp = false, keyboardSelected = false, autofillSelected = false)
+        assertEquals(emptyList<AppCapability>(), unknownCapabilities(read))
+
+        assertEquals(emptyList<AppCapability>(), unreadSets(NOBODY))
+        assertEquals(listOf(AppCapability.SMS_APP), unreadSets(NOBODY.copy(smsApp = Choice.UNREAD)))
+        assertEquals(listOf(AppCapability.KEYBOARD), unreadSets(NOBODY.copy(keyboard = Choice.UNREAD)))
+        assertEquals(listOf(AppCapability.AUTOFILL), unreadSets(NOBODY.copy(autofill = Choice.UNREAD)))
     }
 }

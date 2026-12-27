@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.Choice
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
@@ -60,6 +62,17 @@ internal fun liveFacts(packageName: String) =
         granted = emptySet(),
         declaresAccessibilityService = false,
         overlayAllowed = false,
+    )
+
+/** Every access read, and nobody has any. */
+internal val NOBODY =
+    ActiveCapabilities(
+        accessibility = emptySet(),
+        deviceAdmins = emptySet(),
+        notificationListeners = emptySet(),
+        smsApp = Choice.NOBODY,
+        keyboard = Choice.NOBODY,
+        autofill = Choice.NOBODY,
     )
 
 internal fun trustOf(

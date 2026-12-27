@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -103,12 +104,48 @@ class AppStringsTest {
 
     @Test
     fun every_reason_and_level_has_a_text() {
-        val english = appsStrings("values")
+        val said = RiskReason.entries - RiskReason.PARENTAL_FROM_PLAY
         val expected =
-            RiskReason.entries.map { "apps_reason_${it.name.lowercase()}" } +
+            said.map { "apps_reason_${it.name.lowercase()}" } +
                 RiskLevel.entries.map { "apps_risk_${it.name.lowercase()}" }
 
-        expected.forEach { assertTrue("missing $it", it in english) }
+        for (dir in listOf("values", "values-es")) {
+            val texts = appsStrings(dir)
+            expected.forEach { assertTrue("missing $it in $dir", it in texts) }
+            assertFalse("the declaration has no text of its own", "apps_reason_parental_from_play" in texts)
+        }
+    }
+
+    @Test
+    fun the_texts_of_the_chosen_apps_are_the_opinions() {
+        val expected =
+            mapOf(
+                "keyboard_selected" to
+                    (
+                        "It is the keyboard you use: it can read what you type" to
+                            "Es el teclado que usas: puede leer lo que escribes"
+                    ),
+                "autofill_selected" to
+                    (
+                        "It is the autofill service you use: it can see the data it fills in" to
+                            "Es el servicio de autorrelleno que usas: puede ver los datos que rellena"
+                    ),
+                "default_sms_app" to
+                    (
+                        "It is your SMS app: it can read, receive and send your SMS" to
+                            "Es tu app de SMS: puede leer, recibir y enviar tus SMS"
+                    ),
+                "declares_vpn" to
+                    (
+                        "Includes a VPN; EgtKorin does not know if it is connected" to
+                            "Incluye una VPN; EgtKorin no sabe si está conectada"
+                    ),
+                "microphone" to ("Can use the microphone" to "Puede usar el micrófono"),
+            )
+        for ((name, texts) in expected) {
+            assertEquals(texts.first, appsStrings("values")["apps_reason_$name"])
+            assertEquals(texts.second, appsStrings("values-es")["apps_reason_$name"])
+        }
     }
 
     /** An app alert may be read by whoever can read notifications: no text of one says what was found. */

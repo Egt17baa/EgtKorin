@@ -196,6 +196,26 @@ class SafetyExceptionTest {
     fun an_unknown_overlay_access_warns() = unknownFactWarns(good.copy(overlayAllowed = null))
 
     @Test
+    fun an_unknown_sms_app_warns() = unknownFactWarns(good.copy(defaultSmsApp = null))
+
+    @Test
+    fun an_unknown_monitoring_mark_warns() = unknownFactWarns(good.copy(monitoring = null))
+
+    @Test
+    fun an_unknown_keyboard_warns_for_an_app_that_has_one() {
+        unknownFactWarns(good.copy(declaresKeyboard = true, keyboardSelected = null))
+        facts = { good.copy(keyboardSelected = null) }
+        assertFalse("it has none", warnsOnceRead())
+    }
+
+    @Test
+    fun an_unknown_autofill_service_warns_for_an_app_that_has_one() {
+        unknownFactWarns(good.copy(declaresAutofill = true, autofillSelected = null))
+        facts = { good.copy(autofillSelected = null) }
+        assertFalse("it has none", warnsOnceRead())
+    }
+
+    @Test
     fun an_unknown_signer_warns() = unknownFactWarns(good.copy(signingDigest = null))
 
     @Test

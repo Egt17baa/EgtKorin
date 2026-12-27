@@ -40,6 +40,15 @@ internal fun facts(
     origin: InstallOrigin = InstallOrigin.KNOWN_STORE,
     installer: String? = "com.android.vending",
     hiddenFromLauncher: Boolean? = false,
+    defaultSmsApp: Boolean? = false,
+    declaresVpn: Boolean? = false,
+    keyboardSelected: Boolean? = false,
+    declaresKeyboard: Boolean? = keyboardSelected == true,
+    autofillSelected: Boolean? = false,
+    declaresAutofill: Boolean? = autofillSelected == true,
+    monitoring: MonitoringMark? = MonitoringMark.NONE,
+    fromGooglePlay: Boolean? = false,
+    pairValues: List<String>? = emptyList(),
 ): AppFacts =
     AppFacts(
         summary = AppSummary(packageName, 1L, 0L, listOf("/data/app/$packageName/base.apk"), system),
@@ -58,6 +67,15 @@ internal fun facts(
         installerPackage = installer,
         hiddenFromLauncher = hiddenFromLauncher,
         signingDigest = "00",
+        defaultSmsApp = defaultSmsApp,
+        declaresVpn = declaresVpn,
+        declaresKeyboard = declaresKeyboard,
+        keyboardSelected = keyboardSelected,
+        declaresAutofill = declaresAutofill,
+        autofillSelected = autofillSelected,
+        monitoring = monitoring,
+        fromGooglePlay = fromGooglePlay,
+        pairValues = pairValues,
     )
 
 /**

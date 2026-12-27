@@ -499,4 +499,107 @@ class RiskScorerTest {
         assertEquals(InstallOrigin.UNKNOWN, KnownStores.originOf(gone))
         assertEquals(RiskLevel.HIGH, RiskScorer.scoreInstalled(dropper.copy(origin = KnownStores.originOf(gone))).level)
     }
+
+    @Test
+    fun new_reasons_come_last_and_old_names_stay() {
+        val names = RiskReason.entries.map { it.name }
+        assertEquals(
+            listOf(
+                "ACCESSIBILITY_ACTIVE",
+                "DEVICE_ADMIN_ACTIVE",
+                "NOTIFICATION_ACCESS_ACTIVE",
+                "OVERLAY",
+                "SMS",
+                "INSTALLS_APPS",
+                "HIDDEN_FROM_LAUNCHER",
+                "UNKNOWN_SOURCE",
+                "CALLS",
+                "CONTACTS",
+                "BACKGROUND_LOCATION",
+                "CAMERA_OR_MIC",
+                "PHONE_STATE",
+                "SEES_ALL_APPS",
+                "ACCESSIBILITY_DECLARED",
+                "DEVICE_ADMIN_DECLARED",
+                "NOTIFICATION_ACCESS_DECLARED",
+            ),
+            names.take(17),
+        )
+        assertEquals(
+            listOf(
+                "KEYBOARD_SELECTED",
+                "AUTOFILL_SELECTED",
+                "DEFAULT_SMS_APP",
+                "DECLARES_VPN",
+                "MICROPHONE",
+                "PARENTAL_FROM_PLAY",
+            ),
+            names.drop(17),
+        )
+    }
+
+    /** M2 and H1 with no SMS permission granted: being the SMS app of the phone is enough, and it is said. */
+    @Test
+    fun chosen_sms_app_counts_as_sms() {
+        val listener = facts(notificationListenerEnabled = true, defaultSmsApp = true)
+        assertEquals("M2", RiskScorer.score(listener).rule)
+        assertEquals(
+            listOf(NOTIFICATION_ACCESS_ACTIVE, RiskReason.SMS, RiskReason.DEFAULT_SMS_APP),
+            RiskScorer.score(listener).reasons,
+        )
+        assertEquals(RiskLevel.LOW, RiskScorer.score(listener.copy(defaultSmsApp = false)).level)
+        val h1 = facts(accessibilityEnabled = true, overlayAllowed = true, defaultSmsApp = true)
+        assertEquals("H1", RiskScorer.score(h1).rule)
+    }
+
+    @Test
+    fun unknown_choice_counts_only_if_declared() {
+        val undeclared = facts(defaultSmsApp = null, keyboardSelected = null, autofillSelected = null)
+        assertEquals(emptySet<RiskReason>(), RiskScorer.unknownSignalsOf(undeclared))
+        val chosen = setOf(RiskReason.KEYBOARD_SELECTED, RiskReason.AUTOFILL_SELECTED)
+        val declared = undeclared.copy(declaresKeyboard = true, declaresAutofill = true)
+        assertEquals(chosen, RiskScorer.unknownSignalsOf(declared))
+        val read = declared.copy(keyboardSelected = false, autofillSelected = false)
+        assertEquals(emptySet<RiskReason>(), RiskScorer.unknownSignalsOf(read))
+
+        // SMS: asked for, none granted, and the SMS app of the phone not read.
+        val asks = undeclared.copy(requested = setOf(READ_SMS))
+        assertEquals(setOf(RiskReason.SMS), RiskScorer.unknownSignalsOf(asks))
+        assertEquals(emptySet<RiskReason>(), RiskScorer.unknownSignalsOf(asks.copy(granted = setOf(READ_SMS))))
+        assertEquals(emptySet<RiskReason>(), RiskScorer.unknownSignalsOf(asks.copy(defaultSmsApp = false)))
+        val m2 =
+            asks.copy(declaresNotificationListener = true, notificationListenerEnabled = true)
+        assertTrue(RiskScorer.scoreInstalled(m2).undetermined)
+        assertEquals(listOf(RiskReason.SMS), RiskScorer.scoreInstalled(m2).unknown)
+    }
+
+    @Test
+    fun each_new_fact_gives_its_own_signal() {
+        val none = facts(origin = InstallOrigin.KNOWN_STORE)
+        assertEquals(emptySet<RiskReason>(), RiskScorer.signalsOf(none))
+        val cases =
+            mapOf(
+                none.copy(keyboardSelected = true) to setOf(RiskReason.KEYBOARD_SELECTED),
+                none.copy(autofillSelected = true) to setOf(RiskReason.AUTOFILL_SELECTED),
+                none.copy(declaresVpn = true) to setOf(RiskReason.DECLARES_VPN),
+                none.copy(granted = setOf(RECORD_AUDIO)) to setOf(CAMERA_OR_MIC, RiskReason.MICROPHONE),
+                none.copy(granted = setOf(CAMERA)) to setOf(CAMERA_OR_MIC),
+            )
+        for ((f, signals) in cases) assertEquals(signals, RiskScorer.signalsOf(f))
+    }
+
+    /** The declaration, Google Play and the icon, all three read; anything else is no sign, never an unknown one. */
+    @Test
+    fun parental_sign_needs_its_three_conditions_read() {
+        val parental = facts(monitoring = MonitoringMark.CHILD, fromGooglePlay = true, hiddenFromLauncher = false)
+        assertTrue(RiskReason.PARENTAL_FROM_PLAY in RiskScorer.signalsOf(parental))
+        val others =
+            (MonitoringMark.entries - MonitoringMark.CHILD + null).map { parental.copy(monitoring = it) } +
+                listOf(false, null).map { parental.copy(fromGooglePlay = it) } +
+                listOf(true, null).map { parental.copy(hiddenFromLauncher = it) }
+        for (f in others) {
+            assertFalse("$f", RiskReason.PARENTAL_FROM_PLAY in RiskScorer.signalsOf(f))
+            assertFalse("$f", RiskReason.PARENTAL_FROM_PLAY in RiskScorer.unknownSignalsOf(f))
+        }
+    }
 }

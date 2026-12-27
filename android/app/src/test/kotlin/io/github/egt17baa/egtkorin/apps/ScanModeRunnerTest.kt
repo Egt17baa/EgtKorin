@@ -106,6 +106,8 @@ private class AppsDouble(
         caps: ActiveCapabilities,
     ): AppFacts? = error("the runner never reads facts")
 
+    override fun pairValues(packageName: String): List<String>? = error("the runner never reads signers")
+
     override fun changedSince(sequence: Int): ChangedPackages? {
         calls += "changedSince($sequence)"
         return changed(sequence)

@@ -76,11 +76,12 @@ class AppDetailSources(
 )
 
 /** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
-enum class AppCapability { ACCESSIBILITY, NOTIFICATION_ACCESS, DEVICE_ADMIN }
+enum class AppCapability { ACCESSIBILITY, NOTIFICATION_ACCESS, DEVICE_ADMIN, SMS_APP, KEYBOARD, AUTOFILL }
 
 /**
  * Each capability [facts] declares (its service or receiver) whose active fact is null: Android did not say whether
- * it is on (spec Plan 5b §6, «Capacidades desconocidas»). One not declared is never listed.
+ * it is on (spec Plan 5b §6, «Capacidades desconocidas»). One not declared is never listed; being the SMS app is
+ * declared by asking for an SMS permission.
  */
 fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
     buildList {
@@ -89,14 +90,20 @@ fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
             add(AppCapability.NOTIFICATION_ACCESS)
         }
         if (facts.declaresDeviceAdmin && facts.deviceAdminActive == null) add(AppCapability.DEVICE_ADMIN)
+        if (facts.asksForSms && facts.defaultSmsApp == null) add(AppCapability.SMS_APP)
+        if (facts.keyboardUnknown) add(AppCapability.KEYBOARD)
+        if (facts.autofillUnknown) add(AppCapability.AUTOFILL)
     }
 
-/** The capabilities whose active set [capabilities] could not read whole (all three when none was read at all). */
+/** The capabilities whose active set [capabilities] could not read whole (all when none was read). */
 internal fun unreadSets(capabilities: ActiveCapabilities?): List<AppCapability> =
     buildList {
         if (capabilities?.accessibility == null || !capabilities.accessibilityWhole) add(AppCapability.ACCESSIBILITY)
         if (capabilities?.notificationListeners == null) add(AppCapability.NOTIFICATION_ACCESS)
         if (capabilities?.deviceAdmins == null) add(AppCapability.DEVICE_ADMIN)
+        if (capabilities?.smsApp?.read != true) add(AppCapability.SMS_APP)
+        if (capabilities?.keyboard?.read != true) add(AppCapability.KEYBOARD)
+        if (capabilities?.autofill?.read != true) add(AppCapability.AUTOFILL)
     }
 
 /** A failed action, shown until dismissed. */

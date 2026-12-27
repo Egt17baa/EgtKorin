@@ -138,11 +138,26 @@ private fun factUnknown(
 ): Boolean =
     when (reason) {
         RiskReason.ACCESSIBILITY_ACTIVE.name -> facts.accessibilityEnabled == null
+
         RiskReason.DEVICE_ADMIN_ACTIVE.name -> facts.deviceAdminActive == null
+
         RiskReason.NOTIFICATION_ACCESS_ACTIVE.name -> facts.notificationListenerEnabled == null
+
         RiskReason.OVERLAY.name -> facts.overlayAllowed == null
+
         RiskReason.HIDDEN_FROM_LAUNCHER.name -> facts.hiddenFromLauncher == null
+
         RiskReason.UNKNOWN_SOURCE.name -> facts.origin == InstallOrigin.UNREADABLE
+
+        RiskReason.KEYBOARD_SELECTED.name -> facts.keyboardUnknown
+
+        RiskReason.AUTOFILL_SELECTED.name -> facts.autofillUnknown
+
+        RiskReason.SMS.name, RiskReason.DEFAULT_SMS_APP.name -> facts.smsUnknown
+
+        RiskReason.DECLARES_VPN.name -> facts.declaresVpn == null
+
+        // The microphone is a permission, always read; the parental control sign, unread, is not one: H1 stands.
         else -> false
     }
 

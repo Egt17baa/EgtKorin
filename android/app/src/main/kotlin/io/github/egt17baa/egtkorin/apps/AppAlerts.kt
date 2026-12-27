@@ -667,4 +667,9 @@ private val REASON_TEXTS: Map<RiskReason, Int> =
         RiskReason.ACCESSIBILITY_DECLARED to R.string.apps_reason_accessibility_declared,
         RiskReason.DEVICE_ADMIN_DECLARED to R.string.apps_reason_device_admin_declared,
         RiskReason.NOTIFICATION_ACCESS_DECLARED to R.string.apps_reason_notification_access_declared,
+        RiskReason.KEYBOARD_SELECTED to R.string.apps_reason_keyboard_selected,
+        RiskReason.AUTOFILL_SELECTED to R.string.apps_reason_autofill_selected,
+        RiskReason.DEFAULT_SMS_APP to R.string.apps_reason_default_sms_app,
+        RiskReason.DECLARES_VPN to R.string.apps_reason_declares_vpn,
+        RiskReason.MICROPHONE to R.string.apps_reason_microphone,
     )

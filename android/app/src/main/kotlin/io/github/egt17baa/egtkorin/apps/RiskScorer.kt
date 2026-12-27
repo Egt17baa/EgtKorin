@@ -4,17 +4,23 @@ package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.apps.RiskReason.ACCESSIBILITY_ACTIVE
 import io.github.egt17baa.egtkorin.apps.RiskReason.ACCESSIBILITY_DECLARED
+import io.github.egt17baa.egtkorin.apps.RiskReason.AUTOFILL_SELECTED
 import io.github.egt17baa.egtkorin.apps.RiskReason.BACKGROUND_LOCATION
 import io.github.egt17baa.egtkorin.apps.RiskReason.CALLS
 import io.github.egt17baa.egtkorin.apps.RiskReason.CAMERA_OR_MIC
 import io.github.egt17baa.egtkorin.apps.RiskReason.CONTACTS
+import io.github.egt17baa.egtkorin.apps.RiskReason.DECLARES_VPN
+import io.github.egt17baa.egtkorin.apps.RiskReason.DEFAULT_SMS_APP
 import io.github.egt17baa.egtkorin.apps.RiskReason.DEVICE_ADMIN_ACTIVE
 import io.github.egt17baa.egtkorin.apps.RiskReason.DEVICE_ADMIN_DECLARED
 import io.github.egt17baa.egtkorin.apps.RiskReason.HIDDEN_FROM_LAUNCHER
 import io.github.egt17baa.egtkorin.apps.RiskReason.INSTALLS_APPS
+import io.github.egt17baa.egtkorin.apps.RiskReason.KEYBOARD_SELECTED
+import io.github.egt17baa.egtkorin.apps.RiskReason.MICROPHONE
 import io.github.egt17baa.egtkorin.apps.RiskReason.NOTIFICATION_ACCESS_ACTIVE
 import io.github.egt17baa.egtkorin.apps.RiskReason.NOTIFICATION_ACCESS_DECLARED
 import io.github.egt17baa.egtkorin.apps.RiskReason.OVERLAY
+import io.github.egt17baa.egtkorin.apps.RiskReason.PARENTAL_FROM_PLAY
 import io.github.egt17baa.egtkorin.apps.RiskReason.PHONE_STATE
 import io.github.egt17baa.egtkorin.apps.RiskReason.SEES_ALL_APPS
 import io.github.egt17baa.egtkorin.apps.RiskReason.SMS
@@ -28,18 +34,16 @@ import io.github.egt17baa.egtkorin.apps.SensitivePermission.QUERY_ALL_PACKAGES
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_CALL_LOG
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_CONTACTS
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_PHONE_STATE
-import io.github.egt17baa.egtkorin.apps.SensitivePermission.READ_SMS
-import io.github.egt17baa.egtkorin.apps.SensitivePermission.RECEIVE_SMS
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.RECORD_AUDIO
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.REQUEST_INSTALL_PACKAGES
-import io.github.egt17baa.egtkorin.apps.SensitivePermission.SEND_SMS
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.SYSTEM_ALERT_WINDOW
 import io.github.egt17baa.egtkorin.apps.SensitivePermission.WRITE_CALL_LOG
 
 enum class RiskLevel { LOW, MEDIUM, HIGH }
 
 /**
- * Why an app may be delicate, each with a plain text `apps_reason_<name in lower case>` (es and en). `*_ACTIVE`: the
+ * Why an app may be delicate, each but the last with a plain text `apps_reason_<name in lower case>` (es and en). The
+ * names are stored and their order is the one shown: a new one goes at the end. `*_ACTIVE`: the
  * capability is on right now; `*_DECLARED`: the app asks for it, but it is off or Android would not say.
  */
 enum class RiskReason {
@@ -60,6 +64,14 @@ enum class RiskReason {
     ACCESSIBILITY_DECLARED,
     DEVICE_ADMIN_DECLARED,
     NOTIFICATION_ACCESS_DECLARED,
+    KEYBOARD_SELECTED,
+    AUTOFILL_SELECTED,
+    DEFAULT_SMS_APP,
+    DECLARES_VPN,
+    MICROPHONE,
+
+    /** Declares itself a parental control app, comes from Google Play and shows its icon. It has no text. */
+    PARENTAL_FROM_PLAY,
 }
 
 /**
@@ -121,7 +133,6 @@ object RiskScorer {
             Rule("M5", RiskLevel.MEDIUM, listOf(HIDDEN_FROM_LAUNCHER, UNKNOWN_SOURCE), anyOf = PERSONAL_DATA),
         )
 
-    private val SMS_PERMISSIONS = setOf(READ_SMS, RECEIVE_SMS, SEND_SMS)
     private val CALL_PERMISSIONS =
         setOf(READ_CALL_LOG, WRITE_CALL_LOG, CALL_PHONE, ANSWER_PHONE_CALLS, PROCESS_OUTGOING_CALLS)
 
@@ -156,8 +167,10 @@ object RiskScorer {
      * The signals whose fact is unknown: a capability the app declares whose state could not be read (one it does not
      * declare cannot be on), an unreadable installer, a launcher that could not be read. Not the overlay (review C1):
      * a mode that neither allows nor denies, or a read that failed: asking for it counts as present, as it always did.
+     * The SMS app of the phone, not read, leaves [SMS] unknown only for an app that asks for an SMS permission and has
+     * none. [PARENTAL_FROM_PLAY] is never one: what it needs and was not read leaves the risk as it is without it.
      */
-    private fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
+    internal fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
         buildSet {
             if (f.accessibilityEnabled == null && f.declaresAccessibilityService) add(ACCESSIBILITY_ACTIVE)
             if (f.deviceAdminActive == null && f.declaresDeviceAdmin) add(DEVICE_ADMIN_ACTIVE)
@@ -166,6 +179,9 @@ object RiskScorer {
             }
             if (f.origin == InstallOrigin.UNREADABLE) add(UNKNOWN_SOURCE)
             if (f.hiddenFromLauncher == null) add(HIDDEN_FROM_LAUNCHER)
+            if (f.keyboardUnknown) add(KEYBOARD_SELECTED)
+            if (f.autofillUnknown) add(AUTOFILL_SELECTED)
+            if (f.smsUnknown) add(SMS)
         }
 
     /**
@@ -180,7 +196,8 @@ object RiskScorer {
         return if (f.hiddenFromLauncher == null) risk.copy(unknown = listOf(HIDDEN_FROM_LAUNCHER)) else risk
     }
 
-    private fun signalsOf(f: AppFacts): Set<RiskReason> {
+    /** The signals that the known facts give. */
+    internal fun signalsOf(f: AppFacts): Set<RiskReason> {
         fun granted(any: Set<SensitivePermission>) = any.any { it in f.granted }
 
         return buildSet {
@@ -199,7 +216,7 @@ object RiskScorer {
             )
             // Unknown (a mode that neither allows nor denies, or a read that failed): then asking for it counts.
             if (f.overlayAllowed ?: (SYSTEM_ALERT_WINDOW in f.requested)) add(OVERLAY)
-            if (granted(SMS_PERMISSIONS)) add(SMS)
+            if (granted(SensitivePermission.FOR_SMS)) add(SMS)
             if (REQUEST_INSTALL_PACKAGES in f.requested) add(INSTALLS_APPS)
             if (f.hiddenFromLauncher == true) add(HIDDEN_FROM_LAUNCHER)
             // Only a read that found no known store: an unreadable installer (UNREADABLE) accuses nobody.
@@ -210,7 +227,21 @@ object RiskScorer {
             if (granted(setOf(CAMERA, RECORD_AUDIO))) add(CAMERA_OR_MIC)
             if (READ_PHONE_STATE in f.granted) add(PHONE_STATE)
             if (QUERY_ALL_PACKAGES in f.requested) add(SEES_ALL_APPS)
+            addChosenAndDeclared(f)
         }
+    }
+
+    /** The apps chosen for a role of the phone, what an app declares, and the microphone on its own. */
+    private fun MutableSet<RiskReason>.addChosenAndDeclared(f: AppFacts) {
+        if (f.keyboardSelected == true) add(KEYBOARD_SELECTED)
+        if (f.autofillSelected == true) add(AUTOFILL_SELECTED)
+        // The SMS app of the phone reads and sends them whatever its permissions say.
+        if (f.defaultSmsApp == true) addAll(listOf(SMS, DEFAULT_SMS_APP))
+        if (f.declaresVpn == true) add(DECLARES_VPN)
+        if (RECORD_AUDIO in f.granted) add(MICROPHONE)
+        // The three read and true; the declaration alone changes nothing.
+        val declaredForChildren = f.monitoring == MonitoringMark.CHILD
+        if (declaredForChildren && f.fromGooglePlay == true && f.hiddenFromLauncher == false) add(PARENTAL_FROM_PLAY)
     }
 
     /** Active only when Android says so; declared when the app asks for it and it is off or unknown. */

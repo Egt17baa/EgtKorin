@@ -815,7 +815,8 @@ class AppAlertsTest {
 
     @Test
     fun every_reason_has_its_alert_text() {
-        for (reason in RiskReason.entries) {
+        assertNull("said by the title of the sheet", reasonText(RiskReason.PARENTAL_FROM_PLAY))
+        for (reason in RiskReason.entries - RiskReason.PARENTAL_FROM_PLAY) {
             val id = reasonText(reason)
             assertNotNull("$reason", id)
             assertEquals("apps_reason_${reason.name.lowercase()}", context.resources.getResourceEntryName(id!!))

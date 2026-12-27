@@ -64,6 +64,15 @@ internal fun appFacts(
         installerPackage = "com.android.vending",
         hiddenFromLauncher = false,
         signingDigest = signing,
+        defaultSmsApp = false,
+        declaresVpn = false,
+        declaresKeyboard = false,
+        keyboardSelected = false,
+        declaresAutofill = false,
+        autofillSelected = false,
+        monitoring = MonitoringMark.NONE,
+        fromGooglePlay = true,
+        pairValues = emptyList(),
     )
 
 internal class FakeApps : InstalledApps {
@@ -95,6 +104,8 @@ internal class FakeApps : InstalledApps {
         throwing[packageName]?.let { throw it }
         return installed[packageName]
     }
+
+    override fun pairValues(packageName: String): List<String>? = installed[packageName]?.pairValues
 
     override fun changedSince(sequence: Int): ChangedPackages? = null
 

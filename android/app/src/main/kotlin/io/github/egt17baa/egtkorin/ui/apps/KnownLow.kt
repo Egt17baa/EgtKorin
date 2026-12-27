@@ -31,16 +31,21 @@ internal fun knownLow(state: AppDetailState): Boolean {
     return rowsKept && listOfNow && saysLow && fromStore && allKnown(facts) && analysedAsNow(row, facts)
 }
 
-/** No fact is one that Android would not tell. */
+/** No fact is one that Android would not tell; which keyboard or autofill is chosen matters to an app that has one. */
 private fun allKnown(facts: AppFacts): Boolean =
-    listOf(
-        facts.hiddenFromLauncher,
-        facts.accessibilityEnabled,
-        facts.deviceAdminActive,
-        facts.notificationListenerEnabled,
-        facts.overlayAllowed,
-        facts.signingDigest,
-    ).all { it != null }
+    facts.origin != InstallOrigin.UNREADABLE &&
+        listOf(
+            facts.hiddenFromLauncher,
+            facts.accessibilityEnabled,
+            facts.deviceAdminActive,
+            facts.notificationListenerEnabled,
+            facts.overlayAllowed,
+            facts.signingDigest,
+            facts.defaultSmsApp,
+            facts.monitoring,
+        ).all { it != null } &&
+        !facts.keyboardUnknown &&
+        !facts.autofillUnknown
 
 /** [row] is of the app that is installed now, and its verdict and reasons are what [facts] give. */
 private fun analysedAsNow(

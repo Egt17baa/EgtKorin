@@ -181,6 +181,11 @@
     <string name="apps_reason_accessibility_declared">Incluye un servicio de accesibilidad (leer la pantalla y pulsar por ti); EgtKorin no lo ve activo ahora</string>
     <string name="apps_reason_device_admin_declared">Puede hacerse administradora del dispositivo; EgtKorin no la ve activa ahora</string>
     <string name="apps_reason_notification_access_declared">Incluye un acceso a tus notificaciones; EgtKorin no lo ve activo ahora</string>
+    <string name="apps_reason_keyboard_selected">Es el teclado que usas: puede leer lo que escribes</string>
+    <string name="apps_reason_autofill_selected">Es el servicio de autorrelleno que usas: puede ver los datos que rellena</string>
+    <string name="apps_reason_default_sms_app">Es tu app de SMS: puede leer, recibir y enviar tus SMS</string>
+    <string name="apps_reason_declares_vpn">Incluye una VPN; EgtKorin no sabe si está conectada</string>
+    <string name="apps_reason_microphone">Puede usar el micrófono</string>
     <!-- Análisis de apps en segundo plano (Plan 5a, tarea 11): la notificación del primer análisis completo. -->
     <string name="apps_scan_channel">Análisis de apps</string>
     <string name="apps_scan_running">Revisando las apps instaladas…</string>
@@ -619,6 +624,9 @@
     <string name="apps_capability_unknown_accessibility">EgtKorin no pudo leer si el servicio de accesibilidad de esta app está activado.</string>
     <string name="apps_capability_unknown_notification_access">EgtKorin no pudo leer si esta app tiene activado el acceso a tus notificaciones.</string>
     <string name="apps_capability_unknown_device_admin">EgtKorin no pudo leer si esta app es administradora del dispositivo.</string>
+    <string name="apps_capability_unknown_sms_app">EgtKorin no pudo leer si esta app es tu app de SMS.</string>
+    <string name="apps_capability_unknown_keyboard">EgtKorin no pudo leer si esta app es el teclado que usas.</string>
+    <string name="apps_capability_unknown_autofill">EgtKorin no pudo leer si esta app es el servicio de autorrelleno que usas.</string>
     <string name="apps_tracker_step_stopped">El análisis de rastreadores se ha parado. Se volverá a intentar en la siguiente pasada.</string>
     <!-- Plan 5c Task 21b: the camera texts, byte for byte as counsel read them (docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, Annex A). -->
     <string name="check_qr_scan">Escanear QR</string>

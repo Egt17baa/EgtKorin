@@ -1670,7 +1670,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   Nada de esto se llama en el hilo principal (lo usa el escáner, tarea 10, en segundo plano).
   - `summaries()`: `getInstalledPackages`; rutas con el APK base primero y luego los splits; «del sistema» =
     `FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`. Un fallo del listado entero se propaga.
-  - `facts()`: un solo `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS` + firma`)`.
+  - `facts()`: un solo `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS | GET_META_DATA` + firma`)`.
     `NameNotFoundException` ⇒ `null` (ya no está); cualquier otra excepción al leer el paquete se propaga (la cola la
     guarda como `PACKAGE_UNREADABLE`). Permisos concedidos según `requestedPermissionsFlags`; servicio declarado con
     `BIND_ACCESSIBILITY_SERVICE` o `BIND_NOTIFICATION_LISTENER_SERVICE`, receptor con `BIND_DEVICE_ADMIN`.
@@ -1679,11 +1679,28 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     superposición se lee con `AppOpsManager.unsafeCheckOpRawNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)`, el modo tal como está
     puesto, solo si la app pide `SYSTEM_ALERT_WINDOW` (si no, `false`); `MODE_DEFAULT` remite al permiso concedido; con
     otro modo que no sea permitir o negar, o si la consulta falla, queda en `null` y el puntuador usa «lo pide».
-  - `capabilities()`: una lectura por lote: accesibilidad activa
-    (`AccessibilityManager.getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK)`), administradores activos
+  - `capabilities()`: una lectura por lote: accesibilidad activa (dos fuentes, en la tabla), administradores activos
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
     que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
-    desconocido.
+    desconocido. También quién es la app de SMS, el teclado y el autorrelleno (`Choice`: leído o no, y el paquete).
+  - Hechos con más de una fuente o que dependen de una elección. «Desconocido» es `null`: nunca «no».
+
+    | Hecho | Fuente | Desconocido cuando |
+    |---|---|---|
+    | `accessibilityEnabled` | servicios enlazados (`getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK)`) unidos a los encendidos (ajuste seguro `ENABLED_ACCESSIBILITY_SERVICES`) | ninguna la nombra y una de las dos falló o traía una entrada que no es un componente; si una la nombra, está activa |
+    | `defaultSmsApp` | `RoleManager.isRoleAvailable(ROLE_SMS)` y `Telephony.Sms.getDefaultSmsPackage` | falla, o hay rol y la respuesta es `null`; sin rol, nadie lo es |
+    | `declaresVpn` | un servicio con `BIND_VPN_SERVICE`; no dice si la VPN está conectada | solo en un archivo APK |
+    | `declaresKeyboard`, `keyboardSelected` | un servicio con `BIND_INPUT_METHOD`; `InputMethodManager.getCurrentInputMethodInfo` | falla o responde `null` |
+    | `declaresAutofill`, `autofillSelected` | un servicio con `BIND_AUTOFILL_SERVICE`; `AutofillManager.getAutofillServiceComponentName` | falla o responde `null` (también si el usuario no eligió ninguno: Android no los distingue) |
+    | `monitoring` | los metadatos `isMonitoringTool` de la aplicación: `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos, `NONE` | falla la lectura |
+    | `fromGooglePlay` | la misma fuente de instalación que el origen: `KNOWN_STORE` e instalador `com.android.vending`; una app del sistema o un archivo, no | el origen es `UNREADABLE` |
+    | `pairValues` | los certificados de la firma, uno por firmante o por certificado del historial (`PackageCertificate`) | no hay datos de firma |
+
+    Un teclado o un autorrelleno sin leer cuenta como señal desconocida solo si la app declara ese servicio. Los SMS,
+    solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS.
+  - `PackageCertificate`: SHA-256 de tres líneas (`egtkorin-package-certificate-v1`, el paquete y el SHA-1 del
+    certificado), sin salto final. Identifica el par de paquete y certificado; no prueba integridad. Un paquete sin
+    punto no da ningún valor. `InstalledApps.pairValues` lee solo la firma, para las filas guardadas sin él.
   - Origen (CRY-016): `KnownStores.originOf(InstallSource, SDK)`, función pura
     sobre lo que Android registró. `InstallSource` lleva el instalador
     (`getInstallSourceInfo(pkg).installingPackageName`; la rama `getInstallerPackageName` de antes de la API 30 se quitó el
@@ -2221,7 +2238,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
   apagada o no se sabe, `*_DECLARED`. Superposición: concedida, o desconocida y pedida. SMS, llamadas, contactos,
   ubicación en segundo plano, cámara o micrófono y estado del teléfono: concedidos; instalar apps y ver todas las apps:
-  pedidos. Fuera de tienda: solo `origin == UNKNOWN`. Oculta: solo `true`. Decide la primera regla que se cumple
+  pedidos. La app de SMS cuenta también como SMS. El micrófono, incluir una VPN y ser el teclado, el autorrelleno o la
+  app de SMS elegidos tienen además su propio motivo, y `PARENTAL_FROM_PLAY` es el único sin texto. Los nombres se
+  guardan y su orden es el que se enseña: un motivo nuevo va al final. Fuera de tienda:
+  solo `origin == UNKNOWN`. Oculta: solo `true`. Decide la primera regla que se cumple
   (H1–H4 alto, M1–M5 medio; tabla en el plan, tarea 8); ninguna ⇒ bajo, sin regla. Los motivos van con los de la
   regla primero y luego en el orden del enum. `CalibrationCases` fija perfiles de teclado, gestor de contraseñas,
   lanzador, banca, cliente de F-Droid, MDM y apps de fábrica (ninguno sale alto), y de troyano bancario y stalkerware

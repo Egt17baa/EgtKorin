@@ -6,6 +6,7 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,7 +14,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.provider.Telephony
 import android.view.accessibility.AccessibilityManager
+import android.view.autofill.AutofillManager
+import android.view.inputmethod.InputMethodManager
 import io.github.egt17baa.egtkorin.safeLog
 
 /**
@@ -39,6 +43,12 @@ interface InstalledApps {
     ): AppFacts?
 
     /**
+     * The [PackageCertificate] values of [packageName] from a read of its signers alone, for a row stored without
+     * them; null when it is not installed or its signers could not be read.
+     */
+    fun pairValues(packageName: String): List<String>?
+
+    /**
      * Packages changed after [sequence] (a sequence of the current boot: Android counts from 0 at every boot). Null
      * only when Android says nothing changed since then; a read that fails throws (the caller reconciles in full).
      */
@@ -52,7 +62,8 @@ interface InstalledApps {
 private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
 
 private const val FACT_FLAGS =
-    PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+    PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or
+        PackageManager.GET_META_DATA
 
 /**
  * [InstalledApps] over `PackageManager` and the system services. [overlayMode] and [secureSetting] are seams for
@@ -102,8 +113,29 @@ class AndroidInstalledApps internal constructor(
                     // Unset means nobody has access, as NotificationManagerCompat reads it.
                     NamedPackages.of(secureSetting(ENABLED_NOTIFICATION_LISTENERS)).names
                 },
+            smsApp = read("sms app") { smsApp() } ?: Choice.UNREAD,
+            keyboard =
+                Choice.named(
+                    read("keyboard") {
+                        app.getSystemService(InputMethodManager::class.java).currentInputMethodInfo?.packageName
+                    },
+                ),
+            autofill =
+                Choice.named(
+                    read("autofill service") {
+                        app.getSystemService(AutofillManager::class.java).autofillServiceComponentName?.packageName
+                    },
+                ),
         )
     }
+
+    /** No SMS role (a tablet without it): nobody has it. With the role, no answer is not «nobody»: unknown. */
+    private fun smsApp(): Choice =
+        if (app.getSystemService(RoleManager::class.java).isRoleAvailable(RoleManager.ROLE_SMS)) {
+            Choice.named(Telephony.Sms.getDefaultSmsPackage(app))
+        } else {
+            Choice.NOBODY
+        }
 
     private fun boundAccessibility(): NamedPackages {
         val manager = app.getSystemService(AccessibilityManager::class.java)
@@ -123,6 +155,9 @@ class AndroidInstalledApps internal constructor(
             }
         return info.applicationInfo?.let { factsOf(info, it, caps) } // No applicationInfo: "not installed" (null).
     }
+
+    override fun pairValues(packageName: String): List<String>? =
+        read("signers of a stored row") { PackageCertificate.of(pm.packageInfoOf(packageName, SigningDigest.FLAG)) }
 
     override fun changedSince(sequence: Int): ChangedPackages? =
         pm.getChangedPackages(sequence)?.let { changed ->
@@ -154,6 +189,13 @@ class AndroidInstalledApps internal constructor(
         val receivers = info.receivers.orEmpty().map { it.permission }
         // Null: the install source could not be read (UNREADABLE), unlike a source that names no installer.
         val source = read("installer") { pm.installSourceOf(name) }
+        // A system app is the device maker's: it never counts as "outside a store".
+        val origin =
+            when {
+                summary.system -> InstallOrigin.KNOWN_STORE
+                source == null -> InstallOrigin.UNREADABLE
+                else -> KnownStores.originOf(source)
+            }
         return AppFacts(
             summary = summary,
             label = read("label") { appInfo.loadLabel(pm).toString() } ?: name,
@@ -167,17 +209,20 @@ class AndroidInstalledApps internal constructor(
             deviceAdminActive = caps.deviceAdmins?.contains(name),
             notificationListenerEnabled = caps.notificationListeners?.contains(name),
             overlayAllowed = overlayAllowed(appInfo.uid, name, requested, granted),
-            // A system app is the device maker's: it never counts as "outside a store".
-            origin =
-                when {
-                    summary.system -> InstallOrigin.KNOWN_STORE
-                    source == null -> InstallOrigin.UNREADABLE
-                    else -> KnownStores.originOf(source)
-                },
+            origin = origin,
             installerPackage = source?.installer,
             hiddenFromLauncher =
                 if (summary.system) false else read("launcher activities") { !pm.hasLauncherActivity(name) },
             signingDigest = read("signing digest") { SigningDigest.of(info) },
+            defaultSmsApp = caps.smsApp.of(name),
+            declaresVpn = Manifest.permission.BIND_VPN_SERVICE in services,
+            declaresKeyboard = Manifest.permission.BIND_INPUT_METHOD in services,
+            keyboardSelected = caps.keyboard.of(name),
+            declaresAutofill = Manifest.permission.BIND_AUTOFILL_SERVICE in services,
+            autofillSelected = caps.autofill.of(name),
+            monitoring = read("monitoring mark") { MonitoringMark.of(appInfo.metaData) },
+            fromGooglePlay = if (summary.system) false else KnownStores.fromGooglePlay(origin, source?.installer),
+            pairValues = read("signers") { PackageCertificate.of(info) },
         )
     }
 
