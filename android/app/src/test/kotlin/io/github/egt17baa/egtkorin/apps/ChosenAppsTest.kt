@@ -7,6 +7,7 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
@@ -27,6 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowAutofillManager
 import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowRoleManager
@@ -173,6 +175,14 @@ class ChosenAppsTest {
         assertEquals("no metadata", MonitoringMark.NONE, facts(NAME).monitoring)
     }
 
+    /** As on a phone: Android leaves the metadata out of an answer that was not asked for it (Robolectric does not). */
+    @Test
+    @Config(shadows = [MetadataOnlyIfAsked::class])
+    fun the_metadata_is_asked_for() {
+        install(NAME) { mark("child_monitoring") }
+        assertEquals(MonitoringMark.CHILD, facts(NAME).monitoring)
+    }
+
     @Test
     fun only_google_play_checked_as_a_store_is_google_play() {
         install(PLAY, flags = ApplicationInfo.FLAG_SYSTEM)
@@ -289,6 +299,18 @@ private class Unreadable : Serializable {
 
     private companion object {
         const val serialVersionUID = 1L
+    }
+}
+
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class MetadataOnlyIfAsked : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun getPackageInfo(
+        packageName: String,
+        flags: Any,
+    ): PackageInfo {
+        val asked = (flags as PackageManager.PackageInfoFlags).value and PackageManager.GET_META_DATA.toLong() != 0L
+        return super.getPackageInfo(packageName, flags).also { if (!asked) it.applicationInfo?.metaData = null }
     }
 }
 
