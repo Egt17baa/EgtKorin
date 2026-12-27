@@ -7,6 +7,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Bundle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -15,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 /**
  * The mark an app writes directly under `<manifest>`, where Android does not take it to its metadata: it is read from
@@ -41,6 +43,16 @@ class MonitoringManifestTest {
         name: String = CompiledManifests.NAME,
         metaData: Bundle? = null,
     ): MonitoringMark? {
+        install(base, *others, name = name, metaData = metaData)
+        return checkNotNull(apps.facts(name, apps.capabilities())).monitoring
+    }
+
+    private fun install(
+        base: String,
+        vararg others: String,
+        name: String = CompiledManifests.NAME,
+        metaData: Bundle? = null,
+    ) {
         val info =
             PackageInfo().apply {
                 packageName = name
@@ -57,7 +69,6 @@ class MonitoringManifestTest {
                     }
             }
         shadowOf(context.packageManager).installPackage(info)
-        return checkNotNull(apps.facts(name, apps.capabilities())).monitoring
     }
 
     @Test
@@ -113,9 +124,66 @@ class MonitoringManifestTest {
         assertEquals(null, mark(apk("child"), *many))
     }
 
+    /** Files without a manifest do not end the search until there are [ManifestMark.MAX_MISSES] of them in a row. */
     @Test
-    fun the_mark_of_the_metadata_comes_first() {
-        val metaData = Bundle().apply { putString("isMonitoringTool", "enterprise_management") }
-        assertEquals(MonitoringMark.ENTERPRISE, mark(apk("child"), metaData = metaData))
+    fun the_search_ends_after_some_files_without_a_manifest() {
+        val none = CompiledManifests.apk(folder.newFile(), null)
+
+        fun marks(misses: Int) = mark(apk("child"), *Array(misses) { none }, apk("plain"))
+        assertEquals("the second base is seen", null, marks(ManifestMark.MAX_MISSES - 1))
+        assertEquals("not looked for", MonitoringMark.CHILD, marks(ManifestMark.MAX_MISSES))
+    }
+
+    @Test
+    fun a_manifest_with_too_many_tags_is_unknown() {
+        install(apk("child"))
+        val app = context.packageManager.getApplicationInfo(CompiledManifests.NAME, 0)
+        val resources = context.packageManager.getResourcesForApplication(app)
+
+        fun mark(maxEvents: Int) = ManifestMark.of(resources, CompiledManifests.NAME, maxEvents = maxEvents)
+        // After the root: the start and the end of the mark and of the application, the end of the root and of all.
+        assertEquals(MonitoringMark.CHILD, mark(6))
+        assertEquals(null, mark(5))
+        assertEquals(200_000, ManifestMark.MAX_EVENTS)
+    }
+
+    private fun metaData(value: String) = Bundle().apply { putString("isMonitoringTool", value) }
+
+    /** Its base cannot be read: the metadata was enough. */
+    @Test
+    fun a_mark_of_the_metadata_that_is_not_child_needs_no_second_read() {
+        val gone = "/data/app/gone/base.apk"
+        assertEquals(MonitoringMark.ENTERPRISE, mark(gone, metaData = metaData("enterprise_management")))
+        assertEquals(MonitoringMark.OTHER, mark(gone, metaData = metaData("other")))
+    }
+
+    /** The manifest [name] followed by zeros up to [size] bytes: read as if they were not there. */
+    private fun padded(
+        name: String,
+        size: Long,
+    ): String = CompiledManifests.apk(folder.newFile(), CompiledManifests.bytes(name).copyOf(size.toInt()))
+
+    @Test
+    fun a_manifest_too_big_is_not_opened() {
+        val limit = 4L * 1024 * 1024
+        assertEquals("at the limit", MonitoringMark.CHILD, mark(padded("child", limit)))
+        assertEquals("over it", null, mark(padded("child", limit + 1)))
+        assertEquals("a split at the limit", MonitoringMark.CHILD, mark(apk("child"), padded("split", limit)))
+        assertEquals("a split over it", null, mark(apk("child"), padded("split", limit + 1)))
+    }
+
+    @Test
+    fun a_file_whose_size_cannot_be_read_is_unknown() {
+        assertThrows(IOException::class.java) { ManifestMark.fits(listOf(apk("child"), "/data/app/gone/split.apk")) }
+        assertEquals("no file", null, mark(apk("child"), "/data/app/gone/split.apk"))
+        val broken = folder.newFile().apply { writeText("not an archive") }.path
+        assertEquals("not an archive", null, mark(apk("child"), broken))
+    }
+
+    @Test
+    fun an_element_with_too_many_attributes_is_unknown() {
+        assertEquals("64", MonitoringMark.CHILD, mark(apk("attributes_64")))
+        assertEquals("65, not in the mark", null, mark(apk("attributes_65")))
+        assertEquals("65 in the root", null, mark(apk("attributes_65_root")))
     }
 }

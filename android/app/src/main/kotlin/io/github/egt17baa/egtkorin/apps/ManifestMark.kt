@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.content.res.XmlResourceParser
 import android.util.TypedValue
 import org.xmlpull.v1.XmlPullParser
 import java.io.FileNotFoundException
+import java.util.zip.ZipFile
 
 /**
  * What [name] declares, in the metadata of its application or, with none there, directly under its manifest
@@ -17,9 +19,22 @@ import java.io.FileNotFoundException
 internal fun PackageManager.monitoringMarkOf(name: String): MonitoringMark? {
     val flags = PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
     val app = getApplicationInfo(name, flags)
-    val declared = MonitoringMark.of(app.metaData)
+    return when (val declared = MonitoringMark.of(app.metaData)) {
+        MonitoringMark.NONE -> {
+            markUnderManifest(app)
+        }
+
+        MonitoringMark.CHILD, MonitoringMark.ENTERPRISE, MonitoringMark.OTHER -> {
+            declared
+        }
+    }
+}
+
+private fun PackageManager.markUnderManifest(app: ApplicationInfo): MonitoringMark? {
+    val files = listOf(app.publicSourceDir) + app.splitPublicSourceDirs.orEmpty()
+    if (!ManifestMark.fits(files)) return null
     // By its files of now: the context of a package may still be the one of before an update.
-    return if (declared != MonitoringMark.NONE) declared else ManifestMark.of(getResourcesForApplication(app), name)
+    return ManifestMark.of(getResourcesForApplication(app), app.packageName)
 }
 
 /**
@@ -27,25 +42,44 @@ internal fun PackageManager.monitoringMarkOf(name: String): MonitoringMark? {
  * the metadata of the application. It is read from the compiled manifest of the base APK.
  */
 internal object ManifestMark {
-    /** Files looked at in the assets of an app, and tags and texts read of one manifest. */
+    /** Files looked at in the assets of an app. */
     const val MAX_FILES = 256
-    private const val MAX_EVENTS = 200_000
+
+    /** Tags and texts read of one manifest. */
+    const val MAX_EVENTS = 200_000
 
     /** Files in a row without a manifest that end the search: Android does not tell how many files there are. */
-    private const val MAX_MISSES = 8
+    const val MAX_MISSES = 8
+
+    /** Of one manifest, unpacked: Android reads it whole into memory. */
+    private const val MAX_BYTES = 4L * 1024 * 1024
+
+    /** Of one element: it can say that it has thousands without holding them, and each would be looked at. */
+    private const val MAX_ATTRIBUTES = 64
 
     private const val MANIFEST = "AndroidManifest.xml"
     private const val CHILD_DEPTH = 2
 
     /**
+     * Whether no manifest of [files], the APK files of an app, is too big to be opened, by the size that the directory
+     * of the archive gives, which is the one Android unpacks. A file that cannot be read throws.
+     */
+    fun fits(files: List<String>): Boolean = files.all { manifestSize(it) in 0..MAX_BYTES }
+
+    /** 0: the archive [file] has no manifest, so there is none to open. */
+    private fun manifestSize(file: String): Long = ZipFile(file).use { it.getEntry(MANIFEST)?.size ?: 0L }
+
+    /**
      * What the base APK of [packageName] declares, [resources] being those of that app: [MonitoringMark.NONE] when its
      * manifest was read to the end and says nothing. The assets of an app also hold the manifests of Android itself, of
      * its splits and of overlays, so the base is told by its content: its package, and no split name. Null when none
-     * is, when more than one is, or when there is too much to read; a manifest that breaks off throws.
+     * is, when more than one is, or when there is too much to read; a manifest
+     * that breaks off, or that has an element with more than [MAX_ATTRIBUTES], throws.
      */
     fun of(
         resources: Resources,
         packageName: String,
+        maxEvents: Int = MAX_EVENTS,
     ): MonitoringMark? {
         val bases = mutableListOf<Int>()
         var cookie = 0
@@ -57,7 +91,9 @@ internal object ManifestMark {
             if (isBase == true) bases += cookie
         }
         val base = bases.singleOrNull()?.takeIf { misses == MAX_MISSES }
-        return base?.let { open(resources, it) }?.use { if (isBase(it, packageName)) marksOf(it, resources) else null }
+        return base?.let { open(resources, it) }?.use {
+            if (isBase(it, packageName)) marksOf(it, resources, maxEvents) else null
+        }
     }
 
     /** The manifest of the file number [cookie]; null when there is no such file, or it has none. */
@@ -71,13 +107,18 @@ internal object ManifestMark {
             null
         }
 
+    private fun next(parser: XmlResourceParser): Int =
+        parser.next().also {
+            check(it != XmlPullParser.START_TAG || parser.attributeCount <= MAX_ATTRIBUTES) { "too many attributes" }
+        }
+
     /** Leaves [parser] at its root. */
     private fun isBase(
         parser: XmlResourceParser,
         packageName: String,
     ): Boolean {
-        var event = parser.next()
-        while (event != XmlPullParser.START_TAG && event != XmlPullParser.END_DOCUMENT) event = parser.next()
+        var event = next(parser)
+        while (event != XmlPullParser.START_TAG && event != XmlPullParser.END_DOCUMENT) event = next(parser)
         return event == XmlPullParser.START_TAG &&
             parser.name == "manifest" &&
             parser.getAttributeValue(null, "package") == packageName &&
@@ -88,10 +129,11 @@ internal object ManifestMark {
     private fun marksOf(
         parser: XmlResourceParser,
         resources: Resources,
+        maxEvents: Int,
     ): MonitoringMark? {
         val marks = mutableSetOf<MonitoringMark>()
-        repeat(MAX_EVENTS) {
-            val event = parser.next()
+        repeat(maxEvents) {
+            val event = next(parser)
             if (event == XmlPullParser.END_DOCUMENT) {
                 return if (marks.isEmpty()) MonitoringMark.NONE else marks.singleOrNull() ?: MonitoringMark.OTHER
             }
