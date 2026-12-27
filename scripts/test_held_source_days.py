@@ -281,15 +281,74 @@ class HeldSource(Days):
         for _ in range(2):
             self.assertEqual(self.ok()["withheld"], ["malware"])
 
-    def test_a_new_source_that_cannot_be_used_does_not_stop_the_others(self):
-        # New in a list that has others, and moved to a kind of its own.
+    def test_a_new_source_that_cannot_be_used_stops_everything(self):
+        # A mistake of ours in a reviewed file: nobody would see it as one more held source.
+        self.two_sources()
+        for kind, text, fields, why in (
+                ("hashes", "", {}, "has no valid entries"), ("ads", "", {}, "has no valid entries"),
+                ("hashes", hashes((200, 210)), {"min_entries": 11}, "below its min_entries 11"),
+                ("hashes", hashes((200, 210)) + "<p>\n" * 11, {}, "of 21 lines skipped"),
+                ("hashes", "otra\n%s" % hashes((200, 201)), {"format": "hashes-csv", "column": "sha256"}, "column")):
+            with self.subTest(why=why, kind=kind):
+                self.ch.source("nueva", kind, "hashes" if kind == "hashes" else "domains", text, **fields)
+                self.assertIn(why, self.refused())
+                self.assertIn("source nueva", self.ch.res.stderr)
+
+    def test_a_new_source_suspected_takes_nothing_from_the_list_and_is_never_missed(self):
+        self.ch.source("fija", "malware", "domains", names("malo", 30))
+        self.ch.source("vecinal", "phishing", "domains", names("comun", 20), confidence="community")
+        self.ch.source("firme", "phishing", "domains", names("comun", 20))
+        self.ok()
+        kept = self.kept()
+        # Its min_entries is over all there is: that is not a floor for a list that never had it.
+        self.ch.source("nueva", "malware", "domains", names("peor", 300), min_entries=50,
+                       growth_alarm={"group": "nueva", "max_entries": 100, "max_growth": 0.5})
+        for _ in range(3):
+            m = self.ok()
+            self.assertIn("held nueva\n", self.ch.res.stdout)
+            self.assertEqual((m.get("withheld"), m.get("incomplete")), (None, None))
+            self.assertEqual(self.ch.entries("malware"), 30)
+            self.assertEqual(self.kept(), kept)
+        # Out since its first day, it is no longer a mistake of today: unfit, it stays out.
+        self.ch.download("nueva", "")
+        self.assertNotIn("incomplete", self.ok())
+        # The others are still compared and still missed.
+        self.assertEqual(self.ok("firme:licence")["incomplete"], ["phishing"])
+        self.ok()
+        self.ch.download("fija", names("malo", 14))
+        self.assertIn("source fija shrank from 30 to 14", self.refused())
+        self.ch.download("fija", names("malo", 40))
+        self.ok()
+        self.assertEqual(self.kept()["malware"], {"entries": 40, "only": {"fija": 40}})
+        # It is fit at last, and from then on it counts.
+        self.ch.download("nueva", names("peor", 60))
+        self.ok()
+        self.assertEqual(self.kept()["malware"]["entries"], 100)
+        self.assertEqual(self.ok("nueva:licence")["withheld"], ["malware"])  # 40 under the floor of 51.
+
+    def test_a_new_source_suspected_while_another_one_is_held(self):
+        self.ch.source("grande", "malware", "domains", names("malo", 95))
+        self.ch.source("chica", "malware", "domains", names("peor", 5))
+        self.ok()
+        self.ch.source("nueva", "malware", "domains", names("otro", 300), min_entries=200,
+                       growth_alarm={"group": "nueva", "max_entries": 100, "max_growth": 0.5})
+        for _ in range(2):
+            m = self.ok("chica:licence")
+            self.assertEqual((m.get("withheld"), m.get("incomplete")), (None, None))
+            self.assertEqual(self.ch.entries("malware"), 95)
+
+    def test_a_source_held_in_a_build_with_nothing_before_is_missed(self):
+        # That build cannot tell a new source from one that was published: it is never taken for new later.
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)))
+        for _ in range(3):
+            self.assertEqual(self.ok("grande:licence")["incomplete"], ["hashes"])
+        self.assertNotIn("incomplete", self.ok())
+
+    def test_a_source_moved_to_a_kind_of_its_own_and_unfit_stays_out(self):
         self.ch.source("fija", "ads", "domains", names("rotulo", 60))
         self.ch.source("movida", "ads", "domains", names("anuncio", 20))
         self.ok()
-        self.ch.source("nueva", "ads", "domains", "")
-        self.ok()
-        self.assertIn("held nueva\n", self.ch.res.stdout)
-        self.assertEqual(self.ch.entries("ads"), 80)
         self.ch.source("movida", "trackers", "domains", "")
         self.assertEqual(self.ok()["withheld"], ["trackers"])
         self.assertEqual(self.ch.entries("ads"), 60)
@@ -503,6 +562,46 @@ class CountsFile(Days):
         self.assertNotIn("incomplete", self.ok("chica:licence"))
 
 
+class NewUrl(Days):
+    """A source with another URL was in yesterday's list all the same: it is compared, and it is no new one."""
+
+    def lists(self, kind, fmt, big, small):
+        self.kind, self.fmt = kind, fmt
+        self.ch.source("grande", kind, fmt, big)
+        self.ch.source("chica", kind, fmt, small)
+        self.ok()
+
+    def move(self, text):
+        self.ch.source("grande", self.kind, self.fmt, text, url="https://otra.example/grande")
+
+    def test_short_or_unfit_it_stops_everything(self):
+        for kind, fmt, some in (("hashes", "hashes", lambda n: hashes((0, n))),
+                                ("ads", "domains", lambda n: names("anuncio", n))):
+            with self.subTest(kind=kind):
+                self.ch.published = None
+                self.lists(kind, fmt, some(60), hashes((60, 100)) if kind == "hashes" else names("rotulo", 40))
+                self.move(some(1))
+                for _ in range(2):
+                    self.assertIn("source grande shrank from 60 to 1", self.refused())
+                self.ch.download("grande", "")
+                self.assertIn("source grande has no valid entries", self.refused())
+                self.ch.download("grande", some(60))
+                self.ok()
+                self.assertEqual(self.ch.entries(kind), 100)
+                self.ch.sources = [s for s in self.ch.sources if s["kind"] != kind]
+
+    def test_suspected_half_of_the_last_whole_day_counts(self):
+        self.lists("hashes", "hashes", hashes((0, 60)), hashes((60, 100)))
+        self.move(hashes((0, 60)))
+        self.assertIn("suspicious_hold_guts_kind hashes", self.refused("grande:exclude_unreadable"))
+
+    def test_out_yesterday_it_stays_out(self):
+        self.lists("hashes", "hashes", hashes((0, 60)), hashes((60, 100)))
+        self.ok("grande:licence")
+        self.move(hashes((0, 1)))
+        self.stays_out("grande", "returned_short", "from 60 to 1")
+
+
 class IncompleteList(Days):
     """A list of danger published without a source that gave more than a tenth of it says so in the manifest."""
 
@@ -600,6 +699,18 @@ class IncompleteList(Days):
             self.assertEqual(self.ok("firme:licence")["incomplete"], ["malware"])
             self.assertEqual(self.ch.entries("malware"), 50)
 
+    def test_what_the_held_source_corroborated_is_missed_though_another_one_grows(self):
+        self.ch.source("firme", "malware", "domains", names("malo", 40))
+        self.ch.source("vecinal", "malware", "domains", names("malo", 40), confidence="community")
+        self.ch.source("otra", "malware", "domains", names("peor", 60))
+        self.ok()
+        self.assertEqual(self.ok("firme:licence")["incomplete"], ["malware"])
+        self.ch.download("otra", names("peor", 100))
+        for _ in range(2):
+            self.assertEqual(self.ok("firme:licence")["incomplete"], ["malware"])
+            self.assertEqual(self.ch.entries("malware"), 100)
+        self.assertNotIn("incomplete", self.ok())
+
     def test_phishing_is_marked(self):
         self.ch.source("cebo", "phishing", "domains", names("cebo", 20))
         self.ok()
@@ -678,6 +789,42 @@ class OtherKind(Days):
         self.lists(120, fp_alarm={"max_removed_top10k": 10, "max_removed_share": 0.5})
         self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing", "malware"])
         self.assertNotIn("held vecinal", self.ch.res.stdout)
+
+    def test_it_is_missed_though_another_source_grows(self):
+        self.lists(30, own=70)
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing", "malware"])
+        self.ch.download("firme", names("peor", 95))
+        self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing", "malware"])
+        self.assertEqual(self.ch.entries("malware"), 95)
+
+    def test_without_a_last_whole_day_it_is_marked(self):
+        self.lists(5, own=95)
+        path = self.ch.root / "sources.txt"
+        path.write_text("".join(l for l in path.read_text(encoding="utf-8").splitlines(True)
+                                if not l.startswith("whole ")), encoding="utf-8")
+        for _ in range(2):
+            self.assertEqual(self.ok("cebo:licence")["incomplete"], ["phishing", "malware"])
+
+    def test_the_other_source_still_raises_its_alarm_for_what_is_its_own(self):
+        self.lists(120, fp_alarm={"max_removed_top10k": 10, "max_removed_share": 0.5})
+        self.ch.download("vecinal", names("malo", 40) + "".join("a%d.marca-de-prueba.test\n" % i for i in range(80)))
+        self.assertIn("suspicious_hold_guts_kind malware", self.refused("cebo:licence"))
+
+    def test_a_new_source_suspected_corroborated_nothing(self):
+        self.lists(20)
+        self.ch.source("nueva", "phishing", "domains", names("malo", 300),
+                       growth_alarm={"group": "nueva", "max_entries": 100, "max_growth": 0.5})
+        for _ in range(2):
+            self.assertNotIn("incomplete", self.ok())
+            self.assertEqual(self.kept()["malware"]["entries"], 50)
+        # The list is still a whole one without it, and the other source answers for all it loses.
+        self.ch.download("firme", names("peor", 40))
+        self.ok()
+        self.assertEqual(self.kept()["malware"]["entries"], 60)
+        self.ch.source("vecinal", "malware", "domains", names("malo", 20) + names("solo", 60), confidence="community",
+                       fp_alarm={"max_removed_top10k": 10, "max_removed_share": 0.5})
+        self.ok()
+        self.assertIn("held vecinal\n", self.ch.res.stdout)
 
     def test_a_source_that_could_not_corroborate_it_changes_nothing(self):
         self.ch.source("cebo", "phishing", "domains", names("malo", 20))

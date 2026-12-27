@@ -2213,6 +2213,8 @@ struct SourceRun {
     removed_top10k: usize,
     /// Suffix entries removed by rule 1 or 5.
     suffix_rules: usize,
+    /// Entries removed by rule 6 while a source that could corroborate them is held.
+    uncorroborated: usize,
 }
 
 /// The largest share of a kind's entries (`ads`, `trackers`), with those of its held sources, the
@@ -2237,13 +2239,13 @@ struct FpRun {
     rule7: Option<(usize, BTreeMap<String, BTreeSet<String>>)>,
 }
 
-/// The held danger sources, of any kind, that could corroborate the entries of the community source
+/// The danger sources held today and missed, of any kind, that could corroborate the entries of the community source
 /// `of` (the relation of [`fp::corroborated`]): without them its list lacks entries that are not
 /// missing from its own data.
 fn held_corroborators<'a>(
     of: &SourceSpec,
     sources: &'a [SourceSpec],
-    is_held: impl Fn(&str) -> bool,
+    is_missed: impl Fn(&str) -> bool,
 ) -> Vec<&'a str> {
     let Some(trust) = of.trust.as_ref().filter(|t| t.community) else {
         return Vec::new();
@@ -2251,7 +2253,7 @@ fn held_corroborators<'a>(
     sources
         .iter()
         .filter(|s| matches!(s.role, Role::Publish(k) if is_danger(k)))
-        .filter(|s| s.id != of.id && is_held(&s.id) && !trust.copies.contains(&s.id))
+        .filter(|s| s.id != of.id && is_missed(&s.id) && !trust.copies.contains(&s.id))
         .filter(|s| s.trust.as_ref().is_none_or(|t| !t.copies.contains(&of.id)))
         .map(|s| s.id.as_str())
         .collect()
@@ -2279,6 +2281,7 @@ fn apply_fp(
     today: &str,
     held: &BTreeMap<String, &'static str>,
     baselines: &HashMap<String, usize>,
+    never: &HashSet<String>,
 ) -> Result<FpRun, BuildError> {
     // A popularity file given is always checked, with or without lists to filter (review of
     // FP-2, m-4: the control is never skipped).
@@ -2455,15 +2458,15 @@ fn apply_fp(
                 };
                 // What it loses because a source that corroborated it is held says nothing of its
                 // own data: it is not a reason for its alarm.
+                let is_missed = |id: &str| is_held(id) && !never.contains(id);
                 let waived =
-                    spec(id).is_some_and(|s| !held_corroborators(s, sources, is_held).is_empty());
-                let mut uncorroborated = 0;
+                    spec(id).is_some_and(|s| !held_corroborators(s, sources, is_missed).is_empty());
                 let mut keep = Vec::with_capacity(entries.len());
                 for e in entries {
                     let removed = if is_danger(kind) {
                         fp::danger_removal(ctx, e, corroborated).map(|r| {
                             if waived && matches!(r.rule, fp::FpRule::Confidence) {
-                                uncorroborated += 1;
+                                run.uncorroborated += 1;
                             }
                             if r.chain_rank.is_some_and(|rank| rank <= TOP_10K) {
                                 run.removed_top10k += 1;
@@ -2508,7 +2511,7 @@ fn apply_fp(
                     if let Some(a) = spec(id).and_then(|s| s.fp_alarm.as_ref())
                         && (run.removed_top10k > a.max_removed_top10k
                             || over_share(
-                                run.rows.len() - uncorroborated,
+                                run.rows.len() - run.uncorroborated,
                                 run.entries,
                                 a.max_removed_share,
                             ))
@@ -3387,9 +3390,9 @@ fn shrunk_sources(
     out
 }
 
-/// The sources that were out of the previous publication: held in it, or not named (by URL)
-/// in its list of their kind, because that kind was withheld or they are new. One of them that is not
-/// fit today stays out: it is no news for the lists, and it never stops them.
+/// The sources that were out of the previous publication: held in it, or of a kind it did not
+/// publish (one that it did not even read is told apart by [`never_published`]). By id: with another URL it is the same source, and its entries were in
+/// that list.
 fn out_of_previous(
     specs: &[SourceSpec],
     manifest: &Manifest,
@@ -3398,13 +3401,24 @@ fn out_of_previous(
     specs
         .iter()
         .filter(|s| {
-            build.held.contains(&s.id)
-                || !manifest
-                    .lists
-                    .iter()
-                    .filter(|l| s.role == Role::Publish(l.kind))
-                    .flat_map(|l| &l.sources)
-                    .any(|i| i.url == s.url)
+            let published = |l: &ListEntry| s.role == Role::Publish(l.kind);
+            build.held.contains(&s.id) || !manifest.lists.iter().any(published)
+        })
+        .map(|s| s.id.clone())
+        .collect()
+}
+
+/// The sources that no publication has had: with no line in the previous build, or held in it with no
+/// count from before. This last only while its kind has a last whole day, which is printed without
+/// it since its first day: a report without that day cannot tell it from one whose count was lost.
+/// Held, such a source is not missed: it takes nothing from its list nor from what it corroborates.
+fn never_published(specs: &[SourceSpec], build: &PreviousBuild) -> HashSet<String> {
+    specs
+        .iter()
+        .filter(|s| {
+            let whole = |k: &ListKind| s.role == Role::Publish(*k);
+            build.baseline(&s.id).is_none()
+                && (!build.held.contains(&s.id) || build.whole.keys().any(whole))
         })
         .map(|s| s.id.clone())
         .collect()
@@ -3561,11 +3575,13 @@ fn marks_incomplete(kind: ListKind) -> bool {
 /// Whether a list published with `entries` and without the sources `held` is incomplete: two or
 /// more are held, or one that alone gave over one entry in [`INCOMPLETE_ONE_IN`] of the last whole
 /// day, or whose part is not known; or more than one in as many of that day is missing, whatever the
-/// reason: the held source may have corroborated entries of others. With none `held`, a source of
-/// another kind is, and only this last counts.
+/// reason, or its sources `lost` as many to rule 6 because of the held one (another source that grows
+/// does not make up for them). With none `held`, a source of another kind is, and only these last
+/// two count.
 fn is_incomplete(
     kind: ListKind,
     entries: usize,
+    lost: usize,
     held: &[&str],
     whole: Option<&WholeKind>,
     specs: &[SourceSpec],
@@ -3576,7 +3592,7 @@ fn is_incomplete(
     let Some(whole) = whole else {
         return true;
     };
-    let missing = whole.entries.saturating_sub(entries);
+    let missing = whole.entries.saturating_sub(entries).max(lost);
     if missing.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries {
         return true;
     }
@@ -3842,11 +3858,17 @@ fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), Bui
 }
 
 /// A kind's own floor (plan 5c Task FP-3): the sum, over every source of the kind in
-/// `sources.json` (held ones too), of the larger of its `min_entries` and `--source-min-entries`.
-fn own_floor(kind: ListKind, sources: &[SourceSpec], source_min_entries: usize) -> usize {
+/// `sources.json` (held ones too, but for those `left_out`: held and never published), of the larger
+/// of its `min_entries` and `--source-min-entries`.
+fn own_floor(
+    kind: ListKind,
+    sources: &[SourceSpec],
+    source_min_entries: usize,
+    left_out: impl Fn(&str) -> bool,
+) -> usize {
     sources
         .iter()
-        .filter(|s| s.role == Role::Publish(kind))
+        .filter(|s| s.role == Role::Publish(kind) && !left_out(&s.id))
         .map(|s| s.min_entries.unwrap_or(0).max(source_min_entries))
         .fold(0, usize::saturating_add)
 }
@@ -3861,6 +3883,17 @@ fn own_floor(kind: ListKind, sources: &[SourceSpec], source_min_entries: usize) 
 )]
 fn floor_by_ratio(whole: Option<&WholeKind>, min_ratio: f64) -> usize {
     whole.map_or(0, |w| (min_ratio * w.entries as f64).ceil() as usize)
+}
+
+/// The report's line of a kind left out because of its `held` sources, `(id, reason)`: the reason is
+/// never said.
+fn withheld_line(kind: ListKind, held: &[(&str, &str)], entries: usize, floor: usize) -> String {
+    let ids: Vec<&str> = held.iter().map(|(id, _)| *id).collect();
+    format!(
+        "kind_withheld {} held={} entries={entries} floor={floor}",
+        kind_name(kind),
+        ids.join(",")
+    )
 }
 
 /// Whether a kind's input has nothing to build.
@@ -3955,6 +3988,17 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     // the control's own alarms.
     let mut holds = a.holds.clone();
     let mut stay_out = BTreeMap::new();
+    let never = previous_build
+        .as_ref()
+        .map(|p| never_published(&sources.sources, p))
+        .unwrap_or_default();
+    // One with no line in the previous build is new today: what is wrong with its data is a mistake
+    // of this repository, and it is seen.
+    let is_known = |id: &str| {
+        previous_build
+            .as_ref()
+            .is_some_and(|p| p.held.contains(id) || p.entries.contains_key(id))
+    };
     // Each pass leaves out one more source, so this ends.
     let Collected {
         by_kind: mut inputs,
@@ -3986,7 +4030,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             Err(BuildError::Safety(why)) => (reading, "returned_unfit", why),
             Err(e) => return Err(e),
         };
-        if !out_before.contains(&id) {
+        if !(is_known(&id) && out_before.contains(&id)) {
             return Err(BuildError::Safety(why));
         }
         holds.insert(id.clone(), reason);
@@ -4014,6 +4058,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         a.generated_at.get(..10).unwrap_or_default(),
         &holds,
         &baselines,
+        &never,
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
@@ -4084,19 +4129,20 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     // corroborated: not compared by size.
     let mut permission_held = Vec::new();
     for kind in KINDS {
-        let held_here: Vec<(&str, &str)> = sources
+        // Its held sources, and apart those that were never published: the list is whole without them.
+        let (held_new, held_here): (Vec<_>, Vec<_>) = sources
             .sources
             .iter()
             .filter(|s| s.role == Role::Publish(kind))
             .filter_map(|s| holds.get(&s.id).map(|r| (s.id.as_str(), *r)))
-            .collect();
+            .partition(|(id, _)| never.contains(*id));
         // The held sources of another danger kind that corroborated one of this kind: the list is
         // not whole without them either.
         let mut held_elsewhere: Vec<&str> = Vec::new();
         if held_here.is_empty() {
             for s in &sources.sources {
                 if s.role == Role::Publish(kind) {
-                    let held = |id: &str| holds.contains_key(id);
+                    let held = |id: &str| holds.contains_key(id) && !never.contains(id);
                     held_elsewhere.extend(held_corroborators(s, &sources.sources, held));
                 }
             }
@@ -4112,7 +4158,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .filter(|_| is_whole && marks_incomplete(kind))
             .map(|i| sole_entries(kind, i, &protected, &allowed));
         // A held source may leave nothing to build.
-        let b = match input.filter(|i| held_here.is_empty() || !input_is_empty(i)) {
+        let nothing_read = input.as_ref().is_some_and(input_is_empty);
+        let some_held = !(held_here.is_empty() && held_new.is_empty());
+        let b = match input.filter(|_| !(some_held && nothing_read)) {
             Some(i) => finish(
                 kind,
                 i,
@@ -4140,6 +4188,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                     }
                     built.push(b);
                 }
+                None if some_held && (nothing_read || !given) => {
+                    hold_lines.push(withheld_line(kind, &held_new, 0, 1));
+                    withheld.push(kind);
+                }
                 None if given => {
                     return Err(BuildError::Safety(format!(
                         "list {} is empty: refusing to publish it",
@@ -4154,21 +4206,26 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         // kept as it was: today's list says nothing of a whole one.
         let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
         whole_lines.extend(whole.map(|w| w.line(kind)));
+        // What its sources lost to rule 6 today because of a held one.
+        let lost: usize = sources
+            .sources
+            .iter()
+            .filter(|s| s.role == Role::Publish(kind) && !holds.contains_key(&s.id))
+            .filter_map(|s| fp_run.runs.get(&s.id))
+            .map(|r| r.uncorroborated)
+            .sum();
         if held_here.is_empty() {
             match b {
                 Some(b) => {
-                    if is_incomplete(kind, b.report.entries, &[], whole, &sources.sources) {
+                    if is_incomplete(kind, b.report.entries, lost, &[], whole, &sources.sources) {
                         incomplete.push(kind);
                     }
                     built.push(b);
                     permission_held.push(kind);
                 }
                 None => {
-                    hold_lines.push(format!(
-                        "kind_withheld {} held={} entries=0 floor=1",
-                        kind_name(kind),
-                        held_elsewhere.join(",")
-                    ));
+                    let ids: Vec<_> = held_elsewhere.iter().map(|id| (*id, "")).collect();
+                    hold_lines.push(withheld_line(kind, &ids, 0, 1));
                     withheld.push(kind);
                 }
             }
@@ -4192,7 +4249,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .iter()
             .any(|(id, r)| class(id, r) == HoldClass::Suspicion);
         let entries = b.as_ref().map_or(0, |b| b.report.entries);
-        let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries);
+        let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries, |id| {
+            holds.contains_key(id) && never.contains(id)
+        });
         if suspicion {
             floor = floor.max(floor_by_ratio(whole, a.min_ratio));
         }
@@ -4200,7 +4259,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             && let Some(b) = b
         {
             let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
-            if is_incomplete(kind, entries, &ids, whole, &sources.sources) {
+            if is_incomplete(kind, entries, lost, &ids, whole, &sources.sources) {
                 incomplete.push(kind);
             }
             built.push(b);
@@ -4224,12 +4283,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                 .any(|(id, r)| class(id, r) == HoldClass::Permission);
             continue;
         }
-        let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
-        hold_lines.push(format!(
-            "kind_withheld {} held={} entries={entries} floor={floor}",
-            kind_name(kind),
-            ids.join(",")
-        ));
+        hold_lines.push(withheld_line(kind, &held_here, entries, floor));
         withheld.push(kind);
     }
     if let Some(msg) = gutted {

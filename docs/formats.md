@@ -1919,11 +1919,12 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     `source <id> entries=<n> skipped=<m>`, con ` filtered=<k>` al final en una fuente `adblock` o `suricata-et`, que
     se comprueba y no se usa, y sus líneas `held`, `held-baseline` y `whole`, que `plan_publish.py sources` le pasa
     también; las demás se ignoran; una línea de estas mal formada o repetida es error 1, y `plan_publish.py stamp` la
-    rechaza antes de firmar). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
+    rechaza antes de firmar, como un informe cortado, sin la línea `publishable` con la que acaba toda compilación). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
     es un cambio revisado. Una fuente que aquella compilación **retuvo** (`held <id>`) se compara al volver, con la
     misma proporción, con el recuento de antes de la retención que lleva su línea `held-baseline`, nunca con uno leído
-    mientras estaba retenida; sin esa línea es nueva. Si no llega, sigue retenida (`returned_short`, «Retenciones y
+    mientras estaba retenida; sin esa línea es nueva. El recuento va con el `id`: no se cambia el `id` de una fuente mientras
+    está retenida, o volvería como nueva. Si no llega, sigue retenida (`returned_short`, «Retenciones y
     suelo por tipo») en vez de hacer fallar la compilación. Todo sale de ese fichero, atado al manifiesto: que falte
     `source-counts.json`, o sea de otro día, no cambia nada de esto. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
     si falta uno de los dos, error 1): el flujo de publicación guarda el `build.out` de cada compilación
@@ -2179,22 +2180,29 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - de **sospecha** sobre los datos de hoy: `exclude_unreadable` (`--hold`) y los que pone la propia
     compilación: `alarm` (`fp_alarm`), `suffix_rules` (más de 3 entradas de sufijo de una fuente de peligro
     quitadas por la regla 1 o la 5) y `growth` (`growth_alarm`);
-  - de una fuente que **no estaba en la publicación anterior** y hoy no está para volver (los pone la compilación, y
+  - de una fuente **conocida** que no estaba en la publicación anterior y hoy no está para volver (los pone la compilación, y
     cuentan como de permiso): `returned_short` (trae menos de `--source-min-ratio` × su recuento de antes de la
     retención) y `returned_unfit` (no tiene ninguna entrada válida, no llega a su mínimo, o rompe otro de los «Límites
     por fuente»).
 
-  «No estaba en la publicación anterior» es: el `build.out` anterior la retuvo, o el manifiesto de `--previous` no la
-  nombra (por su `url`) en la lista de su tipo, porque el tipo se retuvo o porque es nueva. Esa fuente
-  sigue fuera y nunca detiene las demás listas: la lista sale como el día anterior, con su marca si la tenía, y la
-  fuente vuelve sola el día que trae bastante, porque conserva su recuento. También cuenta como de permiso si hoy cae
-  en un motivo de sospecha: no quita nada de lo que ya estaba publicado. La que sí estaba y hoy encoge o no se puede
-  usar sigue siendo error 2. La salida y la nota pública la dicen como a cualquier otra retenida, sin motivo; una
-  persona lo ve, con lo que se leyó, en el `--fp-report` de una compilación local.
+  «No estaba en la publicación anterior» es: el `build.out` anterior la retuvo, o no la leyó, o el manifiesto de
+  `--previous` no publica ninguna lista de su tipo. Se mira por su `id`: con otra `url` es la misma fuente, y estaba.
+  «Conocida» es que el `build.out` anterior tiene una línea `source` o `held` suya. Esa fuente sigue fuera y nunca
+  detiene las demás listas: la lista sale con las mismas fuentes que el día anterior y marcada si le falta algo, y la
+  fuente vuelve sola el día que trae bastante, porque conserva su recuento. Una que no estaba también cuenta como de
+  permiso si hoy cae en un motivo de sospecha. La que sí estaba y hoy encoge o no se puede usar sigue siendo error 2.
+  La salida y la nota pública la dicen como a cualquier otra retenida, sin motivo; una persona lo ve, con lo que se leyó,
+  en el `--fp-report` de una compilación local.
+
+  **Una fuente nueva** (sin ninguna línea en el `build.out` anterior) que no se puede usar es un error del propio
+  proyecto en `sources.json`: error 2, y no se publica nada hasta corregirlo. Si se puede leer pero cae en un motivo de
+  sospecha, o llega ya con un `--hold`, se retiene. Mientras ninguna publicación la haya tenido no se la echa en falta: no
+  suma en el suelo de su tipo, no marca ninguna lista, no corroboraba nada, y el tipo sin ella cuenta como entero. En un
+  tipo que aún no tiene `whole` no se puede saber si es nueva, y se la trata como a las demás.
 
   `--hold` se repite; un `id` que no es de una fuente publicada, un motivo desconocido o un `id` dado dos
   veces es error 1. Suelo **propio** de un tipo: Σ, sobre **todas** sus fuentes de `sources.json` (retenidas
-  incluidas), de max(`min_entries`, `--source-min-entries`). Lo que queda de un tipo con retenciones:
+  incluidas, salvo las que ninguna publicación ha tenido), de max(`min_entries`, `--source-min-entries`). Lo que queda de un tipo con retenciones:
 
   | Retenciones del tipo | Entradas que quedan | Qué pasa |
   |---|---|---|
@@ -2239,7 +2247,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - no se sabe cuánto daba: no hay `whole` del tipo, o no lleva `only`, o la fuente no estaba ese
     día, o alguna de las que estaban ya no está en `sources.json`;
   - a la lista le falta **más de una de cada 10** entradas de su último día entero, por lo que sea: la fuente retenida
-    podía corroborar entradas de otra (`community`), u otra fuente ha encogido mientras tanto.
+    podía corroborar entradas de otra (`community`), u otra fuente ha encogido mientras tanto. También cuando la regla 6 le
+    quita ese día a sus fuentes `community` más de una de cada 10, estando retenida una fuente que podía corroborarlas,
+    aunque otra fuente crezca y tape la falta. Cuenta todo lo que quita la regla 6, así que puede marcar de más.
 
   El recuento no cambia mientras dura la retención; la marca se quita, como tarde, el día en que el tipo se compila otra
   vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.

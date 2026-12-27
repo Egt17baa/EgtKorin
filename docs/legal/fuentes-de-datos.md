@@ -1647,7 +1647,8 @@ campo `incomplete` y la app lo tiene que dar por parcial. Por debajo de su suelo
 caducidad deja el tipo fuera (nombrado en el campo `withheld` del manifiesto) y las demás listas se publican; una
 retención por sospecha sobre los datos de hoy hace fallar la compilación, y ese día no se publica nada. Una fuente que ya
 no estaba en la publicación anterior y hoy trae datos insuficientes o sospechosos sigue fuera, como una retenida por
-permiso, y no detiene las demás listas.
+permiso, y no detiene las demás listas. Una fuente recién añadida que no se puede usar sí lo detiene todo, porque es un
+error del proyecto que hay que corregir.
 
 **Valores de la V1 por fuente de peligro** (decisión del proyecto del 2026-12-20, en `data/sources.json`):
 
