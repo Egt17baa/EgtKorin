@@ -896,6 +896,14 @@ fn non_empty_str<'a>(
 /// `https://` (lower case), a non-empty authority without userinfo, and no
 /// whitespace or control character anywhere. The fetcher does the real
 /// request; this only rejects obviously malformed configuration.
+/// `[a-z0-9-]{1,32}`: the id of a source, or the name of a `growth_alarm` group.
+fn valid_source_id(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 fn valid_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
@@ -958,11 +966,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     )?;
 
     let id = non_empty_str(obj, "id", &what)?;
-    if id.len() > 32
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
+    if !valid_source_id(id) {
         return Err(format!("{what}: id {id:?} must match [a-z0-9-]{{1,32}}"));
     }
     let what = format!("source {id:?}");
@@ -1175,11 +1179,7 @@ fn parse_alarms(
             let g = v.as_object().ok_or(format!("{w} must be an object"))?;
             check_fields(g, &["group", "max_entries", "max_growth"], &[], &w)?;
             let group = non_empty_str(g, "group", &w)?;
-            if group.len() > 32
-                || !group
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            {
+            if !valid_source_id(group) {
                 return Err(format!("{w}: group must match [a-z0-9-]{{1,32}}"));
             }
             let max_entries = g
@@ -3122,12 +3122,33 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
     Ok(out)
 }
 
+/// The readers of the previous `source-counts.json`, whose values go back into the build's report.
+#[cfg_attr(not(test), allow(dead_code))]
+fn fuzz_previous_counts(data: &[u8]) {
+    let _ = parse_previous_retirada(data);
+    for (kind, whole) in parse_previous_counts(data).unwrap_or_default().whole {
+        assert!(whole.entries > 0);
+        // One line of plain ids and counts: a count read back never adds another to the report.
+        let line = whole.line(kind);
+        assert!(
+            line.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" =-:,".contains(&b)),
+            "{line:?}"
+        );
+        assert!(whole.only.as_ref().is_none_or(|o| !o.is_empty()));
+        for only in whole.only.iter().flat_map(BTreeMap::values) {
+            assert!(*only <= whole.entries);
+        }
+    }
+}
+
 /// The parsers of `korin lists build` over untrusted bytes, with their
 /// invariants checked (the `build_sources` fuzz target, which includes this
 /// file): `sources.json`, an excluded source in each domain format, and the
-/// previous build's source lines. Panics when an invariant breaks.
+/// previous build's source lines and `source-counts.json`. Panics when an invariant breaks.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn fuzz_parsers(data: &[u8]) {
+    fuzz_previous_counts(data);
     if let Ok(file) = parse_sources(data) {
         let mut ids = HashSet::new();
         for s in &file.sources {
@@ -3523,9 +3544,13 @@ fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
         if let (Some(kind), Some(entries)) = (parse_kind(kind), entries) {
             let only = row.get("only").and_then(Value::as_object).and_then(|o| {
                 o.iter()
-                    .map(|(id, n)| Some((id.clone(), count(n).filter(|n| *n <= entries)?)))
-                    .collect()
+                    .map(|(id, n)| {
+                        let n = count(n).filter(|n| valid_source_id(id) && *n <= entries)?;
+                        Some((id.clone(), n))
+                    })
+                    .collect::<Option<BTreeMap<_, _>>>()
             });
+            let only = only.filter(|o| !o.is_empty());
             out.whole.insert(kind, WholeKind { entries, only });
         }
     }
@@ -3536,8 +3561,11 @@ fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
 /// `retirada_relisted` and `retirada_relisted_since` (a date or `null`). Absent, unreadable or
 /// malformed: `None`, and a run of re-listings starts on this build's day.
 fn read_previous_retirada(path: &Path) -> Option<fp::PreviousRetirada> {
-    let bytes = read_capped(path, LOCAL_MAX_BYTES).ok()?;
-    let doc = korin_core::strict_json::value(&bytes).ok()?;
+    parse_previous_retirada(&read_capped(path, LOCAL_MAX_BYTES).ok()?)
+}
+
+fn parse_previous_retirada(bytes: &[u8]) -> Option<fp::PreviousRetirada> {
+    let doc = korin_core::strict_json::value(bytes).ok()?;
     if doc.get("version").and_then(Value::as_u64) != Some(1) {
         return None;
     }
@@ -4123,6 +4151,11 @@ mod tests {
         assert!(parse_sources(&bytes).is_ok());
         fuzz_parsers(&bytes);
         fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
+        // An id is checked before it goes back into the report: it never writes a line of its own.
+        let counts = br#"{"version":1,"sources":{},"whole":{"hashes":{"entries":9,"only":{"a:1\npublishable true":1}}}}"#;
+        fuzz_parsers(counts);
+        let whole = &parse_previous_counts(counts).unwrap().whole[&ListKind::Hashes];
+        assert_eq!(whole.line(ListKind::Hashes), "whole hashes entries=9");
         // ` filtered=<k>` (a suricata-et source, plan 5c Task 12) is read and checked.
         let prev = parse_previous_sources(
             "source a entries=1 skipped=0\nsource et entries=2 skipped=1 filtered=30\n",
@@ -4444,6 +4477,15 @@ mod tests {
             formats.extend(file.sources.iter().map(|s| s.format));
         }
         // Each reader has a seed that reaches its entries.
+        // The counts of the previous publication, with kept weights and one malformed `only`.
+        assert!(texts.iter().any(|t| {
+            let counts = parse_previous_counts(t.as_bytes()).unwrap_or_default();
+            let only = |k| counts.whole.get(&k).map(|w| w.only.is_some());
+            counts.entries.len() == 2
+                && only(ListKind::Hashes) == Some(true)
+                && only(ListKind::Malware) == Some(false)
+                && parse_previous_retirada(t.as_bytes()).is_some_and(|r| r.relisted > 0)
+        }));
         assert!(texts.iter().any(|t| {
             let r = formats::parse_suricata_et(t, "2026-12-20", None);
             r.report.domains.len() >= 2 && r.filtered > 0

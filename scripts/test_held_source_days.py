@@ -329,7 +329,7 @@ class IncompleteList(Days):
         path = self.ch.root / "source-counts.json"
         whole = json.loads(path.read_bytes())
         for bad in (None, {"entries": 99}, {"entries": 99, "only": {"grande": 98}},
-                    {"entries": 99, "only": {"chica": "1", "grande": 98}},
+                    {"entries": 99, "only": {}}, {"entries": 99, "only": {"chica": "1", "grande": 98}},
                     # A source of that day that is no longer configured: the share of the others is another.
                     {"entries": 99, "only": {"chica": 1, "grande": 48, "antigua": 50}}):
             doc = dict(whole, whole={"hashes": bad} if bad else {})

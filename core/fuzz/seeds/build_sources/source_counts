@@ -1,0 +1,3 @@
+{"version": 1, "sources": {"fuente-a": {"entries": 90, "upstream_changed_at": "2026-01-02"}, "fuente-b": {"entries": 12, "filtered": 3}, "fuente-c": {"upstream_changed_at": "no_date"}},
+ "whole": {"ads": {"entries": 40}, "futuro": {"entries": 5}, "hashes": {"entries": 100, "only": {"fuente-a": 88, "fuente-b": 10}}, "malware": {"entries": 7, "only": {"fuente-d": "7"}}},
+ "retirada_lines": 5, "retirada_relisted": 2, "retirada_relisted_since": "2026-01-01"}

@@ -508,13 +508,19 @@ fn manifest_verify_fuzz_seeds_verify() {
     );
     let mut kinds = std::collections::HashSet::new();
     let mut ignored = 0;
+    let mut incomplete = false;
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
         let path = entry.expect("entry").path();
         let m = verify_signed(&std::fs::read(&path).expect("read"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         kinds.extend(m.lists.iter().map(|l| l.kind));
         ignored += m.ignored;
+        incomplete |= !m.incomplete.is_empty() && m.incomplete_ignored > 0;
     }
+    assert!(
+        incomplete,
+        "no seed with a known and an unknown incomplete kind"
+    );
     for k in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
         assert!(kinds.contains(&k), "no seed with {k:?}");
     }
