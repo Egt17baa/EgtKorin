@@ -1693,15 +1693,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     | `declaresVpn` | un servicio con `BIND_VPN_SERVICE`; no dice si la VPN está conectada | solo en un archivo APK |
     | `declaresKeyboard`, `keyboardSelected` | un servicio con `BIND_INPUT_METHOD`; `InputMethodManager.getCurrentInputMethodInfo` | falla o responde `null` |
     | `declaresAutofill`, `autofillSelected` | un servicio con `BIND_AUTOFILL_SERVICE` o `BIND_AUTOFILL`, su primer nombre, que Android aún acepta; `AutofillManager.getAutofillServiceComponentName` | falla o responde `null` (también si el usuario no eligió ninguno: Android no los distingue) |
-    | `monitoring` | los metadatos `isMonitoringTool` de la aplicación (`getApplicationInfo(GET_META_DATA)`, una lectura aparte); si no los hay, los que están directamente bajo `<manifest>` (`ManifestMark`). `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos en ninguno de los dos sitios, `NONE` | falla una lectura, o no se encuentra el manifiesto del APK base |
+    | `monitoring` | los metadatos `isMonitoringTool` de la aplicación (`getApplicationInfo(GET_META_DATA)`, una lectura aparte) y los que están directamente bajo `<manifest>` (`ManifestMark`), que solo se leen si en la aplicación no hay marca o es `child_monitoring`: esta cuenta si allí está la misma o ninguna, y con otra es `OTHER`. `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos en ninguno de los dos sitios, `NONE` | falla una lectura, o hay que leer el manifiesto del APK base y no se encuentra o pasa de un tope |
     | `fromGooglePlay` | la misma fuente de instalación que el origen: `KNOWN_STORE` e instalador `com.android.vending`; una app del sistema o un archivo, no | el origen es `UNREADABLE` |
     | `pairValues` | los certificados de la firma, uno por firmante o por certificado del historial (`PackageCertificate`) | no hay datos de firma |
 
     `ManifestMark`: Android no entrega los metadatos puestos directamente bajo `<manifest>`, así que se leen del
-    manifiesto compilado. Los recursos de una app juntan varios manifiestos (el de Android, el del APK base, los de sus
-    *splits* y los de capas de recursos): cuenta solo el que lleva el paquete de la app y ningún nombre de *split*; con
-    ninguno o con más de uno, desconocido. Los atributos se buscan por su identificador de recurso; un valor que es un
-    recurso se resuelve, y si no se puede es `OTHER`. El número de ficheros y de elementos leídos tiene tope.
+    manifiesto compilado. Los recursos de una app juntan varios manifiestos (el de Android, el del APK base, los de
+    sus *splits* y los de capas de recursos): cuenta solo el que lleva el paquete de la app y ningún nombre de
+    *split*; con ninguno o con más de uno, desconocido. El mismo archivo repetido cuenta una vez: el del paquete
+    `android` ya está entre los de toda app. Los atributos se buscan por su identificador de recurso; un valor que es
+    un recurso se resuelve, y si no se puede es `OTHER`. Tienen tope los ficheros mirados (256) y los elementos y
+    textos leídos (200 000); un manifiesto de más de 4 MB según el directorio del ZIP (en el base o en un *split*) no
+    se abre, y un elemento de más de 64 atributos deja la marca desconocida. Quedarse sin memoria al leer un hecho
+    (`OutOfMemoryError`) pierde solo ese hecho, como cualquier otro fallo.
 
     Un teclado o un autorrelleno sin leer cuenta como señal desconocida solo si la app declara ese servicio. Los SMS,
     solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS. Una app que no pide
@@ -2161,10 +2165,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     sigue quien pulsa «Desinstalar de todos modos» o «Abrir ajustes de todos modos»; «Mantener por ahora», Atrás o girar el
     móvil no abren nada. Los botones de administradora y de accesibilidad avisan siempre; «Desinstalar» y «Abrir ajustes de
     la app», siempre menos con riesgo bajo, análisis completo y todo lo que lo sostiene leído y de ahora (`knownLow`):
-    módulo activado; instalada por una tienda conocida; app, versión y accesos iguales a los analizados; icono y permisos
-    leídos; y comparada con la lista de malware instalada, que no está anticuada. Una app de fuera de una tienda conocida,
-    o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto se piden otra vez los datos (al volver a
-    la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no avisa, el enlace «¿Te preocupa quién
+    módulo activado; instalada por una tienda conocida; app, versión y accesos iguales a los analizados; icono,
+    permisos, firmante y marca de vigilancia (`monitoring`) leídos, y también cuál es la app de SMS, el teclado y el
+    autorrelleno si la app podría serlo; y comparada con la lista de malware instalada, que no está anticuada. Una app
+    de fuera de una tienda conocida, o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto
+    se piden otra vez los datos (al volver a la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no avisa, el enlace «¿Te preocupa quién
     puso esta app?» abre el mismo texto (`warnsBefore`). El botón que sigue adelante no hace nada en los primeros 600 ms,
     para que un doble toque no se salte el aviso. El aviso se queda abierto si llegan datos nuevos de la app, y se cierra
     si la ficha pasa a otra o si la app ya no está. Si Android cierra el proceso con el aviso abierto, vuelve al
