@@ -117,14 +117,15 @@ class SourcesTest(unittest.TestCase):
     def test_the_held_sources_and_the_last_whole_days_go_to_the_next_build(self):
         # Only build.out is bound to the manifest: source-counts.json may be missing or old.
         kept = ["held c", "held-baseline c entries=60", "held d", "whole ads entries=9",
-                "whole hashes entries=9 only=a:3,c:0"]
+                "whole hashes entries=9 only=a:3,c:0", "whole hosting entries=9 from=a,c"]
         report = REPORT + "\n".join(["fp a rule=1 removed=2"] + kept + ["growth-baseline none", "publishable true"]) + "\n"
         lines, reason = pp.check_sources(pp.stamp(report, MANIFEST), MANIFEST)
         self.assertIsNone(reason)
         self.assertEqual(lines.split("\n")[1:], REPORT.split("\n")[1:3] + kept + [""])
         for bad in ("held", "held C", "held c:licence", "held-baseline c", "held-baseline c entries=-1", "whole",
                     "whole ads", "whole ads entries=0", "whole ads entries=9 only=", "whole ads entries=9 only=a",
-                    "whole ads entries=9 x"):
+                    "whole ads entries=9 x", "whole ads entries=9 from=", "whole ads entries=9 from=a:1",
+                    "whole ads entries=9 from=a,", "whole ads entries=9 only=a:1 from=a"):
             with self.assertRaises(ValueError, msg=bad):
                 pp.stamp(REPORT + bad + "\n", MANIFEST)
             header = pp.stamp(REPORT, MANIFEST)

@@ -1684,9 +1684,9 @@ fn build_prints_one_line_per_source() {
     assert_eq!(
         lines[7..10],
         [
-            "whole ads entries=3",
+            "whole ads entries=3 from=ab,dl",
             "whole hashes entries=1 only=h:1",
-            "whole psl entries=10"
+            "whole psl entries=10 from=psl"
         ]
     );
     // Then the three rule-7 counts (plan 5c Task FP-5c), how rule 5 ran (here: pending) and the last line,

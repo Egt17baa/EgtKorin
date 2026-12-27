@@ -180,7 +180,9 @@ class Days(unittest.TestCase):
             if line.startswith("whole "):
                 kind, entries, *only = line.split(" ")[1:]
                 out[kind] = {"entries": int(entries[len("entries="):])}
-                if only:
+                if only and only[0].startswith("from="):
+                    out[kind]["from"] = only[0][len("from="):].split(",")
+                elif only:
                     pairs = (p.split(":") for p in only[0][len("only="):].split(","))
                     out[kind]["only"] = {sid: int(n) for sid, n in pairs}
         return out
@@ -363,6 +365,216 @@ class HeldSource(Days):
         self.ch.download("grande", hashes((0, 59)))
         self.ok()
         self.assertEqual(self.kept()["hashes"]["entries"], 99)
+
+
+class Replaced(Days):
+    """A source is taken out and the one that stands in its place is held: the last whole day is still the measure."""
+
+    FORMATS = {"hashes": "hashes", "malware": "domains", "ads": "domains"}
+
+    def put(self, kind, sid, a, b, **fields):
+        """The source `sid` of `kind` with the entries of the numbers from a to b."""
+        text = hashes((a, b)) if kind == "hashes" else "".join("n%d.test\n" % i for i in range(a, b))
+        self.ch.source(sid, kind, self.FORMATS.get(kind, "domains"), text, **fields)
+
+    def take_out(self, sid):
+        self.ch.sources = [s for s in self.ch.sources if s["id"] != sid]
+
+    def start(self, kind, gone=45, rest=55):
+        """A first day with «vieja» and «fija»."""
+        self.ch.published = None
+        self.ch.sources = [s for s in self.ch.sources if s["kind"] in ("psl", "phishing")]
+        self.put(kind, "vieja", 0, gone)
+        self.put(kind, "fija", gone, gone + rest)
+        self.ok()
+
+    def test_the_list_is_marked_while_the_new_source_is_held(self):
+        alarm = {"growth_alarm": {"group": "nueva", "max_entries": 30, "max_growth": 0.5}}
+        for kind in ("hashes", "malware"):
+            for holds, fields in ((("nueva:licence",), {}), (("nueva:exclude_unreadable",), {}), ((), alarm)):
+                if kind == "hashes" and fields:
+                    continue  # That alarm is not for this kind.
+                with self.subTest(kind=kind, holds=holds):
+                    self.start(kind)
+                    kept = self.kept()[kind]
+                    self.take_out("vieja")
+                    self.put(kind, "nueva", 0, 45, min_entries=40, **fields)
+                    for _ in range(3):
+                        m = self.ok(*holds)
+                        self.assertEqual((m.get("incomplete"), m.get("withheld")), ([kind], None))
+                        self.assertIn("held nueva\n", self.ch.res.stdout)
+                        self.assertEqual((self.ch.entries(kind), self.kept()[kind]), (55, kept))
+                    self.put(kind, "nueva", 0, 45, min_entries=40)
+                    self.assertNotIn("incomplete", self.ok())
+                    self.assertEqual(self.kept()[kind], {"entries": 100, "only": {"fija": 55, "nueva": 45}})
+
+    def test_the_last_whole_day_is_kept_in_the_kinds_that_are_not_marked_too(self):
+        self.start("ads")
+        kept = self.kept()["ads"]
+        self.assertEqual(kept, {"entries": 100, "from": ["fija", "vieja"]})
+        self.take_out("vieja")
+        self.put("ads", "nueva", 0, 45)
+        for _ in range(3):
+            self.assertNotIn("incomplete", self.ok("nueva:licence"))
+            self.assertEqual(self.kept()["ads"], kept)
+        # Half of that day counts when one that was in the list is suspected.
+        self.put("ads", "otra", 200, 210)
+        self.ok("nueva:licence")
+        self.put("ads", "fija", 45, 85)
+        self.ok("nueva:licence")
+        self.assertIn("suspicious_hold_guts_kind ads: without its held sources the kind has 40 entries, under its "
+                      "floor 50", self.refused("nueva:licence", "otra:exclude_unreadable"))
+
+    def test_a_held_source_with_another_id_is_still_missed(self):
+        self.start("hashes", 60, 40)
+        self.assertEqual(self.ok("vieja:licence")["incomplete"], ["hashes"])
+        self.take_out("vieja")
+        self.put("hashes", "vieja-2", 0, 60, url="https://listas.example/vieja")
+        for _ in range(3):
+            self.assertEqual(self.ok("vieja-2:licence")["incomplete"], ["hashes"])
+            self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        # And changed for another one that is held as well.
+        self.take_out("vieja-2")
+        self.put("hashes", "vieja-3", 0, 60)
+        self.assertEqual(self.ok("vieja-3:licence")["incomplete"], ["hashes"])
+
+    def test_a_held_source_with_another_id_and_no_whole_day_behind(self):
+        self.put("hashes", "vieja", 0, 60)
+        self.put("hashes", "fija", 60, 100)
+        self.assertEqual(self.ok("vieja:licence")["incomplete"], ["hashes"])
+        self.take_out("vieja")
+        self.put("hashes", "vieja-2", 0, 60)
+        for _ in range(2):
+            self.assertEqual(self.ok("vieja-2:licence")["incomplete"], ["hashes"])
+            self.assertNotIn("hashes", self.kept())
+
+    def test_taken_out_later_than_the_new_one_came(self):
+        self.start("hashes")
+        self.put("hashes", "nueva", 0, 45)
+        self.assertNotIn("incomplete", self.ok("nueva:licence"))
+        self.take_out("vieja")
+        self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+
+    def test_the_source_taken_out_is_back_and_held(self):
+        self.start("hashes")
+        self.take_out("vieja")
+        self.put("hashes", "nueva", 0, 45)
+        self.ok("nueva:licence")
+        self.take_out("nueva")
+        self.put("hashes", "vieja", 0, 45)
+        for hold in ("vieja:exclude_unreadable", "vieja:licence"):
+            self.assertEqual(self.ok(hold)["incomplete"], ["hashes"])
+            self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        self.assertNotIn("incomplete", self.ok())
+
+    def test_a_small_one_is_not_marked_but_the_day_is_kept(self):
+        self.start("hashes", 10, 90)
+        self.take_out("vieja")
+        self.put("hashes", "nueva", 0, 10)
+        for _ in range(2):
+            self.assertNotIn("incomplete", self.ok("nueva:licence"))
+            self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        self.put("hashes", "fija", 10, 99)
+        self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+
+    def test_the_growth_of_another_source_does_not_make_up_for_it(self):
+        self.start("hashes")
+        self.take_out("vieja")
+        self.put("hashes", "nueva", 0, 45)
+        self.put("hashes", "fija", 45, 145)
+        self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+        self.assertEqual(self.ch.entries("hashes"), 100)
+
+    def test_one_that_is_published_in_its_place_makes_up_for_it(self):
+        self.start("hashes")
+        self.take_out("vieja")
+        self.put("hashes", "relevo", 0, 45)
+        self.put("hashes", "nueva", 200, 300)
+        self.assertNotIn("incomplete", self.ok("nueva:licence"))
+        self.assertEqual(self.ch.entries("hashes"), 100)
+
+    def test_the_size_is_still_compared(self):
+        for kind in ("hashes", "ads"):
+            with self.subTest(kind=kind):
+                self.start(kind, 70, 30)
+                self.take_out("vieja")
+                self.put(kind, "nueva", 0, 70)
+                for _ in range(2):
+                    self.assertIn("list %s shrank from" % kind, self.refused("nueva:licence"))
+
+    def test_the_size_is_compared_beside_a_new_source_though_none_is_gone(self):
+        self.start("ads")
+        (self.ch.root / "never-block.txt").write_text("".join("n%d.test\n" % i for i in range(80)), encoding="utf-8")
+        self.put("ads", "nueva", 200, 300)
+        self.assertIn("list ads shrank from", self.refused("nueva:licence"))
+
+    def test_with_nothing_left_the_kind_is_withheld(self):
+        self.start("hashes")
+        self.take_out("vieja")
+        self.take_out("fija")
+        self.put("hashes", "nueva", 0, 100)
+        for _ in range(2):
+            self.assertEqual(self.ok("nueva:licence")["withheld"], ["hashes"])
+            self.assertIn("kind_withheld hashes held=nueva entries=0 floor=1\n", self.ch.res.stdout)
+            self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        self.assertNotIn("withheld", self.ok())
+
+    def test_what_the_one_that_is_gone_corroborated_is_missed_too(self):
+        # «cebo», of phishing, corroborated «vecinal», of malware; the one that stands in its place is held.
+        alarm = {"max_removed_top10k": 10, "max_removed_share": 0.5}
+        self.ch.source("cebo", "phishing", "domains", names("malo", 20))
+        self.ch.source("vecinal", "malware", "domains", names("malo", 20), confidence="community", fp_alarm=alarm)
+        self.ch.source("firme", "malware", "domains", names("peor", 30))
+        self.ok()
+        self.take_out("cebo")
+        self.ch.source("cebo-2", "phishing", "domains", names("malo", 20))
+        for grown in (30, 60):
+            self.ch.download("firme", names("peor", grown))
+            self.assertEqual(self.ok("cebo-2:licence")["incomplete"], ["phishing", "malware"])
+            self.assertEqual(self.ch.entries("malware"), grown)
+            self.assertEqual(self.kept()["malware"]["entries"], 50)
+            self.assertNotIn("held vecinal", self.ch.res.stdout)
+        self.assertNotIn("incomplete", self.ok())
+
+
+class Moved(Days):
+    """A source moved to a kind that is published, and held: that list never had it, and is not held back for it."""
+
+    def test_its_floor_does_not_count_there(self):
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ch.source("propia", "trackers", "domains", names("rastro", 20))
+        for kind in ("phishing", "trackers"):
+            for reason in ("licence", "exclude_unreadable"):
+                with self.subTest(kind=kind, reason=reason):
+                    self.ch.published = None
+                    self.ch.source("movida", "ads", "domains", names("anuncio", 40), min_entries=40)
+                    self.ok()
+                    self.ch.source("movida", kind, "domains", names("anuncio", 40), min_entries=40)
+                    for _ in range(3):
+                        self.assertNotIn("withheld", self.ok("movida:" + reason))
+                        self.assertEqual(self.ch.entries(kind), 20)
+                    self.ok()
+                    self.assertEqual(self.ch.entries(kind), 60)
+                    # From now on it is one of that list.
+                    self.assertEqual(self.ch.build("movida:licence").returncode, 0, self.ch.res.stderr)
+                    self.assertEqual(self.ch.manifest()["withheld"], [kind])
+
+    def test_suspected_it_stops_nothing_beside_another_held_one(self):
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ch.source("movida", "ads", "domains", names("anuncio", 40))
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)))
+        self.ch.source("mucha", "malware", "domains", names("malo", 60))
+        self.ch.source("poca", "malware", "domains", names("peor", 40))
+        self.ok()
+        self.ok("mucha:licence")
+        self.ch.source("movida", "malware", "domains", names("anuncio", 40))
+        self.assertEqual(self.ok("mucha:licence", "movida:exclude_unreadable")["incomplete"], ["malware"])
+        self.ok("mucha:licence")
+        # Published there, it is one of that list, though the last whole day had it not.
+        self.ch.download("poca", names("peor", 20))
+        self.assertIn("suspicious_hold_guts_kind malware",
+                      self.refused("mucha:licence", "movida:exclude_unreadable"))
 
 
 class ReturningSource(Days):
@@ -739,7 +951,7 @@ class IncompleteList(Days):
             self.ch.source("chica-" + kind, kind, "domains", names("peor", 9) + names("libre", 5))
         self.ok()
         self.assertEqual(self.kept()["malware"], {"entries": 99, "only": {"chica-malware": 9, "grande-malware": 90}})
-        self.assertEqual(self.kept()["ads"], {"entries": 99})
+        self.assertEqual(self.kept()["ads"], {"entries": 99, "from": ["chica-ads", "grande-ads"]})
         self.assertNotIn("incomplete", self.ok("chica-malware:licence"))
         # Ads give no alert: the list is published without its source and not marked.
         m = self.ok("grande-malware:licence", "grande-ads:licence")

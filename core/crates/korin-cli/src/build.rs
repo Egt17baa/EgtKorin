@@ -171,7 +171,7 @@ pub struct BuildOutput {
     pub fp: Vec<FpReport>,
     /// Plan 5c Task FP-3: `held <id>` per held source (never its reason: counsel, T-HOLD-RAW), `kind_withheld <kind> held=<ids>
     /// entries=<n> floor=<m>` per withheld kind, `growth-baseline previous|none` when a
-    /// source has a growth alarm, and `whole <kind> entries=<n>[ only=<id>:<n>,...]` per kind with a source and a known
+    /// source has a growth alarm, and `whole <kind> entries=<n>[ only=<id>:<n>,...| from=<id>,...]` per kind with a source and a known
     /// last whole day ([`WholeKind`]). Totals and ids only, never a domain.
     pub holds: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
@@ -2281,7 +2281,7 @@ fn apply_fp(
     today: &str,
     held: &BTreeMap<String, &'static str>,
     baselines: &HashMap<String, usize>,
-    never: &HashSet<String>,
+    unmissed: &HashSet<String>,
 ) -> Result<FpRun, BuildError> {
     // A popularity file given is always checked, with or without lists to filter (review of
     // FP-2, m-4: the control is never skipped).
@@ -2458,7 +2458,7 @@ fn apply_fp(
                 };
                 // What it loses because a source that corroborated it is held says nothing of its
                 // own data: it is not a reason for its alarm.
-                let is_missed = |id: &str| is_held(id) && !never.contains(id);
+                let is_missed = |id: &str| is_held(id) && !unmissed.contains(id);
                 let waived =
                     spec(id).is_some_and(|s| !held_corroborators(s, sources, is_missed).is_empty());
                 let mut keep = Vec::with_capacity(entries.len());
@@ -3411,17 +3411,81 @@ fn out_of_previous(
 /// The sources that no publication has had: with no line in the previous build, or held in it with no
 /// count from before. This last only while its kind has a last whole day, which is printed without
 /// it since its first day: a report without that day cannot tell it from one whose count was lost.
-/// Held, such a source is not missed: it takes nothing from its list nor from what it corroborates.
+/// One of that day that was taken out and is back is none of them. Held, such a source is not missed: it takes nothing from its list nor from what it corroborates
+/// (but for [`Before::has_gone`]).
 fn never_published(specs: &[SourceSpec], build: &PreviousBuild) -> HashSet<String> {
     specs
         .iter()
         .filter(|s| {
-            let whole = |k: &ListKind| s.role == Role::Publish(*k);
+            let Role::Publish(kind) = s.role else {
+                return false;
+            };
+            let whole = build.whole.get(&kind);
+            let was_in = whole
+                .and_then(WholeKind::sources)
+                .is_some_and(|ids| ids.contains(s.id.as_str()));
             build.baseline(&s.id).is_none()
-                && (!build.held.contains(&s.id) || build.whole.keys().any(whole))
+                && !was_in
+                && (!build.held.contains(&s.id) || whole.is_some())
         })
         .map(|s| s.id.clone())
         .collect()
+}
+
+/// The previous publication, asked for the sources each kind had.
+#[derive(Clone, Copy)]
+struct Before<'a> {
+    manifest: &'a Manifest,
+    build: &'a PreviousBuild,
+}
+
+impl<'a> Before<'a> {
+    /// The sources of `kind` on its last whole day; `None` when they are not known. A kind that was
+    /// not published, or only with the project's own list, had none.
+    fn sources(self, kind: ListKind) -> Option<BTreeSet<&'a str>> {
+        if let Some(whole) = self.build.whole.get(&kind) {
+            return whole.sources();
+        }
+        let foreign = self.in_list(kind, |s| !s.url.starts_with(OWN_DATA_URL_PREFIX));
+        (!foreign && !self.manifest.withheld.contains(&kind)).then(BTreeSet::new)
+    }
+
+    /// Whether its list of `kind` names a source that `is` this one.
+    fn in_list(self, kind: ListKind, is: impl Fn(&SourceInfo) -> bool) -> bool {
+        let mut lists = self.manifest.lists.iter().filter(|l| l.kind == kind);
+        lists.any(|l| l.sources.iter().any(&is))
+    }
+
+    /// The sources of the last whole day of `kind` that are no longer of it in `sources.json`.
+    fn gone(self, kind: ListKind, specs: &[SourceSpec]) -> Option<Vec<&'a str>> {
+        let is_there = |id: &str| {
+            let mut specs = specs.iter();
+            specs.any(|s| s.id == id && s.role == Role::Publish(kind))
+        };
+        let ids = self.sources(kind)?;
+        Some(ids.into_iter().filter(|id| !is_there(id)).collect())
+    }
+
+    /// Whether some source of the last whole day of `kind` is gone, or it cannot be told. A new
+    /// source may stand in its place: while that one is held, the day is not a whole one.
+    fn has_gone(self, kind: ListKind, specs: &[SourceSpec]) -> bool {
+        self.gone(kind, specs).is_none_or(|ids| !ids.is_empty())
+    }
+
+    /// Whether `s` was not in yesterday's list of its kind, though it was published or held before:
+    /// it was of another kind, or it had been taken out. Held, it takes nothing from that list.
+    fn joins(self, s: &SourceSpec, kind: ListKind) -> bool {
+        if !self.build.entries.contains_key(&s.id) {
+            return true;
+        }
+        let was_in = |k: ListKind| {
+            self.in_list(k, |i| i.url == s.url)
+                || self
+                    .sources(k)
+                    .is_some_and(|ids| ids.contains(s.id.as_str()))
+        };
+        !was_in(kind) && KINDS.into_iter().any(was_in)
+    }
 }
 
 fn check_previous(
@@ -3501,31 +3565,66 @@ struct WholeKind {
     /// For the kinds of [`marks_incomplete`], the entries of that list that each source gave and
     /// no other one did. `None`: not known.
     only: Option<BTreeMap<String, usize>>,
+    /// For the other kinds, its sources of that day. `None`: not known.
+    from: Option<BTreeSet<String>>,
 }
 
 impl WholeKind {
     /// The report's line, which the next build reads back ([`parse_previous_build`]).
     fn line(&self, kind: ListKind) -> String {
-        let only = self.only.as_ref().map_or_else(String::new, |only| {
+        let sources = if let Some(only) = &self.only {
             let rows: Vec<String> = only.iter().map(|(id, n)| format!("{id}:{n}")).collect();
             format!(" only={}", rows.join(","))
-        });
-        format!("whole {} entries={}{only}", kind_name(kind), self.entries)
+        } else if let Some(from) = &self.from {
+            let ids: Vec<&str> = from.iter().map(String::as_str).collect();
+            format!(" from={}", ids.join(","))
+        } else {
+            String::new()
+        };
+        format!(
+            "whole {} entries={}{sources}",
+            kind_name(kind),
+            self.entries
+        )
+    }
+
+    /// Its sources of that day, when they are known.
+    fn sources(&self) -> Option<BTreeSet<&str>> {
+        match (&self.only, &self.from) {
+            (Some(only), _) => Some(only.keys().map(String::as_str).collect()),
+            (None, Some(from)) => Some(from.iter().map(String::as_str).collect()),
+            (None, None) => None,
+        }
     }
 
     /// What follows `whole <kind> entries=` in [`WholeKind::line`].
     fn parse(rest: &str) -> Option<WholeKind> {
-        let (entries, only) = match rest.split_once(" only=") {
-            Some((entries, only)) => (entries, Some(only)),
+        let (entries, sources) = match rest.split_once(' ') {
+            Some((entries, sources)) => (entries, Some(sources)),
             None => (rest, None),
         };
         let entries: usize = entries.parse().ok().filter(|n| *n > 0)?;
-        let Some(only) = only else {
+        let Some(sources) = sources else {
             return Some(WholeKind {
                 entries,
                 only: None,
+                from: None,
             });
         };
+        if let Some(ids) = sources.strip_prefix("from=") {
+            let mut from = BTreeSet::new();
+            for id in ids.split(',') {
+                if !valid_source_id(id) || !from.insert(id.to_owned()) {
+                    return None;
+                }
+            }
+            return Some(WholeKind {
+                entries,
+                only: None,
+                from: Some(from),
+            });
+        }
+        let only = sources.strip_prefix("only=")?;
         let mut rows = BTreeMap::new();
         for row in only.split(',') {
             let (id, n) = row.split_once(':')?;
@@ -3537,6 +3636,7 @@ impl WholeKind {
         Some(WholeKind {
             entries,
             only: Some(rows),
+            from: None,
         })
     }
 
@@ -3575,9 +3675,10 @@ fn marks_incomplete(kind: ListKind) -> bool {
 /// Whether a list published with `entries` and without the sources `held` is incomplete: two or
 /// more are held, or one that alone gave over one entry in [`INCOMPLETE_ONE_IN`] of the last whole
 /// day, or whose part is not known; or more than one in as many of that day is missing, whatever the
-/// reason, or its sources `lost` as many to rule 6 because of the held one, with its own part added
-/// (another source that grows does not make up for them). With none `held`, a source of another kind is, and only these last
-/// two count.
+/// reason, or as many are `lost`, with the held one's own part: what its sources lost to rule 6
+/// because of the held one, and what one that is gone gave alone (another source that grows does not
+/// make up for them). With none `held`, what is held is a source of another kind, or a new one in the
+/// place of one that is gone, and only these last two count.
 fn is_incomplete(
     kind: ListKind,
     entries: usize,
@@ -3860,8 +3961,8 @@ fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), Bui
 }
 
 /// A kind's own floor (plan 5c Task FP-3): the sum, over every source of the kind in
-/// `sources.json` (held ones too, but for those `left_out`: held and never published), of the larger
-/// of its `min_entries` and `--source-min-entries`.
+/// `sources.json` (held ones too, but for those `left_out`: held, and never published or not of this
+/// kind on its last whole day), of the larger of its `min_entries` and `--source-min-entries`.
 fn own_floor(
     kind: ListKind,
     sources: &[SourceSpec],
@@ -3994,6 +4095,21 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         .as_ref()
         .map(|p| never_published(&sources.sources, p))
         .unwrap_or_default();
+    let before = match (&previous_build, &previous) {
+        (Some(build), Some(manifest)) => Some(Before { manifest, build }),
+        _ => None,
+    };
+    // Of the never published, those with none gone from their kind: held, nobody misses them.
+    let unmissed: HashSet<String> = sources
+        .sources
+        .iter()
+        .filter(|s| never.contains(&s.id))
+        .filter(|s| match (s.role, before) {
+            (Role::Publish(kind), Some(b)) => !b.has_gone(kind, &sources.sources),
+            _ => true,
+        })
+        .map(|s| s.id.clone())
+        .collect();
     // One with no line in the previous build is new today: what is wrong with its data is a mistake
     // of this repository, and it is seen.
     let is_known = |id: &str| {
@@ -4060,7 +4176,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         a.generated_at.get(..10).unwrap_or_default(),
         &holds,
         &baselines,
-        &never,
+        &unmissed,
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
@@ -4131,7 +4247,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     // corroborated: not compared by size.
     let mut permission_held = Vec::new();
     for kind in KINDS {
-        // Its held sources, and apart those that were never published: the list is whole without them.
+        // Its held sources, and apart those that were never published: the list is whole without them
+        // while every source of its last whole day is still there.
         let (held_new, held_here): (Vec<_>, Vec<_>) = sources
             .sources
             .iter()
@@ -4144,14 +4261,16 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         if held_here.is_empty() {
             for s in &sources.sources {
                 if s.role == Role::Publish(kind) {
-                    let held = |id: &str| holds.contains_key(id) && !never.contains(id);
+                    let held = |id: &str| holds.contains_key(id) && !unmissed.contains(id);
                     held_elsewhere.extend(held_corroborators(s, &sources.sources, held));
                 }
             }
             held_elsewhere.sort_unstable();
             held_elsewhere.dedup();
         }
-        let is_whole = held_here.is_empty() && held_elsewhere.is_empty();
+        let is_whole = held_here.is_empty()
+            && held_elsewhere.is_empty()
+            && held_new.iter().all(|(id, _)| unmissed.contains(*id));
         let input = inputs.remove(&kind);
         let given = input.is_some();
         // What only each source gives, for the days one is held.
@@ -4159,6 +4278,13 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .as_ref()
             .filter(|_| is_whole && marks_incomplete(kind))
             .map(|i| sole_entries(kind, i, &protected, &allowed));
+        let from: BTreeSet<String> = sources
+            .sources
+            .iter()
+            .filter(|s| s.role == Role::Publish(kind) && !holds.contains_key(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        let from = (!marks_incomplete(kind) && !from.is_empty()).then_some(from);
         // A held source may leave nothing to build.
         let nothing_read = input.as_ref().is_some_and(input_is_empty);
         let some_held = !(held_here.is_empty() && held_new.is_empty());
@@ -4185,6 +4311,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                         let whole = WholeKind {
                             entries: b.report.entries,
                             only,
+                            from,
                         };
                         whole_lines.push(whole.line(kind));
                     }
@@ -4204,8 +4331,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             }
             continue;
         }
-        // While a source of the kind, or one that corroborated it, is held, its last whole day is
-        // kept as it was: today's list says nothing of a whole one.
+        // While a source of the kind, or one that corroborated it, or a new one in the place of
+        // either, is held, its last whole day is kept as it was: today's list says nothing of a whole one.
         let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
         whole_lines.extend(whole.map(|w| w.line(kind)));
         // What its sources lost to rule 6 today because of a held one.
@@ -4216,6 +4343,26 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .filter_map(|s| fp_run.runs.get(&s.id))
             .map(|r| r.uncorroborated)
             .sum();
+        // And what those that are gone gave alone, but for what new ones may give in their place.
+        let gone: usize = before
+            .and_then(|b| b.gone(kind, &sources.sources))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| whole?.only.as_ref()?.get(*id))
+            .sum();
+        let was_in = |id: &str| {
+            let ids = before.and_then(|b| b.sources(kind));
+            ids.is_none_or(|ids| ids.contains(id))
+        };
+        let joined: usize = sources
+            .sources
+            .iter()
+            .filter(|s| s.role == Role::Publish(kind) && !holds.contains_key(&s.id))
+            .filter(|s| !was_in(&s.id))
+            .filter_map(|s| source_reports.iter().find(|r| r.id == s.id))
+            .map(|r| r.entries)
+            .sum();
+        let lost = lost.saturating_add(gone.saturating_sub(joined));
         if held_here.is_empty() {
             match b {
                 Some(b) => {
@@ -4223,10 +4370,18 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                         incomplete.push(kind);
                     }
                     built.push(b);
-                    permission_held.push(kind);
+                    // Taking a source out is a change of ours: the size is still compared.
+                    if held_elsewhere.iter().any(|id| !never.contains(*id)) {
+                        permission_held.push(kind);
+                    }
                 }
                 None => {
-                    let ids: Vec<_> = held_elsewhere.iter().map(|id| (*id, "")).collect();
+                    let ids: BTreeSet<_> = held_elsewhere
+                        .iter()
+                        .copied()
+                        .chain(held_new.iter().map(|(id, _)| *id))
+                        .collect();
+                    let ids: Vec<_> = ids.into_iter().map(|id| (id, "")).collect();
                     hold_lines.push(withheld_line(kind, &ids, 0, 1));
                     withheld.push(kind);
                 }
@@ -4239,9 +4394,14 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         // lists), and under it the kind is withheld (named in the manifest). Held on suspicion,
         // half of its last whole day counts too, and under it the build fails.
         // A source that was already out of the previous publication takes nothing from the list
-        // people have: suspected today, it is as one held for permission.
+        // people have: suspected today, it is as one held for permission. Nor does one of another
+        // kind until today.
+        let joins = |id: &str| {
+            let spec = sources.sources.iter().find(|s| s.id == id);
+            before.zip(spec).is_some_and(|(b, s)| b.joins(s, kind))
+        };
         let class = |id: &str, reason: &str| {
-            if out_before.contains(id) {
+            if out_before.contains(id) || joins(id) {
                 HoldClass::Permission
             } else {
                 hold_class(reason)
@@ -4252,8 +4412,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .any(|(id, r)| class(id, r) == HoldClass::Suspicion);
         let entries = b.as_ref().map_or(0, |b| b.report.entries);
         let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries, |id| {
-            holds.contains_key(id) && never.contains(id)
-        });
+            holds.contains_key(id) && (never.contains(id) || !was_in(id))
+        })
+        .max(1);
         if suspicion {
             floor = floor.max(floor_by_ratio(whole, a.min_ratio));
         }
@@ -4424,14 +4585,19 @@ mod tests {
     fn previous_build_lines_are_read_strictly() {
         let good = "source a entries=3 skipped=0\nheld b\nheld-baseline b entries=60\nheld c\n\
                     kind_withheld ads held=b entries=0 floor=1\nwhole ads entries=9\n\
-                    whole hashes entries=9 only=a:3,b:0\nwhole futuro entries=1\n";
+                    whole hashes entries=9 only=a:3,b:0\nwhole futuro entries=1\n\
+                    whole hosting entries=4 from=a,b\n";
         fuzz_parsers(good.as_bytes());
         let p = parse_previous_build(good).unwrap();
         assert_eq!(
             ["a", "b", "c", "d"].map(|id| p.baseline(id)),
             [Some(3), Some(60), None, None]
         );
-        assert_eq!(p.whole.len(), 2);
+        assert_eq!(p.whole.len(), 3);
+        assert_eq!(
+            p.whole[&ListKind::Hosting].line(ListKind::Hosting),
+            "whole hosting entries=4 from=a,b"
+        );
         assert_eq!(
             p.whole[&ListKind::Hashes].line(ListKind::Hashes),
             "whole hashes entries=9 only=a:3,b:0"
@@ -4456,6 +4622,10 @@ mod tests {
             "whole hashes entries=9 only=a:1,a:1",
             "whole hashes entries=9 only=A:1",
             "whole hashes entries=9 x",
+            "whole hashes entries=9 from=",
+            "whole hashes entries=9 from=a:1",
+            "whole hashes entries=9 from=a,a",
+            "whole hashes entries=9 only=a:1 from=a",
             "whole hashes entries=9\nwhole hashes entries=9",
         ] {
             assert!(parse_previous_build(bad).is_err(), "{bad}");
@@ -4773,7 +4943,8 @@ mod tests {
             parse_previous_build(t).is_ok_and(|p| {
                 p.held_baselines.len() == 1
                     && p.whole.values().any(|w| w.only.is_some())
-                    && p.whole.values().any(|w| w.only.is_none())
+                    && p.whole.values().any(|w| w.from.is_some())
+                    && p.whole.values().any(|w| w.sources().is_none())
             })
         }));
         assert!(texts.iter().any(|t| {
