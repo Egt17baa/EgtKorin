@@ -114,6 +114,22 @@ class SourcesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pp.stamp(REPORT + bad, MANIFEST)
 
+    def test_the_held_sources_and_the_last_whole_days_go_to_the_next_build(self):
+        # Only build.out is bound to the manifest: source-counts.json may be missing or old.
+        kept = ["held c", "held-baseline c entries=60", "held d", "whole ads entries=9",
+                "whole hashes entries=9 only=a:3,c:0"]
+        report = REPORT + "\n".join(["fp a rule=1 removed=2"] + kept + ["growth-baseline none", "publishable true"]) + "\n"
+        lines, reason = pp.check_sources(pp.stamp(report, MANIFEST), MANIFEST)
+        self.assertIsNone(reason)
+        self.assertEqual(lines.split("\n")[1:], REPORT.split("\n")[1:3] + kept + [""])
+        for bad in ("held", "held C", "held c:licence", "held-baseline c", "held-baseline c entries=-1", "whole",
+                    "whole ads", "whole ads entries=0", "whole ads entries=9 only=", "whole ads entries=9 only=a",
+                    "whole ads entries=9 x"):
+            with self.assertRaises(ValueError, msg=bad):
+                pp.stamp(REPORT + bad + "\n", MANIFEST)
+            header = pp.stamp(REPORT, MANIFEST)
+            self.assertIsNone(pp.check_sources(header + bad + "\n", MANIFEST)[0], bad)
+
     def test_stamp_refuses_what_check_sources_would_reject(self):
         # Re-review 3 n1: fail before signing, not at publish.
         with self.assertRaises(ValueError):

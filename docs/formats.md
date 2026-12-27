@@ -1916,18 +1916,20 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     `manifest-sha256 <hex>` (SHA-256 en minúsculas de los bytes del `manifest.json` que escribió; la
     pone `scripts/plan_publish.py stamp`) y después su salida estándar (sus líneas
     `source <id> entries=<n> skipped=<m>`, con ` filtered=<k>` al final en una fuente `adblock` o `suricata-et`, que
-    se comprueba y no se usa; las demás se ignoran; una línea `source` mal formada o un
-    `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
+    se comprueba y no se usa, y sus líneas `held`, `held-baseline` y `whole`, que `plan_publish.py sources` le pasa
+    también; las demás se ignoran; una línea de estas mal formada o repetida es error 1, y `plan_publish.py stamp` la
+    rechaza antes de firmar). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
-    es un cambio revisado. Una fuente que el manifiesto anterior **no** nombra (por su `url` y su nombre) estaba
-    retenida, o lo estaba su tipo: al volver se compara con el recuento que `--previous-counts` le conserva de antes
-    de la retención, con la misma proporción; sin ese recuento es nueva. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
+    es un cambio revisado. Una fuente que aquella compilación **retuvo** (`held <id>`) se compara al volver, con la
+    misma proporción, con el recuento de antes de la retención que lleva su línea `held-baseline`, nunca con uno leído
+    mientras estaba retenida; sin esa línea es nueva. Todo sale de ese fichero, atado al manifiesto: que falte
+    `source-counts.json`, o sea de otro día, no cambia nada de esto. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
     si falta uno de los dos, error 1): el flujo de publicación guarda el `build.out` de cada compilación
     publicada y lo pasa a la siguiente. Falla con 2 un fichero cuya primera línea no es
     `manifest-sha256 <hex>` o cuyo hash no es el de los bytes del fichero de `--previous` (un `build.out`
     antiguo o de otra compilación nunca sirve de referencia), uno sin ninguna línea `source` (vacío o truncado) y uno al que le falta la línea
     de una fuente que el manifiesto de `--previous` nombra (por su `url`; si varias fuentes comparten la
-    `url`, cada una necesita su línea: revisión N6) y que `sources.json` aún tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
+    `url`, cada una necesita su línea, salvo la que aquella compilación retuvo: revisión N6) y que `sources.json` aún tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
     silencio: con un recuento anterior se usa siempre la proporción, y `--source-min-entries` solo
     es el suelo de una fuente nueva o de la primera compilación.
   - `--source-min-entries`: mínimo de entradas válidas de cada fuente publicada.
@@ -2097,7 +2099,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     específica (un subdominio) de cualquier fuente se queda, y el fichero nunca toca los tipos de peligro ni los de
     precaución. Si en un tipo quita más del 0,5 % de las entradas de sus fuentes (antes de deduplicar), la
     compilación falla con 2 (`ads_trackers_exceptions`, solo totales) y no publica nada. Cuentan todas las fuentes
-    del tipo: una retenida, con sus entradas de la publicación anterior (`--previous-counts`, las de su
+    del tipo: una retenida, con sus entradas de la publicación anterior (las de su
     `held-baseline`) o, si no las hay, con su `min_entries`. Sin ninguna de las dos cuenta cero, así que el tope
     es más estrecho, nunca más ancho. La puerta de salida
     (`cross_check_sources.py gate --ads-trackers-exceptions`) falla si un nombre del fichero es una entrada de
@@ -2196,10 +2198,12 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
   `sources.json`) y, en `phishing`, `malware` y `hashes`, ` only=<id>:<n>,…`: de las entradas de la lista final (tras el
   control de falsos positivos, nunca bloquear y `--hashes-allow`), cuántas da cada fuente y ninguna otra.
-  `publish_lists.py` lo guarda en el primer nivel de `source-counts.json`:
-  `"whole": {"<kind>": {"entries": <n>, "only": {"<id>": <n>}}}`. Mientras haya una fuente del tipo retenida, la compilación repite el de
-  `--previous-counts` sin cambiarlo: una lista nunca se compara con otra a la que ya le faltaba una fuente. Sin ese
-  registro, o si está mal formado, el suelo es solo el propio.
+  Mientras haya una fuente del tipo retenida, la compilación repite sin cambiarla la línea del `build.out` anterior
+  (`--previous-sources`): una lista nunca se compara con otra a la que ya le faltaba una fuente. No se lee de
+  `source-counts.json`, que puede faltar o ser de otro día. Sin esa línea, el suelo es solo el propio.
+  **La primera publicación con un `build.out` anterior sin líneas `whole`** funciona: sin nada retenido es como
+  siempre y las escribe; con una fuente retenida ese día, la conserva con su recuento de la línea `source`, y una lista
+  de `phishing`, `malware` o `hashes` sale marcada (no se sabe cuánto daba) hasta que se compile entera.
 
   > These counts say how much each source added to the last complete list. They are not an assessment of any source.
 - **Lista incompleta** (`incomplete` del manifiesto): un tipo `phishing`, `malware` o `hashes` que se publica con
@@ -2208,7 +2212,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     (`only × 10 > entries`, en enteros; una de cada 10 justa no se marca). Es una constante de la compilación, no una
     opción;
   - hay dos o más fuentes del tipo retenidas a la vez;
-  - no se sabe cuánto daba: no hay `whole` del tipo, o no lleva `only` o está mal formado, o la fuente no estaba ese
+  - no se sabe cuánto daba: no hay `whole` del tipo, o no lleva `only`, o la fuente no estaba ese
     día, o alguna de las que estaban ya no está en `sources.json`;
   - quedan menos de `--min-ratio` × las entradas de su último día entero.
 
@@ -2220,7 +2224,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   dice (`growth-baseline none`; con él, `growth-baseline previous`). Un grupo con alguna fuente sin recuento
   anterior solo se compara con el tope, y la salida lo dice (`growth-baseline partial <grupo>`). Una fuente **retenida** (por cualquier motivo) conserva su base
   anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
-  entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
+  entries=<n>` con el que tenía antes de la retención en el `build.out` anterior (en una compilación sin `--previous`, el
+  de `--previous-counts`), y `publish_lists.py` escribe ese en `source-counts.json`
   (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente, y al volver se compara con ese recuento («Límites por fuente»).
 - **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73). Una línea
   de `data/falsos-positivos.txt` vale contra **toda** fuente, presente o futura, y **no caduca**. Si una fuente de
@@ -2372,9 +2377,6 @@ nombres vueltos a listar y la relación mensual: un valor ausente o fuera de esa
 recuentos», nunca silencio) y la compilación siguiente (`--previous-counts`, para arrastrar
 `retirada_relisted_since`). Nunca llevan un nombre, una referencia `retirada:` ni el motivo de una línea. Un
 `entries-<kind>.txt` suelto en `--dir` nunca se sube.
-
-`source-counts.json` lleva también en su primer nivel `whole`, las líneas `whole` de `build.out` («Último día
-entero», arriba), si hay alguna.
 
 **Licencia de cada lista** (Plan 5c, tarea 13; dictamen del 2026-12-11, no publicado; `docs/legal/fuentes-de-datos.md`
 §10.8). `output_licence` la calcula con las licencias de las fuentes de la lista en el manifiesto: solo permisivas

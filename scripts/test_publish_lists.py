@@ -918,21 +918,6 @@ class PublishTests(unittest.TestCase):
             self.assertNotIn("published incomplete", pl.release_notes("o/r", dict(doc, incomplete=bad), b""))
         self.assertNotIn("published incomplete", pl.release_notes("o/r", dict(doc, incomplete=[]), b"held s-uno\n"))
 
-    def test_source_counts_keep_the_last_whole_day_of_each_kind(self):
-        (self.dir / "upstream.json").write_text(UPSTREAM_DOC, encoding="utf-8")
-        doc = json.loads((self.dir / "manifest.json").read_bytes())
-
-        def whole(*lines):
-            text = "".join(line + "\n" for line in lines) + REPORT
-            return json.loads(pl.load_source_counts(self.dir, doc, text.encode())).get("whole")
-
-        self.assertEqual(whole("whole ads entries=12", "whole hashes entries=9 only=s-dos:0,s-uno:7"),
-                         {"ads": {"entries": 12}, "hashes": {"entries": 9, "only": {"s-dos": 0, "s-uno": 7}}})
-        self.assertIsNone(whole())
-        for bad in ("whole hashes entries=0", "whole hashes entries=9 only=", "whole hashes entries=9 only=s-uno",
-                    "whole hashes entries=9 only=s-uno:-1", " whole hashes entries=9", "whole hashes entries=9 x"):
-            self.assertIsNone(whole(bad), bad)
-
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
         # Plan 5c Task FP-3, with counsel's texts: every held source and every withheld kind is
         # named with the same neutral text whatever the reason (T-HOLD-1, T-HOLD-3, T-WITHHELD-1), then T-HOLD-2

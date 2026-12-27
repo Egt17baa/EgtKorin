@@ -6406,24 +6406,22 @@ fn build_adblock_filtered_rules_stay_out_of_the_skipped_ratio() {
     );
 }
 
-/// The next day's build of a published one, as the publication hands it over: `--previous-sources` holds only
-/// the header and the `source` lines (what `plan_publish.py sources` writes), and the kept counts come in
-/// `--previous-counts`.
-fn build_with_kept_counts(
+/// The next day's build of a published one, whose `whole` lines are changed for `whole`.
+fn build_after(
     f: &BuildFixture,
     manifest: &std::path::Path,
-    counts: &str,
+    whole: &str,
     extra: &[&str],
 ) -> std::process::Output {
-    let kept: String = std::fs::read_to_string(f.dir.join("prev-build.out"))
+    let mut kept: String = std::fs::read_to_string(f.dir.join("prev-build.out"))
         .unwrap()
         .lines()
-        .filter(|l| l.starts_with("manifest-sha256 ") || l.starts_with("source "))
+        .filter(|l| !l.starts_with("whole "))
         .flat_map(|l| [l, "\n"])
         .collect();
-    let (sources, counts_file) = (f.dir.join("sources.txt"), f.dir.join("kept-counts.json"));
+    kept.push_str(whole);
+    let sources = f.dir.join("sources.txt");
     std::fs::write(&sources, kept).unwrap();
-    std::fs::write(&counts_file, counts).unwrap();
     let out2 = f.dir.join("out2");
     let _ = std::fs::remove_dir_all(&out2);
     let mut args = vec![
@@ -6433,8 +6431,6 @@ fn build_with_kept_counts(
         manifest.to_str().unwrap(),
         "--previous-sources",
         sources.to_str().unwrap(),
-        "--previous-counts",
-        counts_file.to_str().unwrap(),
     ];
     args.extend(extra);
     f.run_into(&out2, &args)
@@ -6450,39 +6446,24 @@ fn two_hash_sources(name: &str, big: usize, small: usize) -> BuildFixture {
 }
 
 #[test]
-fn a_malformed_whole_count_is_none_and_never_an_error() {
-    let f = two_hash_sources("whole-malformed", 8, 2);
+fn the_last_whole_day_is_read_from_the_previous_build() {
+    let f = two_hash_sources("whole-previous", 8, 2);
     let (prev, _) = publish_first(&f, &assert_ok(&f.run(&[])));
-    let day = |counts: &str| {
-        let r = build_with_kept_counts(
-            &f,
-            &prev,
-            counts,
-            &["--hold", "grande:exclude_unreadable", "--min-ratio", "0.1"],
-        );
+    let day = |whole: &str| {
+        let args = ["--hold", "grande:exclude_unreadable", "--min-ratio", "0.1"];
+        let r = build_after(&f, &prev, whole, &args);
         let out = String::from_utf8(r.stdout).unwrap();
         (r.status.code(), out.contains("whole hashes "))
     };
-    let hashes =
-        |row: &str| format!(r#"{{"version":1,"sources":{{}},"whole":{{"hashes":{row}}}}}"#);
     // The 2 left are under a tenth of 21, over a tenth of 20: the last whole day is what counts.
-    assert_eq!(day(&hashes(r#"{"entries":21}"#)), (Some(2), false));
-    assert_eq!(day(&hashes(r#"{"entries":20}"#)), (Some(0), true));
-    for bad in [
-        r#"{"version":1,"sources":{}}"#.to_owned(),
-        r#"{"version":1,"sources":{},"whole":[]}"#.to_owned(),
-        r#"{"version":1,"sources":{},"whole":{"otro":{"entries":21}}}"#.to_owned(),
-        r#"{"version":2,"sources":{},"whole":{"hashes":{"entries":21}}}"#.to_owned(),
-        "no es json".to_owned(),
-        hashes("21"),
-        hashes("{}"),
-        hashes(r#"{"entries":0}"#),
-        hashes(r#"{"entries":-1}"#),
-        hashes(r#"{"entries":"21"}"#),
-    ] {
-        // Only its own floor is left, and no whole day is made up.
-        assert_eq!(day(&bad), (Some(0), false), "{bad}");
+    assert_eq!(day("whole hashes entries=21\n"), (Some(2), false));
+    assert_eq!(day("whole hashes entries=20\n"), (Some(0), true));
+    // Without it, or for a kind of another version, only its own floor is left and no whole day is made up.
+    for none in ["", "whole otro entries=21\n"] {
+        assert_eq!(day(none), (Some(0), false), "{none}");
     }
+    // A malformed one is never taken for none.
+    assert_eq!(day("whole hashes entries=0\n").0, Some(1));
 }
 
 /// `lists build` writes only names it knows: one this version would drop is not signed.

@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """A source held for several days, end to end: `korin lists build` with the two files the publication really hands from
 one day to the next, the --previous-sources file of `plan_publish.py sources` and the source-counts.json of
-publish_lists.py. One held source never stops the other lists. Made-up sources and numbers; no network."""
+publish_lists.py. One held source never stops the other lists, and none comes back short as if it were whole, with or
+without source-counts.json. Made-up sources and numbers; no network."""
 import hashlib
 import json
 import os
@@ -58,6 +59,7 @@ class Channel:
     def __init__(self, root):
         self.root = Path(root)
         self.sources, self.day, self.published = [], 0, None
+        self.counts = self.root / "source-counts.json"
         (self.root / "downloads").mkdir()
         (self.root / "own").mkdir()
         for name, text in FILES.items():
@@ -94,8 +96,9 @@ class Channel:
             args += ["--hold", h]
         if self.published:
             p = self.published
-            args += ["--previous", p / "manifest.json", "--previous-dir", p, "--previous-sources", r / "sources.txt",
-                     "--previous-counts", r / "source-counts.json"]
+            args += ["--previous", p / "manifest.json", "--previous-dir", p, "--previous-sources", r / "sources.txt"]
+            if self.counts.exists():  # lists.yml goes on without it when it cannot be downloaded.
+                args += ["--previous-counts", self.counts]
         self.res = subprocess.run([str(a) for a in args], capture_output=True, text=True)
         return self.res
 
@@ -113,7 +116,7 @@ class Channel:
             "version": 1, "upstream_changed_at": {s["id"]: "2026-01-01" for s in dated},
             "url": {s["id"]: s["url"] for s in dated}}), encoding="utf-8")
         counts = pl.load_source_counts(out, self.manifest(), (out / "build.out").read_bytes())
-        (r / "source-counts.json").write_bytes(counts)
+        self.counts.write_bytes(counts)
         self.published = out
 
     def manifest(self):
@@ -156,7 +159,16 @@ class Days(unittest.TestCase):
         self.assertEqual(self.ch.entries("hashes"), 100)
 
     def kept(self):
-        return json.loads((self.ch.root / "source-counts.json").read_bytes())["whole"]
+        """The `whole` lines that the day's publication hands to the next one."""
+        out = {}
+        for line in (self.ch.root / "sources.txt").read_text(encoding="utf-8").splitlines():
+            if line.startswith("whole "):
+                kind, entries, *only = line.split(" ")[1:]
+                out[kind] = {"entries": int(entries[len("entries="):])}
+                if only:
+                    pairs = (p.split(":") for p in only[0][len("only="):].split(","))
+                    out[kind]["only"] = {sid: int(n) for sid, n in pairs}
+        return out
 
 
 class HeldSource(Days):
@@ -279,6 +291,92 @@ class ReturningSource(Days):
         self.ok("grande:licence")
 
 
+class CountsFile(Days):
+    """source-counts.json missing or old on any day changes neither the mark nor what a source is compared with."""
+
+    DAYS = 4  # The source is held on days 2 and 3 and returns on day 4.
+
+    def life(self, lost):
+        """The four days, without the file on the `lost` ones; then the source returns with one entry of 60."""
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)))
+        self.ch.download("grande", hashes((0, 60)))
+        self.ch.published = None
+        self.ok()
+        for day in range(2, self.DAYS + 1):
+            if day in lost:
+                self.ch.counts.unlink()
+            if day < self.DAYS:
+                self.assertEqual(self.ok("grande:licence")["incomplete"], ["hashes"], lost)
+                self.assertIn("held-baseline grande entries=60\n", self.ch.res.stdout, lost)
+                self.assertEqual(self.kept()["hashes"], {"entries": 100, "only": {"chica": 40, "grande": 60}}, lost)
+        self.ch.download("grande", hashes((0, 1)))
+        self.short(lost)
+
+    def short(self, why):
+        """A day with a source that comes back short: it is refused, never a whole list."""
+        self.assertIn("source grande shrank from 60 to 1", self.refused(), why)
+
+    def test_missing_on_any_day_a_short_source_never_passes_as_whole(self):
+        for lost in ((), (2,), (3,), (4,), (2, 3, 4)):
+            with self.subTest(lost=lost):
+                self.life(lost)
+
+    def test_old_counts_never_take_the_mark_away(self):
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 10)))
+        self.ch.source("chica", "hashes", "hashes", hashes((100, 200)))
+        self.ok()
+        old = self.ch.counts.read_bytes()
+        self.ch.download("grande", hashes((0, 90)))
+        self.ok()
+        self.ch.counts.write_bytes(old)
+        self.assertEqual(self.ok("grande:licence")["incomplete"], ["hashes"])
+        self.assertIn("held-baseline grande entries=90\n", self.ch.res.stdout)
+
+    def test_a_source_held_for_growth_returns_at_its_size_without_the_file(self):
+        self.ch.source("subida", "ads", "domains", names("anuncio", 40),
+                       growth_alarm={"group": "subida", "max_entries": 300, "max_growth": 0.5})
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ok()
+        self.ch.download("subida", names("anuncio", 400))
+        self.ok()
+        self.assertIn("held subida\n", self.ch.res.stdout)
+        self.ch.download("subida", names("anuncio", 40))
+        self.ch.counts.unlink()
+        self.ok()
+        self.assertEqual(self.ch.entries("ads"), 100)
+
+    def test_two_sources_with_one_url_and_one_of_them_held(self):
+        url = "https://listas.example/comun"
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)), url=url)
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)), url=url)
+        self.ok()
+        for _ in range(3):
+            self.ok("grande:licence")
+        self.ok()
+
+    def test_the_first_publication_after_a_report_without_these_lines(self):
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 96)))
+        self.ch.source("chica", "hashes", "hashes", hashes((96, 100)))
+        path = self.ch.root / "sources.txt"
+
+        def old():
+            self.ok()
+            path.write_text("".join(l for l in path.read_text(encoding="utf-8").splitlines(True)
+                                    if l.startswith(("manifest-sha256 ", "source "))), encoding="utf-8")
+        # Nothing held: as always, and the lines are there from that day on.
+        old()
+        self.assertNotIn("incomplete", self.ok())
+        self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        # A source held that very day: its count is known, its part is not, so the list is marked until it returns.
+        old()
+        for _ in range(2):
+            self.assertEqual(self.ok("chica:licence")["incomplete"], ["hashes"])
+            self.assertIn("held-baseline chica entries=4\n", self.ch.res.stdout)
+        self.assertNotIn("incomplete", self.ok())
+        self.assertNotIn("incomplete", self.ok("chica:licence"))
+
+
 class IncompleteList(Days):
     """A list of danger published without a source that gave more than a tenth of it says so in the manifest."""
 
@@ -326,17 +424,17 @@ class IncompleteList(Days):
 
     def test_an_unknown_weight_is_marked(self):
         self.hashes_of([(0, 98)], [(99, 100)])
-        path = self.ch.root / "source-counts.json"
-        whole = json.loads(path.read_bytes())
-        for bad in (None, {"entries": 99}, {"entries": 99, "only": {"grande": 98}},
-                    {"entries": 99, "only": {}}, {"entries": 99, "only": {"chica": "1", "grande": 98}},
-                    # A source of that day that is no longer configured: the share of the others is another.
-                    {"entries": 99, "only": {"chica": 1, "grande": 48, "antigua": 50}}):
-            doc = dict(whole, whole={"hashes": bad} if bad else {})
-            path.write_text(json.dumps(doc), encoding="utf-8")
+        path = self.ch.root / "sources.txt"
+        text = path.read_text(encoding="utf-8")
+        line = "whole hashes entries=99 only=chica:1,grande:98\n"
+        self.assertIn(line, text)
+        for other in ("", "whole hashes entries=99\n", "whole hashes entries=99 only=grande:98\n",
+                      # A source of that day that is no longer configured: the share of the others is another.
+                      "whole hashes entries=99 only=antigua:50,chica:1,grande:48\n"):
+            path.write_text(text.replace(line, other), encoding="utf-8")
             self.assertEqual(self.ch.build("chica:licence").returncode, 0, self.ch.res.stderr)
-            self.assertEqual(self.ch.manifest().get("incomplete"), ["hashes"], bad)
-        path.write_text(json.dumps(whole), encoding="utf-8")
+            self.assertEqual(self.ch.manifest().get("incomplete"), ["hashes"], other)
+        path.write_text(text, encoding="utf-8")
         self.assertNotIn("incomplete", self.ok("chica:licence"))
 
     def test_a_source_added_while_another_is_held(self):

@@ -1,0 +1,9 @@
+hashes entries=90 skipped=0 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=2892
+source fuente-a entries=90 skipped=0
+source fuente-c entries=40 skipped=2 filtered=3
+held fuente-b
+held-baseline fuente-b entries=12
+whole ads entries=40
+whole hashes entries=100 only=fuente-a:88,fuente-b:10
+growth-baseline previous
+publishable true

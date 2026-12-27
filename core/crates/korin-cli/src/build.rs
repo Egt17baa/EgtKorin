@@ -893,9 +893,6 @@ fn non_empty_str<'a>(
     }
 }
 
-/// `https://` (lower case), a non-empty authority without userinfo, and no
-/// whitespace or control character anywhere. The fetcher does the real
-/// request; this only rejects obviously malformed configuration.
 /// `[a-z0-9-]{1,32}`: the id of a source, or the name of a `growth_alarm` group.
 fn valid_source_id(id: &str) -> bool {
     (1..=32).contains(&id.len())
@@ -904,6 +901,9 @@ fn valid_source_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// `https://` (lower case), a non-empty authority without userinfo, and no
+/// whitespace or control character anywhere. The fetcher does the real
+/// request; this only rejects obviously malformed configuration.
 fn valid_https_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
@@ -2250,7 +2250,7 @@ fn apply_fp(
     popularity: &PopularityArg,
     today: &str,
     held: &BTreeMap<String, &'static str>,
-    previous_counts: Option<&HashMap<String, usize>>,
+    baselines: &HashMap<String, usize>,
 ) -> Result<FpRun, BuildError> {
     // A popularity file given is always checked, with or without lists to filter (review of
     // FP-2, m-4: the control is never skipped).
@@ -2496,10 +2496,7 @@ fn apply_fp(
             .iter()
             .filter(|s| matches!(s.role, Role::Publish(k) if kind_name(k) == kind))
             .filter(|s| held.contains_key(&s.id) || holds.contains_key(&s.id))
-            .filter_map(|s| {
-                let previous = previous_counts.and_then(|counts| counts.get(&s.id));
-                previous.copied().or(s.min_entries)
-            })
+            .filter_map(|s| baselines.get(&s.id).copied().or(s.min_entries))
             .fold(0usize, usize::saturating_add)
     };
     for (kind, (removed, read)) in &exceptions {
@@ -3057,15 +3054,38 @@ fn read_previous(path: &Path) -> Result<(Manifest, String), BuildError> {
 /// manifest that build wrote (review N2).
 const BUILD_OUT_HEADER: &str = "manifest-sha256 ";
 
-/// The valid entries of each source in a previous build's `build.out`: its
+/// What the previous build said of its sources and lists: read from its `build.out`, which is bound
+/// to the previous manifest, and from no other file. A lost or old `source-counts.json` never makes
+/// a source that comes back short look whole.
+#[derive(Debug, Default)]
+struct PreviousBuild {
+    /// The valid entries of each source it read (`source` lines).
+    entries: HashMap<String, usize>,
+    /// The sources it held (`held` lines).
+    held: HashSet<String>,
+    /// The count each held source had before its hold (`held-baseline` lines).
+    held_baselines: HashMap<String, usize>,
+    /// Each kind on the last day it was built with none of its sources held (`whole` lines).
+    whole: HashMap<ListKind, WholeKind>,
+}
+
+impl PreviousBuild {
+    /// The count source `id` is compared with today, and keeps while it is held. A held source has
+    /// the one from before its hold, never one read while it was held; without it, it is new.
+    fn baseline(&self, id: &str) -> Option<usize> {
+        if self.held.contains(id) {
+            self.held_baselines.get(id).copied()
+        } else {
+            self.entries.get(id).copied()
+        }
+    }
+}
+
+/// A previous build's `build.out`: its
 /// first line binds it to the manifest whose SHA-256 is `manifest_sha`
 /// (review N2: a stale or foreign file is never a baseline), then the
-/// build's stdout (its `source <id> entries=<n> skipped=<m>` lines; other
-/// lines are ignored).
-fn read_previous_sources(
-    path: &Path,
-    manifest_sha: &str,
-) -> Result<HashMap<String, usize>, BuildError> {
+/// build's stdout ([`parse_previous_build`]).
+fn read_previous_sources(path: &Path, manifest_sha: &str) -> Result<PreviousBuild, BuildError> {
     let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
         .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
     let first = text.split('\n').next().unwrap_or_default();
@@ -3081,10 +3101,40 @@ fn read_previous_sources(
             path.display()
         )));
     }
-    parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
+    parse_previous_build(&text).map_err(|e| input(format!("{}: {e}", path.display())))
 }
 
-/// The source lines of a build's stdout (see [`read_previous_sources`]).
+/// The lines of a build's stdout about its sources and its whole lists; any other is ignored. A
+/// malformed or repeated one is an error: `plan_publish.py stamp` refuses it before it is published.
+fn parse_previous_build(text: &str) -> Result<PreviousBuild, String> {
+    let mut out = PreviousBuild {
+        entries: parse_previous_sources(text)?,
+        ..PreviousBuild::default()
+    };
+    for line in text.lines() {
+        let bad = || format!("invalid or repeated line {line:?}");
+        let new = if let Some(id) = line.strip_prefix("held ") {
+            valid_source_id(id) && out.held.insert(id.to_owned())
+        } else if let Some(rest) = line.strip_prefix("held-baseline ") {
+            let (id, n) = rest.split_once(" entries=").ok_or_else(bad)?;
+            let n = n.parse().map_err(|_| bad())?;
+            valid_source_id(id) && out.held_baselines.insert(id.to_owned(), n).is_none()
+        } else if let Some(rest) = line.strip_prefix("whole ") {
+            let (kind, rest) = rest.split_once(" entries=").ok_or_else(bad)?;
+            let whole = WholeKind::parse(rest).ok_or_else(bad)?;
+            // A kind this version does not know has no list here.
+            parse_kind(kind).is_none_or(|k| out.whole.insert(k, whole).is_none())
+        } else {
+            true
+        };
+        if !new {
+            return Err(bad());
+        }
+    }
+    Ok(out)
+}
+
+/// The source lines of a build's stdout.
 fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> {
     let mut out = HashMap::new();
     for line in text.lines().filter(|l| l.starts_with("source ")) {
@@ -3122,20 +3172,28 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
     Ok(out)
 }
 
-/// The readers of the previous `source-counts.json`, whose values go back into the build's report.
+/// The readers of what the previous publication left: its report, some of whose values go back into
+/// today's, and its `source-counts.json`.
 #[cfg_attr(not(test), allow(dead_code))]
-fn fuzz_previous_counts(data: &[u8]) {
+fn fuzz_previous(data: &[u8]) {
     let _ = parse_previous_retirada(data);
-    for (kind, whole) in parse_previous_counts(data).unwrap_or_default().whole {
+    let _ = parse_previous_counts(data);
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    let Ok(build) = parse_previous_build(text) else {
+        return;
+    };
+    for id in build.held.iter().chain(build.held_baselines.keys()) {
+        assert!(valid_source_id(id), "{id:?}");
+    }
+    for (kind, whole) in &build.whole {
         assert!(whole.entries > 0);
-        // One line of plain ids and counts: a count read back never adds another to the report.
-        let line = whole.line(kind);
-        assert!(
-            line.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b" =-:,".contains(&b)),
-            "{line:?}"
-        );
-        assert!(whole.only.as_ref().is_none_or(|o| !o.is_empty()));
+        // A line read back is the same line: it never adds another to the report.
+        let line = whole.line(*kind);
+        assert_eq!(line.lines().count(), 1, "{line:?}");
+        let again = parse_previous_build(&line).unwrap_or_default();
+        assert_eq!(again.whole.get(kind), Some(whole), "{line:?}");
         for only in whole.only.iter().flat_map(BTreeMap::values) {
             assert!(*only <= whole.entries);
         }
@@ -3145,10 +3203,10 @@ fn fuzz_previous_counts(data: &[u8]) {
 /// The parsers of `korin lists build` over untrusted bytes, with their
 /// invariants checked (the `build_sources` fuzz target, which includes this
 /// file): `sources.json`, an excluded source in each domain format, and the
-/// previous build's source lines and `source-counts.json`. Panics when an invariant breaks.
+/// previous build's report and `source-counts.json`. Panics when an invariant breaks.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn fuzz_parsers(data: &[u8]) {
-    fuzz_previous_counts(data);
+    fuzz_previous(data);
     if let Ok(file) = parse_sources(data) {
         let mut ids = HashSet::new();
         for s in &file.sources {
@@ -3234,10 +3292,10 @@ pub fn fuzz_parsers(data: &[u8]) {
 /// Review I4: the previous build's source lines have a line for every
 /// upstream source of the previous manifest that `sources.json` still has
 /// (matched by URL, every source sharing it; one removed since is a
-/// reviewed change, and `EgtKorin`'s own lists have no line). A wrong,
-/// truncated or empty file would otherwise turn the shrink check off.
+/// reviewed change, and `EgtKorin`'s own lists have no line; one the previous
+/// build held may share the URL and have none). A wrong, truncated or empty file would otherwise turn the shrink check off.
 fn check_previous_sources_cover(
-    previous: &HashMap<String, usize>,
+    previous: &PreviousBuild,
     manifest: &Manifest,
     specs: &[SourceSpec],
 ) -> Result<(), BuildError> {
@@ -3250,7 +3308,7 @@ fn check_previous_sources_cover(
         if let Some(spec) = specs
             .iter()
             .filter(|s| s.url == info.url)
-            .find(|s| !previous.contains_key(&s.id))
+            .find(|s| !previous.entries.contains_key(&s.id) && !previous.held.contains(&s.id))
         {
             return Err(BuildError::Safety(format!(
                 "source {} ({}) is in the previous manifest but has no line in --previous-sources \
@@ -3262,38 +3320,8 @@ fn check_previous_sources_cover(
     Ok(())
 }
 
-/// The count each source is compared with ([`check_previous_sources`]): its line of the previous
-/// build when the previous manifest names it, with its URL and name. One it does not name was held
-/// (or its kind withheld), so it has no line or one with the count that made it be held: it is
-/// compared with the count kept from before (`counts`), and without one it is new.
-fn source_baselines(
-    lines: &HashMap<String, usize>,
-    manifest: &Manifest,
-    specs: &[SourceSpec],
-    counts: Option<&HashMap<String, usize>>,
-) -> HashMap<String, usize> {
-    let Some(counts) = counts else {
-        return lines.clone();
-    };
-    let named: HashSet<(&str, &str)> = manifest
-        .lists
-        .iter()
-        .flat_map(|l| &l.sources)
-        .map(|i| (i.url.as_str(), i.name.as_str()))
-        .collect();
-    specs
-        .iter()
-        .filter_map(|s| {
-            let line = lines
-                .get(&s.id)
-                .filter(|_| named.contains(&(s.url.as_str(), s.name.as_str())));
-            Some((s.id.clone(), *line.or_else(|| counts.get(&s.id))?))
-        })
-        .collect()
-}
-
 /// CI audit I1: every source keeps at least `min_ratio` of its valid entries of before
-/// ([`source_baselines`]). A new source is not compared; one removed from `sources.json` is a
+/// ([`PreviousBuild::baseline`]). A new source is not compared; one removed from `sources.json` is a
 /// reviewed change.
 fn check_previous_sources(
     previous: &HashMap<String, usize>,
@@ -3385,16 +3413,6 @@ fn check_out_dir(out: &Path) -> Result<(), BuildError> {
     }
 }
 
-/// What the previous release's `source-counts.json` says of the sources and the lists.
-#[derive(Debug, Default)]
-struct PreviousCounts {
-    /// The valid entries of each source (the growth alarm's baseline, plan 5c Task FP-3, decision
-    /// (f)): a held source keeps those it had before the hold.
-    entries: HashMap<String, usize>,
-    /// Each kind on the last day it was built with none of its sources held.
-    whole: HashMap<ListKind, WholeKind>,
-}
-
 /// A kind on its last whole day (none of its sources held): kept as it is while one is held, so a
 /// list is never compared with one that already lacked a source.
 #[derive(Debug, Clone, PartialEq)]
@@ -3407,13 +3425,40 @@ struct WholeKind {
 }
 
 impl WholeKind {
-    /// The report's line, which `publish_lists.py` writes into the next `source-counts.json`.
+    /// The report's line, which the next build reads back ([`parse_previous_build`]).
     fn line(&self, kind: ListKind) -> String {
         let only = self.only.as_ref().map_or_else(String::new, |only| {
             let rows: Vec<String> = only.iter().map(|(id, n)| format!("{id}:{n}")).collect();
             format!(" only={}", rows.join(","))
         });
         format!("whole {} entries={}{only}", kind_name(kind), self.entries)
+    }
+
+    /// What follows `whole <kind> entries=` in [`WholeKind::line`].
+    fn parse(rest: &str) -> Option<WholeKind> {
+        let (entries, only) = match rest.split_once(" only=") {
+            Some((entries, only)) => (entries, Some(only)),
+            None => (rest, None),
+        };
+        let entries: usize = entries.parse().ok().filter(|n| *n > 0)?;
+        let Some(only) = only else {
+            return Some(WholeKind {
+                entries,
+                only: None,
+            });
+        };
+        let mut rows = BTreeMap::new();
+        for row in only.split(',') {
+            let (id, n) = row.split_once(':')?;
+            let n = n.parse().ok().filter(|n| *n <= entries)?;
+            if !valid_source_id(id) || rows.insert(id.to_owned(), n).is_some() {
+                return None;
+            }
+        }
+        Some(WholeKind {
+            entries,
+            only: Some(rows),
+        })
     }
 
     /// The entries only `id` gave, while every source of that day is still in `sources.json`:
@@ -3515,46 +3560,27 @@ fn sole_by_source<T: Eq + std::hash::Hash>(
 
 /// Reads [`parse_previous_counts`]'s file. Absent or unreadable: `None`, and only the absolute
 /// cap of the growth alarm applies.
-fn read_previous_counts(path: &Path) -> Option<PreviousCounts> {
+fn read_previous_counts(path: &Path) -> Option<HashMap<String, usize>> {
     parse_previous_counts(&read_capped(path, LOCAL_MAX_BYTES).ok()?)
 }
 
-/// `source-counts.json`: `{"version":1,"sources":{"<id>":{"entries":<n>,...}},
-/// "whole":{"<kind>":{"entries":<n>,"only":{"<id>":<n>,...}}}}`. A kind whose `whole` is absent or
-/// malformed has none, and one whose `only` is has no known weights.
-fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
+/// The valid entries of each source in the previous release's `source-counts.json`, the growth
+/// alarm's baseline (plan 5c Task FP-3, decision (f)): `{"version":1,"sources":{"<id>":
+/// {"entries":<n>,...}}}`. A held source keeps those it had before the hold.
+fn parse_previous_counts(bytes: &[u8]) -> Option<HashMap<String, usize>> {
     let doc = korin_core::strict_json::value(bytes).ok()?;
     if doc.get("version").and_then(Value::as_u64) != Some(1) {
         return None;
     }
-    let count = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
-    let mut out = PreviousCounts::default();
-    for (id, row) in doc.get("sources")?.as_object()? {
-        if let Some(n) = row.get("entries").and_then(count) {
-            out.entries.insert(id.clone(), n);
-        }
-    }
-    for (kind, row) in doc
-        .get("whole")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let entries = row.get("entries").and_then(count).filter(|n| *n > 0);
-        if let (Some(kind), Some(entries)) = (parse_kind(kind), entries) {
-            let only = row.get("only").and_then(Value::as_object).and_then(|o| {
-                o.iter()
-                    .map(|(id, n)| {
-                        let n = count(n).filter(|n| valid_source_id(id) && *n <= entries)?;
-                        Some((id.clone(), n))
-                    })
-                    .collect::<Option<BTreeMap<_, _>>>()
-            });
-            let only = only.filter(|o| !o.is_empty());
-            out.whole.insert(kind, WholeKind { entries, only });
-        }
-    }
-    Some(out)
+    let rows = doc.get("sources")?.as_object()?;
+    Some(
+        rows.iter()
+            .filter_map(|(id, row)| {
+                let n = row.get("entries")?.as_u64()?;
+                Some((id.clone(), usize::try_from(n).ok()?))
+            })
+            .collect(),
+    )
 }
 
 /// What the previous release's `source-counts.json` says of rule 7 (plan 5c Task FP-5c): its
@@ -3834,23 +3860,31 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         a.generated_at.get(..10).unwrap_or_default(),
     )?;
     let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
-    let previous_entries = previous_counts.as_ref().map(|c| &c.entries);
+    // The count each source is compared with and keeps while it is held: the previous build's. Only
+    // a build without one (a first or a bootstrap run) takes them from `--previous-counts`.
+    let baselines: HashMap<String, usize> = match &previous_build {
+        Some(p) => sources
+            .sources
+            .iter()
+            .filter_map(|s| Some((s.id.clone(), p.baseline(&s.id)?)))
+            .collect(),
+        None => previous_counts.clone().unwrap_or_default(),
+    };
     if let (Some(prev), Some(manifest)) = (&previous_build, &previous) {
-        if prev.is_empty() {
+        if prev.entries.is_empty() {
             return Err(BuildError::Safety(
                 "--previous-sources has no source lines: refusing to build without the per-source check"
                     .into(),
             ));
         }
         check_previous_sources_cover(prev, manifest, &sources.sources)?;
-        let baselines = source_baselines(prev, manifest, &sources.sources, previous_entries);
         check_previous_sources(&baselines, &source_reports, a.bounds.min_ratio)?;
     }
     // Holds: `--hold`, then the growth alarm, then the control's own alarms.
     let mut holds = a.holds.clone();
     let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
     let (growth, partial_groups) =
-        growth_holds(&sources.sources, &source_reports, previous_entries);
+        growth_holds(&sources.sources, &source_reports, previous_counts.as_ref());
     for (id, reason) in growth {
         holds.entry(id).or_insert(reason);
     }
@@ -3869,7 +3903,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &a.popularity,
         a.generated_at.get(..10).unwrap_or_default(),
         &holds,
-        previous_entries,
+        &baselines,
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
@@ -3917,15 +3951,12 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let mut built = Vec::new();
     hold_lines_head.extend(holds.keys().map(|id| format!("held {id}")));
     // Review of FP-3, I-1: a held source's baseline for the next run is its previous count, never
-    // today's (`publish_lists.py` writes it into `source-counts.json`), or the growth alarm would
+    // today's (the next build reads it back, and `publish_lists.py` writes it into `source-counts.json`), or the growth alarm would
     // hold it for one day only. Without a previous count it has none, and its group gets only the cap.
-    if let Some(counts) = previous_entries {
-        hold_lines_head.extend(holds.keys().filter_map(|id| {
-            counts
-                .get(id)
-                .map(|n| format!("held-baseline {id} entries={n}"))
-        }));
-    }
+    hold_lines_head.extend(holds.keys().filter_map(|id| {
+        let n = baselines.get(id)?;
+        Some(format!("held-baseline {id} entries={n}"))
+    }));
     let mut hold_lines = hold_lines_head;
     let mut whole_lines = Vec::new();
     let mut withheld = Vec::new();
@@ -3989,7 +4020,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         }
         // While a source of the kind is held, its last whole day is kept as it was: today's list
         // says nothing of a whole one.
-        let whole = previous_counts.as_ref().and_then(|c| c.whole.get(&kind));
+        let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
         whole_lines.extend(whole.map(|w| w.line(kind)));
         // Plan 5c Task FP-3: a kind with held sources is published without them while it keeps
         // its floor. Held only for permission or decay, the floor is its own (over or under half
@@ -4151,11 +4182,6 @@ mod tests {
         assert!(parse_sources(&bytes).is_ok());
         fuzz_parsers(&bytes);
         fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
-        // An id is checked before it goes back into the report: it never writes a line of its own.
-        let counts = br#"{"version":1,"sources":{},"whole":{"hashes":{"entries":9,"only":{"a:1\npublishable true":1}}}}"#;
-        fuzz_parsers(counts);
-        let whole = &parse_previous_counts(counts).unwrap().whole[&ListKind::Hashes];
-        assert_eq!(whole.line(ListKind::Hashes), "whole hashes entries=9");
         // ` filtered=<k>` (a suricata-et source, plan 5c Task 12) is read and checked.
         let prev = parse_previous_sources(
             "source a entries=1 skipped=0\nsource et entries=2 skipped=1 filtered=30\n",
@@ -4173,6 +4199,50 @@ mod tests {
             parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
                 .is_err()
         );
+    }
+
+    /// The lines the next build reads back: any that is malformed or repeated is an error, never a
+    /// source without a count or a list without its last whole day.
+    #[test]
+    fn previous_build_lines_are_read_strictly() {
+        let good = "source a entries=3 skipped=0\nheld b\nheld-baseline b entries=60\nheld c\n\
+                    kind_withheld ads held=b entries=0 floor=1\nwhole ads entries=9\n\
+                    whole hashes entries=9 only=a:3,b:0\nwhole futuro entries=1\n";
+        fuzz_parsers(good.as_bytes());
+        let p = parse_previous_build(good).unwrap();
+        assert_eq!(
+            ["a", "b", "c", "d"].map(|id| p.baseline(id)),
+            [Some(3), Some(60), None, None]
+        );
+        assert_eq!(p.whole.len(), 2);
+        assert_eq!(
+            p.whole[&ListKind::Hashes].line(ListKind::Hashes),
+            "whole hashes entries=9 only=a:3,b:0"
+        );
+        // A count read while it was held is not the one it is compared with.
+        let grown = parse_previous_build(
+            "source a entries=400 skipped=0\nheld a\nheld-baseline a entries=40\n",
+        );
+        assert_eq!(grown.unwrap().baseline("a"), Some(40));
+        for bad in [
+            "held A",
+            "held b\nheld b",
+            "held-baseline b",
+            "held-baseline b entries=-1",
+            "held-baseline b entries=1 x",
+            "held-baseline b entries=1\nheld-baseline b entries=1",
+            "whole hashes",
+            "whole hashes entries=0",
+            "whole hashes entries=9 only=",
+            "whole hashes entries=9 only=a",
+            "whole hashes entries=9 only=a:10",
+            "whole hashes entries=9 only=a:1,a:1",
+            "whole hashes entries=9 only=A:1",
+            "whole hashes entries=9 x",
+            "whole hashes entries=9\nwhole hashes entries=9",
+        ] {
+            assert!(parse_previous_build(bad).is_err(), "{bad}");
+        }
     }
 
     fn compiled(kind: ListKind, entries: &[(&str, MatchKind)]) -> Built {
@@ -4477,14 +4547,17 @@ mod tests {
             formats.extend(file.sources.iter().map(|s| s.format));
         }
         // Each reader has a seed that reaches its entries.
-        // The counts of the previous publication, with kept weights and one malformed `only`.
+        // The counts and the report of the previous publication, with a held source.
         assert!(texts.iter().any(|t| {
-            let counts = parse_previous_counts(t.as_bytes()).unwrap_or_default();
-            let only = |k| counts.whole.get(&k).map(|w| w.only.is_some());
-            counts.entries.len() == 2
-                && only(ListKind::Hashes) == Some(true)
-                && only(ListKind::Malware) == Some(false)
+            parse_previous_counts(t.as_bytes()).is_some_and(|c| c.len() == 2)
                 && parse_previous_retirada(t.as_bytes()).is_some_and(|r| r.relisted > 0)
+        }));
+        assert!(texts.iter().any(|t| {
+            parse_previous_build(t).is_ok_and(|p| {
+                p.held_baselines.len() == 1
+                    && p.whole.values().any(|w| w.only.is_some())
+                    && p.whole.values().any(|w| w.only.is_none())
+            })
         }));
         assert!(texts.iter().any(|t| {
             let r = formats::parse_suricata_et(t, "2026-12-20", None);
