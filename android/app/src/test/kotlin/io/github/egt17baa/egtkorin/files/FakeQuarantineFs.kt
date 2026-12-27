@@ -183,6 +183,15 @@ class FakeQuarantineFs(
     /** Paths whose [identity] cannot be read (a `stat` that fails). */
     val unstatable = mutableSetOf<String>()
 
+    /** Whether a look at a path fails now: neither its [identity] nor its [hash] can be read. Asked at each of them. */
+    var blind: (File) -> Boolean = { false }
+
+    /** What a look answers for paths that no list of names has, as when Android leaves names out of a list. */
+    val unlisted = mutableMapOf<String, FileIdentity>()
+
+    /** Runs before [delete] looks for the file: its card can go out here. */
+    var beforeDelete: (File) -> Unit = {}
+
     /** Runs before [identity] reads what a path names: the file can change in place here. */
     var beforeIdentity: (File) -> Unit = {}
 
@@ -260,6 +269,7 @@ class FakeQuarantineFs(
     }
 
     override fun delete(f: File): Boolean {
+        beforeDelete(f)
         deleteFailures[f.path]?.let { throw QuarantineFsException(it, "delete failed") }
         deleteFailsAfter[f.path]?.let {
             it(f)
@@ -273,7 +283,8 @@ class FakeQuarantineFs(
 
     override fun identity(path: File): FileIdentity? {
         beforeIdentity(path)
-        val id = if (path.path in unstatable) null else identityOf(path)
+        val unread = path.path in unstatable || blind(path)
+        val id = if (unread) null else unlisted[path.path] ?: identityOf(path)
         cutter.step("identity")
         return id
     }
@@ -339,7 +350,8 @@ class FakeQuarantineFs(
     }
 
     override fun hash(f: File): String? {
-        val h = if (fails(Step.READ_BACK, f)) null else AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
+        val unread = fails(Step.READ_BACK, f) || blind(f)
+        val h = if (unread) null else AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
         cutter.step("hash")
         return h
     }

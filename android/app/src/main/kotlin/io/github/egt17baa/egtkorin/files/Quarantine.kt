@@ -156,7 +156,7 @@ class Quarantine(
     @Volatile
     private var restoringNow: String? = null
 
-    /** Whether the start-up recovery ran in this process ([recover], or the first [move]); guarded by [lock]. */
+    /** Whether the last recovery ran to its end and left no `MOVING` row waiting; guarded by [lock]. */
     private var recovered = false
 
     /** The files in the quarantine and their bytes; a file still being copied in ([QuarantineState.MOVING]) is not. */
@@ -172,7 +172,9 @@ class Quarantine(
      * offset 0, to `<id>.part`, synced, whose hash must be [sha256] (if not, [MoveResult.Changed]); renamed to
      * `<id>.q`; then a path goes only if it still names the opened file (if not, [MoveResult.Changed]); row `HELD`.
      * Any failure before the original goes deletes the copy and the row and leaves the file where it was; it is
-     * [MoveResult.NotMoved] only if the path still names it then, else [MoveResult.Changed].
+     * [MoveResult.NotMoved] only if the path still names it then, else [MoveResult.Changed]. If it is not known whether
+     * the original went (its card is out, a look that fails), this throws: the row stays `MOVING` with its copy, and
+     * [recover] ends it once it is known.
      *
      * A picked document is never read nor deleted here (review of Task 24, I1: nothing under [lock] may wait for
      * another app's provider): [file] must be its private copy ([OpenedFile.temp], made by [ProviderGate.stage]), and
@@ -219,8 +221,9 @@ class Quarantine(
         answered: ((MoveResult) -> Unit)?,
     ): MoveResult =
         guardedOperation {
-            // A dead process's `MOVING` row of this same file is settled first (Task 16 m6): never two `HELD` rows.
+            // A `MOVING` row of this same file is settled first (Task 16 m6): never two `HELD` rows.
             if (!recovered) recoverLocked()
+            check(recovered || !waits(source, sha256)) { "an earlier move of this file is not settled" }
             val id = ids()
             val result =
                 awaitingOriginal(id, answered != null && source is FileSource.Picked) {
@@ -234,6 +237,17 @@ class Quarantine(
             val left = result is MoveResult.NotMoved && source is FileSource.Path && !inPlace(file, source.file)
             (if (left) MoveResult.Changed else result).also { answered?.invoke(it) }
         }
+
+    /** Whether a `MOVING` row of the file at [source] with [sha256] could not be settled. */
+    private suspend fun waits(
+        source: FileSource,
+        sha256: String,
+    ): Boolean {
+        val file = (source as? FileSource.Path)?.file ?: return false
+        return dao.inState(listOf(QuarantineState.MOVING)).any {
+            it.originalDir == file.parent && it.originalName == file.name && sameHash(sha256, it.sha256)
+        }
+    }
 
     /**
      * [move] of the picked file [id]: the notice that its document may be left is not said while its caller, if it
@@ -586,7 +600,8 @@ class Quarantine(
 
     /**
      * Deletes [path] if it still names [file], unchanged, or [sameBytes]; null when it did, or why not. Audit C1: a
-     * file whose times alone change (a `setLastModified` loop) would otherwise never be moved.
+     * file whose times alone change (a `setLastModified` loop) would otherwise never be moved. Throws if the delete did
+     * not say that it deleted and the file is not seen in its place: [recoverMove] then decides.
      */
     @Suppress("ReturnCount") // Each check that keeps the original ends it.
     private fun releasePath(
@@ -598,12 +613,14 @@ class Quarantine(
         val now = fs.identity(path)
         if (now != opened && !sameBytes(opened, now, path, sha256)) return MoveResult.Changed
         return try {
-            // False: someone else deleted it in between; the copy is then the only one, which is what a move leaves.
-            fs.delete(path)
+            // False: someone else deleted it in between, if it is known to be gone: a card that is out says it too.
+            if (!fs.delete(path) && !goneFromVolume(path)) {
+                throw QuarantineFsException(FsFailure.OTHER, "original not known to be deleted")
+            }
             null
         } catch (e: IOException) {
             // It may have been deleted all the same: the copy is given up only while the original is still there.
-            if (inPlace(file, path)) MoveResult.NotMoved(moveFailureOf(e)) else null
+            if (inPlace(file, path)) MoveResult.NotMoved(moveFailureOf(e)) else throw e
         }
     }
 
@@ -827,6 +844,25 @@ class Quarantine(
 
     /** Whether [f] is known not to exist: its folder is read, and has no such name. Unreadable is not gone. */
     private fun gone(f: File): Boolean = fs.identity(f) == null && f.parentFile?.list()?.contains(f.name) == false
+
+    /**
+     * [gone] for the original of a move, whose folder may have been deleted too: a folder that is not there is looked
+     * for in the one above it, up to the root of its volume and never over it, where a card that is out would pass for
+     * a deleted folder. Something that is there and cannot be read, or a path on no volume of now: not known.
+     */
+    @Suppress("ReturnCount") // Each folder that answers ends it.
+    private fun goneFromVolume(f: File): Boolean {
+        if (gone(f)) return true
+        val root = sharedRoots().filter { f.startsWith(it) }.maxByOrNull { it.path.length } ?: return false
+        var missing = f
+        while (missing != root && fs.identity(missing) == null) {
+            val folder = missing.parentFile ?: return false
+            val names = folder.list()
+            if (names != null) return missing.name !in names
+            missing = folder
+        }
+        return false
+    }
 
     /**
      * Commits the restore of [row]: its row turns `DELETING`, and from here on nothing ever touches what was restored
@@ -1082,6 +1118,8 @@ class Quarantine(
     // --- Recovery ---
 
     private suspend fun recoverLocked(): Int {
+        // Only a recovery that ran to its end counts, with no move left to settle: else the next move runs it again.
+        recovered = false
         var settled = 0
         for (row in dao.inState(listOf(QuarantineState.MOVING))) {
             if (contained("move") { recoverMove(row, answered = false) }) settled++
@@ -1093,19 +1131,25 @@ class Quarantine(
         for (row in dao.inState(listOf(QuarantineState.DELETING))) {
             if (contained("delete") { recoverDelete(row) }) settled++
         }
-        // Only a recovery that ran to its end counts: one that threw is run again by the next move.
-        return (settled + deleteOrphanParts()).also { recovered = true }
+        settled += deleteOrphanParts()
+        recovered = dao.inState(listOf(QuarantineState.MOVING)).isEmpty()
+        return settled
     }
 
     /**
      * A `MOVING` row (spec §5.6, «Al arrancar»): no copy ⇒ the row goes (the original was never touched); a whole copy
-     * and the original still there with the analysed hash ⇒ step 3 is finished; a whole copy and no original (or
-     * another file at its path) ⇒ `HELD`. A picked file with a copy ⇒ `HELD`. A copy that no longer hashes goes only
-     * when the original is there whole; otherwise it is kept `HELD` (restoring it then says `hash_mismatch`): it may be
-     * the only bytes left. Anything unreadable now waits for the next start. A move that is undone with its original
-     * seen in its place, whole, is told, unless its caller answers it ([answered]: [undoMove]). That the document of a
-     * picked file may still be in its app is kept before its row is `HELD` (once: by its id), and goes with a row
-     * without a copy.
+     * and the original still there with the analysed hash ⇒ step 3 is finished; the original known to be gone
+     * ([goneFromVolume]), or other bytes read at its path ⇒ `HELD`. A picked file with a copy ⇒ `HELD`. A copy that no
+     * longer hashes goes only when the original is there whole; if it is gone it is kept `HELD` (restoring it then says
+     * `hash_mismatch`): it may be the only bytes left.
+     *
+     * Anything else is not known (a card that is out, a look that fails): the row and its copy stay as they are for the
+     * next recovery, nothing is said to be moved, and this is false. The original is looked at before the copy is read,
+     * so a row that waits for a card costs little.
+     *
+     * A move that is undone with its original seen in its place, whole, is told, unless its caller answers it
+     * ([answered]: [undoMove]). That the document of a picked file may still be in its app is kept before its row is
+     * `HELD` (once: by its id), and goes with a row without a copy.
      */
     @Suppress("ReturnCount") // Each state of the files found settles the row at once.
     private suspend fun recoverMove(
@@ -1114,10 +1158,9 @@ class Quarantine(
     ): Boolean {
         fs.delete(File(dir, row.id + PART))
         val q = stored(row)
-        val copyHash = fs.hash(q)
-        if (copyHash == null) {
-            if (!gone(q)) return false
-            if (sameHash(originalOf(row)?.hash, row.sha256)) return undoMove(row, answered)
+        val original = originalOf(row)
+        if (gone(q)) {
+            if (original?.whole == true) return undoMove(row, answered)
             // Nothing is held: notices that cannot be read or written never keep the row for ever.
             if (row.origin == QuarantineOrigin.PICKED) {
                 quietly("quarantine: notice not withdrawn") { withdrawOriginal(row) }
@@ -1125,17 +1168,15 @@ class Quarantine(
             dao.delete(row.id)
             return true
         }
-        val copyWhole = sameHash(copyHash, row.sha256)
-        val original = originalOf(row)
-        if (original?.unread == true) return false
+        if (original != null && !original.left && !original.inPlace) return false
+        val copyHash = fs.hash(q) ?: return false
         return when {
-            original == null || !sameHash(original.hash, row.sha256) -> {
+            original == null || original.left -> {
                 if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
-                dao.upsert(row.copy(state = QuarantineState.HELD))
-                true
+                hold(row)
             }
 
-            copyWhole -> {
+            sameHash(copyHash, row.sha256) -> {
                 finishMove(row, original, answered)
             }
 
@@ -1143,6 +1184,11 @@ class Quarantine(
                 undoMove(row, answered)
             }
         }
+    }
+
+    private suspend fun hold(row: QuarantineEntity): Boolean {
+        dao.upsert(row.copy(state = QuarantineState.HELD))
+        return true
     }
 
     /**
@@ -1163,40 +1209,60 @@ class Quarantine(
         return true
     }
 
-    /** What is at the path of a move: its identity when it was looked at, and its hash then (null: not read). */
+    /**
+     * What is at the path of a move: its identity when it was looked at, whether the analysed bytes were read there
+     * then ([whole]), and whether they are known not to be there any more ([left]). Neither: not known.
+     */
     private class Original(
         val file: File,
         val seen: FileIdentity?,
-        val hash: String?,
+        val whole: Boolean,
+        val left: Boolean,
     ) {
-        /** Something is there and only half known. */
-        val unread get() = (seen == null) != (hash == null)
+        /** Seen there, with its bytes. */
+        val inPlace get() = whole && seen != null
     }
 
     private fun originalOf(row: QuarantineEntity): Original? {
         val dir = row.originalDir?.takeIf { row.origin == QuarantineOrigin.PATH } ?: return null
         val file = File(dir, row.originalName)
-        return Original(file, fs.identity(file), fs.hash(file))
+        val seen = fs.identity(file)
+        val hash = fs.hash(file)
+        val whole = sameHash(hash, row.sha256)
+        // Another identity is not another file: only other bytes are.
+        val left = if (hash != null) !whole else seen == null && goneFromVolume(file)
+        return Original(file, seen, whole, left)
     }
 
     /**
-     * Step 3 after a restart: the original goes, then `HELD`; if it cannot, the move is undone as it would be live. One
-     * written since it was seen, before its hash was read, is not the analysed file any more: it stays.
+     * Step 3 after a restart: the original goes, then `HELD`. One written since it was seen, before its hash was read,
+     * is not the analysed file any more: it stays. If the delete does not say that it deleted, the path is looked at
+     * again: the bytes are there ⇒ the move is undone, as it would be live; they are known not to be ⇒ `HELD`; not
+     * known, or the file could not be seen right before its delete ⇒ false, and the row waits.
      */
     private suspend fun finishMove(
         row: QuarantineEntity,
         original: Original,
         answered: Boolean,
     ): Boolean {
+        val now = fs.identity(original.file)
+        if (now == original.seen && deleted(original.file)) return hold(row)
+        val after = originalOf(row)
+        return when {
+            after == null || after.left -> hold(row)
+            now != null && after.inPlace -> undoMove(row, answered)
+            else -> false
+        }
+    }
+
+    /** Whether the delete of [original] said that it deleted it. */
+    private fun deleted(original: File): Boolean =
         try {
-            if (fs.identity(original.file) == original.seen) fs.delete(original.file)
+            fs.delete(original)
         } catch (e: IOException) {
             safeLog("quarantine: original not deleted at start-up", e)
-            if (fs.identity(original.file) == original.seen) return undoMove(row, answered)
+            false
         }
-        dao.upsert(row.copy(state = QuarantineState.HELD))
-        return true
-    }
 
     /**
      * A `RESTORING` row with no operation in flight: never finished, and its file never touched, whatever it holds

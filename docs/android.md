@@ -2318,10 +2318,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
-    borra el original; si el borrado da un error se mira la ruta otra vez, y si ya no es ese archivo la copia se queda
-    guardada (`HELD`: puede ser la única), y si lo es no se movió (`EROFS` ⇒ `SD_READ_ONLY`; `EACCES`/`EPERM` ⇒
-    `NO_PERMISSION`; un error que no se sabe nombrar ⇒ `OTHER`, con el texto neutro `files_move_failed_other`, que no
-    dice causa); elegido (solo si su proveedor dice que se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar
+    borra el original. Solo se dice «movido» (`HELD`) si el borrado dijo que borró, si se sabe que el original ya no
+    está o si en su ruta se han leído otros bytes. Si el borrado da un error y el archivo sigue ahí, no se movió. Si no
+    se sabe (la tarjeta está fuera, o no se puede mirar), la fila se queda `MOVING` con su copia, se contesta que no se
+    ha podido confirmar y lo termina el repaso de abajo. Por qué no se movió: `EROFS` ⇒ `SD_READ_ONLY`;
+    `EACCES`/`EPERM` ⇒ `NO_PERMISSION`; un error que no se sabe nombrar ⇒ `OTHER`, con el texto neutro
+    `files_move_failed_other`, que no dice causa. Elegido (solo si su proveedor dice que se puede borrar; si no ⇒ `PROVIDER_REFUSED_DELETE`, sin copiar
     nada): aviso guardado ⇒ `HELD` ⇒ se pide el borrado a su proveedor, y conteste lo que conteste la copia se queda.
     Todo fallo anterior al borrado del original borra `.part`, `.q` y la fila: el archivo sigue en su sitio y el
     resultado lo dice.
@@ -2447,9 +2449,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     cuenta, lo dice la app con sus palabras cuando es lo que falta para leer la superposición de otra app.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
-    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` correcto sin
-    original ⇒ `HELD`; elegido con `.q` ⇒ `HELD`, y se dice que el documento puede seguir en su app. Una `.q` que ya no da su hash se borra solo si el original sigue
-    entero; si no, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: **nunca
+    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` y se
+    sabe que el original no está, o en su ruta se han leído otros bytes ⇒ `HELD`; si no se sabe, la fila espera con su
+    copia y no se dice que se movió. «No está» es que su carpeta se lee y no lo tiene; si la carpeta tampoco está, se
+    sube hasta la primera que se lea, sin pasar de la raíz de su volumen: con la tarjeta fuera no se sabe. Mientras una
+    fila espera, un archivo igual en la misma ruta no se mueve otra vez: nunca hay dos filas guardadas del mismo.
+    Elegido con `.q` ⇒ `HELD`, y se dice que el documento puede seguir en su app. Una `.q` que ya no da su hash se borra
+    solo si el original sigue
+    entero; si se sabe que no está, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: **nunca
     se termina ni se toca su destino**, contenga lo que contenga; vuelve a `HELD` y se dice que puede haber quedado una
     copia, salvo si se sabe que no está (su carpeta se lee y no lo tiene) o que la restauración no llegó a escribir. No
     hace falta una pantalla: el arranque guarda el aviso y resuelve la fila. El coste, aceptado: tras un corte puede haber dos

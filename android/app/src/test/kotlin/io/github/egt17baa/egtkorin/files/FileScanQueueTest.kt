@@ -907,6 +907,38 @@ class FileScanQueueTest {
         )
     }
 
+    /** The delete throws and the card goes out, each time: never «moved», and «not moved» once the tries are over. */
+    @Test
+    fun a_match_whose_original_cannot_be_seen_after_the_delete_is_never_said_to_be_moved() {
+        val f = knownMalware("Download/evil.apk")
+        val out = File(tmp.root, "out")
+        val q = queue()
+        fs.deleteFailsAfter[f.path] = { assertTrue(shared.renameTo(out)) }
+        scan(f, q = q)
+        assertTrue(out.renameTo(shared))
+        assertEquals(listOf(QuarantineState.MOVING), quarantined().map { it.state })
+        assertTrue("$published", published.isEmpty())
+        assertNull("pending", row(f)?.moveFailure)
+
+        // By hand it has no answer either.
+        val stored = checkNotNull(row(f))
+        results.rows.value += f.path to stored.copy(moveFailure = MoveFailure.OTHER)
+        assertTrue(runCatching { runBlocking { q.moveByUser(f.path, sha(f)) } }.isFailure)
+        assertTrue(out.renameTo(shared))
+        results.rows.value += f.path to stored
+
+        repeat(FileScanRules.MOVE_RETRIES + 1) {
+            now += HOUR_MS * 24
+            scan(f, q = q)
+            if (!shared.exists()) assertTrue(out.renameTo(shared))
+        }
+        assertTrue(f.exists())
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+        assertEquals(listOf(MoveFailure.OTHER), published.map { it.first?.moveFailure })
+        assertTrue("never told as held", published.all { it.second == null })
+        assertEquals("one row", listOf(QuarantineState.MOVING), quarantined().map { it.state })
+    }
+
     @Test
     fun failed_move_with_another_reason_is_alerted_again() {
         val f = knownMalware("Download/evil.apk")

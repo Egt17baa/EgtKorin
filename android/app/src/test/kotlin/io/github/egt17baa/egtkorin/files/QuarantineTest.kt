@@ -775,6 +775,318 @@ class QuarantineTest {
             assertEquals("damaged", stored(row).readText())
         }
 
+    // --- A move is said to be done only when it is known ---
+
+    /** The card with the shared storage is pulled out. */
+    private fun cardOut() = assertTrue(shared.renameTo(File(tmp.root, "out$round")))
+
+    private fun cardIn() = assertTrue(File(tmp.root, "out$round").renameTo(shared))
+
+    /** Every way in which the fake makes a look, a delete or the card fail is over. */
+    private fun mend() {
+        fs.deleteFailures.clear()
+        fs.deleteFailsAfter.clear()
+        fs.unstatable.clear()
+        fs.blind = { false }
+        fs.beforeDelete = {}
+        fs.beforeIdentity = {}
+    }
+
+    /** The one row waits, its copy is whole and nothing is told. */
+    private suspend fun assertWaits(
+        what: String,
+        q: Quarantine = quarantine(),
+    ) {
+        assertEquals(what, listOf(QuarantineState.MOVING), rows().map { it.state })
+        assertEquals("$what: its copy", 1, copiesInQuarantine())
+        assertEquals("$what: unfinished", 1, q.unfinished())
+        assertEquals("$what: nothing told", Notices(), notices().read())
+    }
+
+    /** The one row is held, with its copy, and nothing is told. */
+    private fun assertHeldOnce(what: String) {
+        assertEquals(what, listOf(QuarantineState.HELD), rows().map { it.state })
+        assertEquals("$what: its copy", 1, copiesInQuarantine())
+        assertEquals("$what: nothing told", Notices(), notices().read())
+    }
+
+    /** A process died with the copy of [f] whole and [f] still in its place. */
+    private suspend fun diedBeforeTheDelete(rel: String = "Download/evil.apk"): File {
+        val f = file(rel)
+        val id = (movePath(f) as MoveResult.Moved).id
+        dao.upsert(dao.get(id)!!.copy(state = QuarantineState.MOVING))
+        return file(rel)
+    }
+
+    /** Fails if [move] gives any answer: whoever asked then says that it is not known. */
+    private suspend fun assertNotKnown(
+        what: String,
+        move: suspend () -> MoveResult,
+    ) {
+        val answer = runCatching { move() }
+        assertNull("$what: answered", answer.getOrNull())
+    }
+
+    /** The delete throws or finds nothing, and the original cannot be seen: not known, so the row waits. */
+    @Test
+    fun a_move_whose_original_cannot_be_seen_after_the_delete_waits_and_is_finished_later() =
+        runBlocking {
+            val ways: Map<String, (File) -> Unit> =
+                mapOf(
+                    "it throws, the card goes out" to { f -> fs.deleteFailsAfter[f.path] = { cardOut() } },
+                    "it throws, the file has no identity" to { f ->
+                        fs.deleteFailsAfter[f.path] = { fs.unstatable += f.path }
+                    },
+                    "it throws, no look answers" to { f ->
+                        fs.deleteFailsAfter[f.path] = { fs.blind = { it == f } }
+                    },
+                    "it finds nothing, the card goes out" to { f ->
+                        fs.beforeDelete = { if (it == f) cardOut() }
+                    },
+                )
+            for ((what, way) in ways) {
+                fresh()
+                val f = file("Download/evil.apk")
+                way(f)
+                val q = quarantine()
+                assertNotKnown(what) { movePath(f, q = q) }
+                assertWaits(what, q)
+                mend()
+                if (!shared.exists()) cardIn()
+                assertEquals("$what: the original is there", CONTENT, f.readText())
+                q.recover()
+                assertFalse("$what: the original is deleted", f.exists())
+                assertHeldOnce(what)
+            }
+        }
+
+    /** The same bytes are at the path under another inode, as after the storage service starts again. */
+    @Test
+    fun a_file_that_is_there_with_another_inode_is_never_said_to_be_moved() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            fs.deleteFailsAfter[f.path] = {
+                val same = File(it.path + ".new").apply { writeText(CONTENT) }
+                assertTrue(same.renameTo(it))
+            }
+            val answer = runCatching { movePath(f) }.getOrNull()
+            assertFalse("$answer", answer is MoveResult.Moved)
+            assertEquals(CONTENT, f.readText())
+            assertTrue("${rows()}", rows().none { it.state == QuarantineState.HELD })
+        }
+
+    @Test
+    fun a_recovery_with_the_card_out_waits_for_it() =
+        runBlocking {
+            for (deleted in listOf(false, true)) {
+                fresh()
+                val f = diedBeforeTheDelete()
+                cardOut()
+                quarantine().recover()
+                assertWaits("the card is out")
+                cardIn()
+                if (deleted) assertTrue(f.delete())
+                quarantine().recover()
+                assertFalse(f.exists())
+                assertHeldOnce("the card is back, the original deleted meanwhile: $deleted")
+            }
+        }
+
+    @Test
+    fun a_recovery_whose_look_fails_at_the_delete_waits() =
+        runBlocking {
+            val ways: Map<String, (File) -> Unit> =
+                mapOf(
+                    "every look from the one before the delete" to { f ->
+                        var looks = 0
+                        fs.beforeIdentity = { if (it == f && ++looks == 2) fs.unstatable += f.path }
+                    },
+                    "only the look before the delete" to { f ->
+                        var looks = 0
+                        fs.beforeIdentity = {
+                            if (it == f && ++looks == 2) fs.unstatable += f.path else fs.unstatable -= f.path
+                        }
+                    },
+                    "the delete and the look after it" to { f ->
+                        fs.deleteFailsAfter[f.path] = { fs.unstatable += f.path }
+                    },
+                )
+            for ((what, way) in ways) {
+                fresh()
+                val f = diedBeforeTheDelete()
+                way(f)
+                quarantine().recover()
+                assertWaits(what)
+                mend()
+                quarantine().recover()
+                assertFalse("$what: the original is deleted", f.exists())
+                assertHeldOnce(what)
+            }
+        }
+
+    /** The delete is refused and only the dates are others: the file is there, so the move is undone and told. */
+    @Test
+    fun a_recovery_whose_original_only_changed_its_dates_does_not_hold_it() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            fs.deleteFailsAfter[f.path] = { check(it.setLastModified(it.lastModified() - 3_600_000L)) }
+            quarantine().recover()
+            assertTrue("${rows()}", rows().none { it.state == QuarantineState.HELD })
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+            assertEquals(listOf(f.name), notices().read().stillInPlace.names)
+        }
+
+    /** The next move of a file whose row waits settles that row first, or does not begin: never two held rows. */
+    @Test
+    fun a_file_whose_row_waits_is_never_held_twice() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val q = quarantine()
+            fs.deleteFailsAfter[f.path] = { cardOut() }
+            assertNotKnown("the card goes out") { movePath(f, q = q) }
+            mend()
+            cardIn()
+            runCatching { movePath(f, q = q) }
+            quarantine().recover()
+            assertFalse(f.exists())
+            assertHeldOnce("moved again")
+
+            // The recovery before the second move cannot see the file, and the move itself could.
+            fresh()
+            val again = diedBeforeTheDelete()
+            var looks = 0
+            fs.beforeIdentity = {
+                if (it == again && ++looks == 1) fs.unstatable += again.path else fs.unstatable -= again.path
+            }
+            runCatching { movePath(again) }
+            mend()
+            quarantine().recover()
+            assertFalse(again.exists())
+            assertHeldOnce("not seen by the recovery")
+        }
+
+    /** With the volume there, a folder that the person deleted is a file that is gone: its copy is held. */
+    @Test
+    fun a_move_whose_folder_was_deleted_is_held() =
+        runBlocking {
+            for (folder in listOf("Download", "Download/a", "Download/a/b")) {
+                fresh()
+                diedBeforeTheDelete("Download/a/b/evil.apk")
+                assertTrue(File(shared, folder).deleteRecursively())
+                quarantine().recover()
+                assertHeldOnce("$folder deleted")
+            }
+        }
+
+    /** The folder above is there and cannot be read, or the path is on no volume of now: not known. */
+    @Test
+    fun a_folder_that_cannot_be_read_is_not_a_folder_that_is_gone() =
+        runBlocking {
+            val f = diedBeforeTheDelete("Download/a/evil.apk")
+            // `a` is a file now: it is there and has no list of names, as a folder that nobody may read.
+            assertTrue(f.delete() && f.parentFile!!.delete())
+            f.parentFile!!.writeText("not a folder")
+            quarantine().recover()
+            assertWaits("the folder has no list")
+
+            fresh()
+            val hidden = diedBeforeTheDelete("Download/a/evil.apk").parentFile!!
+            fs.unlisted[hidden.path] = FakeQuarantineFs.identityOf(hidden)!!
+            assertTrue(hidden.deleteRecursively())
+            quarantine().recover()
+            assertWaits("the folder is there, and the one above does not list it")
+
+            fresh()
+            diedBeforeTheDelete("Download/a/evil.apk")
+            assertTrue(File(shared, "Download/a").deleteRecursively())
+            val volume = shared
+            shared = File(tmp.root, "another volume")
+            quarantine().recover()
+            assertWaits("on no volume")
+            shared = volume
+        }
+
+    /** Waiting for a card, a row costs no read of its whole copy at each recovery. */
+    @Test
+    fun a_row_that_waits_does_not_read_its_copy() =
+        runBlocking {
+            diedBeforeTheDelete()
+            cardOut()
+            val read = mutableListOf<File>()
+            fs.afterHash = { read += it }
+            quarantine().recover()
+            assertTrue("$read", read.none { it.name.endsWith(".q") })
+        }
+
+    /**
+     * Cuts after each step of a move, with the delete done, refused or finding the card out, and then a recovery in
+     * which one look at the original fails, each one in its turn: a held row that nobody was told of never has its
+     * analysed bytes still at its path, and once everything answers there is one copy in all.
+     */
+    @Test
+    fun a_held_row_never_has_its_original_in_its_place() =
+        runBlocking {
+            val deletes: List<(File) -> Unit> =
+                listOf(
+                    {},
+                    { f -> fs.deleteFailsAfter[f.path] = {} },
+                    { f -> fs.deleteFailsAfter[f.path] = { fs.unstatable += f.path } },
+                    { f -> fs.deleteFailsAfter[f.path] = { cardOut() } },
+                    { f -> fs.beforeDelete = { if (it == f && f.exists()) cardOut() } },
+                )
+            var worlds = 0
+            for ((way, delete) in deletes.withIndex()) {
+                for (cut in 1..MAX_CUT) {
+                    for (blindAt in 0..MAX_LOOKS) {
+                        fresh()
+                        val f = file("Download/evil.apk")
+                        var looks = 0
+                        val blind: (File) -> Boolean = { it == f && ++looks == blindAt }
+                        val at = "delete $way, cut $cut, look $blindAt"
+                        // In the move itself for one half of them, in the recovery for the other.
+                        delete(f)
+                        if (cut == MAX_CUT) fs.blind = blind else cutter.cutAfter = cut
+                        try {
+                            movePath(f)
+                        } catch (_: Cut) {
+                            // The process died here.
+                        } catch (_: java.io.IOException) {
+                            // Not known.
+                        }
+                        cutter.disarm()
+                        assertTrue("$at: ${cutter.count} steps", cutter.count < MAX_CUT)
+                        assertNoFalseHold(at, f)
+                        looks = 0
+                        fs.blind = blind
+                        quarantine().recover()
+                        assertNoFalseHold("$at, recovered", f)
+                        mend()
+                        if (!shared.exists()) cardIn()
+                        assertNoFalseHold("$at, the card back", f)
+                        quarantine().recover()
+                        assertSettled()
+                        assertNoFalseHold("$at, recovered again", f)
+                        val atPath = if (f.exists()) 1 else 0
+                        assertEquals(at, 1, atPath + copiesInQuarantine())
+                        worlds++
+                    }
+                }
+            }
+            assertEquals(deletes.size * MAX_CUT * (MAX_LOOKS + 1), worlds)
+        }
+
+    private fun assertNoFalseHold(
+        at: String,
+        f: File,
+    ) {
+        val home = if (shared.exists()) f else File(File(tmp.root, "out$round"), f.relativeTo(shared).path)
+        val there = home.exists() && home.readText() == CONTENT
+        val untold = notices().read() == Notices()
+        val held = rows().any { it.state == QuarantineState.HELD }
+        assertFalse("$at: held, and its original is there", held && untold && there)
+    }
+
     /** A «Guardar como» document the user just created: empty. */
     private fun document(): Uri {
         val uri = Uri.parse("content://cloud/document/saved$round")
@@ -1019,6 +1331,12 @@ class QuarantineTest {
     private companion object {
         const val CONTENT = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*"
         const val NOW = 5_000L
+
+        /** More steps than a move has: its last «cut» is none. */
+        const val MAX_CUT = 60
+
+        /** More looks at the original than a recovery makes. */
+        const val MAX_LOOKS = 7
         const val SPACE_MARGIN = 16L * 1024 * 1024
 
         fun sha(s: String): String =
