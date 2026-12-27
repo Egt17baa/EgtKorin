@@ -224,7 +224,7 @@ class AppAlerts internal constructor(
                 // The same alert once more: over itself, so that it does not sound if it was up after all.
                 same.copy(token = token)
             } else {
-                AppAlertTag(AppAlertTags.newId(), token, known?.let(::stillUp).orEmpty())
+                AppAlertTag(AppAlertTags.newId(), token, known?.let(::replacedBy).orEmpty())
             }
         return postNew(name, record, waiting)
     }
@@ -235,11 +235,8 @@ class AppAlerts internal constructor(
         kind: AlertKind,
     ): String = kind.name + TOKEN_SEPARATOR + AlertPolicy.evidence(row, kind) + TOKEN_SEPARATOR
 
-    /** What a new alert replaces: [record]'s own (listed or not: it may be a moment late) and those it replaced. */
-    private fun stillUp(record: AppAlertTag): Set<String> {
-        val up = listed().mapNotNullTo(HashSet()) { it.tag }
-        return record.earlier.filterTo(mutableSetOf()) { it in up } + record.tag
-    }
+    /** What a new alert replaces: [record]'s own and those it replaced, listed or not: any may be a moment late. */
+    private fun replacedBy(record: AppAlertTag): Set<String> = record.earlier + record.tag
 
     /** Posts [name]'s alert as [record]; [waiting] is the record of an earlier post of it, never confirmed. */
     private fun postNew(

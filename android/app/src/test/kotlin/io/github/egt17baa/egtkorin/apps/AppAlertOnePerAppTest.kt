@@ -407,6 +407,25 @@ internal class AppAlertOnePerAppTest : AppAlertFixture() {
         assertEquals(listOf(last), alerts().map { it.tag })
     }
 
+    /** Not listed yet is not gone: the first of the three goes too once the last one is up. */
+    @Test
+    fun three_alerts_in_a_row_before_android_lists_the_first_leave_only_the_last() {
+        val alerts = process().alerts
+        shade.postsUnlisted = true
+        alerts.publish(high(APP), false)
+        alerts.publish(malware(APP), false)
+        val other = malware(APP).let { it.copy(files = it.files.map { f -> f.copy(sha256 = "b".repeat(64)) }) }
+        alerts.newAlertMerited(APP)
+        alerts.publish(other, false)
+        assertEquals(3, alerts().size)
+        val last = shade.posts.last().first
+
+        shade.catchUp()
+        letTimePass()
+
+        assertEquals(listOf(last), alerts().map { it.tag })
+    }
+
     /** What was recorded of the new alert was dropped, and Android never showed it: nobody has seen it. */
     @Test
     fun a_dropped_record_does_not_take_the_earlier_alert_down() {

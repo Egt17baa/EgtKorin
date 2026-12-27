@@ -1972,7 +1972,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     - Una etiqueta guardada puede ser de un aviso más viejo: el disco se llenó, la app pasó de riesgo alto a malware
       conocido y solo la marca llegó a escribirse. Si ese aviso viejo ya no está a la vista, la app cuenta como si no
       tuviera etiqueta; así el aviso nuevo ni se retira ni se da a otra app. A cambio, si queda algún aviso sin dueño, una
-      app cuyo aviso descartó el usuario también cuenta, y puede quedar a la vista un aviso de más, que no suena.
+      app cuyo aviso descartó el usuario también cuenta, y puede quedar a la vista un aviso de más, que no suena, aunque
+      se desinstale su app, hasta que el usuario lo descarte.
 
     Tocar un aviso sin dueño solo abre EgtKorin; uno repartido abre la ficha de la app que se lo quedó. Límite: si no se
     puede escribir nada, tampoco consta que el usuario descartó un aviso (o que Android lo quitó al reiniciar), y ese
