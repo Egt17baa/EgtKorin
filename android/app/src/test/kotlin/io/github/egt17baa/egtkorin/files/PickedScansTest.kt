@@ -90,6 +90,7 @@ class PickedScansTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(tmp.root) },
+            access = StorageAccess { true },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
             saveAsUnsettled = { false },
             clock = { 1_000L },

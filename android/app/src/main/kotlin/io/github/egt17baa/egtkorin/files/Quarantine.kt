@@ -130,6 +130,8 @@ class Quarantine(
     private val fs: QuarantineFs,
     private val results: FileScanDao,
     private val sharedRoots: () -> List<File>,
+    /** «Acceso a todos los archivos»: without it a list of names may leave some out. */
+    private val access: StorageAccess,
     /** What the user is to be told of operations that did not end, kept until they close it. */
     internal val notices: QuarantineNotices,
     /**
@@ -601,7 +603,7 @@ class Quarantine(
     /**
      * Deletes [path] if it still names [file], unchanged, or [sameBytes]; null when it did, or why not. Audit C1: a
      * file whose times alone change (a `setLastModified` loop) would otherwise never be moved. Throws if the delete did
-     * not say that it deleted and the file is not seen in its place: [recoverMove] then decides.
+     * not say that it deleted and the file is not read in its place: [recoverMove] then decides.
      */
     @Suppress("ReturnCount") // Each check that keeps the original ends it.
     private fun releasePath(
@@ -619,8 +621,9 @@ class Quarantine(
             }
             null
         } catch (e: IOException) {
-            // It may have been deleted all the same: the copy is given up only while the original is still there.
-            if (inPlace(file, path)) MoveResult.NotMoved(moveFailureOf(e)) else throw e
+            // It may have been deleted all the same, whatever a look says: the copy is given up only for its bytes.
+            val there = sameBytes(opened, fs.identity(path), path, sha256)
+            if (there) MoveResult.NotMoved(moveFailureOf(e)) else throw e
         }
     }
 
@@ -842,26 +845,30 @@ class Quarantine(
         return target.takeIf { stays }
     }
 
-    /** Whether [f] is known not to exist: its folder is read, and has no such name. Unreadable is not gone. */
-    private fun gone(f: File): Boolean = fs.identity(f) == null && f.parentFile?.list()?.contains(f.name) == false
+    /**
+     * Whether [f] is known not to exist: the look says so, and its folder, read whole on a storage that answers, has no
+     * such name. Unreadable is not gone.
+     */
+    private fun gone(f: File): Boolean =
+        fs.missing(f) && f.parentFile?.let(fs::names)?.none { it.equals(f.name, ignoreCase = true) } == true
 
     /**
-     * [gone] for the original of a move, whose folder may have been deleted too: a folder that is not there is looked
-     * for in the one above it, up to the root of its volume and never over it, where a card that is out would pass for
-     * a deleted folder. Something that is there and cannot be read, or a path on no volume of now: not known.
+     * [gone] for the original of a move, by the rule of [Absence]: on a volume of now, and with the access to all files
+     * before and after. Its folder may have been deleted too: one that the look says is not there is looked for in the
+     * one above it, up to the root of its volume and never over it, where a card that is out would pass for a deleted
+     * folder. Something that is there and cannot be read: not known. Nor is it in an empty volume: Android makes a
+     * folder in each one.
      */
-    @Suppress("ReturnCount") // Each folder that answers ends it.
     private fun goneFromVolume(f: File): Boolean {
-        if (gone(f)) return true
         val root = sharedRoots().filter { f.startsWith(it) }.maxByOrNull { it.path.length } ?: return false
-        var missing = f
-        while (missing != root && fs.identity(missing) == null) {
-            val folder = missing.parentFile ?: return false
-            val names = folder.list()
-            if (names != null) return missing.name !in names
-            missing = folder
+        var child = f
+        var missing = true
+        val names: (File) -> List<String>? = { folder ->
+            missing = missing && fs.missing(child)
+            child = folder
+            if (missing) fs.names(folder)?.takeUnless { folder == root && it.isEmpty() } else null
         }
-        return false
+        return Absence.established(f, access, names, root)
     }
 
     /**
@@ -1140,8 +1147,9 @@ class Quarantine(
      * A `MOVING` row (spec §5.6, «Al arrancar»): no copy ⇒ the row goes (the original was never touched); a whole copy
      * and the original still there with the analysed hash ⇒ step 3 is finished; the original known to be gone
      * ([goneFromVolume]), or other bytes read at its path ⇒ `HELD`. A picked file with a copy ⇒ `HELD`. A copy that no
-     * longer hashes goes only when the original is there whole; if it is gone it is kept `HELD` (restoring it then says
-     * `hash_mismatch`): it may be the only bytes left.
+     * longer hashes, or that cannot be read, goes only when the original is there whole. If the original is gone, the
+     * first is kept `HELD` (restoring it then says `hash_mismatch`), since it may be the only bytes left, and the other
+     * waits.
      *
      * Anything else is not known (a card that is out, a look that fails): the row and its copy stay as they are for the
      * next recovery, nothing is said to be moved, and this is false. The original is looked at before the copy is read,
@@ -1169,8 +1177,13 @@ class Quarantine(
             return true
         }
         if (original != null && !original.left && !original.inPlace) return false
-        val copyHash = fs.hash(q) ?: return false
+        val copyHash = fs.hash(q)
         return when {
+            // Nobody can tell whether the copy is good: with the original read whole it is not needed.
+            copyHash == null && original?.inPlace != true -> {
+                false
+            }
+
             original == null || original.left -> {
                 if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
                 hold(row)

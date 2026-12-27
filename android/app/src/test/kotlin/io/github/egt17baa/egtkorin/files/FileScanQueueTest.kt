@@ -343,6 +343,7 @@ class FileScanQueueTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(shared) },
+            access = StorageAccess { true },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
             saveAsUnsettled = { false },
             clock = { NOW },

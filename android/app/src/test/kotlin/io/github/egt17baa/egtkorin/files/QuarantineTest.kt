@@ -2,8 +2,12 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.OsConstants
+import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -31,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileInputStream
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.security.MessageDigest
 
@@ -48,6 +53,13 @@ class QuarantineTest {
     private lateinit var results: FakeFileScanDao
     private lateinit var shared: File
     private lateinit var qdir: File
+
+    /** The volumes of now, and the access to all files. */
+    private var roots: () -> List<File> = { listOf(shared) }
+    private var granted: () -> Boolean = { true }
+
+    /** The paths whose every look fails in the general check, beside the one that fails in its turn. */
+    private var lies: (File) -> Boolean = { false }
     private var nextId = 0
     private var round = 0
     private val opened = mutableListOf<OpenedFile>()
@@ -70,23 +82,29 @@ class QuarantineTest {
         results = FakeFileScanDao(cutter)
         shared = tmp.newFolder("storage$round")
         qdir = File(tmp.root, "nobackup$round/quarantine")
+        roots = { listOf(shared) }
+        granted = { true }
+        lies = { false }
     }
 
-    private fun quarantine(onRestored: (String) -> Unit = {}) =
-        Quarantine(
-            dir = qdir,
-            dao = dao,
-            restored = restored,
-            fs = fs,
-            results = results,
-            sharedRoots = { listOf(shared) },
-            notices = notices(),
-            saveAsUnsettled = { false },
-            clock = { NOW },
-            ids = { "id${++nextId}" },
-            restoredSuffix = { "restaurado" },
-            onRestored = onRestored,
-        )
+    private fun quarantine(
+        files: QuarantineFs = fs,
+        onRestored: (String) -> Unit = {},
+    ) = Quarantine(
+        dir = qdir,
+        dao = dao,
+        restored = restored,
+        fs = files,
+        results = results,
+        sharedRoots = { roots() },
+        access = StorageAccess { granted() },
+        notices = notices(),
+        saveAsUnsettled = { false },
+        clock = { NOW },
+        ids = { "id${++nextId}" },
+        restoredSuffix = { "restaurado" },
+        onRestored = onRestored,
+    )
 
     private fun file(
         rel: String,
@@ -129,6 +147,8 @@ class QuarantineTest {
         val result = q.move(staged, FileSource.Picked(uri), sha(CONTENT), QuarantineReason.KNOWN_MALWARE, emptyList())
         return result to uri
     }
+
+    private fun providers() = ForeignProviders(ApplicationProvider.getApplicationContext<Context>().contentResolver)
 
     /** What is kept to be told, as any process reads it. */
     private fun notices() = QuarantineNotices(File(tmp.root, "nobackup$round/notices")) {}
@@ -787,9 +807,15 @@ class QuarantineTest {
         fs.deleteFailures.clear()
         fs.deleteFailsAfter.clear()
         fs.unstatable.clear()
+        fs.unlisted.clear()
         fs.blind = { false }
+        fs.absent = { false }
+        fs.listed = { _, names -> names }
+        fs.folderSync = { null }
         fs.beforeDelete = {}
         fs.beforeIdentity = {}
+        roots = { listOf(shared) }
+        granted = { true }
     }
 
     /** The one row waits, its copy is whole and nothing is told. */
@@ -973,6 +999,8 @@ class QuarantineTest {
             for (folder in listOf("Download", "Download/a", "Download/a/b")) {
                 fresh()
                 diedBeforeTheDelete("Download/a/b/evil.apk")
+                // Every volume of Android has this one.
+                assertTrue(File(shared, "Android").mkdirs())
                 assertTrue(File(shared, folder).deleteRecursively())
                 quarantine().recover()
                 assertHeldOnce("$folder deleted")
@@ -1019,22 +1047,421 @@ class QuarantineTest {
             assertTrue("$read", read.none { it.name.endsWith(".q") })
         }
 
+    /** Its list of names leaves [f] out, and says nothing of it. */
+    private fun leaveOut(f: File) {
+        fs.listed = { folder, names -> if (folder == f.parentFile) names - f.name else names }
+    }
+
+    /** A look that fails is not a look that says «not there», whatever the list of names says or does not say. */
+    @Test
+    fun a_look_that_fails_waits_whatever_the_list_says() =
+        runBlocking {
+            val lists: Map<String, (File) -> Unit> =
+                mapOf(
+                    "without the name" to { f -> leaveOut(f) },
+                    "cut half way" to { f -> fs.listed = { d, names -> names.takeIf { d != f.parentFile } } },
+                )
+            for ((what, list) in lists) {
+                for (live in listOf(true, false)) {
+                    val at = "the list $what, live $live"
+                    fresh()
+                    val f = if (live) file("Download/evil.apk") else diedBeforeTheDelete()
+                    val lie = {
+                        fs.blind = { it == f }
+                        list(f)
+                    }
+                    val q = quarantine()
+                    if (live) {
+                        fs.deleteFailsAfter[f.path] = { lie() }
+                        assertNotKnown(at) { movePath(f, q = q) }
+                    } else {
+                        lie()
+                        q.recover()
+                    }
+                    assertWaits(at, q)
+                    mend()
+                    assertEquals("$at: the original is there", CONTENT, f.readText())
+                    q.recover()
+                    assertFalse("$at: the original is deleted", f.exists())
+                    assertHeldOnce(at)
+                }
+            }
+        }
+
+    /** The look says that nothing is there and the list was cut: only a list read whole counts. */
+    @Test
+    fun a_list_that_was_cut_does_not_say_that_the_file_is_gone() =
+        runBlocking {
+            for (cut in listOf("Download", "Download/a")) {
+                fresh()
+                val f = diedBeforeTheDelete("Download/a/evil.apk")
+                fs.absent = { it.startsWith(File(shared, cut)) && it != File(shared, cut) }
+                fs.listed = { d, names -> names.takeIf { d != File(shared, cut) } }
+                quarantine().recover()
+                assertWaits(cut)
+                mend()
+                quarantine().recover()
+                assertFalse(f.exists())
+                assertHeldOnce(cut)
+            }
+        }
+
+    /** Without the access to all files, or with one lost meanwhile, a list of names may leave the file out. */
+    @Test
+    fun a_file_is_not_known_to_be_gone_without_the_access() =
+        runBlocking {
+            val ways: Map<String, () -> () -> Boolean> =
+                mapOf(
+                    "off" to { { false } },
+                    "lost between the two questions" to {
+                        var asked = 0
+                        val once = { ++asked == 1 }
+                        once
+                    },
+                    "not readable" to { { error("app op unreadable") } },
+                )
+            for ((what, way) in ways) {
+                for (deleted in listOf(false, true)) {
+                    fresh()
+                    val f = diedBeforeTheDelete()
+                    if (deleted) assertTrue(f.delete())
+                    fs.absent = { it == f }
+                    granted = way()
+                    quarantine().recover()
+                    assertWaits(what)
+                    mend()
+                    quarantine().recover()
+                    assertFalse(f.exists())
+                    assertHeldOnce("$what, granted again, the original deleted meanwhile: $deleted")
+                }
+            }
+        }
+
+    /** The folder left behind by a volume that is not one of now is listed without the file. */
+    @Test
+    fun a_file_on_no_volume_of_now_is_not_known_to_be_gone() =
+        runBlocking {
+            for (rel in listOf("evil.apk", "Download/evil.apk")) {
+                fresh()
+                val f = diedBeforeTheDelete(rel)
+                file("other.txt")
+                fs.absent = { it == f }
+                roots = { listOf(File(tmp.root, "another volume")) }
+                quarantine().recover()
+                assertWaits(rel)
+                mend()
+                quarantine().recover()
+                assertFalse(f.exists())
+                assertHeldOnce(rel)
+            }
+        }
+
+    /** The storage gives an empty volume, with nothing said to fail: every volume of Android has a folder. */
+    @Test
+    fun an_empty_volume_does_not_say_that_the_file_is_gone() =
+        runBlocking {
+            for (rel in listOf("evil.apk", "Download/evil.apk", "Download/a/b/evil.apk")) {
+                fresh()
+                val f = diedBeforeTheDelete(rel)
+                fs.absent = { it.startsWith(shared) && it != shared }
+                quarantine().recover()
+                assertWaits(rel)
+                mend()
+                quarantine().recover()
+                assertFalse(f.exists())
+                assertHeldOnce(rel)
+            }
+        }
+
+    /** Shared storage ignores the case of a name: one that differs only in it may be the file. */
+    @Test
+    fun a_name_with_other_capitals_is_not_a_file_that_is_gone() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            val other = File(f.parentFile, "EVIL.APK")
+            assertTrue(f.renameTo(other))
+            quarantine().recover()
+            assertWaits("the name is there with other capitals")
+            assertTrue(other.delete())
+            quarantine().recover()
+            assertHeldOnce("it is not there any more")
+        }
+
+    /** The delete did delete, and the look still answers as before: the copy is the only one left. */
+    @Test
+    fun a_copy_is_not_given_up_for_a_look_alone() =
+        runBlocking {
+            for (throws in listOf(true, false)) {
+                fresh()
+                val f = file("Download/evil.apk")
+                val ghost: (File) -> Unit = {
+                    fs.unlisted[it.path] = checkNotNull(FakeQuarantineFs.identityOf(it))
+                    assertTrue(it.delete())
+                }
+                if (throws) {
+                    fs.deleteFailsAfter[f.path] = ghost
+                } else {
+                    fs.beforeDelete = { if (it == f && it.exists()) ghost(it) }
+                }
+                val q = quarantine()
+                assertNotKnown("throws $throws") { movePath(f, q = q) }
+                assertWaits("throws $throws", q)
+                mend()
+                q.recover()
+                assertHeldOnce("throws $throws")
+            }
+        }
+
+    /** A copy that cannot be read is no reason to leave a file where it is for ever, if the file can be read. */
+    @Test
+    fun a_copy_that_cannot_be_read_is_undone_only_with_its_original_whole() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            fs.blind = { it.name.endsWith(".q") }
+            val q = quarantine()
+            q.recover()
+            assertNothingInQuarantine()
+            assertEquals(CONTENT, f.readText())
+            assertEquals(listOf(f.name), notices().read().stillInPlace.names)
+            mend()
+            assertTrue(movePath(f, q = q) is MoveResult.Moved)
+            assertFalse(f.exists())
+            assertEquals(1, copiesInQuarantine())
+
+            for (gone in listOf(false, true)) {
+                fresh()
+                val unseen = diedBeforeTheDelete()
+                if (gone) assertTrue(unseen.delete())
+                fs.blind = { it.name.endsWith(".q") || it == unseen }
+                quarantine().recover()
+                assertWaits("the original is not seen, gone $gone")
+            }
+        }
+
+    /** The copy may be the only one left: it is not held unread, and its row goes only if it is known to be gone. */
+    @Test
+    fun a_copy_that_is_not_seen_keeps_its_row() =
+        runBlocking {
+            val ways: Map<String, () -> Unit> =
+                mapOf(
+                    "listed" to {},
+                    "not listed" to { fs.listed = { d, names -> if (d == qdir) emptyList() else names } },
+                    "the list cut" to { fs.listed = { d, names -> names.takeIf { d != qdir } } },
+                )
+            for ((what, way) in ways) {
+                fresh()
+                assertTrue(diedBeforeTheDelete().delete())
+                fs.blind = { it.name.endsWith(".q") }
+                way()
+                quarantine().recover()
+                assertWaits(what)
+                mend()
+                quarantine().recover()
+                assertHeldOnce(what)
+            }
+        }
+
+    /** What a cut restore left is told unless it is known not to be there; that asks for no volume and no access. */
+    @Test
+    fun what_a_restore_left_is_told_unless_it_is_known_to_be_gone() =
+        runBlocking {
+            val ways: Map<String, Pair<Boolean, (File) -> Unit>> =
+                mapOf(
+                    "known to be gone" to (false to {}),
+                    "the access off, on no volume" to (
+                        false to {
+                            granted = { false }
+                            roots = { emptyList() }
+                        }
+                    ),
+                    "the look fails" to (true to { f -> fs.blind = { it == f } }),
+                    "the list is cut" to (true to { fs.listed = { _, _ -> null } }),
+                    "other capitals" to (true to { f -> File(f.parentFile, "EVIL.APK").writeText(CONTENT) }),
+                    "the storage does not answer" to (true to { fs.folderSync = { OsConstants.EIO } }),
+                )
+            for ((what, way) in ways) {
+                fresh()
+                val f = file("evil.apk")
+                val id = (movePath(f) as MoveResult.Moved).id
+                val left = dao.get(id)!!.copy(state = QuarantineState.RESTORING, restoreTarget = f.path, restoreDev = 1)
+                dao.upsert(left)
+                way.second(f)
+                quarantine().recover()
+                assertEquals(what, QuarantineState.HELD, dao.get(id)!!.state)
+                assertEquals(what, if (way.first) listOf(f.name) else emptyList(), notices().read().leftBehind.names)
+            }
+        }
+
+    /** The storage stops answering right after the delete: what it said may not be on the card. */
+    @Test
+    fun a_delete_that_the_storage_does_not_confirm_waits() =
+        runBlocking {
+            for (errno in NOT_ANSWERING) {
+                for (back in listOf(false, true)) {
+                    for (live in listOf(true, false)) {
+                        val at = "errno $errno, the file comes back $back, live $live"
+                        fresh()
+                        val f = if (live) file("Download/evil.apk") else diedBeforeTheDelete()
+                        fs.folderSync = { d -> errno.takeIf { d == f.parentFile } }
+                        val q = quarantine()
+                        if (live) assertNotKnown(at) { movePath(f, q = q) } else q.recover()
+                        assertWaits(at, q)
+                        mend()
+                        if (back) file("Download/evil.apk")
+                        q.recover()
+                        assertFalse(at, f.exists())
+                        assertHeldOnce(at)
+                    }
+                }
+            }
+        }
+
     /**
-     * Cuts after each step of a move, with the delete done, refused or finding the card out, and then a recovery in
-     * which one look at the original fails, each one in its turn: a held row that nobody was told of never has its
-     * analysed bytes still at its path, and once everything answers there is one copy in all.
+     * The app's own file system: a delete is said only if its folder was synced, or cannot be. (`Os.remove` does
+     * nothing here: only what follows it is looked at.)
+     */
+    @Test
+    fun a_delete_and_a_list_ask_the_storage_whether_it_answers() {
+        val asked = mutableListOf<File>()
+        val folder = tmp.newFolder("synced")
+
+        fun failing(errno: Int?) =
+            AndroidQuarantineFs(providers()) { d ->
+                asked += d
+                if (errno != null) throw ErrnoException("fsync", errno)
+            }
+
+        fun made() = File(folder, "a").apply { writeText("a") }
+        for (errno in NOT_ANSWERING) {
+            val thrown = runCatching { failing(errno).delete(made()) }.exceptionOrNull()
+            assertTrue("$errno: $thrown", thrown is QuarantineFsException)
+            assertNull("$errno", failing(errno).names(folder))
+        }
+        for (errno in listOf(null, OsConstants.EINVAL, OsConstants.EACCES, OsConstants.ENOSYS)) {
+            assertTrue("$errno", failing(errno).delete(made()))
+            made()
+            assertEquals("$errno", listOf("a"), failing(errno).names(folder))
+        }
+        assertEquals(setOf(folder), asked.toSet())
+        assertNull("cut half way", failing(null).names(CutFolder("a")))
+        assertNull("not there", failing(null).names(File(folder, "none")))
+    }
+
+    /** Only «does not exist» says it: a look that answers does not, nor one that fails for any other cause. */
+    @Test
+    fun only_a_look_that_says_so_is_of_a_name_that_is_missing() {
+        for (errno in listOf(OsConstants.ENOENT, OsConstants.ENOTDIR)) {
+            assertTrue("$errno", saysMissing { throw ErrnoException("stat", errno) })
+        }
+        for (errno in NOT_ANSWERING + OsConstants.EACCES + OsConstants.ENOMEM + OsConstants.ELOOP) {
+            assertFalse("$errno", saysMissing { throw ErrnoException("stat", errno) })
+        }
+        assertFalse(saysMissing {})
+    }
+
+    /** The fake, but for the lists of names, which are the app's, with a real sync (`Os.open` opens no folder here). */
+    private fun withTheListsOfTheApp(): QuarantineFs {
+        val app = AndroidQuarantineFs(providers()) { d -> FileChannel.open(d.toPath()).use { it.force(true) } }
+        return object : QuarantineFs by fs {
+            override fun names(folder: File): List<String>? = app.names(folder)
+        }
+    }
+
+    /** On a sound phone, wherever the file is, nothing is left waiting: live, and after a process that died. */
+    @Test
+    fun an_ordinary_move_never_waits() =
+        runBlocking {
+            val places =
+                listOf(
+                    "evil.apk",
+                    "Download/evil.apk",
+                    "Download/a/b/c/d/e/f/g/evil.apk",
+                    "DOWNLOAD/.Mis cosas (1)/evil .copy/Evil X.APK",
+                )
+            for (rel in places) {
+                for (card in listOf(false, true)) {
+                    // The third: a file system that does not sync folders.
+                    for (fsKind in listOf("syncs", "the app's lists", "no sync")) {
+                        for (way in listOf("live", "died", "died, deleted", "deleted meanwhile")) {
+                            val at = "$rel, card $card, $fsKind, $way"
+                            fresh()
+                            val internal = shared
+                            assertTrue(File(internal, "Android").mkdirs())
+                            if (card) {
+                                shared = tmp.newFolder("card$round")
+                                assertTrue(File(shared, "Android").mkdirs())
+                            }
+                            roots = { listOf(internal, shared) }
+                            if (fsKind == "no sync") fs.folderSync = { OsConstants.EINVAL }
+                            val files = if (fsKind == "the app's lists") withTheListsOfTheApp() else fs
+                            val q = quarantine(files)
+                            if (way.startsWith("died")) {
+                                val f = diedBeforeTheDelete(rel)
+                                if (way != "died") assertTrue(f.delete())
+                                q.recover()
+                            } else {
+                                val f = file(rel)
+                                if (way != "live") fs.beforeDelete = { if (it == f) it.delete() }
+                                val moved = movePath(f, q = q)
+                                assertTrue("$at: $moved", moved is MoveResult.Moved)
+                            }
+                            assertFalse(at, File(shared, rel).exists())
+                            assertHeldOnce(at)
+                            assertEquals(at, 0, q.unfinished())
+                        }
+                    }
+                }
+            }
+        }
+
+    /** The access is not asked for by a move whose delete says that it deleted. */
+    @Test
+    fun a_delete_that_says_so_needs_no_other_proof() =
+        runBlocking {
+            granted = { false }
+            assertTrue(movePath(file("evil.apk")) is MoveResult.Moved)
+            assertHeldOnce("the access off")
+        }
+
+    /** The ways of a delete in the general check: done, refused, with the card out, or on a storage that lies. */
+    private fun deletes(): List<(File) -> Unit> =
+        listOf(
+            {},
+            { f ->
+                fs.deleteFailsAfter[f.path] = {
+                    lies = { it == f }
+                    leaveOut(f)
+                }
+            },
+            { f ->
+                fs.deleteFailsAfter[f.path] = {}
+                fs.absent = { it == f && !granted() }
+                fs.beforeDelete = { if (it == f) granted = { false } }
+            },
+            { f ->
+                fs.deleteFailsAfter[f.path] = {
+                    fs.absent = { it == f }
+                    roots = { emptyList() }
+                }
+            },
+            { f -> fs.deleteFailsAfter[f.path] = { fs.absent = { it.startsWith(shared) && it != shared } } },
+            { f -> fs.folderSync = { d -> OsConstants.EIO.takeIf { d == f.parentFile } } },
+            { f -> fs.deleteFailsAfter[f.path] = {} },
+            { f -> fs.deleteFailsAfter[f.path] = { fs.unstatable += f.path } },
+            { f -> fs.deleteFailsAfter[f.path] = { cardOut() } },
+            { f -> fs.beforeDelete = { if (it == f && f.exists()) cardOut() } },
+        )
+
+    /**
+     * Cuts after each step of a move, with the delete done, refused or finding the card out, or with a storage that
+     * lies (a look that fails beside a list without the name, no access, no volume, an empty volume), and then a
+     * recovery in which one look at the original fails, each one in its turn: a held row that nobody was told of never
+     * has its analysed bytes still at its path, and once everything answers there is one copy in all.
      */
     @Test
     fun a_held_row_never_has_its_original_in_its_place() =
         runBlocking {
-            val deletes: List<(File) -> Unit> =
-                listOf(
-                    {},
-                    { f -> fs.deleteFailsAfter[f.path] = {} },
-                    { f -> fs.deleteFailsAfter[f.path] = { fs.unstatable += f.path } },
-                    { f -> fs.deleteFailsAfter[f.path] = { cardOut() } },
-                    { f -> fs.beforeDelete = { if (it == f && f.exists()) cardOut() } },
-                )
+            val deletes = deletes()
             var worlds = 0
             for ((way, delete) in deletes.withIndex()) {
                 for (cut in 1..MAX_CUT) {
@@ -1042,11 +1469,12 @@ class QuarantineTest {
                         fresh()
                         val f = file("Download/evil.apk")
                         var looks = 0
-                        val blind: (File) -> Boolean = { it == f && ++looks == blindAt }
+                        val blind: (File) -> Boolean = { lies(it) || (it == f && ++looks == blindAt) }
                         val at = "delete $way, cut $cut, look $blindAt"
-                        // In the move itself for one half of them, in the recovery for the other.
                         delete(f)
-                        if (cut == MAX_CUT) fs.blind = blind else cutter.cutAfter = cut
+                        // The look fails in the recovery; in the move itself too in the one cut that is never reached.
+                        fs.blind = { if (cut == MAX_CUT) blind(it) else lies(it) }
+                        if (cut != MAX_CUT) cutter.cutAfter = cut
                         try {
                             movePath(f)
                         } catch (_: Cut) {
@@ -1334,6 +1762,9 @@ class QuarantineTest {
 
         /** More steps than a move has: its last «cut» is none. */
         const val MAX_CUT = 60
+
+        /** What the sync of a folder says when its storage does not answer. */
+        val NOT_ANSWERING = listOf(OsConstants.EIO, OsConstants.ENXIO, OsConstants.ENODEV, OsConstants.ENOTCONN)
 
         /** More looks at the original than a recovery makes. */
         const val MAX_LOOKS = 7

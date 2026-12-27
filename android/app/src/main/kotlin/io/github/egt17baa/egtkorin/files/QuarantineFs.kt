@@ -99,11 +99,20 @@ interface QuarantineFs {
         to: File,
     )
 
-    /** Deletes [f]: true if it was deleted, false if it did not exist; any other failure throws. */
+    /**
+     * Deletes [f] and forces the folder's entry to the disk: true if it was deleted, false if it did not exist; any
+     * other failure throws. So does a storage that does not answer once the entry is gone: the file may come back.
+     */
     fun delete(f: File): Boolean
 
     /** The identity of what [path] names now (`stat`); null if it does not exist or cannot be read. */
     fun identity(path: File): FileIdentity?
+
+    /** Whether the look at [path] says that nothing has that name: one that fails for any other cause does not. */
+    fun missing(path: File): Boolean
+
+    /** Every name in [folder]; null if it was not read whole, or if its storage does not answer once it was read. */
+    fun names(folder: File): List<String>?
 
     /** Creates [f] only if no file has that name (`O_CREAT | O_EXCL`), never replacing one. */
     fun createExclusive(f: File): OutputStream
@@ -196,6 +205,42 @@ internal fun syncOrPipe(sync: () -> Unit) =
         safeLog("quarantine: document cannot be synced", e)
     }
 
+/** Forces the entries of [dir] to the disk. */
+private fun fsyncFolder(dir: File) {
+    val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+    try {
+        Os.fsync(fd)
+    } finally {
+        Os.close(fd)
+    }
+}
+
+/**
+ * Runs [sync] of a folder: its failure if it says that the storage does not answer (a card pulled out, one that fails),
+ * else null. Any other failure says nothing: there are file systems that do not sync folders.
+ */
+internal fun notAnswering(sync: () -> Unit): ErrnoException? =
+    try {
+        sync()
+        null
+    } catch (e: ErrnoException) {
+        e.takeIf {
+            when (it.errno) {
+                OsConstants.EIO, OsConstants.ENXIO, OsConstants.ENODEV, OsConstants.ENOTCONN -> true
+                else -> false
+            }
+        }
+    }
+
+/** Whether [look] fails because nothing has the name that it looks at. */
+internal fun saysMissing(look: () -> Unit): Boolean =
+    try {
+        look()
+        false
+    } catch (e: ErrnoException) {
+        e.errno == OsConstants.ENOENT || e.errno == OsConstants.ENOTDIR
+    }
+
 /** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
 enum class FsFailure { NO_SPACE, READ_ONLY, NO_PERMISSION, OTHER }
 
@@ -210,6 +255,8 @@ class QuarantineFsException(
 @Suppress("TooManyFunctions") // The interface's operations and two private helpers.
 class AndroidQuarantineFs(
     private val providers: ForeignProviders,
+    /** Forces a folder to the disk; an `ErrnoException` if it cannot be. Tests make it fail. */
+    private val syncFolder: (File) -> Unit = ::fsyncFolder,
 ) : QuarantineFs {
     override fun copyToPart(
         from: ParcelFileDescriptor,
@@ -224,19 +271,21 @@ class AndroidQuarantineFs(
     override fun rename(
         from: File,
         to: File,
-    ) = guarded("rename") {
+    ) = guarded<Unit>("rename") {
         Os.rename(from.path, to.path)
-        syncFolder(to.parentFile)
+        // Best effort: a folder that cannot be synced still has the rename, which a crash may only undo.
+        to.parentFile?.let { notAnswering { syncFolder(it) } }
     }
 
     override fun delete(f: File): Boolean =
         guarded("delete") {
             try {
                 Os.remove(f.path)
-                true
             } catch (e: ErrnoException) {
-                if (e.errno == OsConstants.ENOENT) false else throw e
+                if (e.errno == OsConstants.ENOENT) return false else throw e
             }
+            f.parentFile?.let { notAnswering { syncFolder(it) } }?.let { throw it }
+            true
         }
 
     override fun identity(path: File): FileIdentity? =
@@ -245,6 +294,14 @@ class AndroidQuarantineFs(
         } catch (_: ErrnoException) {
             null
         }
+
+    override fun missing(path: File): Boolean = saysMissing { Os.stat(path.path) }
+
+    override fun names(folder: File): List<String>? =
+        FullScanWalker
+            .boundedList(folder, Int.MAX_VALUE)
+            ?.toList()
+            ?.takeIf { notAnswering { syncFolder(folder) } == null }
 
     override fun createExclusive(f: File): OutputStream =
         guarded("create") {
@@ -314,21 +371,6 @@ class AndroidQuarantineFs(
             safeLog("quarantine: document not read back", e)
             null
         }
-
-    /** Best effort: a folder that cannot be synced still has the rename, which a crash may only undo. */
-    private fun syncFolder(dir: File?) {
-        if (dir == null) return
-        try {
-            val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
-            try {
-                Os.fsync(fd)
-            } finally {
-                Os.close(fd)
-            }
-        } catch (_: ErrnoException) {
-            // Nothing to undo: the rename stands.
-        }
-    }
 
     /** Runs [block]; an `ErrnoException` or an `IOException` becomes a [QuarantineFsException] that says why. */
     private inline fun <T> guarded(

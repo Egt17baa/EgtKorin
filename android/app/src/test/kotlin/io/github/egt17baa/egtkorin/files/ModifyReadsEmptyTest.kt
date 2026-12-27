@@ -111,6 +111,7 @@ class ModifyReadsEmptyTest {
             fs = FakeQuarantineFs(cutter),
             results = results,
             sharedRoots = { listOf(root) },
+            access = StorageAccess { true },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
             saveAsUnsettled = { false },
             clock = { NOW },

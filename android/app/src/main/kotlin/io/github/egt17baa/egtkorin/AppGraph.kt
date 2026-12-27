@@ -414,6 +414,7 @@ class AppGraph(
             fs = AndroidQuarantineFs(foreignProviders),
             results = db.fileScans(),
             sharedRoots = ::sharedStorageRoots,
+            access = StorageAccess { storageAccess.check() },
             notices = quarantineNotices,
             saveAsUnsettled = { saveAsRestore.unsettled(it) },
             clock = System::currentTimeMillis,

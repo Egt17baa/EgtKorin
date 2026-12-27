@@ -76,6 +76,7 @@ class NamesInLogTest {
             fs = fs,
             results = FakeFileScanDao(cutter),
             sharedRoots = { listOf(tmp.root) },
+            access = StorageAccess { true },
             notices = QuarantineNotices(File(tmp.root, "nobackup/notices")) {},
             saveAsUnsettled = { false },
             clock = { 1_000L },

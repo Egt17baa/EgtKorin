@@ -91,6 +91,7 @@ class SaveAsRestoreTest {
             fs = fs,
             results = results,
             sharedRoots = { listOf(tmp.root) },
+            access = StorageAccess { true },
             notices = notices(),
             saveAsUnsettled = { saveAs().unsettled(it) },
             clock = { 1_000L },

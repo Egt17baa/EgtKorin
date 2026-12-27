@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -189,6 +190,15 @@ class FakeQuarantineFs(
     /** What a look answers for paths that no list of names has, as when Android leaves names out of a list. */
     val unlisted = mutableMapOf<String, FileIdentity>()
 
+    /** What a look says is not there, though it may be: neither its [identity], nor its [hash], nor its name. */
+    var absent: (File) -> Boolean = { false }
+
+    /** What a list of names gives, once the folder was read; null: it was not read whole. */
+    var listed: (File, List<String>) -> List<String>? = { _, names -> names }
+
+    /** The `errno` with which the sync of a folder fails, if it does: after a delete in it, and after its list. */
+    var folderSync: (File) -> Int? = { null }
+
     /** Runs before [delete] looks for the file: its card can go out here. */
     var beforeDelete: (File) -> Unit = {}
 
@@ -277,16 +287,38 @@ class FakeQuarantineFs(
         }
         val existed = f.exists()
         if (existed) check(f.delete())
+        val failure = if (existed) f.parentFile?.let(::unanswered) else null
+        if (failure != null) throw QuarantineFsException(FsFailure.OTHER, "delete not synced", failure)
         cutter.step("delete ${f.name}")
         return existed
     }
 
     override fun identity(path: File): FileIdentity? {
         beforeIdentity(path)
-        val unread = path.path in unstatable || blind(path)
+        val unread = path.path in unstatable || blind(path) || absent(path)
         val id = if (unread) null else unlisted[path.path] ?: identityOf(path)
         cutter.step("identity")
         return id
+    }
+
+    override fun missing(path: File): Boolean {
+        beforeIdentity(path)
+        val unread = path.path in unstatable || blind(path)
+        val missing = !unread && (absent(path) || (path.path !in unlisted && !path.exists()))
+        cutter.step("missing")
+        return missing
+    }
+
+    override fun names(folder: File): List<String>? {
+        val read = if (absent(folder)) null else folder.list()
+        val names = read?.filterNot { absent(File(folder, it)) }?.let { listed(folder, it) }
+        cutter.step("names")
+        return names?.takeIf { unanswered(folder) == null }
+    }
+
+    private fun unanswered(folder: File): ErrnoException? {
+        val errno = folderSync(folder) ?: return null
+        return notAnswering { throw ErrnoException("fsync", errno) }
     }
 
     override fun createExclusive(f: File): OutputStream {
@@ -350,7 +382,7 @@ class FakeQuarantineFs(
     }
 
     override fun hash(f: File): String? {
-        val unread = fails(Step.READ_BACK, f) || blind(f)
+        val unread = fails(Step.READ_BACK, f) || blind(f) || absent(f)
         val h = if (unread) null else AndroidQuarantineFs.sha256Of(f).also { afterHash(f) }
         cutter.step("hash")
         return h

@@ -69,6 +69,7 @@ class QuarantineCrashTest {
                 fs = fs,
                 results = FakeFileScanDao(cutter),
                 sharedRoots = { listOf(shared) },
+                access = StorageAccess { true },
                 notices = notices(),
                 saveAsUnsettled = { false },
                 clock = { 1L },

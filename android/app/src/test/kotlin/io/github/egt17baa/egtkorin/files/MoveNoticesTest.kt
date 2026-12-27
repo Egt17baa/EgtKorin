@@ -92,6 +92,7 @@ class MoveNoticesTest {
                 fs = fs,
                 results = FakeFileScanDao(cutter),
                 sharedRoots = { listOf(tmp.root) },
+                access = StorageAccess { true },
                 notices = notices,
                 saveAsUnsettled = { false },
                 clock = { 1_000L },
