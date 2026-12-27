@@ -3,9 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
-import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.data.AppVerdict
-import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,12 +41,21 @@ class SafetyWarningTest {
     private fun state(
         verdict: AppVerdict = AppVerdict.LOW,
         status: ScanStatus = ScanStatus.COMPLETE,
-    ) = AppDetailState(
-        packageName = pkg,
-        loaded = true,
-        row = scanRow(pkg, verdict, status),
-        capabilities = ActiveCapabilities(emptySet(), emptySet(), emptySet()),
-    )
+    ): AppDetailState {
+        val read =
+            AppDetailState(
+                packageName = pkg,
+                loaded = true,
+                row = scanRow(pkg, verdict, status),
+                enabled = true,
+                capabilities = ActiveCapabilities(emptySet(), emptySet(), emptySet()),
+                facts = liveFacts(pkg),
+                nowMs = LIST_AT * 1000,
+                hashListAt = LIST_AT,
+                hashListRead = true,
+            )
+        return read.copy(knownLow = knownLow(read))
+    }
 
     @Test
     fun every_step_verdict_and_status_has_its_row() {
@@ -69,23 +76,11 @@ class SafetyWarningTest {
         }
     }
 
+    /** A state that nobody has worked out yet warns, whatever else it holds. */
     @Test
-    fun anything_unknown_or_unread_warns_before_every_step() {
-        val low = state()
-        val row = checkNotNull(low.row)
-        val unknown =
-            mapOf(
-                "nothing read yet" to AppDetailState(),
-                "no row" to low.copy(row = null),
-                "the row could not be read again" to low.copy(unreadable = true),
-                "the capabilities are not read" to low.copy(capabilities = null),
-                "a capability is unknown" to low.copy(unknownCapabilities = listOf(AppCapability.ACCESSIBILITY)),
-                "a stored fact is unknown" to low.copy(row = row.copy(reasons = listOf("?" + RiskReason.SMS.name))),
-                "an unknown fact has no name here" to low.copy(row = row.copy(reasons = listOf("?GONE_REASON"))),
-                "a failure is stored" to low.copy(row = row.copy(failure = ScanFailure.TIME_LIMIT)),
-            )
-        for ((case, state) in unknown) {
-            for (step in NoticeableStep.entries) assertTrue("$case/$step", warnsBefore(step, state))
+    fun a_state_not_worked_out_warns_before_every_step() {
+        for (state in listOf(AppDetailState(), state().copy(knownLow = false))) {
+            for (step in NoticeableStep.entries) assertTrue("$step", warnsBefore(step, state))
         }
     }
 

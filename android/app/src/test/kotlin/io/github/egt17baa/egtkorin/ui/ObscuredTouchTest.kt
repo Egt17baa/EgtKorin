@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -22,12 +23,14 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailActions
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailState
+import io.github.egt17baa.egtkorin.ui.apps.NoticeableStep
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.files.FileDetailActions
 import io.github.egt17baa.egtkorin.ui.files.FileDetailScreen
@@ -42,11 +45,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * CRY-020 (spec Plan 5b §6, legal opinion C4): «Confío en esta app», «Restaurar», «Borrar» and «Conceder acceso a
- * todos los archivos» ignore a touch that Android marks as passing under another window, and act only after a
- * confirmation whose button does the same. The touches are real `MotionEvent`s with the window flags set.
+ * todos los archivos», and the steps of an app's sheet that can be noticed, ignore a touch that Android marks as
+ * passing under another window, and act only after a confirmation whose button does the same. The
+ * touches are real `MotionEvent`s with the window flags set.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -134,9 +139,13 @@ class ObscuredTouchTest {
         assertTrue("$label did not ask for confirmation", dialogShown(dialogText))
         assertEquals(0, acted())
 
-        inDialog(confirm).tap(MotionEvent.FLAG_WINDOW_IS_OBSCURED)
-        assertEquals(0, acted())
-        assertTrue(dialogShown(dialogText))
+        // The safety warning's button does nothing at first; it is the overlay that is tried here.
+        rule.mainClock.advanceTimeBy(700)
+        for (flags in listOf(MotionEvent.FLAG_WINDOW_IS_OBSCURED, MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) {
+            inDialog(confirm).tap(flags)
+            assertEquals(0, acted())
+            assertTrue(dialogShown(dialogText))
+        }
 
         inDialog(confirm).tap(0)
         assertEquals(1, acted())
@@ -197,6 +206,95 @@ class ObscuredTouchTest {
         checkProtected(delete, delete, string(R.string.quarantine_confirm_delete)) { deleted }
         // Legal opinion C3: the explainer is shown before the permission screen is opened.
         checkProtected(grant, grant, string(R.string.files_access_explainer)) { granted }
+    }
+
+    /** The sheet of an app of [verdict] with both accesses on; [launched] gets the actions it launches. */
+    private fun showSheet(
+        verdict: AppVerdict,
+        launched: MutableList<String?>,
+    ) {
+        val pkg = "com.example.app"
+        val state =
+            AppDetailState(
+                packageName = pkg,
+                loaded = true,
+                row = scanRow(pkg, verdict),
+                enabled = true,
+                capabilities = ActiveCapabilities(setOf(pkg), setOf(pkg), emptySet()),
+                knownLow = verdict == AppVerdict.LOW,
+            )
+        val actions = AppDetailActions(launch = { launched += it.action })
+        rule.setContent { AuroraTheme { AppDetailScreen(state, pkg, actions) } }
+    }
+
+    private fun scrollTo(label: String) {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
+    }
+
+    /** Every button that opens the safety warning, and the warning's own button. */
+    @Test
+    fun the_steps_that_can_be_noticed_ignore_obscured_touches() {
+        val launched = mutableListOf<String?>()
+        showSheet(AppVerdict.HIGH, launched)
+        val emergency = string(R.string.apps_safety_emergency)
+        for (step in NoticeableStep.entries) {
+            val label = string(step.label)
+            scrollTo(label)
+            checkProtected(label, string(step.confirm), emergency) { launched.size }
+            launched.clear()
+        }
+    }
+
+    /** The link only opens a text, which may be needed in a hurry: an overlay does not take it away. */
+    @Test
+    fun the_link_to_the_safety_text_opens_under_an_overlay_and_launches_nothing() {
+        val launched = mutableListOf<String?>()
+        showSheet(AppVerdict.LOW, launched)
+        val link = string(R.string.apps_safety_link)
+        scrollTo(link)
+        onScreen(link).performScrollTo().tap(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertTrue(dialogShown(string(R.string.apps_safety_emergency)))
+        inDialog(string(R.string.action_dismiss)).tap(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)
+        assertFalse(dialogShown(string(R.string.apps_safety_emergency)))
+        assertEquals(0, launched.size)
+    }
+
+    /** With the text of the warning at its end, why the button did nothing is still in sight, beside the buttons. */
+    @Test
+    @Config(qualifiers = "es-w320dp-h480dp", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun the_note_of_a_blocked_touch_is_beside_the_buttons_of_the_warning() = noteBesideTheButtons()
+
+    @Test
+    @Config(qualifiers = "es-w480dp-h320dp-land", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun the_note_of_a_blocked_touch_is_beside_the_buttons_of_the_warning_lying_down() = noteBesideTheButtons()
+
+    /** As above, less what the system bars take. */
+    @Test
+    @Config(qualifiers = "es-w480dp-h272dp-land", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun the_note_of_a_blocked_touch_never_cuts_the_buttons_of_the_warning() = noteBesideTheButtons(footer = false)
+
+    private fun noteBesideTheButtons(footer: Boolean = true) {
+        showSheet(AppVerdict.HIGH, mutableListOf())
+        val label = string(R.string.apps_action_uninstall)
+        scrollTo(label)
+        onScreen(label).performScrollTo().tap(0)
+        rule.mainClock.advanceTimeBy(700)
+        inDialog(string(R.string.apps_safety_footer)).performScrollTo()
+        inDialog(string(R.string.apps_uninstall_safety_confirm)).tap(MotionEvent.FLAG_WINDOW_IS_OBSCURED)
+
+        val note = string(R.string.obscured_touch_rejected)
+        inDialog(note).assertIsDisplayed()
+        val density = rule.activity.resources.displayMetrics.density
+        val shown = inDialog(note).fetchSemanticsNode().boundsInRoot.height / density
+        assertTrue("one line of it at least: $shown dp", shown >= 40)
+        if (footer) inDialog(string(R.string.apps_safety_footer)).assertIsDisplayed()
+        for (button in listOf(R.string.apps_safety_keep, R.string.apps_uninstall_safety_confirm)) {
+            val node = inDialog(string(button)).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("not cut off", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+        }
     }
 
     /**

@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Where the details read and write (decisions C6): lambdas and flows, no `AppGraph`, no `Context`. */
 @Suppress("LongParameterList") // The sources of decisions C6 and the live facts (Plan 5b §6), by name.
@@ -134,6 +135,13 @@ data class AppDetailState(
     val hashListAt: Long? = null,
     /** [hashListAt] has been read, or its read failed: before that nothing is said of it. */
     val hashListRead: Boolean = false,
+    /** What Android says of the app now, read with [capabilities]; null: not read yet, being read again, or gone. */
+    val facts: AppFacts? = null,
+    /**
+     * What `knownLow` answers for this state, kept by the view model: the risk is low, and everything it rests on is
+     * known and of now. False until worked out, and while the facts are being read.
+     */
+    val knownLow: Boolean = false,
 ) {
     private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
 
@@ -221,7 +229,10 @@ class AppDetailViewModel(
     private val mutableState = MutableStateFlow(AppDetailState(nowMs = sources.clock()))
     val state: StateFlow<AppDetailState> = mutableState.asStateFlow()
     private var reading: Job? = null
-    private val ages = WhileVisible(scope) { mutableState.update { it.copy(nowMs = sources.clock()) } }
+    private val ages = WhileVisible(scope) { mutableState.update { judged(it.copy(nowMs = sources.clock())) } }
+
+    /** The last read of the capabilities and the facts that started: only what it finds is kept. */
+    private val lastRead = AtomicInteger()
 
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
     fun visible(shown: Boolean) = ages.visible(shown)
@@ -334,10 +345,14 @@ class AppDetailViewModel(
         name: String,
         trackers: Boolean,
     ) {
+        val mine = lastRead.incrementAndGet()
+        // Until they are read again, what was read before is not known to be of now.
+        update(name) { it.copy(facts = null) }
         val capabilities = attempt("capabilities") { sources.capabilities() }
         // Capabilities that could not be read at all are each unknown: the facts then say so per capability.
         val read = attempt("facts") { ReadFacts(sources.facts(name, capabilities ?: UNREAD)) }
         update(name) {
+            if (lastRead.get() != mine) return@update it
             val unknown =
                 if (read == null) {
                     // The facts read failed (review S-I3): each capability whose active set was not read is unknown,
@@ -346,7 +361,7 @@ class AppDetailViewModel(
                 } else {
                     read.facts?.let(::unknownCapabilities).orEmpty()
                 }
-            it.copy(capabilities = capabilities, unknownCapabilities = unknown)
+            it.copy(capabilities = capabilities, unknownCapabilities = unknown, facts = read?.facts)
         }
         if (trackers) {
             val entries = attempt("tracker document") { sources.trackers() }
@@ -366,8 +381,11 @@ class AppDetailViewModel(
         name: String,
         change: (AppDetailState) -> AppDetailState,
     ) {
-        mutableState.update { if (it.packageName == name) change(it) else it }
+        mutableState.update { if (it.packageName == name) judged(change(it)) else it }
     }
+
+    /** [state] with whether its risk is known to be low, worked out from the rest of it. */
+    private fun judged(state: AppDetailState) = state.copy(knownLow = knownLow(state))
 
     @Suppress("TooGenericExceptionCaught") // Whatever a source throws is logged and shown, never a crash.
     private suspend fun <T> attempt(

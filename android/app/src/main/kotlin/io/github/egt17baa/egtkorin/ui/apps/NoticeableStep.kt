@@ -15,29 +15,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
-import io.github.egt17baa.egtkorin.apps.hasUnknownMark
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
-import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.rejectObscuredTouches
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
+import kotlinx.coroutines.delay
 
 /**
  * A step out of an app's details that whoever installed the app may notice: it opens a system screen that removes the
@@ -72,8 +76,8 @@ enum class NoticeableStep(
 
 /**
  * Whether [step] shows the safety warning first. The buttons of an active access always do; removing the app and its
- * settings do unless [state] says, with nothing unread or unknown, that its risk is low and its analysis complete.
- * No `else`: a step, verdict or status added later does not compile until it is decided here.
+ * settings do unless its risk is known to be low now ([AppDetailState.knownLow]).
+ * No `else`: a step added later does not compile until it is decided here.
  */
 fun warnsBefore(
     step: NoticeableStep,
@@ -81,27 +85,7 @@ fun warnsBefore(
 ): Boolean =
     when (step) {
         NoticeableStep.ADMIN_SETTINGS, NoticeableStep.ACCESSIBILITY_SETTINGS -> true
-        NoticeableStep.UNINSTALL, NoticeableStep.APP_SETTINGS -> !knownLow(state)
-    }
-
-private fun knownLow(state: AppDetailState): Boolean {
-    val row = state.row ?: return false
-    val read = !state.unreadable && state.capabilities != null && state.unknownCapabilities.isEmpty()
-    return read && low(row.verdict) && complete(row)
-}
-
-private fun low(verdict: AppVerdict): Boolean =
-    when (verdict) {
-        AppVerdict.LOW -> true
-
-        AppVerdict.KNOWN_MALWARE, AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.NOT_RATED, AppVerdict.UNSCANNED,
-        -> false
-    }
-
-private fun complete(row: AppScanResultEntity): Boolean =
-    when (row.status) {
-        ScanStatus.COMPLETE -> row.failure == null && !hasUnknownMark(row.reasons)
-        ScanStatus.PARTIAL, ScanStatus.FAILED, ScanStatus.HASHED -> false
+        NoticeableStep.UNINSTALL, NoticeableStep.APP_SETTINGS -> !state.knownLow
     }
 
 /** The system screen of [step]: launched only through `SystemScreens` (CRY-017). */
@@ -117,64 +101,93 @@ private fun intentOf(
     }
 
 /**
- * The button of [step] for the app [row] of [state]: with [warnsBefore], it opens the warning, and only the warning's
- * own button calls [launch]; closing, going back or turning the phone never does. The warning's buttons and the one
- * that opens it ignore obscured touches (CRY-020), as `ConfirmedButton` does.
+ * The safety warning that is open: for which app, and the step it goes on to; with no [step], it was opened by
+ * [SafetyLink] and only informs.
+ */
+internal data class SafetyWarning(
+    val packageName: String,
+    val step: NoticeableStep?,
+)
+
+/** Kept when the phone turns. A step that this version does not know opens nothing. */
+private val WARNING_SAVER =
+    Saver<SafetyWarning?, List<String>>(
+        save = { open -> open?.let { listOf(it.packageName, it.step?.name.orEmpty()) } },
+        restore = { (packageName, name) ->
+            val step = NoticeableStep.entries.firstOrNull { it.name == name }
+            if (step == null && name.isNotEmpty()) null else SafetyWarning(packageName, step)
+        },
+    )
+
+/**
+ * The open warning of the details screen, null with none. The screen holds it outside its list, whose cards come, go
+ * and are not composed while out of sight.
+ */
+@Composable
+internal fun rememberSafetyWarning(): MutableState<SafetyWarning?> {
+    val none = { mutableStateOf<SafetyWarning?>(null) }
+    return rememberSaveable(stateSaver = WARNING_SAVER, init = none)
+}
+
+/**
+ * The button of [step] for the app of [state]: with [warnsBefore] it calls [ask], which opens the warning, and
+ * ignores obscured touches (CRY-020), as `ConfirmedButton` does; otherwise it calls [launch].
  */
 @Composable
 internal fun SafetyButton(
     step: NoticeableStep,
     state: AppDetailState,
-    row: AppScanResultEntity,
+    packageName: String,
+    ask: (NoticeableStep?) -> Unit,
     launch: (Intent) -> Unit,
 ) {
-    // The app that the warning was opened for, not only that it is open: another app's sheet never inherits it.
-    var askedFor by rememberSaveable { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
     val warns = warnsBefore(step, state)
-    val open = { launch(intentOf(step, row.packageName)) }
     val guard = if (warns) Modifier.rejectObscuredTouches { blocked = true } else Modifier
     DetailButton(stringResource(step.label), modifier = guard) {
         blocked = false
-        if (warns) askedFor = row.packageName else open()
+        if (warns) ask(step) else launch(intentOf(step, packageName))
     }
-    val asking = askedFor == row.packageName
-    if (blocked && !asking) ObscuredTouchNote(LocalAuroraColors.current.onGlass(GlassLevel.Subtle))
-    if (asking) {
-        val close = {
-            askedFor = null
-            blocked = false
-        }
-        SafetyDialog(step, row.verdict, onClose = close, blocked = blocked) {
-            DialogButton(step.confirm, Modifier.rejectObscuredTouches { blocked = true }) {
-                close()
-                open()
-            }
-        }
-    }
+    if (blocked) ObscuredTouchNote(LocalAuroraColors.current.onGlass(GlassLevel.Subtle))
 }
 
 /**
- * «¿Te preocupa quién puso esta app?»: the same text, for an app whose removal shows no warning. It only informs: its
- * one button closes it.
+ * «¿Te preocupa quién puso esta app?»: the same text, for an app whose removal shows no warning. It only informs, so
+ * an overlay does not take it away.
  */
 @Composable
 internal fun SafetyLink(
     state: AppDetailState,
-    row: AppScanResultEntity,
+    ask: (NoticeableStep?) -> Unit,
 ) {
-    var askedFor by rememberSaveable { mutableStateOf<String?>(null) }
-    if (NoticeableStep.entries.any { !warnsBefore(it, state) }) {
-        TextButton(
-            onClick = { askedFor = row.packageName },
-            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
-        ) {
-            val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
-            Text(stringResource(R.string.apps_safety_link), color = color)
-        }
+    if (NoticeableStep.entries.all { warnsBefore(it, state) }) return
+    TextButton(onClick = { ask(null) }, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        val color = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+        Text(stringResource(R.string.apps_safety_link), color = color)
     }
-    if (askedFor == row.packageName) {
-        SafetyDialog(step = null, row.verdict, onClose = { askedFor = null })
+}
+
+/**
+ * The dialog of [warning] on the details of [packageName], whose stored [row] is null while it is not known. Only its
+ * own button calls [launch]; closing, going back or turning the phone never does. The warning is dropped, not hidden,
+ * when the details pass to another app or the app is [gone], so it never opens again by itself.
+ */
+@Composable
+internal fun OpenSafetyWarning(
+    warning: MutableState<SafetyWarning?>,
+    packageName: String,
+    row: AppScanResultEntity?,
+    gone: Boolean,
+    launch: (Intent) -> Unit,
+) {
+    val open = warning.value ?: return
+    if (gone || open.packageName != packageName) {
+        SideEffect { warning.value = null }
+    } else if (row != null) {
+        SafetyDialog(open.step, row.verdict, onClose = { warning.value = null }) { step ->
+            warning.value = null
+            launch(intentOf(step, packageName))
+        }
     }
 }
 
@@ -194,40 +207,73 @@ private val COMMON_TEXT =
     )
 
 /**
- * The whole text, scrolled when it does not fit, with its buttons always in sight. [goOn] is the button that goes on
- * to [step]: it looks like the one that closes, never more prominent. With no [step] the dialog only informs.
+ * The whole text under its title, scrolled when it does not fit, with its buttons always in sight. The button that
+ * calls [goOn] looks like the one that closes, never more prominent; it ignores obscured touches (CRY-020), and does
+ * nothing until the warning has been on screen for [GO_ON_AFTER_MS]. With no [step] the dialog only informs.
  */
 @Composable
 private fun SafetyDialog(
     step: NoticeableStep?,
     verdict: AppVerdict,
     onClose: () -> Unit,
-    blocked: Boolean = false,
-    goOn: @Composable () -> Unit = {},
+    goOn: (NoticeableStep) -> Unit,
 ) {
     val known = verdict == AppVerdict.KNOWN_MALWARE
     val first = if (known) R.string.apps_safety_first_malware else R.string.apps_safety_first_other
     val title = step?.title ?: R.string.apps_uninstall_safety_title
     val keepLabel = if (step == null) R.string.action_dismiss else R.string.apps_safety_keep
+    var blocked by remember { mutableStateOf(false) }
+    val answers = rememberShownFor(GO_ON_AFTER_MS)
     AlertDialog(
         onDismissRequest = onClose,
         // Both buttons in one slot: Material's own two put the one that goes on over the other when they do not fit
         // in a line. Here the one that closes always comes first, seen and read.
         confirmButton = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(BUTTON_GAP, Alignment.End)) {
-                DialogButton(keepLabel, onClick = onClose)
-                goOn()
+            Column(verticalArrangement = Arrangement.spacedBy(BUTTON_GAP)) {
+                // Beside the button that did nothing: in the text it could be scrolled out of sight. It never takes
+                // the room of the buttons, which are measured first.
+                if (blocked) {
+                    val note = Modifier.weight(1f, fill = false).heightIn(max = NOTE_MAX_HEIGHT)
+                    Column(note.verticalScroll(rememberScrollState())) {
+                        ObscuredTouchNote(MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                FlowRow(Modifier.align(Alignment.End), Arrangement.spacedBy(BUTTON_GAP, Alignment.End)) {
+                    DialogButton(keepLabel, onClick = onClose)
+                    if (step != null) {
+                        DialogButton(step.confirm, Modifier.rejectObscuredTouches { blocked = true }) {
+                            if (answers.value) goOn(step)
+                        }
+                    }
+                }
             }
         },
-        title = { Text(stringResource(title), modifier = Modifier.semantics { heading() }) },
         text = {
-            // Material 3's AlertDialog clips its text slot and does not scroll it.
+            // Material 3's AlertDialog clips its text slot and does not scroll it. The title scrolls with the text:
+            // fixed above it, on a phone lying down with a large font it leaves two lines to read.
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(PARAGRAPH_GAP)) {
-                if (blocked) ObscuredTouchNote(Color.Unspecified)
+                Text(
+                    stringResource(title),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 (listOf(first) + COMMON_TEXT).forEach { Text(stringResource(it)) }
             }
         },
     )
+}
+
+/** True once what calls it has been on screen for [millis], counted from its first frame. */
+@Composable
+private fun rememberShownFor(millis: Long): State<Boolean> {
+    val shown = remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos {}
+        delay(millis)
+        shown.value = true
+    }
+    return shown
 }
 
 @Composable
@@ -241,5 +287,13 @@ private fun DialogButton(
     }
 }
 
+/**
+ * The button that goes on can come up under a finger that has just tapped another one: a second quick tap must not
+ * skip the warning.
+ */
+private const val GO_ON_AFTER_MS = 600L
 private val BUTTON_GAP = 8.dp
 private val PARAGRAPH_GAP = 12.dp
+
+/** Of the note of a blocked touch, which scrolls beyond it. */
+private val NOTE_MAX_HEIGHT = 120.dp

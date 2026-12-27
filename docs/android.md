@@ -692,7 +692,9 @@ del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nun
 **Toques ocultos (CRY-020).** «Confío en esta app», «Restaurar», «Borrar» y «Conceder acceso a todos los archivos»
 usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
 `FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
-una confirmación cuyo botón hace lo mismo. Quien usa TalkBack o un teclado puede activarlos igual. Falta la prueba
+una confirmación cuyo botón hace lo mismo. Los botones de la ficha de una app que abren el aviso de seguridad
+(«Desinstalar», «Abrir ajustes de la app» y los de sus accesos) y el que sigue adelante dentro del aviso descartan esos
+toques igual. Quien usa TalkBack o un teclado puede activarlos igual. Falta la prueba
 con una superposición real (lista manual, fila «CRY-020, toque sobre Confío en esta app»).
 
 ### Seguridad: sin puerta de gestión
@@ -2119,8 +2121,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     seguir»): quien puso la app puede notar el cambio, quitarla puede borrar pruebas, y a qué teléfonos pedir ayuda. Solo
     sigue quien pulsa «Desinstalar de todos modos» o «Abrir ajustes de todos modos»; «Mantener por ahora», Atrás o girar el
     móvil no abren nada. Los botones de administradora y de accesibilidad avisan siempre; «Desinstalar» y «Abrir ajustes de
-    la app», siempre menos con riesgo bajo, análisis completo y ningún dato sin leer: ahí el enlace «¿Te preocupa quién
-    puso esta app?» abre el mismo texto (`warnsBefore`). El texto se desplaza cuando no cabe, con los botones a la vista.
+    la app», siempre menos con riesgo bajo, análisis completo y todo lo que lo sostiene leído y de ahora (`knownLow`):
+    módulo activado; app, versión y accesos iguales a los analizados; instalador, icono y permisos leídos; y comparada
+    con la lista de malware instalada, que no está anticuada. Ahí el enlace «¿Te preocupa quién
+    puso esta app?» abre el mismo texto (`warnsBefore`). El botón que sigue adelante no hace nada en los primeros 600 ms,
+    para que un doble toque no se salte el aviso. El aviso se queda abierto si llegan datos nuevos de la app, y se cierra
+    si la ficha pasa a otra o si la app ya no está. El texto se desplaza cuando no cabe, con los botones a la vista.
     El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
     malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los

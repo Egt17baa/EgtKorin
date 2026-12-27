@@ -5,16 +5,20 @@ package io.github.egt17baa.egtkorin.ui.apps
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.ComponentDialog
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,6 +48,13 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+
+/** Longer than a second tap of a double tap takes to arrive. */
+private const val GO_ON_AFTER_MS = 700L
+
+/** Three lines of text at twice the size, 40 dp each: less than that is not reading, it is guessing. */
+private const val READABLE_DP = 120
+private const val TWO_LINES_DP = 80
 
 /** The warning before the steps that can be noticed, on the details screen (`launch` is a recording fake). */
 @RunWith(RobolectricTestRunner::class)
@@ -67,6 +79,7 @@ class SafetyWarningScreenTest {
         loaded = true,
         row = scanRow(name, verdict),
         capabilities = ActiveCapabilities(setOf(name), setOf(name), emptySet()),
+        knownLow = verdict == AppVerdict.LOW,
     )
 
     private fun content(): @Composable () -> Unit =
@@ -77,9 +90,21 @@ class SafetyWarningScreenTest {
         rule.setContent(content())
     }
 
+    /** The button [label] composed and in sight, with whatever it would open by itself. */
+    private fun scrollTo(label: Int) {
+        rule.onNode(hasScrollAction() and !hasAnyAncestor(isDialog())).performScrollToNode(hasText(string(label)))
+        rule.waitForIdle()
+    }
+
     private fun tap(label: Int) {
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText(string(label)))
+        scrollTo(label)
         rule.onNode(hasText(string(label)) and hasClickAction()).performScrollTo().performClick()
+    }
+
+    /** The warning's own button, once it has been on screen for long enough to be meant. */
+    private fun goOn(label: Int) {
+        rule.mainClock.advanceTimeBy(GO_ON_AFTER_MS)
+        inDialog(label).performClick()
     }
 
     private fun inDialog(id: Int) = rule.onNode(hasText(string(id)) and hasAnyAncestor(isDialog()))
@@ -159,7 +184,7 @@ class SafetyWarningScreenTest {
                 inDialog(R.string.apps_safety_keep).performClick()
                 assertEquals("«Mantener por ahora» launches nothing", 0, launched.size)
                 tap(step.label)
-                inDialog(step.confirm).performClick()
+                goOn(step.confirm)
                 assertEquals(step.action, launched.single().action)
                 assertEquals("closed after the choice", 0, dialogs())
                 launched.clear()
@@ -233,26 +258,133 @@ class SafetyWarningScreenTest {
         }
     }
 
+    /** Lying down, the first cards fill the screen and the button that opened the warning is not composed. */
     @Test
-    fun a_warning_open_for_an_app_is_not_carried_to_another() {
+    @Config(qualifiers = "es-w400dp-h3000dp")
+    fun turning_the_phone_keeps_the_warning_when_its_button_does_not_fit() {
+        state = stateOf(AppVerdict.LOW)
+        var height by mutableStateOf(3000.dp)
+        val tester = StateRestorationTester(rule)
+        tester.setContent { Box(Modifier.requiredHeight(height)) { content()() } }
+        for ((label, title) in listOf(
+            R.string.apps_action_admin_settings to R.string.apps_safety_title_settings,
+            R.string.apps_safety_link to R.string.apps_uninstall_safety_title,
+        )) {
+            rule.onNode(hasText(string(label)) and hasClickAction()).performClick()
+            inDialog(title).assertExists()
+            height = 200.dp
+            tester.emulateSavedInstanceStateRestore()
+            rule.onNode(hasText(string(label)) and hasClickAction()).assertDoesNotExist()
+            inDialog(title).assertExists()
+            closeWithBack()
+            height = 3000.dp
+            rule.waitForIdle()
+            assertEquals("closed for good", 0, dialogs())
+        }
+        assertEquals(0, launched.size)
+    }
+
+    private fun closeWithBack() {
+        val dialog = ShadowDialog.getLatestDialog() as ComponentDialog
+        rule.runOnUiThread { dialog.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    /** An alert opens another app's sheet: the warning goes, and coming back to the first app does not reopen it. */
+    @Test
+    fun a_warning_open_for_an_app_goes_with_its_sheet_and_does_not_come_back() {
         show(AppVerdict.HIGH)
         tap(R.string.apps_action_uninstall)
         assertEquals(1, dialogs())
-        shownPackage = "com.example.other" // An alert was opened: for a moment the state is still the first app's.
+        shownPackage = "com.example.other" // For a moment the state is still the first app's.
         rule.waitForIdle()
+        assertEquals(0, dialogs())
         state = stateOf(AppVerdict.HIGH, "com.example.other")
         rule.waitForIdle()
         assertEquals(0, dialogs())
+        scrollTo(R.string.apps_action_uninstall)
+        shownPackage = pkg
+        state = stateOf(AppVerdict.HIGH)
+        scrollTo(R.string.apps_action_uninstall)
+        assertEquals("back on the first app", 0, dialogs())
+        assertEquals(0, launched.size)
     }
 
     @Test
-    fun a_warning_already_open_stays_when_the_risk_turns_out_low() {
+    fun a_warning_goes_with_an_app_that_is_gone_and_does_not_come_back_with_it() {
         show(AppVerdict.HIGH)
         tap(R.string.apps_action_uninstall)
-        state = stateOf(AppVerdict.LOW)
+        state = stateOf(AppVerdict.HIGH).copy(row = null)
         rule.waitForIdle()
-        inDialog(R.string.apps_uninstall_safety_title).assertExists()
+        assertEquals(0, dialogs())
+        state = stateOf(AppVerdict.HIGH)
+        scrollTo(R.string.apps_action_uninstall)
+        assertEquals("installed again", 0, dialogs())
         assertEquals(0, launched.size)
+    }
+
+    @Test
+    fun an_open_warning_stays_while_cards_come_in_and_the_row_changes() {
+        val pending = stateOf(AppVerdict.HIGH).let { it.copy(row = it.row?.copy(status = ScanStatus.HASHED)) }
+        val done = stateOf(AppVerdict.LOW).let { it.copy(row = it.row?.copy(trackers = listOf("admob"))) }
+        val changes =
+            listOf(
+                "the analysis ends low, with a tracker" to done,
+                "a message" to pending.copy(message = DetailMessage.RESCAN_FAILED),
+                "the row cannot be read" to pending.copy(unreadable = true),
+                "all at once" to done.copy(message = DetailMessage.RESCAN_FAILED, unreadable = true),
+            )
+        state = pending
+        rule.setContent(content())
+        for ((case, next) in changes) {
+            for (step in steps) {
+                state = pending
+                tap(step.label)
+                state = next
+                rule.waitForIdle()
+                assertEquals("$case/${string(step.label)}", 1, dialogs())
+                inDialog(step.title).assertExists()
+                assertEquals(case, 0, launched.size)
+                inDialog(R.string.apps_safety_keep).performClick()
+            }
+        }
+    }
+
+    /** A second quick tap, on the button that comes up under the finger, does not go on. */
+    @Test
+    fun a_double_tap_does_not_go_on() {
+        show(AppVerdict.HIGH)
+        for (step in steps) {
+            tap(step.label)
+            rule.waitForIdle()
+            rule.mainClock.autoAdvance = false
+            inDialog(step.confirm).assertIsEnabled().performClick()
+            rule.mainClock.advanceTimeByFrame()
+            assertEquals("a second tap", 0, launched.size)
+            assertEquals(1, dialogs())
+            inDialog(step.confirm).performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeByFrame()
+            assertEquals("a screen reader, as early", 0, launched.size)
+            rule.mainClock.advanceTimeBy(GO_ON_AFTER_MS)
+            inDialog(step.confirm).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            assertEquals(step.action, launched.single().action)
+            launched.clear()
+        }
+    }
+
+    /** Keeping is never held back: only going on is. */
+    @Test
+    fun the_warning_can_be_closed_at_once() {
+        show(AppVerdict.HIGH)
+        tap(R.string.apps_action_uninstall)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        inDialog(R.string.apps_safety_keep).performClick()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.autoAdvance = true
+        assertEquals(0, dialogs())
     }
 
     @Test
@@ -282,18 +414,20 @@ class SafetyWarningScreenTest {
             .layoutInput.style
 
     /** With the largest font, on a small screen: all the text can be scrolled to, and both buttons can be tapped. */
-    private fun everythingIsReachable() {
+    private fun everythingIsReachable(readable: Int = READABLE_DP) {
         show(AppVerdict.HIGH)
         for (step in steps) {
             tap(step.label)
             for (id in listOf(R.string.apps_safety_first_other) + common) {
                 inDialog(id).performScrollTo().assertIsDisplayed()
             }
+            val height = readableHeight()
+            assertTrue("${string(step.confirm)}: only $height dp of text", height >= readable)
             for (id in listOf(R.string.apps_safety_keep, step.confirm)) assertWhole(inDialog(id))
             inDialog(R.string.apps_safety_keep).performClick()
             assertEquals(0, launched.size)
             tap(step.label)
-            inDialog(step.confirm).performClick()
+            goOn(step.confirm)
             assertEquals(step.action, launched.single().action)
             launched.clear()
         }
@@ -303,6 +437,13 @@ class SafetyWarningScreenTest {
         assertWhole(inDialog(R.string.action_dismiss))
         inDialog(R.string.action_dismiss).performClick()
         assertEquals(0, dialogs())
+    }
+
+    /** The height, in dp, of the text that is seen between the title and the buttons. */
+    private fun readableHeight(): Float {
+        val text = rule.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNode()
+        val screen = RuntimeEnvironment.getApplication().resources.displayMetrics
+        return text.boundsInRoot.height / screen.density
     }
 
     /** Nothing of the button is cut off by the dialog. */
@@ -330,6 +471,12 @@ class SafetyWarningScreenTest {
     @Config(qualifiers = "es-w480dp-h320dp-land", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun with_the_largest_font_everything_is_reachable_lying_down_in_spanish() = everythingIsReachable()
+
+    /** A phone of 320 dp lying down, less what the system bars take. */
+    @Test
+    @Config(qualifiers = "es-w480dp-h272dp-land", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun with_the_largest_font_everything_is_reachable_lying_down_between_bars() = everythingIsReachable(TWO_LINES_DP)
 
     @Test
     @Config(qualifiers = "en-w480dp-h320dp-land", fontScale = 2f)

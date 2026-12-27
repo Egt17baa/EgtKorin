@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.ui.apps
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.apps.appFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
@@ -51,6 +52,15 @@ internal fun scanRow(
     hashesListAtUnix = LIST_AT,
     scannedAtMs = 1_800_000_000_000,
 )
+
+/** The live facts of the app of [scanRow]: installed from a store, with a launcher icon and nothing delicate. */
+internal fun liveFacts(packageName: String) =
+    appFacts(packageName, version = 12, updated = 1).copy(
+        requested = emptySet(),
+        granted = emptySet(),
+        declaresAccessibilityService = false,
+        overlayAllowed = false,
+    )
 
 internal fun trustOf(
     packageName: String,

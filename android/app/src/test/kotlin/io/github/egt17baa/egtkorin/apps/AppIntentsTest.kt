@@ -249,9 +249,19 @@ class AppIntentsTest {
                 }.filterValues { it > 0 }
 
         assertTrue("main sources found", sources.size > 10)
-        assertEquals(mapOf(APP_INTENTS to 1), count(Regex("""\bACTION_DELETE\b""")))
+        // Each screen by its constant or by the text of its action, and each builder called or passed as a reference.
+        val screens =
+            mapOf(
+                "ACTION_DELETE" to "intent.action.DELETE",
+                "ACTION_SECURITY_SETTINGS" to "settings.SECURITY_SETTINGS",
+                "ACTION_ACCESSIBILITY_SETTINGS" to "settings.ACCESSIBILITY_SETTINGS",
+                "ACTION_APPLICATION_DETAILS_SETTINGS" to "settings.APPLICATION_DETAILS_SETTINGS",
+            )
+        for ((constant, text) in screens) {
+            assertEquals(constant, mapOf(APP_INTENTS to 1), count(Regex("""\b($constant|${Regex.escape(text)})\b""")))
+        }
         for (step in listOf("uninstall", "appSettings", "accessibilitySettings", "deviceAdminSettings")) {
-            assertEquals(step, mapOf(NOTICEABLE_STEP to 1), count(Regex("""\bAppIntents\.$step\(""")))
+            assertEquals(step, mapOf(NOTICEABLE_STEP to 1), count(Regex("""\bAppIntents\s*(\.|::)\s*$step\b""")))
         }
         val removers = Regex("""\b(PackageInstaller|deletePackage|ACTION_UNINSTALL_PACKAGE|uninstallFromAlert)\b""")
         assertEquals(emptyMap<String, Int>(), count(removers))

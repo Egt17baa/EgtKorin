@@ -383,6 +383,7 @@ class AppDetailScreenTest {
         absent(title)
 
         button(label).performClick()
+        rule.mainClock.advanceTimeBy(700) // Going on answers only once the warning has been on screen for a moment.
         inDialog(confirm).performClick()
         assertEquals("nothing else is called", emptyList<String>(), calls)
         absent(title)

@@ -53,6 +53,8 @@ fun AppDetailScreen(
 ) {
     val mine = state.packageName == packageName && state.loaded
     val row = state.row.takeIf { mine }
+    val warning = rememberSafetyWarning()
+    val ask = { step: NoticeableStep? -> warning.value = SafetyWarning(packageName, step) }
     // A fixed title; the label, chosen by the app's author, is never a heading (AboutCard).
     SubScreen(stringResource(R.string.apps_detail_title), actions.onBack) {
         if (!mine) return@SubScreen
@@ -65,8 +67,9 @@ fun AppDetailScreen(
         item { VerdictCard(state, row) }
         item { AboutCard(row) }
         if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
-        item { ActionsCard(state, row, actions) }
+        item { ActionsCard(state, row, actions, ask) }
     }
+    OpenSafetyWarning(warning, packageName, row, gone = mine && row == null, actions.launch)
 }
 
 private fun messageText(message: DetailMessage): Int =
@@ -204,6 +207,7 @@ private fun ActionsCard(
     state: AppDetailState,
     row: AppScanResultEntity,
     actions: AppDetailActions,
+    ask: (NoticeableStep?) -> Unit,
 ) {
     val name = row.packageName
     GlassCard {
@@ -228,16 +232,16 @@ private fun ActionsCard(
         val capabilities = state.capabilities
         if (capabilities?.deviceAdmins?.contains(name) == true) {
             Body(stringResource(R.string.apps_detail_admin_active))
-            SafetyButton(NoticeableStep.ADMIN_SETTINGS, state, row, actions.launch)
+            SafetyButton(NoticeableStep.ADMIN_SETTINGS, state, name, ask, actions.launch)
         }
         if (capabilities?.accessibility?.contains(name) == true) {
             Body(stringResource(R.string.apps_detail_accessibility_active))
-            SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, row, actions.launch)
+            SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, name, ask, actions.launch)
         }
-        SafetyLink(state, row)
-        SafetyButton(NoticeableStep.UNINSTALL, state, row, actions.launch)
+        SafetyLink(state, ask)
+        SafetyButton(NoticeableStep.UNINSTALL, state, name, ask, actions.launch)
         Body(stringResource(R.string.apps_uninstall_note))
-        SafetyButton(NoticeableStep.APP_SETTINGS, state, row, actions.launch)
+        SafetyButton(NoticeableStep.APP_SETTINGS, state, name, ask, actions.launch)
     }
 }
 
