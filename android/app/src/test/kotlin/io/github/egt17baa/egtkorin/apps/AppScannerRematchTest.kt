@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -142,6 +143,35 @@ class AppScannerRematchTest : AppScannerFixture() {
 
             assertEquals(1, engine.scans.size)
             assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("a").verdict)
+        }
+
+    /** The count of a pass that waits is in its notification: in a known order it would tell which app it is at. */
+    @Test
+    fun rematch_and_rescore_take_the_rows_in_random_order() =
+        runTest {
+            val names = (1..64).map { "a$it" }
+            names.forEach { apps.install(appFacts(it)) }
+            val scanner = scanner(this)
+            val passes =
+                mapOf<String, suspend () -> List<String>>(
+                    "rematch" to {
+                        names.forEach { store(row(it, hashesListAt = 90)) }
+                        results.upserts.clear()
+                        scanner.rematchHashes()
+                        results.upserts.map { it.packageName }
+                    },
+                    "rescore" to {
+                        apps.factsCalls.clear()
+                        scanner.rescore()
+                        apps.factsCalls.toList()
+                    },
+                )
+            for ((what, pass) in passes) {
+                val first = pass()
+                assertEquals("$what: every row, once", names.sorted(), first.sorted())
+                assertNotEquals("$what: not as they are stored", names, first)
+                assertNotEquals("$what: another order each time", first, pass())
+            }
         }
 
     @Test

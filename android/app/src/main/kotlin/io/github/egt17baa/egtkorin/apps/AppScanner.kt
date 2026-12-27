@@ -202,7 +202,9 @@ class AppScanner(
         serial { start ->
             Batch(start, force = false).use { batch ->
                 val at = batch.hashesAt ?: return@use 0
-                val stale = results.all().filter { it.status != ScanStatus.FAILED && it.hashesListAtUnix != at }
+                val old = results.all().filter { it.status != ScanStatus.FAILED && it.hashesListAtUnix != at }
+                // As in a full pass: a pass that waits shows this count in its notification.
+                val stale = old.shuffled(SecureRandom())
                 var newlyKnown = 0
                 stale.forEachIndexed { i, row ->
                     step(i, stale.size, row.packageName)
@@ -227,7 +229,7 @@ class AppScanner(
         serial { start ->
             Batch(start, force = false).use { batch ->
                 val rows = names?.distinct()?.mapNotNull { results.get(it) } ?: results.all()
-                rescoreRows(batch, rows)
+                rescoreRows(batch, rows.shuffled(SecureRandom()))
             }
         }
 
