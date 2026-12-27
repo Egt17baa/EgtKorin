@@ -36,16 +36,15 @@ internal fun knownLow(state: AppDetailState): Boolean {
  * could be it.
  */
 private fun allKnown(facts: AppFacts): Boolean =
-    facts.origin != InstallOrigin.UNREADABLE &&
-        listOf(
-            facts.hiddenFromLauncher,
-            facts.accessibilityEnabled,
-            facts.deviceAdminActive,
-            facts.notificationListenerEnabled,
-            facts.overlayAllowed,
-            facts.signingDigest,
-            facts.monitoring,
-        ).all { it != null } &&
+    listOf(
+        facts.hiddenFromLauncher,
+        facts.accessibilityEnabled,
+        facts.deviceAdminActive,
+        facts.notificationListenerEnabled,
+        facts.overlayAllowed,
+        facts.signingDigest,
+        facts.monitoring,
+    ).all { it != null } &&
         !facts.smsAppUnknown &&
         !facts.keyboardUnknown &&
         !facts.autofillUnknown
