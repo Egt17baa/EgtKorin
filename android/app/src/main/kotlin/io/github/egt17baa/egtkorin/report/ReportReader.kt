@@ -2,8 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.report
 
-import android.Manifest
-import android.app.role.RoleManager
 import android.os.Build
 import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
@@ -24,11 +22,13 @@ import java.security.MessageDigest
 
 /**
  * Reads what a report says of one app, all of it at that moment: nothing comes from the row of an earlier scan. What
- * could not be read is [Read.Failed], and takes nothing else with it. The level, the reasons and the list are not
- * Android's: whoever asks for the report puts them, in the words of the app's page.
+ * could not be read is [Read.Failed], and takes nothing else with it. The level, the reasons, the
+ * lists and the analysis that they come from are not Android's: whoever asks for the report puts them, in the words of
+ * the app's page. The log does not say that a report was asked for.
  */
 class ReportReader(
     private val apps: InstalledApps,
+    private val permissions: GrantedPermissions,
     private val clock: () -> Long,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -37,21 +37,26 @@ class ReportReader(
         withContext(dispatcher) {
             var asked = facts(packageName)
             var files: Read<List<ReportFileHash>> = Read.Failed
+            var granted: Granted? = null
             var before = asked.facts
             var attempts = 0
             while (before != null && attempts++ < ATTEMPTS) {
                 files = hashes(before)
+                granted = permissions.of(packageName)
                 // Its files take a while: it may be another version by now, or gone.
                 val now = facts(packageName)
                 if (!now.unread) asked = now
                 val read = before.summary
                 before = asked.facts?.takeIf { it.summary != read }
             }
-            // It changed each time: these are not the files of what is said of it.
-            if (before != null) files = Read.Failed
+            // It changed each time: these are not the files, nor the permissions, of what is said of it.
+            if (before != null) {
+                files = Read.Failed
+                granted = null
+            }
             val facts = asked.facts
             when {
-                facts != null -> dataOf(facts, files)
+                facts != null -> dataOf(facts, files, granted)
                 asked.unread -> empty(packageName)
                 else -> null
             }
@@ -63,19 +68,19 @@ class ReportReader(
         val unread: Boolean = false,
     )
 
-    @Suppress("TooGenericExceptionCaught") // Whatever Android throws: the report says that it was not read.
+    /** Whatever Android throws, the report says that it was not read. */
     private fun facts(packageName: String): Asked {
         val capabilities =
             try {
                 apps.capabilities()
-            } catch (e: Exception) {
-                safeLog("report: accesses unreadable", e)
+            } catch (_: Exception) {
+                safeLog("app read: accesses unreadable")
                 ActiveCapabilities(null, null, null)
             }
         return try {
             Asked(apps.facts(packageName, capabilities))
-        } catch (e: Exception) {
-            safeLog("report: app unreadable", e)
+        } catch (_: Exception) {
+            safeLog("app read: app unreadable")
             Asked(null, unread = true)
         }
     }
@@ -89,8 +94,8 @@ class ReportReader(
     private suspend fun hash(file: File): Read<String> =
         try {
             FileInputStream(file).use { Read.Value(digestOf(it)) }
-        } catch (e: IOException) {
-            safeLog("report: file of the app unreadable", e)
+        } catch (_: IOException) {
+            safeLog("app read: file unreadable")
             Read.Failed
         }
 
@@ -109,6 +114,7 @@ class ReportReader(
     private fun dataOf(
         facts: AppFacts,
         files: Read<List<ReportFileHash>>,
+        granted: Granted?,
     ): ReportData {
         val summary = facts.summary
         val accesses = accessesOf(facts)
@@ -117,60 +123,70 @@ class ReportReader(
         return empty(summary.packageName).copy(
             // An app whose name is not read is given that of its package.
             label = if (facts.label == summary.packageName) Read.Failed else Read.Value(facts.label),
-            version = Read.Value(listOfNotNull(facts.versionName, "(${summary.versionCode})").joinToString(" ")),
+            versionCode = Read.Value(summary.versionCode),
+            versionName = Read.Value(facts.versionName),
             files = files,
             certificates = readOrFailed(facts.signingDigest?.split(',')),
             firstInstall = readOrFailed(summary.firstInstallTime),
             lastUpdate = Read.Value(summary.lastUpdateTime),
             installer = installerOf(facts),
-            granted = Read.Value(facts.granted.map { it.permission }.sorted()),
-            active = if (on.isEmpty() && unread.isNotEmpty()) Read.Failed else Read.Value(on),
+            installerConfirmed = facts.origin == InstallOrigin.KNOWN_STORE,
+            granted = if (granted == null) Read.Failed else known(granted.dangerous, granted.unread),
+            grantedUnread = granted?.unread.orEmpty(),
+            active = known(on, unread),
             activeUnread = unread,
+            declaresVpn = readOrFailed(facts.declaresVpn),
         )
     }
 
-    /** A system app counts as a store's although nobody could say who installed it: then none is not an answer. */
+    /**
+     * The name that Android recorded, believed or not. None is not an answer when Android would not say, nor for a
+     * system app: it counts as a store's although nobody could say who installed it.
+     */
     private fun installerOf(facts: AppFacts): Read<String?> {
         val installer = facts.installerPackage
-        val unsure = facts.origin == InstallOrigin.UNREADABLE || (facts.summary.system && installer == null)
+        val unsure = installer == null && (facts.origin == InstallOrigin.UNREADABLE || facts.summary.system)
         return if (unsure) Read.Failed else Read.Value(installer)
     }
 
-    /** Each access by Android's own name for it, and whether it is on; null: not known, of one that it could have. */
-    private fun accessesOf(f: AppFacts): Map<String, Boolean?> {
-        fun state(
-            on: Boolean?,
-            possible: Boolean?,
-        ): Boolean? = if (on == null && possible == false) false else on
-        return linkedMapOf(
-            Manifest.permission.BIND_ACCESSIBILITY_SERVICE to
-                state(f.accessibilityEnabled, f.declaresAccessibilityService),
-            Manifest.permission.BIND_DEVICE_ADMIN to state(f.deviceAdminActive, f.declaresDeviceAdmin),
-            Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE to
-                state(f.notificationListenerEnabled, f.declaresNotificationListener),
-            Manifest.permission.SYSTEM_ALERT_WINDOW to f.overlayAllowed,
-            RoleManager.ROLE_SMS to state(f.defaultSmsApp, f.asksForSms),
-            Manifest.permission.BIND_INPUT_METHOD to state(f.keyboardSelected, f.declaresKeyboard),
-            Manifest.permission.BIND_AUTOFILL_SERVICE to state(f.autofillSelected, f.declaresAutofill),
-        )
-    }
+    /** Whether each access is on; null: not known, of one that it could have. */
+    private fun accessesOf(f: AppFacts): Map<ReportAccess, Boolean?> =
+        ReportAccess.entries.associateWith { access ->
+            val (on, possible) =
+                when (access) {
+                    ReportAccess.ACCESSIBILITY -> f.accessibilityEnabled to f.declaresAccessibilityService
+                    ReportAccess.DEVICE_ADMIN -> f.deviceAdminActive to f.declaresDeviceAdmin
+                    ReportAccess.NOTIFICATIONS -> f.notificationListenerEnabled to f.declaresNotificationListener
+                    ReportAccess.OVERLAY -> f.overlayAllowed to null
+                    ReportAccess.SMS_APP -> f.defaultSmsApp to f.asksForSms
+                    ReportAccess.KEYBOARD -> f.keyboardSelected to f.declaresKeyboard
+                    ReportAccess.AUTOFILL -> f.autofillSelected to f.declaresAutofill
+                }
+            if (on == null && possible == false) false else on
+        }
 
     /** The report of an app of which nothing was read. */
     private fun empty(packageName: String) =
         ReportData(
             label = Read.Failed,
             packageName = packageName,
-            version = Read.Failed,
+            versionCode = Read.Failed,
+            versionName = Read.Failed,
             files = Read.Failed,
             certificates = Read.Failed,
             firstInstall = Read.Failed,
             lastUpdate = Read.Failed,
             installer = Read.Failed,
+            installerConfirmed = false,
             granted = Read.Failed,
+            grantedUnread = emptyList(),
             active = Read.Failed,
-            levelLines = emptyList(),
-            reasons = emptyList(),
-            list = null,
+            activeUnread = emptyList(),
+            declaresVpn = Read.Failed,
+            analysedAt = Read.Failed,
+            level = Read.Failed,
+            reasons = Read.Failed,
+            lists = emptyList(),
             phoneModel = Build.MODEL,
             androidVersion = Build.VERSION.RELEASE,
             appVersion = BuildConfig.VERSION_NAME,
@@ -184,5 +200,11 @@ class ReportReader(
         const val BUFFER = 64 * 1024
     }
 }
+
+/** Those of which it is known; that there is none is not known while one is not. */
+private fun <T> known(
+    values: List<T>,
+    unread: List<T>,
+): Read<List<T>> = if (values.isEmpty() && unread.isNotEmpty()) Read.Failed else Read.Value(values)
 
 internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
