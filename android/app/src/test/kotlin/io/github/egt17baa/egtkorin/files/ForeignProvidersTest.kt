@@ -166,7 +166,7 @@ class ForeignProvidersTest {
         assertNull("no cursor", calls.getValue("query")(door { null }))
     }
 
-    /** An app that gives a part of a file in the place of a whole one: refused and closed, as Android itself does. */
+    /** An app that gives a part of a file in the place of a whole one: refused and closed, and no absence. */
     @Test
     fun a_part_of_a_file_is_refused_and_closed() {
         val parts = listOf(0L to 3L, 2L to 3L, 0L to 0L)
@@ -174,8 +174,12 @@ class ForeignProvidersTest {
             events.clear()
             val door = door { AssetFileDescriptor(descriptor(), offset, length) }
             val thrown = runCatching { door.open(DOCUMENT, CancellationSignal()) }.exceptionOrNull()
-            assertTrue("$offset, $length: $thrown", thrown is FileNotFoundException)
+            assertTrue("$offset, $length: $thrown", thrown is IOException && thrown !is FileNotFoundException)
             assertEquals(listOf("r", "descriptor closed", CLIENT_CLOSED), events.toList())
+            events.clear()
+            val written = runCatching { door.write(DOCUMENT, CancellationSignal()) {} }.exceptionOrNull()
+            assertTrue("$offset, $length: $written", written is IOException && written !is FileNotFoundException)
+            assertEquals("no mode refused", listOf("wt", "descriptor closed", CLIENT_CLOSED), events.toList())
         }
     }
 

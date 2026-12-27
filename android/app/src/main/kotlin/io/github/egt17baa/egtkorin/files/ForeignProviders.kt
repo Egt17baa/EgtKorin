@@ -211,7 +211,10 @@ class ForeignProviders internal constructor(
             throw IOException("the provider died", e)
         }
 
-    /** The descriptor of a whole file. A part of one (an offset, or a length that is known) is refused and closed. */
+    /**
+     * The descriptor of a whole file. A part of one (an offset, or a length that is known) is refused and closed: a
+     * plain [IOException], for the document is there, and no mode was refused.
+     */
     private fun whole(given: AssetFileDescriptor?): ParcelFileDescriptor {
         if (given == null) throw IOException("no descriptor")
         if (given.startOffset == 0L && given.declaredLength < 0) return given.parcelFileDescriptor
@@ -220,7 +223,7 @@ class ForeignProviders internal constructor(
         } catch (e: IOException) {
             safeLog("provider: a part of a file not closed", e)
         }
-        throw FileNotFoundException("Not a whole file")
+        throw IOException("not a whole file")
     }
 
     /** [whole] with the [client] that gave it, closed right after it, once, whoever closes it and however often. */
