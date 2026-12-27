@@ -126,11 +126,28 @@ object RiskScorer {
                 listOf(ACCESSIBILITY_ACTIVE, UNKNOWN_SOURCE),
                 anyOf = listOf(SMS, NOTIFICATION_ACCESS_ACTIVE),
             ),
+            Rule(
+                "H5",
+                RiskLevel.HIGH,
+                listOf(HIDDEN_FROM_LAUNCHER, UNKNOWN_SOURCE),
+                anyOf = listOf(KEYBOARD_SELECTED, AUTOFILL_SELECTED),
+            ),
+            Rule(
+                "H6",
+                RiskLevel.HIGH,
+                listOf(ACCESSIBILITY_ACTIVE, UNKNOWN_SOURCE, HIDDEN_FROM_LAUNCHER),
+                anyOf = listOf(CALLS, BACKGROUND_LOCATION, MICROPHONE),
+            ),
             Rule("M1", RiskLevel.MEDIUM, listOf(ACCESSIBILITY_ACTIVE, UNKNOWN_SOURCE)),
             Rule("M2", RiskLevel.MEDIUM, listOf(NOTIFICATION_ACCESS_ACTIVE, SMS)),
             Rule("M3", RiskLevel.MEDIUM, listOf(OVERLAY, UNKNOWN_SOURCE)),
             Rule("M4", RiskLevel.MEDIUM, listOf(DEVICE_ADMIN_ACTIVE)),
-            Rule("M5", RiskLevel.MEDIUM, listOf(HIDDEN_FROM_LAUNCHER, UNKNOWN_SOURCE), anyOf = PERSONAL_DATA),
+            Rule(
+                "M5",
+                RiskLevel.MEDIUM,
+                listOf(HIDDEN_FROM_LAUNCHER, UNKNOWN_SOURCE),
+                anyOf = PERSONAL_DATA + DECLARES_VPN,
+            ),
         )
 
     private val CALL_PERMISSIONS =
@@ -144,7 +161,8 @@ object RiskScorer {
         return Risk(rule.level, rule.id, first + signals.sorted().filter { it !in first })
     }
 
-    private fun levelOf(signals: Set<RiskReason>): RiskLevel {
+    /** The level that [signals] give. */
+    internal fun levelOf(signals: Set<RiskReason>): RiskLevel {
         val rule = RULES.firstOrNull { it.matches(signals) }
         return rule?.level ?: RiskLevel.LOW
     }

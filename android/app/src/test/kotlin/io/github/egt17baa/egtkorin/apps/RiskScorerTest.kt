@@ -80,6 +80,56 @@ class RiskScorerTest {
     }
 
     @Test
+    fun keyboard_or_autofill_chosen_hidden_and_unknown_source_is_high_H5() {
+        val hidden = facts(hiddenFromLauncher = true, origin = sideloaded)
+
+        assertRule(RiskLevel.HIGH, "H5", hidden.copy(keyboardSelected = true))
+        assertRule(RiskLevel.HIGH, "H5", hidden.copy(autofillSelected = true))
+    }
+
+    @Test
+    fun chosen_keyboard_alone_raises_nothing() {
+        for (origin in listOf(InstallOrigin.KNOWN_STORE, sideloaded)) {
+            val keyboard = facts(keyboardSelected = true, autofillSelected = true, origin = origin)
+            assertEquals("$origin", RiskLevel.LOW, RiskScorer.score(keyboard).level)
+        }
+    }
+
+    @Test
+    fun reads_the_screen_hidden_unknown_source_and_calls_location_or_microphone_is_high_H6() {
+        val hidden = facts(accessibilityEnabled = true, hiddenFromLauncher = true, origin = sideloaded)
+        for (permission in listOf(READ_CALL_LOG, ACCESS_BACKGROUND_LOCATION, RECORD_AUDIO)) {
+            val f = hidden.copy(granted = setOf(permission))
+            assertRule(RiskLevel.HIGH, "H6", f)
+            assertRule(RiskLevel.MEDIUM, "M1", f.copy(hiddenFromLauncher = false))
+        }
+        assertRule(RiskLevel.MEDIUM, "M1", hidden.copy(granted = setOf(CAMERA)))
+    }
+
+    @Test
+    fun sms_still_decides_before_H6() {
+        val f =
+            facts(
+                accessibilityEnabled = true,
+                hiddenFromLauncher = true,
+                origin = sideloaded,
+                granted = setOf(READ_SMS, RECORD_AUDIO),
+            )
+
+        assertRule(RiskLevel.HIGH, "H4", f)
+    }
+
+    @Test
+    fun declaring_a_vpn_counts_in_M5_and_nowhere_else() {
+        val vpn = facts(declaresVpn = true)
+
+        assertRule(RiskLevel.MEDIUM, "M5", vpn.copy(hiddenFromLauncher = true, origin = sideloaded))
+        assertEquals(RiskLevel.LOW, RiskScorer.score(vpn).level)
+        assertEquals(RiskLevel.LOW, RiskScorer.score(vpn.copy(origin = sideloaded)).level)
+        assertRule(RiskLevel.MEDIUM, "M1", vpn.copy(accessibilityEnabled = true, origin = sideloaded))
+    }
+
+    @Test
     fun m1_accessibility_unknown_source_is_medium() {
         assertRule(RiskLevel.MEDIUM, "M1", facts(accessibilityEnabled = true, origin = sideloaded))
     }

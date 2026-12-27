@@ -303,6 +303,125 @@ class CalibrationCases {
         assertEquals(RiskLevel.HIGH to "H1", risk.level to risk.rule)
     }
 
+    /** [f] scored as an installed app, every fact read: its risk and how far it can be used to watch. */
+    private fun assertProfile(
+        risk: RiskLevel,
+        level: WatchLevel?,
+        f: AppFacts,
+    ) {
+        val scored = RiskScorer.scoreInstalled(f)
+        assertEquals(risk to false, scored.level to scored.undetermined)
+        assertEquals(Watch(level, WatchState.KNOWN), watchOf(f))
+    }
+
+    private val keyboard = facts(keyboardSelected = true, granted = setOf(READ_CONTACTS, RECORD_AUDIO))
+
+    @Test
+    fun keyboard_of_a_store_chosen() = assertProfile(RiskLevel.LOW, null, keyboard)
+
+    @Test
+    fun keyboard_from_outside_with_icon_chosen() {
+        val f = keyboard.copy(origin = sideloaded)
+        assertProfile(RiskLevel.LOW, null, f)
+    }
+
+    @Test
+    fun password_manager_of_a_store_with_autofill() {
+        val f = facts(autofillSelected = true)
+        assertProfile(RiskLevel.LOW, null, f)
+    }
+
+    @Test
+    fun sms_app_of_a_store() {
+        val f = facts(defaultSmsApp = true, granted = setOf(READ_SMS, READ_CONTACTS))
+        assertProfile(RiskLevel.LOW, null, f)
+    }
+
+    @Test
+    fun vpn_firewall_or_ad_blocker_of_a_store() {
+        val f = facts(declaresVpn = true, requested = setOf(QUERY_ALL_PACKAGES))
+        assertProfile(RiskLevel.LOW, null, f)
+    }
+
+    @Test
+    fun password_manager_from_outside_with_accessibility() {
+        val manager = facts(origin = sideloaded, accessibilityEnabled = true, autofillSelected = true)
+        assertProfile(RiskLevel.MEDIUM, null, manager)
+    }
+
+    @Test
+    fun screen_reader_of_the_factory() {
+        val reader = facts(system = true, accessibilityEnabled = true, granted = setOf(RECORD_AUDIO, READ_CALL_LOG))
+        assertProfile(RiskLevel.LOW, null, reader)
+    }
+
+    @Test
+    fun accessibility_help_of_a_store() =
+        assertProfile(RiskLevel.LOW, null, facts(accessibilityEnabled = true, granted = setOf(RECORD_AUDIO)))
+
+    @Test
+    fun family_location_of_a_store_undeclared() {
+        val family = facts(granted = setOf(ACCESS_BACKGROUND_LOCATION, READ_CONTACTS))
+        assertProfile(RiskLevel.LOW, null, family)
+    }
+
+    private val parental =
+        facts(
+            monitoring = MonitoringMark.CHILD,
+            fromGooglePlay = true,
+            granted = setOf(ACCESS_BACKGROUND_LOCATION),
+        )
+
+    @Test
+    fun parental_control_of_a_store_declared() = assertProfile(RiskLevel.LOW, WatchLevel.DECLARED, parental)
+
+    @Test
+    fun parental_control_of_a_store_declared_and_admin() =
+        assertProfile(RiskLevel.MEDIUM, WatchLevel.DECLARED, parental.copy(deviceAdminActive = true))
+
+    @Test
+    fun company_app_of_a_store_admin() = assertProfile(RiskLevel.MEDIUM, null, facts(deviceAdminActive = true))
+
+    @Test
+    fun company_app_of_a_store_admin_declared() {
+        val company = facts(deviceAdminActive = true, monitoring = MonitoringMark.ENTERPRISE)
+        assertProfile(RiskLevel.MEDIUM, WatchLevel.DECLARED, company)
+    }
+
+    private val watch = facts(notificationListenerEnabled = true, granted = setOf(READ_CALL_LOG, READ_CONTACTS))
+    private val automation = facts(accessibilityEnabled = true, granted = setOf(ACCESS_BACKGROUND_LOCATION))
+
+    @Test
+    fun watch_app_of_a_store() = assertProfile(RiskLevel.LOW, null, watch)
+
+    @Test
+    fun automation_app_of_a_store() = assertProfile(RiskLevel.LOW, null, automation)
+
+    @Test
+    fun watch_app_from_outside() {
+        val outside = watch.copy(origin = sideloaded, granted = setOf(READ_CALL_LOG, ACCESS_BACKGROUND_LOCATION))
+        assertProfile(RiskLevel.LOW, WatchLevel.CAPABLE, outside)
+    }
+
+    @Test
+    fun automation_app_from_outside() {
+        val outside = automation.copy(origin = sideloaded, granted = setOf(READ_CALL_LOG, ACCESS_BACKGROUND_LOCATION))
+        assertProfile(RiskLevel.MEDIUM, WatchLevel.CAPABLE, outside)
+    }
+
+    /** High by design: the text does not accuse. */
+    @Test
+    fun hidden_company_app_installed_by_hand() {
+        val company =
+            facts(
+                origin = sideloaded,
+                hiddenFromLauncher = true,
+                deviceAdminActive = true,
+                granted = setOf(RECORD_AUDIO),
+            )
+        assertProfile(RiskLevel.HIGH, WatchLevel.HIDDEN_ACCESS, company)
+    }
+
     private companion object {
         const val PLAY = "com.android.vending"
     }

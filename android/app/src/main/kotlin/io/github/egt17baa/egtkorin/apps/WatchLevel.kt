@@ -25,6 +25,56 @@ enum class WatchLevel {
 /** [PENDING]: never worked out. [UNKNOWN]: a fact that could not be read could change the level. */
 enum class WatchState { PENDING, KNOWN, UNKNOWN }
 
+/** The level that the facts of an app give (null: none), and how sure it is. */
+data class Watch(
+    val level: WatchLevel?,
+    val state: WatchState,
+)
+
+/** What can be used to follow a person: what is said and written, and where the phone is. */
+private val DELICATE = setOf(RiskReason.SMS, RiskReason.CALLS, RiskReason.BACKGROUND_LOCATION, RiskReason.MICROPHONE)
+
+/** Accesses that show what is on the screen, what is typed or what arrives, whatever the permissions. */
+private val STRONG =
+    setOf(
+        RiskReason.ACCESSIBILITY_ACTIVE,
+        RiskReason.NOTIFICATION_ACCESS_ACTIVE,
+        RiskReason.KEYBOARD_SELECTED,
+        RiskReason.AUTOFILL_SELECTED,
+    )
+private const val DELICATE_FOR_CAPABLE = 2
+
+/**
+ * The level that [facts] give, never [WatchLevel.LISTED]; pure. It is worked out twice, with the facts that could not
+ * be read ([RiskScorer.unknownSignalsOf], and what the app declares) absent and present: if they do not matter, it is
+ * [WatchState.KNOWN]; if they do, the level of the known facts alone, [WatchState.UNKNOWN]. So only no level and
+ * `KNOWN` together say that the app has none.
+ */
+fun watchOf(facts: AppFacts): Watch {
+    val known = RiskScorer.signalsOf(facts)
+    val declares = facts.monitoring != null && facts.monitoring != MonitoringMark.NONE
+    val absent = levelOf(known, declares)
+    val present = levelOf(known + RiskScorer.unknownSignalsOf(facts), declares || facts.monitoring == null)
+    return Watch(absent, if (absent == present) WatchState.KNOWN else WatchState.UNKNOWN)
+}
+
+private fun levelOf(
+    signals: Set<RiskReason>,
+    declares: Boolean,
+): WatchLevel? {
+    val outside = RiskReason.UNKNOWN_SOURCE in signals
+    val hidden = RiskReason.HIDDEN_FROM_LAUNCHER in signals
+    val canWatch = signals.any { it in DELICATE || it in STRONG }
+    val reads = RiskReason.ACCESSIBILITY_ACTIVE in signals || RiskReason.NOTIFICATION_ACCESS_ACTIVE in signals
+    val several = signals.count { it in DELICATE || it == RiskReason.DECLARES_VPN } >= DELICATE_FOR_CAPABLE
+    return when {
+        outside && hidden && canWatch && RiskScorer.levelOf(signals) == RiskLevel.HIGH -> WatchLevel.HIDDEN_ACCESS
+        outside && reads && several -> WatchLevel.CAPABLE
+        declares -> WatchLevel.DECLARED
+        else -> null
+    }
+}
+
 /** What an app declares about itself in the metadata `isMonitoringTool`: [NONE] when it declares nothing. */
 enum class MonitoringMark {
     NONE,
