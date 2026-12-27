@@ -101,3 +101,29 @@ class ScanConverters {
             emptyList()
         }
 }
+
+/**
+ * The `pairValues` of an [AppScanResultEntity], apart from the other lists because "none" and "not read" are not the
+ * same here: a cell that is not a JSON array of 64-digit lowercase hex values reads as null, not compared, never as an
+ * app without values.
+ */
+class PairValuesConverter {
+    @TypeConverter
+    fun pairValuesToJson(values: List<String>?): String? = values?.let { JSONArray(it).toString() }
+
+    @TypeConverter
+    fun jsonToPairValues(json: String?): List<String>? =
+        try {
+            json?.let {
+                val array = JSONArray(it)
+                List(array.length()) { i -> array.getString(i) }.takeIf { values -> values.all(PAIR_VALUE::matches) }
+            }
+        } catch (e: JSONException) {
+            safeLog("scan results: unreadable pair values read as not compared", e)
+            null
+        }
+
+    private companion object {
+        val PAIR_VALUE = Regex("[0-9a-f]{64}")
+    }
+}

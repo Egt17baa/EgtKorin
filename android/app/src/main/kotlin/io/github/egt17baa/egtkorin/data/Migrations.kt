@@ -154,3 +154,23 @@ val MIGRATION_5_6: Migration =
             )
         }
     }
+
+/**
+ * Version 6 to 7: the watch level of the app results (`watchLevel`, `watchState`, `monitoringMark`), the values their
+ * package and certificates give (`pairValues`), and the comparison of the app and the file results with the stalkerware
+ * list (`stalkerwareMatch`, `stalkerwareListAtUnix`). No row has any of it yet: the state is `PENDING`, never worked
+ * out, and the rest is null, not read or not compared, so nothing is claimed of an app until it is looked at again.
+ * Every other column of every row is kept as it was.
+ */
+val MIGRATION_6_7: Migration =
+    object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `watchLevel` TEXT")
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `watchState` TEXT NOT NULL DEFAULT 'PENDING'")
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `monitoringMark` TEXT")
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `pairValues` TEXT")
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareMatch` TEXT")
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
+            db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
+        }
+    }

@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
@@ -13,7 +14,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 to 5) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 6) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -61,6 +62,7 @@ internal object OldDatabases {
                 it.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `shortReads` INTEGER NOT NULL DEFAULT 0")
             }
             if (version >= 5) createVersion5Columns(it)
+            if (version >= 6) createVersion6Changes(it)
             it.version = version
         }
     }
@@ -134,6 +136,88 @@ internal object OldDatabases {
             sqlite.execSQL("ALTER TABLE `restored_files` ADD COLUMN `$column` INTEGER")
         }
     }
+
+    /** What the 5 to 6 migration added, as its DDL wrote it (the exception takes ads and trackers by default). */
+    private fun createVersion6Changes(sqlite: SQLiteDatabase) {
+        sqlite.execSQL(
+            "CREATE TABLE IF NOT EXISTS `file_entry_hashes` (" +
+                "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `entryCount` INTEGER NOT NULL, " +
+                "`hashes` BLOB NOT NULL, PRIMARY KEY(`path`), " +
+                "FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        sqlite.execSQL(
+            "ALTER TABLE `allowed_domains` ADD COLUMN `categories` TEXT NOT NULL DEFAULT '[\"ADS\",\"TRACKERS\"]'",
+        )
+    }
+
+    /** One row in every table of version 6 that [create] leaves empty, with every column set, nullable ones too. */
+    fun fillVersion6(context: Context) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.execSQL(
+                "INSERT INTO app_scan_results (packageName, label, versionName, versionCode, lastUpdateTime, " +
+                    "pathsKey, files, system, fullAnalysis, status, failure, verdict, reasons, trackers, " +
+                    "trackerIssues, signingDigest, hashesListAtUnix, scannedAtMs, alertedKind, firstInstallTime) " +
+                    "VALUES ('com.example.x', 'X', '1.2', 12, 5, '/data/app/x/base.apk', " +
+                    "'[{\"name\":\"base.apk\",\"sha256\":\"00ff\",\"known\":true,\"issue\":null}]', 1, 1, " +
+                    "'PARTIAL', 'TIME_LIMIT', 'KNOWN_MALWARE', '[\"SMS\"]', '[\"admob\"]', '[\"time_limit\"]', " +
+                    "'d1', 100, 9, 'KNOWN_MALWARE', 7)",
+            )
+            it.execSQL(
+                "INSERT INTO file_scan_results (path, size, mtimeMs, sha256, verdict, status, findings, issues, " +
+                    "entries, analyzerVersion, hashesListAtUnix, scannedAtMs, moveFailure, alertedKind, shortReads, " +
+                    "dev, ino, mtimeNs, ctimeNs, apkRisk, apkReasons, apkTrackers, skippable) " +
+                    "VALUES ('/s/a.apk', 10, 20, 'ab', 'RISK', 'PARTIAL', " +
+                    "'[{\"code\":\"apk_high_risk\",\"path\":null}]', '[\"time_limit\"]', 3, 2, 100, 9, 'NO_SPACE', " +
+                    "'RISK', 4, 1, 2, 3, 4, 'HIGH', '[\"SMS\"]', '[\"admob\"]', 1)",
+            )
+            it.execSQL("INSERT INTO file_entry_hashes VALUES ('/s/a.apk', 'ab', 1, x'${"01".repeat(32)}')")
+            it.execSQL(
+                "INSERT INTO quarantine (id, storedName, originalName, originalDir, origin, addedMs, reason, " +
+                    "findings, sha256, size, state, restoreTarget, restoreDev, restoreIno, alertedKind) VALUES " +
+                    "('q', 'q.q', 'a.apk', '/s', 'PATH', 5, 'KNOWN_MALWARE', '[]', 'ab', 10, 'RESTORING', '/s/b', " +
+                    "1, 2, 'KNOWN_MALWARE')",
+            )
+            it.execSQL(
+                "INSERT INTO restored_files (path, sha256, restoredMs, reason, dev, ino, size, mtimeNs, ctimeNs) " +
+                    "VALUES ('/s/r', 'cd', 3, 'KNOWN_MALWARE', 1, 2, 3, 4, 5)",
+            )
+        }
+    }
+
+    /**
+     * Every row of every table of the database on disk, as text: table, then column and value (a blob in hex). Read
+     * with no Room, before and after a migration.
+     */
+    fun dump(context: Context): Map<String, List<Map<String, String?>>> {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        return sqlite.use { db ->
+            TABLES.associateWith { table ->
+                db.rawQuery("SELECT * FROM $table", null).use { cursor ->
+                    generateSequence { cursor.takeIf { it.moveToNext() } }
+                        .map { row ->
+                            row.columnNames.withIndex().associate { (i, column) ->
+                                val blob = row.getType(i) == Cursor.FIELD_TYPE_BLOB
+                                column to if (blob) row.getBlob(i).toHexString() else row.getString(i)
+                            }
+                        }.toList()
+                }
+            }
+        }
+    }
+
+    private val TABLES =
+        listOf(
+            "block_events",
+            "allowed_domains",
+            "app_scan_results",
+            "trusted_apps",
+            "file_scan_results",
+            "file_entry_hashes",
+            "quarantine",
+            "restored_files",
+        )
 
     /**
      * One complete version-5 container row at [path] (a `.zip` analysed whole, 3 entries compared, identity read and

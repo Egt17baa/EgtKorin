@@ -81,6 +81,8 @@ data class FileScanResultEntity(
      * False: the next pass reads it again, whatever its identity.
      */
     @ColumnInfo(defaultValue = "0") val skippable: Boolean = false,
+    /** `generated_at` of the stalkerware list the file was compared with (version 7); null: not compared. */
+    val stalkerwareListAtUnix: Long? = null,
 )
 
 /** Where a quarantined file came from: a path EgtKorin found, or a document the user picked or shared (no folder). */

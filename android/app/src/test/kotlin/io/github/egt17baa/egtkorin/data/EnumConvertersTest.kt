@@ -3,6 +3,10 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -30,6 +34,13 @@ class EnumConvertersTest {
         QuarantineOrigin.entries.forEach { assertEquals(it, c.toQuarantineOrigin(c.fromQuarantineOrigin(it))) }
         QuarantineReason.entries.forEach { assertEquals(it, c.toQuarantineReason(c.fromQuarantineReason(it))) }
         QuarantineState.entries.forEach { assertEquals(it, c.toQuarantineState(c.fromQuarantineState(it))) }
+        WatchLevel.entries.forEach { assertEquals(it, c.toWatchLevel(c.fromWatchLevel(it))) }
+        WatchState.entries.forEach { assertEquals(it, c.toWatchState(c.fromWatchState(it))) }
+        MonitoringMark.entries.forEach { assertEquals(it, c.toMonitoringMark(c.fromMonitoringMark(it))) }
+        StalkerwareMatch.entries.forEach { assertEquals(it, c.toStalkerwareMatch(c.fromStalkerwareMatch(it))) }
+        assertNull(c.toWatchLevel(c.fromWatchLevel(null)))
+        assertNull(c.toMonitoringMark(c.fromMonitoringMark(null)))
+        assertNull(c.toStalkerwareMatch(c.fromStalkerwareMatch(null)))
         assertEquals("HASHED", c.fromScanStatus(ScanStatus.HASHED))
         assertEquals("PROVIDER_REFUSED_DELETE", c.fromMoveFailure(MoveFailure.PROVIDER_REFUSED_DELETE))
         assertNull(c.fromScanFailure(null))
@@ -50,6 +61,10 @@ class EnumConvertersTest {
             assertEquals(v, QuarantineOrigin.PICKED, c.toQuarantineOrigin(v))
             assertEquals(v, QuarantineReason.RISK_BY_USER, c.toQuarantineReason(v))
             assertEquals(v, QuarantineState.HELD, c.toQuarantineState(v))
+            assertNull(v, c.toWatchLevel(v))
+            assertEquals(v, WatchState.PENDING, c.toWatchState(v))
+            assertNull(v, c.toMonitoringMark(v))
+            assertNull(v, c.toStalkerwareMatch(v))
         }
     }
 
@@ -68,9 +83,15 @@ class EnumConvertersTest {
                 assertEquals(appRow("status").copy(status = ScanStatus.FAILED), apps["status"])
                 assertEquals(appRow("verdict").copy(verdict = AppVerdict.UNSCANNED), apps["verdict"])
                 assertEquals(appRow("failure").copy(failure = null), apps["failure"])
+                assertEquals(appRow("watchLevel").copy(watchLevel = null), apps["watchLevel"])
+                assertEquals(appRow("watchState").copy(watchState = WatchState.PENDING), apps["watchState"])
+                assertEquals(appRow("monitoringMark").copy(monitoringMark = null), apps["monitoringMark"])
+                assertEquals(appRow("stalkerwareMatch").copy(stalkerwareMatch = null), apps["stalkerwareMatch"])
+                assertEquals("not a list of values: not compared", null, apps["pairValues"]?.pairValues)
+                assertEquals(appRow("pairValues").copy(pairValues = null), apps["pairValues"])
                 assertEquals(appRow("good"), apps["good"])
                 assertEquals(
-                    4,
+                    APP_COLUMNS.size + 1,
                     db
                         .appScans()
                         .observeAll()
@@ -108,14 +129,13 @@ class EnumConvertersTest {
     /** One row per enum column, keyed by the column's name, with `'NOPE'` written in that column; one good app row. */
     private suspend fun storeOneNopePerColumn(db: AppDatabase) {
         val sql = db.openHelper.writableDatabase
-        val appColumns = listOf("status", "verdict", "failure")
-        appColumns.forEach { db.appScans().upsert(appRow(it)) }
+        APP_COLUMNS.forEach { db.appScans().upsert(appRow(it)) }
         db.appScans().upsert(appRow("good"))
         val fileColumns = listOf("verdict", "status", "moveFailure")
         fileColumns.forEach { db.fileScans().upsert(stuck(it)) }
         val quarantineColumns = listOf("origin", "reason", "state")
         quarantineColumns.forEach { db.quarantine().upsert(held(it)) }
-        appColumns.forEach { sql.execSQL("UPDATE app_scan_results SET $it = 'NOPE' WHERE packageName = '$it'") }
+        APP_COLUMNS.forEach { sql.execSQL("UPDATE app_scan_results SET $it = 'NOPE' WHERE packageName = '$it'") }
         fileColumns.forEach { sql.execSQL("UPDATE file_scan_results SET $it = 'NOPE' WHERE path = '$it'") }
         quarantineColumns.forEach { sql.execSQL("UPDATE quarantine SET $it = 'NOPE' WHERE id = '$it'") }
     }
@@ -146,5 +166,38 @@ class EnumConvertersTest {
             signingDigest = null,
             hashesListAtUnix = 100,
             scannedAtMs = 9,
+            watchLevel = WatchLevel.CAPABLE,
+            watchState = WatchState.KNOWN,
+            monitoringMark = MonitoringMark.OTHER,
+            pairValues = listOf("0a".repeat(32)),
+            stalkerwareMatch = StalkerwareMatch.PAIR,
+            stalkerwareListAtUnix = 100,
         )
+
+    @Test
+    fun `pair_values_tell_none_from_not_read`() {
+        val pairs = PairValuesConverter()
+        val value = "0a".repeat(32)
+        for (values in listOf(null, emptyList(), listOf(value, value.reversed()))) {
+            assertEquals(values, pairs.jsonToPairValues(pairs.pairValuesToJson(values)))
+        }
+        for (cell in listOf("", "NOPE", "{}", "[\"NOPE\"]", "[\"${value.uppercase()}\"]", "[\"$value\",null]")) {
+            assertNull(cell, pairs.jsonToPairValues(cell))
+        }
+    }
+
+    private companion object {
+        /** The app columns that read tolerantly: every enum, and the pair values. */
+        val APP_COLUMNS =
+            listOf(
+                "status",
+                "verdict",
+                "failure",
+                "watchLevel",
+                "watchState",
+                "monitoringMark",
+                "stalkerwareMatch",
+                "pairValues",
+            )
+    }
 }

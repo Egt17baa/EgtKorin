@@ -2,8 +2,14 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.TypeConverters
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 
 /** How far the scan of one app got. [HASHED]: the hash verdict is stored, the trackers are still pending. */
 enum class ScanStatus { COMPLETE, PARTIAL, FAILED, HASHED }
@@ -61,6 +67,18 @@ data class AppScanResultEntity(
     val alertedKind: String? = null,
     /** The install's `firstInstallTime` (audit I2): another one is a new install, alerted afresh; null if not known. */
     val firstInstallTime: Long? = null,
+    /** The level that the facts give (version 7, like the rest below), never [WatchLevel.LISTED]; null: none. */
+    val watchLevel: WatchLevel? = null,
+    /** How sure [watchLevel] is: only `KNOWN` with no level says that the app has none. */
+    @ColumnInfo(defaultValue = "PENDING") val watchState: WatchState = WatchState.PENDING,
+    /** What the app declares about itself; null: not read. */
+    val monitoringMark: MonitoringMark? = null,
+    /** The values of its package with each of its certificates (`PackageCertificate`); null: signers not read. */
+    @field:TypeConverters(PairValuesConverter::class) val pairValues: List<String>? = null,
+    /** The comparison with the stalkerware list; null: not compared. */
+    val stalkerwareMatch: StalkerwareMatch? = null,
+    /** `generated_at` of the list of that comparison; null: not compared. */
+    val stalkerwareListAtUnix: Long? = null,
 )
 
 /**

@@ -3,6 +3,10 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.TypeConverter
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 
 /**
  * Room converters for every enum column of the scan, file and quarantine tables (spec §5.6, «Columnas enum
@@ -68,6 +72,31 @@ class EnumConverters {
     /** Unknown: [QuarantineState.HELD], the one state start-up never acts on. */
     @TypeConverter
     fun toQuarantineState(v: String): QuarantineState = known(v) ?: QuarantineState.HELD
+
+    @TypeConverter
+    fun fromWatchLevel(v: WatchLevel?): String? = v?.name
+
+    @TypeConverter
+    fun toWatchLevel(v: String?): WatchLevel? = v?.let { known<WatchLevel>(it) }
+
+    @TypeConverter
+    fun fromWatchState(v: WatchState): String = v.name
+
+    /** Unknown: [WatchState.PENDING], the one state that says nothing of the app. */
+    @TypeConverter
+    fun toWatchState(v: String): WatchState = known(v) ?: WatchState.PENDING
+
+    @TypeConverter
+    fun fromMonitoringMark(v: MonitoringMark?): String? = v?.name
+
+    @TypeConverter
+    fun toMonitoringMark(v: String?): MonitoringMark? = v?.let { known<MonitoringMark>(it) }
+
+    @TypeConverter
+    fun fromStalkerwareMatch(v: StalkerwareMatch?): String? = v?.name
+
+    @TypeConverter
+    fun toStalkerwareMatch(v: String?): StalkerwareMatch? = v?.let { known<StalkerwareMatch>(it) }
 
     private inline fun <reified E : Enum<E>> known(name: String): E? = enumValues<E>().firstOrNull { it.name == name }
 }
