@@ -168,7 +168,9 @@ class LiveScanEndToEndTest {
     /**
      * Home as soon as the tap on «Escanear QR», with the permission given, has launched the capture over a shared text:
      * the capture is on top of the task and has no window yet. So that this is certain, `:scan` is started by an
-     * earlier scan and then stopped (SIGSTOP) until the image is read: it cannot make a window. Android is expected to
+     * earlier scan and then stopped (SIGSTOP) until the image is read: it cannot make a window. It is stopped just
+     * before the tap, with the share already on the screen: Android kills a process of the background that it cannot
+     * freeze, and one that is stopped does not answer it. Android is expected to
      * draw no starting window for a process that runs (not measured). The launch is told from inside this process
      * ([CaptureLaunch]), which gives the flag no more time than the app gave it. [TAPS] times in a row, because the
      * image depends on what Android had applied by then, and one «no» could be luck. Logged and judged as the case
@@ -697,9 +699,7 @@ class LiveScanEndToEndTest {
         uncover: Boolean = false,
     ): ThumbnailLook {
         val scan = idleScan()
-        Process.sendSignal(scan, OsConstants.SIGSTOP)
         try {
-            E2e.waitUntil(":scan stopped", CheckUi.STEP_MS, diagnose = { stateOf(scan) }) { stateOf(scan) == STOPPED }
             var frame: RecentsThumbnail.Frame? = null
             var button: ScreenNode? = null
             ui.flow("a share with its answer") {
@@ -718,6 +718,7 @@ class LiveScanEndToEndTest {
             val look =
                 try {
                     RecentsThumbnail.take(task, before) {
+                        stop(scan)
                         tapped = button?.let(ui::clickNow) == true
                         if (uncover) {
                             flagWasOn = uncoverShare()
@@ -762,6 +763,25 @@ class LiveScanEndToEndTest {
         // Its end needs `:scan`, and the only capture in a task must be the next one.
         E2e.waitUntil("the first capture gone", CheckUi.STEP_MS) { RecentsThumbnail.taskOf(CAPTURE) == null }
         return scanPids().single()
+    }
+
+    /**
+     * Stops [pid] until it gets a SIGCONT. One that Android has frozen cannot stop yet and keeps the signal pending: it
+     * stops when it is thawed, before it runs anything of its own. So either is enough before the tap; after it, only
+     * [STOPPED] is.
+     */
+    private fun stop(pid: Int) {
+        Process.sendSignal(pid, OsConstants.SIGSTOP)
+        E2e.waitUntil(":scan stopped", CheckUi.STEP_MS, diagnose = { "state=${stateOf(pid)}" }) {
+            stateOf(pid) == STOPPED || stopIsPending(pid)
+        }
+    }
+
+    /** Whether a SIGSTOP waits for the whole process [pid], of this same app; false if there is no such process. */
+    private fun stopIsPending(pid: Int): Boolean {
+        val status = runCatching { File("/proc/$pid/status").readLines() }.getOrDefault(emptyList())
+        val pending = status.firstOrNull { it.startsWith(PENDING) }?.removePrefix(PENDING)?.trim()
+        return pending?.toULongOrNull(HEX)?.let { it shr (OsConstants.SIGSTOP - 1) and 1UL } == 1UL
     }
 
     /** The state letter `ps` gives of process [pid]: [STOPPED] by a signal; empty or a header if there is none. */
@@ -867,6 +887,10 @@ class LiveScanEndToEndTest {
 
         /** The letter of `ps` for a process stopped by a signal. */
         const val STOPPED = "T"
+
+        /** The line of `/proc/<pid>/status` with the signals that wait for a whole process, as a hexadecimal mask. */
+        const val PENDING = "ShdPnd:"
+        const val HEX = 16
         val SHARE: String = ShareActivity::class.java.simpleName
 
         /** With its package, as `dumpsys` writes it: other apps have a `MainActivity` too. */
