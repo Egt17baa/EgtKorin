@@ -32,6 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.FileDescriptor
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -107,8 +108,9 @@ class ReportFileTest {
 
     private val bytes = "Datos técnicos\nNombre: Made Up\n".toByteArray()
 
+    /** With threads to spare: a call that has just answered may still hold its own for a moment. */
     private fun save(budgetMs: Long = 30_000): Saved =
-        runBlocking { ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"), budgetMs).save(URI, bytes) }
+        runBlocking { ReportFile(ForeignProviders({ Client() }), BoundedCalls(8, "test"), budgetMs).save(URI, bytes) }
 
     private fun fails(on: String) {
         before = { if (it == on) throw IOException("$URI $NAME") }
@@ -152,7 +154,7 @@ class ReportFileTest {
     /** What is there is not a beginning of the report: somebody else may have written it. It stays, and is told. */
     @Test
     fun what_is_not_ours_any_more_is_not_deleted() {
-        for (change in listOf<(ByteArray) -> ByteArray>({ it + 1 }, { it.clone().apply { this[3] = 0 } })) {
+        for (change in listOf<(ByteArray) -> ByteArray>({ it + 1 }, { it + 0 }, { it.clone().apply { this[3] = 0 } })) {
             again()
             onceRead { document.writeBytes(change(document.readBytes())) }
             assertEquals(Saved.Failed(leftBehind = true), save())
@@ -216,19 +218,28 @@ class ReportFileTest {
         assertFalse("delete" in asked)
     }
 
-    /** Whether it is gone is only known by an answer that says so. */
+    /** Whether it is gone is only known by the answer that says it: Android takes the permission away in any case. */
     @Test
     fun a_look_that_fails_after_the_delete_is_not_an_absence() {
         var reads = 0
         before = { if (it == "read" && ++reads != 2) throw IOException() }
         assertEquals(Saved.Failed(leftBehind = true), save())
         assertEquals(listOf("delete", "read"), asked.takeLast(2))
-        again()
-        reads = 0
-        before = {
-            if (it == "read" && ++reads != 2) throw if (reads == 1) IOException() else SecurityException("not yours")
+        val answers =
+            listOf(
+                SecurityException("not yours") to true,
+                IllegalArgumentException("x") to true,
+                FileNotFoundException("x") to false,
+            )
+        for ((answer, left) in answers) {
+            again()
+            deletes = !left
+            reads = 0
+            before = { if (it == "read" && ++reads != 2) throw if (reads == 1) IOException() else answer }
+            assertEquals("$answer", Saved.Failed(left), save())
+            assertEquals("$answer", listOf("delete", "read"), asked.takeLast(2))
+            assertEquals("$answer", left, document.exists())
         }
-        assertEquals(Saved.Failed(leftBehind = false), save())
     }
 
     /** The picker lets the person choose a file of theirs: not touched, whatever size it is given. */
@@ -273,7 +284,7 @@ class ReportFileTest {
         // Another try, with that write still inside: it could change the document once it was read back.
         asked.clear()
         val other = runBlocking { ReportFile(providers, BoundedCalls(2, "test")).save(URI, bytes) }
-        assertEquals(Saved.NotTouched, other)
+        assertEquals("not «not touched»: that write may do it yet", Saved.Failed(leftBehind = true), other)
         assertEquals("nothing is asked", emptyList<String>(), asked.toList())
         // It opens now: the person was told already that it is not saved, and it writes nothing.
         hang.countDown()
@@ -291,6 +302,61 @@ class ReportFileTest {
         assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
         assertEquals(listOf("size", "read", "write"), asked.toList())
         assertArrayEquals(bytes, document.readBytes())
+        hang.countDown()
+    }
+
+    /**
+     * The same document chosen again while the reading back of an earlier save has not returned: that one wrote in it.
+     * Of any other document that is not true.
+     */
+    @Test
+    fun a_document_with_an_earlier_save_inside_is_not_said_to_be_untouched() {
+        val hang = CountDownLatch(1)
+        val file = ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"), 200)
+        before = { if (it == "read") hang.await() }
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+        assertArrayEquals(bytes, document.readBytes())
+        asked.clear()
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+        assertEquals("nothing is asked", emptyList<String>(), asked.toList())
+        assertEquals("another one", Saved.NotTouched, runBlocking { file.save(OTHER, bytes) })
+        hang.countDown()
+        before = {}
+        // Once it has let go, nothing of that save is kept: the document is looked at as any other.
+        val end = System.nanoTime() + 10_000_000_000
+        document.writeBytes(ByteArray(0))
+        while (runBlocking { file.save(URI, bytes) } !is Saved.Done && System.nanoTime() < end) Thread.sleep(5)
+        assertArrayEquals(bytes, document.readBytes())
+        assertEquals(Saved.NotTouched, runBlocking { file.save(URI, bytes) })
+    }
+
+    /** Either of the two steps that may be left behind is enough: the reading back, or the look before the delete. */
+    @Test
+    fun each_step_left_behind_holds_the_document() {
+        for (stuck in 1..2) {
+            again()
+            deletes = false
+            val hang = CountDownLatch(1)
+            val file = ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"), 200)
+            var reads = 0
+            before = {
+                if (it == "read" && ++reads == stuck) hang.await()
+                if (it == "read" && reads == 1) throw IOException()
+            }
+            assertEquals("$stuck", Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+            assertEquals("$stuck", Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+            assertEquals("another one", Saved.NotTouched, runBlocking { file.save(OTHER, bytes) })
+            hang.countDown()
+        }
+    }
+
+    /** An earlier save that only looked wrote nothing: the document may be a file that the person had. */
+    @Test
+    fun a_document_that_was_only_looked_at_is_not_touched() {
+        val hang = CountDownLatch(1)
+        val file = ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"), 200)
+        before = { if (it == "look") hang.await() }
+        repeat(2) { assertEquals(Saved.NotTouched, runBlocking { file.save(URI, bytes) }) }
         hang.countDown()
     }
 
@@ -369,8 +435,22 @@ class ReportFileTest {
         }
     }
 
+    /** Here the door to the provider logs the failure itself, with its stack. */
+    @Test
+    fun nor_when_the_door_logs_what_the_provider_threw() {
+        ShadowLog.clear()
+
+        fun refused() = IllegalArgumentException("$URI $NAME")
+        before = { if (it == "write") throw refused() }
+        assertEquals(Saved.Failed(leftBehind = true), save())
+        val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
+        assertTrue(log, "mode wt refused" in log && "ForeignProviders" in log)
+        assertFalse(log, NAME in log || log.contains("report", ignoreCase = true))
+    }
+
     private companion object {
         const val NAME = "com.example.madeup.txt"
         val URI: Uri = Uri.parse("content://com.example.provider/document/$NAME")
+        val OTHER: Uri = Uri.parse("content://com.example.provider/document/other")
     }
 }

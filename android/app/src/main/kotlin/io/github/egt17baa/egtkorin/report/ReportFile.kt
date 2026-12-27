@@ -33,7 +33,10 @@ sealed interface Saved {
      */
     data object NotTouched : Saved
 
-    /** Not saved; [leftBehind]: a file, empty, cut or whole, may be where the person chose. */
+    /**
+     * Not saved; [leftBehind]: a file, empty, cut or whole, may be where the person chose. False only when its provider
+     * said that it is not there.
+     */
     data class Failed(
         val leftBehind: Boolean,
     ) : Saved
@@ -47,6 +50,8 @@ sealed interface Saved {
  * The picker lets the person choose a file that they already had. So a document is written into only once it was read
  * and had not one byte, and it is deleted only if this very save opened it for writing and what it holds is a beginning
  * of the report. The log does not say that a report was asked for.
+ *
+ * One for the whole app: only the same one knows of an earlier save that is still reading its document back.
  */
 class ReportFile(
     private val providers: ForeignProviders,
@@ -55,6 +60,9 @@ class ReportFile(
     /** Sends to the disk what was written (a seam for the tests). */
     private val sync: (FileDescriptor) -> Unit = ::syncUnlessPipe,
 ) {
+    /** The documents that a save writes in, reads back or takes back, once for each call that has not returned. */
+    private val held = mutableListOf<Uri>()
+
     /**
      * Once it begins it goes on to its end although the caller goes away: a report is not left half written. What it
      * answers is then lost, so **the caller must outlive the screen** (a scope of the app, never that of the screen):
@@ -67,12 +75,16 @@ class ReportFile(
         withContext(NonCancellable) {
             val opened = AtomicBoolean()
             when {
-                // A write that nobody waits for any more may still change it once it was read back.
-                providers.inside(uri) || asked { isEmpty(uri, it) } != true -> {
+                // An earlier save may have written in it, or do it yet although nobody waits for it any more.
+                isHeld(uri) -> {
+                    Saved.Failed(leftBehind = true)
+                }
+
+                asked { isEmpty(uri, it) } != true -> {
                     Saved.NotTouched
                 }
 
-                asked { signal -> writtenWhole(uri, bytes, opened, signal) } == true -> {
+                asked { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } } == true -> {
                     Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
                 }
 
@@ -82,10 +94,26 @@ class ReportFile(
                 }
 
                 else -> {
-                    asked { signal -> takenBack(uri, bytes, opened.get(), signal) } ?: Saved.Failed(leftBehind = true)
+                    asked { signal -> holding(uri) { takenBack(uri, bytes, opened.get(), signal) } }
+                        ?: Saved.Failed(leftBehind = true)
                 }
             }
         }
+
+    private fun isHeld(uri: Uri): Boolean = synchronized(held) { uri in held } || providers.inside(uri)
+
+    /** Runs [step], which is [held] until it returns, on this very thread. */
+    private inline fun <T> holding(
+        uri: Uri,
+        step: () -> T,
+    ): T {
+        synchronized(held) { held += uri }
+        try {
+            return step()
+        } finally {
+            synchronized(held) { held -= uri }
+        }
+    }
 
     /** Whether the document has not one byte. The size it is given is believed only when it says that it has some. */
     private fun isEmpty(
@@ -161,8 +189,8 @@ class ReportFile(
     }
 
     /**
-     * Whether the document that its provider answered for is no longer there: it cannot be found, or it is not ours to
-     * open any more. Any other failure says nothing, and is thrown.
+     * Whether the document that its provider answered for is no longer there: only when it cannot be found. Any other
+     * failure proves nothing, and is thrown: Android takes the permission away after a delete, done or not.
      */
     private fun isGone(
         uri: Uri,
@@ -173,10 +201,6 @@ class ReportFile(
             false
         } catch (_: FileNotFoundException) {
             true
-        } catch (_: SecurityException) {
-            true
-        } catch (_: IllegalArgumentException) {
-            true
         }
 
     /** [work] on a thread of [calls]; null if it threw (a provider may throw anything) or did not answer in time. */
@@ -184,7 +208,6 @@ class ReportFile(
         try {
             calls.call(budgetMs, work = work)
         } catch (_: Exception) {
-            // Without the exception: the lines of its stack would name these classes.
             safeLog("document: a step not finished")
             null
         }
