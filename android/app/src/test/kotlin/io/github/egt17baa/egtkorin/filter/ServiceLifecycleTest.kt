@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -98,7 +99,10 @@ class ServiceLifecycleTest {
         )) {
             val service = Robolectric.buildService(EgtKorinVpnService::class.java).create()
             service.startCommand(0, 1)
-            // The status is another's: what the first start still does in the background changes none of it.
+            // The filter is off: the first start stops by itself in the background and takes its notice down. Once it
+            // has, nothing of it can take down the one of the second.
+            runBlocking { withTimeout(TIMEOUT_MS) { while (!shadowOf(service.get()).isStoppedBySelf) delay(POLL_MS) } }
+            // The status is another's: nothing that is left of the first start changes it.
             status.claim(Any(), FilterState.Active(emptySet()))
             status.privateDnsBypass.value = bypass
 
@@ -239,5 +243,6 @@ class ServiceLifecycleTest {
 
     private companion object {
         const val TIMEOUT_MS = 10_000L
+        const val POLL_MS = 20L
     }
 }
