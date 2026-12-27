@@ -32,6 +32,68 @@ class NewFactsRowTest {
         assertNull(unread.pairValues)
     }
 
+    private val listed =
+        analysed(facts(monitoring = MonitoringMark.CHILD, pairValues = listOf("0b".repeat(32)))).copy(
+            watchLevel = WatchLevel.CAPABLE,
+            watchState = WatchState.KNOWN,
+            stalkerwareMatch = StalkerwareMatch.PAIR,
+            stalkerwareListAtUnix = 100,
+            versionCode = 0,
+            signingDigest = "00",
+            firstInstallTime = 5,
+        )
+
+    private fun now(
+        signer: String?,
+        installed: Long?,
+    ): AppFacts = facts().run { copy(signingDigest = signer, summary = summary.copy(firstInstallTime = installed)) }
+
+    /** The row of a failure with the facts read, before the scan and in it. */
+    private fun failures(
+        stored: AppScanResultEntity,
+        facts: AppFacts,
+    ): List<AppScanResultEntity> =
+        listOf(
+            rows.failed("a", facts.summary, facts, stored, ScanFailure.TIME_LIMIT),
+            checkNotNull(rows.scanned(facts, stored, null, ScanFailure.TIME_LIMIT, full = true)),
+        ).onEach { assertEquals(ScanStatus.FAILED, it.status) }
+
+    @Test
+    fun a_failed_row_says_nothing_of_code_nobody_looked_at() {
+        val unread = rows.failed("a", now("00", 5).summary, null, listed, ScanFailure.PACKAGE_UNREADABLE)
+        assertNull(unread.monitoringMark)
+        assertNull(unread.pairValues)
+        for (row in failures(listed, now("00", 5)) + unread) {
+            assertNull(row.watchLevel)
+            assertEquals(WatchState.PENDING, row.watchState)
+        }
+        val none = listed.copy(stalkerwareMatch = StalkerwareMatch.NONE)
+        val failed = failures(none, now("00", 5)) + rows.failed("a", null, null, none, ScanFailure.PACKAGE_UNREADABLE)
+        for (row in failed) {
+            assertNull(row.stalkerwareMatch)
+            assertNull(row.stalkerwareListAtUnix)
+        }
+    }
+
+    @Test
+    fun a_failed_row_keeps_an_old_match_unless_it_is_known_to_be_another_app() {
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            val stored = listed.copy(stalkerwareMatch = match)
+            val same = listOf(now("00", 5), now(null, 5), now("00", null), now(null, null))
+            val kept =
+                same.flatMap { failures(stored, it) } +
+                    rows.failed("a", null, null, stored, ScanFailure.PACKAGE_UNREADABLE) +
+                    rows.failed("a", now("00", 5).summary, null, stored, ScanFailure.PACKAGE_UNREADABLE)
+            for (row in kept) assertEquals(match to 100L, row.stalkerwareMatch to row.stalkerwareListAtUnix)
+
+            val others = listOf(now("01", 5), now("00", 6), now("01", null), now(null, 6))
+            val dropped =
+                others.flatMap { failures(stored, it) } +
+                    rows.failed("a", now("00", 6).summary, null, stored, ScanFailure.PACKAGE_UNREADABLE)
+            for (row in dropped) assertEquals(null to null, row.stalkerwareMatch to row.stalkerwareListAtUnix)
+        }
+    }
+
     /** A medium risk that rests on SMS stays while whether the app is the SMS app of the phone cannot be read. */
     @Test
     fun a_risk_resting_on_the_sms_app_is_held_while_it_is_unknown() {
@@ -59,6 +121,8 @@ class NewFactsRowTest {
                 RiskReason.KEYBOARD_SELECTED to off.copy(keyboardSelected = null),
                 RiskReason.AUTOFILL_SELECTED to off.copy(autofillSelected = null),
                 RiskReason.DECLARES_VPN to off.copy(declaresVpn = null),
+                RiskReason.DEFAULT_SMS_APP to
+                    off.copy(requested = setOf(SensitivePermission.READ_SMS), defaultSmsApp = null),
             )
         for ((reason, unread) in cases) {
             val before = analysed(off).copy(verdict = AppVerdict.HIGH, reasons = listOf(reason.name))

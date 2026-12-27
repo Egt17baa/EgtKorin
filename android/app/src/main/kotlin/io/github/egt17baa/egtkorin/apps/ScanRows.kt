@@ -78,12 +78,14 @@ internal class ScanRows(
             firstInstallTime = summary.firstInstallTime,
             monitoringMark = facts.monitoring,
             pairValues = facts.pairValues,
-        )
+        ).withOldMatch(stored, summary.firstInstallTime)
     }
 
     /**
      * A FAILED row with no scan. The fields come from [facts], [summary] or [stored], in that order; with none of
-     * them the label is the package name and the version and paths are empty (0 and ""), never invented.
+     * them the label is the package name and the version and paths are empty (0 and ""), never invented. What the app
+     * declares, its pair values, its level and its comparison with the list are never those of an earlier read, but
+     * for the match that [withOldMatch] keeps.
      */
     fun failed(
         name: String,
@@ -110,21 +112,25 @@ internal class ScanRows(
                     label = it.label,
                     versionName = it.versionName,
                     signingDigest = it.signingDigest,
-                    monitoringMark = it.monitoring,
-                    pairValues = it.pairValues,
                 )
             } ?: listed
-        return named.copy(
-            files = emptyList(),
-            status = ScanStatus.FAILED,
-            failure = failure,
-            verdict = AppVerdict.UNSCANNED,
-            reasons = emptyList(),
-            trackers = emptyList(),
-            trackerIssues = emptyList(),
-            hashesListAtUnix = null,
-            scannedAtMs = now(),
-        )
+        val failed =
+            named.copy(
+                files = emptyList(),
+                status = ScanStatus.FAILED,
+                failure = failure,
+                verdict = AppVerdict.UNSCANNED,
+                reasons = emptyList(),
+                trackers = emptyList(),
+                trackerIssues = emptyList(),
+                hashesListAtUnix = null,
+                scannedAtMs = now(),
+                watchLevel = null,
+                watchState = WatchState.PENDING,
+                monitoringMark = facts?.monitoring,
+                pairValues = facts?.pairValues,
+            )
+        return failed.withOldMatch(stored, (facts?.summary ?: summary)?.firstInstallTime)
     }
 }
 
