@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
  * the sink knows which notification is whose ([AppAlertSink.packageOf]). The summary is not owned (it has no row).
  * Nothing that shows depends on the kind of an alert: one sweep's alerts are one run ([AppAlertSink.batch]).
  */
+@Suppress("TooManyFunctions") // The ledger's own calls, and the reads of rows and trust they share.
 class AppAlertLedger(
     private val results: AppScanDao,
     private val trusted: TrustedAppDao,
@@ -64,15 +65,18 @@ class AppAlertLedger(
 
     override suspend fun <T> inOneRun(block: suspend () -> T): T = sink.batch(block)
 
-    override suspend fun trimStrays(active: List<StatusBarNotification>) =
-        sink.trimStrays(active) {
-            val trust = trustRows()
-            results
-                .all()
-                .filter { it.alertedKind != null }
-                .filter { AlertPolicy.standing(it, isTrusted(it, trust[it.packageName])) != null }
-                .mapTo(HashSet()) { it.packageName }
+    override suspend fun prepare() = sink.adoptStrays(::claims)
+
+    override suspend fun trimStrays() =
+        sink.trimStrays { claims().filter { it.row.alertedKind != null }.mapTo(HashSet()) { it.row.packageName } }
+
+    /** Every row that merits an alert now. */
+    private suspend fun claims(): List<AlertClaim> {
+        val trust = trustRows()
+        return results.all().mapNotNull { row ->
+            AlertPolicy.standing(row, isTrusted(row, trust[row.packageName]))?.let { AlertClaim(row, it) }
         }
+    }
 
     override fun owns(n: StatusBarNotification): String? = sink.packageOf(n)
 

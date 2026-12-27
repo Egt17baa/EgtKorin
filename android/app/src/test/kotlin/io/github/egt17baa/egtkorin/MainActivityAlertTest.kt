@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -10,13 +11,17 @@ import io.github.egt17baa.egtkorin.apps.AlertPort
 import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.PendingAlerts
+import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,7 +111,92 @@ class MainActivityAlertTest {
         assertEquals("com.b", asked())
     }
 
+    // ---- the summary and the alerts of an earlier version, with the app as it runs ----
+
+    private val graph get() = (context as EgtKorinApplication).graph
+
+    private fun alerts() = real.active().filter { it.id == AppAlerts.ID_BASE }
+
+    private fun summary() =
+        shadowOf(manager)
+            .getNotification(null, AppAlerts.SUMMARY_ID)
+            ?.extras
+            ?.getCharSequence(Notification.EXTRA_TITLE)
+            ?.toString()
+
+    /** What runs in the app's own background threads. */
+    private fun eventually(
+        what: String,
+        done: () -> Boolean,
+    ) {
+        val until = System.nanoTime() + WAIT_NS
+        while (!done()) {
+            assertTrue(what, System.nanoTime() < until)
+            Thread.sleep(20)
+        }
+    }
+
+    /** What the start of the app counts again is over: only the tap can correct the summary now. */
+    private fun startIsOver() {
+        runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
+        graph.appAlerts.recountSoon().cancel()
+    }
+
+    /** Android takes a tapped alert down with no word to the app, which may be closed at once. */
+    @Test
+    fun the_summary_is_right_after_a_tap_even_if_the_activity_closes_at_once() {
+        startIsOver()
+        val alerts = AppAlerts(context, real, TestScope())
+        alerts.createChannel()
+        listOf("com.a", "com.b").forEach { alerts.publish(malware(it), false) }
+        assertEquals("EgtKorin alerts about apps: 2", summary())
+        val tap = tapOf("com.a")
+        manager.cancel(AppAlertTags(context).get("com.a")!!.tag, AppAlerts.ID_BASE)
+
+        Robolectric.buildActivity(MainActivity::class.java, tap).create().destroy()
+
+        eventually("one alert has no summary") { summary() == null }
+        assertEquals(1, alerts().size)
+    }
+
+    @Test
+    fun the_summary_is_right_after_a_tap_on_an_alert_whose_app_is_not_known() {
+        startIsOver()
+        val alerts = AppAlerts(context, real, TestScope())
+        alerts.createChannel()
+        listOf("com.a", "com.b").forEach { alerts.publish(malware(it), false) }
+        val tap = tapOf("com.a")
+        manager.cancel(AppAlertTags(context).get("com.a")!!.tag, AppAlerts.ID_BASE)
+        AppAlertTags(context).remove("com.a")
+
+        Robolectric.buildActivity(MainActivity::class.java, tap).create().destroy()
+
+        eventually("one alert has no summary") { summary() == null }
+        assertNull("no app to show", asked())
+    }
+
+    @Test
+    fun alerts_of_an_earlier_version_are_replaced_at_start_with_the_app_antivirus_off() {
+        val enabled =
+            runBlocking {
+                graph.settings.update { it.copy(appScanEnabled = false) }
+                graph.settings.settings
+                    .first()
+                    .appScanEnabled
+            }
+        assertFalse(enabled)
+        graph.appAlerts.createChannel()
+        val old = Notification.Builder(context, AppAlerts.CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert)
+        manager.notify("com.a", AppAlerts.ID_BASE, old.build())
+
+        AppGraph(context).sweepAlerts(SweepReason.APP_START)
+
+        eventually("replaced") { alerts().size == 1 && AppAlertTags.isTag(alerts().single().tag) }
+        assertEquals("com.a", AppAlertTags(context).packageOf(alerts().single().tag))
+    }
+
     private companion object {
+        const val WAIT_NS = 10_000_000_000L
         const val NATIVE_LOADER = "io.github.egt17baa.egtkorin.core.NativeLoader"
     }
 }

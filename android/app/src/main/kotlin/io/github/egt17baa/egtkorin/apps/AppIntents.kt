@@ -19,10 +19,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * can read notifications can send their intents and be handed what they carried. `MainActivity` is exported, so
  * [requestOf] trusts neither until they agree and the tag is one of this phone's alerts. No alert offers «Desinstalar»:
  * removing an app that watches someone can be noticed by whoever installed it, so the system's uninstall dialog opens
- * only from the details screen, with its safety warning (`warnsBefore`). An alert posted by an older version may still
- * carry the package ([EXTRA_PACKAGE] and `data = package:<name>`), and [ACTION_APP_UNINSTALL], which only opens the
- * details. The system intents built here are implicit: they are only ever launched through `SystemScreens`, which
- * resolves each to a system app's explicit component (CRY-017).
+ * only from the details screen, with its safety warning (`warnsBefore`). The alerts of an earlier version keep working:
+ * their tap opens the details too, and nothing else ([ACTION_APP_UNINSTALL] included). The system intents
+ * built here are implicit: they are only ever launched through `SystemScreens`, which resolves each to a system app's
+ * explicit component (CRY-017).
  */
 @Suppress("TooManyFunctions") // Every intent of the alerts and of the details screen, built in one place.
 object AppIntents {
@@ -92,21 +92,24 @@ object AppIntents {
             putExtra(EXTRA_ALERT_TAG, tag).apply { postId?.let { putExtra(EXTRA_ALERT_TOKEN, it) } }
         }
 
+    /** Whether [intent] says it is an alert's tap, whatever else it carries: it is trusted for nothing. */
+    fun isAlertTap(intent: Intent?): Boolean = intent?.action in setOf(ACTION_APP_DETAILS, ACTION_APP_UNINSTALL)
+
     /** The `data` of the intents of the alert [tag]. */
     internal fun alertUri(tag: String): Uri = Uri.fromParts(ALERT_SCHEME, tag, null)
 
     /**
      * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list. Well formed: either
      * [ACTION_APP_DETAILS] with an alert's tag in [EXTRA_ALERT_TAG], `data` exactly `egtkorin-alert:<that tag>` and an
-     * app for it in [packageOf] (the stored tags); or an older version's: one of the two actions, a valid package name
-     * in [EXTRA_PACKAGE] and `data` exactly `package:<that name>`. Either asks for the details only.
+     * app for it in [packageOf] (the stored tags); or, with no tag, one of the two actions, a valid package
+     * name in [EXTRA_PACKAGE] and `data` exactly `package:<that name>`. Either asks for the details only.
      */
     fun requestOf(
         intent: Intent?,
         packageOf: (tag: String) -> String? = { null },
     ): AlertRequest? {
-        val ours = intent?.action == ACTION_APP_DETAILS || intent?.action == ACTION_APP_UNINSTALL
-        if (!ours || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val relaunched = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent == null || !isAlertTap(intent) || relaunched) return null
         val tag = textExtra(intent, EXTRA_ALERT_TAG)
         val name =
             if (tag != null) {
@@ -195,7 +198,7 @@ class AppDetailRequests {
 
 /**
  * Carries out an [AlertRequest] for `MainActivity`: [showDetails] only. No request from an alert, a forged one or one
- * an older version's alert still carries ([AppIntents.ACTION_APP_UNINSTALL]), ever opens the uninstall dialog.
+ * an earlier version's alert ([AppIntents.ACTION_APP_UNINSTALL]), ever opens the uninstall dialog.
  */
 class AlertRequestHandler(
     private val showDetails: (String) -> Unit,

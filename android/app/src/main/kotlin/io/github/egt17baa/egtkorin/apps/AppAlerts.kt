@@ -5,22 +5,24 @@ package io.github.egt17baa.egtkorin.apps
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.graphics.drawable.Icon
-import android.os.Bundle
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import androidx.annotation.VisibleForTesting
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** The notification calls of [AppAlerts], a seam for the tests; the real one is [AppAlerts.managerPort]. */
 internal interface AlertPort {
@@ -46,25 +48,33 @@ internal interface AlertPort {
  * returns.
  *
  * **Every alert is the same, whatever the app and whatever was found** (an app with access to notifications, or
- * someone else with the phone, may read it): [post] is given only random identifiers and whether it sounds, so the app,
- * the reason and the kind cannot reach the notification, its extras, its intents, its group or the lock screen.
+ * someone else with the phone, may read it): [AppAlertBuilder] is given only random identifiers and whether it sounds,
+ * so the app, the reason and the kind cannot reach the notification, its extras, its intents, its group or the lock
+ * screen.
  *
- * - Group [GROUP]; inside one [batch] (one background run, one sweep) only the first one sounds; from two active ones a
- *   silent summary ([SUMMARY_ID]) says how many there are. Action «Ver detalles».
- * - Lock screen (CRY-009): private, with a public version of the same two lines and no action.
+ * - Group [GROUP]; inside one [batch] (one background run, one sweep) the first one sounds, and another one only when
+ *   none has sounded for [SOUND_GAP_MS]; from two active ones a silent summary ([SUMMARY_ID]) says how many there are.
+ * - A new alert for an app whose alert is still up has a new tag, so that Android lets it sound; the earlier one goes
+ *   once the new one is up ([finishReplacing]), so the app is never without one.
  * - Without POST_NOTIFICATIONS (Android 13+), or with the channel turned off ([canPost] false), nothing is posted and
  *   [Published.NOT_PERMITTED] is returned: no mark is stored, so [AlertSweeper] posts it once it is allowed. Every
  *   call is contained: a failure is logged ([Published.NOTHING]) and the scan goes on.
+ * - Everything that posts, cancels or counts holds [LOCK], one for the process. It is the innermost but the two stores'
+ *   own: nothing under it suspends, waits for `AlertSweeper.exclusive` or calls back, so the two cannot block each
+ *   other. It is held during writes to disk, so the main thread never takes it: it only asks for [recountSoon].
  */
-@Suppress("TooManyFunctions") // Small builders, one per notification part.
+@Suppress("TooManyFunctions") // Small steps, each under the one lock.
 class AppAlerts internal constructor(
     context: Context,
     private val port: AlertPort,
-    private val confirmScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val later: CoroutineScope = background,
+    /** Milliseconds of a clock that only goes forward. */
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : AppAlertSink {
     constructor(context: Context) : this(context, managerPort(context))
 
     private val ctx = context.applicationContext
+    private val builder = AppAlertBuilder(ctx)
 
     /**
      * «An alert already sounded in this run», on the thread of the run that [batch] started (null: no run).
@@ -79,8 +89,20 @@ class AppAlerts internal constructor(
     /** Which notification is which app's; on disk too, until the alert is taken down. */
     private val tags = AppAlertTags(context)
 
-    /** [replaceOld] is done in this process. */
+    /** No alert of an earlier version is left ([replaceOld]). */
     private val oldReplaced = AtomicBoolean(false)
+
+    /** The tags of the earlier version's alerts already taken down: the list may still show them for a moment. */
+    private val oldGone = mutableSetOf<String>()
+
+    /** When an alert last sounded, by [clock]; null: none in this process. */
+    private var lastSoundMs: Long? = null
+
+    /** Apps whose alert may already be up without a record ([adoptStrays]): theirs is posted in silence. */
+    private var maybeUp: Set<String> = emptySet()
+
+    /** The pending [recountSoon], if any. */
+    private val recount = AtomicReference<Job?>()
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
     fun createChannel() {
@@ -117,21 +139,23 @@ class AppAlerts internal constructor(
     }
 
     /**
-     * Runs [block] as one background run (one `AppScanWorker` run, any mode, or one sweep): inside it only the first
-     * alert sounds, the others are shown silent. A run is the coroutine that called [batch] and what it calls: a write
-     * made by another coroutine meanwhile (a package event, from `AppGraph.background`) is outside the run and sounds.
-     * Nested calls are one run. The run ends when the outermost [block] returns, throws or is cancelled. The run's
-     * flag is carried on the thread, as a thread-context element of its coroutine, because the sink ([publish]) is
-     * not suspending: it is called inline by the scanner, under `withContext` and its `Mutex`, on that coroutine.
+     * Runs [block] as one background run (one `AppScanWorker` run, any mode, or one sweep): inside it the first alert
+     * sounds, and any other one only when none has sounded for [SOUND_GAP_MS], whatever their kinds; the rest are
+     * shown silent. A run is the coroutine that called [batch] and what it calls: a write made by another coroutine
+     * meanwhile (a package event, from `AppGraph.background`) is outside the run and sounds. Nested calls are one run.
+     * The run ends when the outermost [block] returns, throws or is cancelled. The run's flag is carried on the thread,
+     * as a thread-context element of its coroutine, because the sink ([publish]) is not suspending: it is called inline
+     * by the scanner, under `withContext` and its `Mutex`, on that coroutine.
      */
     override suspend fun <T> batch(block: suspend () -> T): T {
         if (runSounded.get() != null) return block()
         return withContext(runSounded.asContextElement(AtomicBoolean(false))) { block() }
     }
 
-    /** Cancels [packageName]'s alert (and the summary when fewer than two alerts are left). */
+    /** Cancels [packageName]'s alert (and the summary below two alerts). Never on the main thread. */
     fun cancel(packageName: String) {
-        contained("cancel") { cancelNow(packageName) }
+        locked("cancel") { cancelNow(packageName) }
+        recountSoon()
     }
 
     /** A row whose action is none makes no notification call at all (a re-match of 300 rows is 300 pure calls). */
@@ -139,28 +163,27 @@ class AppAlerts internal constructor(
         row: AppScanResultEntity,
         trusted: Boolean,
     ): Published {
+        val action = AlertPolicy.action(row, trusted)
+        if (action == AlertAction.None) return Published.NOTHING
         var done = Published.NOTHING
-        contained("publish") {
+        locked("publish") {
             done =
-                when (val action = AlertPolicy.action(row, trusted)) {
-                    AlertAction.None -> {
-                        Published.NOTHING
-                    }
-
-                    AlertAction.Retire -> {
+                when {
+                    action !is AlertAction.Post -> {
                         cancelNow(row.packageName)
                         Published.RETIRED
                     }
 
-                    is AlertAction.Post -> {
-                        if (canPost()) {
-                            postOrConfirm(row, AlertKind.valueOf(action.kind))
-                        } else {
-                            Published.NOT_PERMITTED
-                        }
+                    canPost() -> {
+                        postOrConfirm(row, AlertKind.valueOf(action.kind))
+                    }
+
+                    else -> {
+                        Published.NOT_PERMITTED
                     }
                 }
         }
+        recountSoon()
         return done
     }
 
@@ -168,7 +191,7 @@ class AppAlerts internal constructor(
      * POSTED only when the alert is among the active notifications (general audit A-I6): Android drops a notification
      * past its per-app limit without telling the caller, and a mark stored for an alert nobody saw would never be
      * posted again. Only the alert posted for this kind counts, by the token stored with its tag ([AppAlertTags]),
-     * whose random part is its [EXTRA_POST] (review andc M3).
+     * whose random part is its post id (review andc M3).
      *
      * The check on the scan's path never waits (review andc M4). The system may list an alert a moment after
      * `notify`: one not listed yet is kept in [pending], on disk, NOTHING is returned (no mark), and [confirmLater]
@@ -185,20 +208,39 @@ class AppAlerts internal constructor(
         row: AppScanResultEntity,
         kind: AlertKind,
     ): Published {
-        replaceOld()
+        replaceOldNow()
         val name = row.packageName
-        // Kind and evidence (re-review andc m2): an alert up, or confirmed, for older evidence stands for nothing new.
-        val prefix = kind.name + TOKEN_SEPARATOR + AlertPolicy.evidence(row, kind) + TOKEN_SEPARATOR
+        val prefix = prefixOf(row, kind)
         val known = tags.get(name)
+        val same = known?.takeIf { it.token.startsWith(prefix) }
         val waiting = pending.get(name)?.takeIf { it.token.startsWith(prefix) }
-        val token = waiting?.token ?: known?.token?.takeIf { it.startsWith(prefix) }
-        val shown = waiting?.confirmed == true || (token != null && isLive(name, token))
-        if (shown) {
+        if (waiting?.confirmed == true || (same != null && isUp(same))) {
             // Only this alert's record goes: one a concurrent post stored meanwhile stays (re-review andc m1).
             if (waiting != null) pending.settle(name, waiting.token) else pending.remove(name)
+            finishReplacing(name)
             return Published.POSTED
         }
-        return postNew(name, AppAlertTag(known?.tag ?: AppAlertTags.newId(), prefix + AppAlertTags.newId()), waiting)
+        val token = prefix + AppAlertTags.newId()
+        val record =
+            if (waiting != null && same != null) {
+                // The same alert once more: over itself, so that it does not sound if it was up after all.
+                same.copy(token = token)
+            } else {
+                AppAlertTag(AppAlertTags.newId(), token, known?.let(::stillUp).orEmpty())
+            }
+        return postNew(name, record, waiting)
+    }
+
+    /** Kind and evidence (re-review andc m2): an alert up, or confirmed, for older evidence stands for nothing new. */
+    private fun prefixOf(
+        row: AppScanResultEntity,
+        kind: AlertKind,
+    ): String = kind.name + TOKEN_SEPARATOR + AlertPolicy.evidence(row, kind) + TOKEN_SEPARATOR
+
+    /** What a new alert replaces: [record]'s own (listed or not: it may be a moment late) and those it replaced. */
+    private fun stillUp(record: AppAlertTag): Set<String> {
+        val up = listed().mapNotNullTo(HashSet()) { it.tag }
+        return record.earlier.filterTo(mutableSetOf()) { it in up } + record.tag
     }
 
     /** Posts [name]'s alert as [record]; [waiting] is the record of an earlier post of it, never confirmed. */
@@ -209,61 +251,86 @@ class AppAlerts internal constructor(
     ): Published {
         // Posted again, never confirmed: it sounds a bounded number of times (re-review andc m3, invariant 1): a gone
         // one was most likely never seen. While up, it only alerts once.
-        val sounds = (waiting == null || waiting.repeats < MAX_SOUNDING_REPOSTS) && takeSound()
+        val heard = name in maybeUp || (waiting != null && waiting.repeats >= MAX_SOUNDING_REPOSTS)
+        val sounds = !heard && takeSound()
+        maybeUp = maybeUp - name
         val repeats = (waiting?.repeats ?: 0) + if (waiting != null && sounds) 1 else 0
         // Recorded before `notify` (re-review andc m4): an alert that went out is never without its records, whatever
-        // fails or dies after it; one that did not go out is only posted again.
-        tags.put(name, record)
+        // fails or dies after it; one that did not go out is only posted again. The pending one first: a tag stored
+        // without it would be taken for the tag of an alert that was seen.
         pending.put(name, PendingAlert(record.token, confirmed = false, repeats = repeats))
-        post(record.tag, PendingAlerts.postIdOf(record.token), silent = !sounds)
-        val live = listedNow(name, record.token)
+        tags.put(name, record)
+        post(record, silent = !sounds)
+        var live = false
+        // Posted: what fails from here on is logged and does not make the alert count as not posted.
+        contained("listed") { live = isUp(record) }
         if (live) {
             pending.settle(name, record.token)
+            contained("replacement") { finishReplacing(name) }
         } else {
-            confirmLater(name, record.token)
+            confirmLater(name, record)
             safeLog("app alert: not listed by the system yet, left pending")
         }
+        // The app counts once while its earlier alert waits for the new one to be listed.
+        contained("summary") { updateSummary(up = setOf(record.tag), down = record.earlier) }
         return if (live) Published.POSTED else Published.NOTHING
     }
 
-    /** Whether an alert posted now sounds: the first one of its run ([batch]), and every one outside a run. */
-    private fun takeSound(): Boolean = runSounded.get()?.compareAndSet(false, true) ?: true
-
-    /** Whether [token] is listed now; a list that cannot be read is «not yet» (the record stays pending). */
-    private fun listedNow(
-        packageName: String,
-        token: String,
-    ): Boolean {
-        var listed = false
-        contained("listed") { listed = isLive(packageName, token) }
-        return listed
+    /**
+     * Takes down the alerts that [name]'s replaced, only once its own is up, or was seen by the user: until then the
+     * app keeps the earlier one. Tried again by [recountSoon], so after every sweep too.
+     */
+    private fun finishReplacing(name: String) {
+        val record = tags.get(name)?.takeIf { it.earlier.isNotEmpty() } ?: return
+        val waiting = pending.get(name)
+        val seen = waiting == null || (waiting.token == record.token && waiting.confirmed)
+        if (!seen && !isUp(record)) return
+        record.earlier.forEach(::takeDown)
+        tags.put(name, record.copy(earlier = emptySet()))
     }
 
-    /** Looks for [token] again a few times, off the scan's path; listed, it is confirmed ([PendingAlerts.confirm]). */
+    /**
+     * Whether an alert posted now sounds: every one outside a run ([batch]); inside, the first one and any other when
+     * none has sounded for [SOUND_GAP_MS]. It does not look at the kind.
+     */
+    private fun takeSound(): Boolean {
+        val first = runSounded.get()?.compareAndSet(false, true) ?: true
+        val now = clock()
+        val sounds = first || lastSoundMs.let { it == null || now - it >= SOUND_GAP_MS }
+        if (sounds) lastSoundMs = now
+        return sounds
+    }
+
+    /** Looks for [record]'s alert again a few times, off the scan's path; listed, it is confirmed. */
     private fun confirmLater(
         packageName: String,
-        token: String,
+        record: AppAlertTag,
     ) {
-        confirmScope.launch {
+        later.launch {
             for (wait in CONFIRM_DELAYS_MS) {
                 delay(wait)
                 var listed = false
-                contained("confirm") { listed = isLive(packageName, token) }
-                if (listed) {
-                    contained("confirm") { pending.confirm(packageName, token) }
-                    break
+                locked("confirm") {
+                    listed = isUp(record)
+                    if (listed) pending.confirm(packageName, record.token)
                 }
+                if (listed) break
             }
         }
     }
 
-    /** Whether [packageName]'s alert [token] is up: its tag and its post id. */
-    private fun isLive(
-        packageName: String,
-        token: String,
-    ): Boolean {
-        val tag = tags.get(packageName)?.tag ?: return false
-        return port.active().any { it.isAlert() && it.tag == tag && it.postId() == PendingAlerts.postIdOf(token) }
+    /** What the system lists, without what this process has just taken down and the list still shows. */
+    private fun listed(): List<StatusBarNotification> = port.active().filterNot { it.id == ID_BASE && it.tag in GONE }
+
+    /** Whether [record]'s alert is up: its tag and its post id. */
+    private fun isUp(record: AppAlertTag): Boolean =
+        listed().any { it.isAlert() && it.tag == record.tag && it.postId() == PendingAlerts.postIdOf(record.token) }
+
+    /** Takes down the alert [tag], which no later alert ever has. */
+    private fun takeDown(tag: String) {
+        port.cancel(tag, ID_BASE)
+        GONE += tag
+        if (GONE.size > MAX_GONE) GONE.remove(GONE.first())
     }
 
     /**
@@ -283,168 +350,204 @@ class AppAlerts internal constructor(
      * is lost is left to the next sweep ([trimStrays]).
      */
     private fun cancelNow(packageName: String) {
-        replaceOld()
         pending.remove(packageName)
-        // Still there only if it could not be replaced.
-        if (!oldReplaced.get()) port.cancel(packageName, ID_BASE)
-        val tag = tags.get(packageName)?.tag
-        if (tag != null) {
-            port.cancel(tag, ID_BASE)
-            tags.remove(packageName)
+        if (!oldReplaced.get()) {
+            port.cancel(packageName, ID_BASE)
+            oldGone += packageName
         }
-        contained("summary") { updateSummary(setOf(tag), up = 0) }
+        val record = tags.get(packageName)
+        val down = record?.let { it.earlier + it.tag }.orEmpty()
+        down.forEach(::takeDown)
+        if (record != null) tags.remove(packageName)
+        replaceOldNow()
+        contained("summary") { updateSummary(down = down + packageName) }
     }
 
     override fun packageOf(n: StatusBarNotification): String? {
         val tag = n.tag?.takeIf { n.id == ID_BASE }
-        // An older version's tag, not replaced yet, is the package itself.
+        // One of an earlier version, not replaced yet ([replaceOld]).
         return if (tag == null || AppAlertTags.isTag(tag)) tag?.let(tags::packageOf) else tag
     }
+
+    /** The alerts up whose app is not known, the newest first. */
+    private fun strays(): List<StatusBarNotification> =
+        listed().filter { it.isAlert() && packageOf(it) == null }.sortedByDescending { it.postTime }
+
+    /**
+     * Storage that takes no write forgets, with the process, whose each alert is and which rows were alerted. An alert
+     * is not posted again for that: an app that merits one, has no mark and none known to be up takes one of the
+     * alerts up without an owner (they all say the same), but only of those over the number of apps with a mark and
+     * no record, which may be theirs. When the ones left might be its own too, its alert is posted, in
+     * silence ([maybeUp]): better one twice than none.
+     */
+    override suspend fun adoptStrays(claims: suspend () -> List<AlertClaim>) {
+        replaceOld()
+        var any = false
+        locked("strays") {
+            maybeUp = emptySet()
+            any = strays().isNotEmpty()
+        }
+        if (!any) return
+        val merited = claims()
+        locked("adoption") {
+            val marked =
+                merited.count { it.row.alertedKind == it.kind.name && tags.get(it.row.packageName) == null }
+            val waiting = merited.filter { it.row.alertedKind == null && !isKnownShown(it.row.packageName) }
+            val strays = strays()
+            val adopted = waiting.zip(strays.take((strays.size - marked).coerceAtLeast(0)))
+            for ((claim, stray) in adopted) {
+                val postId = stray.postId() ?: continue
+                tags.put(claim.row.packageName, AppAlertTag(stray.tag, prefixOf(claim.row, claim.kind) + postId))
+            }
+            if (strays.size > adopted.size) {
+                maybeUp = waiting.drop(adopted.size).mapTo(HashSet()) { it.row.packageName }
+            }
+        }
+    }
+
+    /** The alert last recorded for [packageName] is up, or was seen: a record left on a full disk may be older. */
+    private fun isKnownShown(packageName: String): Boolean =
+        pending.get(packageName)?.confirmed == true || tags.get(packageName)?.let(::isUp) == true
 
     /**
      * When a tag's record is lost (storage that cannot be read, and a new process) its alert cannot be told from
      * another's; as every alert says the same, only how many there are matters. The oldest ones over the number of apps
-     * with an alert and no record go; the others stay, and are never posted again (their rows are marked).
+     * with an alert and no record go; the others stay, and are not posted again (their rows are marked). Every sweep
+     * ends here, so it is followed by [recountSoon]: what a process that died left half done is finished then.
      */
-    override suspend fun trimStrays(
-        active: List<StatusBarNotification>,
-        alerted: suspend () -> Set<String>,
-    ) {
-        // Every sweep comes here, also one with nothing to post or retire.
-        replaceOld()
-        val strays = active.filter { it.isAlert() && packageOf(it) == null }
-        if (strays.isEmpty()) return
-        val unaccounted = alerted().count { tags.get(it) == null }
-        val extra = strays.sortedBy { it.postTime }.take((strays.size - unaccounted).coerceAtLeast(0))
-        if (extra.isEmpty()) return
-        contained("strays") {
-            extra.forEach { port.cancel(it.tag, ID_BASE) }
-            updateSummary(extra.map { it.tag }.toSet(), up = 0)
+    override suspend fun trimStrays(alerted: suspend () -> Set<String>) {
+        recountSoon()
+        var any = false
+        locked("strays") {
+            maybeUp = emptySet()
+            replaceOldNow()
+            any = strays().isNotEmpty()
+        }
+        if (!any) return
+        val marked = alerted()
+        locked("strays") {
+            val extra = strays().drop(marked.count { tags.get(it) == null }).map { it.tag }
+            extra.forEach(::takeDown)
+            if (extra.isNotEmpty()) updateSummary(down = extra.toSet())
         }
     }
 
     /**
-     * Alerts an older version left, with the package as their tag: each is replaced by a silent one as they are now,
-     * with the old token (so it still stands for what it stood for) and the old one is taken down after; their summary
-     * is counted again. Once per process, or again if it could not be done. Contained.
+     * The alerts of an earlier version: each is replaced by one as they are now, in silence, with identifiers of its
+     * own, and is taken down only once the new one is up. One that is not stays as it was and is tried again on the
+     * next call (at start, before any alert is touched, in every sweep, and by [recountSoon]).
      */
     fun replaceOld() {
         if (oldReplaced.get()) return
-        contained("older alerts") {
+        locked("earlier alerts") { replaceOldNow() }
+        recountSoon()
+    }
+
+    private fun replaceOldNow() {
+        if (oldReplaced.get()) return
+        contained("earlier alerts") {
             val active = port.active()
-            val old = active.filter { it.id == ID_BASE && it.tag != null && !AppAlertTags.isTag(it.tag) }
-            val renewed = old.map(::replace)
+            val old = active.filter { it.isOld() && it.tag !in oldGone }
+            // All the new ones, in random order, and then the old ones: which one replaces which is not told.
+            old.shuffled(SecureRandom()).forEach(::postReplacement)
+            val replaced = old.map { it.tag }.filter { name -> tags.get(name)?.let(::isUp) == true }
+            replaced.forEach { port.cancel(it, ID_BASE) }
+            oldGone += replaced
             val oldSummary = active.any { it.id == SUMMARY_ID && it.notification.group != GROUP }
-            if (old.isNotEmpty() || oldSummary) updateSummary(renewed.toSet(), up = renewed.size)
-            oldReplaced.set(true)
+            if (old.isNotEmpty() || oldSummary) updateSummary(down = replaced.toSet())
+            oldReplaced.set(replaced.size == old.size)
         }
     }
 
-    /** The tag of the alert that replaces [old]. */
-    private fun replace(old: StatusBarNotification): String {
+    /** Posts, unless it is up already, the alert that replaces [old]; it stands for what [old] stood for. */
+    private fun postReplacement(old: StatusBarNotification) {
         val name = old.tag
-        val token = old.postId()?.takeIf { TOKEN_SEPARATOR in it && it.length <= PendingAlerts.MAX_TOKEN }
-        val record =
-            AppAlertTag(tags.get(name)?.tag ?: AppAlertTags.newId(), token ?: (TOKEN_SEPARATOR + AppAlertTags.newId()))
-        tags.put(name, record)
-        post(record.tag, PendingAlerts.postIdOf(record.token), silent = true, count = false)
-        port.cancel(name, ID_BASE)
-        return record.tag
+        val known = tags.get(name)
+        if (known != null && isUp(known)) return
+        val record = known ?: AppAlertTag(AppAlertTags.newId(), renewed(old.postId()))
+        if (known == null) {
+            // The earlier one was listed, so it was shown: this is what a record of it says from now on.
+            val waiting = pending.get(name)?.takeIf { it.token == old.postId() }
+            if (waiting != null) pending.put(name, waiting.copy(token = record.token, confirmed = true))
+            tags.put(name, record)
+        }
+        post(record, silent = true)
+    }
+
+    /** [token] with a new random part. */
+    private fun renewed(token: String?): String {
+        val known = token?.takeIf { TOKEN_SEPARATOR in it && it.length <= PendingAlerts.MAX_TOKEN }
+        return known?.substringBeforeLast(TOKEN_SEPARATOR).orEmpty() + TOKEN_SEPARATOR + AppAlertTags.newId()
     }
 
     /** One of this version's alerts, whosever it is. */
     private fun StatusBarNotification.isAlert(): Boolean = id == ID_BASE && tag?.let(AppAlertTags::isTag) == true
 
+    /** An alert of an earlier version, whose tag is not a random one. */
+    private fun StatusBarNotification.isOld(): Boolean = id == ID_BASE && tag?.let(AppAlertTags::isTag) == false
+
     private fun StatusBarNotification.postId(): String? = notification.extras?.getString(EXTRA_POST)
 
-    /**
-     * Posts the alert [tag]. It says nothing of the app nor of what was found: neither is known here. [postId]
-     * ([EXTRA_POST]) tells this post from another; the tap and the delete intent carry it, so that the user seeing it
-     * confirms it. [silent]: as the support library's `setSilent` does it, a child that alerts through a summary that
-     * never alerts. [count]: the summary is updated after it.
-     */
     private fun post(
-        tag: String,
-        postId: String,
+        record: AppAlertTag,
         silent: Boolean,
-        count: Boolean = true,
     ) {
         if (!channelReady.get()) contained("channel") { createChannel() }
-        val details = AppIntents.openDetails(ctx, tag, postId)
-        val builder =
-            base(details, R.string.apps_alert_public)
-                .setAutoCancel(true)
-                .setDeleteIntent(AppAlertSeenReceiver.deleteIntent(ctx, tag, postId))
-                .addAction(action(R.string.apps_alert_details, details))
-                .addExtras(Bundle().apply { putString(EXTRA_POST, postId) })
-        if (silent) builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-        port.notify(tag, ID_BASE, builder.build())
-        // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
-        if (count) contained("summary") { updateSummary(setOf(tag), up = 1) }
+        port.notify(record.tag, ID_BASE, builder.alert(record.tag, PendingAlerts.postIdOf(record.token), silent))
     }
 
-    /** Counts the alerts that are up again: the user took one down, or opened it. Contained. */
-    fun refreshSummary() = contained("summary") { updateSummary(emptySet(), up = 0) }
+    /**
+     * Counts the alerts up again a few times ([RECOUNT_DELAYS_MS]), when Android's list has caught up: something was
+     * posted or cancelled, or the user took one down or opened it. A new call starts the wait again, so it ends that
+     * long after the last one. What a replacement left to do is done first. It returns at once and takes no lock, so
+     * it can be called on the main thread; it runs in the process's own scope, whatever becomes of the caller.
+     */
+    fun recountSoon(): Job {
+        val job =
+            later.launch {
+                for (wait in RECOUNT_DELAYS_MS) {
+                    delay(wait)
+                    locked("replacement") {
+                        replaceOldNow()
+                        tags.all().keys.forEach(::finishReplacing)
+                    }
+                    locked("summary") { updateSummary() }
+                }
+            }
+        recount.getAndSet(job)?.cancel()
+        return job
+    }
 
     /**
-     * Posts or updates the summary from two active alerts, whatever their kind, and cancels it below two. [changed]
-     * were just posted or cancelled: they count as [up], not as the list says, which may not show it yet. A list that
-     * cannot be read changes nothing (the exception reaches [contained], which logs it).
+     * Posts or updates the summary from two active alerts, whatever their kind, and cancels it below two. [up] were
+     * just posted and [down] just cancelled: they count so, not as the list says, which may not show it yet. A list
+     * that cannot be read changes nothing (it throws before the summary is touched, and the caller logs it).
      */
     private fun updateSummary(
-        changed: Set<String?>,
-        up: Int,
+        up: Set<String> = emptySet(),
+        down: Set<String> = emptySet(),
     ) {
-        // A list that cannot be read throws before the summary is touched; the caller logs it.
-        val count = port.active().count { it.isAlert() && it.tag !in changed } + up
-        if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
+        val active = listed()
+        val count = (active.filter { it.isAlert() || it.isOld() }.mapTo(HashSet()) { it.tag } + up - down).size
+        if (count >= 2) {
+            val summary = builder.summary(count)
+            // Android ignores updates that come too often: one that would change nothing is not sent.
+            if (active.none { it.id == SUMMARY_ID && it.says(summary) }) port.notify(null, SUMMARY_ID, summary)
+        } else {
+            port.cancel(null, SUMMARY_ID)
+        }
     }
 
-    private fun summary(count: Int): Notification =
-        base(openApp(), R.string.apps_alert_summary, count)
-            .setGroupSummary(true)
-            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-            .build()
+    private fun StatusBarNotification.says(summary: Notification): Boolean =
+        tag == null && notification.group == summary.group &&
+            notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ==
+            summary.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
-    /**
-     * What every alert and the summary have: channel, group, icon, tap, the title and the one line below it, private on
-     * the lock screen with its public version, and it alerts only once: posting it again while it is up never sounds
-     * (re-review andc N1).
-     */
-    private fun base(
-        tap: PendingIntent,
-        title: Int,
-        vararg args: Any,
-    ): Notification.Builder =
-        neutral(ctx.getString(title, *args))
-            .setGroup(GROUP)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(tap)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(neutral(ctx.getString(R.string.apps_alert_public)).build())
-
-    /** [title] over «open EgtKorin to see the details»: all an alert ever says, and the lock screen's version. */
-    private fun neutral(title: String): Notification.Builder =
-        Notification
-            .Builder(ctx, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(ctx.getString(R.string.apps_alert_open))
-
-    /** Both actions need the phone unlocked (CRY-009): the system asks for it before sending the intent. */
-    private fun action(
-        title: Int,
-        intent: PendingIntent,
-    ): Notification.Action {
-        val icon = Icon.createWithResource(ctx, R.drawable.ic_notification)
-        return Notification.Action
-            .Builder(icon, ctx.getString(title), intent)
-            .setAuthenticationRequired(true)
-            .build()
-    }
-
-    /** The summary's tap: the app, with no action (Task 13 may open the app list). */
-    private fun openApp(): PendingIntent = AppIntents.openApp(ctx)
+    /** [block], [contained], alone with everything else that posts, cancels or counts. */
+    private inline fun locked(
+        what: String,
+        block: () -> Unit,
+    ) = synchronized(LOCK) { contained(what, block) }
 
     @Suppress("TooGenericExceptionCaught") // Contained: an alert must never stop the scan (SecurityException included).
     private inline fun contained(
@@ -459,6 +562,10 @@ class AppAlerts internal constructor(
     }
 
     companion object {
+        /** Where what is looked at again a moment later runs: it lives as long as the process, whoever asked for it. */
+        @VisibleForTesting
+        internal var background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         const val CHANNEL = "app_alerts"
 
         /** Above every id of the filter's alerts (at most 0x111000), so no id per app is needed. */
@@ -469,11 +576,24 @@ class AppAlerts internal constructor(
         const val GROUP = "app_alerts"
 
         /** The extra that tells one posted alert from another of the same app: a random id, and nothing else. */
-        private const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
+        internal const val EXTRA_POST = "io.github.egt17baa.egtkorin.alert_post"
         private const val TOKEN_SEPARATOR = PendingAlerts.TOKEN_SEPARATOR
 
         /** How many times a never-confirmed, gone alert is posted again sounding (re-review andc m3). */
         internal const val MAX_SOUNDING_REPOSTS = 3
+
+        /** Inside a run, how long after the last sound another alert sounds. */
+        internal const val SOUND_GAP_MS = 60_000L
+
+        /** When [recountSoon] counts after the last change: at 0.3, 1 and 3 s. */
+        private val RECOUNT_DELAYS_MS = listOf(300L, 700L, 2_000L)
+
+        /** Posting, cancelling and counting, one at a time in the whole process. */
+        private val LOCK = Any()
+
+        /** The last random tags taken down, under [LOCK]: the list may still show them for a moment. */
+        private val GONE = LinkedHashSet<String>()
+        private const val MAX_GONE = 1_000
 
         /** When [confirmLater] looks again after posting: within about 3 s in all. */
         private val CONFIRM_DELAYS_MS = listOf(100L, 300L, 800L, 2_000L)

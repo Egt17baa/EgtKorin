@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -88,10 +89,22 @@ class AppAlertsTest {
                 return real.active()
             }
         }
-    private val alerts = AppAlerts(context, port)
+
+    /** A scope whose delayed confirmations run only when the test advances it. */
+    private val confirmations = TestScope()
+    private val realBackground = AppAlerts.background
+    private val alerts = AppAlerts(context, port, confirmations)
 
     @Before
-    fun channel() = alerts.createChannel()
+    fun channel() {
+        AppAlerts.background = confirmations
+        alerts.createChannel()
+    }
+
+    @After
+    fun background() {
+        AppAlerts.background = realBackground
+    }
 
     private fun file(
         name: String,
@@ -260,9 +273,6 @@ class AppAlertsTest {
             return if (lagging) all.filter { it.id != AppAlerts.ID_BASE } else all
         }
     }
-
-    /** A scope whose delayed confirmations run only when the test advances it. */
-    private val confirmations = TestScope()
 
     private fun notifies(name: String) = calls.count { it == "notify $name ${AppAlerts.ID_BASE}" }
 

@@ -6,19 +6,26 @@ import android.content.Context
 import io.github.egt17baa.egtkorin.safeLog
 import java.security.SecureRandom
 
-/** The notification [tag] of one app's alert and the private [token] of what was last posted under it. */
+/**
+ * The notification [tag] of one app's alert and the private [token] of what was last posted under it. [earlier]: the
+ * tags of the app's alerts that it replaces and that may still be up.
+ */
 internal data class AppAlertTag(
     val tag: String,
     val token: String,
+    val earlier: Set<String> = emptySet(),
 )
 
 /**
- * Which notification is which app's: one random [AppAlertTag.tag] for each app with an alert, from its first post until
- * the alert is taken down. An app that can read notifications gets the tag and, from it, nothing: it is not derived
+ * Which notification is which app's: a random [AppAlertTag.tag] for each alert, from its first post until it is taken
+ * down or replaced. An app that can read notifications gets the tag and, from it, nothing: it is not derived
  * from the package, and only this file (private, outside backups and device transfer) says whose it is.
  *
  * A record that storage does not keep is held in memory ([AlertStore]). When it is lost with the process, its alert is
- * a stray one: [AppAlerts.trimStrays] keeps no more of them than apps can still have.
+ * a stray one: [AppAlerts.adoptStrays] gives it to an app that merits one, and [AppAlerts.trimStrays] keeps no more of
+ * them than apps can still have.
+ *
+ * Reads take no lock, so the main thread (an alert's tap) never waits for a write to reach the disk.
  */
 internal class AppAlertTags(
     context: Context,
@@ -26,33 +33,39 @@ internal class AppAlertTags(
     private val store =
         AlertStore(MEMORY) { context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE) }
 
-    fun get(packageName: String): AppAlertTag? = synchronized(LOCK) { store.get(packageName)?.let(::parse) }
+    fun get(packageName: String): AppAlertTag? = store.get(packageName)?.let(::parse)
 
-    /** The app whose alert has [tag]; null for any other text. */
+    /** Every app with a record. */
+    fun all(): Map<String, AppAlertTag> {
+        val records = store.all().mapNotNull { (name, text) -> parse(text)?.let { name to it } }
+        return records.toMap()
+    }
+
+    /** The app that has the alert [tag], also one being replaced; null for any other text. */
     fun packageOf(tag: String): String? =
         if (!isTag(tag)) {
             null
         } else {
-            synchronized(LOCK) {
-                store
-                    .all()
-                    .entries
-                    .firstOrNull { parse(it.value)?.tag == tag }
-                    ?.key
-            }
+            all().entries.firstOrNull { (_, record) -> record.tag == tag || tag in record.earlier }?.key
         }
 
     fun put(
         packageName: String,
         record: AppAlertTag,
-    ) = synchronized(LOCK) { store.put(packageName, record.tag + SEPARATOR + record.token) }
+    ) = synchronized(LOCK) {
+        val earlier = record.earlier.joinToString(LIST_SEPARATOR)
+        store.put(packageName, listOf(record.tag, record.token, earlier).joinToString(SEPARATOR))
+    }
 
     fun remove(packageName: String) = synchronized(LOCK) { store.remove(packageName) }
 
     private fun parse(text: String): AppAlertTag? {
-        val tag = text.substringBefore(SEPARATOR)
-        val token = text.substringAfter(SEPARATOR, "")
-        return AppAlertTag(tag, token).takeIf { isTag(tag) && token.isNotEmpty() }
+        val parts = text.split(SEPARATOR)
+        val tag = parts[0]
+        val token = parts.getOrNull(1).orEmpty()
+        val earlier = parts.getOrNull(2).orEmpty().split(LIST_SEPARATOR)
+        return AppAlertTag(tag, token, earlier.filterTo(mutableSetOf(), ::isTag))
+            .takeIf { isTag(tag) && token.isNotEmpty() }
     }
 
     companion object {
@@ -60,6 +73,7 @@ internal class AppAlertTags(
         private val LOCK = Any()
         private const val FILE = "app_alert_tags"
         private const val SEPARATOR = "|"
+        private const val LIST_SEPARATOR = ","
         private const val ID_BYTES = 16
         private val ID = Regex("[0-9a-f]{${2 * ID_BYTES}}")
         private val random = SecureRandom()

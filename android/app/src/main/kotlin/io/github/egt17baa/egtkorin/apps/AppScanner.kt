@@ -51,21 +51,30 @@ fun interface AppAlertSink {
      */
     fun newAlertMerited(packageName: String) {}
 
-    /** Runs [block] as one run: of the alerts published inside it, whatever their kind, only the first one sounds. */
+    /** Runs [block] as one run: the alerts published inside it share their sound, whatever their kind. */
     suspend fun <T> batch(block: suspend () -> T): T = block()
 
     /** The app whose alert the active notification [n] is; null when it is no app alert or whose it is is not known. */
     fun packageOf(n: StatusBarNotification): String? = null
 
     /**
-     * Takes down the alerts among [active] whose app is no longer known that no app can still have: more than there
-     * are [alerted] apps (an alert published and still merited, read only if needed) without an alert of their own.
+     * Before a sweep posts: gives the alerts that are up and whose app is no longer known to apps that merit one and
+     * have none known ([claims], every app that merits one; read only if needed), so that theirs is not posted again.
      */
-    suspend fun trimStrays(
-        active: List<StatusBarNotification>,
-        alerted: suspend () -> Set<String>,
-    ) {}
+    suspend fun adoptStrays(claims: suspend () -> List<AlertClaim>) {}
+
+    /**
+     * Takes down the alerts whose app is no longer known that no app can still have: more than there are [alerted]
+     * apps (an alert published and still merited, read only if needed) without an alert of their own.
+     */
+    suspend fun trimStrays(alerted: suspend () -> Set<String>) {}
 }
+
+/** The app of [row] merits an alert of [kind] now, published or not. */
+class AlertClaim(
+    val row: AppScanResultEntity,
+    val kind: AlertKind,
+)
 
 /** [apps] in a random order: what a full pass's public count says does not tell which app it is at. */
 internal fun shuffled(apps: List<AppSummary>): List<AppSummary> = apps.shuffled(SecureRandom())

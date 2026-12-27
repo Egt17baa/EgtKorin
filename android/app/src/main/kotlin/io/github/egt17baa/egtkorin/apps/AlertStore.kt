@@ -10,7 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * One text per key in the app's private preferences ([prefs]), for the app alerts' records. No call but [removeOrThrow]
  * ever fails because of storage: what cannot be read is absent, and what storage did not keep is held in [memory] (one
- * map per file for the whole process), so within the process a record is never lost. The callers hold their own lock.
+ * map per file for the whole process), so within the process a record is never lost. The callers hold their own lock to
+ * write.
  */
 internal class AlertStore(
     private val memory: Memory,
@@ -29,11 +30,13 @@ internal class AlertStore(
 
     /** Every record that can be read. */
     fun all(): Map<String, String> {
+        // Memory first: a value that reaches the disk in between is then found there.
+        val held = HashMap(memory.held)
         val kept =
             contained("read", emptyMap()) {
                 prefs().all.mapNotNull { (key, value) -> (value as? String)?.let { key to it } }.toMap()
             }
-        return kept + memory.held
+        return kept + held
     }
 
     fun put(

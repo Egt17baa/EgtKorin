@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,6 +51,9 @@ class AppAlertNeutralTest {
     private val results = FakeResults()
     private val trusted = FakeTrusted()
 
+    private val later = TestScope()
+    private val realBackground = AppAlerts.background
+
     private class Process(
         val alerts: AppAlerts,
         val sweeper: AlertSweeper,
@@ -61,16 +65,24 @@ class AppAlertNeutralTest {
         port: AlertPort = this.port,
     ): Process {
         forgetMemory()
-        val alerts = AppAlerts(over, port, TestScope())
+        val alerts = AppAlerts(over, port, later)
         val ledger = AppAlertLedger(results, trusted, alerts)
         return Process(alerts, AlertSweeper(listOf(ledger), port, alerts::canPost))
     }
 
     @Before
-    fun channel() = AppAlerts(context, port).createChannel()
+    fun channel() {
+        AppAlerts.background = later
+        AppAlerts(context, port).createChannel()
+    }
 
     @After
-    fun forgetMemory() {
+    fun background() {
+        AppAlerts.background = realBackground
+        forgetMemory()
+    }
+
+    private fun forgetMemory() {
         AppAlertTags.MEMORY.forget()
         PendingAlerts.MEMORY.forget()
     }
@@ -215,7 +227,7 @@ class AppAlertNeutralTest {
     // ---- alerts an earlier version left ----
 
     @Test
-    fun an_alert_tagged_with_the_package_is_replaced_once_in_silence() =
+    fun an_alert_of_an_earlier_version_is_replaced_once_in_silence() =
         runTest {
             results.rows[APP] = malware(APP).copy(alertedKind = "KNOWN_MALWARE")
             results.rows[OTHER] = high(OTHER).copy(alertedKind = "HIGH_RISK")
@@ -228,6 +240,7 @@ class AppAlertNeutralTest {
 
             val now = alerts()
             assertEquals(2, now.size)
+            assertEquals("one kind is as the other", masked(walk(now[0])), masked(walk(now[1])))
             assertEquals("silent", 0, sounding())
             for (posted in port.active()) {
                 for ((path, value) in walk(posted)) {
@@ -312,11 +325,12 @@ class AppAlertNeutralTest {
         val intent = shadowOf(alert.notification.deleteIntent).savedIntent
         AppAlertSeenReceiver().onReceive(context, intent)
         shadowOf(Looper.getMainLooper()).idle()
+        later.advanceUntilIdle()
     }
 
     private fun StatusBarNotification.text(key: String) = notification.extras.getCharSequence(key)?.toString()
 
-    /** An alert as an earlier version posted it: the package as its tag, the kind in its extra and its group. */
+    /** An alert of an earlier version. */
     private fun postOld(
         name: String,
         kind: String,

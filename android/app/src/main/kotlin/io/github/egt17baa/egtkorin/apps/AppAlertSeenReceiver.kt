@@ -24,7 +24,7 @@ class AppAlertSeenReceiver : BroadcastReceiver() {
         val (name, token) =
             try {
                 val tag = intent.getStringExtra(AppIntents.EXTRA_ALERT_TAG)
-                // An alert posted by an older version still names its package.
+                // An alert of an earlier version has no such tag.
                 val old = intent.getStringExtra(AppIntents.EXTRA_PACKAGE)
                 (tag?.let { AppAlertTags.packageOf(context, it) } ?: old) to intent.getStringExtra(EXTRA_TOKEN)
             } catch (e: RuntimeException) {
@@ -32,7 +32,9 @@ class AppAlertSeenReceiver : BroadcastReceiver() {
                 null to null
             }
         if (name != null && token != null) PendingAlerts.confirmShown(context, name, token)
-        AppAlerts(context).refreshSummary()
+        // In the background: what posts an alert may be writing to disk. Held, so the process lives until it is done.
+        val held: PendingResult? = goAsync()
+        AppAlerts(context).recountSoon().invokeOnCompletion { held?.finish() }
     }
 
     companion object {

@@ -26,10 +26,10 @@ enum class SweepReason { APP_START, PASS_START, PERMISSION_GRANTED }
  * The alert sweep (spec Plan 5b §5.2 points 4–6, §5.12): a verdict reaches the user even if the process died between
  * storing it and alerting, and what was found without the notification permission is posted once it is allowed.
  *
- * For each ledger that is [AlertLedger.enabled] (its module on): every pending retirement is carried out (cancel, then
- * the mark becomes null); then, only if [canPost], every pending alert is posted and its mark written (app alerts: one
- * sound for all of them, whatever their kind; files' risk alerts: grouped and silent, the rest with sound). Without
- * permission nothing is posted and no mark is written. Last, every active notification a ledger [AlertLedger.owns]
+ * For each ledger that is [AlertLedger.enabled] (its module on), once it is ready ([AlertLedger.prepare]): every
+ * pending retirement is carried out (cancel, then the mark becomes null); then, only if [canPost], every pending alert
+ * is posted and its mark written (app alerts: they share their sound, whatever their kind; files' risk alerts:
+ * grouped and silent, the rest with sound). Without permission nothing is posted and no mark is written. Last, every active notification a ledger [AlertLedger.owns]
  * whose key has no row is cancelled (an app removed while the process was dying), with what it can tell is left over
  * ([AlertLedger.trimStrays]); notifications no ledger owns are never touched. A dismissed
  * alert does not come back: dismissing it does not clear its mark.
@@ -53,6 +53,7 @@ class AlertSweeper internal constructor(
             val open = ledgers.filter { contained(reason, "ledger state", false) { it.enabled() } }
             var posted = 0
             for (ledger in open) {
+                contained(reason, "alerts without an owner", Unit) { ledger.prepare() }
                 val entries = contained(reason, "pending rows", emptyList()) { ledger.pending() }
                 if (entries.isEmpty()) continue
                 ledger.inOneRun {
@@ -100,7 +101,7 @@ class AlertSweeper internal constructor(
     private suspend fun cancelOrphans(open: List<AlertLedger>) {
         val active = port.active()
         for (ledger in open) {
-            ledger.trimStrays(active)
+            ledger.trimStrays()
             val owned = active.mapNotNull { ledger.owns(it) }.toSet()
             if (owned.isEmpty()) continue
             val live = ledger.liveKeys()

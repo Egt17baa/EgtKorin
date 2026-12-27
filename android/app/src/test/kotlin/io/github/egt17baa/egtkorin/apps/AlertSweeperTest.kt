@@ -64,7 +64,7 @@ class AlertSweeperTest : AppScannerFixture() {
 
             override fun active(): List<StatusBarNotification> = real.active()
         }
-    private var appAlerts = AppAlerts(context, port)
+    private var appAlerts = AppAlerts(context, port, TestScope())
     private var database: AppDatabase? = null
 
     @Before
@@ -111,7 +111,7 @@ class AlertSweeperTest : AppScannerFixture() {
 
             // The next start: a new process sweeps.
             results.afterUpsert = {}
-            appAlerts = AppAlerts(context, port)
+            appAlerts = AppAlerts(context, port, TestScope())
             val posted = sweeperOver(AppAlertLedger(results, trusted, appAlerts)).sweep(SweepReason.APP_START)
 
             assertEquals(1, posted)
