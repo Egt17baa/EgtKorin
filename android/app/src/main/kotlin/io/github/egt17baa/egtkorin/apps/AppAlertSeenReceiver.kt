@@ -6,13 +6,13 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import io.github.egt17baa.egtkorin.safeLog
 
 /**
  * An app alert was dismissed by the user (its delete intent; re-review andc N1): the alert was shown, so it is
- * confirmed ([PendingAlerts.confirm]) and never posted again as if Android had dropped it. Not exported: only this
- * app's own immutable pending intents reach it, and a token that is not the pending one changes nothing.
+ * confirmed ([PendingAlerts.confirm]) and never posted again as if Android had dropped it, and the group's summary is
+ * counted again. The intent names the alert by its random tag, never the app. Not exported: only this app's own
+ * immutable pending intents reach it, and a tag or a token that is not the pending one changes nothing.
  */
 class AppAlertSeenReceiver : BroadcastReceiver() {
     @Suppress("TooGenericExceptionCaught") // Unreadable extras: the alert just stays pending.
@@ -20,35 +20,37 @@ class AppAlertSeenReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent,
     ) {
-        val extras =
+        if (intent.action != ACTION_SEEN) return
+        val (name, token) =
             try {
-                intent.getStringExtra(AppIntents.EXTRA_PACKAGE) to intent.getStringExtra(EXTRA_TOKEN)
+                val tag = intent.getStringExtra(AppIntents.EXTRA_ALERT_TAG)
+                // An alert posted by an older version still names its package.
+                val old = intent.getStringExtra(AppIntents.EXTRA_PACKAGE)
+                (tag?.let { AppAlertTags.packageOf(context, it) } ?: old) to intent.getStringExtra(EXTRA_TOKEN)
             } catch (e: RuntimeException) {
                 safeLog("app alert: dismissal not readable", e)
                 null to null
             }
-        val (name, token) = extras
-        if (intent.action == ACTION_SEEN && name != null && token != null) {
-            PendingAlerts.confirmShown(context, name, token)
-        }
+        if (name != null && token != null) PendingAlerts.confirmShown(context, name, token)
+        AppAlerts(context).refreshSummary()
     }
 
     companion object {
         const val ACTION_SEEN = "io.github.egt17baa.egtkorin.apps.ALERT_SEEN"
         const val EXTRA_TOKEN = "io.github.egt17baa.egtkorin.apps.ALERT_TOKEN"
 
-        /** The delete intent of [packageName]'s alert [token]: explicit, immutable, one record per package. */
+        /** The delete intent of the alert [tag], posted as [postId]: explicit, immutable, one record per tag. */
         fun deleteIntent(
             context: Context,
-            packageName: String,
-            token: String,
+            tag: String,
+            postId: String,
         ): PendingIntent {
             val intent =
                 Intent(context, AppAlertSeenReceiver::class.java)
                     .setAction(ACTION_SEEN)
-                    .setData(Uri.fromParts("egtkorin-alert", packageName, null))
-                    .putExtra(AppIntents.EXTRA_PACKAGE, packageName)
-                    .putExtra(EXTRA_TOKEN, token)
+                    .setData(AppIntents.alertUri(tag))
+                    .putExtra(AppIntents.EXTRA_ALERT_TAG, tag)
+                    .putExtra(EXTRA_TOKEN, postId)
             return PendingIntent.getBroadcast(
                 context,
                 0,

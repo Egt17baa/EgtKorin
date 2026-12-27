@@ -38,6 +38,8 @@ class AppIntentsTest {
             .setData(Uri.parse("package:$name"))
             .putExtra(AppIntents.EXTRA_PACKAGE, name)
 
+    private fun packageOf(tag: String): String? = mapOf(TAG_A to "com.a", TAG_B to "com.b")[tag]
+
     // ---- the intents ----
 
     @Test
@@ -58,17 +60,17 @@ class AppIntentsTest {
     }
 
     @Test
-    fun pending_intents_are_immutable_and_distinct_per_package() {
-        val detailsA = AppIntents.openDetails(context, "com.a")
-        val detailsB = AppIntents.openDetails(context, "com.b")
+    fun pending_intents_are_immutable_and_distinct_per_alert() {
+        val detailsA = AppIntents.openDetails(context, TAG_A)
+        val detailsB = AppIntents.openDetails(context, TAG_B)
         val all = listOf(detailsA, detailsB)
 
         all.forEach { assertTrue(it.isImmutable) }
         assertEquals(all.size, all.toSet().size)
         assertNotEquals(detailsA, detailsB)
         assertFalse(saved(detailsA).filterEquals(saved(detailsB)))
-        // Asking again for the same package gives the same one (no growth in the system's table).
-        assertEquals(detailsA, AppIntents.openDetails(context, "com.a"))
+        // Asking again for the same alert gives the same one (no growth in the system's table).
+        assertEquals(detailsA, AppIntents.openDetails(context, TAG_A))
 
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         for (pending in listOf(detailsA)) {
@@ -76,8 +78,9 @@ class AppIntentsTest {
             assertEquals(MainActivity::class.java.name, intent.component?.className)
             assertEquals(context.packageName, intent.component?.packageName)
             assertEquals(AppIntents.ACTION_APP_DETAILS, intent.action)
-            assertEquals("package:com.a", intent.dataString)
-            assertEquals("com.a", intent.getStringExtra(AppIntents.EXTRA_PACKAGE))
+            assertEquals("egtkorin-alert:$TAG_A", intent.dataString)
+            assertEquals(TAG_A, intent.getStringExtra(AppIntents.EXTRA_ALERT_TAG))
+            assertNull("never the package", intent.getStringExtra(AppIntents.EXTRA_PACKAGE))
             assertEquals(flags, intent.flags and flags)
             assertEquals(0, shadowOf(pending).requestCode)
             assertTrue(shadowOf(pending).isActivity)
@@ -88,11 +91,11 @@ class AppIntentsTest {
 
     @Test
     fun request_roundtrips_and_an_old_uninstall_action_asks_for_details_only() {
-        val details = saved(AppIntents.openDetails(context, "com.a"))
+        val details = saved(AppIntents.openDetails(context, TAG_A))
         // Task 29 (legal opinion C1): an alert posted by an older version may still carry «Desinstalar».
         val uninstall = ours(AppIntents.ACTION_APP_UNINSTALL, "org.b_c.D9")
 
-        assertEquals(AlertRequest("com.a"), AppIntents.requestOf(details))
+        assertEquals(AlertRequest("com.a"), AppIntents.requestOf(details, ::packageOf))
         assertEquals(AlertRequest("org.b_c.D9"), AppIntents.requestOf(uninstall))
         val android = ours(AppIntents.ACTION_APP_DETAILS, "android")
         assertEquals(AlertRequest("android"), AppIntents.requestOf(android))
@@ -129,10 +132,39 @@ class AppIntentsTest {
 
     @Test
     fun request_from_recents_is_ignored() {
-        val intent = saved(AppIntents.openDetails(context, "com.a"))
+        val intent = saved(AppIntents.openDetails(context, TAG_A))
         intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
 
-        assertNull(AppIntents.requestOf(intent))
+        assertNull(AppIntents.requestOf(intent, ::packageOf))
+    }
+
+    /** `MainActivity` is exported: a tag opens the details only when it is one of this phone's alerts. */
+    @Test
+    fun a_tag_from_outside_is_no_request() {
+        fun tagged(
+            tag: String,
+            data: String = "egtkorin-alert:$tag",
+        ) = Intent(context, MainActivity::class.java)
+            .setAction(AppIntents.ACTION_APP_DETAILS)
+            .setData(Uri.parse(data))
+            .putExtra(AppIntents.EXTRA_ALERT_TAG, tag)
+
+        assertEquals("com.a", AppIntents.requestOf(tagged(TAG_A), ::packageOf)?.packageName)
+        val foreign =
+            listOf(
+                tagged("c".repeat(32)),
+                tagged("com.a"),
+                tagged(TAG_A, "egtkorin-alert:$TAG_B"),
+                tagged(TAG_A, "package:com.a"),
+                tagged(TAG_A).setAction(AppIntents.ACTION_APP_UNINSTALL),
+                tagged(TAG_A).setData(null),
+                // A tag that is not known is never passed over for the package beside it.
+                tagged("c".repeat(32), "package:com.a").putExtra(AppIntents.EXTRA_PACKAGE, "com.a"),
+            )
+        for (intent in foreign) {
+            assertNull(intent.toUri(0), AppIntents.requestOf(intent, ::packageOf))
+        }
+        assertNull("not a package", AppIntents.requestOf(tagged(TAG_A)) { "../etc" })
     }
 
     @Test
@@ -150,9 +182,9 @@ class AppIntentsTest {
         val events = mutableListOf<String>()
         val handler = AlertRequestHandler(showDetails = { events += "details $it" })
         val forged = ours(AppIntents.ACTION_APP_UNINSTALL, "com.a")
-        val details = saved(AppIntents.openDetails(context, "com.b"))
+        val details = saved(AppIntents.openDetails(context, TAG_B))
 
-        for (intent in listOf(forged, details)) handler.handle(checkNotNull(AppIntents.requestOf(intent)))
+        for (intent in listOf(forged, details)) handler.handle(checkNotNull(AppIntents.requestOf(intent, ::packageOf)))
 
         assertEquals(listOf("details com.a", "details com.b"), events)
     }
@@ -180,7 +212,7 @@ class AppIntentsTest {
     fun only_app_intents_builds_activity_pending_intents() {
         // CRY-019: the system keys a PendingIntent on request code and Intent.filterEquals, not on the Intent's flags,
         // so a second plain-tap builder with other flags would share (and could empty) openApp's record. Every
-        // activity PendingIntent and every Intent for MainActivity is built in AppIntents: openApp and activity().
+        // activity PendingIntent and every Intent for MainActivity is built in AppIntents: openApp and alertActivity().
         val root = File("src/main/kotlin")
         val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         val builders = Regex("""\bgetActivit(y|ies)\s*\(""")
@@ -228,6 +260,8 @@ class AppIntentsTest {
     }
 
     private companion object {
+        val TAG_A = "a".repeat(32)
+        val TAG_B = "0b".repeat(16)
         const val APP_INTENTS = "io/github/egt17baa/egtkorin/apps/AppIntents.kt"
         const val NOTICEABLE_STEP = "io/github/egt17baa/egtkorin/ui/apps/NoticeableStep.kt"
     }

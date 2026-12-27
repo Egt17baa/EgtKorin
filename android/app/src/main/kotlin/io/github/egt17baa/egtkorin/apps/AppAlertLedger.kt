@@ -12,8 +12,9 @@ import kotlinx.coroutines.flow.first
 
 /**
  * The app alerts' ledger (spec Plan 5b §5.2): the `alertedKind` marks of `app_scan_results`, read with the same rule
- * of trust as the scanner (a trust row that cannot be read is no trust). The key is the package name, which is also
- * the alert's tag ([AppAlerts.ID_BASE]); the high-risk summary is not owned (it has no row).
+ * of trust as the scanner (a trust row that cannot be read is no trust). The key is the package name;
+ * the sink knows which notification is whose ([AppAlertSink.packageOf]). The summary is not owned (it has no row).
+ * Nothing that shows depends on the kind of an alert: one sweep's alerts are one run ([AppAlertSink.batch]).
  */
 class AppAlertLedger(
     private val results: AppScanDao,
@@ -25,7 +26,7 @@ class AppAlertLedger(
         return results.all().mapNotNull { row ->
             when (val action = AlertPolicy.action(row, isTrusted(row, trust[row.packageName]))) {
                 AlertAction.None -> null
-                else -> LedgerEntry(row.packageName, action, quietGroup = action == HIGH_RISK)
+                else -> LedgerEntry(row.packageName, action, quietGroup = false)
             }
         }
     }
@@ -49,7 +50,7 @@ class AppAlertLedger(
             }
 
             else -> {
-                sink.publish(row, isTrusted, quiet)
+                sink.publish(row, isTrusted)
             }
         }
     }
@@ -61,7 +62,19 @@ class AppAlertLedger(
 
     override suspend fun liveKeys(): Set<String> = results.all().mapTo(HashSet()) { it.packageName }
 
-    override fun owns(n: StatusBarNotification): String? = n.tag?.takeIf { n.id == AppAlerts.ID_BASE }
+    override suspend fun <T> inOneRun(block: suspend () -> T): T = sink.batch(block)
+
+    override suspend fun trimStrays(active: List<StatusBarNotification>) =
+        sink.trimStrays(active) {
+            val trust = trustRows()
+            results
+                .all()
+                .filter { it.alertedKind != null }
+                .filter { AlertPolicy.standing(it, isTrusted(it, trust[it.packageName])) != null }
+                .mapTo(HashSet()) { it.packageName }
+        }
+
+    override fun owns(n: StatusBarNotification): String? = sink.packageOf(n)
 
     @Suppress("TooGenericExceptionCaught") // A trust list that cannot be read is no trust; cancellation is rethrown.
     private suspend fun trustRows() =
@@ -84,8 +97,4 @@ class AppAlertLedger(
             safeLog("alert sweep: trust unreadable, alerting as untrusted", e)
             false
         }
-
-    private companion object {
-        val HIGH_RISK = AlertAction.Post(AlertKind.HIGH_RISK.name)
-    }
 }

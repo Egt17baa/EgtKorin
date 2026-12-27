@@ -388,7 +388,6 @@ class RiskScorerTest {
 
         assertEquals(listOf("SMS", "UNKNOWN_SOURCE", "ACCESSIBILITY_DECLARED", "?ACCESSIBILITY_ACTIVE"), stored)
         assertEquals(listOf(ACCESSIBILITY_ACTIVE), unknownFacts(stored))
-        assertEquals(listOf(SMS, UNKNOWN_SOURCE), AlertPolicy.highReasons(stored))
     }
 
     /**

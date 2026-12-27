@@ -111,14 +111,22 @@ class AppStringsTest {
         expected.forEach { assertTrue("missing $it", it in english) }
     }
 
+    /** An app alert may be read by whoever can read notifications: no text of one says what was found. */
     @Test
-    fun alert_texts_say_malware_only_for_the_hash_match() {
-        for (dir in languages) {
-            val alerts = appsStrings(dir).filterKeys { it.startsWith("apps_alert_") }
-            assertTrue("$dir: no apps_alert_* strings", alerts.size >= ALERT_STRINGS)
-            val saying = alerts.filterValues { it.contains("malware", ignoreCase = true) }.keys
-            assertEquals(dir, setOf("apps_alert_malware_title"), saying)
-        }
+    fun alert_texts_are_neutral() {
+        val expected =
+            mapOf(
+                "apps_alert_channel" to ("App alerts" to "Avisos de apps"),
+                "apps_alert_public" to ("EgtKorin alert about an app" to "Aviso de EgtKorin sobre una app"),
+                "apps_alert_open" to ("Open EgtKorin to see the details." to "Abre EgtKorin para ver los detalles."),
+                "apps_alert_summary" to
+                    ("EgtKorin alerts about apps: %1\$d" to "Avisos de EgtKorin sobre apps: %1\$d"),
+                "apps_alert_details" to ("View details" to "Ver detalles"),
+            )
+
+        val alerts = { dir: String -> appsStrings(dir).filterKeys { it.startsWith("apps_alert_") } }
+        assertEquals(expected.mapValues { it.value.first }, alerts("values"))
+        assertEquals(expected.mapValues { it.value.second }, alerts("values-es"))
     }
 
     @Test
@@ -149,8 +157,6 @@ class AppStringsTest {
         val spanish = appsStrings("values-es")
         val expected =
             mapOf(
-                "apps_alert_malware_title" to
-                    ("Known-malware match: %1\$s" to "Coincidencia con malware conocido: %1\$s"),
                 "apps_verdict_known_malware" to ("Matches known malware" to "Coincide con malware conocido"),
                 "apps_count_known_malware" to
                     ("Known-malware matches: %1\$d" to "Coincidencias con malware conocido: %1\$d"),
@@ -322,9 +328,6 @@ class AppStringsTest {
     }
 
     private companion object {
-        /** Channel, two titles, summary, public version, «Ver detalles» (Task 29: no «Desinstalar» on an alert). */
-        const val ALERT_STRINGS = 6
-
         /**
          * Outside `apps_alert_*`, the only texts that may say «malware»: the exact hash match and what is built on it
          * (the verdict, its fixed sentence, the count and the shield), and «only compared with the known-malware list».

@@ -14,19 +14,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] to `MainActivity` with the package
- * in [EXTRA_PACKAGE] and in `data = package:<name>`; `MainActivity` is exported, so [requestOf] trusts neither until
- * they agree. No alert offers «Desinstalar»: removing an app that watches someone can be noticed by whoever installed
- * it, so the system's uninstall dialog opens only from the details screen, with its safety warning (`warnsBefore`).
- * [ACTION_APP_UNINSTALL], which an alert posted by an older version may still carry, only opens the details. The
- * system intents built here are implicit: they are only ever launched through `SystemScreens`, which resolves each to
- * a system app's explicit component (CRY-017).
+ * The intents of the app alerts (Task 12). The alerts deliver [ACTION_APP_DETAILS] to `MainActivity` with the alert's
+ * random tag ([AppAlertTags]) in [EXTRA_ALERT_TAG] and in `data = egtkorin-alert:<tag>`, never the package: whoever
+ * can read notifications can send their intents and be handed what they carried. `MainActivity` is exported, so
+ * [requestOf] trusts neither until they agree and the tag is one of this phone's alerts. No alert offers «Desinstalar»:
+ * removing an app that watches someone can be noticed by whoever installed it, so the system's uninstall dialog opens
+ * only from the details screen, with its safety warning (`warnsBefore`). An alert posted by an older version may still
+ * carry the package ([EXTRA_PACKAGE] and `data = package:<name>`), and [ACTION_APP_UNINSTALL], which only opens the
+ * details. The system intents built here are implicit: they are only ever launched through `SystemScreens`, which
+ * resolves each to a system app's explicit component (CRY-017).
  */
 @Suppress("TooManyFunctions") // Every intent of the alerts and of the details screen, built in one place.
 object AppIntents {
     const val ACTION_APP_DETAILS = "io.github.egt17baa.egtkorin.apps.DETAILS"
     const val ACTION_APP_UNINSTALL = "io.github.egt17baa.egtkorin.apps.UNINSTALL"
     const val EXTRA_PACKAGE = "io.github.egt17baa.egtkorin.apps.PACKAGE"
+    const val EXTRA_ALERT_TAG = "io.github.egt17baa.egtkorin.apps.ALERT_TAG"
     const val EXTRA_ALERT_TOKEN = "io.github.egt17baa.egtkorin.apps.ALERT_TOKEN"
 
     private const val MAX_PACKAGE_NAME = 255
@@ -61,8 +64,8 @@ object AppIntents {
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
 
     /**
-     * A notification's plain tap (the filter's notifications, the high risk summary, the full scan's notification) and
-     * the VPN's configure intent: `MainActivity` with no action. With [ACTIVITY_FLAGS] an open `MainActivity` gets
+     * A notification's plain tap (the filter's notifications, the app alerts' summary, the full scan's notification)
+     * and the VPN's configure intent: `MainActivity` with no action. With [ACTIVITY_FLAGS] an open `MainActivity` gets
      * `onNewIntent` (which ignores an intent with no alert action) and no second instance is stacked. The system keys a
      * `PendingIntent` on request code and `Intent.filterEquals`, not on the Intent's flags, and `FLAG_UPDATE_CURRENT`
      * replaces only extras: so this is the only builder of that record (CRY-019, `AppIntentsTest`).
@@ -76,45 +79,46 @@ object AppIntents {
         )
 
     /**
-     * «Ver detalles» and the alert's tap: `MainActivity` asked to show [packageName]'s details. [token] is the alert's
-     * ([EXTRA_ALERT_TOKEN]): opening it confirms that the alert was shown (re-review andc N1).
+     * «Ver detalles» and the alert's tap: `MainActivity` asked to show the details of the app whose alert has [tag].
+     * [postId] is the alert's ([EXTRA_ALERT_TOKEN]): opening it confirms that the alert was shown (re-review andc N1).
+     * Explicit, immutable, request code 0; distinct per alert through `data` (`Intent.filterEquals`).
      */
     fun openDetails(
         context: Context,
-        packageName: String,
-        token: String? = null,
-    ): PendingIntent = activity(context, ACTION_APP_DETAILS, packageName, token)
-
-    /**
-     * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list. Well formed: one of
-     * the two actions, a valid package name in [EXTRA_PACKAGE] and `data` exactly `package:<that name>`. Either action
-     * asks for the details only.
-     */
-    fun requestOf(intent: Intent?): AlertRequest? {
-        val ours = intent?.action == ACTION_APP_DETAILS || intent?.action == ACTION_APP_UNINSTALL
-        val name = intent?.let(::packageExtra)
-        val wellFormed =
-            ours &&
-                name != null &&
-                isPackageName(name) &&
-                intent.dataString == "$PACKAGE_SCHEME:$name" &&
-                intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
-        return if (wellFormed) AlertRequest(name, intent?.let(::tokenExtra)) else null
-    }
-
-    /**
-     * Explicit, immutable, request code 0; distinct per package and action through `data` and the action
-     * (`Intent.filterEquals`). The running activity gets `onNewIntent` instead of a second copy.
-     */
-    private fun activity(
-        context: Context,
-        action: String,
-        packageName: String,
-        token: String?,
+        tag: String,
+        postId: String? = null,
     ): PendingIntent =
-        alertActivity(context, action, packageUri(packageName)) {
-            putExtra(EXTRA_PACKAGE, packageName).apply { token?.let { putExtra(EXTRA_ALERT_TOKEN, it) } }
+        alertActivity(context, ACTION_APP_DETAILS, alertUri(tag)) {
+            putExtra(EXTRA_ALERT_TAG, tag).apply { postId?.let { putExtra(EXTRA_ALERT_TOKEN, it) } }
         }
+
+    /** The `data` of the intents of the alert [tag]. */
+    internal fun alertUri(tag: String): Uri = Uri.fromParts(ALERT_SCHEME, tag, null)
+
+    /**
+     * Null unless [intent] is one of ours, well formed, and not relaunched from the recents list. Well formed: either
+     * [ACTION_APP_DETAILS] with an alert's tag in [EXTRA_ALERT_TAG], `data` exactly `egtkorin-alert:<that tag>` and an
+     * app for it in [packageOf] (the stored tags); or an older version's: one of the two actions, a valid package name
+     * in [EXTRA_PACKAGE] and `data` exactly `package:<that name>`. Either asks for the details only.
+     */
+    fun requestOf(
+        intent: Intent?,
+        packageOf: (tag: String) -> String? = { null },
+    ): AlertRequest? {
+        val ours = intent?.action == ACTION_APP_DETAILS || intent?.action == ACTION_APP_UNINSTALL
+        if (!ours || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val tag = textExtra(intent, EXTRA_ALERT_TAG)
+        val name =
+            if (tag != null) {
+                tag
+                    .takeIf { intent.action == ACTION_APP_DETAILS && AppAlertTags.isTag(it) }
+                    ?.takeIf { intent.dataString == "$ALERT_SCHEME:$it" }
+                    ?.let(packageOf)
+            } else {
+                textExtra(intent, EXTRA_PACKAGE)?.takeIf { intent.dataString == "$PACKAGE_SCHEME:$it" }
+            }
+        return name?.takeIf(::isPackageName)?.let { AlertRequest(it, tokenExtra(intent)) }
+    }
 
     /**
      * An alert's request to `MainActivity` (the app alerts' and, Plan 5b Task 17, the file alerts'): explicit,
@@ -143,24 +147,22 @@ object AppIntents {
 }
 
 private const val PACKAGE_SCHEME = "package"
+private const val ALERT_SCHEME = "egtkorin-alert"
 
 private fun packageUri(packageName: String): Uri = Uri.fromParts(PACKAGE_SCHEME, packageName, null)
 
 /** The alert token of [intent], bounded; null when absent or unreadable. */
-@Suppress("TooGenericExceptionCaught") // As [packageExtra].
 private fun tokenExtra(intent: Intent): String? =
-    try {
-        intent.getStringExtra(AppIntents.EXTRA_ALERT_TOKEN)?.takeIf { it.length <= PendingAlerts.MAX_TOKEN }
-    } catch (e: RuntimeException) {
-        safeLog("app alert: unreadable intent extras", e)
-        null
-    }
+    textExtra(intent, AppIntents.EXTRA_ALERT_TOKEN)?.takeIf { it.length <= PendingAlerts.MAX_TOKEN }
 
 /** Extras from another app may not unparcel (`BadParcelableException` and the like); such an intent is no request. */
 @Suppress("TooGenericExceptionCaught") // BadParcelableException and other unparcelling failures.
-private fun packageExtra(intent: Intent): String? =
+private fun textExtra(
+    intent: Intent,
+    key: String,
+): String? =
     try {
-        intent.getStringExtra(AppIntents.EXTRA_PACKAGE)
+        intent.getStringExtra(key)
     } catch (e: RuntimeException) {
         safeLog("app alert: unreadable intent extras", e)
         null

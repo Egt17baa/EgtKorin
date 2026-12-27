@@ -7,7 +7,10 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.text.DisplayText
 import java.security.MessageDigest
 
-/** What an app's alert says: a hash match with the known-malware list, or a high risk score. */
+/**
+ * Why an app has an alert (kept private: no alert says it): a hash match with the known-malware list, or a high risk
+ * score.
+ */
 enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
 
 /**
@@ -18,7 +21,6 @@ enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
  * dismissed. Pure: no Android, no I/O.
  */
 object AlertPolicy {
-    private const val MAX_REASONS = 2
     private const val EVIDENCE_BYTES = 8
 
     /** What [current] merits now, whatever came before. Only the verdict and [trusted] are read. */
@@ -87,8 +89,8 @@ object AlertPolicy {
     }
 
     /**
-     * The app's label as an alert title may show it: it is text the app's author chose. [DisplayText.clean]: one line
-     * of at most 40 characters without control or format characters; a blank label becomes [packageName].
+     * The app's label as a screen may show it (no alert does): it is text the app's author chose. [DisplayText.clean]:
+     * one line of at most 40 characters without control or format characters; a blank label becomes [packageName].
      */
     fun label(
         label: String,
@@ -112,12 +114,6 @@ object AlertPolicy {
         val digest = MessageDigest.getInstance("SHA-256").digest(basis.toByteArray(Charsets.UTF_8))
         return digest.take(EVIDENCE_BYTES).joinToString("") { "%02x".format(it) }
     }
-
-    /** The first two stored reasons that are still [RiskReason] names, in their stored order. */
-    fun highReasons(reasons: List<String>): List<RiskReason> =
-        reasons
-            .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
-            .take(MAX_REASONS)
 
     /** A known hash in [current] that [previous] did not have (a set that only shrinks is no news). */
     private fun newKnownHash(

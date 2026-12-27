@@ -287,7 +287,7 @@ class AppGraph(
      * The app alerts (Plan 5a task 12): told by [appScanner] after every write and before every delete, and by
      * [alertSweeper]; each background run of the scan is one [AppAlerts.batch].
      */
-    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) { installedHashSources(listsStore.active()) } }
+    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) }
 
     /**
      * The file alerts (Plan 5b Task 17): told by [fileQueue] after every write and move, and by [alertSweeper]; each
@@ -973,7 +973,11 @@ class AppGraph(
      * row of a source that is off). Contained: a failure is logged.
      */
     fun sweepAlerts(reason: SweepReason) {
-        background.launch { sweepContained(reason) }
+        background.launch {
+            // Also with the app antivirus off, whose ledger is then not swept.
+            if (reason == SweepReason.APP_START) alertSweeper.exclusive { appAlerts.replaceOld() }
+            sweepContained(reason)
+        }
     }
 
     /**

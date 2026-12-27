@@ -36,7 +36,10 @@ enum class Published {
     NOTHING,
 }
 
-/** One row whose [action] is not [AlertAction.None]. [quietGroup]: a grouped alert a sweep shows silently (risk). */
+/**
+ * One row whose [action] is not [AlertAction.None]. [quietGroup]: a grouped alert a sweep shows silently (a file's
+ * risk).
+ */
 data class LedgerEntry(
     val key: String,
     val action: AlertAction,
@@ -74,6 +77,12 @@ interface AlertLedger {
 
     /** The keys that have a row. */
     suspend fun liveKeys(): Set<String>
+
+    /** Runs [block], the posts of one sweep of this source; a source whose alerts share a sound shares it here. */
+    suspend fun <T> inOneRun(block: suspend () -> T): T = block()
+
+    /** Takes down what this source can tell is left over among [active], when it no longer knows whose it is. */
+    suspend fun trimStrays(active: List<StatusBarNotification>) {}
 
     /** The key of [n] if it is one of this source's alerts, else null (never a summary, never another source's). */
     fun owns(n: StatusBarNotification): String?

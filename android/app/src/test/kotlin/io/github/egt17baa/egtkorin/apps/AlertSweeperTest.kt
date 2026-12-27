@@ -39,6 +39,7 @@ class AlertSweeperTest : AppScannerFixture() {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val real = AppAlerts.managerPort(context)
+    private val names = AlertNames(context)
 
     /** Every notification call, in order ("notify tag id", "cancel tag id"). */
     private val calls = mutableListOf<String>()
@@ -49,7 +50,7 @@ class AlertSweeperTest : AppScannerFixture() {
                 id: Int,
                 notification: Notification,
             ) {
-                calls += "notify $tag $id"
+                calls += "notify ${names.nameOf(tag)} $id"
                 real.notify(tag, id, notification)
             }
 
@@ -57,7 +58,7 @@ class AlertSweeperTest : AppScannerFixture() {
                 tag: String?,
                 id: Int,
             ) {
-                calls += "cancel $tag $id"
+                calls += "cancel ${names.nameOf(tag)} $id"
                 real.cancel(tag, id)
             }
 
@@ -81,7 +82,7 @@ class AlertSweeperTest : AppScannerFixture() {
 
     private fun sweeperOver(ledger: AlertLedger) = AlertSweeper(listOf(ledger), port, appAlerts::canPost)
 
-    private fun alertOf(name: String): Notification? = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
+    private fun alertOf(name: String): Notification? = names.alertOf(name)
 
     private fun summary(): Notification? = shadowOf(manager).getNotification(null, AppAlerts.SUMMARY_ID)
 
@@ -162,7 +163,7 @@ class AlertSweeperTest : AppScannerFixture() {
             s.scanPackages(listOf("a"))
             assertNotNull(alertOf("a"))
             assertEquals("HIGH_RISK", mark("a"))
-            manager.cancel("a", AppAlerts.ID_BASE) // the user swipes it away
+            names.swipe("a") // the user swipes it away
             calls.clear()
 
             assertEquals(0, sweeper!!.sweep(SweepReason.APP_START))
@@ -177,7 +178,7 @@ class AlertSweeperTest : AppScannerFixture() {
     @Test
     fun sweep_cancels_own_notification_without_row() =
         runTest {
-            // Two high-risk alerts whose rows are gone (the process died between retiring and deleting is the other
+            // Two alerts whose rows are gone (the process died between retiring and deleting is the other
             // order; this is an alert left from before Task 5), and one with its row.
             for (name in listOf("gone1", "gone2", "live")) appAlerts.publish(high(name), false)
             store(high("live").copy(alertedKind = "HIGH_RISK"))
@@ -188,7 +189,7 @@ class AlertSweeperTest : AppScannerFixture() {
             assertNull(alertOf("gone1"))
             assertNull(alertOf("gone2"))
             assertNotNull(alertOf("live"))
-            // One high-risk alert left: its summary goes too.
+            // One alert left: its summary goes too.
             assertNull(summary())
             assertEquals("HIGH_RISK", mark("live"))
         }
@@ -212,7 +213,7 @@ class AlertSweeperTest : AppScannerFixture() {
         }
 
     @Test
-    fun grant_posts_pending_risk_grouped_silent_and_malware_each_with_sound() =
+    fun grant_posts_every_pending_alert_in_one_group_with_one_sound() =
         runTest {
             // Found without the notification permission: stored, not posted, not marked.
             shadowOf(manager).setNotificationsEnabled(false)
@@ -227,19 +228,13 @@ class AlertSweeperTest : AppScannerFixture() {
             shadowOf(manager).setNotificationsEnabled(true)
             assertEquals(4, sweeper!!.sweep(SweepReason.PERMISSION_GRANTED))
 
-            for (name in listOf("m1", "m2")) {
-                val n = alertOf(name)!!
-                assertNull(name, n.group)
-                assertEquals(name, Notification.GROUP_ALERT_ALL, n.groupAlertBehavior)
-                assertEquals("KNOWN_MALWARE", mark(name))
+            val posted = listOf("m1", "m2", "h1", "h2").associateWith { alertOf(it)!! }
+            for ((name, n) in posted) {
+                assertEquals(name, AppAlerts.GROUP, n.group)
+                assertEquals(name, if (name[0] == 'm') "KNOWN_MALWARE" else "HIGH_RISK", mark(name))
             }
-            for (name in listOf("h1", "h2")) {
-                val n = alertOf(name)!!
-                assertEquals(name, AppAlerts.GROUP_HIGH, n.group)
-                assertEquals(name, Notification.GROUP_ALERT_SUMMARY, n.groupAlertBehavior)
-                assertEquals("HIGH_RISK", mark(name))
-            }
-            assertEquals("2 apps with high risk", title(summary()))
+            assertEquals(1, posted.values.count { it.groupAlertBehavior == Notification.GROUP_ALERT_ALL })
+            assertEquals("EgtKorin alerts about apps: 4", title(summary()))
             // Posted once: the next sweep has nothing to do.
             calls.clear()
             assertEquals(0, sweeper!!.sweep(SweepReason.PERMISSION_GRANTED))
@@ -387,7 +382,7 @@ class AlertSweeperTest : AppScannerFixture() {
             // The stored mark silences nothing new: a repackaged app (another signer) alerts again.
             apps.install(appFacts("swept", version = 2, signing = "sig-2", accessibility = true))
             s.scanPackages(listOf("swept"))
-            assertEquals("High risk: Label swept", title(alertOf("swept")))
+            assertNotNull(alertOf("swept"))
             assertEquals("HIGH_RISK", mark("swept"))
         }
 

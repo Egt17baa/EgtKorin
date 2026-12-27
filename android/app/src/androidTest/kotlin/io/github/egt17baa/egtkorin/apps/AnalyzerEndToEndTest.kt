@@ -403,7 +403,7 @@ class AnalyzerEndToEndTest {
             val mark = awaitMark(alert)
             passed(
                 "kill_between_write_and_alert_phase_b",
-                "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=$mark",
+                "start-up sweep posted the alert of $TARGET at ${alert.postTime}, alertedKind=$mark",
             )
         } finally {
             cleanRealRow()
@@ -443,7 +443,7 @@ class AnalyzerEndToEndTest {
             val mark = awaitMark(alert)
             passed(
                 "first_permission_read_posts_the_pending_alert",
-                "alert ${alert.tag} $afterMs ms after the grant, alertedKind=$mark",
+                "alert of $TARGET $afterMs ms after the grant, alertedKind=$mark",
             )
         } finally {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, POST_NOTIFICATIONS)
@@ -547,20 +547,26 @@ class AnalyzerEndToEndTest {
 
     /** W-C M2 too: cancels the target's alert and waits (≤ 10 s) until Android shows none of it. */
     private fun cancelAlertAndWait() {
-        notifications.cancel(TARGET, AppAlerts.ID_BASE)
+        val recorded = AppAlertTags(context).get(TARGET)?.tag
+        setOfNotNull(recorded, alertOf(TARGET)?.tag).forEach { notifications.cancel(it, AppAlerts.ID_BASE) }
         notifications.cancel(null, AppAlerts.SUMMARY_ID)
         E2e.waitUntil("no alert of $TARGET after the cancel", ALERT_TIMEOUT_MS, diagnose = ::diagnostics) {
             alertOf(TARGET) == null
         }
     }
 
-    private fun alertOf(tag: String): StatusBarNotification? =
-        notifications.activeNotifications.firstOrNull { it.tag == tag && it.id == AppAlerts.ID_BASE }
+    /** The alert of the app [name]: its tag is random, and only the app's own record says whose it is. */
+    private fun alertOf(name: String): StatusBarNotification? {
+        val tags = AppAlertTags(context)
+        return notifications.activeNotifications.firstOrNull {
+            it.id == AppAlerts.ID_BASE && it.tag != null && tags.packageOf(it.tag) == name
+        }
+    }
 
-    private fun awaitAlert(tag: String): StatusBarNotification {
-        E2e.waitUntil("the alert of $tag", ALERT_TIMEOUT_MS, diagnose = ::diagnostics) { alertOf(tag) != null }
+    private fun awaitAlert(name: String): StatusBarNotification {
+        E2e.waitUntil("the alert of $name", ALERT_TIMEOUT_MS, diagnose = ::diagnostics) { alertOf(name) != null }
         alertPosted = true
-        return checkNotNull(alertOf(tag))
+        return checkNotNull(alertOf(name))
     }
 
     /**

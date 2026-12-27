@@ -18,7 +18,6 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.filter.FilterNotifications
-import io.github.egt17baa.egtkorin.lists.HashSources
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -57,6 +56,7 @@ class AppAlertsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val real = AppAlerts.managerPort(context)
+    private val names = AlertNames(context)
 
     /** Every notification call the alerts make, in order ("notify tag id", "cancel tag id", "active"). */
     private val calls = mutableListOf<String>()
@@ -68,7 +68,7 @@ class AppAlertsTest {
                 id: Int,
                 notification: Notification,
             ) {
-                calls += "notify $tag $id"
+                calls += "notify ${names.nameOf(tag)} $id"
                 failure?.let { throw it }
                 real.notify(tag, id, notification)
             }
@@ -77,7 +77,7 @@ class AppAlertsTest {
                 tag: String?,
                 id: Int,
             ) {
-                calls += "cancel $tag $id"
+                calls += "cancel ${names.nameOf(tag)} $id"
                 failure?.let { throw it }
                 real.cancel(tag, id)
             }
@@ -146,13 +146,7 @@ class AppAlertsTest {
         return alerts.publish(current.copy(alertedKind = AlertPolicy.carriedMark(before, current, trusted)), trusted)
     }
 
-    private fun alertOf(name: String): Notification? = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
-
-    private fun titleOf(name: String): String =
-        alertOf(name)!!
-            .extras
-            .getCharSequence(Notification.EXTRA_TITLE)
-            .toString()
+    private fun alertOf(name: String): Notification? = names.alertOf(name)
 
     private fun summary(): Notification? = shadowOf(manager).getNotification(null, AppAlerts.SUMMARY_ID)
 
@@ -172,7 +166,7 @@ class AppAlertsTest {
     // ---- ids, channel, permission ----
 
     @Test
-    fun alert_id_avoids_filter_range_and_tag_is_package() {
+    fun alert_id_avoids_filter_range_and_tag_is_the_stored_random_one() {
         // The filter's danger ids: a random start below DANGER_ID_BASE + 2^16, then at most 2^20 more.
         val filterMax = FilterNotifications.DANGER_ID_BASE + (1 shl 16) + (1 shl 20)
         assertEquals(0x200000, AppAlerts.ID_BASE)
@@ -181,8 +175,10 @@ class AppAlertsTest {
 
         postMalware("com.a")
 
-        assertEquals(listOf("notify com.a ${AppAlerts.ID_BASE}"), calls.filter { it.startsWith("notify") })
-        assertNotNull(alertOf("com.a"))
+        assertEquals(1, notifies("com.a"))
+        val tag = real.active().single { it.id == AppAlerts.ID_BASE }.tag
+        assertTrue(tag, AppAlertTags.isTag(tag))
+        assertEquals(tag, AppAlertTags(context).get("com.a")?.tag)
         assertEquals("app_alerts", alertOf("com.a")!!.channelId)
     }
 
@@ -284,7 +280,7 @@ class AppAlertsTest {
 
         shown.deleteIntent.send()
         shadowOf(Looper.getMainLooper()).idle()
-        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swiped it away
+        names.swipe("com.a") // the user swiped it away
         late.lagging = false
 
         assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
@@ -303,7 +299,7 @@ class AppAlertsTest {
         assertEquals(Published.POSTED, write(first, more, false))
         assertEquals("a new known hash", 2, notifies("com.a"))
         assertEquals(Notification.GROUP_ALERT_ALL, alertOf("com.a")!!.groupAlertBehavior)
-        assertNull(alertOf("com.a")!!.group)
+        assertEquals(AppAlerts.GROUP, alertOf("com.a")!!.group)
 
         val risky = high("com.b")
         val repackaged = risky.copy(signingDigest = "sig-2")
@@ -334,7 +330,7 @@ class AppAlertsTest {
 
         alertOf("com.a")!!.deleteIntent.send()
         shadowOf(Looper.getMainLooper()).idle()
-        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swiped it away
+        names.swipe("com.a") // the user swiped it away
 
         assertEquals(Published.POSTED, alerts.publish(malware("com.a"), false))
         assertEquals(1, notifies("com.a"))
@@ -348,9 +344,9 @@ class AppAlertsTest {
         slow.publish(malware("com.a"), false)
         val tap = shadowOf(alertOf("com.a")!!.contentIntent).savedIntent
 
-        val request = AppIntents.requestOf(tap)!!
+        val request = AppIntents.requestOf(tap) { AppAlertTags(context).packageOf(it) }!!
         PendingAlerts.confirmShown(context, request.packageName, request.token!!)
-        manager.cancel("com.a", AppAlerts.ID_BASE) // auto-cancelled by the tap
+        names.swipe("com.a") // auto-cancelled by the tap
         late.lagging = false
 
         assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
@@ -372,7 +368,7 @@ class AppAlertsTest {
 
         late.lagging = false
         confirmations.advanceUntilIdle()
-        manager.cancel("com.a", AppAlerts.ID_BASE) // tapped: auto-cancel removes it, no delete intent
+        names.swipe("com.a") // tapped: auto-cancel removes it, no delete intent
 
         assertEquals(Published.POSTED, slow.publish(malware("com.a"), false))
         assertEquals(1, notifies("com.a"))
@@ -380,7 +376,7 @@ class AppAlertsTest {
 
     /**
      * Re-review andc N1: while the list lags, posting again updates the live alert without a second sound: every app
-     * alert only alerts once while it is up, and a high-risk one posted again is silent too.
+     * alert, of every kind, only alerts once while it is up.
      */
     @Test
     fun posting_again_while_the_list_lags_does_not_sound_twice() {
@@ -393,43 +389,43 @@ class AppAlertsTest {
             assertEquals(2, notifies(row.packageName))
             assertTrue("only alerts once", again.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         }
-        assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.a")!!.groupAlertBehavior)
     }
 
     /**
-     * Re-review andc m3, ruling on invariant 1: a known-malware alert that is gone and was never confirmed (never
-     * tapped, dismissed or listed: Android's per-app limit, a force-stop) is posted again sounding, once per publish,
-     * at most three times; then silently. Other kinds are posted again silently (above and below).
+     * Re-review andc m3, ruling on invariant 1: an alert that is gone and was never confirmed (never tapped, dismissed
+     * or listed: Android's per-app limit, a force-stop) is posted again sounding, once per publish, at most three
+     * times; then silently. The same for every kind: how it sounds would tell them apart.
      */
     @Test
-    fun a_gone_unconfirmed_malware_alert_sounds_again_a_bounded_number_of_times() {
+    fun a_gone_unconfirmed_alert_sounds_again_a_bounded_number_of_times() {
         val slow = AppAlerts(context, LaggingPort(), confirmations)
-        slow.publish(malware("com.a"), false)
+        for (row in listOf(malware("com.a"), high("com.b"))) {
+            val name = row.packageName
+            slow.publish(row, false)
 
-        repeat(3) {
-            manager.cancel("com.a", AppAlerts.ID_BASE)
-            slow.publish(malware("com.a"), false)
-            val again = alertOf("com.a")!!
-            assertEquals("sounding re-post ${it + 1}", Notification.GROUP_ALERT_ALL, again.groupAlertBehavior)
-            assertNull(again.group)
+            repeat(3) {
+                names.swipe(name)
+                slow.publish(row, false)
+                val again = alertOf(name)!!.groupAlertBehavior
+                assertEquals("$name: sounding re-post ${it + 1}", Notification.GROUP_ALERT_ALL, again)
+            }
+            names.swipe(name)
+            slow.publish(row, false)
+
+            assertEquals(5, notifies(name))
+            assertEquals("then silent", Notification.GROUP_ALERT_SUMMARY, alertOf(name)!!.groupAlertBehavior)
         }
-        manager.cancel("com.a", AppAlerts.ID_BASE)
-        slow.publish(malware("com.a"), false)
-
-        assertEquals(5, notifies("com.a"))
-        assertEquals("then silent", Notification.GROUP_ALERT_SUMMARY, alertOf("com.a")!!.groupAlertBehavior)
     }
 
     /**
      * Re-review andc N1: the record of an unconfirmed alert outlives the process. After a restart, an alert that is
-     * still up is confirmed without posting; a high-risk one that is gone is posted once more, silently (a
-     * known-malware one sounds: see the m3 test).
+     * still up is confirmed without posting; one that is gone is posted once more.
      */
     @Test
-    fun after_a_restart_a_pending_alert_is_confirmed_or_posted_once_silently() {
+    fun after_a_restart_a_pending_alert_is_confirmed_or_posted_once_more() {
         AppAlerts(context, LaggingPort(), confirmations).publish(malware("com.a"), false)
         AppAlerts(context, LaggingPort(), confirmations).publish(high("com.b"), false)
-        manager.cancel("com.b", AppAlerts.ID_BASE) // dropped, or dismissed while the process was gone
+        names.swipe("com.b") // dropped, or dismissed while the process was gone
 
         val restarted = AppAlerts(context, port, confirmations)
 
@@ -437,7 +433,7 @@ class AppAlertsTest {
         assertEquals("still up: not posted again", 1, notifies("com.a"))
         assertEquals(Published.POSTED, restarted.publish(high("com.b"), false))
         assertEquals("gone: posted once more", 2, notifies("com.b"))
-        assertEquals(Notification.GROUP_ALERT_SUMMARY, alertOf("com.b")!!.groupAlertBehavior)
+        assertEquals("then marked: never again", 2, real.active().count { it.id == AppAlerts.ID_BASE })
     }
 
     @Test
@@ -547,7 +543,7 @@ class AppAlertsTest {
     @Test
     fun dismissed_alert_is_not_reposted() {
         postHigh("com.a")
-        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swipes it away
+        names.swipe("com.a") // the user swipes it away
         calls.clear()
 
         write(high("com.a"), high("com.a").copy(scannedAtMs = 5), false)
@@ -558,19 +554,25 @@ class AppAlertsTest {
 
     // ---- grouping and sound (ruling C) ----
 
+    /** One group and one sound for every kind: neither tells a match with known malware from a high risk. */
     @Test
-    fun malware_alert_is_never_grouped_or_muted() =
+    fun one_alert_of_a_run_sounds_whatever_its_kind() =
         runTest {
             alerts.batch {
                 postHigh("com.h")
                 postMalware("com.a")
                 postMalware("com.b")
             }
+            alerts.batch {
+                postMalware("com.c")
+                postHigh("com.i")
+            }
 
-            for (name in listOf("com.a", "com.b")) {
+            val expected = mapOf("com.h" to true, "com.a" to false, "com.b" to false, "com.c" to true, "com.i" to false)
+            for ((name, sounds) in expected) {
                 val n = alertOf(name)!!
-                assertNull(n.group)
-                assertEquals(Notification.GROUP_ALERT_ALL, n.groupAlertBehavior)
+                assertEquals(name, AppAlerts.GROUP, n.group)
+                assertEquals(name, sounds, n.groupAlertBehavior == Notification.GROUP_ALERT_ALL)
             }
         }
 
@@ -584,7 +586,7 @@ class AppAlertsTest {
             }
 
             val (a, b, c) = listOf("com.a", "com.b", "com.c").map { alertOf(it)!! }
-            listOf(a, b, c).forEach { assertEquals(AppAlerts.GROUP_HIGH, it.group) }
+            listOf(a, b, c).forEach { assertEquals(AppAlerts.GROUP, it.group) }
             assertEquals(Notification.GROUP_ALERT_ALL, a.groupAlertBehavior)
             assertEquals(Notification.GROUP_ALERT_SUMMARY, b.groupAlertBehavior)
             assertEquals(Notification.GROUP_ALERT_SUMMARY, c.groupAlertBehavior)
@@ -716,20 +718,19 @@ class AppAlertsTest {
     fun summary_appears_at_two_and_goes_below_two() {
         postHigh("com.a")
         assertNull(summary())
-        postMalware("com.m") // never counts
-        assertNull(summary())
+        postMalware("com.m")
+        assertEquals(summaryOf(2), summary()!!.texts())
 
         postHigh("com.b")
-        assertEquals("2 apps with high risk", summary()!!.texts())
-
-        postHigh("com.c")
-        assertEquals("3 apps with high risk", summary()!!.texts())
+        assertEquals(summaryOf(3), summary()!!.texts())
 
         alerts.cancel("com.a")
-        assertEquals("2 apps with high risk", summary()!!.texts())
+        assertEquals(summaryOf(2), summary()!!.texts())
         alerts.retire("com.b")
         assertNull(summary())
     }
+
+    private fun summaryOf(count: Int) = "EgtKorin alerts about apps: $count\nOpen EgtKorin to see the details."
 
     @Test
     fun summary_never_sounds_and_names_no_app() {
@@ -738,7 +739,7 @@ class AppAlertsTest {
 
         val s = summary()!!
         assertTrue(s.isSummary())
-        assertEquals(AppAlerts.GROUP_HIGH, s.group)
+        assertEquals(AppAlerts.GROUP, s.group)
         assertEquals(Notification.GROUP_ALERT_CHILDREN, s.groupAlertBehavior)
         assertTrue(s.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertTrue(s.actions.isNullOrEmpty())
@@ -788,112 +789,19 @@ class AppAlertsTest {
     }
 
     @Test
-    fun malware_body_is_the_sentence_without_sources_when_none_are_known() {
-        postMalware("com.a")
-
-        val n = alertOf("com.a")!!
-        assertEquals("Known-malware match: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        // Line 1 is the sentence (no sources known: no parenthesis, Task 23b); line 2 the package name, as given.
-        val body = "One of its files matches a sample in the known-malware list\nPackage: com.a"
-        assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
-    }
-
-    /** Task 23b: the alert names only the sources the installed hash list's signed manifest gives. */
-    @Test
-    fun malware_body_names_the_installed_manifest_sources() {
-        // The row matched with the list of 100 (hashesListAtUnix), the one installed now.
-        val named = AppAlerts(context, port, knownMatchSources = { HashSources(100, listOf("ESET")) })
-        named.publish(malware("com.a"), false)
-
-        val text = alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-        assertEquals(
-            "One of its files matches a sample in the known-malware list (list sources: ESET)\nPackage: com.a",
-            text,
-        )
-        assertTrue(text, "Talos" !in text && "Echap" !in text)
-    }
-
-    /**
-     * Review M-4: a match made with another generation than the one installed now, or with an unknown one, names no
-     * source: the installed list's sources may not be the ones the match came from.
-     */
-    @Test
-    fun malware_body_names_no_source_for_a_match_of_another_or_unknown_generation() {
-        val named = AppAlerts(context, port, knownMatchSources = { HashSources(200, listOf("ESET")) })
-        named.publish(malware("com.a"), false)
-        named.publish(malware("com.b").copy(hashesListAtUnix = null), false)
-
-        for (name in listOf("com.a", "com.b")) {
-            assertEquals(
-                "One of its files matches a sample in the known-malware list\nPackage: $name",
-                alertOf(name)!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-            )
-        }
-    }
-
-    @Test
-    fun malware_body_without_sources_when_their_read_fails() {
-        val failing = AppAlerts(context, port, knownMatchSources = { throw java.io.IOException("unreadable") })
-        failing.publish(malware("com.a"), false)
-
-        assertEquals(
-            "One of its files matches a sample in the known-malware list\nPackage: com.a",
-            alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-        )
-    }
-
-    @Test
-    fun malware_body_shows_the_package_name_as_given_not_through_the_label_cleaner() {
-        // A label that the cleaner changes must not change the package line.
-        alerts.publish(row("com.my_app.x", AppVerdict.KNOWN_MALWARE, label = "Evil‮\nBank"), false)
-
-        val n = alertOf("com.my_app.x")!!
-        assertEquals("Known-malware match: Evil Bank", titleOf("com.my_app.x"))
-        val big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
-        val lines = big.lines()
-        assertEquals(2, lines.size)
-        assertEquals("Package: com.my_app.x", lines[1])
-    }
-
-    @Test
-    fun a_255_character_package_name_does_not_break_the_notification() {
+    fun a_255_character_package_name_has_its_alert_and_its_take_down() {
         val name = "com." + "a".repeat(251)
         assertEquals(255, name.length)
 
         postMalware(name)
+        assertNotNull(alertOf(name))
+        assertEquals(name, AppIntents.requestOf(tapOf(name)) { AppAlertTags(context).packageOf(it) }?.packageName)
 
-        // The system ellipsises a long text; the text is set and ends with the whole name.
-        val n = alertOf(name)
-        assertNotNull(n)
-        val text = n!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-        assertTrue(text.endsWith("Package: $name"))
-        assertNotNull(n.extras.getCharSequence(Notification.EXTRA_TITLE))
+        alerts.retire(name)
+        assertNull(alertOf(name))
     }
 
-    @Test
-    fun high_risk_body_has_no_package_line() {
-        postHigh("com.a")
-
-        val text = alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
-        assertFalse(text, text.contains("Package", ignoreCase = true))
-    }
-
-    @Test
-    fun high_body_is_the_first_two_reasons_and_never_says_malware() {
-        val reasons = listOf("SMS", "GONE", "OVERLAY", "CONTACTS")
-        alerts.publish(row("com.a", AppVerdict.HIGH, reasons = reasons), false)
-        alerts.publish(row("com.b", AppVerdict.HIGH, reasons = emptyList()), false)
-
-        val a = alertOf("com.a")!!
-        assertEquals("High risk: Label com.a", a.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        val body = "Can read, receive or send SMS messages\nCan appear on top of other apps"
-        assertEquals(body, a.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
-        assertEquals("High risk", alertOf("com.b")!!.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
-        for (n in listOf(a, alertOf("com.b")!!)) {
-            assertFalse(n.texts().contains("malware", ignoreCase = true))
-        }
-    }
+    private fun tapOf(name: String) = shadowOf(alertOf(name)!!.contentIntent).savedIntent
 
     @Test
     fun every_reason_has_its_alert_text() {
@@ -905,34 +813,15 @@ class AppAlertsTest {
     }
 
     @Test
-    fun label_is_one_clean_line() {
-        alerts.publish(row("com.a", AppVerdict.HIGH, label = "Evil‮\nBank⁦"), false)
-        alerts.publish(row("com.b", AppVerdict.KNOWN_MALWARE, label = " ‏ "), false)
-        alerts.publish(row("com.c", AppVerdict.HIGH, label = "z".repeat(80)), false)
-
-        assertEquals("High risk: Evil Bank", titleOf("com.a"))
-        assertEquals("Known-malware match: com.b", titleOf("com.b"))
-        val long = titleOf("com.c")
-        assertEquals("High risk: " + "z".repeat(39) + "…", long)
-    }
-
-    @Test
-    fun public_version_hides_label_package_reasons_and_actions() {
+    fun public_version_says_the_two_neutral_lines_and_has_no_action() {
         postMalware("com.a")
         postHigh("com.b")
-        postHigh("com.c")
 
         for (n in listOf(alertOf("com.a")!!, alertOf("com.b")!!, summary()!!)) {
             assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
             val public = n.publicVersion!!
-            assertEquals("EgtKorin", public.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-            val text = public.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
-            assertEquals("EgtKorin alert about an app", text)
+            assertEquals("EgtKorin alert about an app\nOpen EgtKorin to see the details.", public.texts())
             assertTrue(public.actions.isNullOrEmpty())
-            val shown = public.texts()
-            listOf("Label", "com.", "SMS", "top of other apps", "malware", "High risk").forEach {
-                assertFalse("$it in $shown", shown.contains(it, ignoreCase = true))
-            }
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import io.github.egt17baa.egtkorin.apps.AlertRequestHandler
+import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.PendingAlerts
@@ -57,10 +58,15 @@ import io.github.egt17baa.egtkorin.ui.log.LogViewModel
 import io.github.egt17baa.egtkorin.ui.settings.LicensesViewModel
 import io.github.egt17baa.egtkorin.ui.settings.ListsStatus
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+
+/** How long after a tap on an app alert its summary is counted again: Android has taken the alert down by then. */
+private const val SUMMARY_DELAY_MS = 1_000L
 
 /**
  * The only activity: the four screens, plus the permissions behind the protection switch ([PermissionGate]): VPN
@@ -269,10 +275,15 @@ class MainActivity :
 
     /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */
     private fun handleAlert(intent: Intent?) {
-        AppIntents.requestOf(intent)?.let { request ->
+        AppIntents.requestOf(intent) { AppAlertTags.packageOf(this, it) }?.let { request ->
             // The user opened the alert: it was shown, never to be posted again as if dropped (re-review andc N1).
             request.token?.let { PendingAlerts.confirmShown(this, request.packageName, it) }
             alertRequests.handle(request)
+            // Android takes a tapped alert down on its own, with no word to the app: the summary counts what is left.
+            lifecycleScope.launch(Dispatchers.Default) {
+                delay(SUMMARY_DELAY_MS)
+                graph.appAlerts.refreshSummary()
+            }
         }
         FileIntents.seenOf(intent)?.let { (tag, token) -> graph.fileAlerts.seen(tag, token) }
         FileIntents.requestOf(intent)?.let { request -> lifecycleScope.launch { fileRequests.handle(request) } }

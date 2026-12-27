@@ -218,19 +218,6 @@ class AlertPolicyTest {
         assertEquals("y".repeat(40), AlertPolicy.label("y".repeat(40), "com.example"))
     }
 
-    @Test
-    fun high_reasons_are_the_first_two_known_names() {
-        assertEquals(
-            listOf(RiskReason.SMS, RiskReason.OVERLAY),
-            AlertPolicy.highReasons(listOf("SMS", "OVERLAY", "CONTACTS")),
-        )
-        assertEquals(
-            listOf(RiskReason.SMS, RiskReason.CALLS),
-            AlertPolicy.highReasons(listOf("NOT_A_REASON", "SMS", "CALLS")),
-        )
-        assertEquals(emptyList<RiskReason>(), AlertPolicy.highReasons(listOf("GONE")))
-    }
-
     // ---- decided from what is stored (Plan 5b Task 5, spec §5.2 points 3–4) ----
 
     private fun AppScanResultEntity.marked(kind: String?) = copy(alertedKind = kind)

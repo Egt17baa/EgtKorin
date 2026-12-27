@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
+import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -39,13 +40,6 @@ fun interface AppAlertSink {
         trusted: Boolean,
     ): Published
 
-    /** The same, from [AlertSweeper]: [quiet] shows a high-risk alert silently in its group. */
-    fun publish(
-        row: AppScanResultEntity,
-        trusted: Boolean,
-        quiet: Boolean,
-    ): Published = publish(row, trusted)
-
     /** Told before [packageName]'s row is deleted (the app is gone): its alert is retired first. */
     fun retire(packageName: String) {}
 
@@ -55,6 +49,21 @@ fun interface AppAlertSink {
      * earlier alert only, never for this one. It throws when it cannot forget it; the row is then not stored.
      */
     fun newAlertMerited(packageName: String) {}
+
+    /** Runs [block] as one run: of the alerts published inside it, whatever their kind, only the first one sounds. */
+    suspend fun <T> batch(block: suspend () -> T): T = block()
+
+    /** The app whose alert the active notification [n] is; null when it is no app alert or whose it is is not known. */
+    fun packageOf(n: StatusBarNotification): String? = null
+
+    /**
+     * Takes down the alerts among [active] whose app is no longer known that no app can still have: more than there
+     * are [alerted] apps (an alert published and still merited, read only if needed) without an alert of their own.
+     */
+    suspend fun trimStrays(
+        active: List<StatusBarNotification>,
+        alerted: suspend () -> Set<String>,
+    ) {}
 }
 
 /**

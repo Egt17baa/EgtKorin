@@ -3,7 +3,6 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.Notification
-import android.app.NotificationManager
 import android.content.Context
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -20,7 +19,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -35,8 +33,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class AppScannerAlertRecordTest : AppScannerFixture() {
     private val context: Context = RuntimeEnvironment.getApplication()
-    private val manager = context.getSystemService(NotificationManager::class.java)
     private val real = AppAlerts.managerPort(context)
+    private val names = AlertNames(context)
 
     /** Every alert posted for an app, in order. */
     private val notified = mutableListOf<String>()
@@ -50,7 +48,7 @@ class AppScannerAlertRecordTest : AppScannerFixture() {
                 id: Int,
                 notification: Notification,
             ) {
-                if (id == AppAlerts.ID_BASE) notified += "$tag"
+                if (id == AppAlerts.ID_BASE) notified += "${names.nameOf(tag)}"
                 real.notify(tag, id, notification)
             }
 
@@ -75,7 +73,7 @@ class AppScannerAlertRecordTest : AppScannerFixture() {
         sink = appAlerts
     }
 
-    private fun alertOf(name: String): Notification? = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
+    private fun alertOf(name: String): Notification? = names.alertOf(name)
 
     /** [name]'s alert is listed a moment after its post and confirmed; then the user opens it (auto-cancel). */
     private fun shownThenOpened(name: String) {
@@ -83,7 +81,7 @@ class AppScannerAlertRecordTest : AppScannerFixture() {
         lagging = false
         confirmations.advanceUntilIdle()
         assertEquals("confirmed, not marked yet", true, PendingAlerts(context).get(name)?.confirmed)
-        manager.cancel(name, AppAlerts.ID_BASE)
+        names.swipe(name)
         lagging = true
     }
 

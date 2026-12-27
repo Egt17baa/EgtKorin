@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.apps.AlertPort
+import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.PendingAlerts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -14,6 +15,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import kotlinx.coroutines.test.TestScope
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -76,11 +78,15 @@ class MainActivityAlertTest {
         )
 
     private fun tapOf(name: String): Intent {
-        val alert = shadowOf(manager).getNotification(name, AppAlerts.ID_BASE)
+        val alert = shadowOf(manager).getNotification(AppAlertTags(context).get(name)!!.tag, AppAlerts.ID_BASE)
         return shadowOf(alert.contentIntent).savedIntent
     }
 
     private fun confirmed(name: String) = PendingAlerts(context).get(name)!!.confirmed
+
+    private fun asked() =
+        (context as EgtKorinApplication)
+            .graph.appDetailRequests.pending.value
 
     @Test
     fun main_activity_confirms_the_tapped_alert() {
@@ -92,10 +98,12 @@ class MainActivityAlertTest {
 
         val activity = Robolectric.buildActivity(MainActivity::class.java, tapOf("com.a")).create()
         assertTrue("tapped at start", confirmed("com.a"))
+        assertEquals("the tag opens its app's details", "com.a", asked())
         assertFalse(confirmed("com.b"))
 
         activity.newIntent(tapOf("com.b"))
         assertTrue("tapped while open", confirmed("com.b"))
+        assertEquals("com.b", asked())
     }
 
     private companion object {

@@ -984,8 +984,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   prueba siguen llevando `data/trackers.json` byte a byte (`copyTrackers`), y la tarea nueva no está en su grafo. Sin el argumento o sin el objetivo
   instalado, todas fallan (ninguna se omite). Comprueba: con el hash en la lista, fila `KNOWN_MALWARE` y `COMPLETE` con
   el hash que calculó el motor sobre la APK instalada y el rastreador `e2e-test`, y un aviso activo en el canal
-  `app_alerts` (etiqueta = paquete, id `0x200000`, título fijo y «Ver detalles» como única acción, con su
-  `PendingIntent` exacto: ningún «Desinstalar» en el aviso, Tarea 29; el emulador está en inglés, así que el texto se
+  `app_alerts` (id `0x200000`, una etiqueta aleatoria que el registro de la app asocia a ese paquete, el título y la
+  línea neutros y «Ver detalles» como única acción, con su `PendingIntent` exacto; ni el paquete ni el nombre de la app
+  en su clave ni en sus extras: ningún «Desinstalar» en el aviso, Tarea 29; el emulador está en inglés, así que el texto se
   compara con el recurso y aparte se comprueba que el español es «Ver detalles»); con otra lista, `COMPLETE`, `LOW`, mismo hash, `e2e-test` y ningún aviso; una lista
   nueva que sí lo contiene: `rematchHashes` la convierte en `KNOWN_MALWARE` sin releer la APK (misma hora de análisis) y
   avisa; el «Desinstalar» de la ficha resuelve a una actividad del sistema (el diálogo de desinstalación; no se pulsa); rutas hostiles (relativa, con `..`, de más de 4096 bytes, 65 rutas, ninguna, contexto
@@ -994,7 +995,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   abierta (arrancada por la instrumentación), el toque simple de una notificación (`AppIntents.openApp`, el mismo para
   estado, resumen y aviso de peligro) llega a esa actividad (`onNewIntent`) y no crea una segunda (un contador de
   `onCreate`); y dos coincidencias en una misma ejecución (`AppAlerts.batch`, el objetivo y la propia APK de pruebas,
-  cuyo hash también se inyecta) avisan las dos, sin grupo ni silencio. Cada prueba registra al pasar una línea
+  cuyo hash también se inyecta) avisan las dos, en el mismo grupo, y suena una. Cada prueba registra al pasar una línea
   `EgtKorinE2E` («AppScanEndToEndTest passed <prueba>») y el script exige las ocho (una prueba omitida también da `OK`).
   Los avisos de las apps de la prueba (el objetivo, la APK de pruebas y el resumen) son de la prueba que los publicó: al
   terminar, los cancela y mira la lista de Android cada 10 ms hasta que ninguno haya estado activo durante 500 ms
@@ -1515,8 +1516,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   termina.
 - **Aviso de root** en una imagen rooteada → aparece «Tu móvil parece estar rooteado (…)»; al apagar el módulo,
   desaparece.
-- **Varias apps de riesgo alto a la vez** (tarea 12, menor 4): tras un análisis que marca dos o más, el resumen
-  («N apps con riesgo alto») coincide con los avisos visibles, y vuelve a coincidir al descartar uno.
+- **Varios avisos de apps a la vez** (tarea 12, menor 4): tras un análisis que avisa de dos o más, el resumen
+  («Avisos de EgtKorin sobre apps: N») coincide con los avisos visibles, y vuelve a coincidir al descartar uno o al tocarlo.
 - **Cambios de red con el filtro encendido** (15c, M5): pasar de Wi-Fi a datos y viceversa, y activar y
   desactivar el modo avión → sin cortes ni ANR, el filtro no se queda en «Iniciando» y el estado del DNS privado es
   el correcto justo después de cada cambio. Lo que hay hoy es `FilterEndToEndTest` y la prueba de estrés, en verde
@@ -1939,8 +1940,26 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Avisos de apps (tarea 12)** (`AlertPolicy`, `AppAlerts`, `AppIntents`): canal `app_alerts` («Avisos de apps»,
   importancia alta, `lockscreenVisibility = VISIBILITY_PRIVATE`), creado en `startListsMaintenance` (contenido) y, si
   aún no existe en el proceso, antes del primer aviso (un trabajo en segundo plano puede avisar sin que se haya
-  abierto la app tras actualizarla). Una notificación por app: etiqueta = paquete, id `0x200000` (`ID_BASE`, por
-  encima de los avisos del filtro, ≤ `0x111000`; sin hash del paquete).
+  abierto la app tras actualizarla). Una notificación por app: id `0x200000` (`ID_BASE`, por
+  encima de los avisos del filtro, ≤ `0x111000`) y una etiqueta aleatoria.
+  - **Neutros, por fuera y por dentro**. Una app con acceso a notificaciones, o quien mire el móvil, puede leer los
+    avisos. Todos son iguales, también con malware: `AppAlerts.post` solo recibe identificadores al azar y si suena, así
+    que ni la app (nombre, paquete, icono), ni el motivo, ni el tipo, ni el nivel, ni la lista pueden llegar a los
+    textos, la versión pública, los extras, la etiqueta, el grupo, el canal, las acciones ni los intents (quien tiene un
+    `PendingIntent` puede enviarlo y recibir el `Intent` que llevaba). `AppAlertNeutralTest` recorre la notificación
+    entera y compara la de un tipo con la del otro: solo cambian los identificadores al azar y la hora.
+  - **Etiqueta** (`AppAlertTags`). 128 bits de `SecureRandom` en hexadecimal, uno por app con aviso; no sale del
+    paquete. Solo el archivo de preferencias privado `app_alert_tags` dice de qué app es cada una (fuera de las copias y
+    del traspaso a otro móvil, como todo `sharedpref`: `data_extraction_rules.xml` y `full_backup_content.xml`). Se guarda
+    antes de publicar y se borra al retirar el aviso, así que sirve tras morir el proceso y tras reiniciar.
+    Si ese archivo no se puede leer o escribir, el aviso sale igual y el registro queda en memoria (`AlertStore`): en
+    ese proceso todo sigue igual. Si además el proceso muere, no se sabe de qué app es cada aviso que quede: tocarlo
+    solo abre EgtKorin. No se publica otra vez (la fila ya tiene su marca) y cada barrido
+    deja, como mucho, tantos avisos sin dueño conocido como apps con aviso vigente y sin etiqueta guardada
+    (`AppAlerts.trimStrays`): al quitar la última de esas apps, o confiar en ella, se retiran todos.
+  - **Avisos de una versión anterior** (etiqueta = paquete). Al arrancar la app, también con el antivirus de apps
+    apagado, y antes de tocar cualquier aviso, `AppAlerts.replaceOld` cambia cada uno, una vez y en silencio, por uno
+    neutro, y retira el viejo y su resumen.
   - **Cuándo (solo al cambiar)**. `AlertPolicy.standing`: veredicto `KNOWN_MALWARE` ⇒ malware conocido (sin mirar la
     confianza: la confianza oculta puntuaciones, nunca una muestra conocida); `HIGH` y sin confianza ⇒ riesgo alto;
     lo demás (MEDIUM, LOW, NOT_RATED, UNSCANNED, rastreadores) nunca avisa. Solo deciden el veredicto y la confianza.
@@ -1962,21 +1981,22 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     2 ms en 37.2 y 1 ms en API 26 y 37.0; en la segunda: 97, 1 y 1 ms en 37.2, 16 y 16 ms en 37.0, y ninguno en API 26),
     y siempre desaparecido dentro de la ventana de 500 ms. Es la cifra más grande vista, no un tope; nunca comprobado en
     un móvil.
-  - **Agrupación y sonido**. El malware conocido no se agrupa ni se silencia nunca: cada uno suena. El riesgo alto va
-    en el grupo `app_alerts_high`; dentro de un lote (`AppAlerts.batch`, una ejecución de `AppScanWorker` en cualquier
-    modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios) solo suena el primero y los demás se
+  - **Agrupación y sonido**. Iguales para todos los tipos, porque la diferencia los delataría. Todos van
+    en el grupo `app_alerts`; dentro de un lote (`AppAlerts.batch`: una ejecución de `AppScanWorker` en cualquier
+    modo, porque `RECONCILE` al reactivar el módulo puede encontrar varios; o un barrido) solo suena el primero y los demás se
     muestran a la vez, en silencio (`GROUP_ALERT_SUMMARY`). El lote es la propia ejecución del trabajo y viaja con su
     corrutina: la marca «ya sonó uno» es un elemento de contexto de hilo (`ThreadLocal.asContextElement`) de esa
     corrutina, porque el sumidero no suspende y la cola lo llama en línea, bajo `withContext` y su `Mutex`. Una app
     instalada o cambiada mientras corre una ejecución se analiza fuera del lote (el colector de eventos de paquete es
     otra corrutina, en `AppGraph.background`) y su aviso suena, también con el primer análisis en pausa. Las llamadas
     anidadas son una sola ejecución, y esta termina al volver, con una excepción o con la cancelación. Desde dos
-    avisos de riesgo alto activos hay un resumen (id `0x200001`, sin etiqueta): solo el número («%d apps con riesgo
-    alto»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre de app; abre la app.
-    Tras cada aviso y cada cancelación se cuentan los hijos activos (`activeNotifications`, id `ID_BASE` y grupo
-    `app_alerts_high`); el paquete recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
+    avisos activos, del tipo que sean, hay un resumen (id `0x200001`, sin etiqueta): solo cuántos son («Avisos de EgtKorin
+    sobre apps: %d»), `GROUP_ALERT_CHILDREN` y `setOnlyAlertOnce` (nunca suena), sin acciones, sin nombre de app; abre la app.
+    Tras cada aviso y cada cancelación, y cuando el usuario descarta uno o lo abre, se cuentan los avisos activos
+    (`activeNotifications`, id `ID_BASE`); el recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
     lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
-    cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
+    cambia nada. Coste aceptado: en una ejecución con varios avisos solo suena uno, también si
+    otro es de malware conocido.
   - **Confirmar que se vio** (revisiones andc N1 y m1–m5). Android puede quitar un aviso sin decírselo a la app: por
     el límite de avisos por app, al forzar la detención o al bloquear el canal. Por eso un aviso solo cuenta como
     publicado cuando se cumple una de estas condiciones:
@@ -1986,41 +2006,36 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     - el usuario lo descarta (intent de borrado).
 
     Mientras no se cumple ninguna, queda pendiente en `app_alerts_pending`, en disco y escrito antes de `notify`. Lo
-    que se lee y se escribe ahí pasa por un único cerrojo del proceso. El token de cada aviso lleva el tipo, un resumen
-    de la evidencia (los hashes conocidos o la firma y los motivos) y un id. Una evidencia nueva es siempre un aviso
+    que se lee y se escribe ahí pasa por un único cerrojo del proceso. El token guardado de cada aviso lleva el tipo, un
+    resumen de la evidencia (los hashes conocidos o la firma y los motivos) y un id al azar; de él, la notificación solo
+    lleva el id. Una evidencia nueva es siempre un aviso
     nuevo, que suena aunque siga a la vista otro anterior del mismo tipo.
 
-    Un aviso pendiente que ya no está se vuelve a publicar. Si es de riesgo alto, en silencio. Si es de malware
-    conocido, suena como mucho tres veces más (seguramente nadie lo vio) y después, en silencio. Mientras está a la
+    Un aviso pendiente que ya no está se vuelve a publicar. Suena como mucho tres veces más (seguramente nadie lo vio) y
+    después sale en silencio, sea del tipo que sea. Mientras está a la
     vista, ningún aviso vuelve a sonar (`setOnlyAlertOnce`).
 
     **Riesgo residual (m5)**: una app con acceso a notificaciones puede quitar cualquier aviso, se haga como se
     haga. La app sigue marcada como malware conocido dentro de EgtKorin y el escudo sigue en rojo. Además, «acceso a
     notificaciones activo» es uno de los motivos de riesgo.
-  - **Textos**. Coincidencia con malware conocido: título «Coincidencia con malware conocido: <app>» y la frase fija
-    «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: …)», con los
-    nombres que da el manifiesto firmado de la lista con la que se hizo la coincidencia (sin el paréntesis si no se
-    conocen), y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema (nunca por `AlertPolicy.label`), sin
-    nada más (nunca familia, archivo ni hash). Riesgo alto: «Riesgo alto: <app>» y los textos de los dos primeros
-    motivos guardados que sigan existiendo, uno por línea (sin ninguno, «Riesgo alto»); nunca la palabra «malware».
-    La etiqueta la elige el autor de la app:
-    sin caracteres de control ni de formato (también los de dirección bidi), en una línea, como mucho 40 caracteres
-    (con «…») y, si queda vacía, el nombre del paquete (`AlertPolicy.label`).
+  - **Textos**. Título «Aviso de EgtKorin sobre una app» y, debajo, «Abre EgtKorin para ver los detalles.»; el resumen,
+    su título y la misma línea. Qué app es y qué se encontró se ve en la ficha.
   - **Pantalla de bloqueo** (CRY-009). Todo aviso, también el resumen, es `VISIBILITY_PRIVATE` con una versión
-    pública «EgtKorin» / «Aviso de EgtKorin sobre una app», sin etiqueta, paquete, motivo ni acciones.
+    pública con el título y la línea de un aviso, sin número ni acciones.
   - **Acciones**. Solo «Ver detalles» (también al tocar el aviso), en los dos tipos. Pide el móvil desbloqueado
     (`setAuthenticationRequired`, siempre en Android 14+); `setAutoCancel`. **Ningún aviso ofrece «Desinstalar»**
     (Tarea 29; dictamen `2026-12-12-revision-final-plan-5b.md`, C1, opción A): quien
     instaló una app para vigilar a alguien puede notar que desaparece, así que la desinstalación solo se ofrece en la
     ficha, con su aviso de seguridad (más abajo).
   - **Intents** (`AppIntents`). El `PendingIntent` va a `MainActivity` (explícito), con la acción
-    `io.github.egt17baa.egtkorin.apps.DETAILS`, `data = package:<paquete>` (los hace distintos por
-    paquete, `Intent.filterEquals`) y el extra `io.github.egt17baa.egtkorin.apps.PACKAGE` (el contrato con la tarea
-    13); `NEW_TASK | CLEAR_TOP | SINGLE_TOP` (la actividad abierta recibe `onNewIntent`, sin segunda copia), código 0,
+    `io.github.egt17baa.egtkorin.apps.DETAILS`, `data = egtkorin-alert:<etiqueta>` (los hace distintos por
+    aviso, `Intent.filterEquals`) y la etiqueta en el extra `io.github.egt17baa.egtkorin.apps.ALERT_TAG`, nunca el
+    paquete; `NEW_TASK | CLEAR_TOP | SINGLE_TOP` (la actividad abierta recibe `onNewIntent`, sin segunda copia), código 0,
     `FLAG_IMMUTABLE | FLAG_UPDATE_CURRENT`. `MainActivity` está exportada, así que cualquier app puede enviarle esas
-    acciones: `AppIntents.requestOf` solo acepta `.DETAILS` o `.UNINSTALL` (la que aún puede llevar un aviso publicado
-    por una versión anterior) con un nombre de paquete válido
-    (`isPackageName`, ≤ 255) en el extra y `data` exactamente `package:<ese nombre>`, y nunca una relanzada desde
+    acciones: `AppIntents.requestOf` solo acepta `.DETAILS` con una etiqueta en el extra, `data` exactamente
+    `egtkorin-alert:<esa etiqueta>` y que sea la de un aviso guardado en este móvil; o, como los avisos de una versión
+    anterior, `.DETAILS` o `.UNINSTALL` con un nombre de paquete válido (`isPackageName`, ≤ 255) en el extra
+    `io.github.egt17baa.egtkorin.apps.PACKAGE` y `data` exactamente `package:<ese nombre>`; y nunca una relanzada desde
     recientes (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`).
     `MainActivity` trata su intent en `onCreate` (solo sin estado guardado) y en `onNewIntent`, y no navega: pasa la
     petición a `AlertRequestHandler`, que con cualquiera de las dos acciones solo hace
@@ -2285,9 +2300,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (3), el barrido publica el aviso. Borrar: primero `retire` (se cancela el aviso), después la fila.
   - **Barrido** (`AlertSweeper.sweep(motivo)`, uno por proceso en `AppGraph.alertSweeper`, con un libro por origen:
     el de apps y, desde la tarea 17, el de archivos y cuarentena): retira lo que ya no toca y, solo si `canPost()`, publica lo
-    pendiente (riesgo alto: agrupado y en silencio, con el resumen desde dos; malware conocido: uno a uno y con
-    sonido) y escribe la marca; después cancela toda notificación propia (`AlertLedger.owns`: etiqueta = paquete e id
-    `0x200000`) cuya clave no tiene fila, y nunca toca las demás (filtro, resumen, otras etiquetas). Cada paso se
+    pendiente (apps: agrupado y con un solo sonido, sea del tipo que sea, con el resumen desde dos; archivos: ver tarea 17)
+    y escribe la marca; después cancela toda notificación propia (`AlertLedger.owns`: en apps, id `0x200000` y una
+    etiqueta guardada) cuya clave no tiene fila, y las de apps que sobran sin dueño conocido (`trimStrays`), y nunca toca las demás (filtro, resumen, otras etiquetas). Cada paso se
     contiene y se registra. Los barridos y las escrituras de la cola van de uno en uno (`AlertSweeper.exclusive`).
     Cuándo: al arrancar el proceso de la app (`EgtKorinApplication.onCreate` ⇒ `AppGraph.sweepAlerts(APP_START)`, en
     segundo plano y nunca en el proceso aislado), al empezar cada llamada de la cola (`AppScanner`, antes de abrir el

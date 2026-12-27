@@ -30,7 +30,6 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.filter.E2e
-import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.flow.Flow
@@ -343,29 +342,28 @@ class AppScanEndToEndTest {
         passed("notification_tap_reuses_the_open_activity", "one MainActivity after the tap")
     }
 
-    /** Two known matches in one background run ([AppAlerts.batch]): each alerts on its own, neither is muted. */
+    /** Two known matches in one background run ([AppAlerts.batch]): each has its own alert, and one of them sounds. */
     @Test
     fun second_known_match_during_a_batch_also_alerts() {
         requireNotificationsAllowed()
         val testApk = instrumentation.context.applicationInfo.sourceDir
         useHashList(targetSha256, sha256Of(File(testApk)))
-        val alerts = AppAlerts(context) { HashSources() }
+        val alerts = AppAlerts(context)
         val scanner = scanner(alerts)
         val written = runBlocking { alerts.batch { scanner.scanPackages(listOf(TARGET, testPackage), force = false) } }
         assertEquals("rows written", 2, written)
 
-        for (name in listOf(TARGET, testPackage)) {
-            val row = row(name)
-            assertEquals("$name verdict", AppVerdict.KNOWN_MALWARE, row.verdict)
-            val alert = awaitAlert(name)
-            assertKnownMalwareAlert(alert, row)
-            assertNull("$name: a known-malware alert is never grouped", alert.notification.group)
-            assertNotEquals(
-                "$name: a known-malware alert is never muted",
-                Notification.GROUP_ALERT_SUMMARY,
-                alert.notification.groupAlertBehavior,
-            )
-        }
+        val posted =
+            listOf(TARGET, testPackage).map { name ->
+                val row = row(name)
+                assertEquals("$name verdict", AppVerdict.KNOWN_MALWARE, row.verdict)
+                val alert = awaitAlert(name)
+                assertKnownMalwareAlert(alert, row)
+                assertEquals("$name: the one group", AppAlerts.GROUP, alert.notification.group)
+                alert.notification
+            }
+        val sounding = posted.count { it.groupAlertBehavior != Notification.GROUP_ALERT_SUMMARY }
+        assertEquals("one alert of the run sounds", 1, sounding)
         passed("second_known_match_during_a_batch_also_alerts", "two alerts in one run")
     }
 
@@ -391,7 +389,7 @@ class AppScanEndToEndTest {
         assertTrue("no unreadable file nor invalid reply on a device: $refused", refused.isEmpty())
     }
 
-    private fun scanner(alerts: AppAlerts = AppAlerts(context) { HashSources() }) =
+    private fun scanner(alerts: AppAlerts = AppAlerts(context)) =
         AppScanner(
             apps = AndroidInstalledApps(context),
             engine = engine(),
@@ -434,32 +432,38 @@ class AppScanEndToEndTest {
         return checkNotNull(row) { "no row for $name" }
     }
 
-    private fun alertOf(tag: String): StatusBarNotification? =
-        notifications.activeNotifications.firstOrNull { it.tag == tag && it.id == AppAlerts.ID_BASE }
+    /** The app of [alert]: its tag is random, and only the app's own record says whose it is. */
+    private fun appOf(alert: StatusBarNotification): String? = alert.tag?.let { AppAlertTags(context).packageOf(it) }
 
-    private fun awaitAlert(tag: String): StatusBarNotification {
-        E2e.waitUntil("the alert of $tag", ALERT_TIMEOUT_MS, diagnose = ::activeAlerts) { alertOf(tag) != null }
-        val alert = checkNotNull(alertOf(tag))
-        // Its post time in logcat: a later stale alert of the same tag is matched against it.
+    private fun alertOf(name: String): StatusBarNotification? =
+        notifications.activeNotifications.firstOrNull { it.id == AppAlerts.ID_BASE && appOf(it) == name }
+
+    private fun awaitAlert(name: String): StatusBarNotification {
+        E2e.waitUntil("the alert of $name", ALERT_TIMEOUT_MS, diagnose = ::activeAlerts) { alertOf(name) != null }
+        val alert = checkNotNull(alertOf(name))
+        // Its post time in logcat: a later stale alert of the same app is matched against it.
         E2e.log("$TEST ${testName.methodName} saw ${describe(listOf(alert))}")
         return alert
     }
 
     private fun activeAlerts(): String = "active notifications: " + describe(notifications.activeNotifications.toList())
 
-    /** The alerts of the tests' apps (the target and this APK) and the high-risk summary, as Android lists them. */
+    /**
+     * The alerts of the tests' apps (the target and this APK, or one whose app is not recorded) and the summary, as
+     * listed.
+     */
     private fun ownAlerts(): List<StatusBarNotification> =
         notifications.activeNotifications.filter {
-            (it.id == AppAlerts.ID_BASE && (it.tag == TARGET || it.tag == testPackage)) ||
+            (it.id == AppAlerts.ID_BASE && appOf(it) in setOf(TARGET, testPackage, null)) ||
                 (it.id == AppAlerts.SUMMARY_ID && it.tag == null)
         }
 
-    /** No alert of [tag] now; checked once, with no wait (a failure says when the alert was posted). */
+    /** No alert of the app [name] now; checked once, with no wait (a failure says when the alert was posted). */
     private fun assertNoAlert(
         message: String,
-        tag: String,
+        name: String,
     ) {
-        val alert = alertOf(tag) ?: return
+        val alert = alertOf(name) ?: return
         fail("$message:\n${timeline(listOf(alert))}")
     }
 
@@ -475,8 +479,10 @@ class AppScanEndToEndTest {
         }
 
     /**
-     * Channel `app_alerts`, tag = package, id 0x200000, the fixed title, and «Ver detalles» as its only action: no
-     * «Desinstalar» on a notification (Task 29, legal opinion C1 (i)).
+     * The alert of the known match [row]: channel `app_alerts`, id 0x200000, a random tag that the app's own record
+     * gives to this app, the neutral title and line, and «Ver detalles» as its only action, which opens this alert's
+     * app: no «Desinstalar» on a notification (Task 29, legal opinion C1 (i)). Neither the package nor the label is in
+     * its tag, key or extras.
      */
     private fun assertKnownMalwareAlert(
         alert: StatusBarNotification,
@@ -484,25 +490,36 @@ class AppScanEndToEndTest {
     ) {
         val name = row.packageName
         assertEquals(AppAlerts.CHANNEL, alert.notification.channelId)
-        assertEquals(name, alert.tag)
         assertEquals(AppAlerts.ID_BASE, alert.id)
-        val title =
-            alert.notification.extras
-                .getCharSequence(Notification.EXTRA_TITLE)
-                ?.toString()
-        assertEquals(context.getString(R.string.apps_alert_malware_title, AlertPolicy.label(row.label, name)), title)
+        assertTrue("a random tag: ${alert.tag}", AppAlertTags.isTag(alert.tag))
+        assertEquals("the tag is this app's", name, appOf(alert))
+        val extras = alert.notification.extras
+        assertEquals(
+            context.getString(R.string.apps_alert_public),
+            extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+        )
+        assertEquals(
+            context.getString(R.string.apps_alert_open),
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        val inside = "${alert.key} ${alert.groupKey} $extras"
+        for (telling in listOf(name, row.label, "KNOWN_MALWARE")) {
+            assertFalse("$telling in $inside", inside.contains(telling))
+        }
         val actions = alert.notification.actions.orEmpty()
         assertEquals("only «Ver detalles»: ${actions.map { it.title }}", 1, actions.size)
         val details = actions.single()
         assertEquals(context.getString(R.string.apps_alert_details), details.title?.toString())
-        assertEquals(AppIntents.openDetails(context, name), details.actionIntent)
+        assertEquals(AppIntents.openDetails(context, alert.tag), details.actionIntent)
         // The device speaks the emulator's language; the Spanish text of the same action is «Ver detalles».
         assertEquals("Ver detalles", spanish().getString(R.string.apps_alert_details))
     }
 
+    /** By the recorded tag (an alert Android does not list yet) and by the list (one whose record is gone). */
     private fun cancelAlerts() {
-        notifications.cancel(TARGET, AppAlerts.ID_BASE)
-        notifications.cancel(testPackage, AppAlerts.ID_BASE)
+        val recorded = listOf(TARGET, testPackage).mapNotNull { AppAlertTags(context).get(it)?.tag }
+        val listed = ownAlerts().mapNotNull { it.tag }
+        (recorded + listed).toSet().forEach { notifications.cancel(it, AppAlerts.ID_BASE) }
         notifications.cancel(null, AppAlerts.SUMMARY_ID)
     }
 

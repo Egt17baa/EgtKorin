@@ -185,14 +185,14 @@
     <string name="apps_scan_channel">App scan</string>
     <string name="apps_scan_running">Checking the installed apps…</string>
     <string name="apps_scan_progress">Checking the installed apps: %1$d of %2$d</string>
-    <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family. -->
+    <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family.
+         An alert says neither the app nor what was found: the same title and line for every kind. -->
     <string name="apps_alert_channel">App alerts</string>
-    <string name="apps_alert_malware_title">Known-malware match: %1$s</string>
     <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: %1$s)</string>
     <string name="apps_known_malware_match_no_sources">One of its files matches a sample in the known-malware list</string>
-    <string name="apps_alert_high_title">High risk: %1$s</string>
-    <string name="apps_alert_high_summary">%1$d apps with high risk</string>
+    <string name="apps_alert_summary">EgtKorin alerts about apps: %1$d</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>
+    <string name="apps_alert_open">Open EgtKorin to see the details.</string>
     <string name="apps_alert_details">View details</string>
     <!-- App antivirus screens (Plan 5a, task 13). Only a hash match says «malware»; heuristics are «risk». -->
     <string name="apps_module_title">App antivirus</string>
