@@ -145,7 +145,8 @@ WITHHELD_KIND_LINE = (
     "download here; a device that already has one may keep using the copy it downloaded for up to 7 days after "
     "that copy's date. A later publication may include the list again.")
 # A list published without an important part (the manifest's `incomplete`). Counsel's words, literal: no amount, no
-# reason, and no tie to the source line above it; HOLD_NOTE_SENTENCE follows both.
+# reason, and no tie to a source: on its own before HOLD_NOTE_HEADER, since the list is included; HOLD_NOTE_SENTENCE
+# closes both.
 INCOMPLETE_KIND_LINE = ("- list %(kind)s: published incomplete. It may miss entries that another version of the list "
                         "includes.")
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
@@ -565,13 +566,17 @@ def hold_log_line(sid):
 
 def holds_note(build_out, withheld=(), incomplete=()):
     """The paragraphs of the release notes on this publication's holds (plan 5c Task FP-3;
-counsel's texts for FP-3, §1-§2): under T-HOLD-3, each held source (T-HOLD-1, the same for every reason)
-    and each kind of the manifest's `withheld` (T-WITHHELD-1: the same run deletes its files from the live release)
-    and of its `incomplete` (INCOMPLETE_KIND_LINE), then T-HOLD-2 once; and apart, whether the growth alarm had only its absolute cap. Empty without any."""
+counsel's texts for FP-3, §1-§2): each kind of the manifest's `incomplete` (INCOMPLETE_KIND_LINE); under T-HOLD-3, each
+    held source (T-HOLD-1, the same for every reason) and each kind of the manifest's `withheld` (T-WITHHELD-1: the same
+    run deletes its files from the live release); then T-HOLD-2 once; and apart, whether the growth alarm had only its
+    absolute cap. Empty without any."""
     held, _, no_baseline = holds_of(build_out)
-    lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld] \
-        + [INCOMPLETE_KIND_LINE % {"kind": k} for k in incomplete]
-    parts = [HOLD_NOTE_HEADER + "\n" + "\n".join(lines) + "\n\n" + HOLD_NOTE_SENTENCE] if lines else []
+    lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld]
+    parts = ["\n".join(INCOMPLETE_KIND_LINE % {"kind": k} for k in incomplete)] if incomplete else []
+    if lines:
+        parts.append(HOLD_NOTE_HEADER + "\n" + "\n".join(lines))
+    if parts:
+        parts.append(HOLD_NOTE_SENTENCE)
     if no_baseline:
         parts.append("- growth alarm: no previous source counts; only the absolute cap of each source applied")
     return "\n\n".join(parts)

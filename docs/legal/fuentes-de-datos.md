@@ -589,8 +589,14 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
      `.github/workflows/` o `scripts/` sin haber leído esos cambios; (3) la caché no guarda nada más que esa fecha por
      fuente: ni motivos, ni ids de retención, ni informes, y ningún flujo de `pull_request` restaura ni guarda la clave
      (lo fija una prueba).
-   - **Suelo por tipo (§63.3.1).** Ninguna retención publica un tipo vacío o mermado: por debajo de su suelo, o con
-     todas sus fuentes retenidas, el tipo no se publica y la app dice que falta esa lista, nunca «Sin coincidencias».
+   - **Suelo por tipo (§63.3.1).** Ninguna retención publica un tipo vacío: por debajo de su suelo, o con todas sus
+     fuentes retenidas, el tipo no se publica y la app dice que falta esa lista, nunca «Sin coincidencias». Con
+     una fuente retenida por permiso o por caducidad y lo demás por encima del suelo, la lista **sí se publica sin esa
+     fuente**, aunque quede en menos de la mitad; retenida por sospecha, solo si queda al menos la mitad. Si es una lista de
+     peligro (`phishing`, `malware` o `hashes`) y le falta más de una de cada diez entradas de la última vez que salió
+     entera, o tiene dos o más fuentes retenidas, o no se sabe cuánto le falta, el manifiesto firmado y las notas de la publicación
+     dicen que ha salido incompleta, sin decir cuánto ni por qué, y la app tiene que darla por parcial. Si le falta menos,
+     sale sin esa marca, y las notas dicen igualmente qué fuente no se ha usado.
    - **Qué es público.** Las notas de la versión, el registro y el resumen de Actions de la compilación nombran cada
      fuente retenida y cada tipo no publicado con los textos neutros del abogado (T-HOLD-* y
      T-WITHHELD-1), iguales para todo motivo; la descarga de las fuentes no nombra ninguna retención. El vigilante
@@ -1635,9 +1641,13 @@ revisión:
 - `growth_alarm`: las fuentes de un grupo juntas pasan de `max_entries` entradas, o de `1 + max_growth` veces las
   que tenían en la publicación anterior.
 
-Un tipo de peligro nunca se publica vacío ni mermado por retenciones: por debajo de su suelo, una retención por
-permiso o por caducidad deja el tipo fuera (nombrado en el campo `withheld` del manifiesto), y una retención por
-sospecha sobre los datos de hoy hace fallar la compilación.
+Un tipo de peligro nunca se publica vacío, pero **sí puede publicarse sin una de sus fuentes**. Si lo que queda llega a su
+suelo (con una retención por sospecha, también a la mitad de la última vez que salió entero), sale; cuando le falta una parte importante, o no se sabe cuánto le falta, el manifiesto firmado lo nombra en el
+campo `incomplete` y la app lo tiene que dar por parcial. Por debajo de su suelo, una retención por permiso o por
+caducidad deja el tipo fuera (nombrado en el campo `withheld` del manifiesto) y las demás listas se publican; una
+retención por sospecha sobre los datos de hoy hace fallar la compilación, y ese día no se publica nada. Una fuente que ya
+no estaba en la publicación anterior y hoy trae datos insuficientes o sospechosos sigue fuera, como una retenida por
+permiso, y no detiene las demás listas.
 
 **Valores de la V1 por fuente de peligro** (decisión del proyecto del 2026-12-20, en `data/sources.json`):
 

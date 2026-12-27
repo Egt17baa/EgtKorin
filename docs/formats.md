@@ -1766,8 +1766,8 @@ el JSON.
   desconocido se descarta y los demás valen (se cuenta aparte, `Manifest::incomplete_ignored`, no en `ignored`).
   `korin manifest check` rechaza uno desconocido antes de firmar. Es un campo de primer nivel: una versión de la app
   que no lo conozca rechaza el manifiesto entero, así que el lector tiene que estar en la primera. Lo leen también
-  `publish_lists.py` (una línea por tipo en las notas de la release: «published incomplete», sin cantidad ni motivo, y
-  detrás la frase fija de las retenciones), `fetch_snapshot.py` (lo acepta y avisa: la app compilada con esa copia la da
+  `publish_lists.py` (una línea por tipo en las notas de la release: «published incomplete», sin cantidad ni motivo,
+  antes de «Not included in this publication:», y al final la frase fija de las retenciones), `fetch_snapshot.py` (lo acepta y avisa: la app compilada con esa copia la da
   por parcial hasta su primera actualización) y `fp_triage.py` (con una lista de nombres incompleta no responde que un
   nombre no figura).
 

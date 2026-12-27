@@ -903,16 +903,19 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(pl.LIVE_NOTE_HEADER, pl.release_notes("o/r", doc, REPORT.encode()))
 
     def test_release_notes_name_an_incomplete_list_with_counsels_words(self):
-        # One line per kind of the manifest's `incomplete`, with no amount, reason nor tie to the source above it, and
-        # the fixed sentence of the holds after both.
+        # One line per kind of the manifest's `incomplete`, with no amount, reason nor tie to a source: on its own before
+        # what is not included, since the list is; the fixed sentence of the holds closes both.
         doc = json.loads((self.dir / "manifest.json").read_bytes())
         doc["incomplete"] = ["phishing"]
         notes = pl.release_notes("o/r", doc, ("held s-uno\n" + REPORT).encode())
         self.assertTrue(notes.endswith(
+            "\n\n- list phishing: published incomplete. It may miss entries that another version of the list includes."
             "\n\nNot included in this publication:\n"
-            "- source s-uno: not used in this publication\n"
-            "- list phishing: published incomplete. It may miss entries that another version of the list includes."
+            "- source s-uno: not used in this publication"
             "\n\n" + pl.HOLD_NOTE_SENTENCE), notes)
+        # With nothing left out, there is no heading for it.
+        self.assertNotIn(pl.HOLD_NOTE_HEADER, pl.release_notes("o/r", doc, REPORT.encode()))
+        self.assertTrue(pl.release_notes("o/r", doc, REPORT.encode()).endswith(pl.HOLD_NOTE_SENTENCE))
         self.assertEqual(notes.count(pl.HOLD_NOTE_SENTENCE), 1)
         for bad in (None, "phishing", {}, [1, None]):
             self.assertNotIn("published incomplete", pl.release_notes("o/r", dict(doc, incomplete=bad), b""))
