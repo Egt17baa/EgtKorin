@@ -605,7 +605,7 @@ class AppDetailViewModelTest {
             var seen: ActiveCapabilities? = null
             facts = { name, caps ->
                 seen = caps
-                appFacts(name, accessibility = caps.accessibility?.contains(name))
+                appFacts(name, accessibility = caps.accessibilityOf(name))
                     .copy(declaresNotificationListener = true, notificationListenerEnabled = null)
             }
             val vm = viewModel()
@@ -643,7 +643,7 @@ class AppDetailViewModelTest {
         runTest {
             stored(scanRow(pkg))
             capabilities = { throw SecurityException("binder") }
-            facts = { name, caps -> appFacts(name, accessibility = caps.accessibility?.contains(name)) }
+            facts = { name, caps -> appFacts(name, accessibility = caps.accessibilityOf(name)) }
             val vm = viewModel()
             vm.show(pkg)
             testScheduler.advanceUntilIdle()
@@ -698,6 +698,13 @@ class AppDetailViewModelTest {
             )
             vm.close()
         }
+
+    @Test
+    fun partly_read_accessibility_is_an_unread_capability() {
+        val partly = ActiveCapabilities(emptySet(), emptySet(), emptySet(), accessibilityWhole = false)
+        assertTrue(AppCapability.ACCESSIBILITY in unreadSets(partly))
+        assertFalse(AppCapability.ACCESSIBILITY in unreadSets(partly.copy(accessibilityWhole = true)))
+    }
 
     /** Review S-I3: a refresh whose facts read fails keeps the unknown lines already shown. */
     @Test

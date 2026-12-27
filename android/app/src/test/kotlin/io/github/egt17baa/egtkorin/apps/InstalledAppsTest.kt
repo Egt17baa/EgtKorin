@@ -576,8 +576,74 @@ class InstalledAppsTest {
     fun failing_accessibility_read_is_unknown() {
         val caps = apps().capabilities()
 
-        assertNull(caps.accessibility)
+        assertNull(caps.accessibilityOf("com.example.a"))
         assertEquals(emptySet<String>(), caps.deviceAdmins)
+    }
+
+    /** The services Android has bound, as the accessibility manager lists them. */
+    private fun bind(vararg names: String) {
+        val bound =
+            names.map { name ->
+                AccessibilityServiceInfo().also { info ->
+                    val resolve = ResolveInfo().apply { serviceInfo = service(name, "") }
+                    ReflectionHelpers.setField(info, "mResolveInfo", resolve)
+                }
+            }
+        shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabledAccessibilityServiceList(bound)
+    }
+
+    /** What the facts of [A11Y] say with the accessibility setting read by [setting]. */
+    private fun accessibilityWith(setting: () -> String?): Boolean? {
+        install(A11Y)
+        val installed =
+            apps(secureSetting = { if (it == Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) setting() else null })
+        return checkNotNull(installed.facts(A11Y, installed.capabilities())).accessibilityEnabled
+    }
+
+    @Test
+    fun service_switched_on_and_not_bound_is_enabled() {
+        bind()
+        assertEquals(true, accessibilityWith { "com.example.x/.S:$A11Y/$A11Y.Svc" })
+    }
+
+    @Test
+    fun bound_service_missing_from_the_setting_is_enabled() {
+        bind(A11Y)
+        assertEquals(true, accessibilityWith { "" })
+    }
+
+    @Test
+    @Config(shadows = [FailingAccessibilityManager::class])
+    fun one_source_failing_leaves_an_unnamed_app_unknown() {
+        assertNull(accessibilityWith { "com.example.x/.S" })
+    }
+
+    @Test
+    fun one_source_failing_leaves_an_unnamed_app_unknown_when_it_is_the_setting() {
+        bind("com.example.x")
+        assertNull("refused", accessibilityWith { throw SecurityException("no access") })
+        assertNull("not a list of components", accessibilityWith { "com.example.x/.S:nonsense" })
+    }
+
+    @Test
+    @Config(shadows = [FailingAccessibilityManager::class])
+    fun one_source_failing_keeps_a_named_app_enabled() {
+        assertEquals(true, accessibilityWith { "$A11Y/.Svc" })
+        assertEquals("beside an entry that is not one", true, accessibilityWith { "nonsense:$A11Y/.Svc" })
+    }
+
+    @Test
+    @Config(shadows = [FailingAccessibilityManager::class])
+    fun both_sources_failing_leave_every_app_unknown() {
+        assertNull(accessibilityWith { throw SecurityException("no access") })
+        assertNull(apps(secureSetting = { throw SecurityException("no access") }).capabilities().accessibility)
+    }
+
+    @Test
+    fun both_read_and_unnamed_is_off() {
+        bind()
+        assertEquals("never set", false, accessibilityWith { null })
+        assertEquals("another app", false, accessibilityWith { "com.example.x/.S:" })
     }
 
     @Test
@@ -601,6 +667,7 @@ class InstalledAppsTest {
     }
 
     private companion object {
+        const val A11Y = "com.example.a11y"
         const val LABEL_RES = 0x7f0e0001
         const val PLAY = "com.android.vending"
         const val GALAXY = "com.sec.android.app.samsungapps"

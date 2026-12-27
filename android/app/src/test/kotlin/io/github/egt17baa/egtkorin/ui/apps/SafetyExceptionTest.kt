@@ -179,6 +179,14 @@ class SafetyExceptionTest {
     fun an_unknown_accessibility_access_warns() = unknownFactWarns(good.copy(accessibilityEnabled = null))
 
     @Test
+    fun partly_read_accessibility_warns() {
+        facts = { good.copy(accessibilityEnabled = capabilities.accessibilityOf(pkg)) }
+        assertFalse(warnsOnceRead())
+        capabilities = capabilities.copy(accessibilityWhole = false)
+        assertTrue(warnsOnceRead())
+    }
+
+    @Test
     fun an_unknown_administrator_access_warns() = unknownFactWarns(good.copy(deviceAdminActive = null))
 
     @Test

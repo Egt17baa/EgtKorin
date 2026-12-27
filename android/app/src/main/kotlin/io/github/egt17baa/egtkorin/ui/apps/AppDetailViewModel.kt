@@ -91,10 +91,10 @@ fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
         if (facts.declaresDeviceAdmin && facts.deviceAdminActive == null) add(AppCapability.DEVICE_ADMIN)
     }
 
-/** The capabilities whose active set [capabilities] could not read (all three when none was read at all). */
+/** The capabilities whose active set [capabilities] could not read whole (all three when none was read at all). */
 internal fun unreadSets(capabilities: ActiveCapabilities?): List<AppCapability> =
     buildList {
-        if (capabilities?.accessibility == null) add(AppCapability.ACCESSIBILITY)
+        if (capabilities?.accessibility == null || !capabilities.accessibilityWhole) add(AppCapability.ACCESSIBILITY)
         if (capabilities?.notificationListeners == null) add(AppCapability.NOTIFICATION_ACCESS)
         if (capabilities?.deviceAdmins == null) add(AppCapability.DEVICE_ADMIN)
     }

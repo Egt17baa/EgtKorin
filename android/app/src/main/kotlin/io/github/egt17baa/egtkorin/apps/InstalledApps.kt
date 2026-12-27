@@ -81,16 +81,17 @@ class AndroidInstalledApps internal constructor(
             if (info.packageName == self || appInfo == null) null else summaryOf(info, appInfo)
         }
 
-    override fun capabilities(): ActiveCapabilities =
-        ActiveCapabilities(
-            accessibility =
-                read("accessibility services") {
-                    app
-                        .getSystemService(AccessibilityManager::class.java)
-                        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                        .mapNotNull { it.packageNameOrNull() }
-                        .toSet()
-                },
+    override fun capabilities(): ActiveCapabilities {
+        // Bound: what runs now. Switched on: also a service that Android has not bound yet, or that crashed.
+        val bound = read("accessibility services") { boundAccessibility() }
+        val switchedOn =
+            read("accessibility setting") {
+                NamedPackages.of(secureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
+            }
+        val sources = listOfNotNull(bound, switchedOn)
+        return ActiveCapabilities(
+            accessibility = if (sources.isEmpty()) null else sources.flatMap { it.names }.toSet(),
+            accessibilityWhole = bound?.whole == true && switchedOn?.whole == true,
             deviceAdmins =
                 read("device admins") {
                     val admins = app.getSystemService(DevicePolicyManager::class.java).activeAdmins
@@ -99,13 +100,16 @@ class AndroidInstalledApps internal constructor(
             notificationListeners =
                 read("notification listeners") {
                     // Unset means nobody has access, as NotificationManagerCompat reads it.
-                    secureSetting(ENABLED_NOTIFICATION_LISTENERS)
-                        .orEmpty()
-                        .split(':')
-                        .mapNotNull { ComponentName.unflattenFromString(it)?.packageName }
-                        .toSet()
+                    NamedPackages.of(secureSetting(ENABLED_NOTIFICATION_LISTENERS)).names
                 },
         )
+    }
+
+    private fun boundAccessibility(): NamedPackages {
+        val manager = app.getSystemService(AccessibilityManager::class.java)
+        val services = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        return NamedPackages.ofAll(services.map { it.packageNameOrNull() })
+    }
 
     override fun facts(
         packageName: String,
@@ -159,7 +163,7 @@ class AndroidInstalledApps internal constructor(
             declaresAccessibilityService = Manifest.permission.BIND_ACCESSIBILITY_SERVICE in services,
             declaresNotificationListener = Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE in services,
             declaresDeviceAdmin = Manifest.permission.BIND_DEVICE_ADMIN in receivers,
-            accessibilityEnabled = caps.accessibility?.contains(name),
+            accessibilityEnabled = caps.accessibilityOf(name),
             deviceAdminActive = caps.deviceAdmins?.contains(name),
             notificationListenerEnabled = caps.notificationListeners?.contains(name),
             overlayAllowed = overlayAllowed(appInfo.uid, name, requested, granted),
@@ -204,6 +208,22 @@ class AndroidInstalledApps internal constructor(
                 }
             }
         }
+}
+
+/** The packages one source names; [whole] is false when an entry of it could not be read as a component. */
+private class NamedPackages(
+    val names: Set<String>,
+    val whole: Boolean,
+) {
+    companion object {
+        /** A secure setting with components joined by ':'; never set, or empty, names nobody. */
+        fun of(setting: String?): NamedPackages {
+            val entries = setting.orEmpty().split(':').filter { it.isNotEmpty() }
+            return ofAll(entries.map { ComponentName.unflattenFromString(it)?.packageName })
+        }
+
+        fun ofAll(packages: List<String?>) = NamedPackages(packages.filterNotNull().toSet(), null !in packages)
+    }
 }
 
 private fun summaryOf(

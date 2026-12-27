@@ -74,12 +74,26 @@ data class AppFacts(
     val signingDigest: String?,
 )
 
-/** Package names with each capability active right now, read once per batch; null = could not be read. */
+/**
+ * Package names with each capability active right now, read once per batch; null = could not be read.
+ * [accessibility] joins two sources, the services Android has bound and those switched on in its settings;
+ * [accessibilityWhole] is false when one of them was not read whole: an app that is not named is then unknown, never off.
+ */
 data class ActiveCapabilities(
     val accessibility: Set<String>?,
     val deviceAdmins: Set<String>?,
     val notificationListeners: Set<String>?,
-)
+    val accessibilityWhole: Boolean = true,
+) {
+    /** Whether [name] has an accessibility service on: named by either source, or by none when both were read. */
+    fun accessibilityOf(name: String): Boolean? =
+        when {
+            accessibility == null -> null
+            name in accessibility -> true
+            accessibilityWhole -> false
+            else -> null
+        }
+}
 
 /** `PackageManager.getChangedPackages`: the new sequence number and the packages changed since the old one. */
 data class ChangedPackages(

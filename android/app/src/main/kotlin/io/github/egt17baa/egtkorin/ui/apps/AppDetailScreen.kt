@@ -235,7 +235,7 @@ private fun ActionsCard(
             Body(stringResource(R.string.apps_detail_admin_active))
             SafetyButton(NoticeableStep.ADMIN_SETTINGS, state, name, ask, actions.launch)
         }
-        if (capabilities?.accessibility?.contains(name) == true) {
+        if (capabilities?.accessibilityOf(name) == true) {
             Body(stringResource(R.string.apps_detail_accessibility_active))
             SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, name, ask, actions.launch)
         }
