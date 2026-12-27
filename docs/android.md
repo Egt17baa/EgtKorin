@@ -2312,7 +2312,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `AppGraph.quarantine`). Cada archivo se guarda como `noBackupFilesDir/quarantine/<id>.q`, sin su extensión; el
   nombre, la carpeta, la fecha, el motivo, el SHA-256 y el tamaño están en Room (`quarantine`). Una operación a la vez
   (`Mutex`), en `Dispatchers.IO`. Cada paso pasa por `QuarantineFs` (la real, `AndroidQuarantineFs`: `Os.rename` con
-  `fsync` de la carpeta, `Os.remove`, `Os.stat`, `FileChannel.force`, `StatFs`,
+  `fsync` de la carpeta, `Os.remove` también, `Os.stat`, `FileChannel.force`, `StatFs`,
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
   - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
@@ -2451,9 +2451,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
     `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` y se
     sabe que el original no está, o en su ruta se han leído otros bytes ⇒ `HELD`; si no se sabe, la fila espera con su
-    copia y no se dice que se movió. «No está» es que su carpeta se lee y no lo tiene; si la carpeta tampoco está, se
-    sube hasta la primera que se lea, sin pasar de la raíz de su volumen: con la tarjeta fuera no se sabe. Mientras una
-    fila espera, un archivo igual en la misma ruta no se mueve otra vez: nunca hay dos filas guardadas del mismo.
+    copia y no se dice que se movió. «No está» pide todo esto a la vez: su ruta es de un volumen montado ahora; el
+    acceso a todos los archivos está dado, antes y después de mirar; al mirarlo, Android contesta que no existe (un
+    fallo por otra causa no lo dice); su carpeta se lee entera y no tiene ese nombre, tampoco con otras mayúsculas; y
+    el almacenamiento contesta al sincronizar esa carpeta. Si la carpeta tampoco existe, se sube hasta la primera que se
+    lea, sin pasar de la raíz de su volumen, y una raíz vacía no vale: con la tarjeta fuera no se sabe. Mientras una
+    fila espera, un archivo igual en la misma ruta no se mueve otra vez: así una fila que espera no acaba en dos
+    guardadas. Un borrado sincroniza su carpeta: si el almacenamiento no contesta (`EIO`, `ENXIO`, `ENODEV`,
+    `ENOTCONN`), no se da por hecho; un sistema de archivos que no sincroniza carpetas no cambia nada. Tras un
+    borrado que no se da por hecho, y al arrancar, la copia se borra solo si los bytes del original se han leído en su
+    sitio; por eso, si la copia no se puede leer y el original está entero, el movimiento se deshace y se dice.
     Elegido con `.q` ⇒ `HELD`, y se dice que el documento puede seguir en su app. Una `.q` que ya no da su hash se borra
     solo si el original sigue
     entero; si se sabe que no está, se queda `HELD` (puede ser lo único que queda; restaurarla dice `hash_mismatch`). `RESTORING`: **nunca
@@ -2792,7 +2799,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     se lleva sus archivos; una ilegible no dice nada. Las carpetas se listan de nuevo al olvidar (nunca con
     los listados del recorrido: un archivo llegado después sigue ahí) y una fila analizada desde que empezó la revisión
     no se olvida. El acceso se vuelve a leer justo antes de borrar. Una raíz sin
-    montar, una carpeta ilegible o un acceso perdido a mitad no olvidan nada.
+    montar, una carpeta ilegible (también si falla a medio leer) o un acceso perdido a mitad no olvidan nada.
   - **Restauración a medias (tarea 15, M-e):** si `restored.put` falla dos veces, la ruta restaurada falta de
     `restored_files` hasta el siguiente arranque; mientras una fila `DELETING` de una coincidencia conocida
     la nombre con ese hash (`Quarantine.isCommittedRestore`; restaurar un riesgo no exime, como en I4), la cola la lee como cualquier otra y no la vuelve a mover a cuarentena. Una fila
