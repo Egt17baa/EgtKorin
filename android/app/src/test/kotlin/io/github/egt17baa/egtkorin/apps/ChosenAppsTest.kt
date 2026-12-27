@@ -148,11 +148,13 @@ class ChosenAppsTest {
         install("com.example.vpn") { services("BIND_VPN_SERVICE") }
         install("com.example.keyboard") { services("BIND_INPUT_METHOD") }
         install("com.example.autofill") { services("BIND_AUTOFILL_SERVICE") }
+        install("com.example.oldautofill") { services("BIND_AUTOFILL") }
 
         assertEquals(listOf(false, false, false), declared("com.example.none"))
         assertEquals(listOf(true, false, false), declared("com.example.vpn"))
         assertEquals(listOf(false, true, false), declared("com.example.keyboard"))
         assertEquals(listOf(false, false, true), declared("com.example.autofill"))
+        assertEquals("its first name", listOf(false, false, true), declared("com.example.oldautofill"))
     }
 
     @Test

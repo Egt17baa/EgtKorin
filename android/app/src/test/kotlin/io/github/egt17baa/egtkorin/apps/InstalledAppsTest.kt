@@ -348,6 +348,23 @@ class InstalledAppsTest {
         assertEquals(emptySet<String>(), unset.capabilities().notificationListeners)
     }
 
+    @Test
+    fun partly_read_notification_listeners_leave_an_unnamed_app_unknown() {
+        val setting = "nonsense:com.example.named/.Listener"
+        val partly = apps(secureSetting = { setting })
+        val whole = apps(secureSetting = { setting.substringAfter(':') + ":" })
+        install("com.example.named")
+        install("com.example.unnamed")
+
+        fun AndroidInstalledApps.enabled(name: String): Boolean? {
+            val facts = checkNotNull(facts(name, capabilities()))
+            return facts.notificationListenerEnabled
+        }
+        assertEquals(true, partly.enabled("com.example.named"))
+        assertNull(partly.enabled("com.example.unnamed"))
+        assertEquals(false, whole.enabled("com.example.unnamed"))
+    }
+
     /**
      * General audit A-I3: the notification listeners' setting throws, for an app that declares a listener and holds
      * SMS (M2 if it were on). The fact is unknown, never «off»: the score lists it, so the result is not complete.
@@ -590,6 +607,14 @@ class InstalledAppsTest {
                 }
             }
         shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabledAccessibilityServiceList(bound)
+    }
+
+    @Test
+    fun a_bound_service_of_an_unknown_package_leaves_an_unnamed_app_unknown() {
+        val manager = shadowOf(context.getSystemService(AccessibilityManager::class.java))
+        manager.setEnabledAccessibilityServiceList(listOf(AccessibilityServiceInfo()))
+        assertNull(accessibilityWith { "" })
+        assertEquals("named by the other source", true, accessibilityWith { "$A11Y/.Svc" })
     }
 
     /** What the facts of [A11Y] say with the accessibility setting read by [setting]. */

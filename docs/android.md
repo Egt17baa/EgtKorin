@@ -1681,8 +1681,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     otro modo que no sea permitir o negar, o si la consulta falla, queda en `null` y el puntuador usa «lo pide».
   - `capabilities()`: una lectura por lote: accesibilidad activa (dos fuentes, en la tabla), administradores activos
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
-    que lee `NotificationManagerCompat`; sin valor = nadie).
-    Cada conjunto ilegible es `null` y la app lo ve como desconocido. También quién es la
+    que lee `NotificationManagerCompat`; sin valor = nadie; con una entrada que no es un componente, una app que no
+    se nombra es desconocida). Cada conjunto ilegible es `null` y la app lo ve como desconocido. También quién es la
     app de SMS, el teclado y el autorrelleno (`Choice`: leído o no, y el paquete).
   - Hechos con más de una fuente o que dependen de una elección. «Desconocido» es `null`: nunca «no».
 
@@ -1692,7 +1692,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     | `defaultSmsApp` | `RoleManager.isRoleAvailable(ROLE_SMS)` y `Telephony.Sms.getDefaultSmsPackage` | falla, o hay rol y la respuesta es `null`; sin rol, nadie lo es |
     | `declaresVpn` | un servicio con `BIND_VPN_SERVICE`; no dice si la VPN está conectada | solo en un archivo APK |
     | `declaresKeyboard`, `keyboardSelected` | un servicio con `BIND_INPUT_METHOD`; `InputMethodManager.getCurrentInputMethodInfo` | falla o responde `null` |
-    | `declaresAutofill`, `autofillSelected` | un servicio con `BIND_AUTOFILL_SERVICE`; `AutofillManager.getAutofillServiceComponentName` | falla o responde `null` (también si el usuario no eligió ninguno: Android no los distingue) |
+    | `declaresAutofill`, `autofillSelected` | un servicio con `BIND_AUTOFILL_SERVICE` o `BIND_AUTOFILL`, su primer nombre, que Android aún acepta; `AutofillManager.getAutofillServiceComponentName` | falla o responde `null` (también si el usuario no eligió ninguno: Android no los distingue) |
     | `monitoring` | los metadatos `isMonitoringTool` de la aplicación (`getApplicationInfo(GET_META_DATA)`, una lectura aparte); si no los hay, los que están directamente bajo `<manifest>` (`ManifestMark`). `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos en ninguno de los dos sitios, `NONE` | falla una lectura, o no se encuentra el manifiesto del APK base |
     | `fromGooglePlay` | la misma fuente de instalación que el origen: `KNOWN_STORE` e instalador `com.android.vending`; una app del sistema o un archivo, no | el origen es `UNREADABLE` |
     | `pairValues` | los certificados de la firma, uno por firmante o por certificado del historial (`PackageCertificate`) | no hay datos de firma |
@@ -1704,7 +1704,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     recurso se resuelve, y si no se puede es `OTHER`. El número de ficheros y de elementos leídos tiene tope.
 
     Un teclado o un autorrelleno sin leer cuenta como señal desconocida solo si la app declara ese servicio. Los SMS,
-    solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS.
+    solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS. Una app que no pide
+    SMS no puede ser la app de SMS: no saber cuál es no cuenta en ella.
   - `PackageCertificate`: SHA-256 de tres líneas (`egtkorin-package-certificate-v1`, el paquete y el SHA-1 del
     certificado), sin salto final. Identifica el par de paquete y certificado; no prueba integridad. Un paquete sin
     punto no da ningún valor. `InstalledApps.pairValues` lee solo la firma, para las filas guardadas sin él.

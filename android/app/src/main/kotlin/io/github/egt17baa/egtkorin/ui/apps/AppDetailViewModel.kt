@@ -90,7 +90,7 @@ fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
             add(AppCapability.NOTIFICATION_ACCESS)
         }
         if (facts.declaresDeviceAdmin && facts.deviceAdminActive == null) add(AppCapability.DEVICE_ADMIN)
-        if (facts.asksForSms && facts.defaultSmsApp == null) add(AppCapability.SMS_APP)
+        if (facts.smsAppUnknown) add(AppCapability.SMS_APP)
         if (facts.keyboardUnknown) add(AppCapability.KEYBOARD)
         if (facts.autofillUnknown) add(AppCapability.AUTOFILL)
     }
@@ -99,7 +99,9 @@ fun unknownCapabilities(facts: AppFacts): List<AppCapability> =
 internal fun unreadSets(capabilities: ActiveCapabilities?): List<AppCapability> =
     buildList {
         if (capabilities?.accessibility == null || !capabilities.accessibilityWhole) add(AppCapability.ACCESSIBILITY)
-        if (capabilities?.notificationListeners == null) add(AppCapability.NOTIFICATION_ACCESS)
+        if (capabilities?.notificationListeners == null || !capabilities.notificationListenersWhole) {
+            add(AppCapability.NOTIFICATION_ACCESS)
+        }
         if (capabilities?.deviceAdmins == null) add(AppCapability.DEVICE_ADMIN)
         if (capabilities?.smsApp?.read != true) add(AppCapability.SMS_APP)
         if (capabilities?.keyboard?.read != true) add(AppCapability.KEYBOARD)

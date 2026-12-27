@@ -705,6 +705,13 @@ class AppDetailViewModelTest {
         assertFalse(AppCapability.ACCESSIBILITY in unreadSets(partly.copy(accessibilityWhole = true)))
     }
 
+    @Test
+    fun partly_read_notification_access_is_an_unread_capability() =
+        assertEquals(
+            listOf(AppCapability.NOTIFICATION_ACCESS),
+            unreadSets(NOBODY.copy(notificationListenersWhole = false)),
+        )
+
     /** Review S-I3: a refresh whose facts read fails keeps the unknown lines already shown. */
     @Test
     fun `unknown_capability_shows_could_not_read_line - a failed refresh keeps the earlier lines`() =

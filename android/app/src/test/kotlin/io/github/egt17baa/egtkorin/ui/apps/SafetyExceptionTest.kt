@@ -196,7 +196,14 @@ class SafetyExceptionTest {
     fun an_unknown_overlay_access_warns() = unknownFactWarns(good.copy(overlayAllowed = null))
 
     @Test
-    fun an_unknown_sms_app_warns() = unknownFactWarns(good.copy(defaultSmsApp = null))
+    fun an_unknown_sms_app_warns_for_an_app_that_asks_for_sms() {
+        val asks = good.copy(requested = setOf(SensitivePermission.READ_SMS))
+        unknownFactWarns(asks.copy(defaultSmsApp = null))
+        unknownFactWarns(asks.copy(granted = asks.requested, defaultSmsApp = null))
+        rows.value = analysed(good)
+        facts = { good.copy(defaultSmsApp = null) }
+        assertFalse("it asks for none", warnsOnceRead())
+    }
 
     @Test
     fun an_unknown_monitoring_mark_warns() = unknownFactWarns(good.copy(monitoring = null))

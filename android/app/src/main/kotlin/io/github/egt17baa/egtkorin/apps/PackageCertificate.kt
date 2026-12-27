@@ -32,7 +32,8 @@ object PackageCertificate {
 
     /**
      * A value for each certificate of [info]: with several signers, each of them; with one, its whole rotation history,
-     * past certificates included. Empty when the package name gives none; null when [info] has no signing data.
+     * past certificates included. Empty when the package name gives none: it means «cannot be compared», never
+     * «no match». Null when [info] has no signing data.
      */
     fun of(info: PackageInfo): List<String>? {
         val signing = info.signingInfo

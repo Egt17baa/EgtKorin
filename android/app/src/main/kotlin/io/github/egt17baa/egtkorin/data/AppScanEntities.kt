@@ -73,7 +73,10 @@ data class AppScanResultEntity(
     @ColumnInfo(defaultValue = "PENDING") val watchState: WatchState = WatchState.PENDING,
     /** What the app declares about itself; null: not read. */
     val monitoringMark: MonitoringMark? = null,
-    /** The values of its package with each of its certificates (`PackageCertificate`); null: signers not read. */
+    /**
+     * The values of its package with each of its certificates (`PackageCertificate`); null: signers not read; empty:
+     * cannot be compared.
+     */
     @field:TypeConverters(PairValuesConverter::class) val pairValues: List<String>? = null,
     /** The comparison with the stalkerware list; null: not compared. */
     val stalkerwareMatch: StalkerwareMatch? = null,

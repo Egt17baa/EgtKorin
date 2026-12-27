@@ -61,6 +61,9 @@ interface InstalledApps {
 /** Secure setting with the enabled notification listeners (what `NotificationManagerCompat` reads). */
 private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
 
+/** What protects an autofill service: Android still takes one with the first name that this permission had. */
+private val AUTOFILL_PERMISSIONS = setOf(Manifest.permission.BIND_AUTOFILL_SERVICE, "android.permission.BIND_AUTOFILL")
+
 private const val FACT_FLAGS =
     PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
 
@@ -99,6 +102,11 @@ class AndroidInstalledApps internal constructor(
                 NamedPackages.of(secureSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
             }
         val sources = listOfNotNull(bound, switchedOn)
+        val listeners =
+            read("notification listeners") {
+                // Unset means nobody has access, as NotificationManagerCompat reads it.
+                NamedPackages.of(secureSetting(ENABLED_NOTIFICATION_LISTENERS))
+            }
         return ActiveCapabilities(
             accessibility = if (sources.isEmpty()) null else sources.flatMap { it.names }.toSet(),
             accessibilityWhole = bound?.whole == true && switchedOn?.whole == true,
@@ -107,11 +115,8 @@ class AndroidInstalledApps internal constructor(
                     val admins = app.getSystemService(DevicePolicyManager::class.java).activeAdmins
                     admins.orEmpty().map { it.packageName }.toSet()
                 },
-            notificationListeners =
-                read("notification listeners") {
-                    // Unset means nobody has access, as NotificationManagerCompat reads it.
-                    NamedPackages.of(secureSetting(ENABLED_NOTIFICATION_LISTENERS)).names
-                },
+            notificationListeners = listeners?.names,
+            notificationListenersWhole = listeners?.whole == true,
             smsApp = read("sms app") { smsApp() } ?: Choice.UNREAD,
             keyboard =
                 Choice.named(
@@ -206,7 +211,7 @@ class AndroidInstalledApps internal constructor(
             declaresDeviceAdmin = Manifest.permission.BIND_DEVICE_ADMIN in receivers,
             accessibilityEnabled = caps.accessibilityOf(name),
             deviceAdminActive = caps.deviceAdmins?.contains(name),
-            notificationListenerEnabled = caps.notificationListeners?.contains(name),
+            notificationListenerEnabled = caps.notificationListenerOf(name),
             overlayAllowed = overlayAllowed(appInfo.uid, name, requested, granted),
             origin = origin,
             installerPackage = source?.installer,
@@ -217,7 +222,7 @@ class AndroidInstalledApps internal constructor(
             declaresVpn = Manifest.permission.BIND_VPN_SERVICE in services,
             declaresKeyboard = Manifest.permission.BIND_INPUT_METHOD in services,
             keyboardSelected = caps.keyboard.of(name),
-            declaresAutofill = Manifest.permission.BIND_AUTOFILL_SERVICE in services,
+            declaresAutofill = AUTOFILL_PERMISSIONS.any { it in services },
             autofillSelected = caps.autofill.of(name),
             monitoring = read("monitoring mark") { pm.monitoringMarkOf(name) },
             fromGooglePlay = if (summary.system) false else KnownStores.fromGooglePlay(origin, source?.installer),

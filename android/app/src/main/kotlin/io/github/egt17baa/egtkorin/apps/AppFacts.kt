@@ -88,7 +88,10 @@ data class AppFacts(
     val monitoring: MonitoringMark?,
     /** Installed by Google Play, checked as a known store; null when who installed it could not be read. */
     val fromGooglePlay: Boolean?,
-    /** The [PackageCertificate] values of its package; null: its signers were not read. */
+    /**
+     * The [PackageCertificate] values of its package; null: its signers were not read. Empty: its package name gives
+     * none, so it cannot be compared by pair, which is not the same as «no match».
+     */
     val pairValues: List<String>?,
 ) {
     /** It has a keyboard, and which one is in use could not be read. */
@@ -100,9 +103,11 @@ data class AppFacts(
     /** It asks for an SMS permission. */
     val asksForSms: Boolean get() = SensitivePermission.FOR_SMS.any { it in requested }
 
-    /** It asks for SMS and was granted none, and whether it is the SMS app of the phone could not be read. */
-    val smsUnknown: Boolean
-        get() = defaultSmsApp == null && asksForSms && SensitivePermission.FOR_SMS.none { it in granted }
+    /** Whether it is the SMS app of the phone could not be read; one that asks for no SMS cannot be it. */
+    val smsAppUnknown: Boolean get() = defaultSmsApp == null && asksForSms
+
+    /** The same of an app that was granted no SMS permission: whether it has SMS at all is unknown. */
+    val smsUnknown: Boolean get() = smsAppUnknown && SensitivePermission.FOR_SMS.none { it in granted }
 }
 
 /** Who the user chose for a role that one app of the phone has; [packageName] null with [read]: nobody. */
@@ -125,23 +130,34 @@ data class Choice(
 /**
  * Package names with each capability active right now, read once per batch; null = could not be read.
  * [accessibility] joins two sources, the services Android has bound and those switched on in its settings;
- * [accessibilityWhole] is false when one of them was not read whole: an app not named is then unknown, never off.
+ * [accessibilityWhole] is false when one of them was not read whole: an app not named is then unknown, never off. The
+ * same of [notificationListeners], with its one source, and [notificationListenersWhole].
  */
 data class ActiveCapabilities(
     val accessibility: Set<String>?,
     val deviceAdmins: Set<String>?,
     val notificationListeners: Set<String>?,
     val accessibilityWhole: Boolean = true,
+    val notificationListenersWhole: Boolean = true,
     val smsApp: Choice = Choice.UNREAD,
     val keyboard: Choice = Choice.UNREAD,
     val autofill: Choice = Choice.UNREAD,
 ) {
     /** Whether [name] has an accessibility service on: named by either source, or by none when both were read. */
-    fun accessibilityOf(name: String): Boolean? =
+    fun accessibilityOf(name: String): Boolean? = named(name, accessibility, accessibilityWhole)
+
+    /** Whether [name] has access to the notifications. */
+    fun notificationListenerOf(name: String): Boolean? = named(name, notificationListeners, notificationListenersWhole)
+
+    private fun named(
+        name: String,
+        names: Set<String>?,
+        whole: Boolean,
+    ): Boolean? =
         when {
-            accessibility == null -> null
-            name in accessibility -> true
-            accessibilityWhole -> false
+            names == null -> null
+            name in names -> true
+            whole -> false
             else -> null
         }
 }
