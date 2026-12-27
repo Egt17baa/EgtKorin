@@ -89,7 +89,7 @@ class BaselineTest(unittest.TestCase):
 
 
 MANIFEST = b'{"format": 1, "lists": []}'
-REPORT = "list ads entries=3\nsource a entries=3 skipped=0\nsource b entries=10 skipped=1\n"
+REPORT = "list ads entries=3\nsource a entries=3 skipped=0\nsource b entries=10 skipped=1\npublishable true\n"
 
 
 class SourcesTest(unittest.TestCase):
@@ -129,6 +129,25 @@ class SourcesTest(unittest.TestCase):
                 pp.stamp(REPORT + bad + "\n", MANIFEST)
             header = pp.stamp(REPORT, MANIFEST)
             self.assertIsNone(pp.check_sources(header + bad + "\n", MANIFEST)[0], bad)
+
+    def test_a_repeated_line_is_refused(self):
+        # korin refuses it too, but only the next day, and every day from then on.
+        report = REPORT + "held c\nheld-baseline c entries=6\nwhole ads entries=9\n"
+        self.assertIsNone(pp.check_sources(pp.stamp(report, MANIFEST), MANIFEST)[1])
+        for again in ("source a entries=4 skipped=0", "held c", "held-baseline c entries=7", "whole ads entries=8"):
+            with self.assertRaises(ValueError, msg=again):
+                pp.stamp(report + again + "\n", MANIFEST)
+
+    def test_a_cut_report_is_refused(self):
+        # Without the lines of the held sources, one of them would come back short as if it were new.
+        report = "source a entries=3 skipped=0\nheld c\nheld-baseline c entries=6\n"
+        for last in ("publishable true\n", "publishable false\n"):
+            whole = pp.stamp(report + last, MANIFEST)
+            self.assertIsNone(pp.check_sources(whole, MANIFEST)[1])
+            for end in range(len(whole) - 1):
+                self.assertIsNone(pp.check_sources(whole[:end], MANIFEST)[0], whole[:end])
+        # The live check adds its lines after it.
+        self.assertIsNone(pp.check_sources(whole + "live-release-hit phishing rule=3 sha256=0123456789ab\n", MANIFEST)[1])
 
     def test_stamp_refuses_what_check_sources_would_reject(self):
         # Re-review 3 n1: fail before signing, not at publish.

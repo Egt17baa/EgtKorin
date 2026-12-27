@@ -39,6 +39,7 @@ SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(
 # día entero»): only build.out is bound to the manifest, so they are taken from here and never from source-counts.json.
 KEPT_LINE = re.compile(r"held [a-z0-9-]{1,32}|held-baseline [a-z0-9-]{1,32} entries=[0-9]+"
                        r"|whole [a-z]{1,16} entries=[1-9][0-9]*(?: only=[a-z0-9-]{1,32}:[0-9]+(?:,[a-z0-9-]{1,32}:[0-9]+)*)?")
+LAST_LINE = re.compile(r"publishable (?:true|false)")
 HEADER = "manifest-sha256 "
 
 
@@ -94,7 +95,7 @@ def stamp(report, manifest_bytes):
 def check_sources(text, manifest_bytes):
     """(the --previous-sources file: the manifest-sha256 line, then the source lines and the KEPT_LINE ones; None), or
     (None, reason) when build.out is missing, larger than MAX_BUILD_OUT, not stamped with this manifest's sha256, has a
-    malformed line of those or no `source` line at all."""
+    malformed or repeated line of those, no `source` line at all, or not the line that ends every report."""
     if text is None:
         return None, "build.out is missing"
     if len(text.encode("utf-8")) > MAX_BUILD_OUT or "\r" in text:
@@ -113,6 +114,13 @@ def check_sources(text, manifest_bytes):
     bad = [l for l in kept if not KEPT_LINE.fullmatch(l)]
     if bad:
         return None, "build.out has a malformed line of a held source or of a whole list: %r" % bad[0][:80]
+    what = [l.split(" entries=")[0] for l in sources + kept]
+    if len(set(what)) != len(what):
+        return None, "build.out has a repeated line of a source or of a whole list"
+    # The build's last line (check_live_release.py adds its own after it): without it the report is cut, and a held
+    # source without its count would come back short as if it were new.
+    if not any(LAST_LINE.fullmatch(l) for l in lines[1:-1]):
+        return None, "build.out is cut: it has no `publishable` line"
     # korin (--previous-sources) wants this header first and compares it with the sha256 of --previous.
     return want + "\n" + "".join(l + "\n" for l in sources + kept), None
 

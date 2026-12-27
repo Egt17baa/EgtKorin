@@ -725,11 +725,12 @@ class PublishTests(unittest.TestCase):
 
     def test_popularity_pending_build_is_never_published(self):
         # Plan 5c Task FP-2, decision (a): a build without rule 5 ends `publishable false`; a real run publishes
-        # nothing (no API write at all), and neither does a report without the line. A dry run says so and goes on.
+        # nothing (no API write at all). A dry run says so and goes on. A report without the line is not even stamped.
+        with self.assertRaisesRegex(ValueError, "cut"):
+            pp.stamp("source a entries=3 skipped=0\n" + RETIRADA, b"{}")
         pending = "source a entries=3 skipped=0\n" + RETIRADA + "popularity pending: rule 5 did not run; this build " \
                   "is never published\npublishable false\n"
-        for report in (pending, "source a entries=3 skipped=0\n" + RETIRADA,
-                       "source a entries=3 skipped=0\n" + RETIRADA + "publishable true\npublishable false\n"):
+        for report in (pending, "source a entries=3 skipped=0\n" + RETIRADA + "publishable true\npublishable false\n"):
             with tempfile.TemporaryDirectory() as tmp:
                 d = make_dir(tmp, self.files)
                 (d / "build.out").write_text(pp.stamp(report, (d / "manifest.json").read_bytes()), encoding="utf-8")
