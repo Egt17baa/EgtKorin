@@ -3575,8 +3575,8 @@ fn marks_incomplete(kind: ListKind) -> bool {
 /// Whether a list published with `entries` and without the sources `held` is incomplete: two or
 /// more are held, or one that alone gave over one entry in [`INCOMPLETE_ONE_IN`] of the last whole
 /// day, or whose part is not known; or more than one in as many of that day is missing, whatever the
-/// reason, or its sources `lost` as many to rule 6 because of the held one (another source that grows
-/// does not make up for them). With none `held`, a source of another kind is, and only these last
+/// reason, or its sources `lost` as many to rule 6 because of the held one, with its own part added
+/// (another source that grows does not make up for them). With none `held`, a source of another kind is, and only these last
 /// two count.
 fn is_incomplete(
     kind: ListKind,
@@ -3592,17 +3592,19 @@ fn is_incomplete(
     let Some(whole) = whole else {
         return true;
     };
-    let missing = whole.entries.saturating_sub(entries).max(lost);
-    if missing.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries {
+    let own = match held {
+        [] => Some(0),
+        [id] => whole.weight(id, kind, specs),
+        _ => None,
+    };
+    let Some(own) = own else {
         return true;
-    }
-    match held {
-        [] => false,
-        [id] => whole
-            .weight(id, kind, specs)
-            .is_none_or(|only| only.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries),
-        _ => true,
-    }
+    };
+    let missing = whole
+        .entries
+        .saturating_sub(entries)
+        .max(lost.saturating_add(own));
+    missing.saturating_mul(INCOMPLETE_ONE_IN) > whole.entries
 }
 
 /// The entries of a danger kind's final list that each source gives and no other one does.

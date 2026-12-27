@@ -711,6 +711,17 @@ class IncompleteList(Days):
             self.assertEqual(self.ch.entries("malware"), 100)
         self.assertNotIn("incomplete", self.ok())
 
+    def test_what_it_gave_and_what_it_corroborated_are_added(self):
+        # 8 names of its own and 8 that it corroborated, of 100: neither is over a tenth, and another source grows.
+        self.ch.source("firme", "malware", "domains", names("malo", 16))
+        self.ch.source("vecinal", "malware", "domains", names("malo", 8), confidence="community")
+        self.ch.source("otra", "malware", "domains", names("peor", 84))
+        self.ok()
+        self.assertEqual((self.ch.entries("malware"), self.kept()["malware"]["only"]["firme"]), (100, 8))
+        self.ch.download("otra", names("peor", 100))
+        self.assertEqual(self.ok("firme:licence")["incomplete"], ["malware"])
+        self.assertEqual(self.ch.entries("malware"), 100)
+
     def test_phishing_is_marked(self):
         self.ch.source("cebo", "phishing", "domains", names("cebo", 20))
         self.ok()
