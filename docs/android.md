@@ -1701,11 +1701,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     manifiesto compilado. Los recursos de una app juntan varios manifiestos (el de Android, el del APK base, los de
     sus *splits* y los de capas de recursos): cuenta solo el que lleva el paquete de la app y ningún nombre de
     *split*; con ninguno o con más de uno, desconocido. El mismo archivo repetido cuenta una vez: el del paquete
-    `android` ya está entre los de toda app. Los atributos se buscan por su identificador de recurso; un valor que es
-    un recurso se resuelve, y si no se puede es `OTHER`. Tienen tope los ficheros mirados (256) y los elementos y
-    textos leídos (200 000); un manifiesto de más de 4 MB según el directorio del ZIP (en el base o en un *split*) no
-    se abre, y un elemento de más de 64 atributos deja la marca desconocida. Quedarse sin memoria al leer un hecho
-    (`OutOfMemoryError`) pierde solo ese hecho, como cualquier otro fallo.
+    `android` ya está entre los de toda app. Los atributos se buscan por su identificador de recurso. Resolver un
+    texto que es un recurso puede costar lo que la app quiera, así que un nombre que es un recurso no se resuelve y
+    deja la marca desconocida; de los valores se resuelve uno por manifiesto (si no se puede, es `OTHER`), y con un
+    segundo queda desconocida. Tienen tope los ficheros mirados (256) y los elementos y textos leídos (200 000); un
+    manifiesto de más de 4 MB según el directorio del ZIP (en el base o en un *split*) no se abre, y un elemento de más
+    de 64 atributos deja la marca desconocida. Quedarse sin memoria al leer un hecho (`OutOfMemoryError`) pierde solo
+    ese hecho, como cualquier otro fallo.
 
     Un teclado o un autorrelleno sin leer cuenta como señal desconocida solo si la app declara ese servicio. Los SMS,
     solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS. Una app que no pide
@@ -2168,9 +2170,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     módulo activado; instalada por una tienda conocida; app, versión y accesos iguales a los analizados; icono,
     permisos, firmante y marca de vigilancia (`monitoring`) leídos, y también cuál es la app de SMS, el teclado y el
     autorrelleno si la app podría serlo; y comparada con la lista de malware instalada, que no está anticuada. Una app
-    de fuera de una tienda conocida, o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto
-    se piden otra vez los datos (al volver a la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no avisa, el enlace «¿Te preocupa quién
-    puso esta app?» abre el mismo texto (`warnsBefore`). El botón que sigue adelante no hace nada en los primeros 600 ms,
+    de fuera de una tienda conocida, o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto se
+    piden otra vez los datos (al volver a la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no
+    avisa, el enlace «¿Te preocupa quién puso esta app?» abre el mismo texto (`warnsBefore`). El botón que sigue
+    adelante no hace nada en los primeros 600 ms,
     para que un doble toque no se salte el aviso. El aviso se queda abierto si llegan datos nuevos de la app, y se cierra
     si la ficha pasa a otra o si la app ya no está. Si Android cierra el proceso con el aviso abierto, vuelve al
     leerse la app, también si la primera lectura falla. El texto se desplaza cuando no cabe, con los botones a la vista.

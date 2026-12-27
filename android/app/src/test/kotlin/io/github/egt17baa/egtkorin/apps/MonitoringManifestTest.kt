@@ -7,6 +7,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.res.Resources
 import android.os.Bundle
+import android.util.TypedValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Rule
@@ -118,6 +119,38 @@ class MonitoringManifestTest {
         assertEquals("only android:resource", MonitoringMark.OTHER, mark(apk("by_resource", resources = true)))
     }
 
+    /** What is read of the app with the APK [base], and how many resources were resolved for it. */
+    private fun markAndResolved(base: String): Pair<MonitoringMark?, Int> {
+        install(base)
+        val app = context.packageManager.getApplicationInfo(CompiledManifests.NAME, 0)
+        val resources = CountingResources(context.packageManager.getResourcesForApplication(app))
+        return ManifestMark.of(resources, CompiledManifests.NAME) to resources.resolved
+    }
+
+    /** Resolving one can be made slow by the app, so a name is never resolved: nor is it known then what it is. */
+    @Test
+    fun a_name_that_is_a_resource_is_unknown_and_never_resolved() {
+        assertEquals("beside a mark", null, mark(apk("name_resource", resources = true)))
+        assertEquals(null to 0, markAndResolved(apk("name_resource", resources = true)))
+        val many = CompiledManifests.repeated("name_resource", MANY)
+        assertEquals("many", null to 0, markAndResolved(CompiledManifests.apk(folder.newFile(), many, true)))
+    }
+
+    @Test
+    fun only_one_value_that_is_a_resource_is_resolved() {
+        assertEquals("one", MonitoringMark.CHILD to 1, markAndResolved(apk("resource", resources = true)))
+        assertEquals("two", null to 1, markAndResolved(apk("two_resources", resources = true)))
+        val many = CompiledManifests.repeated("resource", MANY)
+        assertEquals("many", null to 1, markAndResolved(CompiledManifests.apk(folder.newFile(), many, true)))
+    }
+
+    /** Neither the values of other names nor the ones written as a text. */
+    @Test
+    fun a_value_that_is_a_text_has_no_limit() {
+        val many = CompiledManifests.repeated("child", MANY)
+        assertEquals(MonitoringMark.CHILD to 0, markAndResolved(CompiledManifests.apk(folder.newFile(), many)))
+    }
+
     /** More files than are looked at: whether another one is of the base is not known. */
     @Test
     fun the_work_is_bounded() {
@@ -132,8 +165,8 @@ class MonitoringManifestTest {
         val none = CompiledManifests.apk(folder.newFile(), null)
 
         fun marks(misses: Int) = mark(apk("child"), *Array(misses) { none }, apk("plain"))
-        assertEquals("the second base is seen", null, marks(ManifestMark.MAX_MISSES - 1))
-        assertEquals("not looked for", MonitoringMark.CHILD, marks(ManifestMark.MAX_MISSES))
+        assertEquals("goes on", null, marks(ManifestMark.MAX_MISSES - 1))
+        assertEquals("has ended", MonitoringMark.CHILD, marks(ManifestMark.MAX_MISSES))
     }
 
     @Test
@@ -214,5 +247,27 @@ class MonitoringManifestTest {
         val framework = ReflectionHelpers.callInstanceMethod<Array<Any>>(Resources.getSystem().assets, "getApkAssets")
         val path = ReflectionHelpers.callInstanceMethod<String>(framework.first(), "getAssetPath")
         assertEquals(MonitoringMark.NONE, mark(path, name = "android"))
+    }
+
+    private companion object {
+        const val MANY = 5_000
+    }
+}
+
+/** The ones of [real], counting those that are resolved. */
+@Suppress("DEPRECATION") // The only constructor there is.
+private class CountingResources(
+    real: Resources,
+) : Resources(real.assets, real.displayMetrics, real.configuration) {
+    var resolved = 0
+        private set
+
+    override fun getValue(
+        id: Int,
+        outValue: TypedValue,
+        resolveRefs: Boolean,
+    ) {
+        resolved++
+        super.getValue(id, outValue, resolveRefs)
     }
 }

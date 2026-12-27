@@ -85,10 +85,11 @@ internal object ManifestMark {
 
     /**
      * What the base APK of [packageName] declares, [resources] being those of that app: [MonitoringMark.NONE] when its
-     * manifest was read to the end and says nothing. The assets of an app also hold the manifests of Android itself, of
-     * its splits and of overlays, so the base is told by its content: its package, and no split name. Its file may be
-     * there up to [copies] times. Null when none is, when there are more, or when there is too much to read; a manifest
-     * that breaks off, or that has an element with more than [MAX_ATTRIBUTES], throws.
+     * manifest was read to the end and says nothing. The assets of an app also hold the manifests of Android itself,
+     * of its splits and of overlays, so the base is told by its content: its package, and no split name. Its file may
+     * be there up to [copies] times. Null when none is, when there are more, or when there is too much to read or to
+     * look up ([Marks.known]); a manifest that breaks off, or that has an element with more than [MAX_ATTRIBUTES],
+     * throws.
      */
     fun of(
         resources: Resources,
@@ -140,49 +141,79 @@ internal object ManifestMark {
             parser.getAttributeValue(null, "split") == null
     }
 
-    /** The mark under the root [parser] is at; two that differ are [MonitoringMark.OTHER]. Null: too long. */
+    /** The mark under the root [parser] is at; two that differ are [MonitoringMark.OTHER]. Null: not known. */
     private fun marksOf(
         parser: XmlResourceParser,
         resources: Resources,
         maxEvents: Int,
     ): MonitoringMark? {
-        val marks = mutableSetOf<MonitoringMark>()
+        val marks = Marks(parser, resources)
         repeat(maxEvents) {
             val event = next(parser)
-            if (event == XmlPullParser.END_DOCUMENT) {
-                return if (marks.isEmpty()) MonitoringMark.NONE else marks.singleOrNull() ?: MonitoringMark.OTHER
-            }
-            if (event == XmlPullParser.START_TAG && isMark(parser, resources)) {
-                // A mark whose value is missing, or is a resource that cannot be resolved, is still a mark.
-                val value = attribute(parser, resources, android.R.attr.value)
-                marks += value?.let(MonitoringMark::of) ?: MonitoringMark.OTHER
-            }
+            if (event == XmlPullParser.START_TAG) marks.take()
+            if (event == XmlPullParser.END_DOCUMENT || !marks.known) return marks.together()
         }
         return null
     }
 
-    private fun isMark(
-        parser: XmlResourceParser,
-        resources: Resources,
-    ): Boolean =
-        parser.depth == CHILD_DEPTH &&
-            parser.name == "meta-data" &&
-            attribute(parser, resources, android.R.attr.name) == MonitoringMark.KEY
+    /** The marks of the manifest that [parser] goes through. */
+    private class Marks(
+        private val parser: XmlResourceParser,
+        private val resources: Resources,
+    ) {
+        private val found = mutableSetOf<MonitoringMark>()
+        private var resolvedOne = false
 
-    /** The text of the attribute with the resource id [id], whatever its name says; null: none, or not resolved. */
-    private fun attribute(
-        parser: XmlResourceParser,
-        resources: Resources,
-        id: Int,
-    ): String? {
-        val index = (0 until parser.attributeCount).firstOrNull { parser.getAttributeNameResource(it) == id }
-        val reference = index?.let { parser.getAttributeResourceValue(it, 0) } ?: 0
-        return when {
-            index == null -> null
-            reference == 0 -> parser.getAttributeValue(index)
-            else -> textOf(resources, reference)
+        /**
+         * False once what the manifest declares cannot be known, because telling it could take too long. A text that is
+         * a resource has to be looked up, and the app decides how long that takes and how many there are. So a name
+         * that is a resource is not looked up, whatever it may say, and only the first value that is one is.
+         */
+        var known = true
+            private set
+
+        fun together(): MonitoringMark? =
+            when {
+                !known -> null
+                found.isEmpty() -> MonitoringMark.NONE
+                else -> found.singleOrNull() ?: MonitoringMark.OTHER
+            }
+
+        /** Takes the element [parser] is at, if it is a mark. */
+        fun take() {
+            if (parser.depth != CHILD_DEPTH || parser.name != "meta-data") return
+            val name = attribute(android.R.attr.name)
+            if (name != null && name.reference != 0) {
+                known = false
+            } else if (name?.text == MonitoringMark.KEY) {
+                takeValue(attribute(android.R.attr.value))
+            }
+        }
+
+        private fun takeValue(value: Attribute?) {
+            val isResource = value != null && value.reference != 0
+            if (isResource && resolvedOne) {
+                known = false
+                return
+            }
+            resolvedOne = resolvedOne || isResource
+            val text = if (isResource) textOf(resources, value.reference) else value?.text
+            // A mark whose value is missing, or is a resource that cannot be resolved, is still a mark.
+            found += text?.let(MonitoringMark::of) ?: MonitoringMark.OTHER
+        }
+
+        /** The attribute with the resource id [id], whatever its name says; null: none. */
+        private fun attribute(id: Int): Attribute? {
+            val index = (0 until parser.attributeCount).firstOrNull { parser.getAttributeNameResource(it) == id }
+            return index?.let { Attribute(parser.getAttributeValue(it), parser.getAttributeResourceValue(it, 0)) }
         }
     }
+
+    /** What an attribute says: a [text], or the resource [reference] when it is not 0. */
+    private class Attribute(
+        val text: String?,
+        val reference: Int,
+    )
 
     private fun textOf(
         resources: Resources,
