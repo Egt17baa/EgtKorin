@@ -6,15 +6,19 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import io.github.egt17baa.egtkorin.files.BoundedCalls
 import io.github.egt17baa.egtkorin.files.ForeignProviders
-import io.github.egt17baa.egtkorin.files.syncOrPipe
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.io.FileDescriptor
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** How the save of a report ended. */
 sealed interface Saved {
@@ -22,6 +26,12 @@ sealed interface Saved {
     data class Done(
         val sha256: String,
     ) : Saved
+
+    /**
+     * Not saved, and nothing was written: the document had something in it, or nobody could tell. It may be a file that
+     * the person already had: they are never told to delete it.
+     */
+    data object NotTouched : Saved
 
     /** Not saved; [leftBehind]: a file, empty, cut or whole, may be where the person chose. */
     data class Failed(
@@ -34,36 +44,63 @@ sealed interface Saved {
  * EgtKorin. The document is another app's: every call goes through [providers], on the threads of [calls] and at most
  * [budgetMs] each.
  *
- * Only an empty document is written into, and only that one may be deleted: the picker lets the person choose a file
- * that they already had.
+ * The picker lets the person choose a file that they already had. So a document is written into only once it was read
+ * and had not one byte, and it is deleted only if this very save opened it for writing and what it holds is a beginning
+ * of the report. The log does not say that a report was asked for.
  */
 class ReportFile(
     private val providers: ForeignProviders,
-    private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-report"),
+    private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-document"),
     private val budgetMs: Long = CALL_BUDGET_MS,
+    /** Sends to the disk what was written (a seam for the tests). */
+    private val sync: (FileDescriptor) -> Unit = ::syncUnlessPipe,
 ) {
-    /** Once it begins it goes on to its end although the caller goes away: a report is not left half written. */
+    /**
+     * Once it begins it goes on to its end although the caller goes away: a report is not left half written. What it
+     * answers is then lost, so **the caller must outlive the screen** (a scope of the app, never that of the screen):
+     * nobody else can say later that a file was left behind.
+     */
     suspend fun save(
         uri: Uri,
         bytes: ByteArray,
     ): Saved =
         withContext(NonCancellable) {
-            // A write that nobody waits for any more may still change it once it was read back.
-            val size = if (providers.inside(uri)) null else asked("size unread") { sizeOf(uri, it) }
+            val opened = AtomicBoolean()
             when {
-                size != 0L -> {
-                    Saved.Failed(leftBehind = size == null)
+                // A write that nobody waits for any more may still change it once it was read back.
+                providers.inside(uri) || asked { isEmpty(uri, it) } != true -> {
+                    Saved.NotTouched
                 }
 
-                asked("not saved") { signal -> writtenWhole(uri, bytes, signal) } == true -> {
+                asked { signal -> writtenWhole(uri, bytes, opened, signal) } == true -> {
                     Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
                 }
 
+                // Its write is still inside: whatever is there now may be something else in a moment.
+                providers.inside(uri) -> {
+                    Saved.Failed(leftBehind = true)
+                }
+
                 else -> {
-                    Saved.Failed(leftBehind = !deleted(uri))
+                    asked { signal -> takenBack(uri, bytes, opened.get(), signal) } ?: Saved.Failed(leftBehind = true)
                 }
             }
         }
+
+    /** Whether the document has not one byte. The size it is given is believed only when it says that it has some. */
+    private fun isEmpty(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean {
+        val size =
+            try {
+                sizeOf(uri, signal)
+            } catch (_: Exception) {
+                safeLog("document: size unread")
+                null
+            }
+        return (size == null || size <= 0) && beginning(uri, 1, signal).isEmpty()
+    }
 
     /** The size that the provider gives the document; null if it gives none. */
     private fun sizeOf(
@@ -75,43 +112,94 @@ class ReportFile(
             if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
         }
 
-    /** Writes all, closes it (a provider may commit only then), and reads it again: true if it holds [bytes]. */
+    /** The first bytes of the document, [max] at most. */
+    private fun beginning(
+        uri: Uri,
+        max: Int,
+        signal: CancellationSignal,
+    ): ByteArray = ParcelFileDescriptor.AutoCloseInputStream(providers.open(uri, signal)).use { it.readNBytes(max) }
+
+    /**
+     * Writes all, closes it (a provider may commit only then), and reads it again: true if it holds [bytes]. [opened]
+     * is set as soon as the document is open for writing, which may already have emptied it.
+     */
     private fun writtenWhole(
         uri: Uri,
         bytes: ByteArray,
+        opened: AtomicBoolean,
         signal: CancellationSignal,
     ): Boolean {
         providers.write(uri, signal) { document ->
+            opened.set(true)
+            // The open may have taken longer than anybody waits: the person was told already that it is not saved.
+            signal.throwIfCanceled()
             // Not closed: it does not own the descriptor, and the door closes it.
             FileOutputStream(document.fileDescriptor).write(bytes)
-            syncOrPipe { Os.fsync(document.fileDescriptor) }
+            sync(document.fileDescriptor)
         }
         // One byte more than it should have: longer is not the same either.
-        val input = ParcelFileDescriptor.AutoCloseInputStream(providers.open(uri, signal))
-        return input.use { it.readNBytes(bytes.size + 1) }.contentEquals(bytes)
+        return beginning(uri, bytes.size + 1, signal).contentEquals(bytes)
     }
 
-    /** Whether its provider answered that it is deleted. It is not asked while a write is still inside. */
-    private suspend fun deleted(uri: Uri): Boolean {
-        if (providers.inside(uri)) return false
-        return asked("not deleted") { providers.delete(uri, it) } == true
+    /**
+     * After a write that failed: deletes the document if this save opened it ([opened]) and it holds nothing or a
+     * beginning of [bytes]. Whatever else it holds may be somebody's, and stays.
+     */
+    private fun takenBack(
+        uri: Uri,
+        bytes: ByteArray,
+        opened: Boolean,
+        signal: CancellationSignal,
+    ): Saved {
+        val there = beginning(uri, bytes.size + 1, signal)
+        // It was empty and never open for writing: another has filled it meanwhile.
+        if (!opened && there.isNotEmpty()) return Saved.NotTouched
+        val ours = opened && there.size <= bytes.size && there.contentEquals(bytes.copyOf(there.size))
+        signal.throwIfCanceled()
+        val gone = ours && providers.delete(uri, signal) && isGone(uri, signal)
+        return Saved.Failed(leftBehind = !gone)
     }
 
-    /** [work] on a thread of [calls]; null, and logged as [failure], if it threw or did not answer in time. */
-    @Suppress("TooGenericExceptionCaught") // A provider may throw anything.
-    private suspend fun <T> asked(
-        failure: String,
-        work: (CancellationSignal) -> T?,
-    ): T? =
+    /**
+     * Whether the document that its provider answered for is no longer there: it cannot be found, or it is not ours to
+     * open any more. Any other failure says nothing, and is thrown.
+     */
+    private fun isGone(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Boolean =
+        try {
+            providers.open(uri, signal).close()
+            false
+        } catch (_: FileNotFoundException) {
+            true
+        } catch (_: SecurityException) {
+            true
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+
+    /** [work] on a thread of [calls]; null if it threw (a provider may throw anything) or did not answer in time. */
+    private suspend fun <T> asked(work: (CancellationSignal) -> T?): T? =
         try {
             calls.call(budgetMs, work = work)
-        } catch (e: Exception) {
-            safeLog("report: $failure", e)
+        } catch (_: Exception) {
+            // Without the exception: the lines of its stack would name these classes.
+            safeLog("document: a step not finished")
             null
         }
 
     private companion object {
         const val CALL_THREADS = 2
         const val CALL_BUDGET_MS = 30_000L
+    }
+}
+
+/** A pipe cannot be synced (`EINVAL`), and is let go. */
+private fun syncUnlessPipe(descriptor: FileDescriptor) {
+    try {
+        Os.fsync(descriptor)
+    } catch (e: ErrnoException) {
+        if (e.errno != OsConstants.EINVAL) throw e
     }
 }

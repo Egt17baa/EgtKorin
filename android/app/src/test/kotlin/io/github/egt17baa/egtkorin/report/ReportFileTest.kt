@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,15 +47,17 @@ class ReportFileTest {
     private val document by lazy { File(tmp.root, "document").apply { createNewFile() } }
     private val asked = CopyOnWriteArrayList<String>()
 
-    /** What the provider does before it answers each call: «size», «write», «read» or «delete». */
+    /** What the provider does before it answers each call: «size», «look», «write», «read» or «delete». */
     private var before: (String) -> Unit = {}
     private var size: () -> Long? = { document.length() }
     private var answersDelete = true
+    private var deletes = true
 
     private inner class Client : ProviderClient {
         private fun ask(what: String) {
             asked += what
-            before(what)
+            // The first look is told from the reading back: only that one comes after a write.
+            before(if (what == "read" && "write" !in asked) "look" else what)
         }
 
         override fun query(
@@ -95,7 +98,7 @@ class ReportFileTest {
         ): Bundle? {
             ask("delete")
             if (!answersDelete) return null
-            document.delete()
+            if (deletes) document.delete()
             return Bundle()
         }
 
@@ -116,82 +119,201 @@ class ReportFileTest {
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         assertEquals(Saved.Done(sha), save())
         assertArrayEquals(bytes, document.readBytes())
-        assertEquals(listOf("size", "write", "read"), asked.toList())
+        assertEquals(listOf("size", "read", "write", "read"), asked.toList())
+    }
+
+    /** [change] when it is read back, and not when it is looked at after that. */
+    private fun onceRead(change: () -> Unit) {
+        var once = true
+        before = {
+            if (it == "read" && once) {
+                once = false
+                change()
+            }
+        }
+    }
+
+    /** Empties the document and forgets what was asked. */
+    private fun again() {
+        document.writeBytes(ByteArray(0))
+        asked.clear()
     }
 
     @Test
     fun short_write_is_an_error_without_fingerprint() {
-        for (change in listOf<(ByteArray) -> ByteArray>(
-            { it.copyOf(it.size - 1) },
-            { it + 1 },
-            { ByteArray(0) },
-            { it.clone().apply { this[3] = 0 } },
-        )) {
-            document.writeBytes(ByteArray(0))
-            before = { if (it == "read") document.writeBytes(change(document.readBytes())) }
+        for (change in listOf<(ByteArray) -> ByteArray>({ it.copyOf(it.size - 1) }, { ByteArray(0) })) {
+            again()
+            onceRead { document.writeBytes(change(document.readBytes())) }
             assertEquals(Saved.Failed(leftBehind = false), save())
-            assertFalse(document.exists())
+            assertFalse("a beginning of ours is deleted", document.exists())
+        }
+    }
+
+    /** What is there is not a beginning of the report: somebody else may have written it. It stays, and is told. */
+    @Test
+    fun what_is_not_ours_any_more_is_not_deleted() {
+        for (change in listOf<(ByteArray) -> ByteArray>({ it + 1 }, { it.clone().apply { this[3] = 0 } })) {
+            again()
+            onceRead { document.writeBytes(change(document.readBytes())) }
+            assertEquals(Saved.Failed(leftBehind = true), save())
+            assertFalse("delete" in asked)
+            assertTrue(document.length() > 0)
         }
     }
 
     @Test
     fun provider_that_throws_is_an_error() {
-        for (step in listOf("write", "read")) {
-            document.writeBytes(ByteArray(0))
-            fails(step)
-            assertEquals(step, Saved.Failed(leftBehind = false), save())
-        }
+        // Never open for writing: it is not deleted, and the empty document may be there.
         for (failure in listOf(SecurityException("x"), IllegalStateException("x"), NullPointerException("x"))) {
-            document.writeBytes(ByteArray(0))
+            again()
             before = { if (it == "write") throw failure }
-            assertEquals("$failure", Saved.Failed(leftBehind = false), save())
+            assertEquals("$failure", Saved.Failed(leftBehind = true), save())
+            assertFalse("delete" in asked)
+            assertTrue(document.exists())
         }
         val nobody = runBlocking { ReportFile(ForeignProviders({ null })).save(URI, bytes) }
-        assertEquals("not known what is there", Saved.Failed(leftBehind = true), nobody)
+        assertEquals("nothing was done", Saved.NotTouched, nobody)
+    }
+
+    /** It could not be opened, and another filled it meanwhile: it is theirs. */
+    @Test
+    fun a_document_filled_by_another_is_not_deleted() {
+        before = {
+            if (it == "write") {
+                document.writeText("theirs")
+                throw SecurityException("x")
+            }
+        }
+        assertEquals(Saved.NotTouched, save())
+        assertEquals("theirs", document.readText())
+        assertFalse("delete" in asked)
     }
 
     @Test
     fun failed_write_tries_to_delete_and_says_if_something_is_left() {
-        fails("read")
+        fun failsOnce() {
+            again()
+            onceRead { throw IOException() }
+        }
+        failsOnce()
         assertEquals(Saved.Failed(leftBehind = false), save())
-        assertEquals("delete", asked.last())
+        assertEquals(listOf("size", "read", "write", "read", "read", "delete", "read"), asked.toList())
 
-        document.writeBytes(ByteArray(0))
+        failsOnce()
         answersDelete = false
         assertEquals("no answer", Saved.Failed(leftBehind = true), save())
         assertEquals("delete", asked.last())
 
-        document.writeBytes(ByteArray(0))
-        before = { if (it != "size" && it != "write") throw IOException() }
-        assertEquals("it throws", Saved.Failed(leftBehind = true), save())
+        failsOnce()
+        answersDelete = true
+        deletes = false
+        assertEquals("it answers and does not delete", Saved.Failed(leftBehind = true), save())
+        assertEquals("looked at again", "read", asked.last())
+
+        again()
+        fails("read")
+        assertEquals("it cannot be looked at", Saved.Failed(leftBehind = true), save())
+        assertFalse("delete" in asked)
     }
 
-    /** The picker lets the person choose a file of theirs: neither written into nor deleted. */
+    /** Whether it is gone is only known by an answer that says so. */
     @Test
-    fun a_document_with_content_or_of_unknown_size_is_not_touched() {
-        document.writeText("theirs")
+    fun a_look_that_fails_after_the_delete_is_not_an_absence() {
+        var reads = 0
+        before = { if (it == "read" && ++reads != 2) throw IOException() }
+        assertEquals(Saved.Failed(leftBehind = true), save())
+        assertEquals(listOf("delete", "read"), asked.takeLast(2))
+        again()
+        reads = 0
+        before = {
+            if (it == "read" && ++reads != 2) throw if (reads == 1) IOException() else SecurityException("not yours")
+        }
         assertEquals(Saved.Failed(leftBehind = false), save())
-        size = { null }
-        assertEquals("it may be the one just made", Saved.Failed(leftBehind = true), save())
-        assertEquals("theirs", document.readText())
-        assertEquals(listOf("size", "size"), asked.toList())
+    }
+
+    /** The picker lets the person choose a file of theirs: not touched, whatever size it is given. */
+    @Test
+    fun a_document_with_content_is_not_touched() {
+        for (said in listOf<Long?>(6, 0, null, -1)) {
+            document.writeText("theirs")
+            asked.clear()
+            size = { said }
+            assertEquals("$said", Saved.NotTouched, save())
+            assertEquals("theirs", document.readText())
+            assertEquals("$said", emptyList<String>(), asked - listOf("size", "read"))
+        }
+        again()
+        size = { 6 }
+        assertEquals("its provider says that it has something", Saved.NotTouched, save())
+    }
+
+    /** The read decides: a size that is not given, or that makes no sense, is no reason not to save. */
+    @Test
+    fun a_size_that_is_not_known_does_not_decide() {
+        for (said in listOf<() -> Long?>({ null }, { -1 }, { throw IllegalStateException("x") })) {
+            again()
+            size = said
+            assertTrue(save() is Saved.Done)
+        }
+        again()
+        fails("look")
+        assertEquals("nobody can tell", Saved.NotTouched, save())
+        assertFalse("write" in asked || "delete" in asked)
     }
 
     /** A provider that does not answer: its write may still go on, so its document is not deleted under it. */
     @Test
     fun a_provider_that_hangs_is_an_error_in_time() {
         val hang = CountDownLatch(1)
+        val providers = ForeignProviders({ Client() })
         before = { if (it == "write") hang.await() }
-        assertEquals(Saved.Failed(leftBehind = true), save(budgetMs = 200))
+        val saved = runBlocking { ReportFile(providers, BoundedCalls(2, "test"), 200).save(URI, bytes) }
+        assertEquals(Saved.Failed(leftBehind = true), saved)
         assertFalse("delete" in asked)
+        // Another try, with that write still inside: it could change the document once it was read back.
+        asked.clear()
+        val other = runBlocking { ReportFile(providers, BoundedCalls(2, "test")).save(URI, bytes) }
+        assertEquals(Saved.NotTouched, other)
+        assertEquals("nothing is asked", emptyList<String>(), asked.toList())
+        // It opens now: the person was told already that it is not saved, and it writes nothing.
         hang.countDown()
+        val end = System.nanoTime() + 10_000_000_000
+        while (providers.inside(URI) && System.nanoTime() < end) Thread.sleep(5)
+        assertFalse(providers.inside(URI))
+        assertEquals(0L, document.length())
+    }
+
+    /** Its bytes are there and its provider does not let go: it is neither looked at nor deleted under it. */
+    @Test
+    fun a_write_that_hangs_once_open_leaves_its_document() {
+        val hang = CountDownLatch(1)
+        val file = ReportFile(ForeignProviders({ Client() }), budgetMs = 200) { hang.await() }
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+        assertEquals(listOf("size", "read", "write"), asked.toList())
+        assertArrayEquals(bytes, document.readBytes())
+        hang.countDown()
+    }
+
+    /** «Saved» is said of what is on the disk: synced after the last byte, and an error if it cannot be. */
+    @Test
+    fun what_was_written_is_sent_to_the_disk() {
+        val synced = mutableListOf<Long>()
+
+        fun save(sync: (FileDescriptor) -> Unit): Saved {
+            val file = ReportFile(ForeignProviders({ Client() }), sync = sync)
+            return runBlocking { file.save(URI, bytes) }
+        }
+        assertTrue(save { synced += document.length() } is Saved.Done)
+        assertEquals(listOf(bytes.size.toLong()), synced)
+        again()
+        assertEquals(Saved.Failed(leftBehind = false), save { throw IOException() })
     }
 
     /** The screen goes away in the middle, at any step: the file is finished, never left empty or half written. */
     @Test
     fun a_save_that_began_is_finished_although_its_caller_goes_away() =
         runBlocking {
-            for (step in listOf("size", "write", "read")) {
+            for (step in listOf("size", "look", "write", "read")) {
                 document.writeBytes(ByteArray(0))
                 asked.clear()
                 val inside = CompletableDeferred<Unit>()
@@ -209,7 +331,7 @@ class ReportFileTest {
                 go.countDown()
                 saving.join()
                 assertArrayEquals(step, bytes, document.readBytes())
-                assertEquals(step, listOf("size", "write", "read"), asked.toList())
+                assertEquals(step, listOf("size", "read", "write", "read"), asked.toList())
             }
         }
 
@@ -222,22 +344,28 @@ class ReportFileTest {
         val before = all()
         assertTrue(save() is Saved.Done)
         assertEquals(before, all())
-        document.writeBytes(ByteArray(0))
+        again()
         fails("read")
         assertTrue(save() is Saved.Failed)
         assertEquals(before, all())
     }
 
+    /** Neither what was saved and where, nor that a report was: not by a word, nor by the names of its classes. */
     @Test
     fun a_name_or_uri_never_reaches_the_log() {
-        for (step in listOf("size", "write", "read", "delete")) {
-            document.writeBytes(ByteArray(0))
+        for (step in listOf("size", "look", "write", "read", "delete")) {
+            again()
             ShadowLog.clear()
-            before = { if (it == step || (step == "delete" && it == "read")) throw IOException("$URI $NAME") }
-            assertTrue(save() is Saved.Failed)
+            var once = step == "delete"
+            before = {
+                if (it == step) throw IOException("$URI $NAME")
+                if (it == "read" && once) throw IOException("$URI $NAME").also { once = false }
+            }
+            assertEquals(step, step == "size", save() is Saved.Done)
             val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-            assertTrue("$step: the failure is logged", "report" in log)
+            assertTrue("$step: the failure is logged", "document: " in log)
             assertFalse(log, NAME in log || "content://" in log || "Made Up" in log)
+            assertFalse(log, log.contains("report", ignoreCase = true))
         }
     }
 
