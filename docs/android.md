@@ -1670,19 +1670,20 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   Nada de esto se llama en el hilo principal (lo usa el escáner, tarea 10, en segundo plano).
   - `summaries()`: `getInstalledPackages`; rutas con el APK base primero y luego los splits; «del sistema» =
     `FLAG_SYSTEM` o `FLAG_UPDATED_SYSTEM_APP`. Un fallo del listado entero se propaga.
-  - `facts()`: un solo `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS | GET_META_DATA` + firma`)`.
+  - `facts()`: un solo `getPackageInfo(GET_PERMISSIONS | GET_SERVICES | GET_RECEIVERS` + firma`)`.
     `NameNotFoundException` ⇒ `null` (ya no está); cualquier otra excepción al leer el paquete se propaga (la cola la
     guarda como `PACKAGE_UNREADABLE`). Permisos concedidos según `requestedPermissionsFlags`; servicio declarado con
     `BIND_ACCESSIBILITY_SERVICE` o `BIND_NOTIFICATION_LISTENER_SERVICE`, receptor con `BIND_DEVICE_ADMIN`.
   - Cada lectura secundaria va contenida y, si falla, ese hecho queda en `null` («desconocido»), con un `safeLog`:
-    etiqueta (se usa el nombre del paquete), instalador, superposición, actividad de lanzador y firma. La
+    etiqueta (se usa el nombre del paquete), instalador, marca, superposición, actividad de lanzador y firma. La
     superposición se lee con `AppOpsManager.unsafeCheckOpRawNoThrow(OPSTR_SYSTEM_ALERT_WINDOW)`, el modo tal como está
     puesto, solo si la app pide `SYSTEM_ALERT_WINDOW` (si no, `false`); `MODE_DEFAULT` remite al permiso concedido; con
     otro modo que no sea permitir o negar, o si la consulta falla, queda en `null` y el puntuador usa «lo pide».
   - `capabilities()`: una lectura por lote: accesibilidad activa (dos fuentes, en la tabla), administradores activos
     (`DevicePolicyManager.activeAdmins`) y acceso a notificaciones (ajuste seguro `enabled_notification_listeners`, lo
-    que lee `NotificationManagerCompat`; sin valor = nadie). Cada conjunto ilegible es `null` y la app lo ve como
-    desconocido. También quién es la app de SMS, el teclado y el autorrelleno (`Choice`: leído o no, y el paquete).
+    que lee `NotificationManagerCompat`; sin valor = nadie).
+    Cada conjunto ilegible es `null` y la app lo ve como desconocido. También quién es la
+    app de SMS, el teclado y el autorrelleno (`Choice`: leído o no, y el paquete).
   - Hechos con más de una fuente o que dependen de una elección. «Desconocido» es `null`: nunca «no».
 
     | Hecho | Fuente | Desconocido cuando |
@@ -1692,9 +1693,15 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     | `declaresVpn` | un servicio con `BIND_VPN_SERVICE`; no dice si la VPN está conectada | solo en un archivo APK |
     | `declaresKeyboard`, `keyboardSelected` | un servicio con `BIND_INPUT_METHOD`; `InputMethodManager.getCurrentInputMethodInfo` | falla o responde `null` |
     | `declaresAutofill`, `autofillSelected` | un servicio con `BIND_AUTOFILL_SERVICE`; `AutofillManager.getAutofillServiceComponentName` | falla o responde `null` (también si el usuario no eligió ninguno: Android no los distingue) |
-    | `monitoring` | los metadatos `isMonitoringTool` de la aplicación: `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos, `NONE` | falla la lectura |
+    | `monitoring` | los metadatos `isMonitoringTool` de la aplicación (`getApplicationInfo(GET_META_DATA)`, una lectura aparte); si no los hay, los que están directamente bajo `<manifest>` (`ManifestMark`). `child_monitoring`, `enterprise_management` u otro texto, comparados tal cual; sin ellos en ninguno de los dos sitios, `NONE` | falla una lectura, o no se encuentra el manifiesto del APK base |
     | `fromGooglePlay` | la misma fuente de instalación que el origen: `KNOWN_STORE` e instalador `com.android.vending`; una app del sistema o un archivo, no | el origen es `UNREADABLE` |
     | `pairValues` | los certificados de la firma, uno por firmante o por certificado del historial (`PackageCertificate`) | no hay datos de firma |
+
+    `ManifestMark`: Android no entrega los metadatos puestos directamente bajo `<manifest>`, así que se leen del
+    manifiesto compilado. Los recursos de una app juntan varios manifiestos (el de Android, el del APK base, los de sus
+    *splits* y los de capas de recursos): cuenta solo el que lleva el paquete de la app y ningún nombre de *split*; con
+    ninguno o con más de uno, desconocido. Los atributos se buscan por su identificador de recurso; un valor que es un
+    recurso se resuelve, y si no se puede es `OTHER`. El número de ficheros y de elementos leídos tiene tope.
 
     Un teclado o un autorrelleno sin leer cuenta como señal desconocida solo si la app declara ese servicio. Los SMS,
     solo si pide un permiso de SMS, no tiene ninguno concedido y no se sabe cuál es la app de SMS.

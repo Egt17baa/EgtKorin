@@ -36,17 +36,20 @@ enum class MonitoringMark {
     ;
 
     companion object {
-        /** What an app's own [metaData] declares: the known values compared exactly as they are written. */
+        const val KEY = "isMonitoringTool"
+
+        /** What the [metaData] of an app declares: Android only gives there what is under `<application>`. */
         @Suppress("DEPRECATION") // Bundle.get: a badly written mark is not always a text.
-        fun of(metaData: Bundle?): MonitoringMark {
-            val value = metaData?.get("isMonitoringTool")?.toString()
-            return when {
-                value.isNullOrEmpty() -> NONE
-                value == "child_monitoring" -> CHILD
-                value == "enterprise_management" -> ENTERPRISE
+        fun of(metaData: Bundle?): MonitoringMark = metaData?.get(KEY)?.toString()?.let(::of) ?: NONE
+
+        /** The known values compared exactly as they are written; an empty one declares nothing. */
+        fun of(value: String): MonitoringMark =
+            when (value) {
+                "" -> NONE
+                "child_monitoring" -> CHILD
+                "enterprise_management" -> ENTERPRISE
                 else -> OTHER
             }
-        }
     }
 }
 

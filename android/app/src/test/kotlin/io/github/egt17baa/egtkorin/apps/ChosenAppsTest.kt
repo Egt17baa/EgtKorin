@@ -19,7 +19,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -28,7 +30,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowAutofillManager
 import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowRoleManager
@@ -38,8 +39,14 @@ import java.io.Serializable
 
 /** The apps chosen for a role of the phone, what an app declares, and where it came from ([AndroidInstalledApps]). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [ChoiceRoles::class, ChoiceKeyboard::class, ChoiceAutofill::class])
+@Config(
+    sdk = [35],
+    shadows = [ChoiceRoles::class, ChoiceKeyboard::class, ChoiceAutofill::class, RealAppResources::class],
+)
 class ChosenAppsTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val context: Application = RuntimeEnvironment.getApplication()
     private val pm = shadowOf(context.packageManager)
     private val apps = AndroidInstalledApps(context)
@@ -167,20 +174,32 @@ class ChosenAppsTest {
             applicationInfo!!.metaData = Bundle().apply { putBoolean("isMonitoringTool", true) }
         }
         assertEquals("not a text", MonitoringMark.OTHER, facts("com.example.flag").monitoring)
-        install("com.example.absent") {
-            applicationInfo!!.metaData = Bundle().apply { putString("com.example.key", "child_monitoring") }
+        val name = CompiledManifests.NAME
+        val apk = CompiledManifests.apk(folder.newFile(), CompiledManifests.bytes("plain"))
+        val absent =
+            mapOf(
+                "another key" to Bundle().apply { putString("com.example.key", "child_monitoring") },
+                "empty" to Bundle().apply { putString("isMonitoringTool", "") },
+                "no metadata" to null,
+            )
+        for ((case, metaData) in absent) {
+            install(name) {
+                applicationInfo!!.publicSourceDir = apk
+                applicationInfo!!.metaData = metaData
+            }
+            assertEquals(case, MonitoringMark.NONE, facts(name).monitoring)
         }
-        assertEquals(MonitoringMark.NONE, facts("com.example.absent").monitoring)
-        install(NAME)
-        assertEquals("no metadata", MonitoringMark.NONE, facts(NAME).monitoring)
     }
 
     /** As on a phone: Android leaves the metadata out of an answer that was not asked for it (Robolectric does not). */
     @Test
-    @Config(shadows = [MetadataOnlyIfAsked::class])
-    fun the_metadata_is_asked_for() {
+    @Config(shadows = [MetadataApart::class])
+    fun the_metadata_is_asked_for_apart_and_its_failure_leaves_only_the_mark_unknown() {
         install(NAME) { mark("child_monitoring") }
-        assertEquals(MonitoringMark.CHILD, facts(NAME).monitoring)
+        val whole = facts(NAME)
+        assertEquals(MonitoringMark.CHILD, whole.monitoring)
+        Choices.failing = "metadata"
+        assertEquals(whole.copy(monitoring = null), facts(NAME))
     }
 
     @Test
@@ -303,14 +322,26 @@ private class Unreadable : Serializable {
 }
 
 @Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
-class MetadataOnlyIfAsked : ShadowApplicationPackageManager() {
+class MetadataApart : RealAppResources() {
+    /** Too big an answer when it carries the metadata of the whole package. */
     @Implementation
     override fun getPackageInfo(
         packageName: String,
         flags: Any,
     ): PackageInfo {
         val asked = (flags as PackageManager.PackageInfoFlags).value and PackageManager.GET_META_DATA.toLong() != 0L
-        return super.getPackageInfo(packageName, flags).also { if (!asked) it.applicationInfo?.metaData = null }
+        check(!asked) { "too big" }
+        return super.getPackageInfo(packageName, flags)
+    }
+
+    @Implementation
+    override fun getApplicationInfo(
+        packageName: String,
+        flags: Any,
+    ): ApplicationInfo {
+        val asked = (flags as PackageManager.ApplicationInfoFlags).value and PackageManager.GET_META_DATA.toLong() != 0L
+        if (asked) Choices.refuse("metadata")
+        return ApplicationInfo(super.getApplicationInfo(packageName, flags)).also { if (!asked) it.metaData = null }
     }
 }
 

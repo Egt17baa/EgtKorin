@@ -62,8 +62,7 @@ interface InstalledApps {
 private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
 
 private const val FACT_FLAGS =
-    PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or
-        PackageManager.GET_META_DATA
+    PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
 
 /**
  * [InstalledApps] over `PackageManager` and the system services. [overlayMode] and [secureSetting] are seams for
@@ -220,7 +219,7 @@ class AndroidInstalledApps internal constructor(
             keyboardSelected = caps.keyboard.of(name),
             declaresAutofill = Manifest.permission.BIND_AUTOFILL_SERVICE in services,
             autofillSelected = caps.autofill.of(name),
-            monitoring = read("monitoring mark") { MonitoringMark.of(appInfo.metaData) },
+            monitoring = read("monitoring mark") { pm.monitoringMarkOf(name) },
             fromGooglePlay = if (summary.system) false else KnownStores.fromGooglePlay(origin, source?.installer),
             pairValues = read("signers") { PackageCertificate.of(info) },
         )

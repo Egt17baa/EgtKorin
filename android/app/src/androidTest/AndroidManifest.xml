@@ -19,6 +19,11 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Where Android does not take it to the metadata of the app (ManifestMarkEndToEndTest). -->
+    <meta-data
+        android:name="isMonitoringTool"
+        android:value="egtkorin_test" />
+
     <!-- The text selection menu lists only the apps it can see. -->
     <queries>
         <intent>
