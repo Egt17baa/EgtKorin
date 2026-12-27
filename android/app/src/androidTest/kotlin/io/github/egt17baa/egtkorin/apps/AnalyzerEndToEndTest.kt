@@ -433,7 +433,7 @@ class AnalyzerEndToEndTest {
             val pending = row(graph.db, TARGET)
             assertEquals(AppVerdict.KNOWN_MALWARE, pending.verdict)
             assertNull("no mark without permission", pending.alertedKind)
-            assertNull("no alert without permission", alertOf(TARGET))
+            assertEquals("no alert without permission", emptyList<String>(), possibleAlerts().map { it.key })
 
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, POST_NOTIFICATIONS)
             val grantedAt = SystemClock.elapsedRealtime()
@@ -545,13 +545,24 @@ class AnalyzerEndToEndTest {
         cancelAlertAndWait()
     }
 
-    /** W-C M2 too: cancels the target's alert and waits (≤ 10 s) until Android shows none of it. */
+    /**
+     * W-C M2 too: cancels the target's alert, and any whose app is not recorded, and waits (≤ 10 s) until Android
+     * shows none of them.
+     */
     private fun cancelAlertAndWait() {
-        val recorded = AppAlertTags(context).get(TARGET)?.tag
-        setOfNotNull(recorded, alertOf(TARGET)?.tag).forEach { notifications.cancel(it, AppAlerts.ID_BASE) }
+        val recorded = AppAlertTags(context).get(TARGET)?.let { it.earlier + it.tag }.orEmpty()
+        (recorded + possibleAlerts().map { it.tag }).toSet().forEach { notifications.cancel(it, AppAlerts.ID_BASE) }
         notifications.cancel(null, AppAlerts.SUMMARY_ID)
         E2e.waitUntil("no alert of $TARGET after the cancel", ALERT_TIMEOUT_MS, diagnose = ::diagnostics) {
-            alertOf(TARGET) == null
+            possibleAlerts().isEmpty()
+        }
+    }
+
+    /** The target's alerts, and those whose app is not recorded: one of them may be the target's. */
+    private fun possibleAlerts(): List<StatusBarNotification> {
+        val tags = AppAlertTags(context)
+        return notifications.activeNotifications.filter {
+            it.id == AppAlerts.ID_BASE && it.tag?.let(tags::packageOf) in setOf(TARGET, null)
         }
     }
 

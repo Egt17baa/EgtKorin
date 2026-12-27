@@ -348,7 +348,8 @@ class AppScanEndToEndTest {
         requireNotificationsAllowed()
         val testApk = instrumentation.context.applicationInfo.sourceDir
         useHashList(targetSha256, sha256Of(File(testApk)))
-        val alerts = AppAlerts(context)
+        // A clock that stands still: on a slow emulator a minute without a sound would let the second one sound too.
+        val alerts = AppAlerts(context, AppAlerts.managerPort(context), clock = { 0L })
         val scanner = scanner(alerts)
         val written = runBlocking { alerts.batch { scanner.scanPackages(listOf(TARGET, testPackage), force = false) } }
         assertEquals("rows written", 2, written)
@@ -458,13 +459,19 @@ class AppScanEndToEndTest {
                 (it.id == AppAlerts.SUMMARY_ID && it.tag == null)
         }
 
-    /** No alert of the app [name] now; checked once, with no wait (a failure says when the alert was posted). */
+    /**
+     * No alert of the app [name] now, nor one whose app is not recorded, which may be its; checked once, with no wait
+     * (a failure says when the alert was posted).
+     */
     private fun assertNoAlert(
         message: String,
         name: String,
     ) {
-        val alert = alertOf(name) ?: return
-        fail("$message:\n${timeline(listOf(alert))}")
+        val found =
+            notifications.activeNotifications.filter {
+                it.id == AppAlerts.ID_BASE && appOf(it) in setOf(name, null)
+            }
+        if (found.isNotEmpty()) fail("$message:\n${timeline(found)}")
     }
 
     /** [alerts] with their post times, against this test's start and the previous test's teardown. */
@@ -517,7 +524,8 @@ class AppScanEndToEndTest {
 
     /** By the recorded tag (an alert Android does not list yet) and by the list (one whose record is gone). */
     private fun cancelAlerts() {
-        val recorded = listOf(TARGET, testPackage).mapNotNull { AppAlertTags(context).get(it)?.tag }
+        val records = listOf(TARGET, testPackage).mapNotNull { AppAlertTags(context).get(it) }
+        val recorded = records.flatMap { it.earlier + it.tag }
         val listed = ownAlerts().mapNotNull { it.tag }
         (recorded + listed).toSet().forEach { notifications.cancel(it, AppAlerts.ID_BASE) }
         notifications.cancel(null, AppAlerts.SUMMARY_ID)
