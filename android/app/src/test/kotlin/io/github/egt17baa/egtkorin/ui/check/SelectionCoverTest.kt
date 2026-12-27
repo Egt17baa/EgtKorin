@@ -375,8 +375,7 @@ class SelectionCoverTest : CoveredScreens() {
             for (backBeforeTheStart in listOf(true, false)) {
                 val case = "${entry.simpleName} backBeforeTheStart=$backBeforeTheStart"
                 val (controller, _) = withASelection(entry, intent)
-                compose.onNode(hasSetTextAction()).performMouseInput { rightClick(Offset(INSIDE_THE_TEXT, centerY)) }
-                compose.waitForIdle()
+                openTheMenu()
                 controller.windowFocusChanged(false)
                 compose.waitForIdle()
                 compose.onNodeWithText(READER).performClick()
@@ -399,6 +398,16 @@ class SelectionCoverTest : CoveredScreens() {
     }
 
     /**
+     * The menu of a right click on the selection. Compose shows it only once the text has been classified, on a thread
+     * of its own that [compose] does not wait for.
+     */
+    private fun openTheMenu() {
+        compose.onNode(hasSetTextAction()).performMouseInput { rightClick(Offset(INSIDE_THE_TEXT, centerY)) }
+        compose.waitUntil(MENU_MS) { compose.onAllNodesWithText(READER).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    /**
      * The app chosen from the menu of a right click and started; the menu closed and [focusHere], or the focus went to
      * the other side of a split screen with no stop here. Nothing paused this screen, which is covered.
      */
@@ -408,8 +417,7 @@ class SelectionCoverTest : CoveredScreens() {
         focusHere: Boolean = true,
     ): ActivityController<A> {
         val (controller, _) = withASelection(entry, intent)
-        compose.onNode(hasSetTextAction()).performMouseInput { rightClick(Offset(INSIDE_THE_TEXT, centerY)) }
-        compose.waitForIdle()
+        openTheMenu()
         controller.windowFocusChanged(false)
         compose.waitForIdle()
         compose.onNodeWithText(READER).performClick()
@@ -564,6 +572,7 @@ class SelectionCoverTest : CoveredScreens() {
         /** From the left edge of the field, in pixels: over its text. */
         const val INSIDE_THE_TEXT = 80f
         const val LINES = 40
+        const val MENU_MS = 10_000L
         val LIMIT: Duration = Duration.ofSeconds(1)
         const val READER = "Lector"
         const val TEXT = "https://ejemplo.test/seleccionado"
