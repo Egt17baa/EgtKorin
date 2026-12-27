@@ -226,6 +226,7 @@
     <string name="apps_limits_trackers">EgtKorin solo reconoce los rastreadores de su lista. Que una app no muestre ninguno no quiere decir que no los lleve.</string>
     <string name="apps_limits_alerts">Un aviso puede no llegarte o desaparecer: abre EgtKorin de vez en cuando y mira el estado y la lista de apps.</string>
     <string name="apps_limits_watching">EgtKorin no reconoce todas las apps que sirven para vigilar a una persona. Si crees que alguien te vigila, no te fíes solo de lo que diga EgtKorin y pide ayuda desde otro dispositivo de confianza.</string>
+    <string name="apps_limits_not_alerted">EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las que se declaran de control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden hacer. Mírala de vez en cuando.</string>
     <string name="apps_settings_failed">No se pudieron leer o guardar los ajustes del antivirus de apps.</string>
     <string name="apps_shield_threat">Atención: hay apps que coinciden con la lista de malware conocido</string>
     <string name="apps_shield_threat_detail">Apps que coinciden con la lista de malware conocido: %1$d. Ábrelas para ver los detalles.</string>
@@ -314,9 +315,10 @@
     <string name="apps_safety_other_ways">Quitar la app no asegura que la vigilancia acabe: puede haber otras vías, como tus cuentas.</string>
     <string name="apps_safety_company">Si el móvil es de una empresa, consulta antes sus normas.</string>
     <string name="apps_safety_no_hurry">No tienes que decidirlo ahora.</string>
+    <string name="apps_safety_anar">En España, si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial.</string>
     <string name="apps_safety_016">En España, 016: violencia contra las mujeres. Gratuito y confidencial, 24 horas por teléfono. También atiende por WhatsApp en el 600 000 016 (solo mensajes).</string>
     <string name="apps_safety_017">En España, 017, de INCIBE: dudas de ciberseguridad, todos los días de 8:00 a 23:00. No es un teléfono de emergencias.</string>
-    <string name="apps_safety_footer">El 016, su WhatsApp y el 017 son servicios de España. Las llamadas y los mensajes pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.</string>
+    <string name="apps_safety_footer">El 016, su WhatsApp, el 017 y ANAR son servicios de España. Las llamadas y los mensajes pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.</string>
     <string name="apps_safety_keep">Mantener por ahora</string>
     <string name="apps_uninstall_safety_confirm">Desinstalar de todos modos</string>
     <string name="apps_settings_safety_confirm">Abrir ajustes de todos modos</string>

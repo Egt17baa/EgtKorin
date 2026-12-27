@@ -226,6 +226,7 @@
     <string name="apps_limits_trackers">EgtKorin only recognises the trackers in its list. If an app shows none, that does not mean it has none.</string>
     <string name="apps_limits_alerts">An alert may not reach you or may disappear: open EgtKorin from time to time and look at the status and the app list.</string>
     <string name="apps_limits_watching">EgtKorin does not recognise every app that can be used to watch a person. If you think someone is watching you, do not rely only on what EgtKorin says, and ask for help from another device you trust.</string>
+    <string name="apps_limits_not_alerted">EgtKorin does not alert you about every app that can be used to monitor, nor about every app that declares itself a parental control or monitoring app: some only appear in the list of apps, with what they can do. Look at it from time to time.</string>
     <string name="apps_settings_failed">The app antivirus settings could not be read or saved.</string>
     <string name="apps_shield_threat">Attention: some apps match the known-malware list</string>
     <string name="apps_shield_threat_detail">Apps that match the known-malware list: %1$d. Open them to see the details.</string>
@@ -314,9 +315,10 @@
     <string name="apps_safety_other_ways">Removing the app does not guarantee that the watching will stop: there may be other ways, such as your accounts.</string>
     <string name="apps_safety_company">If the phone belongs to a company, check its rules first.</string>
     <string name="apps_safety_no_hurry">You do not have to decide now.</string>
+    <string name="apps_safety_anar">In Spain, if you are under 18: ANAR, 900 20 20 10. Free and confidential.</string>
     <string name="apps_safety_016">In Spain, 016: violence against women. Free and confidential, 24 hours by phone. It also answers on WhatsApp at 600 000 016 (messages only).</string>
     <string name="apps_safety_017">In Spain, 017, run by INCIBE: cybersecurity questions, every day from 8:00 to 23:00. It is not an emergency number.</string>
-    <string name="apps_safety_footer">016, its WhatsApp number and 017 are Spanish services. Calls and messages may stay on the phone you use to make them: if you can, use another one.</string>
+    <string name="apps_safety_footer">016, its WhatsApp number, 017 and ANAR are Spanish services. Calls and messages may stay on the phone you use to make them: if you can, use another one.</string>
     <string name="apps_safety_keep">Keep it for now</string>
     <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
     <string name="apps_settings_safety_confirm">Open settings anyway</string>

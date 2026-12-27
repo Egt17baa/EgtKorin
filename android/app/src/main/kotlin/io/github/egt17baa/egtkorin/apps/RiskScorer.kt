@@ -75,7 +75,7 @@ enum class RiskReason {
 }
 
 /**
- * The risk of one app. [rule]: the rule that decided ("H1"…"M5"), null for [RiskLevel.LOW]. [reasons]: every
+ * The risk of one app. [rule]: the rule that decided ("P1", "H1"…"M5"), null for [RiskLevel.LOW]. [reasons]: every
  * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
  * ([RiskScorer.scoreApkFile], and [RiskScorer.scoreInstalled] when one could raise the level); they never count in
  * the score and are never in [reasons], so nothing claims them, and the result is never shown as complete.
@@ -117,6 +117,8 @@ object RiskScorer {
 
     private val RULES =
         listOf(
+            // Before H1: the only rule that lowers another. Never below medium, and only on facts that were read.
+            Rule("P1", RiskLevel.MEDIUM, listOf(PARENTAL_FROM_PLAY, ACCESSIBILITY_ACTIVE, OVERLAY, SMS)),
             Rule("H1", RiskLevel.HIGH, listOf(ACCESSIBILITY_ACTIVE, OVERLAY, SMS)),
             Rule("H2", RiskLevel.HIGH, listOf(DEVICE_ADMIN_ACTIVE, UNKNOWN_SOURCE)),
             Rule("H3", RiskLevel.HIGH, listOf(INSTALLS_APPS, HIDDEN_FROM_LAUNCHER, UNKNOWN_SOURCE)),

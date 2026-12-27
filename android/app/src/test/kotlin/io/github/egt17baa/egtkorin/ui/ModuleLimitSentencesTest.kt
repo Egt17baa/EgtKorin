@@ -32,6 +32,7 @@ class ModuleLimitSentences(
     val trackers: String,
     val alerts: String,
     val watching: String,
+    val notAlerted: String,
     val level: String,
     val profile: String,
     val filterTitle: String,
@@ -53,6 +54,10 @@ private val SPANISH =
         watching =
             "EgtKorin no reconoce todas las apps que sirven para vigilar a una persona. Si crees que alguien te " +
                 "vigila, no te fíes solo de lo que diga EgtKorin y pide ayuda desde otro dispositivo de confianza.",
+        notAlerted =
+            "EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las que se declaran de " +
+                "control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden " +
+                "hacer. Mírala de vez en cuando.",
         level = "El nivel de riesgo es una estimación de EgtKorin",
         profile = "EgtKorin solo cubre el usuario o perfil del móvil",
         filterTitle = "Lo que el filtro no cubre",
@@ -76,6 +81,10 @@ private val ENGLISH =
         watching =
             "EgtKorin does not recognise every app that can be used to watch a person. If you think someone is " +
                 "watching you, do not rely only on what EgtKorin says, and ask for help from another device you trust.",
+        notAlerted =
+            "EgtKorin does not alert you about every app that can be used to monitor, nor about every app that " +
+                "declares itself a parental control or monitoring app: some only appear in the list of apps, with " +
+                "what they can do. Look at it from time to time.",
         level = "The risk level is EgtKorin's estimate",
         profile = "EgtKorin only covers the phone user or profile",
         filterTitle = "What the filter does not cover",
@@ -111,7 +120,8 @@ abstract class ModuleLimitSentencesTest(
         rule.assertWhole(say.appsTitle)
         rule.assertWhole(say.alerts)
         rule.assertWhole(say.watching)
-        rule.assertReadNext(say.trackers, say.alerts, say.watching, say.profile)
+        rule.assertWhole(say.notAlerted)
+        rule.assertReadNext(say.trackers, say.alerts, say.watching, say.notAlerted, say.profile)
     }
 
     /** Beside the result too, where a person who is worried about it looks: after what the level is. */

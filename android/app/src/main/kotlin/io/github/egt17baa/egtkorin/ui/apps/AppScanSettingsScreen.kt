@@ -67,6 +67,11 @@ private fun AppScanLimits() {
         Text(stringResource(R.string.apps_limits_trackers), color = text, style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.apps_limits_alerts), color = text, style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.apps_limits_watching), color = text, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            stringResource(R.string.apps_limits_not_alerted),
+            color = text,
+            style = MaterialTheme.typography.bodyMedium,
+        )
         Text(stringResource(R.string.limits_profile), color = text, style = MaterialTheme.typography.bodyMedium)
     }
 }

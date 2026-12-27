@@ -138,6 +138,7 @@ class SafetyWarningScreenTest {
             R.string.apps_safety_other_ways,
             R.string.apps_safety_company,
             R.string.apps_safety_no_hurry,
+            R.string.apps_safety_anar,
             R.string.apps_safety_016,
             R.string.apps_safety_017,
             R.string.apps_safety_footer,

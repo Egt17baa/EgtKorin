@@ -760,5 +760,15 @@ class FalsePositiveControlDoc(unittest.TestCase):
         self.assertNotIn("lista mínima", text)
 
 
+class AppAlertLimitDoc(unittest.TestCase):
+    """The README says, in the words of the app, that not every app that can watch is alerted about."""
+
+    def test_readme_says_what_the_limits_of_the_app_say(self):
+        strings = ROOT / "android/app/src/main/res/values-es/strings.xml"
+        sentence = re.search(r'name="apps_limits_not_alerted">([^<]+)<', strings.read_text(encoding="utf-8"))
+        self.assertIsNotNone(sentence)
+        self.assertIn(sentence.group(1), flat(README.read_text(encoding="utf-8")))
+
+
 if __name__ == "__main__":
     unittest.main()

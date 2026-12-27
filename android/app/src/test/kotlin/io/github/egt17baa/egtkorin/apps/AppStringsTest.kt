@@ -474,6 +474,11 @@ private val SAFETY_WARNING =
                 "No tienes que decidirlo ahora.",
                 "You do not have to decide now.",
             ),
+        "apps_safety_anar" to
+            Pair(
+                "En España, si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial.",
+                "In Spain, if you are under 18: ANAR, 900 20 20 10. Free and confidential.",
+            ),
         "apps_safety_016" to
             Pair(
                 "En España, 016: violencia contra las mujeres. Gratuito y confidencial, 24 horas por " +
@@ -490,10 +495,10 @@ private val SAFETY_WARNING =
             ),
         "apps_safety_footer" to
             Pair(
-                "El 016, su WhatsApp y el 017 son servicios de España. Las llamadas y los mensajes " +
+                "El 016, su WhatsApp, el 017 y ANAR son servicios de España. Las llamadas y los mensajes " +
                     "pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.",
-                "016, its WhatsApp number and 017 are Spanish services. Calls and messages may stay " +
-                    "on the phone you use to make them: if you can, use another one.",
+                "016, its WhatsApp number, 017 and ANAR are Spanish services. Calls and messages may " +
+                    "stay on the phone you use to make them: if you can, use another one.",
             ),
         "apps_safety_keep" to
             Pair(

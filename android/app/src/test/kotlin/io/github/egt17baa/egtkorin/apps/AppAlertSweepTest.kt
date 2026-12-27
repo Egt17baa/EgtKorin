@@ -138,6 +138,48 @@ internal class AppAlertSweepTest : AppAlertFixture() {
             assertEquals("not posted again", 2, shade.posts.size)
         }
 
+    /** The stored row of [name] scored again from [facts], as a pass does; its alert is left to the sweep. */
+    private fun scoredAgain(
+        name: String,
+        facts: AppFacts,
+    ) {
+        val row = results.rows.getValue(name)
+        store((rescored(row, facts.copy(summary = appFacts(name).summary)) as Rescored.Changed).row)
+    }
+
+    @Test
+    fun the_alert_of_a_declared_parental_control_goes_with_the_next_sweep() =
+        runTest {
+            store(high(APP), high(OTHER))
+            process().sweeper.sweep(SweepReason.APP_START)
+            assertEquals(2, alerts().size)
+            val screenAndSms = setOf(SensitivePermission.READ_SMS)
+            val parental = facts(accessibilityEnabled = true, overlayAllowed = true, granted = screenAndSms)
+            scoredAgain(APP, parental.copy(monitoring = MonitoringMark.CHILD, fromGooglePlay = true))
+            scoredAgain(OTHER, parental)
+
+            process().sweeper.sweep(SweepReason.APP_START)
+
+            assertEquals(AppVerdict.MEDIUM to null, results.rows.getValue(APP).run { verdict to alertedKind })
+            assertEquals("the other stays", OTHER, AppAlertTags(context).packageOf(alerts().single().tag))
+            assertEquals("not posted again", 2, shade.posts.size)
+        }
+
+    @Test
+    fun an_app_whose_risk_becomes_high_gets_an_alert_with_the_next_sweep_and_only_one() =
+        runTest {
+            store(high(APP).copy(verdict = AppVerdict.LOW))
+            process().sweeper.sweep(SweepReason.APP_START)
+            assertTrue(alerts().isEmpty())
+            val keyboard = facts(keyboardSelected = true, hiddenFromLauncher = true, origin = InstallOrigin.UNKNOWN)
+            scoredAgain(APP, keyboard)
+
+            repeat(2) { process().sweeper.sweep(SweepReason.APP_START) }
+
+            assertEquals(APP, AppAlertTags(context).packageOf(alerts().single().tag))
+            assertEquals(1, shade.posts.size)
+        }
+
     /** The app was trusted between the decision to alert and the alert, which was listed late: there is no mark. */
     @Test
     fun an_alert_posted_just_after_its_app_was_trusted_goes_with_the_next_sweep() =

@@ -61,6 +61,10 @@ tienda instaló cada app. Esa comprobación tiene límites:
   señales, como la accesibilidad activa. La coincidencia con malware conocido **no depende** del
   origen.
 
+**De qué apps avisa EgtKorin.** EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las
+que se declaran de control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden
+hacer. Mírala de vez en cuando.
+
 ## Privacidad
 
 EgtKorin analiza en tu móvil y su titular no recibe ningún dato tuyo: la app no envía fuera del móvil ningún
