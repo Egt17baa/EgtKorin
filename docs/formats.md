@@ -1906,7 +1906,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     se comprueba y no se usa; las demás se ignoran; una línea `source` mal formada o un
     `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
-    es un cambio revisado. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
+    es un cambio revisado. Una fuente que el manifiesto anterior **no** nombra (por su `url` y su nombre) estaba
+    retenida, o lo estaba su tipo: al volver se compara con el recuento que `--previous-counts` le conserva de antes
+    de la retención, con la misma proporción; sin ese recuento es nueva. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
     si falta uno de los dos, error 1): el flujo de publicación guarda el `build.out` de cada compilación
     publicada y lo pasa a la siguiente. Falla con 2 un fichero cuya primera línea no es
     `manifest-sha256 <hex>` o cuyo hash no es el de los bytes del fichero de `--previous` (un `build.out`
@@ -2190,7 +2192,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   anterior solo se compara con el tope, y la salida lo dice (`growth-baseline partial <grupo>`). Una fuente **retenida** (por cualquier motivo) conserva su base
   anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
   entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
-  (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente.
+  (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente, y al volver se compara con ese recuento («Límites por fuente»).
 - **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73). Una línea
   de `data/falsos-positivos.txt` vale contra **toda** fuente, presente o futura, y **no caduca**. Si una fuente de
   peligro de la compilación (no retenida) que **no** está en el cuarto campo de la línea lista su nombre —una

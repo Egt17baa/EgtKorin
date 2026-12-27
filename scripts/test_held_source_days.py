@@ -229,5 +229,55 @@ class HeldSource(Days):
         self.assertEqual(self.kept()["hashes"]["entries"], 99)
 
 
+class ReturningSource(Days):
+    """A source that comes back is compared with the count kept from before the hold, not with nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)))
+        self.ok()
+
+    def test_after_a_hold_for_permission(self):
+        for _ in range(2):
+            self.ok("grande:licence")
+        self.ch.download("grande", hashes((0, 29)))
+        self.assertIn("source grande shrank from 60 to 29 valid entries (below --source-min-ratio 0.5)",
+                      self.refused())
+        self.ch.download("grande", hashes((0, 30)))
+        self.ok()
+        self.assertEqual(self.ch.entries("hashes"), 70)
+
+    def test_after_its_whole_kind_was_withheld(self):
+        for _ in range(2):
+            self.assertEqual(self.ok("grande:licence", "chica:licence")["withheld"], ["hashes"])
+        self.ch.download("chica", hashes((60, 79)))
+        self.assertIn("source chica shrank from 40 to 19", self.refused())
+        self.ch.download("chica", hashes((60, 80)))
+        self.ok()
+
+    def test_after_a_hold_for_growth_it_is_not_compared_with_the_grown_count(self):
+        self.ch.source("subida", "ads", "domains", names("anuncio", 40),
+                       growth_alarm={"group": "subida", "max_entries": 5000, "max_growth": 0.5})
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ok()
+        self.ch.download("subida", names("anuncio", 400))
+        for _ in range(2):
+            self.ok()
+            self.assertIn("held subida\n", self.ch.res.stdout)
+        self.ch.download("subida", names("anuncio", 39))
+        self.ok()
+        self.assertEqual(self.ch.entries("ads"), 99)
+        self.ch.download("subida", names("anuncio", 19))
+        self.assertIn("source subida shrank from 39 to 19", self.refused())
+
+    def test_a_source_with_no_kept_count_is_new(self):
+        self.ok("grande:licence")
+        self.ch.source("otra", "hashes", "hashes", hashes((200, 201)))
+        self.ok("grande:licence", "otra:licence")
+        self.assertNotIn("held-baseline otra", self.ch.res.stdout)
+        self.ok("grande:licence")
+
+
 if __name__ == "__main__":
     unittest.main()

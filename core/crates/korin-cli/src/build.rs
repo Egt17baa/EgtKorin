@@ -3227,9 +3227,39 @@ fn check_previous_sources_cover(
     Ok(())
 }
 
-/// CI audit I1: every source of the previous build keeps at least
-/// `min_ratio` of its valid entries. A source new since then is not
-/// compared; one removed from `sources.json` is a reviewed change.
+/// The count each source is compared with ([`check_previous_sources`]): its line of the previous
+/// build when the previous manifest names it, with its URL and name. One it does not name was held
+/// (or its kind withheld), so it has no line or one with the count that made it be held: it is
+/// compared with the count kept from before (`counts`), and without one it is new.
+fn source_baselines(
+    lines: &HashMap<String, usize>,
+    manifest: &Manifest,
+    specs: &[SourceSpec],
+    counts: Option<&HashMap<String, usize>>,
+) -> HashMap<String, usize> {
+    let Some(counts) = counts else {
+        return lines.clone();
+    };
+    let named: HashSet<(&str, &str)> = manifest
+        .lists
+        .iter()
+        .flat_map(|l| &l.sources)
+        .map(|i| (i.url.as_str(), i.name.as_str()))
+        .collect();
+    specs
+        .iter()
+        .filter_map(|s| {
+            let line = lines
+                .get(&s.id)
+                .filter(|_| named.contains(&(s.url.as_str(), s.name.as_str())));
+            Some((s.id.clone(), *line.or_else(|| counts.get(&s.id))?))
+        })
+        .collect()
+}
+
+/// CI audit I1: every source keeps at least `min_ratio` of its valid entries of before
+/// ([`source_baselines`]). A new source is not compared; one removed from `sources.json` is a
+/// reviewed change.
 fn check_previous_sources(
     previous: &HashMap<String, usize>,
     reports: &[SourceReport],
@@ -3652,23 +3682,22 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &a.holds,
         a.generated_at.get(..10).unwrap_or_default(),
     )?;
-    if let Some(prev) = &previous_build {
+    let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
+    let previous_entries = previous_counts.as_ref().map(|c| &c.entries);
+    if let (Some(prev), Some(manifest)) = (&previous_build, &previous) {
         if prev.is_empty() {
             return Err(BuildError::Safety(
                 "--previous-sources has no source lines: refusing to build without the per-source check"
                     .into(),
             ));
         }
-        if let Some(manifest) = &previous {
-            check_previous_sources_cover(prev, manifest, &sources.sources)?;
-        }
-        check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
+        check_previous_sources_cover(prev, manifest, &sources.sources)?;
+        let baselines = source_baselines(prev, manifest, &sources.sources, previous_entries);
+        check_previous_sources(&baselines, &source_reports, a.bounds.min_ratio)?;
     }
     // Holds: `--hold`, then the growth alarm, then the control's own alarms.
     let mut holds = a.holds.clone();
     let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
-    let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
-    let previous_entries = previous_counts.as_ref().map(|c| &c.entries);
     let (growth, partial_groups) =
         growth_holds(&sources.sources, &source_reports, previous_entries);
     for (id, reason) in growth {
