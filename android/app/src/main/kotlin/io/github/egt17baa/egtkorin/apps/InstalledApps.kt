@@ -302,7 +302,10 @@ private fun missingPermission(e: Exception): String =
 
 private const val APP_OPS_STATS = "UPDATE_APP_OPS_STATS"
 
-/** One contained read: any failure is logged and gives null ("unknown"). */
+/**
+ * One contained read: any failure is logged and gives null ("unknown"). So does running out of memory, which is not an
+ * exception: an app chooses how long some of its texts are, and one of them must not end the read of all the others.
+ */
 @Suppress("TooGenericExceptionCaught") // Any failure of one read is logged and gives "unknown" (null).
 private inline fun <T> read(
     what: String,
@@ -312,6 +315,9 @@ private inline fun <T> read(
         block()
     } catch (e: Exception) {
         safeLog("installed apps: $what unreadable${missingPermission(e)}", e)
+        null
+    } catch (e: OutOfMemoryError) {
+        safeLog("installed apps: $what does not fit in memory", e)
         null
     }
 

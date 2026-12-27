@@ -57,6 +57,7 @@ class ChosenAppsTest {
         Choices.keyboard = null
         Choices.autofill = null
         Choices.failing = null
+        Choices.failure = Choices.noAccess
         ShadowTelephony.ShadowSms.setDefaultSmsPackage(null)
     }
 
@@ -94,8 +95,12 @@ class ChosenAppsTest {
     }
 
     private fun PackageInfo.mark(value: String) {
+        applicationInfo!!.publicSourceDir = plainApk
         applicationInfo!!.metaData = Bundle().apply { putString("isMonitoringTool", value) }
     }
+
+    /** Of the app [NAME], which declares nothing in its manifest. */
+    private val plainApk by lazy { CompiledManifests.apk(folder.newFile(), CompiledManifests.bytes("plain")) }
 
     private fun facts(name: String): AppFacts = checkNotNull(apps.facts(name, apps.capabilities()))
 
@@ -168,16 +173,14 @@ class ChosenAppsTest {
                 "Child_Monitoring" to MonitoringMark.OTHER,
                 "child_monitoring " to MonitoringMark.OTHER,
             )
-        marks.entries.forEachIndexed { i, (text, mark) ->
-            install("com.example.m$i") { mark(text) }
-            assertEquals(text, mark, facts("com.example.m$i").monitoring)
+        for ((text, mark) in marks) {
+            install(NAME) { mark(text) }
+            assertEquals(text, mark, facts(NAME).monitoring)
         }
         install("com.example.flag") {
             applicationInfo!!.metaData = Bundle().apply { putBoolean("isMonitoringTool", true) }
         }
         assertEquals("not a text", MonitoringMark.OTHER, facts("com.example.flag").monitoring)
-        val name = CompiledManifests.NAME
-        val apk = CompiledManifests.apk(folder.newFile(), CompiledManifests.bytes("plain"))
         val absent =
             mapOf(
                 "another key" to Bundle().apply { putString("com.example.key", "child_monitoring") },
@@ -185,11 +188,11 @@ class ChosenAppsTest {
                 "no metadata" to null,
             )
         for ((case, metaData) in absent) {
-            install(name) {
-                applicationInfo!!.publicSourceDir = apk
+            install(NAME) {
+                applicationInfo!!.publicSourceDir = plainApk
                 applicationInfo!!.metaData = metaData
             }
-            assertEquals(case, MonitoringMark.NONE, facts(name).monitoring)
+            assertEquals(case, MonitoringMark.NONE, facts(NAME).monitoring)
         }
     }
 
@@ -285,6 +288,34 @@ class ChosenAppsTest {
         assertEquals(whole, facts(NAME))
     }
 
+    /** Not an exception: uncaught, it would take with it every fact of the app, and the rest of the pass. */
+    @Test
+    @Config(shadows = [LabelInResources::class])
+    fun a_read_that_runs_out_of_memory_loses_that_fact_alone() {
+        install(NAME) {
+            mark("child_monitoring")
+            applicationInfo!!.nonLocalizedLabel = null
+            applicationInfo!!.labelRes = 1
+        }
+        ShadowTelephony.ShadowSms.setDefaultSmsPackage(NAME)
+        Choices.keyboard = NAME
+        val whole = facts(NAME)
+        assertEquals(MonitoringMark.CHILD, whole.monitoring)
+        assertEquals("Label", whole.label)
+
+        fun failing(what: String): AppFacts {
+            Choices.failing = what
+            return facts(NAME).also { Choices.failing = null }
+        }
+        Choices.failure = { OutOfMemoryError("no memory") }
+        assertEquals(whole.copy(defaultSmsApp = null), failing("sms"))
+        assertEquals(whole.copy(keyboardSelected = null), failing("keyboard"))
+        val info = checkNotNull(pm.getInternalMutablePackageInfo(NAME).applicationInfo)
+        assertEquals("the label", whole.copy(label = NAME), failing("label"))
+        info.metaData = Bundle().apply { putSerializable("isMonitoringTool", Unreadable()) }
+        assertEquals("the mark", whole.copy(monitoring = null), facts(NAME))
+    }
+
     @Test
     fun pair_values_of_an_app_that_is_gone_are_unknown() {
         assertNull(apps.pairValues("com.example.gone"))
@@ -293,7 +324,7 @@ class ChosenAppsTest {
     }
 
     private companion object {
-        const val NAME = "com.example.app"
+        const val NAME = CompiledManifests.NAME
         const val OTHER = "com.example.other"
         const val PLAY = "com.android.vending"
         const val MAKER = "com.sec.android.app.samsungapps"
@@ -308,18 +339,34 @@ private object Choices {
     var autofill: String? = null
     var failing: String? = null
 
+    val noAccess: () -> Throwable = { SecurityException("no access") }
+    var failure = noAccess
+
     fun refuse(what: String) {
-        if (failing == what) throw SecurityException("no access")
+        if (failing == what) throw failure()
     }
 }
 
 /** A value whose text cannot be had. */
 private class Unreadable : Serializable {
     @Suppress("ExceptionRaisedInUnexpectedLocation") // The failing read is the point.
-    override fun toString(): String = error("unreadable")
+    override fun toString(): String = throw Choices.failure()
 
     private companion object {
         const val serialVersionUID = 1L
+    }
+}
+
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class LabelInResources : RealAppResources() {
+    @Implementation
+    override fun getText(
+        packageName: String,
+        resource: Int,
+        app: ApplicationInfo?,
+    ): CharSequence {
+        Choices.refuse("label")
+        return "Label"
     }
 }
 
