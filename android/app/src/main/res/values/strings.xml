@@ -614,9 +614,9 @@
     <string name="apps_capability_unknown_accessibility">EgtKorin could not read whether this app\'s accessibility service is switched on.</string>
     <string name="apps_capability_unknown_notification_access">EgtKorin could not read whether this app has access to your notifications switched on.</string>
     <string name="apps_capability_unknown_device_admin">EgtKorin could not read whether this app is a device admin app.</string>
-    <string name="apps_capability_unknown_sms_app">EgtKorin could not read whether this app is your SMS app.</string>
-    <string name="apps_capability_unknown_keyboard">EgtKorin could not read whether this app is the keyboard you use.</string>
-    <string name="apps_capability_unknown_autofill">EgtKorin could not read whether this app is the autofill service you use.</string>
+    <string name="apps_capability_unknown_sms_app">Could not check whether it is your SMS app.</string>
+    <string name="apps_capability_unknown_keyboard">Could not check whether it is your keyboard.</string>
+    <string name="apps_capability_unknown_autofill">Could not check whether it is your autofill service.</string>
     <string name="apps_tracker_step_stopped">The tracker analysis has stopped. It will be tried again on the next pass.</string>
     <!-- Plan 5c Task 21b: the camera texts, byte for byte as counsel read them (docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, Annex A). -->
     <string name="check_qr_scan">Scan QR code</string>

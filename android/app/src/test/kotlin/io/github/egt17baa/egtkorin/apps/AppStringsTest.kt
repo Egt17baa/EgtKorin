@@ -148,6 +148,21 @@ class AppStringsTest {
         }
     }
 
+    @Test
+    fun the_texts_of_a_choice_not_read_are_the_approved_ones() {
+        val whether =
+            mapOf(
+                "sms_app" to ("your SMS app" to "tu app de SMS"),
+                "keyboard" to ("your keyboard" to "tu teclado"),
+                "autofill" to ("your autofill service" to "tu servicio de autorrelleno"),
+            )
+        for ((name, texts) in whether) {
+            val key = "apps_capability_unknown_$name"
+            assertEquals("Could not check whether it is ${texts.first}.", appsStrings("values")[key])
+            assertEquals("No se pudo comprobar si es ${texts.second}.", appsStrings("values-es")[key])
+        }
+    }
+
     /** An app alert may be read by whoever can read notifications: no text of one says what was found. */
     @Test
     fun alert_texts_are_neutral() {

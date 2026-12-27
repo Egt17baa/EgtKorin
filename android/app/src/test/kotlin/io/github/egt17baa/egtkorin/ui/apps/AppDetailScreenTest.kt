@@ -642,9 +642,9 @@ class AppDetailScreenTest {
     fun `unknown_capability_shows_could_not_read_line - the SMS app, the keyboard and the autofill service`() {
         show(scanRow(pkg), unknown = listOf(AppCapability.SMS_APP, AppCapability.KEYBOARD, AppCapability.AUTOFILL))
 
-        text("EgtKorin no pudo leer si esta app es tu app de SMS.")
-        text("EgtKorin no pudo leer si esta app es el teclado que usas.")
-        text("EgtKorin no pudo leer si esta app es el servicio de autorrelleno que usas.")
+        text("No se pudo comprobar si es tu app de SMS.")
+        text("No se pudo comprobar si es tu teclado.")
+        text("No se pudo comprobar si es tu servicio de autorrelleno.")
         absent(UNKNOWN_ACCESSIBILITY)
     }
 

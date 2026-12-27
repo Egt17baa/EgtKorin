@@ -624,9 +624,9 @@
     <string name="apps_capability_unknown_accessibility">EgtKorin no pudo leer si el servicio de accesibilidad de esta app está activado.</string>
     <string name="apps_capability_unknown_notification_access">EgtKorin no pudo leer si esta app tiene activado el acceso a tus notificaciones.</string>
     <string name="apps_capability_unknown_device_admin">EgtKorin no pudo leer si esta app es administradora del dispositivo.</string>
-    <string name="apps_capability_unknown_sms_app">EgtKorin no pudo leer si esta app es tu app de SMS.</string>
-    <string name="apps_capability_unknown_keyboard">EgtKorin no pudo leer si esta app es el teclado que usas.</string>
-    <string name="apps_capability_unknown_autofill">EgtKorin no pudo leer si esta app es el servicio de autorrelleno que usas.</string>
+    <string name="apps_capability_unknown_sms_app">No se pudo comprobar si es tu app de SMS.</string>
+    <string name="apps_capability_unknown_keyboard">No se pudo comprobar si es tu teclado.</string>
+    <string name="apps_capability_unknown_autofill">No se pudo comprobar si es tu servicio de autorrelleno.</string>
     <string name="apps_tracker_step_stopped">El análisis de rastreadores se ha parado. Se volverá a intentar en la siguiente pasada.</string>
     <!-- Plan 5c Task 21b: the camera texts, byte for byte as counsel read them (docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md, Annex A). -->
     <string name="check_qr_scan">Escanear QR</string>
