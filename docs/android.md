@@ -1507,8 +1507,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   la pestaña Apps cambia según la respuesta.
 - **«Ver detalles» de un aviso** → abre la ficha de esa app (el aviso ya no tiene «Desinstalar», Tarea 29). En la
   ficha, «Desinstalar» → «Antes de eliminar»; «Mantener por ahora» no hace nada y «Desinstalar de todos
-  modos» abre el diálogo del sistema (con riesgo bajo y análisis completo, el diálogo del sistema sale ya); tras
-  desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
+  modos» abre el diálogo del sistema (con riesgo bajo, análisis completo e instalada por una tienda
+  conocida, el diálogo del sistema sale ya); tras desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
   una versión anterior, con su «Desinstalar», solo abre la ficha.
 - **Aviso de B estando en la ficha de A:** tocar el aviso de otra app → se abre la ficha de B, sin una segunda
   `MainActivity` (Atrás no vuelve a otra copia de la app).
@@ -1803,9 +1803,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     anota `lastFullReconcileMs`. Las apps instaladas se recorren en orden al azar (`shuffled`, `SecureRandom`), otro en
     cada pasada: la notificación del análisis dice por cuál va («N de M») y cada aviso sale mientras se analiza su app,
     así que con un orden conocido se sabría de cuál es. Nada depende del orden: una pasada cortada sigue por las filas
-    guardadas, y ningún aviso se retrasa. Hay una sola cuenta de progreso por `reconcile()`: tras la pasada se publica N de N (N
-    = apps de la pasada) y la repuntuación final no publica progreso por fila, así que la cuenta nunca retrocede; la
-    cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí solo informa fila a fila, como
+    guardadas, y ningún aviso se retrasa. `rematchHashes()` y `rescore(names)` barajan igual sus filas, porque una pasada
+    que espera enseña esa cuenta en su notificación. Hay una sola cuenta de progreso por `reconcile()`:
+    tras la pasada se publica N de N (N = apps de la pasada) y la repuntuación final no publica progreso por fila, así que
+    la cuenta nunca retrocede; la cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí solo informa fila a fila, como
     siempre.
   - **Avisos**: tras cada escritura, `AppAlertSink.publish(fila, confianza)` y, según lo que devuelve, la marca
     `alertedKind` (Plan 5b, tarea 5: ver «Avisos decididos desde lo guardado y barrido» en «Antimalware de archivos
@@ -1960,26 +1961,36 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Almacenamiento lleno o ilegible**. El aviso sale igual y el registro queda en memoria (`AlertStore`): en ese
     proceso todo sigue igual. Si además el proceso muere, no se sabe de qué app es cada aviso que quede, y si la marca de
     la fila (`alertedKind`) tampoco se pudo escribir, no consta que se avisó. Entonces, en cada barrido:
-    - Antes de publicar (`AppAlerts.adoptStrays`), una app que merece aviso y no tiene marca ni etiqueta se queda con uno
-      de los avisos a la vista sin dueño, y no se publica otro: todos dicen lo mismo. Solo se reparten los que sobran
-      tras contar uno por cada app con marca y sin etiqueta, porque pueden ser los suyos. Si los que quedan también
-      podrían ser de la app, su aviso se publica en silencio: antes dos veces que ninguna. En el arranque siguiente ya
-      hay uno para cada una y no se publica más.
+    - Antes de publicar (`AppAlerts.adoptStrays`), una app que merece aviso y no tiene marca ni aviso suyo a la vista se
+      queda con uno de los avisos a la vista sin dueño, y no se publica otro: todos dicen lo mismo. Solo se reparten los
+      que sobran tras contar uno por cada app con marca y sin aviso conocido a la vista, porque pueden ser los suyos. Si
+      los que quedan también podrían ser de la app, su aviso se publica en silencio: antes dos veces que ninguna. En el
+      arranque siguiente ya hay uno para cada una y no se publica más. Esa duda vale solo para ese barrido, acabe como
+      acabe (`sweepEnded`): un aviso posterior suena.
     - Al terminar (`AppAlerts.trimStrays`) quedan, como mucho, tantos avisos sin dueño como apps con marca, con aviso
-      vigente y sin etiqueta: al quitar la última de esas apps, o confiar en ella, se retiran todos.
+      vigente y sin uno conocido a la vista: al quitar la última de esas apps, o confiar en ella, se retiran todos.
+    - Una etiqueta guardada puede ser de un aviso más viejo: el disco se llenó, la app pasó de riesgo alto a malware
+      conocido y solo la marca llegó a escribirse. Si ese aviso viejo ya no está a la vista, la app cuenta como si no
+      tuviera etiqueta; así el aviso nuevo ni se retira ni se da a otra app. A cambio, si queda algún aviso sin dueño, una
+      app cuyo aviso descartó el usuario también cuenta, y puede quedar a la vista un aviso de más, que no suena.
 
     Tocar un aviso sin dueño solo abre EgtKorin; uno repartido abre la ficha de la app que se lo quedó. Límite: si no se
     puede escribir nada, tampoco consta que el usuario descartó un aviso (o que Android lo quitó al reiniciar), y ese
     aviso vuelve a salir en el arranque siguiente.
+  - **Avisos que ya no se merecen**. Cada barrido retira también los avisos a la vista de una app que ya no merece
+    ninguno, aunque su fila no tenga marca (no se pudo escribir, o se confió en la app justo antes de que saliera el
+    aviso). Nunca el de una app que lo merece, ni uno publicado mientras el barrido leía las filas: ese lo mira el
+    siguiente.
   - **Avisos de una versión anterior**. `AppAlerts.replaceOld` cambia cada uno, en silencio, por uno neutro con
     identificadores nuevos, y retira el viejo solo cuando el sistema ya lista el nuevo. Si no lo lista (Android lo
     descartó por su límite de avisos), el viejo se queda y se prueba otra vez en la llamada siguiente: al arrancar la
     app, también con el antivirus de apps apagado; antes de tocar cualquier aviso; en cada barrido y en cada recuento
-    del resumen.
+    del resumen. Primero salen todos los nuevos, en orden al azar, y después se van los viejos: no se ve cuál cambia a
+    cuál. Uno retirado no vuelve, aunque el sistema aún lo liste.
   - **Un aviso nuevo de una app que ya tiene otro a la vista** (por ejemplo, un riesgo alto que pasa a malware conocido)
     sale con una etiqueta nueva, porque Android no hace sonar el que se publica encima de otro. El anterior se retira
-    cuando el nuevo ya está a la vista, o el usuario lo ha visto; hasta entonces se queda, y la app cuenta una sola
-    vez al publicar. La etiqueta anterior se guarda con la nueva: si el proceso muere entre las dos cosas, el
+    cuando el nuevo ya está a la vista, o consta que el usuario lo ha visto; hasta entonces se queda, y la app cuenta una
+    sola vez al publicar. La etiqueta anterior se guarda con la nueva: si el proceso muere entre las dos cosas, el
     barrido siguiente retira la que sobra.
   - **De uno en uno**. Publicar, retirar, cambiar y contar pasan por un único cerrojo del proceso
     (`AppAlerts.LOCK`). Se toma siempre después de `AlertSweeper.exclusive`, y dentro nada suspende ni espera a ese otro,
@@ -2022,7 +2033,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     acaba de publicar o de retirar se cuenta por lo hecho, no por la lista (que puede no reflejarlo aún). Menos de dos ⇒
     se cancela. Además se vuelve a contar 0,3, 1 y 3 s después del último cambio, y nunca más veces
     (`AppAlerts.recountSoon`): también tras cada barrido, haya cambiado algo o no, y cuando el usuario descarta un aviso o
-    lo abre, aunque no se sepa de qué app es o la actividad se cierre al momento. Si la lista no se puede leer, se registra
+    lo abre, aunque no se sepa de qué app es o la actividad se cierre al momento. La difusión de un descarte acaba con el
+    primer recuento (Android entrega las de la app de una en una, y al borrar muchos avisos el último esperaría a los
+    demás); los otros dos siguen en el proceso. Si la lista no se puede leer, se registra
     y no cambia nada. Coste aceptado: en una ejecución con varios avisos en el mismo minuto solo suena uno, también si otro
     es de malware conocido.
   - **Confirmar que se vio** (revisiones andc N1 y m1–m5). Android puede quitar un aviso sin decírselo a la app: por
@@ -2122,11 +2135,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     sigue quien pulsa «Desinstalar de todos modos» o «Abrir ajustes de todos modos»; «Mantener por ahora», Atrás o girar el
     móvil no abren nada. Los botones de administradora y de accesibilidad avisan siempre; «Desinstalar» y «Abrir ajustes de
     la app», siempre menos con riesgo bajo, análisis completo y todo lo que lo sostiene leído y de ahora (`knownLow`):
-    módulo activado; app, versión y accesos iguales a los analizados; instalador, icono y permisos leídos; y comparada
-    con la lista de malware instalada, que no está anticuada. Ahí el enlace «¿Te preocupa quién
+    módulo activado; instalada por una tienda conocida; app, versión y accesos iguales a los analizados; icono y permisos
+    leídos; y comparada con la lista de malware instalada, que no está anticuada. Una app de fuera de una tienda conocida,
+    o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto se piden otra vez los datos (al volver a
+    la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no avisa, el enlace «¿Te preocupa quién
     puso esta app?» abre el mismo texto (`warnsBefore`). El botón que sigue adelante no hace nada en los primeros 600 ms,
     para que un doble toque no se salte el aviso. El aviso se queda abierto si llegan datos nuevos de la app, y se cierra
-    si la ficha pasa a otra o si la app ya no está. El texto se desplaza cuando no cabe, con los botones a la vista.
+    si la ficha pasa a otra o si la app ya no está. Si Android cierra el proceso con el aviso abierto, vuelve al
+    leerse la app, también si la primera lectura falla. El texto se desplaza cuando no cabe, con los botones a la vista.
     El diálogo rechaza los toques tapados (CRY-020). Los nombres de los archivos que coinciden con
     malware conocido se muestran limpios como la etiqueta de la app (`AlertPolicy.label`: una línea, 40 caracteres como
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
