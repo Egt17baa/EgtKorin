@@ -13,7 +13,8 @@ import java.util.IdentityHashMap
  * a throwable reaches the device's log (`scripts/test_log_without_exception_text.py`): of [e], its causes and its
  * suppressed ones it writes their classes, a number or a constant of ours and the lines of their stacks, never their
  * text, which may hold a path, a file's name or what another app wrote (that of a `java.nio.file` exception is the
- * whole path). [message] is the caller's own words, with none of those in it.
+ * whole path). Nor that a report about an app was asked for: the lines and the names of [REPORT] are left out. [message]
+ * is the caller's own words, with none of those in it.
  */
 internal fun safeLog(
     message: String,
@@ -44,7 +45,7 @@ private class Unworded(
         ): Unworded? {
             if (seen.size >= MAX_THROWABLES || !seen.add(e)) return null
             val unworded = Unworded(kindOf(e), e.cause?.let { of(it, seen) })
-            unworded.stackTrace = e.stackTrace
+            unworded.stackTrace = e.stackTrace.filterNot { it.className.startsWith(REPORT) }.toTypedArray()
             e.suppressed.forEach { s -> of(s, seen)?.let(unworded::addSuppressed) }
             return unworded
         }
@@ -61,7 +62,13 @@ private fun kindOf(e: Throwable): String {
             is KorinException -> e.kind.name
             else -> null
         }
-    return e.javaClass.name + known?.let { "($it)" }.orEmpty()
+    return nameOf(e) + known?.let { "($it)" }.orEmpty()
 }
 
+/** Its class; of one of [REPORT], the first that it extends and is not. */
+private fun nameOf(e: Throwable): String =
+    generateSequence<Class<*>>(e.javaClass) { it.superclass }.map { it.name }.first { !it.startsWith(REPORT) }
+
+/** The package of the reports. */
+private const val REPORT = "io.github.egt17baa.egtkorin.report."
 private const val MAX_THROWABLES = 16

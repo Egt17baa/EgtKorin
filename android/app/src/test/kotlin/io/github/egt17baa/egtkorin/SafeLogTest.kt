@@ -8,6 +8,8 @@ import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.files.FsFailure
 import io.github.egt17baa.egtkorin.files.QuarantineFsException
+import io.github.egt17baa.egtkorin.report.FailureForTests
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -96,6 +98,37 @@ class SafeLogTest {
         assertUnnamed(a, "java.io.IOException", "java.lang.IllegalStateException")
         val long = (1..5_000).fold<Int, Throwable>(IOException(NAME)) { cause, _ -> IOException(NAME, cause) }
         assertUnnamed(long, "java.io.IOException")
+    }
+
+    /** That a report was asked for is said nowhere: the lines of its package are left out, and only those. */
+    @Test
+    fun the_lines_of_the_report_are_left_out() {
+        fun <T : Throwable> T.at(vararg classes: String) =
+            apply {
+                stackTrace = classes.map { StackTraceElement(it, "step", "Made.kt", 7) }.toTypedArray()
+            }
+        val app = "io.github.egt17baa.egtkorin"
+        val deep = IOException().at("$app.report.Deep", "$app.files.DeepDoor")
+        val aside = IOException().at("$app.report.Aside\$Inner", "$app.files.AsideDoor")
+        val e =
+            IllegalStateException(deep)
+                .at("$app.files.Door", "$app.report.First", "$app.reports.Kept", "a.report.B")
+        e.addSuppressed(aside)
+        val text = logged(e)
+        assertFalse(text, "$app.report." in text)
+        val kept = listOf("$app.files.Door", "$app.reports.Kept", "a.report.B", "$app.files.DeepDoor")
+        for (line in kept + "$app.files.AsideDoor") assertTrue("$line in $text", "at $line.step(Made.kt:7)" in text)
+        assertEquals("what was thrown is as it was", 4, e.stackTrace.size)
+    }
+
+    /** One of that package is given the name of what it is a kind of. */
+    @Test
+    fun an_exception_of_the_report_is_not_named() {
+        val own = FailureForTests()
+        val text = logged(IllegalStateException(own).apply { addSuppressed(own) })
+        assertFalse(text, "FailureForTests" in text || "egtkorin.report" in text)
+        assertTrue(text, "Caused by: java.io.IOException" in text)
+        assertTrue(text, "java.io.IOException" in logged(own).lines()[1])
     }
 
     @Test
