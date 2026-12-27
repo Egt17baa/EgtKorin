@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -96,6 +97,42 @@ class AppScannerQueueTest : AppScannerFixture() {
             )
             assertEquals(ScanStatus.COMPLETE, results.rows.getValue("b").status)
             assertEquals(now, cursor.state.value.lastFullReconcileMs)
+        }
+
+    /** What the progress counts does not say which app is being analysed, nor so which one an alert is about. */
+    @Test
+    fun a_full_pass_takes_the_installed_apps_in_random_order() =
+        runTest {
+            val names = (1..64).map { "a$it" }
+            names.forEach { apps.install(appFacts(it)) }
+            val scanner =
+                AppScanner(
+                    apps = apps,
+                    engine = engine,
+                    trackers = trackerStep,
+                    budgets = { AppBudget(clock = { 0 }) },
+                    results = results,
+                    trusted = trusted,
+                    settings = settings,
+                    cursor = cursor,
+                    root = root,
+                    hashesListAt = { 100 },
+                    alerts = recordingSink,
+                    clock = { now },
+                    selfPackage = SELF,
+                )
+            val passes =
+                (1..2).map {
+                    engine.scans.clear()
+                    scanner.scanAll(force = true)
+                    engine.scans.map { paths -> paths.single().substringAfter("/data/app/").substringBefore('/') }
+                }
+
+            for (pass in passes) {
+                assertEquals("every app, once", names.sorted(), pass.sorted())
+                assertNotEquals("not as Android lists them", names, pass)
+            }
+            assertNotEquals("another order each time", passes[0], passes[1])
         }
 
     @Test

@@ -363,6 +363,9 @@ abstract class AppScannerFixture {
             }
         }
 
+    /** The order of a full pass: as installed, so a test can say which app comes next (the app's own is random). */
+    internal var order: (List<AppSummary>) -> List<AppSummary> = { it }
+
     internal fun scanner(scope: TestScope? = null) =
         AppScanner(
             apps = apps,
@@ -384,6 +387,7 @@ abstract class AppScannerFixture {
             dispatcher = scope?.let { UnconfinedTestDispatcher(it.testScheduler) } ?: Dispatchers.IO,
             sweeper = sweeper,
             analyzerVersion = { analyzerVersion },
+            order = order,
         )
 
     @Suppress("LongParameterList") // Each test names only what it changes.

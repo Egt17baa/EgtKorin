@@ -1798,7 +1798,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto aceptado: si un dato
     deja de leerse, el nivel puede quedar uno por debajo hasta que la lectura se recupera; la ficha dice qué no se
     pudo leer. `reconcile()` termina con `rescore()` (salvo las apps que acaba de analizar) y
-    anota `lastFullReconcileMs`. Hay una sola cuenta de progreso por `reconcile()`: tras la pasada se publica N de N (N
+    anota `lastFullReconcileMs`. Las apps instaladas se recorren en orden al azar (`shuffled`, `SecureRandom`), otro en
+    cada pasada: la notificación del análisis dice por cuál va («N de M») y cada aviso sale mientras se analiza su app,
+    así que con un orden conocido se sabría de cuál es. Nada depende del orden: una pasada cortada sigue por las filas
+    guardadas, y ningún aviso se retrasa. Hay una sola cuenta de progreso por `reconcile()`: tras la pasada se publica N de N (N
     = apps de la pasada) y la repuntuación final no publica progreso por fila, así que la cuenta nunca retrocede; la
     cancelación se sigue comprobando antes de cada fila. `rescore(names)` llamado por sí solo informa fila a fila, como
     siempre.

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
 
 /**
  * Publishes the alert of every row the scanner writes, as [AlertPolicy.action] decides from the stored row (its
@@ -65,6 +66,9 @@ fun interface AppAlertSink {
         alerted: suspend () -> Set<String>,
     ) {}
 }
+
+/** [apps] in a random order: what a full pass's public count says does not tell which app it is at. */
+internal fun shuffled(apps: List<AppSummary>): List<AppSummary> = apps.shuffled(SecureRandom())
 
 /**
  * The app scan queue (spec Plan 5a §7): one serial, cancellable queue. Per app, in two steps with one [budgets] budget
@@ -123,6 +127,8 @@ class AppScanner(
     private val sweeper: AlertSweeper? = null,
     /** The engine's `ANALYZER_VERSION`; null when it cannot be read (no retry, nothing recorded). */
     private val analyzerVersion: () -> Int? = { null },
+    /** The order in which a full pass takes the installed apps. */
+    private val order: (List<AppSummary>) -> List<AppSummary> = ::shuffled,
 ) : AppScanQueue {
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
@@ -384,9 +390,13 @@ class AppScanner(
         val written: Int,
     )
 
-    /** Every installed app but this one; rows of apps no longer installed are deleted first. */
+    /**
+     * Every installed app but this one, in [order]; rows of apps no longer installed are deleted first. The scan's
+     * notification shows how many are done, and an alert goes out while its app is analysed: in a known order, whoever
+     * reads both could tell the app. Nothing depends on the order: a pass that was cut goes on from the stored rows.
+     */
     private suspend fun pass(batch: Batch): Pass {
-        val installed = apps.summaries().filter { it.packageName != selfPackage }
+        val installed = order(apps.summaries().filter { it.packageName != selfPackage })
         val stored = results.all().associateBy { it.packageName }
         val names = installed.mapTo(HashSet()) { it.packageName }
         delete(stored.keys.filter { it !in names })
