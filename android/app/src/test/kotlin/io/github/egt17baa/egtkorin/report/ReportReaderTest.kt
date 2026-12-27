@@ -223,6 +223,17 @@ class ReportReaderTest {
         }
     }
 
+    /** A system app counts as a store's although nobody looked at who installed it: that confirms nothing. */
+    @Test
+    fun the_installer_of_a_system_app_is_not_confirmed() {
+        val base = listOf(apk("base.apk", "one"))
+        apps.install(facts(base).copy(summary = appFacts(APP, paths = base, system = true).summary))
+        val data = read()!!
+        assertEquals(InstallOrigin.KNOWN_STORE, apps.installed.getValue(APP).origin)
+        assertEquals(Read.Value("com.android.vending"), data.installer)
+        assertFalse(data.installerConfirmed)
+    }
+
     /** A preinstalled app without installer: Android may have named none, or not have answered. */
     @Test
     fun a_system_app_without_installer_is_not_said_to_have_none() {

@@ -130,7 +130,8 @@ class ReportReader(
             firstInstall = readOrFailed(summary.firstInstallTime),
             lastUpdate = Read.Value(summary.lastUpdateTime),
             installer = installerOf(facts),
-            installerConfirmed = facts.origin == InstallOrigin.KNOWN_STORE,
+            // The origin of a system app is taken for known, whoever installed it.
+            installerConfirmed = facts.origin == InstallOrigin.KNOWN_STORE && !summary.system,
             granted = if (granted == null) Read.Failed else known(granted.dangerous, granted.unread),
             grantedUnread = granted?.unread.orEmpty(),
             active = known(on, unread),

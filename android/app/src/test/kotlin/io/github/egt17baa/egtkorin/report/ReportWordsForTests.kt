@@ -32,6 +32,9 @@ internal object ReportWordsForTests {
                     "“dangerous” (dan acceso a datos o funciones delicadas). Los demás no se indican. Que un " +
                     "permiso esté concedido no dice que la app lo haya usado.",
                 ReportLine.GRANTED to "Permiso concedido (según Android)",
+                ReportLine.GRANTED_CLASS_UNKNOWN to
+                    "(EgtKorin no ha podido saber de qué clase es; se indica por si Android lo clasifica como " +
+                    "“dangerous”)",
                 ReportLine.ACTIVE_SCOPE to
                     "Accesos especiales: solo se miran estos siete: accesibilidad, administradora del dispositivo, " +
                     "leer las notificaciones, mostrarse sobre otras apps, ser la app de SMS, ser el teclado y ser " +
@@ -40,6 +43,9 @@ internal object ReportWordsForTests {
                 ReportLine.ACTIVE to "Acceso especial activado (según Android)",
                 ReportLine.DECLARES_VPN to
                     "La app declara una función de VPN. Este informe no dice si está en marcha.",
+                ReportLine.NO_VPN to
+                    "EgtKorin ha mirado si la app declara una función de VPN y no la ha encontrado. Eso no " +
+                    "garantiza nada sobre la app.",
                 ReportLine.VPN_NOT_READ to "EgtKorin no ha podido leer si la app declara una función de VPN.",
                 ReportLine.LEVEL to "Nivel en EgtKorin, según su análisis del %1\$s",
                 ReportLine.LEVEL_OTHER_VERSION to
@@ -99,6 +105,9 @@ internal object ReportWordsForTests {
                     "classes as “dangerous” (they give access to sensitive data or functions). The others are not " +
                     "listed. A granted permission does not mean that the app has used it.",
                 ReportLine.GRANTED to "Granted permission (according to Android)",
+                ReportLine.GRANTED_CLASS_UNKNOWN to
+                    "(EgtKorin could not find out its class; it is listed in case Android classes it as " +
+                    "“dangerous”)",
                 ReportLine.ACTIVE_SCOPE to
                     "Special access: only these seven are checked: accessibility, device administrator, reading " +
                     "notifications, showing over other apps, being the SMS app, being the keyboard and being the " +
@@ -107,6 +116,9 @@ internal object ReportWordsForTests {
                 ReportLine.ACTIVE to "Special access switched on (according to Android)",
                 ReportLine.DECLARES_VPN to
                     "The app declares a VPN function. This report does not say whether it is running.",
+                ReportLine.NO_VPN to
+                    "EgtKorin checked whether the app declares a VPN function and did not find one. That " +
+                    "guarantees nothing about the app.",
                 ReportLine.VPN_NOT_READ to "EgtKorin could not read whether the app declares a VPN function.",
                 ReportLine.LEVEL to "Level in EgtKorin, from its analysis of %1\$s",
                 ReportLine.LEVEL_OTHER_VERSION to

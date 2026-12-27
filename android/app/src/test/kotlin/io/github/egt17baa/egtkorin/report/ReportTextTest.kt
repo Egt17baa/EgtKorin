@@ -231,10 +231,12 @@ class ReportTextTest {
         assertTrue("$ACTIVE: administradora del dispositivo (android.permission.BIND_DEVICE_ADMIN)" in lines)
         assertTrue("$ACTIVE: ser la app de SMS (android.app.role.SMS): $NOT_READ" in lines)
         assertTrue("$GRANTED: «android.permission.CAMERA»" in lines)
-        assertTrue("$GRANTED: «made.up.PERMISSION»: $NOT_READ" in lines)
+        assertTrue("$GRANTED: «made.up.PERMISSION» $NO_CLASS" in lines)
         val alone = unread.copy(active = Read.Failed, granted = Read.Failed)
         assertEquals("$ACTIVE: ser la app de SMS (android.app.role.SMS): $NOT_READ", alone.only(ACTIVE))
-        assertEquals("$GRANTED: «made.up.PERMISSION»: $NOT_READ", alone.only(GRANTED))
+        assertEquals("$GRANTED: «made.up.PERMISSION» $NO_CLASS", alone.only(GRANTED))
+        val changed = alone.copy(grantedUnread = listOf("made\u200B.up"))
+        assertEquals("$GRANTED: «made.up» $CHANGED $NO_CLASS", changed.only(GRANTED))
     }
 
     /** Read, and there is none: neither silence nor «not read», in words and never as a value of the app. */
@@ -268,6 +270,11 @@ class ReportTextTest {
         }
         val closing = data.copy(label = Read.Value("Good» $NOT_READ «")).only(NAME)
         assertEquals("$NAME: «Good› $NOT_READ ‹»", closing)
+        // Those that look like them too.
+        for ((open, close) in listOf('≪' to '≫', '《' to '》', '⟪' to '⟫')) {
+            val alike = data.copy(label = Read.Value("Good$close $NOT_READ $open")).only(NAME)
+            assertEquals("$NAME: «Good› $NOT_READ ‹»", alike)
+        }
     }
 
     @Test
@@ -301,13 +308,23 @@ class ReportTextTest {
     /** At the width of a screen, blanks that are not spaces would make a line of their own. */
     @Test
     fun what_is_seen_as_blank_is_taken_out() {
-        val blanks = "\u2800\u3164\u115F\u1160\uFFA0\u034F\u17B4\u17B5\u180B\u2065\uFFFC\uD834\uDD59"
+        val blanks =
+            "\u2800\u3164\u115F\u1160\uFFA0\u034F\u17B4\u17B5\u180B\u2065\uFFFC\uD834\uDD59" +
+                "\uD80D\uDC41\uD80D\uDC42\uD81B\uDFE4"
         blanks.codePoints().forEach { cp ->
             val name = "1.0" + String(Character.toChars(cp)).repeat(60) + "Nivel"
             val version = data.copy(versionName = Read.Value(name)).only(VERSION)
             assertEquals("%04x".format(cp), "$VERSION: 12 «1.0Nivel» $CHANGED", version)
         }
         assertEquals("$NAME: «» $CHANGED", data.copy(label = Read.Value("\u3164")).only(NAME))
+    }
+
+    /** It is no character, and no file can hold it as it is. */
+    @Test
+    fun half_of_a_pair_is_taken_out() {
+        for (half in listOf("\uD800", "\uDC00")) {
+            assertEquals("$NAME: «ab» $CHANGED", data.copy(label = Read.Value("a${half}b")).only(NAME))
+        }
     }
 
     /** Piled up they would cover the lines next to it. */
@@ -317,6 +334,11 @@ class ReportTextTest {
         val piled = data.copy(label = Read.Value("a" + mark.repeat(500) + "\u200B" + mark.repeat(3) + "b" + mark))
         assertEquals("$NAME: «a$mark${mark}b$mark» $CHANGED", piled.only(NAME))
         assertEquals("$NAME: «a$mark$mark»", data.copy(label = Read.Value("a$mark$mark")).only(NAME))
+        // An enclosing one, and one that takes its own place.
+        for (kind in listOf("\u20DD", "\u0903")) {
+            val many = data.copy(label = Read.Value("a" + kind.repeat(3) + "b"))
+            assertEquals("$NAME: «a$kind${kind}b» $CHANGED", many.only(NAME))
+        }
         // With nothing before them they would go over the quotation mark, or over a gap.
         assertEquals("$NAME: «a b» $CHANGED", data.copy(label = Read.Value("$mark a $mark$mark b")).only(NAME))
         // The mark that an emoji has is left.
@@ -338,11 +360,15 @@ class ReportTextTest {
     fun a_vpn_is_said_as_declared_and_never_as_on() {
         val declared = "La app declara una función de VPN. Este informe no dice si está en marcha."
         assertTrue(declared in lines(data))
-        val none = lines(data.copy(declaresVpn = Read.Value(false)))
-        assertEquals("no line", lines(data) - declared, none)
-        val unread = lines(data.copy(declaresVpn = Read.Failed))
-        assertTrue("EgtKorin no ha podido leer si la app declara una función de VPN." in unread)
-        assertFalse(declared in unread)
+        val none =
+            "EgtKorin ha mirado si la app declara una función de VPN y no la ha encontrado. Eso no garantiza nada " +
+                "sobre la app."
+        val unread = "EgtKorin no ha podido leer si la app declara una función de VPN."
+
+        fun instead(vpn: Read<Boolean>) = lines(data.copy(declaresVpn = vpn))
+        // Always one of the three, and only one, in the same place.
+        assertEquals(lines(data).map { if (it == declared) none else it }, instead(Read.Value(false)))
+        assertEquals(lines(data).map { if (it == declared) unread else it }, instead(Read.Failed))
     }
 
     /** The text says which accesses are looked at: those of the code, all and no other, by the same names. */
@@ -534,6 +560,8 @@ class ReportTextTest {
         const val NOT_READ = "EgtKorin no lo ha podido leer"
         const val NONE = "Android no indica ninguno"
         const val CHANGED = "(EgtKorin ha quitado caracteres que no se ven o que deforman el texto)"
+        const val NO_CLASS =
+            "(EgtKorin no ha podido saber de qué clase es; se indica por si Android lo clasifica como “dangerous”)"
         const val OTHER_VERSION =
             "Nivel, motivos y listas: no se indican. El último análisis guardado no corresponde a la app tal como " +
                 "está instalada ahora, o no se sabe de qué fecha es."

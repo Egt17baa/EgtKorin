@@ -147,12 +147,18 @@ enum class ReportLine {
     GRANTED_SCOPE,
     GRANTED,
 
+    /** Behind the name of a permission that is granted and of which nobody could say whether it is dangerous. */
+    GRANTED_CLASS_UNKNOWN,
+
     /** Which accesses are looked at: a sentence, once, before them. */
     ACTIVE_SCOPE,
     ACTIVE,
 
-    /** A sentence, only when it declares one. */
+    /** A sentence, when it declares one. */
     DECLARES_VPN,
+
+    /** The sentence in its place when it was looked at and it declares none. */
+    NO_VPN,
 
     /** The sentence in its place when it is not known. */
     VPN_NOT_READ,
@@ -263,15 +269,18 @@ private class Report(
 
     private fun permissions(data: ReportData) {
         sentence(ReportLine.GRANTED_SCOPE)
-        known(ReportLine.GRANTED, data.granted, data.grantedUnread, ::quoted)
+        val unknown = words.texts.getValue(ReportLine.GRANTED_CLASS_UNKNOWN)
+        known(ReportLine.GRANTED, data.granted, data.grantedUnread, " $unknown", ::quoted)
     }
 
     private fun accesses(data: ReportData) {
         sentence(ReportLine.ACTIVE_SCOPE)
-        known(ReportLine.ACTIVE, data.active, data.activeUnread) { "${words.accesses.getValue(it)} (${it.technical})" }
+        known(ReportLine.ACTIVE, data.active, data.activeUnread, ": $notRead") {
+            "${words.accesses.getValue(it)} (${it.technical})"
+        }
         when (data.declaresVpn) {
             is Read.Failed -> sentence(ReportLine.VPN_NOT_READ)
-            is Read.Value -> if (data.declaresVpn.value) sentence(ReportLine.DECLARES_VPN)
+            is Read.Value -> sentence(if (data.declaresVpn.value) ReportLine.DECLARES_VPN else ReportLine.NO_VPN)
         }
     }
 
@@ -327,16 +336,19 @@ private class Report(
         }
     }
 
-    /** [many], and those that could not be known: «none» or «not read» only when neither names one. */
+    /**
+     * [many], and those that could not be known, with [mark] behind: «none» or «not read» only when neither names one.
+     */
     private fun <T> known(
         what: ReportLine,
         values: Read<List<T>>,
         unread: List<T>,
+        mark: String,
         say: (T) -> String,
     ) {
         val some = (values as? Read.Value)?.value.orEmpty().isNotEmpty()
         if (some || unread.isEmpty()) many(what, values, say)
-        unread.forEach { line(what, "${say(it)}: $notRead") }
+        unread.forEach { line(what, say(it) + mark) }
     }
 
     private fun <T> Read<T>.said(say: (T) -> String): String =
@@ -379,7 +391,7 @@ private class Report(
     ): String {
         val said = ForeignText.of(text, max)
         if (said.text.isEmpty() && !said.changed) return none
-        val whole = "«" + said.text.replace('«', '‹').replace('»', '›') + "»" + if (said.cut) ELLIPSIS else ""
+        val whole = "«" + said.text.replace(OPENING, "‹").replace(CLOSING, "›") + "»" + if (said.cut) ELLIPSIS else ""
         return if (said.changed) whole + " " + words.texts.getValue(ReportLine.NAME_CHANGED) else whole
     }
 
@@ -400,6 +412,10 @@ private class Report(
         /** The first second of the year 10000. */
         const val DATE_END = 253_402_300_800L
         const val MS_PER_S = 1000L
+
+        /** The quotation marks of the report, and those that look like them. */
+        val OPENING = Regex("[«≪《⟪]")
+        val CLOSING = Regex("[»≫》⟫]")
 
         val PLACE = Regex("%(\\d)\\\$s")
         val SHA_256 = Regex("[0-9a-f]{64}")
