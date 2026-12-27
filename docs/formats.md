@@ -3159,11 +3159,12 @@ licencia), con `generated_at` convertido a segundos Unix y sin `format`. `lists`
 tipos que esta versión conoce (los tres de «Precaución» incluidos); `ignored` cuenta las listas de un
 tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»);
 `withheld` (Tarea FP-7), siempre escrito (`[]` si no hay ninguno), los tipos conocidos que el canal
-retuvo en esa publicación:
+retuvo en esa publicación, e `incomplete`, también siempre escrito, los tipos conocidos de `lists` cuya
+lista salió incompleta («Manifiesto firmado»):
 
 ```json
 {"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
- "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[]}
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[],"incomplete":[]}
 ```
 
 La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la

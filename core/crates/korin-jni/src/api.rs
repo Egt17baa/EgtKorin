@@ -199,6 +199,9 @@ pub struct ManifestInfo {
     /// for the app, never «this generation does not carry that kind». Never also in `lists`;
     /// always written, empty when none.
     pub withheld: Vec<ListKind>,
+    /// The kinds of `lists` whose list came out incomplete: a partial list for the app, never a
+    /// whole one. Always written, empty when none.
+    pub incomplete: Vec<ListKind>,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -386,6 +389,7 @@ pub fn verify_manifest(
         lists,
         ignored: m.ignored,
         withheld: m.withheld,
+        incomplete: m.incomplete,
     })
 }
 

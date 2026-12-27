@@ -78,6 +78,7 @@ fn valid_manifest_is_summarised() {
             }],
             ignored: 0,
             withheld: Vec::new(),
+            incomplete: Vec::new(),
         }
     );
 }
@@ -90,7 +91,7 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[]}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[]}}"#
         )
     );
 }
@@ -109,7 +110,25 @@ fn manifest_info_names_withheld_kinds() {
     assert_eq!(info.withheld, [ListKind::Malware, ListKind::Phishing]);
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":0,"withheld":["malware","phishing"]}"#),
+        json.ends_with(r#","ignored":0,"withheld":["malware","phishing"],"incomplete":[]}"#),
+        "{json}"
+    );
+}
+
+/// A published list that lacks an important part is named in the summary, apart from the withheld
+/// kinds: the app takes it as partial. A name this version does not know never reaches the app.
+#[test]
+fn manifest_info_names_incomplete_kinds() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"hashes","kind":"hashes","file":"hashes-0123456789abcdef.khs","sha256":"{SHA_ABC}","size":3,"sources":[]}}],"withheld":["phishing"],"incomplete":["hashes","future"]}}"#
+    )
+    .into_bytes();
+    let (public, sig) = signed(&m);
+    let info = verify_manifest(&[&public], &sig, &m).expect("valid");
+    assert_eq!(info.incomplete, [ListKind::Hashes]);
+    let json = serde_json::to_string(&info).expect("json");
+    assert!(
+        json.ends_with(r#","ignored":0,"withheld":["phishing"],"incomplete":["hashes"]}"#),
         "{json}"
     );
 }
@@ -141,7 +160,10 @@ fn manifest_info_has_known_kinds_and_counts_ignored() {
         [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl]
     );
     let json = serde_json::to_string(&info).expect("json");
-    assert!(json.ends_with(r#","ignored":2,"withheld":[]}"#), "{json}");
+    assert!(
+        json.ends_with(r#","ignored":2,"withheld":[],"incomplete":[]}"#),
+        "{json}"
+    );
     assert!(
         json.contains(r#""kind":"psl","file":"psl-ba7816bf8f01cfea.kps""#),
         "{json}"
