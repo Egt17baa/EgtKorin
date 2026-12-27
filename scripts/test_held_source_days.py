@@ -205,6 +205,13 @@ class HeldSource(Days):
             self.assertEqual(m["withheld"], ["hashes"])
             self.assertIn("kind_withheld hashes held=grande entries=40 floor=41\n", self.ch.res.stdout)
 
+    def test_withheld_since_its_first_day_it_stays_withheld(self):
+        # No whole day says which sources the kind had: the floor of all of them counts.
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)), min_entries=30)
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)), min_entries=11)
+        for _ in range(3):
+            self.assertEqual(self.ok("grande:licence")["withheld"], ["hashes"])
+
     def test_held_for_permission_with_nothing_left_is_withheld(self):
         # The only hash left is on the allow-list: nothing to publish, and the other lists go out all the same.
         self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
@@ -245,6 +252,10 @@ class HeldSource(Days):
         self.ch.download("grande", hashes((0, 45)))
         self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 45 entries, under "
                       "its floor 50", self.refused("chica:exclude_unreadable", "otra:exclude_unreadable"))
+        # With another URL it was in that list all the same.
+        self.ch.source("otra", "hashes", "hashes", hashes((100, 105)), url="https://otra.example/otra")
+        self.assertIn("suspicious_hold_guts_kind hashes",
+                      self.refused("chica:exclude_unreadable", "otra:exclude_unreadable"))
 
     def test_held_on_suspicion_the_size_is_compared_too(self):
         # Without a last whole day to compare with, the size of yesterday's list is the only ratio there is.
@@ -455,6 +466,24 @@ class Replaced(Days):
         self.take_out("vieja")
         self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
 
+    def test_moved_to_another_kind_it_is_gone_from_its_own(self):
+        self.start("malware")
+        self.put("ads", "vieja", 0, 45)
+        self.put("malware", "nueva", 0, 45)
+        for _ in range(2):
+            self.assertEqual(self.ok("nueva:licence")["incomplete"], ["malware"])
+            self.assertEqual(self.kept()["malware"]["entries"], 100)
+
+    def test_back_and_suspected_it_stops_nothing(self):
+        self.start("hashes")
+        self.take_out("vieja")
+        self.put("hashes", "nueva", 0, 45)
+        self.ok("nueva:licence")
+        self.take_out("nueva")
+        self.put("hashes", "vieja", 0, 45)
+        self.put("hashes", "fija", 45, 93)  # Under half of the last whole day.
+        self.assertEqual(self.ok("vieja:exclude_unreadable")["incomplete"], ["hashes"])
+
     def test_the_source_taken_out_is_back_and_held(self):
         self.start("hashes")
         self.take_out("vieja")
@@ -559,6 +588,16 @@ class Moved(Days):
                     self.assertEqual(self.ch.build("movida:licence").returncode, 0, self.ch.res.stderr)
                     self.assertEqual(self.ch.manifest()["withheld"], [kind])
 
+    def test_nor_in_a_list_with_only_the_entries_of_the_project(self):
+        (self.ch.root / "own" / "trackers.txt").write_text(names("propio", 20), encoding="utf-8")
+        self.ch.source("fija", "ads", "domains", names("rotulo", 60))
+        self.ch.source("movida", "ads", "domains", names("anuncio", 40), min_entries=40)
+        self.ok()
+        self.ch.source("movida", "trackers", "domains", names("anuncio", 40), min_entries=40)
+        for _ in range(3):
+            self.assertNotIn("withheld", self.ok("movida:licence"))
+            self.assertEqual(self.ch.entries("trackers"), 20)
+
     def test_suspected_it_stops_nothing_beside_another_held_one(self):
         self.ch.source("fija", "ads", "domains", names("rotulo", 60))
         self.ch.source("movida", "ads", "domains", names("anuncio", 40))
@@ -569,12 +608,14 @@ class Moved(Days):
         self.ok()
         self.ok("mucha:licence")
         self.ch.source("movida", "malware", "domains", names("anuncio", 40))
-        self.assertEqual(self.ok("mucha:licence", "movida:exclude_unreadable")["incomplete"], ["malware"])
-        self.ok("mucha:licence")
+        # The last whole day of ads still has it, while «fija» is held.
+        self.assertEqual(self.ok("mucha:licence", "fija:licence", "movida:exclude_unreadable")["incomplete"],
+                         ["malware"])
+        self.ok("mucha:licence", "fija:licence")
         # Published there, it is one of that list, though the last whole day had it not.
         self.ch.download("poca", names("peor", 20))
         self.assertIn("suspicious_hold_guts_kind malware",
-                      self.refused("mucha:licence", "movida:exclude_unreadable"))
+                      self.refused("mucha:licence", "fija:licence", "movida:exclude_unreadable"))
 
 
 class ReturningSource(Days):
