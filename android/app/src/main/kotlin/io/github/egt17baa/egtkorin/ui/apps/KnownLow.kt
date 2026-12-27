@@ -15,8 +15,9 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 /**
  * Whether the risk of the app of [state] is known to be low now, the one case in which removing it needs no warning:
  * the scanner is on, so its rows are kept up to date; the row says low on a complete analysis, compared with the
- * malware list installed now and not out of date; every fact was read live; the app is still the one analysed; and
- * scoring those facts again gives what the row says. Anything unread, unknown or changed since makes it false. The
+ * malware list installed now and not out of date; every fact was read live; a known store installed it (of any other,
+ * a low level says too little); the app is still the one analysed; and scoring those facts again gives what the row
+ * says. Anything unread, unknown or changed since makes it false. The
  * view model keeps the answer in [AppDetailState.knownLow].
  */
 internal fun knownLow(state: AppDetailState): Boolean {
@@ -26,20 +27,20 @@ internal fun knownLow(state: AppDetailState): Boolean {
     val rowsKept = state.enabled && !state.unreadable
     val listOfNow = state.hashListRead && state.listGap == null && !state.listsOld
     val saysLow = low(row.verdict) && complete(row.status)
-    return rowsKept && listOfNow && saysLow && allKnown(facts) && analysedAsNow(row, facts)
+    val fromStore = facts.origin == InstallOrigin.KNOWN_STORE
+    return rowsKept && listOfNow && saysLow && fromStore && allKnown(facts) && analysedAsNow(row, facts)
 }
 
 /** No fact is one that Android would not tell. */
 private fun allKnown(facts: AppFacts): Boolean =
-    facts.origin != InstallOrigin.UNREADABLE &&
-        listOf(
-            facts.hiddenFromLauncher,
-            facts.accessibilityEnabled,
-            facts.deviceAdminActive,
-            facts.notificationListenerEnabled,
-            facts.overlayAllowed,
-            facts.signingDigest,
-        ).all { it != null }
+    listOf(
+        facts.hiddenFromLauncher,
+        facts.accessibilityEnabled,
+        facts.deviceAdminActive,
+        facts.notificationListenerEnabled,
+        facts.overlayAllowed,
+        facts.signingDigest,
+    ).all { it != null }
 
 /** [row] is of the app that is installed now, and its verdict and reasons are what [facts] give. */
 private fun analysedAsNow(

@@ -69,7 +69,8 @@ fun AppDetailScreen(
         if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
         item { ActionsCard(state, row, actions, ask) }
     }
-    OpenSafetyWarning(warning, packageName, row, gone = mine && row == null, actions.launch)
+    // Not read yet, or not readable, is not gone: a warning restored with the screen waits for the row.
+    OpenSafetyWarning(warning, packageName, row, gone = mine && row == null && !state.unreadable, actions.launch)
 }
 
 private fun messageText(message: DetailMessage): Int =

@@ -231,7 +231,7 @@ class AppDetailViewModel(
     private var reading: Job? = null
     private val ages = WhileVisible(scope) { mutableState.update { judged(it.copy(nowMs = sources.clock())) } }
 
-    /** The last read of the capabilities and the facts that started: only what it finds is kept. */
+    /** The last read of the capabilities and the facts that was asked for: only what it finds is kept. */
     private val lastRead = AtomicInteger()
 
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
@@ -244,16 +244,18 @@ class AppDetailViewModel(
      */
     fun show(packageName: String) {
         if (packageName == mutableState.value.packageName && reading?.isActive == true) {
-            scope.launch { readExtras(packageName, trackers = false) }
+            val read = readAgain(packageName)
+            scope.launch { readExtras(packageName, read, trackers = false) }
             return
         }
         reading?.cancel()
         if (packageName != mutableState.value.packageName) {
             mutableState.value = AppDetailState(packageName = packageName, nowMs = sources.clock())
         }
+        val read = readAgain(packageName)
         reading =
             scope.launch {
-                launch { readExtras(packageName, trackers = true) }
+                launch { readExtras(packageName, read, trackers = true) }
                 launch {
                     sources.hashListAt.unknownWhileFailing(log, "hash list").collect { at ->
                         update(packageName) { it.copy(hashListAt = at, hashListRead = true) }
@@ -275,8 +277,9 @@ class AppDetailViewModel(
     /** The screen is back in front (the uninstall dialog, the settings): an unforced scan, capabilities again. */
     fun refresh() {
         val name = mutableState.value.packageName ?: return
+        val read = readAgain(name)
         scope.launch {
-            readExtras(name, trackers = false)
+            readExtras(name, read, trackers = false)
             contained("refresh scan") { sources.scan(listOf(name), false) }
         }
     }
@@ -341,13 +344,22 @@ class AppDetailViewModel(
         }
     }
 
+    /**
+     * The number of a new read of [name], which is taken when it is asked for and not when its coroutine starts: that
+     * may be after a later read, also of another app. Until it ends, what was read before is not known to be of now.
+     */
+    private fun readAgain(name: String): Int {
+        val read = lastRead.incrementAndGet()
+        update(name) { it.copy(facts = null) }
+        return read
+    }
+
+    /** The read number [mine] of [name] ([readAgain]). */
     private suspend fun readExtras(
         name: String,
+        mine: Int,
         trackers: Boolean,
     ) {
-        val mine = lastRead.incrementAndGet()
-        // Until they are read again, what was read before is not known to be of now.
-        update(name) { it.copy(facts = null) }
         val capabilities = attempt("capabilities") { sources.capabilities() }
         // Capabilities that could not be read at all are each unknown: the facts then say so per capability.
         val read = attempt("facts") { ReadFacts(sources.facts(name, capabilities ?: UNREAD)) }

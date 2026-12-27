@@ -8,8 +8,12 @@ import androidx.activity.ComponentDialog
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
@@ -51,6 +55,12 @@ import org.robolectric.shadows.ShadowDialog
 
 /** Longer than a second tap of a double tap takes to arrive. */
 private const val GO_ON_AFTER_MS = 700L
+
+/** A slow second tap. */
+private const val SECOND_TAP_MS = 500L
+
+/** What the button that goes on waits for, counted from the first frame of the warning. */
+private const val WAIT_MS = 600L
 
 /** Three lines of text at twice the size, 40 dp each: less than that is not reading, it is guessing. */
 private const val READABLE_DP = 120
@@ -365,6 +375,10 @@ class SafetyWarningScreenTest {
             inDialog(step.confirm).performSemanticsAction(SemanticsActions.OnClick)
             rule.mainClock.advanceTimeByFrame()
             assertEquals("a screen reader, as early", 0, launched.size)
+            rule.mainClock.advanceTimeBy(SECOND_TAP_MS)
+            inDialog(step.confirm).performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeByFrame()
+            assertEquals("a slow second tap", 0, launched.size)
             rule.mainClock.advanceTimeBy(GO_ON_AFTER_MS)
             inDialog(step.confirm).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             rule.mainClock.autoAdvance = true
@@ -373,6 +387,92 @@ class SafetyWarningScreenTest {
             launched.clear()
         }
     }
+
+    /** What the phone takes to draw the warning is not time to read it. */
+    @Test
+    fun the_wait_is_counted_from_the_first_frame() {
+        show(AppVerdict.HIGH)
+        scrollTo(R.string.apps_action_uninstall)
+        rule.mainClock.autoAdvance = false
+        rule
+            .onNode(hasText(string(R.string.apps_action_uninstall)) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        while (dialogs() == 0) rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(WAIT_MS, ignoreFrameDuration = true)
+        inDialog(R.string.apps_uninstall_safety_confirm).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("not yet", 0, launched.size)
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        inDialog(R.string.apps_uninstall_safety_confirm).performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, launched.size)
+        rule.mainClock.autoAdvance = true
+    }
+
+    /**
+     * Android ended the process with the warning open and brings the screen back: its row takes a moment to be read,
+     * and the first read may fail. Neither says that the app is gone.
+     */
+    @Test
+    fun a_warning_restored_before_its_row_is_read_comes_back() {
+        val notYet = AppDetailState(packageName = pkg)
+        val firsts =
+            mapOf(
+                "nothing read" to listOf(AppDetailState(), notYet),
+                "the first read fails" to listOf(notYet, notYet.copy(loaded = true, unreadable = true)),
+            )
+        state = stateOf(AppVerdict.HIGH)
+        val tester = StateRestorationTester(rule)
+        tester.setContent(content())
+        for ((case, first) in firsts) {
+            tap(R.string.apps_action_uninstall)
+            rule.runOnIdle { state = first[0] }
+            tester.emulateSavedInstanceStateRestore()
+            for (next in first) {
+                state = next
+                rule.waitForIdle()
+                assertEquals(case, 0, dialogs())
+            }
+            state = stateOf(AppVerdict.HIGH)
+            rule.waitForIdle()
+            inDialog(R.string.apps_uninstall_safety_title).assertExists()
+            inDialog(R.string.apps_safety_keep).performClick()
+        }
+        assertEquals(0, launched.size)
+    }
+
+    /** The app was updated with the warning open, and this version has no such step: nothing opens, nothing breaks. */
+    @Test
+    fun a_saved_step_that_this_version_does_not_know_opens_nothing() {
+        state = stateOf(AppVerdict.HIGH)
+        var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
+        rule.setContent {
+            registry?.let { CompositionLocalProvider(LocalSaveableStateRegistry provides it, content()) }
+        }
+        for ((name, opens) in listOf(NoticeableStep.UNINSTALL.name to 1, "A_STEP_OF_ANOTHER_VERSION" to 0)) {
+            tap(R.string.apps_action_uninstall)
+            val saved = rule.runOnIdle { checkNotNull(registry).performSave() }
+            rule.runOnIdle { registry = null }
+            rule.runOnIdle { registry = SaveableStateRegistry(saved.mapValues { renamed(it.value, name) }) { true } }
+            rule.waitForIdle()
+            assertEquals(name, opens, dialogs())
+            if (opens == 1) inDialog(R.string.apps_safety_keep).performClick()
+        }
+        assertEquals(0, launched.size)
+    }
+
+    /** What was saved, with the step called [name]. */
+    private fun renamed(
+        saved: List<Any?>,
+        name: String,
+    ): List<Any?> =
+        saved.map { value ->
+            when (value) {
+                is List<*> -> renamed(value, name)
+                is MutableState<*> -> mutableStateOf(renamed(listOf(value.value), name).single())
+                NoticeableStep.UNINSTALL.name -> name
+                else -> value
+            }
+        }
 
     /** Keeping is never held back: only going on is. */
     @Test

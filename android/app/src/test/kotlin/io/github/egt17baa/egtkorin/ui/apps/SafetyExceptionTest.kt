@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 
 /**
  * When removing an app, or opening its settings, shows no safety warning: only while everything about it is known and
@@ -56,7 +58,7 @@ class SafetyExceptionTest {
         return checkNotNull(rows.scanned(facts, null, scan, null, full = true)).copy(status = ScanStatus.COMPLETE)
     }
 
-    private fun TestScope.viewModel() =
+    private fun TestScope.viewModel(dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler)) =
         AppDetailViewModel(
             AppDetailSources(
                 row = { row },
@@ -72,7 +74,7 @@ class SafetyExceptionTest {
                 clock = { now },
                 hashListAt = hashListAt,
             ),
-            dispatcher = StandardTestDispatcher(testScheduler),
+            dispatcher = dispatcher,
             log = RecordingLog(),
         )
 
@@ -139,6 +141,23 @@ class SafetyExceptionTest {
     fun no_row_warns() {
         rows.value = null
         assertTrue(warnsOnceRead())
+    }
+
+    /** Its level is low, but nothing vouches for where it came from. */
+    @Test
+    fun an_app_not_from_a_known_store_warns() {
+        val granted =
+            setOf(
+                SensitivePermission.READ_SMS,
+                SensitivePermission.RECORD_AUDIO,
+                SensitivePermission.ACCESS_BACKGROUND_LOCATION,
+            )
+        for (app in listOf(good, good.copy(granted = granted)).map { it.copy(origin = InstallOrigin.UNKNOWN) }) {
+            rows.value = analysed(app)
+            facts = { app }
+            assertEquals(AppVerdict.LOW, rows.value?.verdict)
+            assertTrue("${app.granted}", warnsOnceRead())
+        }
     }
 
     /** Each unknown fact, where the level is low both with and without it: the row is stored complete, with no mark. */
@@ -310,6 +329,75 @@ class SafetyExceptionTest {
             assertFalse(vm.warns())
             assertEquals("warns during each read", listOf(true, true), seen)
         }
+
+    /** From the moment a new read is asked for, not from when it starts. */
+    @Test
+    fun it_warns_as_soon_as_the_facts_are_asked_for_again() =
+        sheet { vm ->
+            val again = mapOf("back from a system screen" to vm::refresh, "opened again" to { vm.show(pkg) })
+            vm.show(pkg)
+            for ((case, ask) in again) {
+                testScheduler.runCurrent()
+                assertFalse(case, vm.warns())
+                ask()
+                assertTrue(case, vm.warns())
+            }
+        }
+
+    /** The task of a read asked for before, of another app, starts in the middle of this app's. */
+    @Test
+    fun a_late_read_of_another_app_does_not_take_this_ones() {
+        lateReadOf { refresh() }
+        lateReadOf { show(FIRST) }
+    }
+
+    private fun lateReadOf(ask: AppDetailViewModel.() -> Unit) =
+        runTest {
+            val tasks = HeldTasks()
+            val vm = viewModel(tasks)
+            capabilities = ActiveCapabilities(setOf(pkg), setOf(pkg), emptySet())
+            facts = { good }
+            vm.show(FIRST)
+            tasks.run()
+            vm.ask()
+            val late = tasks.held.removeLast()
+            vm.show(pkg)
+            var started = false
+            facts = {
+                if (!started) {
+                    started = true
+                    late.run()
+                }
+                good
+            }
+            tasks.run()
+            vm.close()
+
+            assertTrue(started)
+            assertEquals(pkg, vm.state.value.packageName)
+            assertEquals("its administrator and accessibility are shown", capabilities, vm.state.value.capabilities)
+            assertEquals(good, vm.state.value.facts)
+        }
+
+    private companion object {
+        const val FIRST = "com.example.first"
+    }
+
+    /** Holds what it is given until [run]; Android's own dispatcher promises no order either. */
+    private class HeldTasks : CoroutineDispatcher() {
+        val held = ArrayDeque<Runnable>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            held.addLast(block)
+        }
+
+        fun run() {
+            while (held.isNotEmpty()) held.removeFirst().run()
+        }
+    }
 
     /** Two reads at once: the one that started first and ends last does not bring back what it saw. */
     @Test
