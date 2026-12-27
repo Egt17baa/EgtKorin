@@ -2162,15 +2162,27 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     quitadas por la regla 1 o la 5) y `growth` (`growth_alarm`).
 
   `--hold` se repite; un `id` que no es de una fuente publicada, un motivo desconocido o un `id` dado dos
-  veces es error 1. Suelo de un tipo: el mayor de Σ, sobre **todas** sus fuentes de `sources.json`
-  (retenidas incluidas), de max(`min_entries`, `--source-min-entries`), y ⌈`--min-ratio` × sus entradas en
-  `build.out` de `--previous-sources`⌉. Un tipo con retenciones se publica sin ellas si sus entradas llegan
-  al suelo. Por debajo (o con todas sus fuentes retenidas): si todas las retenciones del tipo son de
-  permiso, el tipo se **retiene** (`kind_withheld`, en `withheld` del manifiesto) y el resto se publica; si
-  alguna es de sospecha, error 2 (`suspicious_hold_guts_kind <kind>: …`, sin fuente ni motivo: es una línea
-  del registro público) y no se escribe nada.
-  Un tipo retenido no se compara con `--previous` (ni tamaño ni fuentes). Sin ninguna retención, las
-  comprobaciones de siempre no cambian.
+  veces es error 1. Suelo **propio** de un tipo: Σ, sobre **todas** sus fuentes de `sources.json` (retenidas
+  incluidas), de max(`min_entries`, `--source-min-entries`). Lo que queda de un tipo con retenciones:
+
+  | Retenciones del tipo | Entradas que quedan | Qué pasa |
+  |---|---|---|
+  | Todas de permiso | llegan al suelo propio, sean más o menos de la mitad de las que tenía | El tipo **se publica** sin esas fuentes |
+  | Todas de permiso | por debajo del suelo propio, o ninguna | El tipo se **retiene** (`kind_withheld`, en `withheld` del manifiesto) y el resto se publica |
+  | Alguna de sospecha | llegan al mayor del suelo propio y ⌈`--min-ratio` × las entradas de su último día entero⌉ | El tipo se publica sin esas fuentes |
+  | Alguna de sospecha | por debajo | Error 2 (`suspicious_hold_guts_kind <kind>: …`, sin fuente ni motivo: es una línea del registro público) y no se escribe nada |
+
+  Así una fuente retenida por permiso nunca detiene las demás listas, ningún día. Un tipo retenido no se compara con
+  `--previous` (ni tamaño ni fuentes). Uno publicado con todas sus retenciones de permiso no se compara por **tamaño**
+  (es más pequeño por una ausencia conocida), pero cada fuente presente se sigue comparando consigo misma
+  (`--source-min-ratio`). Sin ninguna retención, las comprobaciones de siempre no cambian; tampoco el error de una
+  lista que queda vacía.
+- **Último día entero** (`whole`): el último día en que un tipo se compiló sin ninguna de sus fuentes retenida. Ese día
+  la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
+  `sources.json`), y `publish_lists.py` lo guarda en el primer nivel de `source-counts.json`:
+  `"whole": {"<kind>": {"entries": <n>}}`. Mientras haya una fuente del tipo retenida, la compilación repite el de
+  `--previous-counts` sin cambiarlo: una lista nunca se compara con otra a la que ya le faltaba una fuente. Sin ese
+  registro, o si está mal formado, el suelo es solo el propio.
 - **Alarma de crecimiento** (`growth_alarm`): la línea base es `--previous-counts`, el `source-counts.json`
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`
   escribe con las líneas `source` de `build.out`). Ausente o ilegible: solo el tope absoluto, y la salida lo
@@ -2241,7 +2253,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   fuente retenida, `held-baseline <id> entries=<n>` por fuente retenida con
   recuento anterior, `kind_withheld <kind> held=<ids>
   entries=<n> floor=<m>` y, si alguna fuente tiene `growth_alarm`, `growth-baseline previous|none` (y
-  `growth-baseline partial <grupo>`). La CI copia al resumen de la ejecución las `fp`, `fp-guard`,
+  `growth-baseline partial <grupo>`), y las líneas `whole` («Último día entero»). La CI copia al resumen de la ejecución las `fp`, `fp-guard`,
   `kind_withheld` y `growth-baseline`, y cada `held <id>` como la línea única del abogado (T-HOLD-LOG):
   `source <id>: not used in this publication (project publication rules; not an assessment of the source or
   its data)`. `publish_lists.py` las nombra en las notas de la release con los textos T-HOLD-1/2/3 y
@@ -2277,7 +2289,7 @@ Códigos de salida:
 |-------:|-------|
 | 0 | Correcto. |
 | 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos, ni los siete `--popularity*` ni `--popularity-pending`, o los dos, `--popularity-format` que no es `crux-csv`, `--popularity-top`, `--popularity-expected` o `--popularity-max-age-days` que no es un entero positivo), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl` o una con otra `url`, más de una fuente `popularity`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa, `confidence`/`copies`/`c02b_basis` ausentes en una fuente de peligro o presentes en otra, `confidence` `heuristic`, una base `one-by-one`, `copies` con un `id` desconocido, `max_entry_age_days`…), un fichero de `--popularity-canaries` ilegible, vacío o con una línea que no es un dominio, descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero, `growth_alarm`/`fp_alarm`/`exclude_apps` mal formados o en un tipo que no los admite, límites distintos en un grupo de `growth_alarm`, un `--hold` inválido (sin `<id>:<motivo>`, `id` que no es de una fuente publicada, motivo desconocido o `id` repetido), `--fp-report` dentro de `--out`. Un `--previous-counts` ausente o ilegible **no** es un error (solo el tope). Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: un sufijo público o una plataforma compartida como entrada de una lista de peligro compilada (`danger_list_shared_name`); sin PSL legible con alguna fuente de peligro o del grupo (c), o con un `--popularity` que comprobar (`fp_psl_missing`); una lista de popularidad que no se puede usar (`popularity_unusable missing|month|future|old|format|short|canaries`) o cuya fuente (`kind` `popularity`) tiene un `--hold` (`popularity_unusable held`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`); una retención de sospecha deja un tipo bajo su suelo (`suspicious_hold_guts_kind`); una fuente con `exclude_apps` sin fichero de nombres legible o con cero nombres y sin `--hold <id>:exclude_unreadable`. |
+| 2 | Comprobación de seguridad: un sufijo público o una plataforma compartida como entrada de una lista de peligro compilada (`danger_list_shared_name`); sin PSL legible con alguna fuente de peligro o del grupo (c), o con un `--popularity` que comprobar (`fp_psl_missing`); una lista de popularidad que no se puede usar (`popularity_unusable missing|month|future|old|format|short|canaries`) o cuya fuente (`kind` `popularity`) tiene un `--hold` (`popularity_unusable held`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas y sin ninguna fuente retenida queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous` (salvo un tipo publicado con fuentes retenidas solo por permiso); o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`); una retención de sospecha deja un tipo bajo su suelo (`suspicious_hold_guts_kind`); una fuente con `exclude_apps` sin fichero de nombres legible o con cero nombres y sin `--hold <id>:exclude_unreadable`. |
 
 ## Publicación
 
@@ -2329,6 +2341,9 @@ nombres vueltos a listar y la relación mensual: un valor ausente o fuera de esa
 recuentos», nunca silencio) y la compilación siguiente (`--previous-counts`, para arrastrar
 `retirada_relisted_since`). Nunca llevan un nombre, una referencia `retirada:` ni el motivo de una línea. Un
 `entries-<kind>.txt` suelto en `--dir` nunca se sube.
+
+`source-counts.json` lleva también en su primer nivel `whole`, las líneas `whole` de `build.out` («Último día
+entero», arriba), si hay alguna.
 
 **Licencia de cada lista** (Plan 5c, tarea 13; dictamen del 2026-12-11, no publicado; `docs/legal/fuentes-de-datos.md`
 §10.8). `output_licence` la calcula con las licencias de las fuentes de la lista en el manifiesto: solo permisivas

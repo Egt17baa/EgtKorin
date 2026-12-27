@@ -170,8 +170,9 @@ pub struct BuildOutput {
     /// Entries removed by the false-positive control, per source and rule (after the sources).
     pub fp: Vec<FpReport>,
     /// Plan 5c Task FP-3: `held <id>` per held source (never its reason: counsel, T-HOLD-RAW), `kind_withheld <kind> held=<ids>
-    /// entries=<n> floor=<m>` per withheld kind, and `growth-baseline previous|none` when a
-    /// source has a growth alarm. Totals and ids only, never a domain.
+    /// entries=<n> floor=<m>` per withheld kind, `growth-baseline previous|none` when a
+    /// source has a growth alarm, and `whole <kind> entries=<n>` per kind with a source and a known
+    /// last whole day ([`WholeKind`]). Totals and ids only, never a domain.
     pub holds: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
     /// attribution, or that it is pending (plan 5c Task FP-2).
@@ -2850,7 +2851,7 @@ fn finish(
     previous: Option<&[u8]>,
     caution_exclude: Option<&HashSet<String>>,
     dump: bool,
-) -> Result<Built, BuildError> {
+) -> Result<Option<Built>, BuildError> {
     let dump = dump && dumped(kind);
     let mut dumped_text = None;
     let mut removed_excluded = input.removed_excluded;
@@ -2907,10 +2908,7 @@ fn finish(
         (bytes, set.len(), input.skipped, removed, "kfl")
     };
     if entries == 0 {
-        return Err(BuildError::Safety(format!(
-            "list {} is empty: refusing to publish it",
-            kind_name(kind)
-        )));
+        return Ok(None);
     }
     let sha256 =
         hex::encode(sha256_reader(bytes.as_slice()).map_err(|e| input_err(kind, &e.to_string()))?);
@@ -2936,13 +2934,13 @@ fn finish(
         size: bytes.len() as u64,
         sources: input.sources,
     };
-    Ok(Built {
+    Ok(Some(Built {
         file,
         bytes,
         report,
         entry,
         dump: dumped_text,
-    })
+    }))
 }
 
 /// Stable names: returns the previously published set, rebuilt under its own
@@ -3050,7 +3048,10 @@ const BUILD_OUT_HEADER: &str = "manifest-sha256 ";
 /// (review N2: a stale or foreign file is never a baseline), then the
 /// build's stdout (its `source <id> entries=<n> skipped=<m>` lines; other
 /// lines are ignored).
-fn read_previous_sources(path: &Path, manifest_sha: &str) -> Result<PreviousBuild, BuildError> {
+fn read_previous_sources(
+    path: &Path,
+    manifest_sha: &str,
+) -> Result<HashMap<String, usize>, BuildError> {
     let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
         .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
     let first = text.split('\n').next().unwrap_or_default();
@@ -3066,37 +3067,7 @@ fn read_previous_sources(path: &Path, manifest_sha: &str) -> Result<PreviousBuil
             path.display()
         )));
     }
-    let sources =
-        parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))?;
-    Ok(PreviousBuild {
-        sources,
-        kinds: parse_previous_kinds(&text),
-    })
-}
-
-/// A previous build's `build.out`, bound to `--previous`: the valid entries of each source and
-/// the entries of each published list (the kind floor of plan 5c Task FP-3).
-struct PreviousBuild {
-    sources: HashMap<String, usize>,
-    kinds: HashMap<ListKind, usize>,
-}
-
-/// The list lines of a build's stdout (`<kind> entries=<n> ...`); any other line is ignored.
-fn parse_previous_kinds(text: &str) -> HashMap<ListKind, usize> {
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        let mut parts = line.split(' ');
-        let (Some(kind), Some(entries)) = (parts.next().and_then(parse_kind), parts.next()) else {
-            continue;
-        };
-        if let Some(n) = entries
-            .strip_prefix("entries=")
-            .and_then(|n| n.parse::<usize>().ok())
-        {
-            out.insert(kind, n);
-        }
-    }
-    out
+    parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
 }
 
 /// The source lines of a build's stdout (see [`read_previous_sources`]).
@@ -3286,6 +3257,7 @@ fn check_previous(
     generated_at: &str,
     built: &[Built],
     withheld: &[ListKind],
+    permission_held: &[ListKind],
     min_ratio: f64,
 ) -> Result<(), BuildError> {
     let (Some(prev_at), Some(now)) = (
@@ -3311,6 +3283,12 @@ fn check_previous(
                 old.id
             )));
         };
+        // It is smaller because a source is held for permission: a known absence, not a fault of
+        // today's data, and it must not stop every other list. Each source present is still
+        // compared with itself (`check_previous_sources`).
+        if permission_held.contains(&old.kind) {
+            continue;
+        }
         // Sizes are far below 2^53: the casts are exact.
         let shrunk = (new.entry.size as f64) < min_ratio * old.size as f64;
         if shrunk {
@@ -3342,19 +3320,60 @@ fn check_out_dir(out: &Path) -> Result<(), BuildError> {
     }
 }
 
-/// The growth alarm's baseline (plan 5c Task FP-3, decision (f)): the valid entries of each
-/// source in the previous release's `source-counts.json` (`{"version":1,"sources":{"<id>":
-/// {"entries":<n>,...}}}`). Absent or unreadable: `None`, and only the absolute cap applies.
-fn read_previous_counts(path: &Path) -> Option<HashMap<String, usize>> {
-    let bytes = read_capped(path, LOCAL_MAX_BYTES).ok()?;
-    let doc = korin_core::strict_json::value(&bytes).ok()?;
+/// What the previous release's `source-counts.json` says of the sources and the lists.
+#[derive(Debug, Default)]
+struct PreviousCounts {
+    /// The valid entries of each source (the growth alarm's baseline, plan 5c Task FP-3, decision
+    /// (f)): a held source keeps those it had before the hold.
+    entries: HashMap<String, usize>,
+    /// Each kind on the last day it was built with none of its sources held.
+    whole: HashMap<ListKind, WholeKind>,
+}
+
+/// A kind on its last whole day (none of its sources held): kept as it is while one is held, so a
+/// list is never compared with one that already lacked a source.
+#[derive(Debug, Clone, PartialEq)]
+struct WholeKind {
+    /// The entries of the published list.
+    entries: usize,
+}
+
+impl WholeKind {
+    /// The report's line, which `publish_lists.py` writes into the next `source-counts.json`.
+    fn line(&self, kind: ListKind) -> String {
+        format!("whole {} entries={}", kind_name(kind), self.entries)
+    }
+}
+
+/// Reads [`parse_previous_counts`]'s file. Absent or unreadable: `None`, and only the absolute
+/// cap of the growth alarm applies.
+fn read_previous_counts(path: &Path) -> Option<PreviousCounts> {
+    parse_previous_counts(&read_capped(path, LOCAL_MAX_BYTES).ok()?)
+}
+
+/// `source-counts.json`: `{"version":1,"sources":{"<id>":{"entries":<n>,...}},
+/// "whole":{"<kind>":{"entries":<n>}}}`. A kind whose `whole` is absent or malformed has none.
+fn parse_previous_counts(bytes: &[u8]) -> Option<PreviousCounts> {
+    let doc = korin_core::strict_json::value(bytes).ok()?;
     if doc.get("version").and_then(Value::as_u64) != Some(1) {
         return None;
     }
-    let mut out = HashMap::new();
+    let count = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
+    let mut out = PreviousCounts::default();
     for (id, row) in doc.get("sources")?.as_object()? {
-        if let Some(n) = row.get("entries").and_then(Value::as_u64) {
-            out.insert(id.clone(), usize::try_from(n).ok()?);
+        if let Some(n) = row.get("entries").and_then(count) {
+            out.entries.insert(id.clone(), n);
+        }
+    }
+    for (kind, row) in doc
+        .get("whole")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let entries = row.get("entries").and_then(count).filter(|n| *n > 0);
+        if let (Some(kind), Some(entries)) = (parse_kind(kind), entries) {
+            out.whole.insert(kind, WholeKind { entries });
         }
     }
     Some(out)
@@ -3534,33 +3553,26 @@ fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), Bui
     Ok(())
 }
 
-/// A kind's floor (plan 5c Task FP-3): the larger of the sum, over every
-/// source of the kind in `sources.json` (held ones too), of the larger of its `min_entries` and
-/// `--source-min-entries`, and `--min-ratio` times the kind's entries in the previous build.
-fn kind_floor(
-    kind: ListKind,
-    sources: &[SourceSpec],
-    source_min_entries: usize,
-    min_ratio: f64,
-    previous: Option<&PreviousBuild>,
-) -> usize {
-    let own: usize = sources
+/// A kind's own floor (plan 5c Task FP-3): the sum, over every source of the kind in
+/// `sources.json` (held ones too), of the larger of its `min_entries` and `--source-min-entries`.
+fn own_floor(kind: ListKind, sources: &[SourceSpec], source_min_entries: usize) -> usize {
+    sources
         .iter()
         .filter(|s| s.role == Role::Publish(kind))
         .map(|s| s.min_entries.unwrap_or(0).max(source_min_entries))
-        .sum();
-    let prev = previous
-        .and_then(|p| p.kinds.get(&kind))
-        .copied()
-        .unwrap_or(0);
-    // Counts far below 2^53: the casts are exact; `ceil` of a non-negative finite value.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    let by_ratio = (min_ratio * prev as f64).ceil() as usize;
-    own.max(by_ratio)
+        .fold(0, usize::saturating_add)
+}
+
+/// `--min-ratio` times the kind's entries on its last whole day: with [`own_floor`], the floor of
+/// a kind with a source held on suspicion.
+// Counts far below 2^53: the casts are exact; `ceil` of a non-negative finite value.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn floor_by_ratio(whole: Option<&WholeKind>, min_ratio: f64) -> usize {
+    whole.map_or(0, |w| (min_ratio * w.entries as f64).ceil() as usize)
 }
 
 /// Whether a kind's input has nothing to build.
@@ -3641,23 +3653,24 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         a.generated_at.get(..10).unwrap_or_default(),
     )?;
     if let Some(prev) = &previous_build {
-        if prev.sources.is_empty() {
+        if prev.is_empty() {
             return Err(BuildError::Safety(
                 "--previous-sources has no source lines: refusing to build without the per-source check"
                     .into(),
             ));
         }
         if let Some(manifest) = &previous {
-            check_previous_sources_cover(&prev.sources, manifest, &sources.sources)?;
+            check_previous_sources_cover(prev, manifest, &sources.sources)?;
         }
-        check_previous_sources(&prev.sources, &source_reports, a.bounds.min_ratio)?;
+        check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
     }
     // Holds: `--hold`, then the growth alarm, then the control's own alarms.
     let mut holds = a.holds.clone();
     let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
     let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
+    let previous_entries = previous_counts.as_ref().map(|c| &c.entries);
     let (growth, partial_groups) =
-        growth_holds(&sources.sources, &source_reports, previous_counts.as_ref());
+        growth_holds(&sources.sources, &source_reports, previous_entries);
     for (id, reason) in growth {
         holds.entry(id).or_insert(reason);
     }
@@ -3676,7 +3689,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &a.popularity,
         a.generated_at.get(..10).unwrap_or_default(),
         &holds,
-        previous_counts.as_ref(),
+        previous_entries,
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
@@ -3726,7 +3739,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     // Review of FP-3, I-1: a held source's baseline for the next run is its previous count, never
     // today's (`publish_lists.py` writes it into `source-counts.json`), or the growth alarm would
     // hold it for one day only. Without a previous count it has none, and its group gets only the cap.
-    if let Some(counts) = &previous_counts {
+    if let Some(counts) = previous_entries {
         hold_lines_head.extend(holds.keys().filter_map(|id| {
             counts
                 .get(id)
@@ -3734,9 +3747,12 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         }));
     }
     let mut hold_lines = hold_lines_head;
+    let mut whole_lines = Vec::new();
     let mut withheld = Vec::new();
     let mut gutted: Option<String> = None;
     let mut permission_waits = false;
+    // Kinds published without a source held for permission: not compared by size.
+    let mut permission_held = Vec::new();
     for kind in KINDS {
         let held_here: Vec<(&str, &str)> = sources
             .sources
@@ -3745,59 +3761,74 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .filter_map(|s| holds.get(&s.id).map(|r| (s.id.as_str(), *r)))
             .collect();
         let input = inputs.remove(&kind);
+        let given = input.is_some();
+        // A held source may leave nothing to build.
+        let b = match input.filter(|i| held_here.is_empty() || !input_is_empty(i)) {
+            Some(i) => finish(
+                kind,
+                i,
+                &protected,
+                &allowed,
+                previous_files.get(&kind).map(Vec::as_slice),
+                caution_exclude.get(&kind),
+                a.dump_entries.is_some(),
+            )?,
+            None => None,
+        };
         if held_here.is_empty() {
-            if let Some(i) = input {
-                let prev = previous_files.get(&kind).map(Vec::as_slice);
-                built.push(finish(
-                    kind,
-                    i,
-                    &protected,
-                    &allowed,
-                    prev,
-                    caution_exclude.get(&kind),
-                    a.dump_entries.is_some(),
-                )?);
+            match b {
+                Some(b) => {
+                    if sources
+                        .sources
+                        .iter()
+                        .any(|s| s.role == Role::Publish(kind))
+                    {
+                        let whole = WholeKind {
+                            entries: b.report.entries,
+                        };
+                        whole_lines.push(whole.line(kind));
+                    }
+                    built.push(b);
+                }
+                None if given => {
+                    return Err(BuildError::Safety(format!(
+                        "list {} is empty: refusing to publish it",
+                        kind_name(kind)
+                    )));
+                }
+                None => {}
             }
             continue;
         }
-        // Plan 5c Task FP-3: a kind with held sources is published
-        // without them while it keeps its floor; under it, a kind held only for permission or
-        // decay is withheld (named in the manifest), and one held on suspicion fails the build.
-        let b = match input.filter(|i| !input_is_empty(i)) {
-            Some(i) => {
-                let prev = previous_files.get(&kind).map(Vec::as_slice);
-                Some(finish(
-                    kind,
-                    i,
-                    &protected,
-                    &allowed,
-                    prev,
-                    caution_exclude.get(&kind),
-                    a.dump_entries.is_some(),
-                )?)
-            }
-            None => None,
-        };
+        // While a source of the kind is held, its last whole day is kept as it was: today's list
+        // says nothing of a whole one.
+        let whole = previous_counts.as_ref().and_then(|c| c.whole.get(&kind));
+        whole_lines.extend(whole.map(|w| w.line(kind)));
+        // Plan 5c Task FP-3: a kind with held sources is published without them while it keeps
+        // its floor. Held only for permission or decay, the floor is its own (over or under half
+        // of what it was: what is left is good data, and one licence must not stop the other
+        // lists), and under it the kind is withheld (named in the manifest). Held on suspicion,
+        // half of its last whole day counts too, and under it the build fails.
+        let suspicion = held_here
+            .iter()
+            .any(|(_, r)| hold_class(r) == HoldClass::Suspicion);
         let entries = b.as_ref().map_or(0, |b| b.report.entries);
-        let floor = kind_floor(
-            kind,
-            &sources.sources,
-            a.bounds.min_entries,
-            a.min_ratio,
-            previous_build.as_ref(),
-        );
+        let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries);
+        if suspicion {
+            floor = floor.max(floor_by_ratio(whole, a.min_ratio));
+        }
         if entries >= floor
             && let Some(b) = b
         {
             built.push(b);
+            if !suspicion {
+                permission_held.push(kind);
+            }
             continue;
         }
         // Counsel's texts for FP-3 (condition (a)): the error is a public log line, so it names
         // the kind only, never a source with its reason (they are in the local `--fp-report`).
-        if held_here
-            .iter()
-            .any(|(_, r)| hold_class(r) == HoldClass::Suspicion)
-        {
+        if suspicion {
             // The first such kind fails the build once every kind is seen,
             // so that a permission hold waiting beside it is said too.
             gutted.get_or_insert(format!(
@@ -3844,6 +3875,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             }
         ));
     }
+    hold_lines.extend(whole_lines);
     if built.is_empty() {
         return Err(BuildError::Safety(
             "no list has any input: refusing to publish an empty manifest".into(),
@@ -3861,7 +3893,14 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     }
     check_danger_lists(&built, &suffixes_read, &platforms)?;
     if let Some(prev) = &previous {
-        check_previous(prev, &a.generated_at, &built, &withheld, a.min_ratio)?;
+        check_previous(
+            prev,
+            &a.generated_at,
+            &built,
+            &withheld,
+            &permission_held,
+            a.min_ratio,
+        )?;
     }
 
     let mut manifest = manifest_at(&a.generated_at);
@@ -3954,6 +3993,7 @@ mod tests {
             false,
         )
         .unwrap()
+        .unwrap()
     }
 
     fn compiled_psl() -> Built {
@@ -3973,6 +4013,7 @@ mod tests {
             None,
             false,
         )
+        .unwrap()
         .unwrap()
     }
 

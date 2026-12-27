@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""A source held for several days, end to end: `korin lists build` with the two files the publication really hands from
+one day to the next, the --previous-sources file of `plan_publish.py sources` and the source-counts.json of
+publish_lists.py. One held source never stops the other lists. Made-up sources and numbers; no network."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import publish_lists as pl  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+PLAN = ROOT / "scripts" / "plan_publish.py"
+KORIN = None
+PSL = ("// ===BEGIN ICANN DOMAINS===\ncom\ntest\n// ===END ICANN DOMAINS===\n"
+       "// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n")
+FILES = {
+    "never-block.txt": "protegido.test\n",
+    "falsos-positivos.txt": "".join(l for l in (ROOT / "data/falsos-positivos.txt").read_text(
+        encoding="utf-8").splitlines(True) if l.startswith("#")),
+    "exactos.txt": "sitio-exacto.test\n",
+    "marcas.json": '{"version":1,"brands":[{"id":"prueba","tokens":["prueba"],"domains":["marca-de-prueba.test"]}]}',
+    "multiusuario.txt": "plataforma.test\thttps://plataforma.test/docs\t2026-01-01\n",
+    "excepciones.txt": "# nada\n",
+    "hashes-allow.txt": "",
+}
+
+
+def korin():
+    """The korin CLI (KORIN_BIN, or core/target/debug/korin, built on demand), as test_fetch_snapshot.py finds it."""
+    global KORIN
+    if KORIN is None:
+        KORIN = Path(os.environ.get("KORIN_BIN", ROOT / "core/target/debug/korin"))
+        if not KORIN.is_file():
+            subprocess.run(["cargo", "build", "-p", "korin-cli", "--locked"], cwd=ROOT / "core", check=True)
+    return KORIN
+
+
+def hashes(*spans):
+    """The made-up SHA-256 of the numbers of each (first, last + 1) span, one per line."""
+    return "".join(hashlib.sha256(b"%d" % i).hexdigest() + "\n" for a, b in spans for i in range(a, b))
+
+
+def names(prefix, n):
+    return "".join("%s%d.test\n" % (prefix, i) for i in range(n))
+
+
+class Channel:
+    """The lists channel, one day after another: what a day publishes is what the next one compares with."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.sources, self.day, self.published = [], 0, None
+        (self.root / "downloads").mkdir()
+        (self.root / "own").mkdir()
+        for name, text in FILES.items():
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.source("psl", "psl", "psl", PSL, url="https://publicsuffix.org/list/public_suffix_list.dat")
+        self.source("pesca", "phishing", "domains", names("estafa", 20))
+
+    def source(self, sid, kind, fmt, text, **fields):
+        s = {"id": sid, "kind": kind, "format": fmt, "url": "https://listas.example/%s" % sid, "archive": None,
+             "auth": None, "max_bytes": 1 << 20, "name": "Fuente " + sid, "license": "MIT",
+             "legal": "docs/legal/fuentes-de-datos.md#" + sid}
+        if kind in ("phishing", "malware"):
+            s.update(confidence="confirmed", copies=[], c02b_basis={
+                "via": "channel", "date": "2026-01-01", "ref": "x", "definition_sha256": "0" * 64, "measured": "x"})
+        self.sources = [o for o in self.sources if o["id"] != sid] + [dict(s, **fields)]
+        self.download(sid, text)
+
+    def download(self, sid, text):
+        (self.root / "downloads" / sid).write_text(text, encoding="utf-8")
+
+    def build(self, *holds):
+        """One day's `korin lists build`, as lists.yml calls it; returns the process."""
+        self.day += 1
+        r, self.out = self.root, self.root / ("day%d" % self.day)
+        (r / "sources.json").write_text(json.dumps({"version": 1, "sources": self.sources}), encoding="utf-8")
+        args = [str(korin()), "lists", "build", "--sources", r / "sources.json", "--downloads", r / "downloads",
+                "--own", r / "own", "--never-block", r / "never-block.txt",
+                "--restricted", ROOT / "data/sufijos-restringidos.txt", "--false-positives", r / "falsos-positivos.txt",
+                "--exact-user-content", r / "exactos.txt", "--brands", r / "marcas.json",
+                "--tenancy", r / "multiusuario.txt", "--ads-trackers-exceptions", r / "excepciones.txt",
+                "--popularity-pending", "--hashes-allow", r / "hashes-allow.txt", "--out", self.out,
+                "--generated-at", "2026-01-%02dT04:00:00Z" % self.day]
+        for h in holds:
+            args += ["--hold", h]
+        if self.published:
+            p = self.published
+            args += ["--previous", p / "manifest.json", "--previous-dir", p, "--previous-sources", r / "sources.txt",
+                     "--previous-counts", r / "source-counts.json"]
+        self.res = subprocess.run([str(a) for a in args], capture_output=True, text=True)
+        return self.res
+
+    def publish(self):
+        """What lists.yml keeps of the build for the next day, with the scripts that keep it."""
+        r, out = self.root, self.out
+        (r / "build.out").write_text(self.res.stdout, encoding="utf-8")
+        for args in (["stamp", "--report", r / "build.out", "--manifest", out / "manifest.json", "--out",
+                      out / "build.out"],
+                     ["sources", "--build-out", out / "build.out", "--manifest", out / "manifest.json", "--out",
+                      r / "sources.txt"]):
+            subprocess.run([sys.executable, "-I", str(PLAN)] + [str(a) for a in args], check=True)
+        dated = [s for s in self.sources if s["kind"] in pl.DANGER_KINDS]
+        (out / pl.UPSTREAM).write_text(json.dumps({
+            "version": 1, "upstream_changed_at": {s["id"]: "2026-01-01" for s in dated},
+            "url": {s["id"]: s["url"] for s in dated}}), encoding="utf-8")
+        counts = pl.load_source_counts(out, self.manifest(), (out / "build.out").read_bytes())
+        (r / "source-counts.json").write_bytes(counts)
+        self.published = out
+
+    def manifest(self):
+        return json.loads((self.out / "manifest.json").read_bytes())
+
+    def entries(self, kind):
+        for line in self.res.stdout.splitlines():
+            if line.startswith(kind + " entries="):
+                return int(line.split()[1][len("entries="):])
+        return None
+
+
+class Days(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ch = Channel(tmp.name)
+
+    def ok(self, *holds):
+        """A day that publishes: phishing is always out. Returns its manifest."""
+        res = self.ch.build(*holds)
+        self.assertEqual(res.returncode, 0, "day %d: %s" % (self.ch.day, res.stderr))
+        self.ch.publish()
+        m = self.ch.manifest()
+        self.assertIn("phishing", [l["kind"] for l in m["lists"]])
+        return m
+
+    def refused(self, *holds):
+        """A day whose build ends with 2 and writes nothing; returns the message."""
+        res = self.ch.build(*holds)
+        self.assertEqual(res.returncode, 2, "day %d: %s" % (self.ch.day, res.stdout + res.stderr))
+        self.assertFalse(self.ch.out.exists())
+        return res.stderr
+
+    def two_sources(self, **small):
+        """«grande» with 60 hashes of its own and «chica» with 40."""
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)), min_entries=30)
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)), **dict({"min_entries": 10}, **small))
+        self.ok()
+        self.assertEqual(self.ch.entries("hashes"), 100)
+
+    def kept(self):
+        return json.loads((self.ch.root / "source-counts.json").read_bytes())["whole"]
+
+
+class HeldSource(Days):
+    def test_held_for_permission_over_its_own_floor_publishes_every_day(self):
+        self.two_sources()
+        for reason in ("licence", "licence", "gone"):
+            m = self.ok("grande:" + reason)
+            self.assertEqual(self.ch.entries("hashes"), 40)
+            self.assertNotIn("withheld", m)
+            named = next(l["sources"] for l in m["lists"] if l["kind"] == "hashes")
+            self.assertEqual([s["name"] for s in named], ["Fuente chica"])
+
+    def test_held_for_permission_under_its_own_floor_is_withheld_every_day(self):
+        self.two_sources(min_entries=11)  # Floor 30 + 11 = 41, over the 40 that are left.
+        for _ in range(3):
+            m = self.ok("grande:licence")
+            self.assertEqual(m["withheld"], ["hashes"])
+            self.assertIn("kind_withheld hashes held=grande entries=40 floor=41\n", self.ch.res.stdout)
+
+    def test_held_for_permission_with_nothing_left_is_withheld(self):
+        # The only hash left is on the allow-list: nothing to publish, and the other lists go out all the same.
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 61)))
+        self.ok()
+        (self.ch.root / "hashes-allow.txt").write_text(hashes((60, 61)), encoding="utf-8")
+        for _ in range(3):
+            self.assertEqual(self.ok("grande:licence")["withheld"], ["hashes"])
+
+    def test_an_empty_list_with_no_held_source_still_fails(self):
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 61)))
+        (self.ch.root / "hashes-allow.txt").write_text(hashes((60, 61)), encoding="utf-8")
+        self.assertIn("list hashes is empty", self.refused())
+
+    def test_a_kind_that_is_no_danger_does_not_stop_the_others_either(self):
+        self.ch.source("mucho", "ads", "domains", names("anuncio", 70))
+        self.ch.source("poco", "ads", "domains", names("rotulo", 30))
+        self.ok()
+        for _ in range(3):
+            self.ok("mucho:unverified")
+            self.assertEqual(self.ch.entries("ads"), 30)
+
+    def test_a_source_present_is_still_compared_with_itself(self):
+        self.two_sources()
+        self.ok("grande:licence")
+        self.ch.download("chica", hashes((60, 79)))
+        self.assertIn("source chica shrank from 40 to 19", self.refused("grande:licence"))
+        self.ch.download("chica", hashes((60, 90)))
+        self.ok("grande:licence")
+
+    def test_held_on_suspicion_under_half_of_the_last_whole_list_fails_on_any_day(self):
+        self.two_sources()
+        self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 40 entries, under "
+                      "its floor 50", self.refused("grande:exclude_unreadable"))
+        # 60 of 100 go out; later, the 45 left are under half of the last whole list, though not of yesterday's.
+        self.ok("chica:exclude_unreadable")
+        self.ok("chica:exclude_unreadable")
+        self.ch.download("grande", hashes((0, 45)))
+        self.assertIn("suspicious_hold_guts_kind hashes: without its held sources the kind has 45 entries, under "
+                      "its floor 50", self.refused("chica:exclude_unreadable"))
+
+    def test_the_total_of_the_last_whole_day_is_kept_while_a_source_is_held(self):
+        self.two_sources()
+        self.assertEqual(self.kept()["hashes"]["entries"], 100)
+        self.ch.download("pesca", names("estafa", 24))
+        for _ in range(3):
+            self.ok("grande:licence")
+            self.assertEqual([self.kept()[k]["entries"] for k in ("hashes", "phishing")], [100, 24])
+        self.ch.download("grande", hashes((0, 59)))
+        self.ok()
+        self.assertEqual(self.kept()["hashes"]["entries"], 99)
+
+
+if __name__ == "__main__":
+    unittest.main()

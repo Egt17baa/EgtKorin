@@ -985,9 +985,16 @@ fn build_unions_sources_and_own_lists() {
     let kinds: Vec<&str> = out
         .lines()
         .filter(|l| {
-            !["source ", "psl ", "popularity", "publishable ", "retirada_"]
-                .iter()
-                .any(|p| l.starts_with(p))
+            ![
+                "source ",
+                "psl ",
+                "whole ",
+                "popularity",
+                "publishable ",
+                "retirada_",
+            ]
+            .iter()
+            .any(|p| l.starts_with(p))
         })
         .collect();
     assert_eq!(kinds.len(), 1, "only kinds with inputs: {out}");
@@ -1673,11 +1680,20 @@ fn build_prints_one_line_per_source() {
             "source psl entries=10 skipped=0",
         ]
     );
-    // Then the three rule-7 counts (plan 5c Task FP-5c), how rule 5 ran (here: pending) and the last line,
-    // `publishable` (plan 5c Task FP-2).
-    assert_eq!(lines.len(), 12, "{out}");
+    // Then one line per kind built with none of its sources held.
     assert_eq!(
         lines[7..10],
+        [
+            "whole ads entries=3",
+            "whole hashes entries=1",
+            "whole psl entries=10"
+        ]
+    );
+    // Then the three rule-7 counts (plan 5c Task FP-5c), how rule 5 ran (here: pending) and the last line,
+    // `publishable` (plan 5c Task FP-2).
+    assert_eq!(lines.len(), 15, "{out}");
+    assert_eq!(
+        lines[10..13],
         [
             "retirada_lines 0",
             "retirada_relisted 0",
@@ -1685,7 +1701,7 @@ fn build_prints_one_line_per_source() {
         ]
     );
     assert_eq!(
-        lines[10..],
+        lines[13..],
         [
             "popularity pending: rule 5 did not run; this build is never published",
             "publishable false"
@@ -2214,9 +2230,9 @@ fn exclude_kind_is_never_published() {
         .source("b", "exclude", "domains", "b.com\nz.com\n")
         .exclude("a", &["b"]);
     let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
-    // One list line and one source line, and those of the fixture's `psl`: nothing for the kind "exclude" source.
+    // One list line, one source line and one `whole` line, and those of the fixture's `psl`: nothing for the kind "exclude" source.
     // Then the three rule-7 counts (plan 5c Task FP-5c), the popularity line and `publishable` (plan 5c Task FP-2).
-    assert_eq!(out.lines().count(), 9, "{out}");
+    assert_eq!(out.lines().count(), 11, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
     let m = f.manifest();
     assert_eq!(m.lists.len(), 2);
@@ -6388,4 +6404,83 @@ fn build_adblock_filtered_rules_stay_out_of_the_skipped_ratio() {
         stderr_of(&res).contains("source ab: 2 of 3 lines skipped"),
         "{res:?}"
     );
+}
+
+/// The next day's build of a published one, as the publication hands it over: `--previous-sources` holds only
+/// the header and the `source` lines (what `plan_publish.py sources` writes), and the kept counts come in
+/// `--previous-counts`.
+fn build_with_kept_counts(
+    f: &BuildFixture,
+    manifest: &std::path::Path,
+    counts: &str,
+    extra: &[&str],
+) -> std::process::Output {
+    let kept: String = std::fs::read_to_string(f.dir.join("prev-build.out"))
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("manifest-sha256 ") || l.starts_with("source "))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    let (sources, counts_file) = (f.dir.join("sources.txt"), f.dir.join("kept-counts.json"));
+    std::fs::write(&sources, kept).unwrap();
+    std::fs::write(&counts_file, counts).unwrap();
+    let out2 = f.dir.join("out2");
+    let _ = std::fs::remove_dir_all(&out2);
+    let mut args = vec![
+        "--generated-at",
+        GEN_AT_NEXT,
+        "--previous",
+        manifest.to_str().unwrap(),
+        "--previous-sources",
+        sources.to_str().unwrap(),
+        "--previous-counts",
+        counts_file.to_str().unwrap(),
+    ];
+    args.extend(extra);
+    f.run_into(&out2, &args)
+}
+
+/// Two `hashes` sources with nothing in common: `grande` with `big` made-up hashes and `chica` with `small`.
+fn two_hash_sources(name: &str, big: usize, small: usize) -> BuildFixture {
+    let span = |a: usize, b: usize| (a..b).map(|i| format!("{i:064x}\n")).collect::<String>();
+    let mut f = BuildFixture::new(name);
+    f.source("grande", "hashes", "hashes", &span(1, big + 1))
+        .source("chica", "hashes", "hashes", &span(big + 1, big + small + 1));
+    f
+}
+
+#[test]
+fn a_malformed_whole_count_is_none_and_never_an_error() {
+    let f = two_hash_sources("whole-malformed", 8, 2);
+    let (prev, _) = publish_first(&f, &assert_ok(&f.run(&[])));
+    let day = |counts: &str| {
+        let r = build_with_kept_counts(
+            &f,
+            &prev,
+            counts,
+            &["--hold", "grande:exclude_unreadable", "--min-ratio", "0.1"],
+        );
+        let out = String::from_utf8(r.stdout).unwrap();
+        (r.status.code(), out.contains("whole hashes "))
+    };
+    let hashes =
+        |row: &str| format!(r#"{{"version":1,"sources":{{}},"whole":{{"hashes":{row}}}}}"#);
+    // The 2 left are under a tenth of 21, over a tenth of 20: the last whole day is what counts.
+    assert_eq!(day(&hashes(r#"{"entries":21}"#)), (Some(2), false));
+    assert_eq!(day(&hashes(r#"{"entries":20}"#)), (Some(0), true));
+    for bad in [
+        r#"{"version":1,"sources":{}}"#.to_owned(),
+        r#"{"version":1,"sources":{},"whole":[]}"#.to_owned(),
+        r#"{"version":1,"sources":{},"whole":{"otro":{"entries":21}}}"#.to_owned(),
+        r#"{"version":2,"sources":{},"whole":{"hashes":{"entries":21}}}"#.to_owned(),
+        "no es json".to_owned(),
+        hashes("21"),
+        hashes("{}"),
+        hashes(r#"{"entries":0}"#),
+        hashes(r#"{"entries":-1}"#),
+        hashes(r#"{"entries":"21"}"#),
+    ] {
+        // Only its own floor is left, and no whole day is made up.
+        assert_eq!(day(&bad), (Some(0), false), "{bad}");
+    }
 }
