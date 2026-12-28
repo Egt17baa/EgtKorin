@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.MonitoringMark
 import io.github.egt17baa.egtkorin.apps.WatchLevel
@@ -171,23 +172,24 @@ internal fun SafetyLink(
 }
 
 /**
- * The dialog of [warning] on the details of [packageName], whose stored [row] is null while it is not known. Only its
- * own button calls [launch]; closing, going back or turning the phone never does. The warning is dropped, not hidden,
- * when the details pass to another app or the app is [gone], so it never opens again by itself.
+ * The dialog of [warning] on the details of [packageName], which starts with the sentence [first] ([firstSentence];
+ * null while its stored row is not known: the dialog waits). Only its own button calls [launch]; closing, going
+ * back or turning the phone never does. The warning is dropped, not hidden, when the details pass to another app or the
+ * app is [gone], so it never opens again by itself.
  */
 @Composable
 internal fun OpenSafetyWarning(
     warning: MutableState<SafetyWarning?>,
     packageName: String,
-    row: AppScanResultEntity?,
+    first: Int?,
     gone: Boolean,
     launch: (Intent) -> Unit,
 ) {
     val open = warning.value ?: return
     if (gone || open.packageName != packageName) {
         SideEffect { warning.value = null }
-    } else if (row != null) {
-        SafetyDialog(open.step, firstSentence(row), onClose = { warning.value = null }) { step ->
+    } else if (first != null) {
+        SafetyDialog(open.step, first, onClose = { warning.value = null }) { step ->
             warning.value = null
             launch(intentOf(step, packageName))
         }
@@ -196,10 +198,14 @@ internal fun OpenSafetyWarning(
 
 /**
  * The first sentence of the warning about the app of [row]: a match goes first, then what the app declares of itself,
- * which EgtKorin only repeats.
+ * which EgtKorin only repeats: as the live [facts] say, or as the row does when they do not.
  */
-internal fun firstSentence(row: AppScanResultEntity): Int {
-    val declares = row.monitoringMark == MonitoringMark.CHILD && shownLevel(row) != WatchLevel.LISTED
+internal fun firstSentence(
+    row: AppScanResultEntity,
+    facts: AppFacts?,
+): Int {
+    val mark = facts?.monitoring ?: row.monitoringMark
+    val declares = mark == MonitoringMark.CHILD && shownLevel(row) != WatchLevel.LISTED
     return when {
         row.verdict == AppVerdict.KNOWN_MALWARE -> R.string.apps_safety_first_malware
         declares -> R.string.apps_safety_first_parental

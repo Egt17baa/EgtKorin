@@ -70,7 +70,8 @@ fun AppDetailScreen(
         item { ActionsCard(state, row, actions, ask) }
     }
     // Not read yet, or not readable, is not gone: a warning restored with the screen waits for the row.
-    OpenSafetyWarning(warning, packageName, row, gone = mine && row == null && !state.unreadable, actions.launch)
+    val first = row?.let { firstSentence(it, state.facts) }
+    OpenSafetyWarning(warning, packageName, first, gone = mine && row == null && !state.unreadable, actions.launch)
 }
 
 private fun messageText(message: DetailMessage): Int =

@@ -229,6 +229,36 @@ class SafetyWarningScreenTest {
         }
     }
 
+    /** Between an update and its analysis the row is of before: what was read just now is what the app declares. */
+    @Test
+    fun the_first_sentence_uses_the_declaration_read_now() {
+        show(AppVerdict.MEDIUM)
+        val none = scanRow(pkg, AppVerdict.MEDIUM).copy(monitoringMark = MonitoringMark.NONE)
+        val child = none.copy(monitoringMark = MonitoringMark.CHILD)
+        val cases =
+            listOf(
+                Triple(none, MonitoringMark.CHILD, R.string.apps_safety_first_parental),
+                Triple(child, MonitoringMark.NONE, R.string.apps_safety_first_other),
+                Triple(child, null, R.string.apps_safety_first_parental),
+                Triple(
+                    none.copy(verdict = AppVerdict.KNOWN_MALWARE),
+                    MonitoringMark.CHILD,
+                    R.string.apps_safety_first_malware,
+                ),
+                Triple(
+                    none.copy(stalkerwareMatch = StalkerwareMatch.FILE),
+                    MonitoringMark.CHILD,
+                    R.string.apps_safety_first_other,
+                ),
+            )
+        for ((row, now, first) in cases) {
+            state = stateOf(row.verdict).copy(row = row, facts = liveFacts(pkg).copy(monitoring = now))
+            tap(R.string.apps_action_uninstall)
+            assertEquals("${row.monitoringMark}/$now/${row.verdict}", string(first), paragraphs()[1])
+            inDialog(R.string.apps_safety_keep).performClick()
+        }
+    }
+
     @Test
     fun a_complete_low_risk_removes_at_once_but_the_accesses_still_warn() {
         show(AppVerdict.LOW)
