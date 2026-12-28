@@ -63,16 +63,16 @@ private fun AppScanLimits() {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     GlassCard {
         SectionTitle(stringResource(R.string.apps_limits_title))
-        Text(stringResource(R.string.apps_limits_new_app), color = text, style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.apps_limits_trackers), color = text, style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.apps_limits_alerts), color = text, style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.apps_limits_watching), color = text, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            stringResource(R.string.apps_limits_not_alerted),
-            color = text,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(stringResource(R.string.limits_profile), color = text, style = MaterialTheme.typography.bodyMedium)
+        listOf(
+            R.string.apps_limits_new_app,
+            R.string.apps_limits_trackers,
+            R.string.apps_limits_alerts,
+            R.string.apps_limits_watching,
+            R.string.apps_limits_not_alerted,
+            R.string.apps_limits_declared,
+            R.string.apps_limits_correction,
+            R.string.limits_profile,
+        ).forEach { Text(stringResource(it), color = text, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

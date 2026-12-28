@@ -426,10 +426,10 @@ private val SAFETY_WARNING =
             ),
         "apps_safety_first_parental" to
             Pair(
-                "Esta app declara que es de control parental. EgtKorin no sabe quién la puso ni para qué se usa. " +
-                    "Si eres menor, háblalo antes con un adulto en quien confíes.",
-                "This app declares that it is for parental control. EgtKorin does not know who put it here or what " +
-                    "it is used for. If you are under 18, talk first to an adult you trust.",
+                "Esta app declara que es de control parental. EgtKorin no sabe si es verdad, quién la puso ni " +
+                    "para qué se usa. Si eres menor, háblalo antes con un adulto en quien confíes.",
+                "This app declares that it is for parental control. EgtKorin does not know whether that is true, " +
+                    "who put it here or what it is used for. If you are under 18, talk first to an adult you trust.",
             ),
         "apps_safety_first_other" to
             Pair(

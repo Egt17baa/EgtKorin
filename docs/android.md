@@ -2290,7 +2290,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   app que se declara de control parental y cumple condiciones que EgtKorin ha podido leer; nunca la baja de medio, y
   una lectura que falla la deja en alto. EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las
   que se declaran de control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden
-  hacer (`apps_limits_not_alerted`, en los límites del módulo y en el README). Los motivos van con los de la
+  hacer (`apps_limits_not_alerted`, en los límites del módulo y en el README). Que una app se declare de control
+  parental, o venga de una tienda conocida, no demuestra que lo sea ni garantiza nada sobre ella
+  (`apps_limits_declared`, en los mismos sitios); detrás, la app dice dónde se pide una corrección
+  (`apps_limits_correction`). Los motivos van con los de la
   regla primero y luego en el orden del enum. `CalibrationCases` fija perfiles de teclado, gestor de contraseñas,
   lanzador, banca, cliente de F-Droid, MDM y apps de fábrica (ninguno sale alto), y de troyano bancario y stalkerware
   (alto). `AppStringsTest` lee los `strings.xml` con el parser XML del JDK y comprueba que ningún `apps_*` dice

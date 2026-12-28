@@ -63,7 +63,9 @@ tienda instaló cada app. Esa comprobación tiene límites:
 
 **De qué apps avisa EgtKorin.** EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las
 que se declaran de control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden
-hacer. Mírala de vez en cuando.
+hacer. Mírala de vez en cuando. Que una app se declare de control parental, o venga de una tienda conocida, no
+demuestra que lo sea ni garantiza nada sobre ella. Y una app de control parental puede no declararlo: en ese caso,
+EgtKorin solo muestra lo que ha podido leer de ella.
 
 ## Privacidad
 

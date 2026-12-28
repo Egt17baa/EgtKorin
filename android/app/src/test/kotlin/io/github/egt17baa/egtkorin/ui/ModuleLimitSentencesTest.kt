@@ -33,6 +33,8 @@ class ModuleLimitSentences(
     val alerts: String,
     val watching: String,
     val notAlerted: String,
+    val declared: String,
+    val correction: String,
     val level: String,
     val profile: String,
     val filterTitle: String,
@@ -58,6 +60,13 @@ private val SPANISH =
             "EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las que se declaran de " +
                 "control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden " +
                 "hacer. Mírala de vez en cuando.",
+        declared =
+            "Que una app se declare de control parental, o venga de una tienda conocida, no demuestra que lo sea ni " +
+                "garantiza nada sobre ella. Y una app de control parental puede no declararlo: en ese caso, EgtKorin " +
+                "solo muestra lo que ha podido leer de ella.",
+        correction =
+            "Si crees que EgtKorin muestra algo erróneo sobre una app, en su página de GitHub se explica cómo pedir " +
+                "la corrección: «App marcada por error».",
         level = "El nivel de riesgo es una estimación de EgtKorin",
         profile = "EgtKorin solo cubre el usuario o perfil del móvil",
         filterTitle = "Lo que el filtro no cubre",
@@ -85,6 +94,14 @@ private val ENGLISH =
             "EgtKorin does not alert you about every app that can be used to monitor, nor about every app that " +
                 "declares itself a parental control or monitoring app: some only appear in the list of apps, with " +
                 "what they can do. Look at it from time to time.",
+        declared =
+            "An app declaring itself a parental control app, or coming from a known store, does not prove that it is " +
+                "one and guarantees nothing about it. And a parental control app may not declare it: in that case, " +
+                "EgtKorin only shows what it could read about it.",
+        // The heading they will find there is in Spanish.
+        correction =
+            "If you think EgtKorin shows something wrong about an app, its GitHub page explains how to ask for a " +
+                "correction: «App marcada por error».",
         level = "The risk level is EgtKorin's estimate",
         profile = "EgtKorin only covers the phone user or profile",
         filterTitle = "What the filter does not cover",
@@ -121,7 +138,17 @@ abstract class ModuleLimitSentencesTest(
         rule.assertWhole(say.alerts)
         rule.assertWhole(say.watching)
         rule.assertWhole(say.notAlerted)
-        rule.assertReadNext(say.trackers, say.alerts, say.watching, say.notAlerted, say.profile)
+        rule.assertWhole(say.declared)
+        rule.assertWhole(say.correction)
+        rule.assertReadNext(
+            say.trackers,
+            say.alerts,
+            say.watching,
+            say.notAlerted,
+            say.declared,
+            say.correction,
+            say.profile,
+        )
     }
 
     /** Beside the result too, where a person who is worried about it looks: after what the level is. */
