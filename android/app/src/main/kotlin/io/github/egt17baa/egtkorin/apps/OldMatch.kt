@@ -25,8 +25,22 @@ internal fun AppScanResultEntity.withOldMatch(
     return copy(stalkerwareMatch = old?.stalkerwareMatch, stalkerwareListAtUnix = old?.stalkerwareListAtUnix)
 }
 
+/**
+ * These facts with what [stored] knows of the very same app ([sameApp]) where it could not be read now: what it
+ * declares and its pair values only change with its files. What was read wins, whatever it says.
+ */
+internal fun AppFacts.keeping(stored: AppScanResultEntity?): AppFacts =
+    if (stored == null || !sameApp(summary, stored)) {
+        this
+    } else {
+        copy(
+            monitoring = monitoring ?: stored.monitoringMark,
+            pairValues = pairValues ?: stored.pairValues,
+        )
+    }
+
 /** Both known, and not the same. */
-private fun <T : Any> differ(
+internal fun <T : Any> differ(
     before: T?,
     now: T?,
 ): Boolean = before != null && now != null && before != now

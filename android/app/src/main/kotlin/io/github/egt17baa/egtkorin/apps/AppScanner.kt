@@ -638,7 +638,7 @@ class AppScanner(
 
     /**
      * The facts of [name]. What it declares about itself is not read again when its [stored] row is still of the same
-     * app and has it, unless the scan is forced.
+     * app and has it, unless the scan is forced; a forced read that fails keeps what the row had ([keeping]).
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to read the package is stored as PACKAGE_UNREADABLE.
     private fun readFacts(
@@ -649,7 +649,7 @@ class AppScanner(
         try {
             val known = stored?.takeUnless { batch.force }
             val facts = apps.facts(name, batch.caps) { now -> known?.takeIf { sameApp(now, it) }?.monitoringMark }
-            facts?.let { FactsRead.Found(it) } ?: FactsRead.Gone
+            facts?.let { FactsRead.Found(it.keeping(stored)) } ?: FactsRead.Gone
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -860,13 +860,15 @@ class AppScanner(
 
     /**
      * The level of the rows that no re-score gives one: those never worked out, whatever their verdict, and those of
-     * known malware and of a failed scan, which the re-score leaves alone. Only the columns of the level are written.
-     * A row whose facts cannot be read stays as it is.
+     * known malware and of a failed scan, which the re-score leaves alone, as it does those compared only by their
+     * hash: of these, the ones whose level is not known, once in each pass. Only the columns of the level are written,
+     * and only when they change. A row whose facts cannot be read stays as it is.
      */
     private suspend fun fillWatch(batch: Batch) {
         val rows =
             results.all().filter {
-                val leftAlone = it.verdict == AppVerdict.KNOWN_MALWARE || it.status == ScanStatus.FAILED
+                val notKnown = !it.fullAnalysis && it.watchState == WatchState.UNKNOWN
+                val leftAlone = notKnown || it.verdict == AppVerdict.KNOWN_MALWARE || it.status == ScanStatus.FAILED
                 it.watchState == WatchState.PENDING || (leftAlone && it.packageName !in batch.scored)
             }
         for (row in rows) {

@@ -6,6 +6,8 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -246,5 +248,141 @@ class AppScannerWatchTest : AppScannerFixture() {
             s.scanPackages(listOf("a"), force = true)
             assertEquals("a forced scan reads it", listOf("a"), apps.markReads)
             assertEquals(Watch(null, WatchState.KNOWN), watch("a"))
+        }
+
+    /** From Google Play, with its icon: its declaration alone keeps it at medium. */
+    private fun parentalControl(name: String): AppFacts =
+        appFacts(name, accessibility = true)
+            .copy(overlayAllowed = true, monitoring = MonitoringMark.CHILD, pairValues = values)
+
+    /** A forced scan reads again what the app declares and its pair values: a failed read takes neither away. */
+    @Test
+    fun a_forced_scan_keeps_what_it_cannot_read_of_the_same_app() =
+        runTest {
+            answer = policyAnswer()
+            val f = parentalControl("a")
+            apps.install(f)
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            val before = stored("a")
+            assertEquals(AppVerdict.MEDIUM, before.verdict)
+            assertEquals(Watch(WatchLevel.DECLARED, WatchState.KNOWN), watch("a"))
+
+            apps.install(f.copy(monitoring = null, pairValues = null))
+            s.scanPackages(listOf("a"), force = true)
+            assertEquals(before, stored("a"))
+            assertTrue("no alert", alerts.all { AlertPolicy.action(it.current, false) == AlertAction.None })
+
+            // Read, it wins, whatever it says.
+            val others = listOf("0c".repeat(32))
+            apps.install(f.copy(monitoring = MonitoringMark.NONE, pairValues = others))
+            s.scanPackages(listOf("a"), force = true)
+            assertEquals(MonitoringMark.NONE to others, stored("a").run { monitoringMark to pairValues })
+            assertEquals(AppVerdict.HIGH, stored("a").verdict)
+        }
+
+    @Test
+    fun what_another_version_declared_is_not_kept() =
+        runTest {
+            val f = parentalControl("a")
+            apps.install(f)
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+
+            val updated = f.summary.copy(versionCode = 2)
+            apps.install(f.copy(summary = updated, monitoring = null, pairValues = null))
+            s.scanPackages(listOf("a"), force = true)
+
+            assertEquals(null to null, stored("a").run { monitoringMark to pairValues })
+            assertEquals(AppVerdict.HIGH, stored("a").verdict)
+        }
+
+    /** The scanner and the details screen both compare with a row whose values could not be read now. */
+    @Test
+    fun values_that_cannot_be_read_change_nothing_of_the_row() {
+        val facts = appFacts("a").copy(pairValues = values)
+        val row = withWatch(row("a"), facts)
+        assertEquals(values, row.pairValues)
+        assertTrue(rescored(row, facts.copy(pairValues = null)) is Rescored.Unchanged)
+        val declared = row.copy(monitoringMark = MonitoringMark.CHILD)
+        assertEquals(MonitoringMark.CHILD, withWatch(declared, facts.copy(monitoring = null)).monitoringMark)
+    }
+
+    /** An app that came with the phone is not scored again: this is all that reads its declaration again. */
+    @Test
+    fun a_factory_app_with_an_unknown_level_is_read_once_in_each_pass() =
+        runTest {
+            store(hashOnlyRow("sys").copy(monitoringMark = null, watchState = WatchState.UNKNOWN))
+            store(hashOnlyRow("updated"))
+            apps.install(appFacts("sys", system = true).copy(monitoring = null))
+            apps.install(appFacts("updated", version = 2, system = true).copy(monitoring = null))
+            val s = scanner(this)
+
+            s.reconcile()
+            assertEquals(listOf("sys", "updated"), apps.markReads.sorted())
+            assertTrue("${results.writes}", "watch sys" !in results.writes)
+            assertEquals(Watch(null, WatchState.UNKNOWN), watch("updated"))
+
+            apps.markReads.clear()
+            apps.install(appFacts("sys", system = true).copy(monitoring = MonitoringMark.CHILD))
+            apps.install(appFacts("updated", version = 2, system = true))
+            s.reconcile()
+            assertEquals(listOf("sys", "updated"), apps.markReads.sorted())
+            assertEquals(Watch(WatchLevel.DECLARED, WatchState.KNOWN), watch("sys"))
+            assertEquals(Watch(null, WatchState.KNOWN), watch("updated"))
+
+            apps.factsCalls.clear()
+            s.reconcile()
+            assertTrue("known: not read any more", apps.factsCalls.isEmpty())
+        }
+
+    /** Stores the row of [hiddenAccess] first installed at 1, then scans its next version, installed at [installed]. */
+    private suspend fun AppScanner.scanNext(installed: Long) {
+        results.rows.clear()
+        val f = hiddenAccess("a")
+        apps.install(f.copy(summary = f.summary.copy(firstInstallTime = 1)))
+        scanPackages(listOf("a"))
+        assertEquals(AppVerdict.HIGH, stored("a").verdict)
+        val next = f.summary.copy(versionCode = 2, lastUpdateTime = 20, firstInstallTime = installed)
+        apps.install(f.copy(summary = next, accessibilityEnabled = null))
+        scanPackages(listOf("a"))
+        assertEquals(2L, stored("a").versionCode)
+    }
+
+    @Test
+    fun an_update_holds_the_level_that_only_an_unread_fact_takes_away() =
+        runTest {
+            scanner(this).scanNext(installed = 1)
+            assertEquals(Watch(WatchLevel.HIDDEN_ACCESS, WatchState.UNKNOWN), watch("a"))
+            assertEquals(AppVerdict.HIGH, stored("a").verdict)
+        }
+
+    /** Uninstalled without its row going, and installed again: it may be another app with the same name. */
+    @Test
+    fun another_install_holds_neither_the_level_nor_the_risk() =
+        runTest {
+            scanner(this).scanNext(installed = 2)
+            assertEquals(Watch(null, WatchState.UNKNOWN), watch("a"))
+            assertTrue("${stored("a").verdict}", stored("a").verdict != AppVerdict.HIGH)
+            assertTrue("ACCESSIBILITY_ACTIVE" !in stored("a").reasons)
+        }
+
+    @Test
+    fun a_cancelled_pass_stops_filling_levels() =
+        runTest {
+            // Known malware: the re-score leaves it alone, so only the filling reads its facts.
+            for (name in listOf("a", "b")) {
+                store(migrated(row(name, verdict = AppVerdict.KNOWN_MALWARE, reasons = emptyList())))
+                apps.install(appFacts(name))
+            }
+            val s = scanner(this)
+            lateinit var pass: Job
+            apps.beforeFacts = { pass.cancel() }
+            pass = launch { s.reconcile() }
+            pass.join()
+
+            assertTrue(pass.isCancelled)
+            assertEquals(listOf("a"), apps.factsCalls)
+            assertEquals(WatchState.PENDING, stored("b").watchState)
         }
 }

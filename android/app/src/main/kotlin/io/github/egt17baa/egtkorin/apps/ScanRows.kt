@@ -59,8 +59,10 @@ internal class ScanRows(
         }
         // With the unknown facts marked ([storedReasons]): the tracker step keeps such a row PARTIAL.
         val reasons = risk?.takeIf { status != ScanStatus.FAILED }?.let(::storedReasons).orEmpty()
-        val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsRescan(it, decided, reasons, facts) }
-        val watch = watchOfScan(status, facts, stored)
+        // Neither the risk nor the level of another install is held: it may be another app with the same name.
+        val before = stored?.takeUnless { differ(it.firstInstallTime, summary.firstInstallTime) }
+        val held = before?.takeIf { full && status != ScanStatus.FAILED && holdsRescan(it, decided, reasons, facts) }
+        val watch = watchOfScan(status, facts, before)
         held?.let { safeLog("app scan: a reason lost to an unknown fact on a rescan, stored verdict kept") }
         return AppScanResultEntity(
             packageName = summary.packageName,
@@ -96,8 +98,8 @@ internal class ScanRows(
     /**
      * A FAILED row with no scan. The fields come from [facts], [summary] or [stored], in that order; with none of
      * them the label is the package name and the version and paths are empty (0 and ""), never invented. What the app
-     * declares, its pair values, its level and its comparison with the list are never those of an earlier read, but
-     * for the match that [withOldMatch] keeps.
+     * declares and its pair values are only what [facts] have (null without them); its level and its comparison with
+     * the list are never those of an earlier read, but for the match that [withOldMatch] keeps.
      */
     fun failed(
         name: String,
