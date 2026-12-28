@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +12,7 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -75,11 +77,24 @@ class BoundedCallsTest {
             assertEquals("with 1 and with 2 threads", listOf(0, 0), refused)
         }
 
-    /** The caller goes on in the thread of the call itself, which cannot be free yet. */
+    /**
+     * Runs [then] in the only thread of [calls], which cannot be free yet: that of a call whose caller, being already
+     * suspended when it returns, goes on there.
+     */
+    private suspend fun rightAfterACall(then: suspend CoroutineScope.() -> Unit) =
+        coroutineScope {
+            val suspended = CountDownLatch(1)
+            launch(Dispatchers.Unconfined) {
+                calls.call(LONG_MS) { suspended.await() }
+                then()
+            }
+            suspended.countDown()
+        }
+
     @Test
     fun a_call_right_after_another_waits_for_its_thread() =
-        runBlocking(Dispatchers.Unconfined) {
-            repeat(3) { assertEquals("done", calls.answer()) }
+        runBlocking {
+            rightAfterACall { assertEquals("done", calls.answer()) }
         }
 
     @Test
@@ -108,18 +123,19 @@ class BoundedCallsTest {
         runBlocking {
             val ran = AtomicInteger()
             val abandoned = AtomicInteger()
-            launch(Dispatchers.Unconfined) {
-                calls.answer()
-                // In the only thread now.
+            rightAfterACall {
                 val waiting =
                     launch(start = CoroutineStart.UNDISPATCHED) {
                         calls.call(LONG_MS, onAbandon = { abandoned.incrementAndGet() }) { ran.incrementAndGet() }
                     }
                 assertEquals("it waits", 0, ran.get())
                 waiting.cancel()
-            }.join()
-            calls.awaitFree()
-            assertEquals("and its place is given back", "done", calls.answer())
+            }
+            // As soon as the thread has gone past it, which is not at once.
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var next = calls.answer()
+            while (next != "done" && System.nanoTime() < until) next = calls.answer()
+            assertEquals("and its place is given back", "done", next)
             assertEquals(0, ran.get())
             assertEquals(1, abandoned.get())
         }
