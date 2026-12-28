@@ -62,10 +62,10 @@ class ReportFile(
     private val sync: (FileDescriptor) -> Unit = ::syncUnlessPipe,
 ) {
     /** The documents that a save writes in, reads back or takes back, once for each call that has not returned. */
-    private val held = mutableListOf<Uri>()
+    private val held = mutableListOf<String>()
 
     /** The last [LEFT_MAX] documents where a save that opened them may have left something, the oldest first. */
-    private val left = LinkedHashSet<Uri>()
+    private val left = LinkedHashSet<String>()
 
     /**
      * Once it begins it goes on to its end although the caller goes away: a report is not left half written. What it
@@ -94,7 +94,7 @@ class ReportFile(
 
             // What it holds may be what an earlier save left.
             asked { isEmpty(uri, it) } != true -> {
-                if (synchronized(left) { uri in left }) Saved.Failed(leftBehind = true) else Saved.NotTouched
+                notWritten(uri)
             }
 
             asked { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } } == true -> {
@@ -112,30 +112,41 @@ class ReportFile(
             }
         }
 
+    /** What is said of [uri], which this save did not open and is not empty: an earlier one may have left something. */
+    private fun notWritten(uri: Uri): Saved {
+        val isLeft = synchronized(left) { providers.document(uri) in left }
+        return if (isLeft) Saved.Failed(leftBehind = true) else Saved.NotTouched
+    }
+
     /** Puts [uri] in [left], or takes it out, after a save that ended as [saved] and had it open or not ([opened]). */
     private fun remember(
         uri: Uri,
         saved: Saved,
         opened: Boolean,
     ) = synchronized(left) {
+        val document = providers.document(uri)
         val known = saved is Saved.Done || saved == Saved.Failed(leftBehind = false)
-        if (known || opened) left -= uri
-        if (!known && opened) left += uri
+        if (known || opened) left -= document
+        if (!known && opened) left += document
         if (left.size > LEFT_MAX) left -= left.first()
     }
 
-    private fun isHeld(uri: Uri): Boolean = synchronized(held) { uri in held } || providers.inside(uri)
+    private fun isHeld(uri: Uri): Boolean {
+        val document = providers.document(uri)
+        return synchronized(held) { document in held } || providers.inside(uri)
+    }
 
     /** Runs [step], which is [held] until it returns, on this very thread. */
     private inline fun <T> holding(
         uri: Uri,
         step: () -> T,
     ): T {
-        synchronized(held) { held += uri }
+        val document = providers.document(uri)
+        synchronized(held) { held += document }
         try {
             return step()
         } finally {
-            synchronized(held) { held -= uri }
+            synchronized(held) { held -= document }
         }
     }
 
@@ -148,7 +159,7 @@ class ReportFile(
             try {
                 sizeOf(uri, signal)
             } catch (_: Exception) {
-                safeLog("document: size unread")
+                safeLog(NO_ANSWER)
                 null
             }
         return (size == null || size <= 0) && beginning(uri, 1, signal).isEmpty()
@@ -204,8 +215,8 @@ class ReportFile(
         signal: CancellationSignal,
     ): Saved {
         val there = beginning(uri, bytes.size + 1, signal)
-        // It was empty and never open for writing: another has filled it meanwhile.
-        if (!opened && there.isNotEmpty()) return Saved.NotTouched
+        // It was empty and never open for writing: another, or an earlier save, has filled it meanwhile.
+        if (!opened && there.isNotEmpty()) return notWritten(uri)
         val ours = opened && there.size <= bytes.size && there.contentEquals(bytes.copyOf(there.size))
         signal.throwIfCanceled()
         val gone = ours && providers.delete(uri, signal) && isGone(uri, signal)
@@ -232,12 +243,15 @@ class ReportFile(
         try {
             calls.call(budgetMs, work = work)
         } catch (_: Exception) {
-            safeLog("document: a step not finished")
+            safeLog(NO_ANSWER)
             null
         }
 
     private companion object {
         const val CALL_THREADS = 2
+
+        /** Words that would do for any other call to a provider. */
+        const val NO_ANSWER = "provider call: no answer of use"
         const val LEFT_MAX = 16
         const val CALL_BUDGET_MS = 30_000L
     }

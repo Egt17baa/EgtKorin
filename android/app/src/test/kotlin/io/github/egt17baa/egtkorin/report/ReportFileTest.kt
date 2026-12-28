@@ -17,8 +17,10 @@ import io.github.egt17baa.egtkorin.files.ForeignProviders
 import io.github.egt17baa.egtkorin.files.ProviderClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +39,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** A report is saved only when it was read back whole; else it is an error, and what may be left is said. */
 @RunWith(RobolectricTestRunner::class)
@@ -296,6 +299,52 @@ class ReportFileTest {
         assertEquals("gone", Saved.NotTouched, save())
     }
 
+    /** It looks empty, cannot be opened, and then shows what the earlier save wrote. */
+    @Test
+    fun what_an_earlier_save_left_and_shows_late_is_not_said_to_be_untouched() {
+        val file = ReportFile(ForeignProviders({ Client() }))
+        leaves(file, URI)
+        again()
+        before = {
+            if (it == "write") {
+                document.writeBytes(bytes)
+                throw IOException()
+            }
+        }
+        assertEquals(Saved.Failed(leftBehind = true), runBlocking { file.save(URI, bytes) })
+    }
+
+    /** The same document may come by its own URI, by that of a folder, or with a user in its authority. */
+    @Test
+    fun a_document_is_known_by_any_of_its_uris() {
+        val file = ReportFile(ForeignProviders({ Client() }))
+        leaves(file, Uri.parse("content://com.example.provider/document/n1"))
+        for (same in listOf("com.example.provider/tree/n/document/n1", "0@com.example.provider/document/n1")) {
+            val saved = runBlocking { file.save(Uri.parse("content://$same"), bytes) }
+            assertEquals(same, Saved.Failed(leftBehind = true), saved)
+        }
+    }
+
+    /** Nobody has given up on the first save, which has written all and reads it back. */
+    @Test
+    fun a_document_that_another_save_is_reading_back_is_not_said_to_be_untouched() =
+        runBlocking {
+            val reading = CountDownLatch(1)
+            val hang = CountDownLatch(1)
+            val file = ReportFile(ForeignProviders({ Client() }), BoundedCalls(2, "test"))
+            before = {
+                if (it == "read") {
+                    reading.countDown()
+                    hang.await()
+                }
+            }
+            val first = async(Dispatchers.IO) { file.save(URI, bytes) }
+            assertTrue(withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) })
+            assertEquals(Saved.Failed(leftBehind = true), file.save(URI, bytes))
+            hang.countDown()
+            assertTrue(first.await() is Saved.Done)
+        }
+
     /** It was never open: whatever it holds later is not ours. */
     @Test
     fun a_document_that_could_not_be_opened_is_not_remembered() {
@@ -505,7 +554,7 @@ class ReportFileTest {
             }
             assertEquals(step, step == "size", save() is Saved.Done)
             val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-            assertTrue("$step: the failure is logged", "document: " in log)
+            assertTrue("$step: the failure is logged", "provider call: no answer of use" in log)
             assertFalse(log, NAME in log || "content://" in log || "Made Up" in log)
             assertFalse(log, log.contains("report", ignoreCase = true))
         }

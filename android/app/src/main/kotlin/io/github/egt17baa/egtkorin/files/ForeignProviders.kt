@@ -193,7 +193,7 @@ class ForeignProviders internal constructor(
     }
 
     /** What tells one document from another: its URI in a folder's tree and its own one are the same document. */
-    private fun document(uri: Uri): String =
+    fun document(uri: Uri): String =
         try {
             // An authority may name its user («0@»); a document's id may have any character.
             uri.authority.orEmpty().substringAfterLast('@') + "\n" + DocumentsContract.getDocumentId(uri)
