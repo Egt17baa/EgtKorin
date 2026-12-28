@@ -91,7 +91,11 @@ class ListsPerSourceCheck(unittest.TestCase):
     def test_previous_always_goes_with_previous_sources(self):
         build = "\n".join(job_block("lists.yml", "build"))
         self.assertIn('prev=(--previous "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES")', build)
-        self.assertEqual(build.count('--previous "$'), build.count('--previous-sources "$'), "every --previous needs sources")
+        # fetch_sources.py takes the same two files, to know which source the previous publication had.
+        fetch = '--previous-manifest "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES"'
+        self.assertEqual(build.count(fetch), 1)
+        self.assertEqual(build.count('--previous "$') + 1, build.count('--previous-sources "$'),
+                         "every --previous needs sources")
 
     def test_build_out_is_stamped_checked_and_shipped(self):
         build = "\n".join(job_block("lists.yml", "build"))
