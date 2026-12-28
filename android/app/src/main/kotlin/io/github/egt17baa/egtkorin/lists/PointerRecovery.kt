@@ -80,8 +80,9 @@ internal fun ListsStore.recoverPointer(
             // out, fail closed: that kind stays a fault.
             val kept = manifest.withheld.mapNotNull { keptCopyIn(native, publicKeys, best.dir, it, read) }
             val files = manifest.lists.map { it.file } + kept.map { it.name }
-            repoint(best.dir, manifest.generatedAtUnix, files, keys, manifest.named, manifest.withheld)
-            PointerRecovery.Repointed(manifest.generatedAtUnix)
+            val at = manifest.generatedAtUnix
+            repoint(best.dir, at, files, keys, manifest.named, manifest.withheld, manifest.incomplete)
+            PointerRecovery.Repointed(at)
         }
 
         else -> {
@@ -215,7 +216,7 @@ private fun checkedGeneration(
  * [IOException], the recovery is then inconclusive, and the store, its generations and its floor stay untouched
  * (Task 8 review; Task 26 fix round 1, I1).
  */
-private fun verifiedManifest(
+internal fun verifiedManifest(
     native: KorinNativeApi,
     publicKeys: List<String>,
     manifestFile: File,

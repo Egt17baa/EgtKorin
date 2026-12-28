@@ -56,6 +56,12 @@ data class ActiveLists(
      * here: its age is unknown, so it is never used ([usableKept]) and its line names no date.
      */
     val keptAt: Map<String, Long> = emptyMap(),
+    /**
+     * The kinds of [named] this generation's signed manifest says came out with considerably less than usual
+     * ([SignedManifest.incomplete]), or null while that is not known (a pointer written before it was kept): never
+     * read as «none».
+     */
+    val incomplete: Set<String>? = null,
 )
 
 /**
@@ -112,13 +118,18 @@ interface ListsStore {
      * a manifest without `withheld`). A list in [stage] must be of a kind in one of them: a kind in [withheld] only
      * for the copy the previous generation had (FP-7), and then with the signed manifest that named it,
      * [ListFileNames.keptManifest] and [ListFileNames.keptSignature] (fix round 1, I-1). The two never share a kind.
+     *
+     * [incomplete]: the [named] kinds the signed manifest says came out incomplete, or null if the caller does not
+     * know ([ActiveLists.incomplete] is then null too).
      */
+    @Suppress("LongParameterList") // One argument per line of the pointer it writes.
     fun commit(
         stage: File,
         generatedAtUnix: Long,
         verifiedWithKeys: String,
         named: Set<String>? = null,
         withheld: Set<String> = emptySet(),
+        incomplete: Set<String>? = null,
     )
 
     /**
@@ -155,7 +166,7 @@ interface ListsStore {
     /**
      * Rewrites the pointer (temporary file, fsync, atomic rename) to name [generation], one of
      * [generations], with its [generatedAtUnix], its list file names [lists], [verifiedWithKeys] and, as in [commit],
-     * the [named] and [withheld] kinds of its signed manifest.
+     * the [named], [withheld] and [incomplete] kinds of its signed manifest.
      * Replaces whatever is in the pointer's place, an unreadable file or even a directory. Only for the
      * recovery of an unreadable pointer, after the generation verified ([recoverPointer]). Throws
      * [IOException].
@@ -168,6 +179,7 @@ interface ListsStore {
         verifiedWithKeys: String,
         named: Set<String>? = null,
         withheld: Set<String> = emptySet(),
+        incomplete: Set<String>? = null,
     )
 }
 
@@ -253,6 +265,7 @@ class FileListsStore(
                 withheld,
                 kept.associate { it.toPair() },
                 kept.mapNotNull { (kind, copy) -> keptGeneratedAt(copy, kind)?.let { kind to it } }.toMap(),
+                pointer.scope?.incomplete,
             )
         } else {
             null
@@ -295,10 +308,11 @@ class FileListsStore(
         verifiedWithKeys: String,
         named: Set<String>?,
         withheld: Set<String>,
+        incomplete: Set<String>?,
     ) {
         val ours = generation.parentFile?.canonicalFile == root.canonicalFile && Pointer.isGeneration(generation.name)
         if (!ours) fail("not a generation of this store")
-        val scope = Scope.of(lists, named, withheld)
+        val scope = Scope.of(lists, named, withheld, incomplete)
         val pointer = Pointer(generation.name, generatedAtUnix, lists.sorted(), verifiedWithKeys, scope)
         val encoded = pointer.encode()
         if (Pointer.decode(encoded) != pointer || lists.any { !File(generation, it).isFile }) fail("invalid generation")
@@ -338,10 +352,11 @@ class FileListsStore(
         verifiedWithKeys: String,
         named: Set<String>?,
         withheld: Set<String>,
+        incomplete: Set<String>?,
     ) {
         val names = checkedStage(stage)
         val lists = names.filter { ListFileNames.kindOf(it) != null }
-        val scope = Scope.of(lists, named, withheld)
+        val scope = Scope.of(lists, named, withheld, incomplete)
         checkKept(names, lists, scope.withheld)
         names.forEach { syncFile(File(stage, it)) }
         val generation = File(root, GEN_PREFIX + token())
@@ -353,20 +368,23 @@ class FileListsStore(
 
     /**
      * What the generation's signed manifest names and withholds (FP-7). Refused ([IOException]) unless every list is
-     * of a kind in one of them, they share no kind, and all are kinds this version knows.
+     * of a kind in one of them, they share no kind, and all are kinds this version knows. [incomplete]: the named kinds
+     * that came out incomplete, all of them in [named]; null while that is not known.
      */
     private data class Scope(
         val named: Set<String>,
         val withheld: Set<String>,
+        val incomplete: Set<String>?,
     ) {
         companion object {
             fun of(
                 lists: List<String>,
                 named: Set<String>?,
                 withheld: Set<String>,
+                incomplete: Set<String>?,
             ): Scope {
                 val kinds = lists.map { ListFileNames.kindOf(it) ?: fail("not a list file: $it") }.toSet()
-                val scope = Scope(named ?: (kinds - withheld), withheld)
+                val scope = Scope(named ?: (kinds - withheld), withheld, incomplete)
                 if (!scope.valid(kinds)) fail("the lists do not match the manifest's kinds")
                 return scope
             }
@@ -376,7 +394,8 @@ class FileListsStore(
             named.all { it in ListFileNames.KINDS } &&
                 withheld.all { it in ListFileNames.KINDS } &&
                 (named intersect withheld).isEmpty() &&
-                kinds.all { it in named || it in withheld }
+                kinds.all { it in named || it in withheld } &&
+                named.containsAll(incomplete.orEmpty())
     }
 
     /**
@@ -459,7 +478,10 @@ class FileListsStore(
         val lists: List<String>,
         /** [ListsKeys.fingerprint] of the key set that verified this generation; null in format 1. */
         val keys: String?,
-        /** What the signed manifest names and withholds (FP-7, format 3); null in formats 1 and 2. */
+        /**
+         * What the signed manifest names and withholds (FP-7, format 3), and which lists came out incomplete (format
+         * 4, null in format 3); null in formats 1 and 2.
+         */
         val scope: Scope? = null,
     ) {
         val named: Set<String>? get() = scope?.named
@@ -471,6 +493,7 @@ class FileListsStore(
                     when {
                         keys == null -> MAGIC_V1
                         scope == null -> MAGIC_V2
+                        scope.incomplete == null -> MAGIC_V3
                         else -> MAGIC
                     }
                 append(magic).append('\n')
@@ -481,6 +504,9 @@ class FileListsStore(
                 scope?.let {
                     append("named=").append(it.named.sorted().joinToString(",")).append('\n')
                     append("withheld=").append(it.withheld.sorted().joinToString(",")).append('\n')
+                    it.incomplete?.let { kinds ->
+                        append("incomplete=").append(kinds.sorted().joinToString(",")).append('\n')
+                    }
                 }
             }
 
@@ -491,25 +517,30 @@ class FileListsStore(
 
             private val KEY_SET = Regex("^[0-9a-f]{64}$")
 
-            private val NAMES = setOf("generation", "generated_at", "list", "keys", "named", "withheld")
+            private val NAMES = setOf("generation", "generated_at", "list", "keys", "named", "withheld", "incomplete")
 
-            /** A `named=` or `withheld=` value: known kinds, comma-separated, each once; empty is none. */
+            /** The value of a line of kinds: known ones, comma-separated, each once; empty is none. */
             private fun kindSet(value: String?): Set<String>? {
                 val parts = value?.split(',')?.filter { it.isNotEmpty() } ?: return null
                 val ok = parts.all { it in ListFileNames.KINDS } && parts.toSet().size == parts.size
                 return if (ok && value == parts.joinToString(",")) parts.toSet() else null
             }
 
-            /** The `named` and `withheld` lines, each exactly once and readable; null otherwise. */
+            /**
+             * The `named` and `withheld` lines, each exactly once and readable, with the `incomplete` one if it is
+             * there and readable; null otherwise.
+             */
             private fun scopeOf(fields: List<Pair<String, String>>): Scope? {
                 val named = kindSet(fields.singleOrNull { it.first == "named" }?.second)
                 val withheld = kindSet(fields.singleOrNull { it.first == "withheld" }?.second)
-                return if (named != null && withheld != null) Scope(named, withheld) else null
+                val incomplete = kindSet(fields.singleOrNull { it.first == "incomplete" }?.second)
+                return if (named != null && withheld != null) Scope(named, withheld, incomplete) else null
             }
 
             /**
              * Format 1 has no keys line, format 2 exactly one, format 3 (FP-7) also one `named` and one `withheld`
-             * line that agree with its [kinds] (an older reader sees a newer file as invalid).
+             * line that agree with its [kinds], format 4 also one `incomplete` line, of named kinds (an older reader
+             * sees a newer file as invalid). A format 3 file does not say that nothing came out incomplete.
              */
             private fun formatOk(
                 magic: String?,
@@ -520,10 +551,13 @@ class FileListsStore(
                 val keys = keyLines.singleOrNull()?.second
                 val keysOk = keys != null && KEY_SET.matches(keys)
                 val noScope = fields.none { it.first == "named" || it.first == "withheld" }
+                val marks = fields.count { it.first == "incomplete" }
+                val scope = scopeOf(fields)?.takeIf { keysOk && it.valid(kinds) }
                 return when (magic) {
-                    MAGIC_V1 -> keyLines.isEmpty() && noScope
-                    MAGIC_V2 -> keysOk && noScope
-                    MAGIC -> keysOk && scopeOf(fields)?.valid(kinds) == true
+                    MAGIC_V1 -> keyLines.isEmpty() && noScope && marks == 0
+                    MAGIC_V2 -> keysOk && noScope && marks == 0
+                    MAGIC_V3 -> scope != null && marks == 0
+                    MAGIC -> scope?.incomplete != null
                     else -> false
                 }
             }
@@ -560,7 +594,8 @@ class FileListsStore(
         const val POINTER_TMP = "active.tmp"
         const val MAGIC_V1 = "egtkorin-lists 1"
         const val MAGIC_V2 = "egtkorin-lists 2"
-        const val MAGIC = "egtkorin-lists 3"
+        const val MAGIC_V3 = "egtkorin-lists 3"
+        const val MAGIC = "egtkorin-lists 4"
         const val TOKEN_BYTES = 8
         const val MAX_POINTER_BYTES = 4096
 

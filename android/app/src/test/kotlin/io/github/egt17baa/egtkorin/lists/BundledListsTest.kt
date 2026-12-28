@@ -257,6 +257,25 @@ class BundledListsTest {
         }
     }
 
+    /** The snapshot reads `incomplete` as [SignedManifest] does, and its install keeps it. */
+    @Test
+    fun snapshot_keeps_which_lists_came_out_incomplete() {
+        fun verify(incomplete: String): SnapshotState {
+            val json = MANIFEST_INFO.dropLast(1) + ""","incomplete":$incomplete}"""
+            return bundled(fullAssets(), FakeNative(manifestJson = json)).verify()
+        }
+        assertEquals(setOf("ads"), (verify("""["ads","later"]""") as SnapshotState.Verified).incomplete)
+        for (bad in listOf("null", """["ads","ads"]""", """["malware"]""", """[7]""", "\"ads\"")) {
+            assertFalse(bad, verify(bad) is SnapshotState.Verified)
+        }
+
+        val lists = listOf(testList("ads", "a"), testList("hashes", "h"))
+        val release = TestRelease("2026-12-05T00:00:00Z", lists, signer, incomplete = listOf("hashes"))
+        val store = FileListsStore(tmp.newFolder("lists"))
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+        assertEquals(setOf("hashes"), checkNotNull(store.active()).incomplete)
+    }
+
     @Test
     fun `a KorinException from manifest verification is Invalid with its message`() {
         val native = FakeNative(verifyError = KorinException("bad signature", KorinErrorKind.CONTENT))

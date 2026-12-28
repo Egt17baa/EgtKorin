@@ -206,6 +206,63 @@ class FileListsStoreTest {
         assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
     }
 
+    /** The pointer keeps which of the named lists came out incomplete; without it, that is not known, never «none». */
+    @Test
+    fun pointer_format_4_keeps_the_mark() {
+        store.commit(staged(ads, hashes), 100, KEYS, incomplete = setOf("hashes"))
+        val pointer = File(root, "active")
+        val marked = pointer.readText()
+        assertTrue(marked, marked.startsWith("egtkorin-lists 4\n") && marked.endsWith("incomplete=hashes\n"))
+        assertEquals(setOf("hashes"), checkNotNull(store.active()).incomplete)
+        assertEquals(store.active(), FileListsStore(root).active())
+        store.markVerified(OTHER_KEYS)
+        assertEquals(setOf("hashes"), checkNotNull(store.active()).incomplete)
+
+        // The same through a rewrite of the pointer, and with nothing marked.
+        val active = checkNotNull(store.active())
+        val dir = checkNotNull(active.files.getValue("ads").parentFile)
+        val names = active.files.values.map { it.name }
+        store.repoint(dir, 100, names, KEYS, incomplete = setOf("ads"))
+        assertEquals(setOf("ads"), checkNotNull(store.active()).incomplete)
+        store.repoint(dir, 100, names, KEYS, incomplete = emptySet())
+        assertEquals(emptySet<String>(), checkNotNull(store.active()).incomplete)
+
+        // Whoever does not know writes the older format, and so does a pointer of before.
+        store.repoint(dir, 100, names, KEYS)
+        assertTrue(pointer.readText().startsWith("egtkorin-lists 3\n"))
+        assertNull(checkNotNull(store.active()).incomplete)
+        for (old in listOf(toPointerV3(marked), toPointerV2(marked), toPointerV1(marked))) {
+            pointer.writeText(old)
+            assertNull(old, checkNotNull(store.active()).incomplete)
+        }
+
+        val bad =
+            listOf(
+                marked.replace("egtkorin-lists 4", "egtkorin-lists 3"),
+                marked.replace("egtkorin-lists 4", "egtkorin-lists 5"),
+                marked.replace("incomplete=hashes\n", ""),
+                marked + "incomplete=hashes\n",
+                marked.replace("incomplete=hashes", "incomplete=later"),
+                marked.replace("incomplete=hashes", "incomplete=hashes,hashes"),
+                marked.replace("incomplete=hashes", "incomplete=phishing"), // not a named kind
+                toPointerV2(marked) + "incomplete=hashes\n",
+                toPointerV1(marked) + "incomplete=hashes\n",
+            )
+        for (text in bad) {
+            pointer.writeText(text)
+            assertTrue(text, store.pointerUnreadable())
+        }
+    }
+
+    /** A mark on a kind the manifest does not name is never written. */
+    @Test
+    fun commit_refuses_a_mark_that_is_not_of_a_named_kind() {
+        store.commit(staged(ads), 100, KEYS)
+        val stage = staged(ads)
+        assertThrows(IOException::class.java) { store.commit(stage, 200, KEYS, incomplete = setOf("hashes")) }
+        assertEquals(100L, store.installedGeneratedAtUnix())
+    }
+
     /**
      * FP-7 fix round 1, I-1: a kept copy is committed only with the signed manifest and signature that named it, and
      * such a manifest only for a withheld kind with its copy.
@@ -424,13 +481,19 @@ class FileListsStoreTest {
     }
 }
 
+/** The same pointer in format 3: it does not say which lists came out incomplete. */
+internal fun toPointerV3(text: String): String =
+    text
+        .replace("egtkorin-lists 4", "egtkorin-lists 3")
+        .replace(Regex("incomplete=.*\n"), "")
+
 /** The same pointer in format 2 (before FP-7): no scope lines. */
-private fun toPointerV2(v3: String): String =
-    v3
+internal fun toPointerV2(text: String): String =
+    toPointerV3(text)
         .replace("egtkorin-lists 3", "egtkorin-lists 2")
         .replace(Regex("named=.*\n"), "")
         .replace(Regex("withheld=.*\n"), "")
 
 /** The same pointer in format 1: no keys line either. */
-internal fun toPointerV1(v3: String): String =
-    toPointerV2(v3).replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\n"), "")
+internal fun toPointerV1(text: String): String =
+    toPointerV2(text).replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\n"), "")

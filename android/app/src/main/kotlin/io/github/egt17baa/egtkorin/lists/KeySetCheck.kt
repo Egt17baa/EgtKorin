@@ -22,6 +22,9 @@ import java.io.IOException
  * signed manifest kept with it ([keptCopyVerifies]). One that no longer verifies is dropped from the pointer (the
  * same generation and floor, the current fingerprint): fail closed, its kind stays a fault.
  *
+ * A pointer that does not say which lists came out incomplete ([ActiveLists.incomplete] null: written before that
+ * was kept) takes it from the same signed manifest, whatever its keys ([learnIncomplete]).
+ *
  * Throws [IOException] if the pointer is unreadable, or if a file of the generation is there but cannot be
  * read right now (nothing is changed then; the caller reports a storage failure).
  */
@@ -31,9 +34,41 @@ internal fun ListsStore.revalidate(
     read: (File, Int) -> ByteArray = ::readFileBounded,
 ) {
     val current = ListsKeys.fingerprint(publicKeys)
-    if (verifiedWithKeys() == current) return
-    if (installedGeneratedAtUnix() == null || !native.isEngineAvailable()) return
-    if (stillVerifies(native, publicKeys, read)) keepVerifiedCopies(native, publicKeys, current, read) else reset()
+    if (verifiedWithKeys() != current) {
+        if (installedGeneratedAtUnix() == null || !native.isEngineAvailable()) return
+        if (stillVerifies(native, publicKeys, read)) keepVerifiedCopies(native, publicKeys, current, read) else reset()
+    }
+    learnIncomplete(native, publicKeys, current, read)
+}
+
+/**
+ * Rewrites a pointer that does not say which lists came out incomplete with what the signed manifest beside them says,
+ * once it verifies with [publicKeys] and is of that very generation. Anything else changes nothing and stops nothing:
+ * the lists stay, what is missing in them stays not known (null, never «none»), and the next run tries again.
+ */
+private fun ListsStore.learnIncomplete(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    current: String,
+    read: (File, Int) -> ByteArray,
+) {
+    val active = active()?.takeIf { it.incomplete == null && native.isEngineAvailable() }
+    val lists = active?.let { it.files + it.kept }.orEmpty().values
+    val dir = lists.firstOrNull()?.parentFile
+    if (active == null || dir == null) return
+    try {
+        val manifestFile = File(dir, ListFileNames.MANIFEST)
+        val manifest = verifiedManifest(native, publicKeys, manifestFile, File(dir, ListFileNames.SIGNATURE), read)
+        val at = active.generatedAtUnix
+        if (manifest != null && manifest.generatedAtUnix == at) {
+            // The pointer's scope stays as it was: a kind that is not in it (not known then) is not marked either.
+            val named = active.named.orEmpty()
+            val incomplete = manifest.incomplete intersect named
+            repoint(dir, at, lists.map { it.name }, current, named, active.withheld.orEmpty(), incomplete)
+        }
+    } catch (_: IOException) {
+        // Not read or not written now: still not known.
+    }
 }
 
 /**
@@ -57,7 +92,8 @@ private fun ListsStore.keepVerifiedCopies(
     } else {
         val dir = checkNotNull((active.files + active.kept).values.first().parentFile)
         val lists = (active.files + active.kept - stale.keys).values.map { it.name }
-        repoint(dir, active.generatedAtUnix, lists, current, active.named, active.withheld.orEmpty())
+        val withheld = active.withheld.orEmpty()
+        repoint(dir, active.generatedAtUnix, lists, current, active.named, withheld, active.incomplete)
     }
 }
 

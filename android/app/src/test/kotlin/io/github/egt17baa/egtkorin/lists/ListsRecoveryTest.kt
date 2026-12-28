@@ -430,6 +430,130 @@ class ListsRecoveryTest {
         assertNull(store.installedGeneratedAtUnix())
     }
 
+    // Which lists came out incomplete: a pointer that does not say it takes it from the signed manifest beside it.
+
+    private val marked =
+        TestRelease(release1.generatedAt, release1.lists, signer, incomplete = listOf("malware"))
+
+    /** [marked] installed, with a pointer as an app of before wrote it ([old]). */
+    private fun installMarked(old: (String) -> String): File {
+        publish(marked)
+        runBlocking { updater().runOnce() }
+        val pointer = File(root, "active")
+        pointer.writeText(old(pointer.readText()))
+        assertNull(checkNotNull(store.active()).incomplete)
+        server.files = emptyMap()
+        changes.clear()
+        return checkNotNull(checkNotNull(store.active()).files.getValue("ads").parentFile)
+    }
+
+    @Test
+    fun pointer_format_3_is_rebuilt_from_the_signed_manifest() {
+        for (old in listOf(::toPointerV3, ::toPointerV2, ::toPointerV1)) {
+            installMarked(old)
+            runBlocking { updater().runOnce() } // nothing to download: only the pointer changes
+            assertActiveIs(marked)
+            assertEquals(old.name, setOf("malware"), checkNotNull(store.active()).incomplete)
+            assertEquals("the screens learn it", listOf(store.active()), changes)
+            store.reset()
+        }
+    }
+
+    /** Whatever stops it, the lists stay and what came out incomplete stays not known: never «none». */
+    @Test
+    fun mark_that_cannot_be_verified_is_not_known_and_stops_nothing() {
+        val keys = ListsKeys.PUBLIC_KEYS_HEX
+        val sigs =
+            mapOf<String, (File) -> Unit>(
+                "bad signature" to { sig -> sig.writeBytes(ByteArray(64)) },
+                "no signature" to { sig -> sig.delete() },
+                "another manifest" to { sig ->
+                    val other = TestRelease("2026-12-04T00:00:00Z", marked.lists, signer, incomplete = listOf("ads"))
+                    File(sig.parentFile, "manifest.json").writeBytes(other.manifest)
+                    sig.writeBytes(other.sig)
+                },
+            )
+        for ((what, spoil) in sigs) {
+            spoil(File(installMarked(::toPointerV3), "manifest.sig"))
+            store.revalidate(engine, keys)
+            assertActiveIs(marked)
+            assertNull(what, checkNotNull(store.active()).incomplete)
+            store.reset()
+        }
+
+        installMarked(::toPointerV3)
+        store.revalidate(engine, keys) { _, _ -> throw IOException("EIO") }
+        assertNull("not read now", checkNotNull(store.active()).incomplete)
+        store.revalidate(failingVerifyWith(keys, KorinException("no", KorinErrorKind.MEMORY)), keys)
+        assertNull("not verified now", checkNotNull(store.active()).incomplete)
+        val noEngine =
+            object : KorinNativeApi by engine {
+                override fun isEngineAvailable() = false
+            }
+        store.revalidate(noEngine, keys)
+        assertNull("no engine", checkNotNull(store.active()).incomplete)
+        store.revalidate(engine, keys)
+        assertEquals("tried again", setOf("malware"), checkNotNull(store.active()).incomplete)
+    }
+
+    /** A kind the pointer of before did not name (that version did not know it) is not marked; the rest is learnt. */
+    @Test
+    fun rebuilt_pointer_keeps_the_kinds_it_had() {
+        installMarked { text -> toPointerV3(text).replace("named=ads,malware", "named=ads").replace(MALWARE_LINE, "") }
+        store.revalidate(engine, ListsKeys.PUBLIC_KEYS_HEX)
+        val active = checkNotNull(store.active())
+        assertEquals(setOf("ads"), active.named)
+        assertEquals(setOf("ads"), active.files.keys)
+        assertEquals(emptySet<String>(), active.incomplete)
+    }
+
+    @Test
+    fun recovery_and_new_keys_keep_the_mark() {
+        publish(marked)
+        runBlocking { updater().runOnce() }
+        corruptPointer("garbage")
+        store.recoverPointer(engine, ListsKeys.PUBLIC_KEYS_HEX) // by itself: nothing else would look at the manifest
+        assertEquals(setOf("malware"), checkNotNull(store.active()).incomplete)
+
+        val both = ListsKeys.PUBLIC_KEYS_HEX + newKeys
+        store.revalidate(FakeEngine(signer, both), both)
+        assertEquals(ListsKeys.fingerprint(both), store.verifiedWithKeys())
+        assertEquals(setOf("malware"), checkNotNull(store.active()).incomplete)
+    }
+
+    /** With new keys that drop a kept copy, the pointer is written again whole: the mark goes with it. */
+    @Test
+    fun new_keys_that_drop_a_kept_copy_keep_the_mark() {
+        installFirst()
+        val ads2 = listOf(testList("ads", "ads two"))
+        val withheld = listOf("malware")
+        val release = TestRelease("2026-12-06T00:00:00Z", ads2, signer, withheld = withheld, incomplete = listOf("ads"))
+        publish(release)
+        runBlocking { updater().runOnce() }
+        val copy = checkNotNull(store.active()).kept.getValue("malware")
+        File(copy.parentFile, "kept-malware.manifest.sig").writeBytes(ByteArray(64))
+        val both = ListsKeys.PUBLIC_KEYS_HEX + newKeys
+
+        // Only the generation's own manifest verifies, and once: only the pointer of before can give the mark.
+        var checks = 0
+        val twice =
+            object : KorinNativeApi by FakeEngine(signer, both) {
+                override fun nativeVerifyManifest(
+                    publicKeysHex: Array<String>,
+                    sig: ByteArray,
+                    manifest: ByteArray,
+                ): String {
+                    if (checks++ >= 1) throw KorinException("bad signature", KorinErrorKind.CONTENT)
+                    return FakeEngine(signer, both).nativeVerifyManifest(publicKeysHex, sig, manifest)
+                }
+            }
+        store.revalidate(twice, both)
+
+        val active = checkNotNull(store.active())
+        assertEquals(emptyMap<String, File>(), active.kept)
+        assertEquals(setOf("ads"), active.incomplete)
+    }
+
     // Re-review N6: lists the filter used are kept on a restart only while they still verify.
 
     @Test
@@ -621,5 +745,9 @@ class ListsRecoveryTest {
                 engine.nativeCheckListFileAt(signed.sha256, signed.bytes.size.toLong(), newest.absolutePath)
             }
         assertEquals(KorinErrorKind.CONTENT, refusal.kind)
+    }
+
+    private companion object {
+        val MALWARE_LINE = Regex("list=malware-.*\n")
     }
 }

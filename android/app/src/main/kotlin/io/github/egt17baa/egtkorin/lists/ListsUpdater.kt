@@ -338,7 +338,8 @@ class ListsUpdater(
         try {
             fill(stage, active, manifest, manifestBytes, sig)
             val keys = ListsKeys.fingerprint(publicKeys)
-            local { store.commit(stage, manifest.generatedAtUnix, keys, manifest.named, manifest.withheld) }
+            val at = manifest.generatedAtUnix
+            local { store.commit(stage, at, keys, manifest.named, manifest.withheld, manifest.incomplete) }
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()

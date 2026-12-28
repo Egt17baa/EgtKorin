@@ -195,6 +195,7 @@ class ServiceLifecycleTest {
                     verifiedWithKeys: String,
                     named: Set<String>?,
                     withheld: Set<String>,
+                    incomplete: Set<String>?,
                 ): Unit = error("not used")
 
                 override fun installedGeneratedAtUnix(): Long? = null
@@ -216,6 +217,7 @@ class ServiceLifecycleTest {
                     verifiedWithKeys: String,
                     named: Set<String>?,
                     withheld: Set<String>,
+                    incomplete: Set<String>?,
                 ): Unit = error("not used")
             }
 

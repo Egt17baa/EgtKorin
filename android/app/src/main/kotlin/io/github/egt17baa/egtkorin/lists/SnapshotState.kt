@@ -27,6 +27,8 @@ sealed interface SnapshotState {
         val lists: List<ListInfo>,
         /** The known kinds the channel withheld in that publication (FP-3, FP-7). */
         val withheld: Set<String> = emptySet(),
+        /** The kinds of [lists] that came out with considerably less than usual ([SignedManifest.incomplete]). */
+        val incomplete: Set<String> = emptySet(),
     ) : SnapshotState
 
     /** The snapshot is missing, malformed or fails verification. */

@@ -14,13 +14,15 @@ internal data class SignedList(
  * The parts of a verified manifest the updater needs. [ignored] counts the entries of a kind this version does not
  * know: the engine's `ignored`, plus any such entry it still listed. They are never downloaded,
  * loaded or installed. [withheld]: the known kinds the channel withheld in that publication (FP-3, FP-7), never also
- * in [lists]; a fault, never «this generation does not carry that kind».
+ * in [lists]; a fault, never «this generation does not carry that kind». [incomplete]: the kinds of [lists] that were
+ * published with considerably less than usual; the manifest does not say why.
  */
 internal data class SignedManifest(
     val generatedAtUnix: Long,
     val lists: List<SignedList>,
     val ignored: Int = 0,
     val withheld: Set<String> = emptySet(),
+    val incomplete: Set<String> = emptySet(),
 ) {
     /** The kinds the manifest names in [lists] (FP-7): what this generation checks. */
     val named: Set<String> get() = lists.map { it.kind }.toSet()
@@ -36,6 +38,7 @@ internal data class SignedManifest(
          * any other field of it, and counted with them. A known kind stays strict. `withheld` (FP-3,
          * FP-7; absent in an older engine: none) is an array of kind names: one this version does not know is dropped,
          * as the engine does; a repeated kind, or one also in `lists`, is refused.
+         * `incomplete` is read by [incompleteKinds].
          */
         fun parse(json: String): SignedManifest {
             val root = MiniJson.parse(json).asObject("manifest info")
@@ -49,7 +52,9 @@ internal data class SignedManifest(
             if (lists.map { it.kind }.toSet().size != lists.size) invalid("two lists of one kind")
             val withheld = withheld(root["withheld"])
             if (lists.any { it.kind in withheld }) invalid("a kind both listed and withheld")
-            return SignedManifest(generatedAt, lists, Math.addExact(engineIgnored.toInt(), unknown.size), withheld)
+            val ignored = Math.addExact(engineIgnored.toInt(), unknown.size)
+            val incomplete = incompleteKinds(root, lists.map { it.kind }.toSet())
+            return SignedManifest(generatedAt, lists, ignored, withheld, incomplete)
         }
 
         private fun withheld(raw: Any?): Set<String> {
@@ -76,4 +81,23 @@ internal data class SignedManifest(
 
         private fun Map<*, *>.long(key: String): Long = this[key] as? Long ?: invalid(key)
     }
+}
+
+/**
+ * The `incomplete` kinds of the manifest info [root], whose known lists are of the kinds [listed]: those that came out
+ * with considerably less than usual. As strict as `withheld`: absent (an older engine) is none; anything but an array
+ * of names, `null` included, a name twice, or a known kind that is not [listed] (and so one also withheld) throws
+ * [JsonException]. A kind this version does not know is dropped.
+ */
+internal fun incompleteKinds(
+    root: Map<*, *>,
+    listed: Set<String>,
+): Set<String> {
+    if ("incomplete" !in root) return emptySet()
+    val names = (root["incomplete"] as? List<*>)?.map { it as? String }
+    if (names == null || null in names) throw JsonException("incomplete: not a list of names")
+    val known = names.filterNotNull().filter { it in ListFileNames.KINDS }.toSet()
+    val bad = names.toSet().size != names.size || !listed.containsAll(known)
+    if (bad) throw JsonException("incomplete: a kind twice, or one that is not listed")
+    return known
 }

@@ -181,6 +181,51 @@ class ListsUpdaterTest {
         }
     }
 
+    /** The kinds that came out incomplete are read as strictly as the withheld ones, and are always listed ones. */
+    @Test
+    fun incomplete_is_read_as_strictly_as_withheld() {
+        val ads = """{"kind":"ads","file":"${ads1.file}","sha256":"${ads1.sha256}","size":3}"""
+        val start = """{"generated_at_unix":7,"lists":[$ads],"ignored":0,"withheld":["malware"]"""
+
+        fun parse(more: String) = SignedManifest.parse("$start$more}")
+        assertEquals(setOf("ads"), parse(""","incomplete":["ads"]""").incomplete)
+        assertEquals(setOf("ads"), parse(""","incomplete":["later","ads"]""").incomplete)
+        assertEquals(emptySet<String>(), parse(""","incomplete":[]""").incomplete)
+        assertEquals(emptySet<String>(), parse("").incomplete)
+        val bad =
+            listOf(
+                "\"ads\"" to "names",
+                "null" to "names",
+                "{}" to "names",
+                "[7]" to "names",
+                """["ads",null]""" to "names",
+                """["ads","ads"]""" to "twice",
+                """["phishing"]""" to "listed",
+                """["malware"]""" to "listed", // withheld, so not listed
+            )
+        for ((value, why) in bad) {
+            val e = assertThrows(value, JsonException::class.java) { parse(""","incomplete":$value""") }
+            assertTrue("$value: ${e.message}", e.message.orEmpty().let { "incomplete" in it && why in it })
+        }
+    }
+
+    /** A list that came out incomplete is installed and says so, until a whole publication replaces it. */
+    @Test
+    fun the_next_whole_publication_takes_it_away() {
+        val marked = TestRelease("2026-12-05T00:00:00Z", listOf(ads1, malware1), signer, incomplete = listOf("malware"))
+        publish(marked)
+        assertEquals(UpdateResult.Updated(marked.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(marked)
+        assertEquals(setOf("malware"), checkNotNull(store.active()).incomplete)
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+        assertEquals(setOf("malware"), checkNotNull(store.active()).incomplete)
+
+        publish(TestRelease("2026-12-06T00:00:00Z", listOf(ads1, malware1), signer))
+        runBlocking { updater().runOnce() }
+        assertEquals(emptySet<String>(), checkNotNull(store.active()).incomplete)
+    }
+
     /**
      * Counsel's opinion on lot 5c, point 9 (a): the «7 days» of T-WITHHELD-1 (`WITHHELD_KIND_LINE` in
      * scripts/publish_lists.py) is the app's stale threshold, the bound past which a kept copy is no longer used
@@ -970,6 +1015,7 @@ class ListsUpdaterTest {
                     verifiedWithKeys: String,
                     named: Set<String>?,
                     withheld: Set<String>,
+                    incomplete: Set<String>?,
                 ) {
                     // Everything is in place and verified before the switch is asked for.
                     val names = stage.list().orEmpty().toSet()
@@ -978,7 +1024,7 @@ class ListsUpdaterTest {
                     assertActiveIs(release1)
                     events += "commit"
                     assertEquals(release2.lists.map { it.kind }.toSet(), named)
-                    store.commit(stage, generatedAtUnix, verifiedWithKeys, named, withheld)
+                    store.commit(stage, generatedAtUnix, verifiedWithKeys, named, withheld, incomplete)
                 }
             }
 

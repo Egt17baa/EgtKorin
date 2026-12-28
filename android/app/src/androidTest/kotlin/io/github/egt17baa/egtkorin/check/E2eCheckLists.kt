@@ -75,7 +75,7 @@ internal class E2eCheckLists(
         val names = active.files.filterKeys { it != "psl" }.map { it.value.name } + pslName
         val generatedAt = active.generatedAtUnix - ageDays * SECONDS_PER_DAY
         val named = active.named.orEmpty() + active.files.keys + "psl"
-        store.repoint(gen, generatedAt, names, keys, named, active.withheld.orEmpty())
+        store.repoint(gen, generatedAt, names, keys, named, active.withheld.orEmpty(), active.incomplete)
         check(
             store
                 .active()
@@ -95,7 +95,8 @@ internal class E2eCheckLists(
         val keys = store.verifiedWithKeys()
         if (keys != null && old.files.values.all { it.isFile }) {
             val names = old.files.values.map { it.name }
-            store.repoint(directoryOf(old), old.generatedAtUnix, names, keys, old.named, old.withheld.orEmpty())
+            val withheld = old.withheld.orEmpty()
+            store.repoint(directoryOf(old), old.generatedAtUnix, names, keys, old.named, withheld, old.incomplete)
         } else {
             store.reset()
             runBlocking { graph.listsUpdater.installBundled() }

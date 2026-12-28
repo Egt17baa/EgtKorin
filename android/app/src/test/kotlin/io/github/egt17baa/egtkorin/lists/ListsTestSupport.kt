@@ -63,6 +63,7 @@ internal class TestSigner {
 }
 
 /** A published release: `manifest.json`, `manifest.sig` and the lists, as the server serves them. */
+@Suppress("LongParameterList") // One per part of a manifest that a test may change.
 internal class TestRelease(
     val generatedAt: String,
     val lists: List<TestList>,
@@ -72,6 +73,8 @@ internal class TestRelease(
     extraEntries: List<String> = emptyList(),
     /** The kinds the channel withheld (FP-3, FP-7): written as `withheld` only when not empty, as `korin` does. */
     withheld: List<String> = emptyList(),
+    /** The kinds of [lists] that came out incomplete: written only when not empty, as `korin` does. */
+    incomplete: List<String> = emptyList(),
 ) {
     val manifest: ByteArray =
         buildString {
@@ -86,6 +89,9 @@ internal class TestRelease(
             append("]")
             if (withheld.isNotEmpty()) {
                 append(",\"withheld\":").append(withheld.joinToString(",", "[", "]") { "\"$it\"" })
+            }
+            if (incomplete.isNotEmpty()) {
+                append(",\"incomplete\":").append(incomplete.joinToString(",", "[", "]") { "\"$it\"" })
             }
             append("}")
         }.toByteArray()
@@ -231,14 +237,16 @@ internal open class FakeEngine(
                 """{"id":"${l["id"]}","kind":"${l["kind"]}","file":"${l["file"]}","sha256":"${l["sha256"]}",""" +
                     """"size":${l["size"]},"sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}"""
             }
-        // As the engine (FP-7): the known withheld kinds, always written.
-        val withheld =
-            (root["withheld"] as? List<*>)
-                .orEmpty()
-                .filter { it in ENGINE_KINDS }
-                .joinToString(",", "[", "]") { "\"$it\"" }
-        return """{"generated_at_unix":$unix,"lists":[$lists],"ignored":${unknown.size},"withheld":$withheld}"""
+        // As the engine (FP-7): the known withheld kinds, always written; then the incomplete ones, the same.
+        val counted = """"ignored":${unknown.size},"withheld":${kinds(root["withheld"])}"""
+        return """{"generated_at_unix":$unix,"lists":[$lists],$counted,"incomplete":${kinds(root["incomplete"])}}"""
     }
+
+    private fun kinds(raw: Any?): String =
+        (raw as? List<*>)
+            .orEmpty()
+            .filter { it in ENGINE_KINDS }
+            .joinToString(",", "[", "]") { "\"$it\"" }
 }
 
 /** A local HTTP server for `/lists-current/<file>`; records every requested path. */

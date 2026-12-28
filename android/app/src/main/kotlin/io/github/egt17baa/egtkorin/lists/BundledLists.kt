@@ -123,7 +123,8 @@ class BundledLists(
                 signed.info.lists
                     .map { it.kind }
                     .toSet()
-            store.commit(stage, generatedAt, ListsKeys.fingerprint(publicKeys), named, withheld)
+            val keys = ListsKeys.fingerprint(publicKeys)
+            store.commit(stage, generatedAt, keys, named, withheld, signed.info.incomplete)
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()
@@ -201,7 +202,9 @@ private object ManifestInfoJson {
             (root["lists"] as? List<*> ?: throw JsonException("lists"))
                 .filter { it.asObject("list").string("kind") in ListFileNames.KINDS }
                 .map(::parseList)
-        return SnapshotState.Verified(Instant.ofEpochSecond(unix), lists, parseWithheld(root["withheld"], lists))
+        val withheld = parseWithheld(root["withheld"], lists)
+        val incomplete = incompleteKinds(root, lists.map { it.kind }.toSet())
+        return SnapshotState.Verified(Instant.ofEpochSecond(unix), lists, withheld, incomplete)
     }
 
     /** FP-7: the known kinds the channel withheld; the engine already dropped any it does not know. */
