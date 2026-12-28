@@ -833,6 +833,16 @@ fn watchware_never_enters_by_hash_nor_by_pair() {
             assert_eq!(gone, 2 + usize::from(!both.is_empty()), "{how}");
         }
     }
+    // Quoted spaces and letters outside ASCII do not hide a name; quoted spaces, nor a package.
+    for (package, app) in [
+        ("com.example.both", "\" WATCH \""),
+        ("com.example.both", "VIGÍA"),
+        ("\"com.example.watch \"", "Other"),
+    ] {
+        let row = format!("{},{package},{CERT_1},1,{app}\n", fake(3));
+        let r = stalkerware(&row, &["watch", "vigía"], &["com.example.watch"], &[]);
+        assert_eq!((r.hashes.len(), r.pairs.len()), (0, 0), "{package} {app}");
+    }
     // The pair of a row taken out counts though its hash is not valid.
     let rows = format!(
         "x,com.example.shared,{CERT_2},1,Watch\n{},com.example.shared,{CERT_2},1,Other\n",

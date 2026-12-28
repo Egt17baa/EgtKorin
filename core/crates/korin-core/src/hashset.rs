@@ -300,8 +300,8 @@ pub struct CsvHashes {
     pub excluded: BTreeMap<String, usize>,
 }
 
-/// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, any
-/// ASCII case) is in `apps` (lowercase). Plan 5c Task FP-3: the
+/// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, in any
+/// case) is in `apps` (lowercase). Plan 5c Task FP-3: the
 /// samples of the apps Echap's watchware file names, of Traccar and of Bark leave the hash list.
 /// `app_column` is read only to decide; its value is never a hash. A header without
 /// `app_column`, or with it twice, is an error like the hash column's.
@@ -393,7 +393,7 @@ fn parse_hash_csv(
         };
         if let Some((app_index, apps)) = exclude {
             let app = fields.get(app_index).map_or("", |a| a.trim());
-            if apps.contains(&app.to_ascii_lowercase()) {
+            if apps.contains(&app.to_lowercase()) {
                 *out.excluded.entry(app.to_owned()).or_default() += 1;
                 continue;
             }
@@ -498,7 +498,7 @@ pub fn stalkerware_excluded_values(
     let mut out = HashSet::new();
     for fields in csv.fields().flatten() {
         let get = |i: usize| fields.get(i).map_or("", String::as_str);
-        if exclusions.apps.contains(&get(app).to_ascii_lowercase())
+        if exclusions.apps.contains(&get(app).to_lowercase())
             || exclusions.packages.contains(get(package))
         {
             out.extend(parse_hex64(get(hash)));
@@ -542,7 +542,7 @@ pub fn parse_stalkerware_csv(
             continue;
         };
         let get = |i: usize| fields.get(i).map_or("", String::as_str);
-        let excluded = exclusions.apps.contains(&get(app).to_ascii_lowercase())
+        let excluded = exclusions.apps.contains(&get(app).to_lowercase())
             || exclusions.packages.contains(get(package));
         let pair = package_certificate_value(get(package), get(certificate));
         let hash = parse_hex64(get(hash));

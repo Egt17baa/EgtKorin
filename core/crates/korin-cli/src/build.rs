@@ -1874,7 +1874,7 @@ fn read_exclude_apps(
     Ok(names
         .iter()
         .chain(&apps.names_also)
-        .map(|n| n.trim().to_ascii_lowercase())
+        .map(|n| n.trim().to_lowercase())
         .collect())
 }
 
