@@ -42,9 +42,10 @@ import io.github.egt17baa.egtkorin.apps.SensitivePermission.WRITE_CALL_LOG
 enum class RiskLevel { LOW, MEDIUM, HIGH }
 
 /**
- * Why an app may be delicate, each but the last with a plain text `apps_reason_<name in lower case>` (es and en). The
- * names are stored and their order is the one shown: a new one goes at the end. `*_ACTIVE`: the
- * capability is on right now; `*_DECLARED`: the app asks for it, but it is off or Android would not say.
+ * Why an app may be delicate, each but [PARENTAL_FROM_PLAY] with a plain text
+ * `apps_reason_<name in lower case>` (es and en). The names are stored and their order is the one shown: a new one
+ * goes at the end. `*_ACTIVE`: the capability is on right now; `*_DECLARED`: the app asks for it, but it is off or
+ * Android would not say.
  */
 enum class RiskReason {
     ACCESSIBILITY_ACTIVE,

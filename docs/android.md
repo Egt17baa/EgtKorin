@@ -1816,18 +1816,21 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
     son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; si solo cambia
     para qué puede servir la app (`WatchLevel`), escribe eso y no avisa. No toca `scannedAtMs`. En la pasada de cambios
-    entran las apps con un acceso activo y las elegidas como teclado, autorrelleno y app de SMS. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
+    entran las apps con un acceso activo y las elegidas como teclado, autorrelleno y app de SMS. **Nunca baja ni
+    reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
     (`ACCESSIBILITY_ACTIVE` en la accesibilidad activa, `DEVICE_ADMIN_ACTIVE` en el administrador activo,
     `NOTIFICATION_ACCESS_ACTIVE` en el acceso a notificaciones, `OVERLAY` en la superposición de AppOps,
-    `HIDDEN_FROM_LAUNCHER` en si está oculta y `UNKNOWN_SOURCE` en el origen; los demás motivos no se apoyan en nada que
-    pueda ser desconocido) y **se pierde por un hecho desconocido** cuando no está entre los motivos nuevos y su hecho
+    `HIDDEN_FROM_LAUNCHER` en si está oculta, `UNKNOWN_SOURCE` en el origen, `KEYBOARD_SELECTED` y `AUTOFILL_SELECTED`
+    en cuál es el teclado y el autorrelleno elegidos, `SMS` y `DEFAULT_SMS_APP` en cuál es la app de SMS, y
+    `DECLARES_VPN` en los servicios que declara; por los demás no se retiene nada) y **se pierde por un hecho desconocido** cuando no está entre los motivos nuevos y su hecho
     es desconocido ahora (lectura fallida, que el puntuador trata como ausente). Si se pierde alguno y el veredicto
     nuevo es del mismo nivel o menor, la fila guardada se queda y no se avisa; si es mayor, se escribe (un riesgo mayor
     no se retiene nunca). Sin motivos perdidos se escribe lo calculado, suba o baje: que otro hecho `*_ACTIVE` sea
     desconocido ya no retiene nada por sí solo. Una fila PARTIAL sigue PARTIAL. **La misma regla vale al reanalizar**
     (una app actualizada o un análisis forzado): si la fila guardada es válida y con análisis completo, y el análisis
     nuevo (no FAILED, completo) la retendría, se guardan los archivos, versión, rutas, rastreadores, estado y hora
-    nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). Solo entran los niveles alto, medio y bajo:
+    nuevos pero con el veredicto y los motivos guardados (y un `safeLog`). De otra instalación (otro
+    `firstInstallTime`) no se retiene nada, tampoco para qué puede servir la app. Solo entran los niveles alto, medio y bajo:
     «Coincide con malware conocido», a un lado o al otro, no se retiene nunca, ni «Sin analizar» o «Sin valorar». La
     retención acaba en la primera repuntuación en que el hecho vuelve a leerse. Queda un resto aceptado: si un dato
     deja de leerse, el nivel puede quedar uno por debajo hasta que la lectura se recupera; la ficha dice qué no se
@@ -2268,9 +2271,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   leer no lo cambiaría; `UNKNOWN`, sí podría cambiarlo, y el nivel es el de lo leído, o el guardado si solo lo quita una
   lectura fallida. Por eso solo «ningún nivel» con `KNOWN` dice que no tiene ninguno; los demás avisan antes de
   desinstalar. Se guarda en cada análisis y cada vez que se puntúa otra vez; al final de `reconcile` se rellenan las
-  filas pendientes y se ponen al día las de malware conocido y las fallidas, solo en sus columnas
-  (`AppScanDao.setWatch`): ni el veredicto ni el aviso cambian. Lo que la app declara no se vuelve a leer mientras la
-  fila sea de la misma app y lo tenga; un análisis forzado, y la ficha, sí lo leen.
+  filas pendientes y se ponen al día las de malware conocido, las fallidas y las solo comparadas que están en `UNKNOWN`,
+  solo en sus columnas (`AppScanDao.setWatch`): ni el veredicto ni el aviso cambian. Lo que la app declara no se vuelve
+  a leer mientras la fila sea de la misma app y lo tenga; un análisis forzado, y la ficha, sí lo leen. Si esa lectura
+  falla y la app es la misma (`sameApp`), queda lo que la fila tenía, también los valores de la pareja, y con ello se
+  puntúa. La primera frase del aviso de antes de desinstalar usa lo que la ficha acaba de leer o, si no lo tiene, lo de
+  la fila; una coincidencia con una lista va delante.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está

@@ -195,6 +195,27 @@ class WatchLevelTest {
         }
     }
 
+    /** One thing counted twice, or one that does not count, is not the second that a level asks for. */
+    @Test
+    fun what_does_not_count_for_a_level_gives_none() {
+        val withIcon = readsTheScreen(READ_CALL_LOG).copy(hiddenFromLauncher = false)
+        val none =
+            mapOf(
+                "the SMS app, which is one thing" to
+                    withIcon.copy(granted = setOf(READ_SMS), defaultSmsApp = true),
+                "contacts" to withIcon.copy(granted = setOf(READ_CALL_LOG, READ_CONTACTS)),
+                "a keyboard, which does not read the screen" to
+                    hidden(keyboard = true).copy(
+                        hiddenFromLauncher = false,
+                        granted = setOf(READ_CALL_LOG, ACCESS_BACKGROUND_LOCATION),
+                    ),
+                "a VPN alone, with a high risk" to
+                    hidden().copy(requested = setOf(REQUEST_INSTALL_PACKAGES), declaresVpn = true),
+            )
+        for ((what, f) in none) assertEquals(what, Watch(null, WatchState.KNOWN), watchOf(f))
+        assertEquals(RiskLevel.HIGH, RiskScorer.score(none.getValue("a VPN alone, with a high risk")).level)
+    }
+
     @Test
     fun every_declaration_gives_the_first_level() {
         for (mark in MonitoringMark.entries) {
