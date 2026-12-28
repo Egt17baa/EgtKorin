@@ -861,6 +861,19 @@ fn validate_list_file_checks_caution_kinds() {
 }
 
 #[test]
+fn stalkerware_list_file_is_a_hash_list() {
+    let dir = TempDir::new("validate-stalkerware");
+    let good = khs(&[b"fabricated sample one", b"fabricated sample two"]);
+    let path = dir.write("ok.khs", &good);
+    assert_eq!(validate_list_file("stalkerware", &path), Ok(()));
+    let cut = dir.write("cut.khs", &good[..good.len() - 1]);
+    let err = validate_list_file("stalkerware", &cut).unwrap_err().message;
+    assert!(err.starts_with("invalid list"), "{err}");
+    let kfl_path = dir.write("ok.kfl", &kfl(&["ads.example.com"]));
+    assert!(validate_list_file("stalkerware", &kfl_path).is_err());
+}
+
+#[test]
 fn validate_list_file_checks_khs_and_arguments() {
     let dir = TempDir::new("validate-khs");
     let good = khs(&[b"fabricated sample one", b"fabricated sample two"]);

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! `KHS1` SHA-256 hash set, streaming SHA-256 and hash-list parsing (plain
-//! lines and one named CSV column).
+//! lines, one named CSV column, and the rows of a stalkerware source).
 
 use sha2::Digest;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 
 const MAGIC: &[u8; 4] = b"KHS1";
@@ -296,7 +297,7 @@ pub struct CsvHashes {
     /// Rows skipped, as in [`parse_hash_csv_column`].
     pub skipped: usize,
     /// Valid rows dropped because of their app, by the app name as the row writes it (trimmed).
-    pub excluded: std::collections::BTreeMap<String, usize>,
+    pub excluded: BTreeMap<String, usize>,
 }
 
 /// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, any
@@ -308,7 +309,7 @@ pub fn parse_hash_csv_excluding(
     text: &str,
     column: &str,
     app_column: &str,
-    apps: &std::collections::HashSet<String>,
+    apps: &HashSet<String>,
 ) -> Result<CsvHashes, CsvHashError> {
     parse_hash_csv(text, column, Some((app_column, apps)))
 }
@@ -325,42 +326,66 @@ fn column_index(names: &[String], column: &str) -> Result<usize, CsvHashError> {
     Ok(index)
 }
 
+/// The rows of a CSV file under its header.
+struct CsvRows<'a> {
+    /// The fields of the header.
+    names: Vec<String>,
+    /// The lines after it, blank ones left out.
+    lines: Vec<&'a str>,
+}
+
+impl<'a> CsvRows<'a> {
+    fn new(text: &'a str) -> Result<Self, CsvHashError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let header = lines
+            .by_ref()
+            .find(|l| !l.trim().starts_with('#'))
+            .ok_or(CsvHashError::NoHeader)?;
+        if header.len() > CSV_MAX_LINE {
+            return Err(CsvHashError::HeaderTooLarge);
+        }
+        let names = match split_csv_line(header) {
+            CsvLine::Fields(f) => f,
+            CsvLine::Malformed => return Err(CsvHashError::NoHeader),
+            CsvLine::TooManyFields => return Err(CsvHashError::HeaderTooLarge),
+        };
+        Ok(CsvRows {
+            names,
+            lines: lines.collect(),
+        })
+    }
+
+    /// The fields of each row, or `None` for one that is skipped (a comment, or not as the header).
+    fn fields(&self) -> impl Iterator<Item = Option<Vec<String>>> {
+        self.lines.iter().map(|line| {
+            if line.trim().starts_with('#') || line.len() > CSV_MAX_LINE {
+                return None;
+            }
+            match split_csv_line(line) {
+                CsvLine::Fields(f) if f.len() == self.names.len() => Some(f),
+                _ => None,
+            }
+        })
+    }
+}
+
 fn parse_hash_csv(
     text: &str,
     column: &str,
-    exclude: Option<(&str, &std::collections::HashSet<String>)>,
+    exclude: Option<(&str, &HashSet<String>)>,
 ) -> Result<CsvHashes, CsvHashError> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let header = lines
-        .by_ref()
-        .find(|l| !l.trim().starts_with('#'))
-        .ok_or(CsvHashError::NoHeader)?;
-    if header.len() > CSV_MAX_LINE {
-        return Err(CsvHashError::HeaderTooLarge);
-    }
-    let names = match split_csv_line(header) {
-        CsvLine::Fields(f) => f,
-        CsvLine::Malformed => return Err(CsvHashError::NoHeader),
-        CsvLine::TooManyFields => return Err(CsvHashError::HeaderTooLarge),
-    };
-    let index = column_index(&names, column)?;
+    let rows = CsvRows::new(text)?;
+    let index = column_index(&rows.names, column)?;
     let exclude = match exclude {
-        Some((app_column, apps)) => Some((column_index(&names, app_column)?, apps)),
+        Some((app_column, apps)) => Some((column_index(&rows.names, app_column)?, apps)),
         None => None,
     };
     let mut out = CsvHashes::default();
-    for line in lines {
-        if line.trim().starts_with('#') {
+    for fields in rows.fields() {
+        let Some(fields) = fields else {
             out.skipped += 1;
             continue;
-        }
-        let fields = match (line.len() <= CSV_MAX_LINE).then(|| split_csv_line(line)) {
-            Some(CsvLine::Fields(f)) if f.len() == names.len() => f,
-            _ => {
-                out.skipped += 1;
-                continue;
-            }
         };
         let Some(hash) = fields.get(index).and_then(|v| parse_hex64(v)) else {
             out.skipped += 1;
@@ -374,6 +399,158 @@ fn parse_hash_csv(
             }
         }
         out.hashes.push(hash);
+    }
+    Ok(out)
+}
+
+/// First line of the text [`package_certificate_value`] hashes: it keeps the value of a pair apart
+/// from the SHA-256 of any file.
+pub const PACKAGE_CERTIFICATE_PREFIX: &str = "egtkorin-package-certificate-v1";
+/// Longest package name, in bytes.
+const PACKAGE_MAX_BYTES: usize = 255;
+
+/// The value that stands for an app's package name together with one of its signing certificates:
+/// the SHA-256 of [`PACKAGE_CERTIFICATE_PREFIX`], a line feed, the package exactly as written, a
+/// line feed and the 40 digits in lowercase. Never one without the other.
+///
+/// The certificate is named by the SHA-1 of its DER bytes because the source gives nothing else: it
+/// is an identifier here, never a proof of integrity.
+///
+/// None if the package name or the 40 hex digits are not valid.
+pub fn package_certificate_value(package: &str, sha1_hex: &str) -> Option<Sha256> {
+    if !is_package_name(package)
+        || sha1_hex.len() != 40
+        || !sha1_hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(PACKAGE_CERTIFICATE_PREFIX);
+    hasher.update("\n");
+    hasher.update(package);
+    hasher.update("\n");
+    hasher.update(sha1_hex.to_ascii_lowercase());
+    Some(hasher.finalize().into())
+}
+
+/// `[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+`, at most [`PACKAGE_MAX_BYTES`] bytes.
+fn is_package_name(package: &str) -> bool {
+    let is_segment = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic())
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    package.len() <= PACKAGE_MAX_BYTES
+        && package.contains('.')
+        && package.split('.').all(is_segment)
+}
+
+/// The columns [`parse_stalkerware_csv`] reads, by their header names.
+pub struct StalkerwareColumns<'a> {
+    /// The SHA-256 of the file.
+    pub hash: &'a str,
+    /// The package name.
+    pub package: &'a str,
+    /// The SHA-1 of the signing certificate.
+    pub certificate: &'a str,
+    /// The app's name, read only to take rows out.
+    pub app: &'a str,
+}
+
+/// What [`parse_stalkerware_csv`] takes out: apps and certificates in lowercase, packages as
+/// written.
+pub struct StalkerwareExclusions<'a> {
+    pub apps: &'a HashSet<String>,
+    pub packages: &'a HashSet<String>,
+    /// Certificates that anybody can sign with (public test keys): they identify nobody, so a row
+    /// with one gives its file hash and never its pair.
+    pub certificates: &'a HashSet<String>,
+}
+
+/// What [`parse_stalkerware_csv`] read.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StalkerwareRows {
+    /// The file hashes of the rows kept, in input order.
+    pub hashes: Vec<Sha256>,
+    /// The [`package_certificate_value`] of the rows kept that have one, in input order.
+    pub pairs: Vec<Sha256>,
+    /// Rows skipped, as in [`parse_hash_csv_column`].
+    pub skipped: usize,
+    /// Rows kept whose certificate column is not empty and makes no pair.
+    pub bad_pairs: usize,
+    /// Valid rows taken out, by the app name as the row writes it.
+    pub excluded: BTreeMap<String, usize>,
+    /// Rows kept without their pair because of their certificate.
+    pub excluded_certificates: usize,
+}
+
+/// Reads the rows of a stalkerware source: each gives its file hash and, with a package and a
+/// certificate, their pair. A row gives neither if its app or its package is excluded, or if its
+/// hash or its pair is also that of such a row: taking out wins over the order and over any other
+/// name the same app has. The limits of a row are those of [`parse_hash_csv_column`]; a column that
+/// is missing or repeated is an error.
+pub fn parse_stalkerware_csv(
+    text: &str,
+    columns: &StalkerwareColumns,
+    exclusions: &StalkerwareExclusions,
+) -> Result<StalkerwareRows, CsvHashError> {
+    struct Row {
+        hash: Sha256,
+        pair: Option<Sha256>,
+        /// Whether its certificate column is not empty.
+        signed: bool,
+        /// Whether that certificate is an excluded one.
+        shared: bool,
+        app: String,
+        excluded: bool,
+    }
+    let csv = CsvRows::new(text)?;
+    let hash = column_index(&csv.names, columns.hash)?;
+    let package = column_index(&csv.names, columns.package)?;
+    let certificate = column_index(&csv.names, columns.certificate)?;
+    let app = column_index(&csv.names, columns.app)?;
+    let mut out = StalkerwareRows::default();
+    let mut rows = Vec::new();
+    let mut gone: HashSet<Sha256> = HashSet::new();
+    for fields in csv.fields() {
+        let Some(fields) = fields else {
+            out.skipped += 1;
+            continue;
+        };
+        let get = |i: usize| fields.get(i).map_or("", String::as_str);
+        let excluded = exclusions.apps.contains(&get(app).to_ascii_lowercase())
+            || exclusions.packages.contains(get(package));
+        let pair = package_certificate_value(get(package), get(certificate));
+        let hash = parse_hex64(get(hash));
+        if excluded {
+            gone.extend(hash.into_iter().chain(pair));
+        }
+        let Some(hash) = hash else {
+            out.skipped += 1;
+            continue;
+        };
+        rows.push(Row {
+            hash,
+            pair,
+            signed: !get(certificate).is_empty(),
+            shared: exclusions
+                .certificates
+                .contains(&get(certificate).to_ascii_lowercase()),
+            app: get(app).to_owned(),
+            excluded,
+        });
+    }
+    for row in rows {
+        if row.excluded || gone.contains(&row.hash) || row.pair.is_some_and(|p| gone.contains(&p)) {
+            *out.excluded.entry(row.app).or_default() += 1;
+            continue;
+        }
+        out.hashes.push(row.hash);
+        match row.pair {
+            _ if row.shared => out.excluded_certificates += 1,
+            Some(pair) => out.pairs.push(pair),
+            None if row.signed => out.bad_pairs += 1,
+            None => {}
+        }
     }
     Ok(out)
 }

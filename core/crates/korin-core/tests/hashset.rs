@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 use korin_core::hashset::{
-    CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, HashSet256, HashSetError, Sha256,
-    parse_hash_csv_column, parse_hash_lines, sha256_reader,
+    CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, HashSet256, HashSetError,
+    PACKAGE_CERTIFICATE_PREFIX, Sha256, StalkerwareColumns, StalkerwareExclusions, StalkerwareRows,
+    package_certificate_value, parse_hash_csv_column, parse_hash_lines, parse_stalkerware_csv,
+    sha256_reader,
 };
+use std::collections::HashSet;
 use std::io::Read;
 
 /// Built at runtime so no file contains the contiguous test string.
@@ -579,4 +582,296 @@ fn hash_list_reserve_failure_is_out_of_memory_not_too_large() {
         HashSet256::from_bytes_with_reserve(&good, ok),
         HashSet256::from_bytes(&good)
     );
+}
+
+const CERT_1: &str = "9ba9a0d0cbbc7be91ad484176ed38f58d8a339e0";
+const CERT_2: &str = "90097a76c62a20394a45646b996233d16e79e295";
+
+/// The value of a pair; the same two vectors are in Rust, Python and Kotlin.
+#[test]
+fn package_certificate_vectors() {
+    let package = "com.example.vector";
+    for (cert, value) in [
+        (
+            CERT_1,
+            "21d5e6f5ac30ab78a7422ad96032e0b49bd2f3234d8554210dcab6102ebde43c",
+        ),
+        (
+            CERT_2,
+            "80a9c30120f2278d725f9508e6f5fc6a8df8913a45e1f628983ec977ddac1e04",
+        ),
+    ] {
+        assert_eq!(package_certificate_value(package, cert), Some(h(value)));
+        // The digits may come in either case.
+        assert_eq!(
+            package_certificate_value(package, &cert.to_ascii_uppercase()),
+            Some(h(value))
+        );
+        // The bytes hashed, as docs/formats.md writes them.
+        let text = format!("{PACKAGE_CERTIFICATE_PREFIX}\n{package}\n{cert}");
+        assert_eq!(text.len(), 91);
+        assert_eq!(sha256_reader(text.as_bytes()).unwrap(), h(value));
+    }
+}
+
+#[test]
+fn package_certificate_refuses_bad_input() {
+    let long = format!("com.{}", "a".repeat(251));
+    assert!(package_certificate_value(&long, CERT_1).is_some());
+    let longer = format!("{long}a");
+    for package in [
+        "android",
+        "",
+        "com.example.",
+        ".com.example",
+        "com..example",
+        "com.1example",
+        "com._example",
+        "com.exa-mple",
+        "com.example\n",
+        " com.example",
+        "com.ejemplo.ñ",
+        &longer,
+    ] {
+        assert_eq!(
+            package_certificate_value(package, CERT_1),
+            None,
+            "{package:?}"
+        );
+    }
+    let (short, long) = (&CERT_1[1..], format!("{CERT_1}0"));
+    let not_hex = format!("g{short}");
+    for cert in ["", short, &long, &not_hex] {
+        assert_eq!(
+            package_certificate_value("com.example.vector", cert),
+            None,
+            "{cert:?}"
+        );
+    }
+}
+
+#[test]
+fn package_case_matters() {
+    let value = |p| package_certificate_value(p, CERT_1).unwrap();
+    assert_ne!(value("com.example.vector"), value("com.example.Vector"));
+}
+
+const STALKERWARE_HEADER: &str = "SHA256,Package Name,Certificate,Version,App\n";
+
+fn owned(items: &[&str]) -> HashSet<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Reads `rows` with those apps, packages and certificates taken out.
+fn stalkerware(
+    rows: &str,
+    apps: &[&str],
+    packages: &[&str],
+    certificates: &[&str],
+) -> StalkerwareRows {
+    parse_stalkerware_csv(
+        &format!("{STALKERWARE_HEADER}{rows}"),
+        &StalkerwareColumns {
+            hash: "SHA256",
+            package: "Package Name",
+            certificate: "Certificate",
+            app: "App",
+        },
+        &StalkerwareExclusions {
+            apps: &owned(apps),
+            packages: &owned(packages),
+            certificates: &owned(certificates),
+        },
+    )
+    .unwrap()
+}
+
+fn pair(package: &str, cert: &str) -> Sha256 {
+    package_certificate_value(package, cert).unwrap()
+}
+
+#[test]
+fn row_gives_its_hash_and_its_pair() {
+    // The certificate comes in upper case in the source.
+    let cert = CERT_1.to_ascii_uppercase();
+    let r = stalkerware(
+        &format!("{},com.example.one,{cert},1,One\n", fake(1)),
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(
+        r,
+        StalkerwareRows {
+            hashes: vec![h(&fake(1))],
+            pairs: vec![pair("com.example.one", CERT_1)],
+            ..StalkerwareRows::default()
+        }
+    );
+}
+
+#[test]
+fn row_without_certificate_gives_only_its_hash() {
+    let r = stalkerware(
+        &format!("{},com.example.one,,1,One\n{},,,,Two\n", fake(1), fake(2)),
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(r.hashes, [h(&fake(1)), h(&fake(2))]);
+    assert_eq!((r.pairs.len(), r.bad_pairs, r.skipped), (0, 0, 0));
+}
+
+#[test]
+fn row_with_a_bad_certificate_gives_its_hash_and_is_counted() {
+    for (package, cert) in [
+        ("com.example.one", &CERT_1[1..]),
+        ("android", CERT_1),
+        ("", CERT_1),
+    ] {
+        let r = stalkerware(
+            &format!("{},{package},{cert},1,One\n", fake(1)),
+            &[],
+            &[],
+            &[],
+        );
+        assert_eq!(r.hashes, [h(&fake(1))]);
+        assert_eq!((r.pairs.len(), r.bad_pairs), (0, 1), "{package} {cert}");
+    }
+    // A row without a valid hash gives nothing, its pair included.
+    let r = stalkerware(
+        &format!("x,com.example.one,{CERT_1},1,One\n"),
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!((r.hashes.len(), r.pairs.len(), r.skipped), (0, 0, 1));
+}
+
+#[test]
+fn package_or_certificate_alone_never_match() {
+    let (a, b) = ("com.example.a", "com.example.b");
+    let r = stalkerware(
+        &format!(
+            "{},{a},{CERT_1},1,A\n{},{b},{CERT_2},1,B\n",
+            fake(1),
+            fake(2)
+        ),
+        &[],
+        &[],
+        &[],
+    );
+    let set = HashSet256::build(r.hashes.into_iter().chain(r.pairs));
+    assert!(set.contains(&pair(a, CERT_1)) && set.contains(&pair(b, CERT_2)));
+    assert!(!set.contains(&pair(a, CERT_2)));
+    assert!(!set.contains(&pair(b, CERT_1)));
+}
+
+#[test]
+fn public_test_certificate_gives_only_its_hash() {
+    let cert = CERT_1.to_ascii_uppercase();
+    let r = stalkerware(
+        &format!(
+            "{},com.example.a,{cert},1,A\n{},com.example.a,{CERT_2},1,A\n",
+            fake(1),
+            fake(2)
+        ),
+        &[],
+        &[],
+        &[CERT_1],
+    );
+    assert_eq!(r.hashes, [h(&fake(1)), h(&fake(2))]);
+    assert_eq!(r.pairs, [pair("com.example.a", CERT_2)]);
+    assert_eq!((r.excluded_certificates, r.bad_pairs), (1, 0));
+}
+
+/// The rows of an app that is taken out give neither their hash nor their pair, and nobody else
+/// gives them either.
+#[test]
+fn watchware_never_enters_by_hash_nor_by_pair() {
+    let only_stalkerware = format!("{},com.example.spy,{CERT_1},1,Spy\n", fake(1));
+    let kept = (vec![h(&fake(1))], vec![pair("com.example.spy", CERT_1)]);
+    let watch = format!("{},com.example.watch,{CERT_2},1,Watch\n", fake(2));
+    for (how, both) in [
+        ("watchware only", String::new()),
+        (
+            "name",
+            format!("{},com.example.both,{CERT_1},1,WATCH\n", fake(3)),
+        ),
+        (
+            "alias",
+            format!("{},com.example.both,{CERT_1},1,Watch Alias\n", fake(3)),
+        ),
+        (
+            "package",
+            format!("{},com.example.watch,{CERT_1},1,Other\n", fake(3)),
+        ),
+        (
+            "same hash",
+            format!("{},com.example.both,{CERT_1},1,Other\n", fake(2)),
+        ),
+        (
+            "same pair",
+            // Not by its package: that one is not of the list in this case.
+            format!("{},com.example.shared,{CERT_2},1,Other\n", fake(3)),
+        ),
+    ] {
+        let shared = format!("{},com.example.shared,{CERT_2},1,Watch\n", fake(4));
+        // The order of the rows does not matter.
+        for rows in [
+            format!("{only_stalkerware}{watch}{shared}{both}"),
+            format!("{both}{shared}{watch}{only_stalkerware}"),
+        ] {
+            let r = stalkerware(
+                &rows,
+                &["watch", "watch alias"],
+                &["com.example.watch"],
+                &[],
+            );
+            assert_eq!((r.hashes, r.pairs), kept, "{how}");
+            let gone: usize = r.excluded.values().sum();
+            assert_eq!(gone, 2 + usize::from(!both.is_empty()), "{how}");
+        }
+    }
+    // The pair of a row taken out counts though its hash is not valid.
+    let rows = format!(
+        "x,com.example.shared,{CERT_2},1,Watch\n{},com.example.shared,{CERT_2},1,Other\n",
+        fake(3)
+    );
+    let r = stalkerware(&rows, &["watch"], &[], &[]);
+    assert_eq!((r.hashes.len(), r.pairs.len(), r.skipped), (0, 0, 1));
+}
+
+#[test]
+fn missing_or_repeated_column_is_an_error() {
+    let none = HashSet::new();
+    let read = |header: &str| {
+        parse_stalkerware_csv(
+            &format!("{header}\n"),
+            &StalkerwareColumns {
+                hash: "H",
+                package: "P",
+                certificate: "C",
+                app: "A",
+            },
+            &StalkerwareExclusions {
+                apps: &none,
+                packages: &none,
+                certificates: &none,
+            },
+        )
+        .map(|_| ())
+    };
+    assert_eq!(read("H,P,C,A"), Ok(()));
+    for missing in ["P,C,A", "H,C,A", "H,P,A", "H,P,C"] {
+        assert_eq!(read(missing), Err(CsvHashError::MissingColumn), "{missing}");
+    }
+    for repeated in ["H,P,C,A,H", "H,P,C,A,P", "H,P,C,A,C", "H,P,C,A,A"] {
+        assert_eq!(
+            read(repeated),
+            Err(CsvHashError::DuplicateColumn),
+            "{repeated}"
+        );
+    }
+    assert_eq!(read(""), Err(CsvHashError::NoHeader));
 }

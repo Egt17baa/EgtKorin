@@ -634,12 +634,13 @@ fn manifest_at(generated_at: &str) -> Manifest {
 
 /// Kinds in their fixed manifest order: the blocking kinds, then the caution kinds of the link
 /// checker.
-const KINDS: [ListKind; 8] = [
+const KINDS: [ListKind; 9] = [
     ListKind::Ads,
     ListKind::Trackers,
     ListKind::Phishing,
     ListKind::Malware,
     ListKind::Hashes,
+    ListKind::Stalkerware,
     ListKind::Shorteners,
     ListKind::Hosting,
     ListKind::Psl,
@@ -656,6 +657,7 @@ pub(crate) fn kind_name(kind: ListKind) -> &'static str {
         ListKind::Shorteners => "shorteners",
         ListKind::Hosting => "hosting",
         ListKind::Psl => "psl",
+        ListKind::Stalkerware => "stalkerware",
     }
 }
 
@@ -992,6 +994,9 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "crux-csv" => SourceFormat::CruxCsv,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
+    if role == Role::Publish(ListKind::Stalkerware) {
+        return Err(format!("{what}: no source of kind \"stalkerware\" yet"));
+    }
     if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
         return Err(format!(
             "{what}: kind \"hashes\" requires format \"hashes\", \"hashes-csv\" or \"hashes-text\" and vice versa"
@@ -3668,7 +3673,8 @@ fn marks_incomplete(kind: ListKind) -> bool {
         | ListKind::Trackers
         | ListKind::Shorteners
         | ListKind::Hosting
-        | ListKind::Psl => false,
+        | ListKind::Psl
+        | ListKind::Stalkerware => false,
     }
 }
 

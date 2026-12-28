@@ -870,9 +870,10 @@ pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), Ap
 }
 
 /// Loads the list at `path` exactly as the filter (or the scanner, for
-/// `hashes`, or the link checker, for the caution kinds) would, and discards
+/// `hashes` and `stalkerware`, or the link checker, for the caution kinds) would, and discards
 /// it: `ads`, `trackers`, `phishing` and `malware` are KFL2 domain sets loaded
-/// with [`korin_core::tunnel::load_engine`]; `hashes` is a KHS1 hash set;
+/// with [`korin_core::tunnel::load_engine`]; `hashes` and `stalkerware` are KHS1
+/// hash sets;
 /// `shorteners` and `hosting` are KFL2 sets read with
 /// [`DomainSet::from_bytes`](korin_core::filter::DomainSet::from_bytes); `psl`
 /// is a KPS1 file read with
@@ -889,7 +890,7 @@ pub fn validate_list_file(kind: &str, path: &str) -> Result<(), ApiError> {
         "trackers" => Some(Category::Trackers),
         "phishing" => Some(Category::Phishing),
         "malware" => Some(Category::Malware),
-        "hashes" => None,
+        "hashes" | "stalkerware" => None,
         "shorteners" | "hosting" => return load_caution_list(path, CautionFormat::Kfl2),
         "psl" => return load_caution_list(path, CautionFormat::Kps1),
         _ => return Err(ApiError::argument("unknown list kind")),

@@ -498,6 +498,23 @@ fn manifest_with_unknown_kind_verifies_and_ignores_it() {
     assert!(json(lists_manifest(&[("f", "null", "f.bin")])));
 }
 
+#[test]
+fn stalkerware_kind_round_trips() {
+    let m = lists_manifest(&[("stalkerware", r#""stalkerware""#, "s.khs")]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!((v.lists.len(), v.ignored), (1, 0));
+    assert_eq!(v.lists[0].kind, ListKind::Stalkerware);
+    let json = serde_json::to_string(&v).expect("json");
+    assert!(json.contains(r#""kind":"stalkerware""#), "{json}");
+    assert_eq!(validate_manifest_json(json.as_bytes()).expect("valid"), v);
+}
+
+/// It is asked by hash, not by the link checker.
+#[test]
+fn stalkerware_is_not_a_caution_kind() {
+    assert!(!ListKind::Stalkerware.is_caution());
+}
+
 /// The committed seeds of the `manifest_verify` fuzz target are manifests that verify, with the
 /// caution kinds and an unknown kind among them.
 #[test]
@@ -521,7 +538,12 @@ fn manifest_verify_fuzz_seeds_verify() {
         incomplete,
         "no seed with a known and an unknown incomplete kind"
     );
-    for k in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
+    for k in [
+        ListKind::Shorteners,
+        ListKind::Hosting,
+        ListKind::Psl,
+        ListKind::Stalkerware,
+    ] {
         assert!(kinds.contains(&k), "no seed with {k:?}");
     }
     assert!(ignored > 0, "no seed with an unknown kind");
@@ -592,7 +614,14 @@ fn unknown_kind_entry_does_not_collide_with_known_ids_or_files() {
 
 #[test]
 fn known_kind_entry_with_extra_field_is_refused() {
-    for kind in ["ads", "shorteners", "hosting", "psl", "hashes"] {
+    for kind in [
+        "ads",
+        "shorteners",
+        "hosting",
+        "psl",
+        "hashes",
+        "stalkerware",
+    ] {
         let e = format!(
             r#"{{"id":"a","kind":"{kind}","file":"a.kfl","sha256":"{SHA}","size":12,"sources":[],"mirrors":[]}}"#
         );

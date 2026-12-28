@@ -488,7 +488,7 @@ fn manifest_check(args: &[String]) -> Result<Verdict, String> {
     for l in &m.lists {
         let kind = build::kind_name(l.kind);
         let ext = match l.kind {
-            ListKind::Hashes => "khs",
+            ListKind::Hashes | ListKind::Stalkerware => "khs",
             ListKind::Psl => "kps",
             _ => "kfl",
         };

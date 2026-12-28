@@ -72,6 +72,7 @@ fn kind() -> impl Strategy<Value = ListKind> {
         Just(ListKind::Phishing),
         Just(ListKind::Malware),
         Just(ListKind::Hashes),
+        Just(ListKind::Stalkerware),
         Just(ListKind::Shorteners),
         Just(ListKind::Hosting),
         Just(ListKind::Psl),

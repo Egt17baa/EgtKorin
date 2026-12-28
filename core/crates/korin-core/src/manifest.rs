@@ -124,6 +124,9 @@ pub enum ListKind {
     Hosting,
     /// The Public Suffix List as KPS1, for the link checker's registrable domain.
     Psl,
+    /// Known stalkerware, apart from [`ListKind::Hashes`] (KHS1): SHA-256 of files, and values of
+    /// [`package_certificate_value`](crate::hashset::package_certificate_value).
+    Stalkerware,
 }
 
 impl ListKind {
