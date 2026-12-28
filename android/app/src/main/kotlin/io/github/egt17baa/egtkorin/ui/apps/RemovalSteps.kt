@@ -29,7 +29,8 @@ fun stepsFor(
 
 /**
  * How [step] of the app [name] stands by what was read after it: [caps], null when that read failed, and for
- * [RemovalStep.UNINSTALL] whether the app is still [installed], null when that is not known.
+ * [RemovalStep.UNINSTALL] whether the app is still [installed], null when that is not known. Both speak of this profile
+ * only: a copy in a work profile is another app.
  */
 fun resultOf(
     step: RemovalStep,

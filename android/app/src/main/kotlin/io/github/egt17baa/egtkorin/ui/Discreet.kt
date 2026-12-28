@@ -32,8 +32,8 @@ import java.util.WeakHashMap
 
 /**
  * [content] without drawing attention to it. While it is shown Android takes no image of this activity for the
- * recents, and an accessibility service that does not declare itself a tool for disability is not given what is on the
- * screen. The person can still take a screenshot, which may be needed as evidence.
+ * recents, and what is on the screen is kept from accessibility services as far as Android does it. The person can
+ * still take a screenshot, which may be needed as evidence.
  *
  * A dialog is a window of its own, which the one below does not cover: what it shows goes inside its own [Discreet].
  *

@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -30,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDate
 
@@ -84,7 +86,7 @@ class ContactsScreenTest {
     @Config(qualifiers = "en-$WHOLE")
     fun every_text_in_english_and_the_numbers_are_for_spain() {
         shows(ContactWordsForTests.EN, "Dec 27, 2026")
-        assertTrue(shown().last().startsWith("Phone numbers for Spain, checked on Dec 27, 2026."))
+        assertTrue(shown().last().startsWith("Contacts for Spain, checked on Dec 27, 2026."))
     }
 
     @Test
@@ -143,14 +145,36 @@ class ContactsScreenTest {
 
     @Test
     @Config(qualifiers = "es-w320dp-h480dp")
-    fun both_buttons_fit_with_large_text() {
-        show(ContactWordsForTests.ES, fontScale = 2f)
-        val back = rule.onNodeWithText("‹ Atrás").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        val leave = rule.onNodeWithText("Salir ya").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun both_buttons_fit_with_large_text() = bothButtonsFit(ContactWordsForTests.ES, "‹ Atrás")
+
+    @Test
+    @Config(qualifiers = "en-w320dp-h480dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun both_buttons_fit_with_large_text_in_english() = bothButtonsFit(ContactWordsForTests.EN, "‹ Back")
+
+    private fun bothButtonsFit(
+        words: ContactWords,
+        backLabel: String,
+    ) {
+        show(words, fontScale = 2f)
+        val leaveLabel = words.texts.getValue(ContactLine.LEAVE)
+        val back = rule.onNodeWithText(backLabel).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val leave = rule.onNodeWithText(leaveLabel).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         val title = rule.onAllNodes(isHeading()).onFirst().fetchSemanticsNode()
         val (first, last) = listOf(back, leave).map { it.fetchSemanticsNode().boundsInRoot }
         assertTrue("$first $last", first.right <= last.left)
         assertTrue("$last ${title.boundsInRoot}", last.bottom <= title.boundsInRoot.top)
+    }
+
+    /** The way out is the first thing that a screen reader finds, and it can go from one part to the next. */
+    @Test
+    fun a_screen_reader_finds_the_way_out_first_and_both_headings() {
+        show(ContactWordsForTests.ES)
+        val leave = rule.onNodeWithText("Salir ya").fetchSemanticsNode()
+        assertEquals(-1f, leave.config[SemanticsProperties.TraversalIndex])
+        rule.onNodeWithText("A quién llamar").assert(isHeading())
+        rule.onNodeWithText("Más recursos").assert(isHeading())
     }
 
     @Test

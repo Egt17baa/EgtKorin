@@ -123,7 +123,9 @@ class DiscreetTest {
         val view = views.getValue(name)
         val event = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         event.isAccessibilityDataSensitive = false
-        rule.runOnUiThread { view.parent.requestSendAccessibilityEvent(view, event) }
+        var sent = false
+        rule.runOnUiThread { sent = view.parent.requestSendAccessibilityEvent(view, event) }
+        assertTrue("a screen reader still gets it", sent)
         return event.isAccessibilityDataSensitive
     }
 

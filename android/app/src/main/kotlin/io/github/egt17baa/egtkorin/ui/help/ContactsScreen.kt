@@ -20,8 +20,8 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
- * The day on which every number was last checked on the official page of its service. It changes only when all of them
- * have been checked again.
+ * The day on which every contact was last checked on an official page. It changes only when all of them have been
+ * checked again.
  */
 val CONTACTS_CHECKED: LocalDate = LocalDate.of(2026, 12, 27)
 
