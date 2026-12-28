@@ -12,7 +12,8 @@ It is found by the prefix of its download URL, never by its name (its credit may
   publish_lists.py would write carry CC_BY_SENTENCE; NOTICE names its page; and no value of a row that is left out is in
   the built list. This last check is a second reading of the download and of its filter (<id>.apps, <id>.packages), line
   by line and with the limits of korin's, but in another code: the rows of an excluded app or package, or with the package
-  of a row of an excluded app, by file hash and by pair, and the pairs of the rows signed with a public test certificate.
+  of a row of an excluded app, by file hash and by pair; the rows of an app whose name nobody has reviewed, unless a row of
+  a reviewed one gives the same value; and the pairs of the rows signed with a public test certificate.
 - One that the build held (`held <id>`, never why): the manifest names it nowhere and says that the list `stalkerware` is
   withheld. The rest is published.
 
@@ -22,6 +23,7 @@ whoever does it looks at it there. Prints ids, kinds and counts, never a value o
 certificate nor the name of an app. Exit 0 if every check passes, 1 otherwise. Standard library only.
 """
 import argparse
+import hashlib
 import re
 import struct
 import sys
@@ -36,8 +38,9 @@ import strict_json  # noqa: E402
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 PAGE = re.compile(r"https://github\.com/AssoEchap/stalkerware-indicators(?![A-Za-z0-9._-])")
 KIND = "stalkerware"
-# ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12); never an Echap one.
-SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)(?: filtered=\d+)?")
+# ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12), and ` not_reviewed=<k>` one of kind
+# `stalkerware`, which always has it.
+SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)(?: filtered=\d+| not_reviewed=(\d+))?")
 HELD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 IN_HASHES = re.compile(r"stalkerware_in_hashes (\d+)")
 # The CSV reader of korin (korin-core's hashset.rs): what it takes for a space, its limits, and a field, quoted or not.
@@ -107,6 +110,11 @@ def csv_fields(line):
     return None
 
 
+def name_hash(app):
+    """What stands for an app's name in data/sources.json."""
+    return hashlib.sha256(app.encode("utf-8")).hexdigest()
+
+
 def csv_rows(text, columns):
     """The values of `columns` in each row that korin can read, in order; ValueError for a header it cannot. A quote never
     goes past its line, so one that is left open hides its own row and no other."""
@@ -128,22 +136,29 @@ def left_out_values(source, downloads, certificates):
     known."""
     downloads = Path(downloads)
     apps = {x.casefold() for x in data_lines(downloads / (source["id"] + ".apps"))}
-    apps |= {x.casefold() for x in source["exclude_apps"]["names_also"]}
+    by_hash, reviewed = set(source["exclude_apps"]["names_also"]), set(source["reviewed_names"])
     packages = set(data_lines(downloads / (source["id"] + ".packages")))
     public = {x.lower() for x in data_lines(certificates)}
     columns = (source["column"], source["pair_columns"]["package"], source["pair_columns"]["certificate"],
                source["exclude_apps"]["column"])
     rows = list(csv_rows((downloads / source["id"]).read_bytes().decode("utf-8-sig"), columns))
+
+    def excluded(app):
+        return app.casefold() in apps or name_hash(app) in by_hash
+
     # Another row with the package of an excluded app is that app under another name.
-    packages |= {package for _, package, _, app in rows if app.casefold() in apps and package_certificate.is_package(package)}
-    out = set()
+    packages |= {package for _, package, _, app in rows if excluded(app) and package_certificate.is_package(package)}
+    # The values that are out whatever other row has them, those of the reviewed names, and those of the others.
+    out, used, unused = set(), set(), set()
     for sha256, package, certificate, app in rows:
-        pair = package_certificate.value(package, certificate)
-        if app.casefold() in apps or package in packages:
-            out |= {sha256.lower(), pair}
-        elif certificate.lower() in public:
+        file, pair = sha256.lower(), package_certificate.value(package, certificate)
+        if excluded(app) or package in packages:
+            out |= {file, pair}
+            continue
+        if certificate.lower() in public:
             out.add(pair)
-    return out - {None}
+        (used if name_hash(app) in reviewed else unused).update((file, pair))
+    return (out | unused - used) - {None}
 
 
 def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
@@ -196,6 +211,8 @@ def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
     line = source_lines(build_out, sid)
     if len(line) != 1 or int(line[0].group(2)) == 0:
         errors.append("korin lists build: no entries from %s" % sid)
+    elif line[0].group(4) is None:
+        errors.append("korin lists build: it does not say how many rows of %s are of a name nobody has reviewed" % sid)
     if in_hashes(build_out) is None:
         errors.append("korin lists build: it does not say once how many files are in the malware hashes too "
                       "(stalkerware_in_hashes)")
@@ -257,7 +274,7 @@ def main(argv=None):
 
     for s in echap_sources(sources):
         for m in source_lines(build_out, s.get("id")):
-            print("source %s entries=%s skipped=%s" % m.groups())
+            print(m.group(0))
     for w in echap_warnings(sources, build_out):
         print("::warning::" + w)
     errors += check_echap(sources, manifest, build_out, notes, notice, count_left_out)

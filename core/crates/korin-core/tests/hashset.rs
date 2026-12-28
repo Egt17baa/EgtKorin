@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 use korin_core::hashset::{
-    CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, HashSet256, HashSetError,
-    PACKAGE_CERTIFICATE_PREFIX, Sha256, StalkerwareColumns, StalkerwareExclusions, StalkerwareRows,
-    package_certificate_value, parse_hash_csv_column, parse_hash_lines, parse_stalkerware_csv,
-    sha256_reader, stalkerware_excluded_values,
+    CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, ExcludedApps, HashSet256, HashSetError,
+    PACKAGE_CERTIFICATE_PREFIX, Sha256, StalkerwareColumns, StalkerwareRows, StalkerwareRules,
+    app_name_hash, package_certificate_value, parse_hash_csv_column, parse_hash_lines,
+    parse_stalkerware_csv, sha256_reader, stalkerware_excluded_values,
 };
 use std::collections::HashSet;
 use std::io::Read;
@@ -676,15 +676,27 @@ fn try_stalkerware(
     packages: &[&str],
     certificates: &[&str],
 ) -> Result<StalkerwareRows, CsvHashError> {
+    // Every name of these rows is reviewed.
+    let names = rows.lines().filter_map(|l| l.rsplit(',').next());
+    let reviewed = names.map(|n| app_name_hash(n.trim_matches(['"', ' '])));
     parse_stalkerware_csv(
         &format!("{STALKERWARE_HEADER}{rows}"),
         &STALKERWARE_COLUMNS,
-        &StalkerwareExclusions {
-            apps: &owned(apps),
+        &StalkerwareRules {
+            reviewed: &reviewed.collect(),
+            apps: &excluded(apps, &[]),
             packages: &owned(packages),
             certificates: &owned(certificates),
         },
     )
+}
+
+/// Apps taken out by their name in any case, and by the value of the exact one.
+fn excluded(names: &[&str], exact: &[&str]) -> ExcludedApps {
+    ExcludedApps {
+        names: owned(names),
+        hashes: exact.iter().map(|n| app_name_hash(n)).collect(),
+    }
 }
 
 fn stalkerware(
@@ -950,6 +962,101 @@ fn a_rejected_row_that_names_an_excluded_app_is_an_error() {
     }
 }
 
+/// Reads `rows` with those names reviewed, and with an app taken out by its name, one by the value
+/// of its name and one by its package.
+fn only_reviewed(rows: &str, reviewed: &[&str]) -> Result<StalkerwareRows, CsvHashError> {
+    parse_stalkerware_csv(
+        &format!("{STALKERWARE_HEADER}{rows}"),
+        &STALKERWARE_COLUMNS,
+        &StalkerwareRules {
+            reviewed: &reviewed.iter().map(|n| app_name_hash(n)).collect(),
+            apps: &excluded(&["watch"], &["Exact"]),
+            packages: &owned(&["com.example.file"]),
+            certificates: &owned(&[]),
+        },
+    )
+}
+
+/// The value that stands for a name: `printf %s 'Una app' | sha256sum`.
+#[test]
+fn the_value_of_an_app_name_is_the_hash_of_its_exact_text() {
+    let want = "2743f8e84601beb0d14bb8b954150af50773fb92c6c01fedfd41e7be6aca9304";
+    let same = ["Una app", "Otra app"].map(|n| app_name_hash(n) == h(want));
+    assert_eq!(same, [true, false]);
+}
+
+#[test]
+fn only_the_rows_of_a_reviewed_name_are_used() {
+    let spy = format!("{},com.example.spy,{CERT_1},1,Spy\n", fake(1));
+    let entered = |rows: &str| {
+        let r = only_reviewed(rows, &["Spy", "Vigía"]).unwrap();
+        (r.hashes, r.pairs, r.not_reviewed, r.names_not_reviewed)
+    };
+    let one = (vec![h(&fake(1))], vec![pair("com.example.spy", CERT_1)]);
+    assert_eq!(entered(&spy), (one.0.clone(), one.1.clone(), 0, 0));
+    // A new name does not enter, alone or with the package, the pair or the file of a reviewed
+    // one, and it takes nothing out. Nor does one that only looks like a reviewed name.
+    for new in [
+        format!("{},com.example.new,{CERT_2},1,New\n", fake(2)),
+        format!("{},com.example.spy,{CERT_2},1,New\n", fake(2)),
+        format!("{},com.example.spy,{CERT_1},1,New\n", fake(2)),
+        format!("{},com.example.spy,{CERT_1},1,New\n", fake(1)),
+        format!("{},com.example.new,{CERT_2},1,spy\n", fake(2)),
+        format!("{},com.example.new,{CERT_2},1,S\u{200b}py\n", fake(2)),
+        format!("{},com.example.new,{CERT_2},1,Vigi\u{301}a\n", fake(2)),
+        format!("{},com.example.new,{CERT_2},1,\n", fake(2)),
+    ] {
+        for rows in [format!("{new}{spy}{new}"), format!("{spy}{new}{new}")] {
+            let want = (one.0.clone(), one.1.clone(), 2, 1);
+            assert_eq!(entered(&rows), want, "{new:?}");
+        }
+        let r = only_reviewed(&new, &["Spy"]).unwrap();
+        assert_eq!((r.hashes, r.pairs, r.skipped), (vec![], vec![], 0), "{new}");
+    }
+    // A new row of a reviewed name enters.
+    let more = format!(
+        "{spy}{},com.example.other,{CERT_2},2,Spy\n{},,,1,Vigía\n",
+        fake(2),
+        fake(3)
+    );
+    let r = only_reviewed(&more, &["Spy", "Vigía"]).unwrap();
+    assert_eq!((r.hashes.len(), r.pairs.len(), r.not_reviewed), (3, 2, 0));
+    // With no name reviewed nothing enters.
+    let r = only_reviewed(&more, &[]).unwrap();
+    assert_eq!((r.hashes.len(), r.pairs.len(), r.not_reviewed), (0, 0, 3));
+    assert_eq!(r.names_not_reviewed, 2);
+}
+
+#[test]
+fn taking_out_wins_over_a_reviewed_name() {
+    let row = |n: u8, package: &str, app: &str| format!("{},{package},,1,{app}\n", fake(n));
+    for rows in [
+        // By its own name, though it is in both sets.
+        row(1, "com.example.a", "WATCH"),
+        row(1, "com.example.a", "Exact"),
+        // By its package: that of the file, or that of an app taken out by its name.
+        row(1, "com.example.file", "Spy"),
+        row(1, "com.example.a", "Spy") + &row(2, "com.example.a", "Watch"),
+        row(1, "com.example.a", "Spy") + &row(2, "com.example.a", "Exact"),
+        // By its file.
+        row(1, "com.example.a", "Spy") + &row(1, "com.example.b", "Exact"),
+        // The row that takes it out has a name that is not reviewed.
+        row(1, "com.example.a", "Spy") + &row(1, "com.example.file", "New"),
+    ] {
+        let r = only_reviewed(&rows, &["Spy", "WATCH", "Exact"]).unwrap();
+        assert_eq!((r.hashes.len(), r.not_reviewed), (0, 0), "{rows}");
+        assert_eq!(r.excluded.values().sum::<usize>(), rows.lines().count());
+    }
+    // A row that cannot be read and has the exact name of one, in a cell of its own.
+    for cell in ["Exact", " Exact ", "\"Exact\"", "\"Exact"] {
+        let bad = format!("{},com.example.a,,1,{cell},2\n", fake(1));
+        let r = only_reviewed(&bad, &["Spy"]);
+        assert_eq!(r, Err(CsvHashError::ExcludedRowRejected), "{cell}");
+    }
+    let r = only_reviewed("x,com.example.a,,1,New,Exactly\n", &["Spy"]).unwrap();
+    assert_eq!((r.skipped, r.not_reviewed), (1, 0));
+}
+
 /// The second pass gives, by itself, every value of the rows of an excluded app or package.
 #[test]
 fn the_second_pass_gives_every_value_of_the_rows_taken_out() {
@@ -957,8 +1064,9 @@ fn the_second_pass_gives_every_value_of_the_rows_taken_out() {
         stalkerware_excluded_values(
             &format!("{STALKERWARE_HEADER}{rows}"),
             &STALKERWARE_COLUMNS,
-            &StalkerwareExclusions {
-                apps: &owned(&["watch"]),
+            &StalkerwareRules {
+                reviewed: &HashSet::new(),
+                apps: &excluded(&["watch"], &["Exact"]),
                 packages: &owned(&["com.example.file"]),
                 certificates: &owned(&[]),
             },
@@ -971,6 +1079,11 @@ fn the_second_pass_gives_every_value_of_the_rows_taken_out() {
         (
             "name",
             format!("{},com.example.a,{CERT_1},1,WATCH\n", fake(1)),
+            vec![h(&fake(1)), pair("com.example.a", CERT_1)],
+        ),
+        (
+            "value of a name",
+            format!("{},com.example.a,{CERT_1},1,Exact\n", fake(1)),
             vec![h(&fake(1)), pair("com.example.a", CERT_1)],
         ),
         (
@@ -1015,8 +1128,9 @@ fn missing_or_repeated_column_is_an_error() {
                 certificate: "C",
                 app: "A",
             },
-            &StalkerwareExclusions {
-                apps: &none,
+            &StalkerwareRules {
+                reviewed: &HashSet::new(),
+                apps: &ExcludedApps::default(),
                 packages: &none,
                 certificates: &none,
             },

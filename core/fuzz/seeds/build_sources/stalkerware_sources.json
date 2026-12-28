@@ -3,7 +3,7 @@
  "sources": [
   {
    "id": "e",
-   "kind": "stalkerware",
+   "kind": "stalkerware","reviewed_names":["0647b28e19ff0a39c67b061b88d68eee12511ea57a0f4ee35caf388cf9ffa081","2743f8e84601beb0d14bb8b954150af50773fb92c6c01fedfd41e7be6aca9304"],
    "format": "hashes-csv",
    "url": "https://example.org/e.txt",
    "archive": null,
@@ -16,10 +16,7 @@
    "exclude_apps": {
     "column": "App",
     "names_from": "https://example.org/watchware.yaml",
-    "names_also": [
-     "Familia Uno",
-     "Familia Dos"
-    ],
+    "names_also": ["5d31efa3b3a4bd1326d1546f189946b7a2c6a79c0a6222ff846dc9423b8f13b5", "cf40fc56bf317f65b4988e5bafd8d5d6926dced6b26e96c1072ea40bbd9ce4d5"],
     "min_names": 2,
     "min_packages": 3
    },

@@ -807,9 +807,11 @@ class PublishTests(unittest.TestCase):
         # when it is held.
         rows = json.loads(pl.load_source_counts(
             self.dir, doc, ("source et entries=2 skipped=1 filtered=30\nsource e2 entries=4 skipped=0 filtered=0\n"
+                            "source spy entries=5 skipped=0 not_reviewed=7\n"
                             "held e2\nheld-baseline e2 entries=3\n" + RETIRADA).encode()))["sources"]
         self.assertEqual(rows["et"], {"entries": 2, "filtered": 30})
         self.assertEqual(rows["e2"], {"entries": 3, "filtered": 0})
+        self.assertEqual(rows["spy"], {"entries": 5})  # how many are not reviewed is only in the report
         # A held-baseline of a source that is not held is ignored.
         rows = json.loads(pl.load_source_counts(
             self.dir, doc, ("source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n" + RETIRADA).encode()))["sources"]

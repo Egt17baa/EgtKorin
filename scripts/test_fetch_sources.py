@@ -957,7 +957,8 @@ class AppNames(Base):
 
     def spy(self):
         return dict(self.echap(), id="spy", kind="stalkerware",
-                    pair_columns={"package": "Package Name", "certificate": "Certificate"})
+                    pair_columns={"package": "Package Name", "certificate": "Certificate"},
+                    reviewed_names=[fs.app_name_hash("Una app")])
 
     def test_packages_file_is_written_for_a_source_with_pair_columns(self):
         code, _, err, d = self.run_echap(200, WATCHWARE.encode(), holds_out=True, entry=self.spy())
@@ -979,7 +980,8 @@ class AppNames(Base):
     def echap(self):
         return src(self.base, sid="e", path="/e.csv", kind="hashes", format="hashes-csv", column="SHA256",
                    exclude_apps={"column": "App", "names_from": "https://lists.example/w.yaml",
-                                 "names_also": ["Familia Uno", "Familia Dos"], "min_names": 1, "min_packages": 1})
+                                 "names_also": sorted(map(fs.app_name_hash, ("Familia Uno", "Familia Dos"))),
+                                 "min_names": 1, "min_packages": 1})
 
     def run_echap(self, names_status, names_body, holds_out, entry=None):
         self.route("/e.csv", b"SHA256,App\n")
@@ -1074,7 +1076,7 @@ class DownloadHolds(Base):
         return src(self.base, sid="spy", path=path, kind="stalkerware", format="hashes-csv", column="SHA256",
                    exclude_apps={"column": "App", "names_from": self.base + "/w.yaml", "names_also": [],
                                  "min_names": 1, "min_packages": 1},
-                   pair_columns={"package": "P", "certificate": "C"})
+                   pair_columns={"package": "P", "certificate": "C"}, reviewed_names=[fs.app_name_hash("Una app")])
 
     IN = ("source a entries=3 skipped=0", "source b entries=3 skipped=0")
 

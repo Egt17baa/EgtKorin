@@ -1483,7 +1483,9 @@ fn real_data_files_are_accepted() {
                 .map(|i| format!("{:064x}\n", 0xf5_0000_0000_u64 + i))
                 .collect(),
             // With exclude_apps (plan 5c Task FP-3): its app column and the files fetch_sources.py
-            // writes, with as many lines as it asks for; the row of one of names_also is dropped.
+            // writes, with as many lines as it asks for. Its file says no name, only their SHA-256, so
+            // no row made here is of a reviewed one: a source of kind stalkerware is held, and the rest
+            // is built.
             "hashes-csv" => {
                 let (id, exclude) = (s["id"].as_str().unwrap(), &s["exclude_apps"]);
                 for (suffix, min) in [("apps", "min_names"), ("packages", "min_packages")] {
@@ -1498,14 +1500,12 @@ fn real_data_files_are_accepted() {
                 }
                 let pair = &s["pair_columns"];
                 format!(
-                    "{},{},{},{}\n{},,,Otra\n{},,,{}\n",
+                    "{},{},{},{}\n{},,,Otra\n",
                     s["column"].as_str().unwrap(),
                     pair["package"].as_str().unwrap_or("p"),
                     pair["certificate"].as_str().unwrap_or("c"),
                     exclude["column"].as_str().unwrap_or("x"),
                     "f6".repeat(32),
-                    "f7".repeat(32),
-                    exclude["names_also"][0].as_str().unwrap_or("Nadie"),
                 )
             }
             // Enough entries that the one the exclusion removes is within
@@ -1559,6 +1559,10 @@ fn real_data_files_are_accepted() {
             "--ads-trackers-exceptions",
             &format!("{data}/excepciones-anuncios-rastreo.txt"),
         ])
+        .args([
+            "--public-test-certificates",
+            &format!("{data}/certificados-publicos-de-prueba.txt"),
+        ])
         // The real canaries over a fabricated popularity list that has them (plan 5c Task FP-2).
         .args(popularity_args(
             &f.dir,
@@ -1598,7 +1602,8 @@ fn real_data_files_are_accepted() {
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
-    // Every published source is attributed; the kind "exclude" and "popularity" ones never are.
+    // Every published source is attributed; the kind "exclude" and "popularity" ones never are, nor
+    // the held one of kind "stalkerware" (above).
     let names: Vec<&str> = m
         .lists
         .iter()
@@ -1608,7 +1613,7 @@ fn real_data_files_are_accepted() {
         let name = s["name"].as_str().unwrap();
         assert_eq!(
             names.contains(&name),
-            s["kind"] != "exclude" && s["kind"] != "popularity",
+            !["exclude", "popularity", "stalkerware"].contains(&s["kind"].as_str().unwrap()),
             "{name} in manifest"
         );
     }
@@ -5561,6 +5566,16 @@ fn more_than_three_suffix_rules_on_suffix_platform_or_popular_name_raise_the_ala
 }
 
 /// A `hashes-csv` source with `exclude_apps` (Echap's `samples.csv` shape).
+/// App names as `sources.json` has them: the SHA-256 of each, sorted.
+fn name_hashes(names: &[&str]) -> serde_json::Value {
+    let mut out: Vec<String> = names
+        .iter()
+        .map(|n| hex::encode(korin_core::hashset::app_name_hash(n)))
+        .collect();
+    out.sort();
+    out.into()
+}
+
 fn echap_source(f: &mut BuildFixture, csv: &str) {
     f.source("echap", "hashes", "hashes-csv", csv)
         .edit("echap", |s| {
@@ -5568,7 +5583,7 @@ fn echap_source(f: &mut BuildFixture, csv: &str) {
             s["exclude_apps"] = serde_json::json!({
                 "column": "App",
                 "names_from": "https://lists.example/watchware.yaml",
-                "names_also": ["Familia Uno", "Familia Dos"],
+                "names_also": name_hashes(&["Familia Uno", "Familia Dos"]),
                 "min_names": 2,
                 "min_packages": 1
             });
@@ -5587,7 +5602,7 @@ fn echap_hashes_drop_the_samples_of_excluded_apps() {
     echap_source(
         &mut f,
         &format!(
-            "SHA256,Package Name,App\n{w},com.w,app uno\n{t},com.t,FAMILIA UNO\n{b},com.b,Familia Dos\n{o},com.o,Otra\n"
+            "SHA256,Package Name,App\n{w},com.w,app uno\n{t},com.t,Familia Uno\n{b},com.b,Familia Dos\n{o},com.o,Otra\n"
         ),
     );
     std::fs::write(
@@ -5604,7 +5619,7 @@ fn echap_hashes_drop_the_samples_of_excluded_apps() {
     let tsv = std::fs::read_to_string(&report).unwrap();
     assert!(
         tsv.ends_with(
-            "\n\nsource\tapp\tremoved\nechap\tFAMILIA UNO\t1\nechap\tFamilia Dos\t1\nechap\tapp uno\t1\n"
+            "\n\nsource\tapp\tremoved\nechap\tFamilia Dos\t1\nechap\tFamilia Uno\t1\nechap\tapp uno\t1\n"
         ),
         "{tsv}"
     );
@@ -6519,6 +6534,13 @@ const OTHER_CERT: &str = "90097a76c62a20394a45646b996233d16e79e295";
 /// A made-up certificate that the fixture's file of public test ones has.
 const TEST_CERT: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// The made-up names that the fixture's `spy` source may use, apart from [`NEW_NAME`].
+const SPY_NAMES: [&str; 12] = [
+    "One", "Two", "Three", "Four", "Other", "Shared", "Five", "Six", "Seven", "Eight", "Fifth", "X",
+];
+/// One that nobody has looked at.
+const NEW_NAME: &str = "Brand New";
+
 /// The SHA-256 text of the made-up file number `n`.
 fn file(n: u8) -> String {
     format!("{n:02x}").repeat(32)
@@ -6537,10 +6559,11 @@ fn stalkerware_source(f: &mut BuildFixture, rows: &str) {
             s["column"] = "SHA256".into();
             s["pair_columns"] =
                 serde_json::json!({"package": "Package Name", "certificate": "Certificate"});
+            s["reviewed_names"] = name_hashes(&SPY_NAMES);
             s["exclude_apps"] = serde_json::json!({
                 "column": "App",
                 "names_from": "https://lists.example/watchware.yaml",
-                "names_also": ["Family Locator"],
+                "names_also": name_hashes(&["Family Locator"]),
                 "min_names": 2,
                 "min_packages": 1
             });
@@ -6596,7 +6619,13 @@ fn stalkerware_list_holds_files_and_pairs() {
         stalkerware_row(0x11, "com.example.w5", CERT, "Fifth"),
         stalkerware_row(0x16, "com.example.w4", CERT, "Sixth"),
     ];
-    stalkerware_source(&mut f, &format!("{}{}", watchware.concat(), spy_rows()));
+    // Two that nobody has looked at: a new app, and one with the package of a reviewed one.
+    let new = [
+        stalkerware_row(0x17, "com.example.new", CERT, NEW_NAME),
+        stalkerware_row(0x18, "com.example.one", OTHER_CERT, NEW_NAME),
+    ];
+    let rows = [watchware.concat(), new.concat(), spy_rows()];
+    stalkerware_source(&mut f, &rows.concat());
     let report = f.dir.join("fp-local").join("fp-report.tsv");
     let out = assert_ok(&run_stalkerware(
         &f,
@@ -6627,13 +6656,14 @@ fn stalkerware_list_holds_files_and_pairs() {
         ),
         "{out}"
     );
-    assert!(out.contains("\nsource spy entries=6 skipped=0\n"), "{out}");
+    let line = "\nsource spy entries=6 skipped=0 not_reviewed=2\n";
+    assert!(out.contains(line), "{out}");
     assert!(
         out.contains("\nwhole stalkerware entries=6 from=spy\n"),
         "{out}"
     );
     // Which apps were taken out is only in the local report.
-    for name in ["WATCH", "Fifth", "com.example"] {
+    for name in ["WATCH", "Fifth", "com.example", NEW_NAME] {
         assert!(!out.contains(name), "{out}");
     }
     let tsv = std::fs::read_to_string(&report).unwrap();
@@ -6641,6 +6671,8 @@ fn stalkerware_list_holds_files_and_pairs() {
         tsv.contains("\nspy\tFamily Locator\t1\nspy\tFifth\t1\n"),
         "{tsv}"
     );
+    let names = "\nsource\tnames_not_reviewed\nspy\t1\n";
+    assert!(tsv.contains(names) && !tsv.contains(NEW_NAME), "{tsv}");
     // What the build writes, the check before signing takes.
     let check = korin()
         .args(["manifest", "check"])
@@ -6732,6 +6764,16 @@ fn stalkerware_needs_exclude_apps() {
     let (code, err) = stalkerware_edited(remove("exclude_apps"));
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("needs exclude_apps"), "{err}");
+    let (code, err) = stalkerware_edited(|s| {
+        s.as_object_mut().unwrap().remove("reviewed_names");
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("needs reviewed_names"), "{err}");
+    let (code, err) = stalkerware_edited(|s| {
+        s["exclude_apps"]["names_also"] = name_hashes(&["Nobody", "One"]);
+    });
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("in names_also too"), "{err}");
     for key in ["min_names", "min_packages"] {
         for bad in [
             serde_json::json!(0),
@@ -6849,7 +6891,37 @@ fn stalkerware_certificates_that_make_no_pair_are_counted() {
     let bad = stalkerware_row(5, "one-word", CERT, "Five");
     stalkerware_source(&mut f, &format!("{}{bad}", spy_rows()));
     let out = assert_ok(&run_stalkerware(&f, &[]));
-    assert!(out.contains("\nsource spy entries=7 skipped=1\n"), "{out}");
+    let line = "\nsource spy entries=7 skipped=1 not_reviewed=0\n";
+    assert!(out.contains(line), "{out}");
+}
+
+/// Rows of names that nobody has looked at are no fault of the source, and its counts are of what
+/// enters.
+#[test]
+fn what_nobody_has_reviewed_counts_for_nothing() {
+    let new: String = (0x40..0x60)
+        .map(|n| stalkerware_row(n, &format!("com.example.n{n}"), CERT, NEW_NAME))
+        .collect();
+    // As many that cannot be read as are used, but few of all.
+    let bad = "zz,,,1,X\n".repeat(5);
+    let growth =
+        |max: u64| serde_json::json!({"group": "spy", "max_entries": max, "max_growth": 9});
+    let build = |max: u64, floor: u64| {
+        let mut f = BuildFixture::new(&format!("spy-new-{max}-{floor}"));
+        f.source("a", "ads", "domains", "anuncio.test\n");
+        stalkerware_source(&mut f, &format!("{new}{bad}{}", spy_rows()));
+        f.edit("spy", |s| {
+            s["growth_alarm"] = growth(max);
+            s["min_entries"] = floor.into();
+        });
+        assert_ok(&run_stalkerware(&f, &[]))
+    };
+    let out = build(6, 6);
+    let line = "\nsource spy entries=6 skipped=5 not_reviewed=32\n";
+    assert!(out.contains(line), "{out}");
+    for (max, floor) in [(5, 1), (6, 7)] {
+        assert!(build(max, floor).contains("\nheld spy\n"), "{max} {floor}");
+    }
 }
 
 /// A build with lists of other kinds beside the `stalkerware` one.
@@ -6927,6 +6999,9 @@ fn each_failure_of_a_kind_apart_withholds_only_it() {
         ("rejected-excluded-package", &[], |f| {
             let bad = format!("# {},com.example.watch,,1,Other\n", file(0x31));
             spy_download(f, &format!("{}{bad}", spy_rows()));
+        }),
+        ("nothing-reviewed", &[], |f| {
+            f.edit("spy", |s| s["reviewed_names"] = name_hashes(&["Nobody"]));
         }),
         ("bytes-apps", &[], |f| {
             std::fs::write(on_download(f, "spy.apps"), b"\xff\n").unwrap()

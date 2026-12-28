@@ -537,7 +537,9 @@ HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
 # ` filtered=<k>`: the well-formed rules an adblock or suricata-et source's policy left out (Plan 5c Task 12),
 # kept in source-counts.json next to "entries"; never in the skipped ratio.
-BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+(?: filtered=([0-9]+))?")
+# ` not_reviewed=<k>`: the rows of kind `stalkerware` whose app nobody has looked at; it stays in the report.
+BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+"
+                               r"(?: filtered=([0-9]+)| not_reviewed=[0-9]+)?")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
 # Plan 5c Task FP-5c (docs/formats.md, «Recuentos de la regla 7»; shared vectors scripts/testdata/retirada_counts.tsv):
 # the three rule-7 lines of the build's report, written at the first level of source-counts.json. Totals and one

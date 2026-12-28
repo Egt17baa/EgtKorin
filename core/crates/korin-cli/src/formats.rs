@@ -396,7 +396,7 @@ pub fn parse_hashes_text(text: &str) -> (Vec<Sha256>, usize) {
     (hashes, skipped)
 }
 
-fn hex64(token: &str) -> Option<Sha256> {
+pub fn hex64(token: &str) -> Option<Sha256> {
     let mut out = [0u8; 32];
     hex::decode_to_slice(token, &mut out).ok()?;
     Some(out)

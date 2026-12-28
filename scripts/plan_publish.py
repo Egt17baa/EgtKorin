@@ -34,7 +34,7 @@ BUILD_OUT = "build.out"
 MAX_BUILD_OUT = 1 << 20
 # ` filtered=<k>`: an adblock or suricata-et source (Plan 5c Task 12; docs/formats.md, «Informe»), read back
 # by korin.
-SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(?: filtered=[0-9]+)?")
+SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(?: (?:filtered|not_reviewed)=[0-9]+)?")
 # What the next build needs of the sources held today and of the lists on their last whole day (docs/formats.md, «Último
 # día entero»): only build.out is bound to the manifest, so they are taken from here and never from source-counts.json.
 KEPT_LINE = re.compile(r"held [a-z0-9-]{1,32}|held-baseline [a-z0-9-]{1,32} entries=[0-9]+"

@@ -80,7 +80,7 @@ REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name
 # danger source, checked by validate_source() as `korin lists build` checks them.
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
             "confidence", "copies", "c02b_basis", "max_entry_age_days",
-            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns"}
+            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns", "reviewed_names"}
 # Fields that must be non-empty strings (id is checked against ID_RE, url and column on their own).
 STRINGS = {"kind", "format", "url", "name", "license", "legal"}
 U64_MAX = (1 << 64) - 1
@@ -234,13 +234,19 @@ def _number(value):
     return type(value) in (int, float)
 
 
-def _plain_name(name):
-    return (isinstance(name, str) and name.strip() != ""
-            and not any(unicodedata.category(c) == "Cc" for c in name))
+def app_name_hash(name):
+    """What stands for an app's name in data/sources.json: the SHA-256 of its exact text, in UTF-8."""
+    return hashlib.sha256(name.encode("utf-8")).hexdigest()
+
+
+def _name_hashes(value):
+    """Whether it is a list of names as app_name_hash gives them, sorted and without repeats."""
+    return (isinstance(value, list) and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in value)
+            and value == sorted(set(value)))
 
 
 def validate_alarms(entry):
-    """growth_alarm, fp_alarm, exclude_apps and pair_columns of one source (plan 5c Task FP-3),
+    """growth_alarm, fp_alarm, exclude_apps, pair_columns and reviewed_names of one source (plan 5c Task FP-3),
 as `korin lists build` reads them: the list of problems, empty when valid. Whether the
     sources of one growth_alarm group share its limits is checked by load_sources."""
     sid, kind = entry.get("id", "?"), entry.get("kind")
@@ -283,14 +289,14 @@ as `korin lists build` reads them: the list of problems, empty when valid. Wheth
             problems.append("source %s: exclude_apps column must be a valid column other than the hash column" % sid)
         elif not (isinstance(e["names_from"], str) and url_allowed(e["names_from"], False)):
             problems.append("source %s: exclude_apps names_from must be an https url" % sid)
-        elif not (isinstance(also, list) and all(_plain_name(n) for n in also)
-                  and len({n.encode("utf-8", "surrogatepass").lower() for n in also}) == len(also)):
-            problems.append("source %s: exclude_apps names_also must be an array of distinct non-empty names" % sid)
+        elif not _name_hashes(also):
+            problems.append("source %s: exclude_apps names_also must be the SHA-256 of names, in lowercase hex, sorted and "
+                            "without repeats" % sid)
     if kind == STALKERWARE_KIND:
         if entry.get("format") != "hashes-csv":
             problems.append('source %s: kind "stalkerware" requires format "hashes-csv"' % sid)
         problems.extend('source %s: kind "stalkerware" needs %s' % (sid, k)
-                        for k in ("exclude_apps", "pair_columns") if k not in entry)
+                        for k in ("exclude_apps", "pair_columns", "reviewed_names") if k not in entry)
         if not problems:
             p = entry["pair_columns"]
             if not (isinstance(p, dict) and set(p) == {"package", "certificate"}):
@@ -300,8 +306,15 @@ as `korin lists build` reads them: the list of problems, empty when valid. Wheth
             elif len({*p.values(), entry.get("column"), entry["exclude_apps"]["column"]}) != 4:
                 problems.append("source %s: the package, the certificate, the hash and the app are four different "
                                 "columns" % sid)
-    elif "pair_columns" in entry:
-        problems.append('source %s: pair_columns is for kind "stalkerware" only' % sid)
+            names = entry["reviewed_names"]
+            if not _name_hashes(names) or not names:
+                problems.append("source %s: reviewed_names must be the SHA-256 of names, in lowercase hex, sorted and "
+                                "without repeats, with at least one" % sid)
+            elif not set(names).isdisjoint(entry["exclude_apps"]["names_also"]):
+                problems.append("source %s: a name of reviewed_names is in names_also too" % sid)
+    else:
+        problems.extend('source %s: %s is for kind "stalkerware" only' % (sid, k)
+                        for k in ("pair_columns", "reviewed_names") if k in entry)
     return problems
 
 

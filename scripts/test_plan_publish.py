@@ -104,13 +104,15 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(lines, "manifest-sha256 %s\nsource a entries=3 skipped=0\nsource b entries=10 skipped=1\n"
                          % hashlib.sha256(MANIFEST).hexdigest())
 
-    def test_filtered_field_of_a_suricata_et_source_round_trips(self):
+    def test_the_last_field_of_a_source_line_round_trips(self):
         # Plan 5c Task 12 (I-1 (c)): korin's --previous-sources reads ` filtered=<k>` back.
-        report = REPORT + "source et entries=2 skipped=0 filtered=30\n"
+        # So does ` not_reviewed=<k>`, of a source of kind `stalkerware`.
+        report = REPORT + "source et entries=2 skipped=0 filtered=30\nsource spy entries=2 skipped=0 not_reviewed=30\n"
         lines, reason = pp.check_sources(pp.stamp(report, MANIFEST), MANIFEST)
         self.assertIsNone(reason)
         self.assertIn("source et entries=2 skipped=0 filtered=30\n", lines)
-        for bad in ("source et entries=2 skipped=0 filtered=x\n", "source et entries=2 skipped=0 kept=3\n"):
+        self.assertIn("source spy entries=2 skipped=0 not_reviewed=30\n", lines)
+        for bad in ("source spy entries=2 skipped=0 not_reviewed=\n", "source et entries=2 skipped=0 filtered=x\n", "source et entries=2 skipped=0 kept=3\n"):
             with self.assertRaises(ValueError):
                 pp.stamp(REPORT + bad, MANIFEST)
 

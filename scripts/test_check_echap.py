@@ -25,9 +25,11 @@ LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 ECHAP = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 SPY = {"id": "echap-stalkerware", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
        "url": ECHAP + "samples.csv", "name": "Echap stalkerware-indicators", "license": "CC-BY-4.0",
-       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": ["Familia"],
+       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": [ce.name_hash("familia")],
                         "min_names": 1, "min_packages": 1},
-       "pair_columns": {"package": "Package Name", "certificate": "Certificate"}}
+       "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
+       "reviewed_names": sorted(map(ce.name_hash, ("Uno", "Dos", "Con clave de prueba", "Otro nombre", "Sin paquete", "N",
+                                                   "Sin nombre conocido")))}
 DOMAINS = {"id": "echap-stalkerware-domains", "kind": "malware", "format": "domains",
            "url": ECHAP + "generated/hosts", "name": "Echap stalkerware-indicators (C2 domains)",
            "license": "CC-BY-4.0"}
@@ -95,7 +97,7 @@ def report(*lines):
 
 
 GOOD_OUT = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
-                  "source echap-stalkerware entries=4 skipped=0", "stalkerware files=3 pairs=1 excluded_certificates=1",
+                  "source echap-stalkerware entries=4 skipped=0 not_reviewed=2", "stalkerware files=3 pairs=1 excluded_certificates=1",
                   "stalkerware_in_hashes 0")
 HELD_OUT = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0", "held echap-stalkerware",
                   "kind_withheld stalkerware held=echap-stalkerware entries=0 floor=1")
@@ -130,7 +132,7 @@ class Base(unittest.TestCase):
                             "--notice", str(d / "NOTICE"), "--public-test-certificates", str(d / "certificados.txt")])
         printed = stdout.getvalue()
         # Ids, kinds and counts only: never a value, a package, a certificate nor the name of an app.
-        for word in [c for r in ROWS for c in (r[0], r[1], r[4]) if c] + [cert(n) for n in range(10)] + ["Traceback"]:
+        for word in [c for r in ROWS for c in (r[0], r[1], r[4]) if c] + [cert(n) for n in range(10)] + ["Nueva", "Traceback"]:
             self.assertNotIn(word, printed)
         return code, printed.splitlines()
 
@@ -160,7 +162,7 @@ class CheckEchap(Base):
         self.fails("manifest", "stalkerware", sources=(ESET, CERT), m=manifest(other, ESET, CERT))
 
     def test_one_source_of_kind_stalkerware_passes(self):
-        self.assertEqual(self.passes(), ["source echap-stalkerware entries=4 skipped=0"])
+        self.assertEqual(self.passes(), ["source echap-stalkerware entries=4 skipped=0 not_reviewed=2"])
 
     def test_echap_in_another_kind_fails(self):
         for kind in ("hashes", "malware", "phishing", "ads", "trackers"):
@@ -189,7 +191,7 @@ class CheckEchap(Base):
 
     def test_zero_or_repeated_entries_fail(self):
         for out in (GOOD_OUT.replace("entries=4", "entries=0"), GOOD_OUT.replace("source echap", "source other"),
-                    GOOD_OUT + "source echap-stalkerware entries=4 skipped=0\n"):
+                    GOOD_OUT + "source echap-stalkerware entries=4 skipped=0 not_reviewed=2\n"):
             self.fails("no entries from echap-stalkerware", out=out)
 
     def test_missing_credit_in_notice_fails(self):
@@ -208,13 +210,39 @@ class CheckEchap(Base):
         self.fails("excluded", "1 value", rows=twice)
 
     def test_the_other_rows_of_the_package_of_an_excluded_app_are_left_out(self):
-        other = (sha("otra"), "com.example.control", cert(5), "2", "Sin nombre conocido")
-        for rows in ([*ROWS, other], [other, *ROWS]):
-            for bad in (other[0], package_certificate.value(other[1], cert(5))):
-                self.fails("excluded", "1 value", rows=rows, values=[*KEPT, bad])
+        # One taken out by a name of the filter, and one by a name of names_also.
+        for package in ("com.example.control", "com.example.familia"):
+            other = (sha("otra"), package, cert(5), "2", "Sin nombre conocido")
+            for rows in ([*ROWS, other], [other, *ROWS]):
+                for bad in (other[0], package_certificate.value(package, cert(5))):
+                    self.fails("excluded", "1 value", rows=rows, values=[*KEPT, bad])
         # What is not a package takes out nothing.
         rows = [*ROWS, (sha("vacio"), "", cert(2), "1", "Control"), (sha("sin"), "", "", "1", "Sin paquete")]
         self.passes(rows=rows, values=[*KEPT, sha("sin")])
+
+    def test_what_nobody_has_reviewed_is_left_out(self):
+        pair = package_certificate.value
+        # Alone or with the package of a reviewed one, and also what only looks like a reviewed name.
+        for name in ("Nueva", "uno", "Un\u200bo", "Uno  2", ""):
+            for package in ("com.example.nueva", "com.example.uno"):
+                rows = [*ROWS, (sha("nueva"), package, cert(7), "1", name)]
+                self.passes(rows=rows)
+                for bad in (sha("nueva"), pair(package, cert(7))):
+                    self.fails("excluded", "1 value", rows=rows, values=[*KEPT, bad])
+        # What a row of a reviewed name gives stays, whatever another one says of it.
+        for new in ((sha("uno"), "com.example.uno", cert(1), "1", "Nueva"), (sha("dos"), "", "", "1", "Nueva")):
+            for rows in ([*ROWS, new], [new, *ROWS]):
+                self.passes(rows=rows)
+        # But not that of an app that is taken out, however many reviewed names have it.
+        both = [*ROWS, (sha("control"), "com.example.uno", "", "1", "Uno")]
+        self.fails("excluded", "1 value", rows=both, values=[*KEPT, sha("control")])
+        source = dict(SPY, reviewed_names=sorted([*SPY["reviewed_names"], ce.name_hash("CONTROL")]))
+        self.fails("excluded", "1 value", sources=(source, ESET, CERT), values=[*KEPT, sha("control")])
+        # With no name reviewed, everything is left out.
+        for names in ([], None):
+            source = {k: v for k, v in dict(SPY, reviewed_names=names).items() if v is not None}
+            self.fails("excluded" if names == [] else "cannot check", sources=(source, ESET, CERT))
+        self.fails("nobody has reviewed", out=GOOD_OUT.replace(" not_reviewed=2", ""))
 
     def test_a_row_that_korin_cannot_read_hides_no_other(self):
         def row(name, package, app):
@@ -263,7 +291,7 @@ class CheckEchap(Base):
 
     def test_files_in_the_malware_hashes_too_only_warn(self):
         self.assertEqual(self.passes(out=GOOD_OUT.replace("stalkerware_in_hashes 0", "stalkerware_in_hashes 3")), [
-            "source echap-stalkerware entries=4 skipped=0",
+            "source echap-stalkerware entries=4 skipped=0 not_reviewed=2",
             "::warning::stalkerware_in_hashes: 3 file(s) of the list are in the malware hashes too"])
         # Nor on the day it is held, when the build does not say it.
         self.assertNotIn("stalkerware_in_hashes", HELD_OUT)
@@ -287,7 +315,7 @@ class CheckEchap(Base):
 
     def test_skipped_rows_only_warn(self):
         self.assertEqual(self.passes(out=GOOD_OUT.replace("entries=4 skipped=0", "entries=4 skipped=7")), [
-            "source echap-stalkerware entries=4 skipped=7",
+            "source echap-stalkerware entries=4 skipped=7 not_reviewed=2",
             "::warning::echap-stalkerware: 7 CSV rows skipped (shape drift upstream?)"])
 
     def test_notes_without_cc_by_sentence_fail(self):

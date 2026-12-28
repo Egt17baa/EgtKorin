@@ -11,7 +11,7 @@
 use korin_core::check::kps1_from_psl_dat;
 use korin_core::filter::{DomainSet, MatchKind, www_pair};
 use korin_core::hashset::{
-    EMPTY_SHA256, HashSet256, Sha256, StalkerwareColumns, StalkerwareExclusions,
+    EMPTY_SHA256, ExcludedApps, HashSet256, Sha256, StalkerwareColumns, StalkerwareRules,
     parse_hash_csv_column, parse_hash_csv_excluding, parse_hash_lines, parse_stalkerware_csv,
     sha256_reader, stalkerware_excluded_values,
 };
@@ -134,7 +134,8 @@ impl std::fmt::Display for ListReport {
 
 /// One line of the build report per published source of `sources.json`
 /// (after the list lines): `source <id> entries=<n> skipped=<m>`, and ` filtered=<k>` for a
-/// format whose reader filters well-formed items by policy (`adblock` and `suricata-et`).
+/// format whose reader filters well-formed items by policy (`adblock` and `suricata-et`) or
+/// ` not_reviewed=<k>` for kind `stalkerware`.
 #[derive(Debug)]
 pub struct SourceReport {
     /// Source id.
@@ -147,6 +148,9 @@ pub struct SourceReport {
     /// Well-formed items the reader's policy left out (never in the skipped ratio); `None` for the
     /// formats without such a policy.
     pub filtered: Option<usize>,
+    /// Kind `stalkerware` only: the rows, and the names, left out because nobody has looked at the
+    /// name yet (never in the skipped ratio).
+    pub not_reviewed: Option<(usize, usize)>,
 }
 
 impl std::fmt::Display for SourceReport {
@@ -156,10 +160,13 @@ impl std::fmt::Display for SourceReport {
             "source {} entries={} skipped={}",
             self.id, self.entries, self.skipped
         )?;
-        match self.filtered {
-            Some(n) => write!(f, " filtered={n}"),
-            None => Ok(()),
+        if let Some(n) = self.filtered {
+            write!(f, " filtered={n}")?;
         }
+        if let Some((rows, _)) = self.not_reviewed {
+            write!(f, " not_reviewed={rows}")?;
+        }
+        Ok(())
     }
 }
 
@@ -805,6 +812,8 @@ struct SourceSpec {
     exclude_apps: Option<ExcludeApps>,
     /// `pair_columns`: a source of kind `stalkerware`, and only it.
     pair_columns: Option<PairColumns>,
+    /// `reviewed_names`: the app names that may enter; empty but in kind `stalkerware`.
+    reviewed_names: HashSet<Sha256>,
     /// `max_entry_age_days`: a `suricata-et` source only, at most
     /// [`formats::ET_MAX_ENTRY_AGE_DAYS`]; it can only shorten the 18-month window.
     max_entry_age_days: Option<u64>,
@@ -830,11 +839,12 @@ struct FpAlarm {
 
 /// `exclude_apps`: the rows of a `hashes-csv` source whose `column` (an app name, any case) is one
 /// of the names of `names_from` (downloaded by `scripts/fetch_sources.py` into
-/// `<downloads>/<id>.apps`, one per line) or of `names_also` are dropped.
+/// `<downloads>/<id>.apps`, one per line), or whose exact name is one of `names_also`, are dropped.
 #[derive(Debug, Clone, PartialEq)]
 struct ExcludeApps {
     column: String,
-    names_also: Vec<String>,
+    /// As [`app_name_hash`](korin_core::hashset::app_name_hash) gives them.
+    names_also: HashSet<Sha256>,
     /// The fewest names and packages of `names_from` that its source may be built with.
     min_names: usize,
     min_packages: usize,
@@ -860,7 +870,7 @@ struct Trust {
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 24] = [
+const SOURCE_FIELDS: [&str; 25] = [
     "id",
     "kind",
     "format",
@@ -885,6 +895,7 @@ const SOURCE_FIELDS: [&str; 24] = [
     "fp_alarm",
     "exclude_apps",
     "pair_columns",
+    "reviewed_names",
 ];
 
 /// The fields of `c02b_basis` (amendment 70: no `count` or `marks`).
@@ -991,6 +1002,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "fp_alarm",
             "exclude_apps",
             "pair_columns",
+            "reviewed_names",
         ],
         &what,
     )?;
@@ -1149,6 +1161,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         exclude_apps.as_ref(),
         &what,
     )?;
+    let reviewed_names = parse_reviewed_names(obj, is_stalkerware, exclude_apps.as_ref(), &what)?;
     let max_entry_age_days = parse_max_entry_age(obj, format, &what)?;
 
     Ok(SourceSpec {
@@ -1168,6 +1181,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         fp_alarm,
         exclude_apps,
         pair_columns,
+        reviewed_names,
         max_entry_age_days,
     })
 }
@@ -1283,9 +1297,53 @@ fn parse_alarms(
     Ok((growth, fp_alarm))
 }
 
+/// What a list of app names is, in the words of its errors.
+const NAME_HASHES: &str =
+    "must be an array of the SHA-256 of names, in lowercase hex, sorted and without repeats";
+
+/// A list of app names, each as the SHA-256 of its exact text ([`NAME_HASHES`]).
+fn parse_name_hashes(v: Option<&Value>) -> Option<HashSet<Sha256>> {
+    let texts: Vec<&str> = v?
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<_>>()?;
+    if !texts.is_sorted_by(|a, b| a < b) {
+        return None;
+    }
+    let is_lower = |t: &&str| !t.bytes().any(|b| b.is_ascii_uppercase());
+    let hashes = texts.iter().filter(|t| is_lower(t));
+    let hashes: HashSet<Sha256> = hashes.filter_map(|t| formats::hex64(t)).collect();
+    (hashes.len() == texts.len()).then_some(hashes)
+}
+
+/// `reviewed_names`: the names of the `App` column that somebody has looked at, the only ones whose
+/// rows are used; at least one. Required for kind `stalkerware` and refused in any other.
+fn parse_reviewed_names(
+    obj: &Map<String, Value>,
+    is_stalkerware: bool,
+    exclude_apps: Option<&ExcludeApps>,
+    what: &str,
+) -> Result<HashSet<Sha256>, String> {
+    let w = format!("{what}: reviewed_names");
+    match (obj.get("reviewed_names"), is_stalkerware) {
+        (None, false) => return Ok(HashSet::new()),
+        (Some(_), false) => return Err(format!("{w} is for kind \"stalkerware\" only")),
+        (None, true) => return Err(format!("{what}: kind \"stalkerware\" needs reviewed_names")),
+        (Some(_), true) => {}
+    }
+    let names = parse_name_hashes(obj.get("reviewed_names"))
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| format!("{w} {NAME_HASHES}, with at least one"))?;
+    if exclude_apps.is_some_and(|e| !e.names_also.is_disjoint(&names)) {
+        return Err(format!("{w}: a name that is in names_also too"));
+    }
+    Ok(names)
+}
+
 /// `exclude_apps` (plan 5c Task FP-3): a `hashes-csv` source only;
 /// `column` (the app name's column, not the hash column), `names_from` (an https URL the
-/// fetcher reads), `names_also` (distinct non-empty names, possibly none), and `min_names` and
+/// fetcher reads), `names_also` ([`parse_name_hashes`], possibly none), and `min_names` and
 /// `min_packages` (at least 1): with fewer of them read, the source is not used.
 fn parse_exclude_apps(
     obj: &Map<String, Value>,
@@ -1333,22 +1391,8 @@ fn parse_exclude_apps(
             "{w}: names_from must be https://<host>[...] without userinfo, spaces or control characters"
         ));
     }
-    let err = || format!("{w}: names_also must be an array of distinct non-empty names");
-    let list = e
-        .get("names_also")
-        .and_then(Value::as_array)
-        .ok_or_else(err)?;
-    let mut names_also: Vec<String> = Vec::with_capacity(list.len());
-    for item in list {
-        let n = item
-            .as_str()
-            .filter(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
-            .ok_or_else(err)?;
-        if names_also.iter().any(|o| o.eq_ignore_ascii_case(n)) {
-            return Err(err());
-        }
-        names_also.push(n.to_owned());
-    }
+    let names_also = parse_name_hashes(e.get("names_also"))
+        .ok_or_else(|| format!("{w}: names_also {NAME_HASHES}"))?;
     let least = |key: &str| {
         e.get(key)
             .and_then(Value::as_u64)
@@ -1885,20 +1929,19 @@ struct Collected {
 }
 
 /// The names of `exclude_apps` (plan 5c Task FP-3): `<downloads>/<id>.apps` (one name per line,
-/// written by `scripts/fetch_sources.py` from `names_from`) and `names_also`, lowercase. A missing
+/// written by `scripts/fetch_sources.py` from `names_from`), lowercase, and `names_also`. A missing
 /// or unreadable file, or one with fewer than `min_names`, is a safety error: the source must then be held
 /// (`--hold <id>:exclude_unreadable`), never published with the samples it must not have.
 fn read_exclude_apps(
     id: &str,
     apps: &ExcludeApps,
     downloads: &Path,
-) -> Result<HashSet<String>, BuildError> {
+) -> Result<ExcludedApps, BuildError> {
     let names = read_excluded_names(id, "apps", apps.min_names, downloads)?;
-    Ok(names
-        .iter()
-        .chain(&apps.names_also)
-        .map(|n| n.trim().to_lowercase())
-        .collect())
+    Ok(ExcludedApps {
+        names: names.iter().map(|n| n.to_lowercase()).collect(),
+        hashes: apps.names_also.clone(),
+    })
 }
 
 /// The lines of `<downloads>/<id>.<what>`, trimmed: the `apps` or the `packages` that the fetch read
@@ -1964,7 +2007,8 @@ fn read_stalkerware(
         certificate: &pair.certificate,
         app: &apps.column,
     };
-    let exclusions = StalkerwareExclusions {
+    let rules = StalkerwareRules {
+        reviewed: &s.reviewed_names,
         apps: &names,
         packages: &packages,
         certificates,
@@ -1975,8 +2019,8 @@ fn read_stalkerware(
             s.id, pair.package, pair.certificate, apps.column
         ))
     };
-    let mut rows = parse_stalkerware_csv(text, &columns, &exclusions).map_err(bad)?;
-    let taken_out = stalkerware_excluded_values(text, &columns, &exclusions).map_err(bad)?;
+    let mut rows = parse_stalkerware_csv(text, &columns, &rules).map_err(bad)?;
+    let taken_out = stalkerware_excluded_values(text, &columns, &rules).map_err(bad)?;
     let signed = rows.pairs.len() + rows.bad_pairs;
     if over_share(rows.bad_pairs, signed, max_skipped) {
         return Err(BuildError::Safety(format!(
@@ -2048,12 +2092,15 @@ fn collect_inputs(
         };
         // The lines that gave an entry, when they are not as many as the entries.
         let mut good_lines = None;
+        // Rows and names that nobody has looked at yet: not used, and no fault of the source.
+        let mut not_reviewed = None;
         // Certificates that made no pair: counted with the lines skipped, of which they are none.
         let mut bad_pairs = 0;
         let (valid, skipped) = match s.format {
             SourceFormat::HashesCsv if kind == ListKind::Stalkerware => {
                 let r = read_stalkerware(s, &text, downloads, test_certificates, max_skipped)?;
-                good_lines = Some(r.files);
+                good_lines = Some(r.files + r.rows.not_reviewed);
+                not_reviewed = Some((r.rows.not_reviewed, r.rows.names_not_reviewed));
                 bad_pairs = r.rows.bad_pairs;
                 excluded_apps.insert(s.id.clone(), r.rows.excluded);
                 excluded_certificates += r.rows.excluded_certificates;
@@ -2187,6 +2234,7 @@ fn collect_inputs(
             entries: valid,
             skipped: skipped + bad_pairs,
             filtered,
+            not_reviewed,
         });
     }
     reading.clear();
@@ -3559,10 +3607,11 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
         ) else {
             return Err(bad());
         };
-        // ` filtered=<k>` (an `adblock` or `suricata-et` source, plan 5c Task 12): checked,
-        // not used.
+        // ` filtered=<k>` (an `adblock` or `suricata-et` source, plan 5c Task 12) or
+        // ` not_reviewed=<k>` (kind `stalkerware`): checked, not used.
         if let Some(f) = filtered {
             f.strip_prefix("filtered=")
+                .or_else(|| f.strip_prefix("not_reviewed="))
                 .and_then(|n| n.parse::<usize>().ok())
                 .ok_or_else(bad)?;
         }
@@ -3639,6 +3688,9 @@ pub fn fuzz_parsers(data: &[u8]) {
                         && s.column.is_some()
                         && s.exclude_apps.is_some())
             );
+            assert_eq!(is_stalkerware, !s.reviewed_names.is_empty(), "{}", s.id);
+            let also = s.exclude_apps.iter().flat_map(|e| &e.names_also);
+            assert!(!also.into_iter().any(|n| s.reviewed_names.contains(n)));
             // Only hosts, domains and adblock are subtracted (plan 5c Task 12).
             assert!(s.role != Role::Exclude || s.format.list_format().is_some());
             for ex in &s.exclude {
@@ -4302,11 +4354,13 @@ fn growth_holds<'a>(
 
 /// Writes `fp-report.tsv` (plan 5c Task FP-3; never inside `--out`, never uploaded): one
 /// row per removed entry (`source name rule rank matched`, sorted), then one summary row per
-/// source, then the rows an `exclude_apps` source dropped per app.
+/// source, then the rows an `exclude_apps` source dropped per app, and how many names of a
+/// `stalkerware` one nobody has looked at (their number, not which).
 fn write_fp_report(
     path: &Path,
     runs: &BTreeMap<String, SourceRun>,
     excluded_apps: &BTreeMap<String, BTreeMap<String, usize>>,
+    not_reviewed: &BTreeMap<String, usize>,
     holds: &BTreeMap<String, &'static str>,
     stay_out: &BTreeMap<String, String>,
     relisted: Option<&BTreeMap<String, BTreeSet<String>>>,
@@ -4349,6 +4403,12 @@ fn write_fp_report(
             for (app, n) in apps {
                 out.push_str(&format!("{id}\t{app}\t{n}\n"));
             }
+        }
+    }
+    if !not_reviewed.is_empty() {
+        out.push_str("\nsource\tnames_not_reviewed\n");
+        for (id, names) in not_reviewed {
+            out.push_str(&format!("{id}\t{names}\n"));
         }
     }
     // Counsel's texts for FP-3 (T-HOLD, condition (a)): the reason of each hold is written only
@@ -4699,10 +4759,15 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         .unwrap_or_default();
     if let Some(report) = &a.fp_report {
         let relisted = fp_run.rule7.as_ref().map(|(_, r)| r);
+        let not_reviewed = source_reports
+            .iter()
+            .filter_map(|r| Some((r.id.clone(), r.not_reviewed?.1)))
+            .collect();
         write_fp_report(
             report,
             &fp_run.runs,
             &excluded_apps,
+            &not_reviewed,
             &holds,
             &stay_out,
             relisted,
@@ -5094,13 +5159,15 @@ mod tests {
         fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
         // ` filtered=<k>` (a suricata-et source, plan 5c Task 12) is read and checked.
         let prev = parse_previous_sources(
-            "source a entries=1 skipped=0\nsource et entries=2 skipped=1 filtered=30\n",
+            "source a entries=1 skipped=0\nsource et entries=2 skipped=1 filtered=30\nsource spy entries=2 skipped=1 not_reviewed=5\n",
         )
         .unwrap();
         assert_eq!(prev.get("et"), Some(&2));
         for bad in [
             "source et entries=2 skipped=1 filtered=x\n",
             "source et entries=2 skipped=1 kept=3\n",
+            "source et entries=2 skipped=1 not_reviewed=x\n",
+            "source et entries=2 skipped=1 filtered=3 not_reviewed=1\n",
             "source et entries=2 skipped=1 filtered=3 extra\n",
         ] {
             assert!(parse_previous_sources(bad).is_err(), "{bad}");

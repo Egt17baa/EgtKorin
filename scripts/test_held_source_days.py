@@ -385,6 +385,9 @@ class HeldSource(Days):
         self.assertEqual(self.kept()["hashes"]["entries"], 99)
 
 
+SPY_APPS = ["App %d" % i for i in range(100)]
+
+
 def spy_csv(n):
     """`n` rows of made-up apps, each with its own file, package and certificate, and one that is taken out."""
     rows = ["SHA256,Package Name,Certificate,Version,App"]
@@ -401,8 +404,10 @@ class Apart(Days):
     def spy(self, n=20, **fields):
         self.ch.source("espia", "stalkerware", "hashes-csv", spy_csv(n), **dict({
             "column": "SHA256", "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
-            "exclude_apps": {"column": "App", "names_from": "https://listas.example/nombres", "names_also": ["Familia"],
+            "exclude_apps": {"column": "App", "names_from": "https://listas.example/nombres",
+                             "names_also": [hashlib.sha256(b"Familia").hexdigest()],
                              "min_names": 1, "min_packages": 1},
+            "reviewed_names": sorted(hashlib.sha256(a.encode()).hexdigest() for a in SPY_APPS),
             "growth_alarm": {"group": "espia", "max_entries": 1000, "max_growth": 0.5}}, **fields))
         self.ch.download("espia.apps", "Otra\n")
         self.ch.download("espia.packages", "com.example.otra\n")

@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 
 use korin_core::hashset::{
-    CsvHashError, StalkerwareColumns, StalkerwareExclusions, package_certificate_value,
-    parse_hash_csv_column, parse_stalkerware_csv, stalkerware_excluded_values,
+    CsvHashError, ExcludedApps, StalkerwareColumns, StalkerwareRules, app_name_hash,
+    package_certificate_value, parse_hash_csv_column, parse_stalkerware_csv,
+    stalkerware_excluded_values,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -27,13 +28,23 @@ fn stalkerware(text: &str) {
             .map(|n| (*n).to_owned())
             .collect::<HashSet<_>>()
     };
-    let exclusions = StalkerwareExclusions {
-        apps: &set(&["watch"]),
+    let hashes = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| app_name_hash(n))
+            .collect::<HashSet<_>>()
+    };
+    let rules = StalkerwareRules {
+        reviewed: &hashes(&["One", "Two", "Three", "Five"]),
+        apps: &ExcludedApps {
+            names: set(&["watch"]),
+            hashes: hashes(&["Exact"]),
+        },
         packages: &set(&["com.example.watch"]),
         certificates: &set(&[TEST_CERTIFICATE]),
     };
-    let rows = parse_stalkerware_csv(text, &columns, &exclusions);
-    let taken_out = stalkerware_excluded_values(text, &columns, &exclusions);
+    let rows = parse_stalkerware_csv(text, &columns, &rules);
+    let taken_out = stalkerware_excluded_values(text, &columns, &rules);
     let (Ok(rows), Ok(taken_out)) = (&rows, &taken_out) else {
         // Only a rejected row that names something taken out is an error of the first reading alone.
         let rejected = matches!(rows, Err(CsvHashError::ExcludedRowRejected));
@@ -46,8 +57,17 @@ fn stalkerware(text: &str) {
             .chain(&rows.pairs)
             .all(|v| !taken_out.contains(v))
     );
+    // Without any reviewed name nothing enters, and the rest is read in the same way.
+    let nobody = StalkerwareRules {
+        reviewed: &HashSet::new(),
+        ..rules
+    };
+    let none = parse_stalkerware_csv(text, &columns, &nobody).expect("the same rows");
+    assert!(none.hashes.is_empty() && none.pairs.is_empty());
+    assert_eq!(none.skipped, rows.skipped);
+    assert!(rows.names_not_reviewed <= rows.not_reviewed && rows.not_reviewed <= none.not_reviewed);
     let lines = text.lines().count();
-    assert!(rows.hashes.len() + rows.skipped < lines);
+    assert!(rows.hashes.len() + rows.skipped + rows.not_reviewed < lines);
     assert!(rows.pairs.len() + rows.bad_pairs + rows.excluded_certificates < lines);
     for package in ["com.example.test", "com.example.one", "com.example.five"] {
         let test = package_certificate_value(package, TEST_CERTIFICATE).expect("a valid pair");

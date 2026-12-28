@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_echap  # noqa: E402
+import fetch_sources  # noqa: E402
 import strict_json as _strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +19,7 @@ LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
             "confidence", "copies", "c02b_basis", "max_entry_age_days",
-            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns"}
+            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns", "reviewed_names"}
 GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
@@ -401,8 +402,8 @@ class SourcesJson(unittest.TestCase):
             else:
                 self.assertIn(s["kind"], KINDS, sid)
             self.assertIn(s["format"], FORMATS, sid)
-            # kind "hashes" <-> a hash format; `column` exactly with "hashes-csv" (Task 7c, N4/N5).
-            self.assertEqual(s["kind"] == "hashes", s["format"] in HASH_FORMATS, sid)
+            # kinds "hashes" and "stalkerware" <-> a hash format; `column` exactly with "hashes-csv" (Task 7c, N4/N5).
+            self.assertEqual(s["kind"] in ("hashes", "stalkerware"), s["format"] in HASH_FORMATS, sid)
             self.assertEqual("column" in s, s["format"] == "hashes-csv", sid)
             if "column" in s:
                 c = s["column"]
@@ -569,12 +570,17 @@ class SourcesJson(unittest.TestCase):
         self.assertIsNone(echap_source_error([{"id": "x", "kind": "hashes", "url": "https://listas.example/x"}]))
         self.assertIsNone(error())
         self.assertIsNone(sources_shape_error([ECHAP_FIXTURE]))
+        # More names may be taken out than those of the condition.
+        more = sorted([*ECHAP_FIXTURE["exclude_apps"]["names_also"], "0" * 64])
+        self.assertIsNone(error(exclude_apps=dict(ECHAP_FIXTURE["exclude_apps"], names_also=more)))
         self.assertIsNotNone(echap_source_error([ECHAP_FIXTURE, dict(ECHAP_FIXTURE, id="otra")]))
         exclude = ECHAP_FIXTURE["exclude_apps"]
         for kw in ({"kind": "hashes"}, {"kind": "malware"}, {"url": ECHAP_PREFIX + "generated/hosts"},
                    {"format": "hashes"}, {"column": "Certificate"}, {"pair_columns": None}, {"growth_alarm": None},
                    {"pair_columns": {"package": "Certificate", "certificate": "Package Name"}}, {"exclude_apps": None},
-                   {"exclude_apps": dict(exclude, names_also=["Traccar", "Bark"])},
+                   {"exclude_apps": dict(exclude, names_also=exclude["names_also"][1:])},
+                   {"exclude_apps": dict(exclude, names_also=list(ECHAP_LEFT_OUT))},
+                   {"reviewed_names": None}, {"reviewed_names": []},
                    {"exclude_apps": dict(exclude, names_also=[])}, {"exclude_apps": dict(exclude, column="Version")},
                    {"exclude_apps": dict(exclude, names_from=ECHAP_PREFIX + "otro.yaml")}):
             self.assertIsNotNone(error(**kw), kw)
@@ -1089,13 +1095,16 @@ ECHAP_CONDITION_D = (
     "(d) La app dice que coincide con «una lista pública de apps espía (*stalkerware*)», distingue el archivo idéntico de la "
     "pareja de paquete y certificado, y toma la fuente y la fecha del manifiesto firmado. Nunca afirma que la app sea espía "
     "o malware, ni atribuye una conducta a nadie. Textos: dictamen del 2026-12-27.")
+# The apps that condition (c) names. data/sources.json has the value of their names, never the names.
+ECHAP_LEFT_OUT = ("Traccar", "Bark", "Findmykids")
 # The Echap source as it may come back (the counts of `growth_alarm` and the minimums of `exclude_apps` are made up).
 ECHAP_FIXTURE = {
     "id": "echap-stalkerware-hashes", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
     "url": check_echap.PREFIX + "samples.csv", "license": "CC-BY-4.0",
     "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
     "exclude_apps": {"column": "App", "names_from": check_echap.PREFIX + "watchware.yaml",
-                     "names_also": ["Traccar", "Bark", "Findmykids"], "min_names": 2, "min_packages": 2},
+                     "names_also": sorted(map(fetch_sources.app_name_hash, ECHAP_LEFT_OUT)), "min_names": 2, "min_packages": 2},
+    "reviewed_names": [fetch_sources.app_name_hash("Una app")],
     "growth_alarm": {"group": "echap", "max_entries": 10, "max_growth": 0.5},
 }
 
@@ -1112,11 +1121,16 @@ def echap_source_error(sources):
     if len(echap) != 1:
         return "more than one Echap source"
     s = echap[0]
-    def without_minimums(v):
-        return {k: x for k, x in v.items() if k not in ("min_names", "min_packages")} if isinstance(v, dict) else v
-
+    exclude = s.get("exclude_apps")
+    if not isinstance(exclude, dict) or not set(ECHAP_FIXTURE["exclude_apps"]["names_also"]) <= set(exclude["names_also"]):
+        return "the Echap source does not take out the apps of condition (c)"
+    # The other names, the minimums and the reviewed names are its own.
+    s = dict(s, exclude_apps={k: v for k, v in exclude.items() if k in ("column", "names_from")})
+    want = dict(ECHAP_FIXTURE, exclude_apps={k: ECHAP_FIXTURE["exclude_apps"][k] for k in ("column", "names_from")})
+    if not s.get("reviewed_names"):
+        return "the Echap source has no reviewed names"
     for k in ("kind", "url", "format", "column", "license", "pair_columns", "exclude_apps"):
-        if without_minimums(s.get(k)) != without_minimums(ECHAP_FIXTURE[k]):
+        if s.get(k) != want[k]:
             return "the Echap source has another %s" % k
     return None if "growth_alarm" in s else "the Echap source has no growth_alarm"
 
