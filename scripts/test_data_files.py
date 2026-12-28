@@ -22,7 +22,7 @@ PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
 DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
 # korin-cli build.rs: the list kinds a source may publish (Task 11 added the caution kinds and psl).
-KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl"}
+KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl", "stalkerware"}
 HASH_FORMATS = {"hashes", "hashes-csv", "hashes-text"}
 # The domain formats a source can be subtracted in (kind "exclude", a name in `exclude`); echap-websites and
 # suricata-et (Plan 5c Task 12) are domain formats that are never subtracted.

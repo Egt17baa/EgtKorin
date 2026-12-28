@@ -5058,7 +5058,7 @@ fn alarmed_source(f: &mut BuildFixture, id: &str) {
 /// Counsel's texts for FP-3 (T-HOLD-RAW, condition (a)): no hold reason is a word of `text`
 /// (`growth-baseline` is not the reason `growth`).
 fn no_hold_reason(text: &str) -> bool {
-    const REASONS: [&str; 11] = [
+    const REASONS: [&str; 14] = [
         "licence",
         "gone",
         "unverified",
@@ -5066,6 +5066,9 @@ fn no_hold_reason(text: &str) -> bool {
         "stale_unknown",
         "no_date",
         "exclude_unreadable",
+        "unreachable",
+        "unusable",
+        "shrunk",
         "alarm",
         "growth",
         "suffix_rules",
@@ -6797,4 +6800,298 @@ fn stalkerware_certificates_that_make_no_pair_are_counted() {
     stalkerware_source(&mut f, &format!("{}{bad}", spy_rows()));
     let out = assert_ok(&run_stalkerware(&f, &[]));
     assert!(out.contains("\nsource spy entries=7 skipped=1\n"), "{out}");
+}
+
+/// A build with lists of other kinds beside the `stalkerware` one.
+fn apart_fixture(name: &str) -> BuildFixture {
+    let mut f = BuildFixture::new(name);
+    f.source("a", "ads", "domains", "anuncio.test\n")
+        .source("p", "phishing", "domains", "estafa.test\n")
+        .source("h", "hashes", "hashes", &format!("{}\n", file(0x99)));
+    stalkerware_source(&mut f, &spy_rows());
+    f
+}
+
+/// The arguments of a build after the one in `prev`, with the names and bytes of its lists.
+fn after_args(f: &BuildFixture) -> Vec<String> {
+    let path = |n: &str| f.dir.join(n).to_str().unwrap().to_owned();
+    [
+        ("--generated-at", GEN_AT_NEXT.to_owned()),
+        ("--previous", path("prev/manifest.json")),
+        ("--previous-dir", path("prev")),
+        ("--previous-sources", path("prev-build.out")),
+    ]
+    .into_iter()
+    .flat_map(|(k, v)| [k.to_owned(), v])
+    .collect()
+}
+
+/// What the source gives today.
+fn spy_download(f: &BuildFixture, rows: &str) {
+    let csv = format!("SHA256,Package Name,Certificate,Version,App\n{rows}");
+    std::fs::write(on_download(f, "spy"), csv).unwrap();
+}
+
+type Edit = fn(&mut BuildFixture);
+
+fn on_download(f: &BuildFixture, name: &str) -> PathBuf {
+    f.dir.join("downloads").join(name)
+}
+
+/// What a third party gives on a day stops the list of its own kind and no other.
+#[test]
+fn each_failure_of_a_kind_apart_withholds_only_it() {
+    let failures: &[(&str, &[&str], Edit)] = &[
+        ("licence", &["--hold", "spy:licence"], |_| {}),
+        ("gone", &["--hold", "spy:gone"], |_| {}),
+        ("unverified", &["--hold", "spy:unverified"], |_| {}),
+        ("stale", &["--hold", "spy:stale"], |_| {}),
+        ("stale_unknown", &["--hold", "spy:stale_unknown"], |_| {}),
+        (
+            "exclude_unreadable",
+            &["--hold", "spy:exclude_unreadable"],
+            |_| {},
+        ),
+        ("unreachable", &["--hold", "spy:unreachable"], |f| {
+            std::fs::remove_file(on_download(f, "spy")).unwrap();
+        }),
+        ("no-file", &[], |f| {
+            std::fs::remove_file(on_download(f, "spy")).unwrap()
+        }),
+        ("no-apps", &[], |f| {
+            std::fs::remove_file(on_download(f, "spy.apps")).unwrap()
+        }),
+        ("empty-apps", &[], |f| {
+            std::fs::write(on_download(f, "spy.apps"), "\n").unwrap()
+        }),
+        ("bytes-apps", &[], |f| {
+            std::fs::write(on_download(f, "spy.apps"), b"\xff\n").unwrap()
+        }),
+        ("no-packages", &[], |f| {
+            std::fs::remove_file(on_download(f, "spy.packages")).unwrap();
+        }),
+        ("empty-packages", &[], |f| {
+            std::fs::write(on_download(f, "spy.packages"), "").unwrap();
+        }),
+        ("bytes-packages", &[], |f| {
+            std::fs::write(on_download(f, "spy.packages"), b"a\xff\n").unwrap();
+        }),
+        ("column", &[], |f| {
+            let text = std::fs::read_to_string(on_download(f, "spy")).unwrap();
+            std::fs::write(on_download(f, "spy"), text.replace("Certificate", "Signer")).unwrap();
+        }),
+        ("bytes", &[], |f| {
+            std::fs::write(on_download(f, "spy"), b"SHA256\xff\n").unwrap()
+        }),
+        ("rejected-rows", &[], |f| {
+            let bad = "zz,com.example.x,,1,X\n".repeat(20);
+            spy_download(f, &format!("{}{bad}", spy_rows()));
+        }),
+        ("rejected-certificates", &[], |f| {
+            let bad: String = (20..40)
+                .map(|n| stalkerware_row(n, "one-word", CERT, "X"))
+                .collect();
+            spy_download(f, &format!("{}{bad}", spy_rows()));
+        }),
+        ("shrink", &[], |f| {
+            spy_download(f, &stalkerware_row(4, "com.example.four", "", "Four"));
+        }),
+        ("only-the-empty-file", &[], |f| {
+            let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+            spy_download(f, &format!("{empty},,,1,X\n"));
+        }),
+        ("own-floor", &[], |f| {
+            f.edit("spy", |s| s["min_entries"] = 100.into());
+        }),
+        ("growth", &[], |f| {
+            f.edit("spy", |s| {
+                s["growth_alarm"] =
+                    serde_json::json!({"group": "spy", "max_entries": 5, "max_growth": 0.5});
+            });
+        }),
+        ("all-allowed", &["--hashes-allow", "allow"], |f| {
+            let all: String = khs_hashes(&f.list_bytes("stalkerware"))
+                .iter()
+                .flat_map(|h| [h.as_str(), "\n"])
+                .collect();
+            std::fs::write(f.dir.join("allow"), all).unwrap();
+        }),
+        ("most-allowed", &["--hashes-allow", "allow"], |f| {
+            let most: String = khs_hashes(&f.list_bytes("stalkerware"))[..4]
+                .iter()
+                .flat_map(|h| [h.as_str(), "\n"])
+                .collect();
+            std::fs::write(f.dir.join("allow"), most).unwrap();
+        }),
+    ];
+    let mut wrong = Vec::new();
+    // On its first day, and on the day after one it was published on.
+    for (name, extra, fail) in failures {
+        for first in [false, true] {
+            // Only a list that was published before can shrink.
+            if first && matches!(*name, "shrink" | "most-allowed") {
+                continue;
+            }
+            let mut f = apart_fixture(&format!("apart-{name}-{first}"));
+            let day0 = assert_ok(&run_stalkerware(&f, &[]));
+            let before = f.manifest();
+            publish_first(&f, &day0);
+            if first {
+                // The previous publication had no source of the kind.
+                let without: String = day0
+                    .lines()
+                    .filter(|l| !l.contains("spy") && !l.starts_with("stalkerware"))
+                    .flat_map(|l| [l, "\n"])
+                    .collect();
+                let path = f.dir.join("prev/manifest.json");
+                let mut m: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                m["lists"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|l| l["id"] != "stalkerware");
+                std::fs::write(&path, m.to_string()).unwrap();
+                std::fs::write(f.dir.join("prev-build.out"), stamped(&path, &without)).unwrap();
+            }
+            fail(&mut f);
+            let mut args = after_args(&f);
+            args.extend(extra.iter().map(|a| match *a {
+                "allow" => f.dir.join("allow").to_str().unwrap().to_owned(),
+                a => a.to_owned(),
+            }));
+            args.push("--public-test-certificates".into());
+            args.push(f.dir.join("test-certificates.txt").to_str().unwrap().into());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let res = f.run_into(&f.dir.join("out2"), &args);
+            if res.status.code() != Some(0) {
+                wrong.push(format!("{name} {first}: {}", stderr_of(&res)));
+                continue;
+            }
+            let out = assert_ok(&res);
+            let m = next_manifest(&f);
+            assert_eq!(
+                m.withheld,
+                [korin_core::manifest::ListKind::Stalkerware],
+                "{name}"
+            );
+            assert!(m.incomplete.is_empty(), "{name}");
+            let dir = f.dir.join("out2");
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let file = entry.unwrap().file_name().into_string().unwrap();
+                assert!(!file.starts_with("stalkerware"), "{name}: {file}");
+            }
+            let json = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+            assert!(!json.contains("spy"), "{name}: {json}");
+            assert_eq!(m.lists.len(), before.lists.len() - 1, "{name}");
+            for l in &m.lists {
+                assert_eq!(list_file(&before, &l.id), list_file(&m, &l.id), "{name}");
+            }
+            assert_eq!(lines_with(&out, "held "), ["held spy"], "{name}");
+            assert_eq!(
+                lines_with(&out, "kind_withheld "),
+                ["kind_withheld stalkerware held=spy entries=0 floor=1"],
+                "{name}"
+            );
+            assert!(lines_with(&out, "stalkerware").is_empty(), "{name}: {out}");
+            assert_eq!(
+                lines_with(&out, "whole stalkerware "),
+                if first {
+                    vec![]
+                } else {
+                    vec!["whole stalkerware entries=6 from=spy"]
+                },
+                "{name}"
+            );
+            assert!(no_hold_reason(&out), "{name}: {out}");
+            assert!(no_hold_reason(&stderr_of(&res)), "{name}: {res:?}");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The reason of a hold of the build's own is only in the local report.
+#[test]
+fn a_kind_apart_that_is_unusable_says_why_only_in_the_local_report() {
+    let f = apart_fixture("apart-report");
+    std::fs::write(on_download(&f, "spy.packages"), "").unwrap();
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let res = run_stalkerware(&f, &["--fp-report", report.to_str().unwrap()]);
+    let out = assert_ok(&res);
+    assert!(!out.contains("spy.packages"), "{out}");
+    assert!(!stderr_of(&res).contains("spy"), "{res:?}");
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(tsv.contains("\nspy\tunusable\n"), "{tsv}");
+    assert!(tsv.contains("spy.packages"), "{tsv}");
+}
+
+/// The files of this project are no data of the day.
+#[test]
+fn missing_own_file_stops_everything() {
+    for own in ["never-block.txt", "test-certificates.txt"] {
+        let f = apart_fixture(&format!("apart-own-{own}"));
+        std::fs::remove_file(f.dir.join(own)).unwrap();
+        let res = run_stalkerware(&f, &[]);
+        assert_eq!(res.status.code(), Some(1), "{own}: {res:?}");
+        assert!(out_is_empty(&f), "{own}");
+    }
+}
+
+/// The same failures in a kind that does not stand apart end as they did.
+#[test]
+fn other_kinds_keep_their_rules() {
+    let failures: [(&str, Edit); 3] = [
+        ("file", |f| {
+            for id in ["h", "p"] {
+                let _ = std::fs::remove_file(on_download(f, id));
+            }
+        }),
+        ("bytes", |f| {
+            std::fs::write(on_download(f, "h"), b"\xff\n").unwrap()
+        }),
+        ("rows", |f| {
+            std::fs::write(on_download(f, "p"), "- -\n".repeat(20) + "estafa.test\n").unwrap();
+        }),
+    ];
+    for (name, fail) in failures {
+        let mut f = apart_fixture(&format!("apart-others-{name}"));
+        let day0 = assert_ok(&run_stalkerware(&f, &[]));
+        publish_first(&f, &day0);
+        fail(&mut f);
+        let mut args = after_args(&f);
+        args.push("--public-test-certificates".into());
+        args.push(f.dir.join("test-certificates.txt").to_str().unwrap().into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let res = f.run_into(&f.dir.join("out2"), &args);
+        assert!(matches!(res.status.code(), Some(1 | 2)), "{name}: {res:?}");
+        assert!(!f.dir.join("out2/manifest.json").exists(), "{name}");
+    }
+    let f = apart_fixture("apart-others-hold");
+    let res = run_stalkerware(&f, &["--hold", "h:exclude_unreadable"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let out = assert_ok(&run_stalkerware(&f, &["--hold", "h:unreachable"]));
+    assert_eq!(
+        lines_with(&out, "kind_withheld "),
+        ["kind_withheld hashes held=h entries=0 floor=1"]
+    );
+}
+
+/// A source whose address was one of another kind's list is compared with its own kind only.
+#[test]
+fn a_source_moved_to_a_kind_apart_is_new_in_it() {
+    let mut f = BuildFixture::new("apart-moved");
+    f.source("a", "ads", "domains", "anuncio.test\n")
+        .source("h", "hashes", "hashes", &format!("{}\n", file(0x99)))
+        .source("old", "hashes", "hashes", &format!("{}\n", file(0x98)))
+        .edit("old", |s| s["url"] = "https://lists.example/spy".into());
+    let day0 = assert_ok(&f.run(&[]));
+    publish_first(&f, &day0);
+    f.sources.retain(|s| s["id"] != "old");
+    stalkerware_source(&mut f, &spy_rows());
+    f.edit("spy", |s| s["url"] = "https://lists.example/spy".into());
+    let mut args = after_args(&f);
+    args.push("--public-test-certificates".into());
+    args.push(f.dir.join("test-certificates.txt").to_str().unwrap().into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = assert_ok(&f.run_into(&f.dir.join("out2"), &args));
+    assert!(out.contains("\nstalkerware files=4 pairs=2 "), "{out}");
 }

@@ -116,7 +116,7 @@ FILE_READERS = [
     # Plan 5c Task FP-2: prints, for each danger source, its id and upstream date; never an entry. Step 6: for the
     # popularity source, its size and data month only, never a row; the path and month go to $GITHUB_ENV.
     ('fetch sources',
-     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
+     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"} ${PREVIOUS:+--previous-manifest "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES"}'),
     # Plan 5c Task FP-3: the holds of the fetch (ids and reasons, written by fetch_sources.py) become --hold arguments;
     # nothing is printed.
     ('build lists',

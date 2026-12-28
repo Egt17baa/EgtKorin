@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""A source held for several days, end to end: `korin lists build` with the two files the publication really hands from
+"""A source held for several days, or that cannot be downloaded, end to end: `korin lists build` with the two files the publication really hands from
 one day to the next, the --previous-sources file of `plan_publish.py sources` and the source-counts.json of
 publish_lists.py. One held source never stops the other lists, and none comes back short as if it were whole, with or
 without source-counts.json. Made-up sources and numbers; no network."""
+import contextlib
+import datetime
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -13,8 +16,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_sources as fs  # noqa: E402
 import publish_lists as pl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +32,7 @@ FILES = {
     "falsos-positivos.txt": "".join(l for l in (ROOT / "data/falsos-positivos.txt").read_text(
         encoding="utf-8").splitlines(True) if l.startswith("#")),
     "exactos.txt": "sitio-exacto.test\n",
+    "certificados.txt": "# de prueba\n%s\n" % ("0" * 40),
     "marcas.json": '{"version":1,"brands":[{"id":"prueba","tokens":["prueba"],"domains":["marca-de-prueba.test"]}]}',
     "multiusuario.txt": "plataforma.test\thttps://plataforma.test/docs\t2026-01-01\n",
     "excepciones.txt": "# nada\n",
@@ -90,7 +96,8 @@ class Channel:
                 "--restricted", ROOT / "data/sufijos-restringidos.txt", "--false-positives", r / "falsos-positivos.txt",
                 "--exact-user-content", r / "exactos.txt", "--brands", r / "marcas.json",
                 "--tenancy", r / "multiusuario.txt", "--ads-trackers-exceptions", r / "excepciones.txt",
-                "--popularity-pending", "--fp-report", r / "fp.tsv", "--hashes-allow", r / "hashes-allow.txt", "--out", self.out,
+                "--popularity-pending", "--fp-report", r / "fp.tsv", "--hashes-allow", r / "hashes-allow.txt", "--public-test-certificates", r / "certificados.txt",
+                "--out", self.out,
                 "--generated-at", "2026-01-%02dT04:00:00Z" % self.day]
         for h in holds:
             args += ["--hold", h]
@@ -376,6 +383,142 @@ class HeldSource(Days):
         self.ch.download("grande", hashes((0, 59)))
         self.ok()
         self.assertEqual(self.kept()["hashes"]["entries"], 99)
+
+
+def spy_csv(n):
+    """`n` rows of made-up apps, each with its own file, package and certificate, and one that is taken out."""
+    rows = ["SHA256,Package Name,Certificate,Version,App"]
+    for i in range(n):
+        rows.append("%s,com.example.app%d,%s,1,App %d" % (
+            hashlib.sha256(b"spy%d" % i).hexdigest(), i, hashlib.sha1(b"cert%d" % i).hexdigest().upper(), i))
+    rows.append("%s,com.example.familia,%s,1,Familia" % ("f" * 64, "a" * 40))
+    return "\n".join(rows) + "\n"
+
+
+class Apart(Days):
+    """A list that stands apart: withheld alone, on as many days as its source is out."""
+
+    def spy(self, n=20, **fields):
+        self.ch.source("espia", "stalkerware", "hashes-csv", spy_csv(n), **dict({
+            "column": "SHA256", "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
+            "exclude_apps": {"column": "App", "names_from": "https://listas.example/nombres", "names_also": ["Familia"]},
+            "growth_alarm": {"group": "espia", "max_entries": 1000, "max_growth": 0.5}}, **fields))
+        self.ch.download("espia.apps", "Otra\n")
+        self.ch.download("espia.packages", "com.example.otra\n")
+
+    def others(self, m):
+        return {l["kind"]: l["sha256"] for l in m["lists"] if l["kind"] != "stalkerware"}
+
+    def test_second_and_third_day_held_publish_the_rest(self):
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.spy()
+        first = self.ok()
+        self.assertEqual(self.ch.entries("stalkerware"), 40)
+        self.assertIn("stalkerware files=20 pairs=20 excluded_certificates=0\n", self.ch.res.stdout)
+        kept = self.kept()["stalkerware"]
+        self.assertEqual(kept, {"entries": 40, "from": ["espia"]})
+        held = lambda: self.ok("espia:exclude_unreadable")  # noqa: E731
+        short = lambda: (self.ch.download("espia", spy_csv(3)), self.ok())[1]  # noqa: E731
+        more = lambda: (self.ch.download("espia", spy_csv(90)), self.ok())[1]  # noqa: E731
+        empty = lambda: (self.ch.download("espia", ""), self.ok())[1]  # noqa: E731
+        for day in (held, held, short, short, more, more, empty, empty, held):
+            m = day()
+            self.assertEqual((m["withheld"], m.get("incomplete")), (["stalkerware"], None))
+            self.assertEqual(self.others(m), self.others(first))
+            self.assertEqual(self.kept()["stalkerware"], kept)
+            self.assertIn("held-baseline espia entries=40\n", self.ch.res.stdout)
+        # It comes back by itself, and whole.
+        self.ch.download("espia", spy_csv(21))
+        self.assertNotIn("withheld", self.ok())
+        self.assertEqual(self.kept()["stalkerware"]["entries"], 42)
+
+    def test_unfit_since_its_first_day_it_is_withheld_and_nothing_else(self):
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        first = self.ok()
+        self.spy()
+        self.ch.download("espia", "<html>\n")
+        for _ in range(3):
+            m = self.ok()
+            self.assertEqual(m["withheld"], ["stalkerware"])
+            self.assertEqual(self.others(m), self.others(first))
+        self.ch.download("espia", spy_csv(20))
+        self.assertNotIn("withheld", self.ok())
+
+
+class DeadAddress(Days):
+    """The fetch and the build of each day, with addresses that do not answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.dead = set()
+        self.ch.source("grande", "hashes", "hashes", hashes((0, 60)))
+        self.ch.source("chica", "hashes", "hashes", hashes((60, 100)))
+
+    def upstream(self, source, opener, dest, *args):
+        """What _download does, from what the channel's sources gave."""
+        if source.id in self.dead:
+            raise fs.FetchError("network error (URLError) after 3 attempts")
+        Path(dest).write_text(self.ch.given[source.id], encoding="utf-8")
+
+    def today(self, day):
+        """The fetch of the day, and the build if there is one. Returns whether something was published."""
+        r = self.ch.root
+        if self.ch.day == 0:
+            self.ch.given = {p.name: p.read_text(encoding="utf-8") for p in (r / "downloads").iterdir()}
+        self.ch.day = day - 1
+        for p in (r / "downloads").iterdir():
+            p.unlink()
+        (r / "sources.json").write_text(json.dumps({"version": 1, "sources": self.ch.sources}), encoding="utf-8")
+        argv = ["--sources", r / "sources.json", "--out", r / "downloads", "--holds-out", r / "holds.txt"]
+        if self.ch.published:
+            argv += ["--previous-manifest", self.ch.published / "manifest.json", "--previous-sources", r / "sources.txt"]
+        now = datetime.datetime(2026, 1, day, 4, tzinfo=datetime.timezone.utc)
+        self.log = io.StringIO()
+        with mock.patch.object(fs, "_download", self.upstream), contextlib.redirect_stdout(self.log), \
+                contextlib.redirect_stderr(self.log):
+            if fs.main([str(a) for a in argv], now=now) != 0:
+                return False
+        self.m = self.ok(*(r / "holds.txt").read_text(encoding="utf-8").split())
+        return True
+
+    def test_one_dead_address_from_the_first_day_to_its_return(self):
+        self.assertTrue(self.today(1))
+        self.assertEqual(self.ch.entries("hashes"), 100)
+        self.dead = {"grande"}
+        self.assertFalse(self.today(2))
+        self.assertFalse(self.today(3))
+        # Three days with the same lists: the others go on, without it and saying so.
+        self.assertTrue(self.today(4))
+        self.assertEqual((self.ch.entries("hashes"), self.m["incomplete"]), (40, ["hashes"]))
+        self.assertIn("held grande\nheld-baseline grande entries=60\n", self.ch.res.stdout)
+        # Already out, it no longer stops anything.
+        self.assertTrue(self.today(5))
+        self.assertEqual(self.m["incomplete"], ["hashes"])
+        # Another one that was in the list does, from its first day.
+        self.dead = {"grande", "pesca"}
+        self.assertFalse(self.today(6))
+        # Short, it is not back.
+        self.dead, whole = set(), self.ch.given["grande"]
+        self.ch.given["grande"] = hashes((0, 20))
+        self.assertTrue(self.today(7))
+        self.assertEqual((self.ch.entries("hashes"), self.m["incomplete"]), (40, ["hashes"]))
+        self.ch.given["grande"] = whole
+        self.assertTrue(self.today(8))
+        self.assertEqual((self.ch.entries("hashes"), self.m.get("incomplete")), (100, None))
+        self.dead = {"grande"}
+        self.assertFalse(self.today(9))
+
+    def test_a_day_without_network_never_publishes(self):
+        self.assertTrue(self.today(1))
+        self.dead = {s["id"] for s in self.ch.sources}
+        for day in range(2, 10):
+            self.assertFalse(self.today(day))
+        # Nor one in which only the list of public suffixes fails.
+        self.dead = {"psl"}
+        self.assertFalse(self.today(10))
+        self.dead = set()
+        self.assertTrue(self.today(11))
+        self.assertEqual(self.ch.entries("hashes"), 100)
 
 
 class Replaced(Days):

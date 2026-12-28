@@ -20,6 +20,11 @@ app names read from its names_from file (Echap's watchware.yaml) by a fixed line
 per line; `korin lists build` drops every row of those apps and of names_also. A names file that cannot be
 downloaded or read, or that names no app, holds the source ("exclude_unreadable").
 
+A source that cannot be downloaded fails the run, except where may_be_held() says that it is a hold ("unreachable"):
+in a kind that stands apart, when it was already out of the previous publication, or when that publication
+(--previous-manifest, --previous-sources) is MAX_SILENT_DAYS days old or more. Never the public suffix list nor the
+popularity list, which check all the others: a day without network publishes nothing.
+
 With --holds-out every hold of this run is written there, one "<id>:<reason>" per line (the workflow passes each
 to `korin lists build --hold`), and the run goes on; without it a held source makes this run exit 1.
 
@@ -83,6 +88,10 @@ ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 DANGER_KINDS = {"phishing", "malware"}
 STALKERWARE_KIND = "stalkerware"
+# The kinds whose sources never stop another list, whatever happens to them (build.rs stands_apart).
+KINDS_APART = ("stalkerware",)
+# With a publication this old, a source that was in it and cannot be downloaded no longer stops the others.
+MAX_SILENT_DAYS = 3
 # The source formats `korin lists build` reads (docs/formats.md, «Reglas de las listas de origen»); echap-websites,
 # suricata-et and hashes-text since Plan 5c Task 12. json-array (ScamSniffer, out of the V1) has no reader, and a
 # source in any format the build cannot read is never downloaded. kind <-> format is checked by korin lists build.
@@ -405,10 +414,14 @@ def load_sources(path, allow_insecure_localhost=False):
     for sid, ids in copies:
         if any(c not in seen for c in ids):
             raise FetchError("source %s: copies names an unknown source" % sid)
-    groups = {}
+    groups, group_kinds = {}, {}
     for r in raws:
         if "growth_alarm" in r:
             g = r["growth_alarm"]
+            apart = r["kind"] if r["kind"] in KINDS_APART else None
+            if group_kinds.setdefault(g["group"], apart) != apart:
+                raise FetchError("source %s: growth_alarm group %s is in a kind that stands apart and in another"
+                                 % (r["id"], g["group"]))
             limits = (g["max_entries"], g["max_growth"])
             if groups.setdefault(g["group"], (r["id"], limits))[1] != limits:
                 raise FetchError("sources %s and %s: growth_alarm group %s with different limits"
@@ -621,11 +634,54 @@ def api_fetcher(opener, token=None):
     return fetch
 
 
-def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=False):
+@dataclass(frozen=True)
+class Previous:
+    """The previous publication: when it was made, the sources its build knew, and those of them in its lists."""
+    generated_at: datetime.datetime
+    known: frozenset
+    published: frozenset
+
+
+def read_previous(manifest_path, sources_path, entries):
+    """Previous from the manifest korin verified in this run and the lines that `plan_publish.py sources` took from its
+    build.out. A source is in its lists unless it was held or its kind had no list. FetchError when they cannot be
+    read."""
+    try:
+        doc = strict_json.load_manifest(Path(manifest_path).read_bytes())
+        at = datetime.datetime.strptime(doc["generated_at"], "%Y-%m-%dT%H:%M:%SZ")
+        kinds = {l["kind"] for l in doc["lists"]}
+        lines = Path(sources_path).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError, KeyError, TypeError):
+        raise FetchError("the previous publication cannot be read")
+    built = {l.split(" ")[1] for l in lines if l.startswith("source ")}
+    held = {l.split(" ")[1] for l in lines if l.startswith("held ")}
+    listed = {e["id"] for e in entries if e["kind"] in kinds}
+    return Previous(at.replace(tzinfo=datetime.timezone.utc), frozenset(built | held),
+                    frozenset((built - held) & listed))
+
+
+def may_be_held(entry, entries, previous, now):
+    """Whether a source that cannot be downloaded today is held, and the others go on without it. `previous`: the
+    previous publication, or None."""
+    sid, kind = entry["id"], entry["kind"]
+    # Controls of all the others, and sources that others subtract: nothing goes out unchecked.
+    if kind in ("psl", POPULARITY_KIND, "exclude") or any(sid in e.get("exclude", []) for e in entries):
+        return False
+    if kind in KINDS_APART:
+        return True
+    # Without a line in the previous build it is new today: a wrong entry of sources.json must be seen.
+    if previous is None or sid not in previous.known:
+        return False
+    return (sid not in previous.published
+            or now - previous.generated_at >= datetime.timedelta(days=MAX_SILENT_DAYS))
+
+
+def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=False, unreachable=()):
     """Dates every danger source and writes --upstream-out ({"version": 1, "upstream_changed_at": {id: date |
     "no_date"}, "url": {id: url}}: publish_lists.py checks every danger source of the manifest is dated).
     FetchError when a source has no date at all. Returns (dates, holds); a held source is a FetchError unless
-    `held_ok` (--holds-out: the build gets the holds with --hold)."""
+    `held_ok` (--holds-out: the build gets the holds with --hold). One of `unreachable`, already held, needs no
+    date: it keeps its last known one, if any."""
     entries = load_entries(sources_path)
     previous = read_previous_counts(previous_path, today) if previous_path else {}
     fetched = {}
@@ -633,6 +689,8 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=
         if entry["kind"] not in DANGER_KINDS:
             continue
         day = upstream_changed_at(entry, fetch, previous, today)
+        if day is None and entry["id"] in unreachable:
+            continue
         if day is None:
             raise FetchError("source %s: its upstream date cannot be read today and the previous release recorded "
                              "none; nothing is built" % entry["id"])
@@ -642,7 +700,7 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=
         k: (v if v == "no_date" else v.isoformat()) for k, v in sorted(fetched.items())},
         "url": {k: urls[k] for k in sorted(fetched)}}
     Path(out_path).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    held = holds(entries, fetched, today)
+    held = holds([e for e in entries if e["id"] not in unreachable], fetched, today)
     if held and not held_ok:
         raise FetchError("held: %s (without --holds-out nothing is built with a held source)"
                          % ", ".join("%s %s" % kv for kv in sorted(held.items())))
@@ -798,7 +856,7 @@ def fetch(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE, clock=ti
         tmp.unlink(missing_ok=True)
 
 
-def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
+def main(argv=None, sleep=time.sleep, deadline=DEADLINE, now=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sources", required=True)
     ap.add_argument("--out", required=True)
@@ -809,10 +867,18 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                                         "FP-3), and go on; without it a held source fails the run")
     ap.add_argument("--popularity-env", help="append POPULARITY=<path> and POPULARITY_MONTH=<AAAA-MM> of the popularity "
                                              "source here (Plan 5c FP-2 Step 6; the workflow passes $GITHUB_ENV)")
+    ap.add_argument("--previous-manifest", help="the previous release's manifest.json, already verified")
+    ap.add_argument("--previous-sources", help="the lines of its build.out (plan_publish.py sources)")
     args = ap.parse_args(argv)
+    if bool(args.previous_manifest) != bool(args.previous_sources):
+        ap.error("--previous-manifest and --previous-sources go together")
+    now = now or datetime.datetime.now(datetime.timezone.utc)
     out = Path(args.out)
     try:
         sources = load_sources(args.sources, args.allow_insecure_localhost)
+        by_id = {e["id"]: e for e in load_entries(args.sources)}
+        previous = read_previous(args.previous_manifest, args.previous_sources, by_id.values()) \
+            if args.previous_manifest else None
         if out.exists():
             if not out.is_dir():
                 raise FetchError("--out must not exist or be an empty directory")
@@ -833,6 +899,7 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
             out.mkdir(parents=True, exist_ok=True)
             opener = build_opener(args.allow_insecure_localhost)
             popularity_env = []
+            held = {}
             for s in sources:
                 current = s.id
                 if s.popularity:
@@ -841,11 +908,18 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                     print("%s ok bytes=%d month=%s" % (s.id, p.stat().st_size, month))
                     popularity_env = ["POPULARITY=%s\n" % p.resolve(), "POPULARITY_MONTH=%s\n" % month]
                     continue
-                p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
-                print("%s ok bytes=%d" % (s.id, p.stat().st_size))
-            held = {}
+                try:
+                    p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
+                except FetchError:
+                    if not (args.holds_out and may_be_held(by_id[s.id], by_id.values(), previous, now)):
+                        raise
+                    held[s.id] = "unreachable"
+                    continue
+                # With holds, a source without this line would tell the log which hold is of its download.
+                if not args.holds_out:
+                    print("%s ok bytes=%d" % (s.id, p.stat().st_size))
             for s in sources:
-                if s.names_from is None:
+                if s.names_from is None or s.id in held:
                     continue
                 current = s.id + " app names"
                 try:
@@ -859,8 +933,7 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                 current = "upstream dates"
                 fetched, dated = write_upstream(args.sources, args.upstream_out, args.previous_counts,
                                                 api_fetcher(opener, os.environ.get("GITHUB_TOKEN")),
-                                                datetime.datetime.now(datetime.timezone.utc).date(),
-                                                held_ok=bool(args.holds_out))
+                                                now.date(), held_ok=bool(args.holds_out), unreachable=frozenset(held))
                 for sid, day in sorted(fetched.items()):
                     print("%s upstream_changed_at=%s" % (sid, day if day == "no_date" else day.isoformat()))
                 for sid, reason in dated.items():

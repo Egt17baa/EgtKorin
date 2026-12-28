@@ -3,9 +3,11 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for fetch_sources.py. Network: only a local http.server on 127.0.0.1."""
 import contextlib
+import datetime
 import io
 import json
 import os
+import re
 import sys
 import stat
 import tempfile
@@ -872,6 +874,136 @@ class AppNames(Base):
         code, out, err, d = self.run_echap(404, b"", holds_out=False)
         self.assertEqual(code, 1)
         self.assertFalse(d.exists() and any(d.iterdir()))
+
+
+class DownloadHolds(Base):
+    """What a source that cannot be downloaded does to the day, by its kind and by the previous publication."""
+
+    def setUp(self):
+        super().setUp()
+        self.route("/list", b"nombre.test\n")
+        self.holds = self.tmpdir / "holds.txt"
+
+    def previous(self, days, *lines, kinds=("ads", "hashes")):
+        """The two files of a publication made `days` days ago."""
+        at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+        manifest, build = self.tmpdir / "manifest.json", self.tmpdir / "sources.txt"
+        manifest.write_text(json.dumps({"format": 1, "generated_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "lists": [{"id": k, "kind": k} for k in kinds]}))
+        build.write_text("".join(l + "\n" for l in ("manifest-sha256 " + "0" * 64,) + lines))
+        return ["--previous-manifest", str(manifest), "--previous-sources", str(build)]
+
+    def day(self, sources, previous=(), holds=True):
+        for f in (self.tmpdir / "out").glob("*"):
+            f.unlink()
+        self.holds.unlink(missing_ok=True)
+        extra = ["--allow-insecure-localhost", *previous] + (["--holds-out", str(self.holds)] if holds else [])
+        with mock.patch.object(fs, "url_allowed", lambda url, insecure: True):
+            code, out, err, d = self.run_main(sources, extra=extra)
+        return code, out + err, self.holds.read_text() if self.holds.exists() else None, d
+
+    def good(self, sid="b", **kw):
+        return src(self.base, sid=sid, path="/list", **kw)
+
+    def dead(self, sid="a", **kw):
+        return src(self.base, sid=sid, path="/dead", **kw)
+
+    def spy(self, path):
+        return src(self.base, sid="spy", path=path, kind="stalkerware", format="hashes-csv", column="SHA256",
+                   exclude_apps={"column": "App", "names_from": self.base + "/w.yaml", "names_also": []},
+                   pair_columns={"package": "P", "certificate": "C"})
+
+    IN = ("source a entries=3 skipped=0", "source b entries=3 skipped=0")
+
+    def test_failed_download_of_a_kind_apart_is_a_hold(self):
+        # New today or not, and with no publication before.
+        for previous in ((), self.previous(1, *self.IN), self.previous(1, "source spy entries=3 skipped=0", *self.IN)):
+            code, log, holds, d = self.day([self.spy("/dead"), self.good()], previous)
+            self.assertEqual((code, holds), (0, "spy:unreachable\n"), log)
+            self.assertEqual([p.name for p in d.iterdir()], ["b"])
+        # Without a place for the hold it is no hold.
+        self.assertEqual(self.day([self.spy("/dead"), self.good()], holds=False)[0], 1)
+
+    def test_failed_download_of_another_kind_stops_everything(self):
+        for previous in ((), self.previous(1, *self.IN), self.previous(2.99, *self.IN)):
+            code, log, holds, d = self.day([self.dead(), self.good()], previous)
+            self.assertEqual((code, holds), (1, None), log)
+            self.assertFalse(d.exists() and any(d.iterdir()))
+
+    def test_after_three_days_without_publishing_it_is_a_hold(self):
+        for days in (3, 3.5, 40):
+            code, log, holds, d = self.day([self.dead(), self.good()], self.previous(days, *self.IN))
+            self.assertEqual((code, holds), (0, "a:unreachable\n"), log)
+            self.assertEqual([p.name for p in d.iterdir()], ["b"])
+
+    def test_out_of_the_previous_publication_it_is_a_hold_at_once(self):
+        for previous in (self.previous(1, *self.IN, "held a", "held-baseline a entries=3"),
+                         self.previous(1, self.IN[1], "held a"),
+                         self.previous(1, *self.IN, kinds=("hashes",))):
+            code, log, holds, _ = self.day([self.dead(), self.good()], previous)
+            self.assertEqual((code, holds), (0, "a:unreachable\n"), log)
+
+    def test_new_today_it_stops_everything(self):
+        # No line of the previous build names it: a mistake in this repository, and it is seen.
+        code, log, _, _ = self.day([self.dead(), self.good()], self.previous(1, self.IN[1]))
+        self.assertEqual(code, 1, log)
+
+    def test_a_publication_from_the_future_gives_no_days(self):
+        self.assertEqual(self.day([self.dead(), self.good()], self.previous(-5, *self.IN))[0], 1)
+
+    def test_an_unreadable_previous_publication_stops_everything(self):
+        for name, text in (("manifest.json", "{"), ("manifest.json", '{"generated_at": "ayer", "lists": []}'),
+                           ("manifest.json", "[]"), ("sources.txt", None)):
+            previous = self.previous(9, *self.IN)
+            if text is None:
+                (self.tmpdir / name).unlink()
+            else:
+                (self.tmpdir / name).write_text(text)
+            self.assertEqual(self.day([self.dead(), self.good()], previous)[0], 1, (name, text))
+
+    def test_the_controls_must_have_been_downloaded_that_day(self):
+        old = self.previous(40, *self.IN, "source p entries=3 skipped=0", "held p", kinds=("ads", "psl"))
+        psl = self.dead(sid="p", kind="psl", format="psl")
+        with mock.patch.object(fs, "PSL_URL", psl["url"]):
+            self.assertEqual(self.day([self.good(), psl], old)[0], 1)
+        crux = src(self.base, sid="p", kind="popularity", format="crux-csv")
+        crux["url"] = "https://raw.githubusercontent.com/o/top/main/data/"
+        with mock.patch.object(fs, "fetch_popularity", side_effect=fs.FetchError("HTTP status 404")):
+            self.assertEqual(self.day([self.good(), crux], old)[0], 1)
+
+    def test_a_source_that_others_subtract_must_have_been_downloaded(self):
+        # Without it the others would go out with what it takes from them.
+        old = self.previous(40, *self.IN)
+        self.assertEqual(self.day([self.dead(), self.good(exclude=["a"])], old)[0], 1)
+        self.assertEqual(self.day([self.dead(kind="exclude"), self.good(exclude=["a"])], old)[0], 1)
+
+    def test_the_log_never_tells_which_hold_is_of_this_run(self):
+        code, log, _, _ = self.day([self.dead(), self.good()], self.previous(4, *self.IN))
+        self.assertEqual(code, 0, log)
+        self.assertEqual(log, "")
+        self.assertEqual(self.day([self.good()])[1], "")
+
+    def test_a_held_danger_source_needs_no_date(self):
+        lost = self.dead(kind="phishing", confidence="confirmed", copies=[], c02b_basis={
+            "via": "channel", "date": "2026-01-01", "ref": "x", "definition_sha256": "0" * 64, "measured": "x"})
+        up = self.tmpdir / "upstream.json"
+        old = self.previous(4, *self.IN, kinds=("ads", "phishing")) + ["--upstream-out", str(up)]
+        code, log, holds, _ = self.day([lost, self.good()], old)
+        self.assertEqual((code, holds), (0, "a:unreachable\n"), log)
+        self.assertEqual(json.loads(up.read_text())["upstream_changed_at"], {})
+        # Its last known date is kept for the day it comes back.
+        counts = self.tmpdir / "counts.json"
+        counts.write_text(json.dumps({"version": 1, "sources": {"a": {"upstream_changed_at": "2020-01-01"}}}))
+        code, log, holds, _ = self.day([lost, self.good()], old + ["--previous-counts", str(counts)])
+        self.assertEqual((code, holds), (0, "a:unreachable\n"), log)
+        self.assertEqual(json.loads(up.read_text())["upstream_changed_at"], {"a": "2020-01-01"})
+
+    def test_kinds_apart_are_those_of_the_builder(self):
+        text = (ROOT / "core/crates/korin-cli/src/build.rs").read_text(encoding="utf-8")
+        body = text.split("fn stands_apart(kind: ListKind) -> bool {", 1)[1].split("\n}\n", 1)[0]
+        apart = body.split("=> true", 1)[0]
+        self.assertEqual([k.lower() for k in re.findall(r"ListKind::(\w+)", apart)], list(fs.KINDS_APART))
+        self.assertNotIn("_ =>", body)
 
 
 CRUX_DIR = "https://raw.githubusercontent.com/o/top/main/data/global/"

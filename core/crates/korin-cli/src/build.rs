@@ -249,20 +249,23 @@ struct BuildArgs {
 }
 
 /// The reasons `--hold` takes (plan 5c Task FP-3). The build adds `alarm`,
-/// `growth`, `suffix_rules`, `returned_short` and `returned_unfit` itself.
-const CLI_HOLD_REASONS: [&str; 6] = [
+/// `growth`, `suffix_rules`, `returned_short` and `returned_unfit` itself, and `unusable` and
+/// `shrunk` in a kind that stands apart.
+const CLI_HOLD_REASONS: [&str; 7] = [
     "licence",
     "gone",
     "unverified",
     "stale",
     "stale_unknown",
     "exclude_unreadable",
+    "unreachable",
 ];
 
 /// The class of a hold reason (amendment 67).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldClass {
-    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`), or a source
+    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`, and
+    /// `unreachable`: its download fails and the last publication is days old), or a source
     /// that was out of the previous publication and is not fit to come back (`returned_short`,
     /// `returned_unfit`): a kind it takes under its floor is withheld.
     Permission,
@@ -273,8 +276,8 @@ pub enum HoldClass {
 
 pub fn hold_class(reason: &str) -> HoldClass {
     match reason {
-        "licence" | "gone" | "unverified" | "stale" | "stale_unknown" | "returned_short"
-        | "returned_unfit" => HoldClass::Permission,
+        "licence" | "gone" | "unverified" | "stale" | "stale_unknown" | "unreachable"
+        | "returned_short" | "returned_unfit" => HoldClass::Permission,
         _ => HoldClass::Suspicion,
     }
 }
@@ -1591,6 +1594,19 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
         }) {
             return Err(format!(
                 "sources {:?} and {:?}: growth_alarm group {:?} with different limits",
+                s.id, o.id, g.group
+            ));
+        }
+    }
+    // Nor a group of a kind that stands apart and another: one would hold the other.
+    for s in sources.iter().filter(|s| is_apart(s)) {
+        let Some(g) = &s.growth else { continue };
+        if let Some(o) = sources
+            .iter()
+            .find(|o| o.role != s.role && o.growth.as_ref().is_some_and(|og| og.group == g.group))
+        {
+            return Err(format!(
+                "sources {:?} and {:?}: growth_alarm group {:?} in a kind that stands apart and in another",
                 s.id, o.id, g.group
             ));
         }
@@ -3143,6 +3159,53 @@ struct Built {
     dump: Option<String>,
 }
 
+/// Finishes into `apart`, still without their sources, the lists of the kinds that stand apart ([`stands_apart`]) with no held
+/// source, and gives the sources to hold, with the reason and the local report's text, of any that
+/// comes out empty, cannot be made, or is too small beside the previous publication's.
+fn finish_apart(
+    inputs: &mut HashMap<ListKind, KindInput>,
+    apart: &mut HashMap<ListKind, Built>,
+    holds: &BTreeMap<String, &'static str>,
+    allowed: &HashSet<Sha256>,
+    previous: Option<&Manifest>,
+    min_ratio: f64,
+) -> Vec<(String, &'static str, String)> {
+    apart.clear();
+    let mut unfit = Vec::new();
+    for kind in KINDS.into_iter().filter(|k| stands_apart(*k)) {
+        let Some(input) = inputs.get(&kind) else {
+            continue;
+        };
+        let ids: Vec<String> = input.source_ids.iter().flatten().cloned().collect();
+        if holds.keys().any(|id| ids.contains(id)) {
+            continue;
+        }
+        let values = KindInput {
+            hashes: input.hashes.clone(),
+            pairs: input.pairs.clone(),
+            skipped: input.skipped,
+            ..KindInput::default()
+        };
+        let (reason, why) = match finish(kind, values, &HashSet::new(), allowed, None, None, false)
+        {
+            Ok(Some(b)) => {
+                let old = previous.and_then(|p| p.lists.iter().find(|l| l.kind == kind));
+                match old.and_then(|old| shrunk_list(old, &b, min_ratio)) {
+                    Some(why) => ("shrunk", why),
+                    None => {
+                        apart.insert(kind, b);
+                        continue;
+                    }
+                }
+            }
+            Ok(None) => ("unusable", format!("list {} is empty", kind_name(kind))),
+            Err(e) => ("unusable", e.message().to_owned()),
+        };
+        unfit.extend(ids.into_iter().map(|id| (id, reason, why.clone())));
+    }
+    unfit
+}
+
 /// The kinds `--dump-entries` writes: the danger kinds (the gate's rules), the two caution
 /// kinds the gate reads (`shorteners`: the must-have shorteners; `hosting`: the platform apexes),
 /// and `ads` and `trackers` (the gate checks that no entry is a
@@ -3627,7 +3690,11 @@ fn check_previous_sources_cover(
     manifest: &Manifest,
     specs: &[SourceSpec],
 ) -> Result<(), BuildError> {
-    for info in manifest.lists.iter().flat_map(|l| &l.sources) {
+    for (kind, info) in manifest
+        .lists
+        .iter()
+        .flat_map(|l| l.sources.iter().map(|info| (l.kind, info)))
+    {
         if info.url.starts_with(OWN_DATA_URL_PREFIX) {
             continue;
         }
@@ -3636,6 +3703,8 @@ fn check_previous_sources_cover(
         if let Some(spec) = specs
             .iter()
             .filter(|s| s.url == info.url)
+            // Moved to a kind that stands apart, it is new there.
+            .filter(|s| !is_apart(s) || s.role == Role::Publish(kind))
             .find(|s| !previous.entries.contains_key(&s.id) && !previous.held.contains(&s.id))
         {
             return Err(BuildError::Safety(format!(
@@ -3773,6 +3842,19 @@ impl<'a> Before<'a> {
     }
 }
 
+/// The message for a list too small beside the one of the previous manifest, or `None`.
+fn shrunk_list(old: &ListEntry, new: &Built, min_ratio: f64) -> Option<String> {
+    // Sizes are far below 2^53: the casts are exact.
+    #[allow(clippy::cast_precision_loss)]
+    let shrunk = (new.entry.size as f64) < min_ratio * old.size as f64;
+    shrunk.then(|| {
+        format!(
+            "list {} shrank from {} to {} bytes (below --min-ratio {min_ratio})",
+            old.id, old.size, new.entry.size
+        )
+    })
+}
+
 fn check_previous(
     prev: &Manifest,
     generated_at: &str,
@@ -3810,13 +3892,8 @@ fn check_previous(
         if permission_held.contains(&old.kind) {
             continue;
         }
-        // Sizes are far below 2^53: the casts are exact.
-        let shrunk = (new.entry.size as f64) < min_ratio * old.size as f64;
-        if shrunk {
-            return Err(BuildError::Safety(format!(
-                "list {} shrank from {} to {} bytes (below --min-ratio {min_ratio})",
-                old.id, old.size, new.entry.size
-            )));
+        if let Some(why) = shrunk_list(old, new, min_ratio) {
+            return Err(BuildError::Safety(why));
         }
     }
     Ok(())
@@ -3956,6 +4033,28 @@ fn marks_incomplete(kind: ListKind) -> bool {
         | ListKind::Psl
         | ListKind::Stalkerware => false,
     }
+}
+
+/// Whether a kind stands apart: what its sources give on a day never stops another list. Any
+/// failure of one of them holds it, and any of them held, for whatever reason, withholds the kind.
+/// `scripts/fetch_sources.py` has the same ones in `KINDS_APART`.
+fn stands_apart(kind: ListKind) -> bool {
+    match kind {
+        ListKind::Stalkerware => true,
+        ListKind::Ads
+        | ListKind::Trackers
+        | ListKind::Phishing
+        | ListKind::Malware
+        | ListKind::Hashes
+        | ListKind::Shorteners
+        | ListKind::Hosting
+        | ListKind::Psl => false,
+    }
+}
+
+/// [`stands_apart`] for the kind a source is published in.
+fn is_apart(s: &SourceSpec) -> bool {
+    matches!(s.role, Role::Publish(kind) if stands_apart(kind))
 }
 
 /// Whether a list published with `entries` and without the sources `held` is incomplete: two or
@@ -4287,7 +4386,11 @@ fn withheld_line(kind: ListKind, held: &[(&str, &str)], entries: usize, floor: u
 
 /// Whether a kind's input has nothing to build.
 fn input_is_empty(i: &KindInput) -> bool {
-    i.domains.is_empty() && i.own.is_empty() && i.hashes.is_empty() && i.psl.is_none()
+    i.domains.is_empty()
+        && i.own.is_empty()
+        && i.hashes.is_empty()
+        && i.pairs.is_empty()
+        && i.psl.is_none()
 }
 
 /// Runs `korin lists build` with the arguments after `lists build`.
@@ -4416,6 +4519,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .as_ref()
             .is_some_and(|p| p.held.contains(id) || p.entries.contains_key(id))
     };
+    let in_apart = |id: &str| sources.sources.iter().any(|s| s.id == id && is_apart(s));
+    let mut apart = HashMap::new();
     // Each pass leaves out one more source, so this ends.
     let Collected {
         by_kind: mut inputs,
@@ -4437,20 +4542,43 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             &mut reading,
         );
         let (id, reason, why) = match read {
-            Ok(c) => {
+            Ok(mut c) => {
                 let shrunk = match previous_build {
                     Some(_) => shrunk_sources(&baselines, &c.reports, a.bounds.min_ratio),
                     None => Vec::new(),
                 };
                 let Some((id, why)) = shrunk.into_iter().next() else {
-                    break c;
+                    // A list of a kind apart is finished here, while its sources can still be held.
+                    let unfit = finish_apart(
+                        &mut c.by_kind,
+                        &mut apart,
+                        &holds,
+                        &allowed,
+                        previous.as_ref(),
+                        a.min_ratio,
+                    );
+                    if unfit.is_empty() {
+                        break c;
+                    }
+                    for (id, reason, why) in unfit {
+                        holds.insert(id.clone(), reason);
+                        stay_out.insert(id, why);
+                    }
+                    continue;
                 };
-                (id, "returned_short", why)
+                let reason = if in_apart(&id) {
+                    "shrunk"
+                } else {
+                    "returned_short"
+                };
+                (id, reason, why)
             }
+            // Whatever is wrong with it, a missing file included, is of that source alone.
+            Err(e) if in_apart(&reading) => (reading, "unusable", e.message().to_owned()),
             Err(BuildError::Safety(why)) => (reading, "returned_unfit", why),
             Err(e) => return Err(e),
         };
-        if !(is_known(&id) && out_before.contains(&id)) {
+        if !in_apart(&id) && !(is_known(&id) && out_before.contains(&id)) {
             return Err(BuildError::Safety(why));
         }
         holds.insert(id.clone(), reason);
@@ -4577,6 +4705,16 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         let is_whole = held_here.is_empty()
             && held_elsewhere.is_empty()
             && held_new.iter().all(|(id, _)| unmissed.contains(*id));
+        let held_all: Vec<_> = held_here.iter().chain(&held_new).copied().collect();
+        if stands_apart(kind) && !held_all.is_empty() {
+            // The last whole day waits for the sources to come back.
+            let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
+            whole_lines.extend(whole.map(|w| w.line(kind)));
+            hold_lines.push(withheld_line(kind, &held_all, 0, 1));
+            withheld.push(kind);
+            continue;
+        }
+        let finished = apart.remove(&kind);
         let input = inputs.remove(&kind);
         let given = input.is_some();
         // What only each source gives, for the days one is held.
@@ -4595,6 +4733,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         let nothing_read = input.as_ref().is_some_and(input_is_empty);
         let some_held = !(held_here.is_empty() && held_new.is_empty());
         let b = match input.filter(|_| !(some_held && nothing_read)) {
+            Some(i) if finished.is_some() => finished.map(|mut b| {
+                b.entry.sources = i.sources;
+                b
+            }),
             Some(i) => finish(
                 kind,
                 i,
