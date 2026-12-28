@@ -72,7 +72,7 @@ REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name
 # danger source, checked by validate_source() as `korin lists build` checks them.
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
             "confidence", "copies", "c02b_basis", "max_entry_age_days",
-            "growth_alarm", "fp_alarm", "exclude_apps"}
+            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns"}
 # Fields that must be non-empty strings (id is checked against ID_RE, url and column on their own).
 STRINGS = {"kind", "format", "url", "name", "license", "legal"}
 U64_MAX = (1 << 64) - 1
@@ -82,6 +82,7 @@ ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 # a mirror or a crate): a source of kind "psl" with any other URL is refused.
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 DANGER_KINDS = {"phishing", "malware"}
+STALKERWARE_KIND = "stalkerware"
 # The source formats `korin lists build` reads (docs/formats.md, «Reglas de las listas de origen»); echap-websites,
 # suricata-et and hashes-text since Plan 5c Task 12. json-array (ScamSniffer, out of the V1) has no reader, and a
 # source in any format the build cannot read is never downloaded. kind <-> format is checked by korin lists build.
@@ -224,16 +225,16 @@ def _plain_name(name):
 
 
 def validate_alarms(entry):
-    """growth_alarm, fp_alarm and exclude_apps of one source (plan 5c Task FP-3),
+    """growth_alarm, fp_alarm, exclude_apps and pair_columns of one source (plan 5c Task FP-3),
 as `korin lists build` reads them: the list of problems, empty when valid. Whether the
     sources of one growth_alarm group share its limits is checked by load_sources."""
     sid, kind = entry.get("id", "?"), entry.get("kind")
     problems = []
     if "growth_alarm" in entry:
         g = entry["growth_alarm"]
-        if kind not in DANGER_KINDS | GROUP_C_KINDS | {"hosting"}:
-            problems.append("source %s: growth_alarm is for group (c) (ads, trackers, shorteners), hosting and the "
-                            "danger kinds" % sid)
+        if kind not in DANGER_KINDS | GROUP_C_KINDS | {"hosting", STALKERWARE_KIND}:
+            problems.append("source %s: growth_alarm is for group (c) (ads, trackers, shorteners), hosting, "
+                            "stalkerware and the danger kinds" % sid)
         elif not (isinstance(g, dict) and set(g) == {"group", "max_entries", "max_growth"}):
             problems.append("source %s: growth_alarm has exactly the fields group, max_entries, max_growth" % sid)
         elif not (isinstance(g["group"], str) and GROUP_RE.match(g["group"])):
@@ -266,6 +267,22 @@ as `korin lists build` reads them: the list of problems, empty when valid. Wheth
         elif not (isinstance(also, list) and all(_plain_name(n) for n in also)
                   and len({n.encode("utf-8", "surrogatepass").lower() for n in also}) == len(also)):
             problems.append("source %s: exclude_apps names_also must be an array of distinct non-empty names" % sid)
+    if kind == STALKERWARE_KIND:
+        if entry.get("format") != "hashes-csv":
+            problems.append('source %s: kind "stalkerware" requires format "hashes-csv"' % sid)
+        problems.extend('source %s: kind "stalkerware" needs %s' % (sid, k)
+                        for k in ("exclude_apps", "pair_columns") if k not in entry)
+        if not problems:
+            p = entry["pair_columns"]
+            if not (isinstance(p, dict) and set(p) == {"package", "certificate"}):
+                problems.append("source %s: pair_columns has exactly the fields package, certificate" % sid)
+            elif not all(map(_valid_column, p.values())):
+                problems.append("source %s: pair_columns package and certificate must be valid columns" % sid)
+            elif len({*p.values(), entry.get("column"), entry["exclude_apps"]["column"]}) != 4:
+                problems.append("source %s: the package, the certificate, the hash and the app are four different "
+                                "columns" % sid)
+    elif "pair_columns" in entry:
+        problems.append('source %s: pair_columns is for kind "stalkerware" only' % sid)
     return problems
 
 

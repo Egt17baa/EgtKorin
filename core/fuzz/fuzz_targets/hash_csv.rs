@@ -1,9 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #![no_main]
-//! `parse_hash_csv_column` (Plan 5b Task 7c). The first byte picks the column, the rest is the text.
-use korin_core::hashset::parse_hash_csv_column;
+//! `parse_hash_csv_column` (Plan 5b Task 7c) and `parse_stalkerware_csv`. The first byte picks the
+//! column of the former, the rest is the text.
+use std::collections::HashSet;
+
+use korin_core::hashset::{
+    StalkerwareColumns, StalkerwareExclusions, package_certificate_value, parse_hash_csv_column,
+    parse_stalkerware_csv, stalkerware_excluded_values,
+};
 use libfuzzer_sys::fuzz_target;
+
+const TEST_CERTIFICATE: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Nothing of a row taken out comes out, nor the pair of one with a public test certificate.
+fn stalkerware(text: &str) {
+    let columns = StalkerwareColumns {
+        hash: "SHA256",
+        package: "Package Name",
+        certificate: "Certificate",
+        app: "App",
+    };
+    let set = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| (*n).to_owned())
+            .collect::<HashSet<_>>()
+    };
+    let exclusions = StalkerwareExclusions {
+        apps: &set(&["watch"]),
+        packages: &set(&["com.example.watch"]),
+        certificates: &set(&[TEST_CERTIFICATE]),
+    };
+    let rows = parse_stalkerware_csv(text, &columns, &exclusions);
+    let taken_out = stalkerware_excluded_values(text, &columns, &exclusions);
+    let (Ok(rows), Ok(taken_out)) = (&rows, &taken_out) else {
+        assert_eq!(rows.is_ok(), taken_out.is_ok());
+        return;
+    };
+    assert!(
+        rows.hashes
+            .iter()
+            .chain(&rows.pairs)
+            .all(|v| !taken_out.contains(v))
+    );
+    let lines = text.lines().count();
+    assert!(rows.hashes.len() + rows.skipped < lines);
+    assert!(rows.pairs.len() + rows.bad_pairs + rows.excluded_certificates < lines);
+    for package in ["com.example.test", "com.example.one", "com.example.five"] {
+        let test = package_certificate_value(package, TEST_CERTIFICATE).expect("a valid pair");
+        assert!(!rows.pairs.contains(&test));
+    }
+}
 
 const COLUMNS: [&str; 3] = ["SHA256", "a", "x"];
 
@@ -18,6 +66,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(rest) else {
         return;
     };
+    stalkerware(text);
     let column = COLUMNS[usize::from(pick) % COLUMNS.len()];
     let result = parse_hash_csv_column(text, column);
     // The column name must be in the text for the header to name it.

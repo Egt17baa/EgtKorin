@@ -483,6 +483,31 @@ pub struct StalkerwareRows {
     pub excluded_certificates: usize,
 }
 
+/// Every valid file hash and pair of the rows that [`parse_stalkerware_csv`] takes out by their app
+/// or their package, read apart from it: none of them may be in the finished list.
+pub fn stalkerware_excluded_values(
+    text: &str,
+    columns: &StalkerwareColumns,
+    exclusions: &StalkerwareExclusions,
+) -> Result<HashSet<Sha256>, CsvHashError> {
+    let csv = CsvRows::new(text)?;
+    let hash = column_index(&csv.names, columns.hash)?;
+    let package = column_index(&csv.names, columns.package)?;
+    let certificate = column_index(&csv.names, columns.certificate)?;
+    let app = column_index(&csv.names, columns.app)?;
+    let mut out = HashSet::new();
+    for fields in csv.fields().flatten() {
+        let get = |i: usize| fields.get(i).map_or("", String::as_str);
+        if exclusions.apps.contains(&get(app).to_ascii_lowercase())
+            || exclusions.packages.contains(get(package))
+        {
+            out.extend(parse_hex64(get(hash)));
+            out.extend(package_certificate_value(get(package), get(certificate)));
+        }
+    }
+    Ok(out)
+}
+
 /// Reads the rows of a stalkerware source: each gives its file hash and, with a package and a
 /// certificate, their pair. A row gives neither if its app or its package is excluded, or if its
 /// hash or its pair is also that of such a row: taking out wins over the order and over any other

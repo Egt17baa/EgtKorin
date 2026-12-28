@@ -11,8 +11,9 @@
 use korin_core::check::kps1_from_psl_dat;
 use korin_core::filter::{DomainSet, MatchKind, www_pair};
 use korin_core::hashset::{
-    EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_csv_excluding,
-    parse_hash_lines, sha256_reader,
+    EMPTY_SHA256, HashSet256, Sha256, StalkerwareColumns, StalkerwareExclusions,
+    parse_hash_csv_column, parse_hash_csv_excluding, parse_hash_lines, parse_stalkerware_csv,
+    sha256_reader, stalkerware_excluded_values,
 };
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
@@ -174,6 +175,9 @@ pub struct BuildOutput {
     /// source has a growth alarm, and `whole <kind> entries=<n>[ only=<id>:<n>,...| from=<id>,...]` per kind with a source and a known
     /// last whole day ([`WholeKind`]). Totals and ids only, never a domain.
     pub holds: Vec<String>,
+    /// When the `stalkerware` list is built: `stalkerware files=<n> pairs=<m>
+    /// excluded_certificates=<k>` and `stalkerware_in_hashes <n>` ([`stalkerware_lines`]).
+    pub stalkerware: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
     /// attribution, or that it is pending (plan 5c Task FP-2).
     pub popularity: Vec<String>,
@@ -240,6 +244,8 @@ struct BuildArgs {
     /// `--dump-entries <dir>` (plan 5c Task FP-4): the final entries of the danger kinds, of
     /// `shorteners` and of `hosting`, for the exit gate; never inside `--out`.
     dump_entries: Option<PathBuf>,
+    /// `--public-test-certificates <file>`: required with a source of kind `stalkerware`.
+    test_certificates: Option<PathBuf>,
 }
 
 /// The reasons `--hold` takes (plan 5c Task FP-3). The build adds `alarm`,
@@ -364,7 +370,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 32] = [
+    const NAMES: [&str; 33] = [
         "--sources",
         "--downloads",
         "--own",
@@ -397,8 +403,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--previous-counts",
         "--dump-entries",
         "--ads-trackers-exceptions",
+        "--public-test-certificates",
     ];
-    let mut vals: [Option<&str>; 32] = [None; 32];
+    let mut vals: [Option<&str>; 33] = [None; 33];
     let mut holds: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut pending = false;
@@ -556,6 +563,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         fp_report: vals[28].map(PathBuf::from),
         previous_counts: vals[29].map(PathBuf::from),
         dump_entries: vals[30].map(PathBuf::from),
+        test_certificates: vals[32].map(PathBuf::from),
     })
 }
 
@@ -792,6 +800,8 @@ struct SourceSpec {
     fp_alarm: Option<FpAlarm>,
     /// `exclude_apps` (plan 5c Task FP-3): a `hashes-csv` source.
     exclude_apps: Option<ExcludeApps>,
+    /// `pair_columns`: a source of kind `stalkerware`, and only it.
+    pair_columns: Option<PairColumns>,
     /// `max_entry_age_days`: a `suricata-et` source only, at most
     /// [`formats::ET_MAX_ENTRY_AGE_DAYS`]; it can only shorten the 18-month window.
     max_entry_age_days: Option<u64>,
@@ -824,6 +834,14 @@ struct ExcludeApps {
     names_also: Vec<String>,
 }
 
+/// `pair_columns`: the columns whose values make, together and from the same row, the value of a
+/// package and one of its certificates ([`korin_core::hashset::package_certificate_value`]).
+#[derive(Debug, Clone, PartialEq)]
+struct PairColumns {
+    package: String,
+    certificate: String,
+}
+
 /// What rule 6 reads of a danger source (`docs/formats.md`, «Naturaleza de la fuente»).
 #[derive(Debug)]
 struct Trust {
@@ -836,7 +854,7 @@ struct Trust {
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 23] = [
+const SOURCE_FIELDS: [&str; 24] = [
     "id",
     "kind",
     "format",
@@ -860,6 +878,7 @@ const SOURCE_FIELDS: [&str; 23] = [
     "growth_alarm",
     "fp_alarm",
     "exclude_apps",
+    "pair_columns",
 ];
 
 /// The fields of `c02b_basis` (amendment 70: no `count` or `marks`).
@@ -965,6 +984,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "growth_alarm",
             "fp_alarm",
             "exclude_apps",
+            "pair_columns",
         ],
         &what,
     )?;
@@ -994,10 +1014,13 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "crux-csv" => SourceFormat::CruxCsv,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
-    if role == Role::Publish(ListKind::Stalkerware) {
-        return Err(format!("{what}: no source of kind \"stalkerware\" yet"));
+    let is_stalkerware = role == Role::Publish(ListKind::Stalkerware);
+    if is_stalkerware && format != SourceFormat::HashesCsv {
+        return Err(format!(
+            "{what}: kind \"stalkerware\" requires format \"hashes-csv\""
+        ));
     }
-    if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
+    if !is_stalkerware && (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
         return Err(format!(
             "{what}: kind \"hashes\" requires format \"hashes\", \"hashes-csv\" or \"hashes-text\" and vice versa"
         ));
@@ -1113,6 +1136,13 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let trust = parse_trust(obj, role, id, &what)?;
     let (growth, fp_alarm) = parse_alarms(obj, role, &what)?;
     let exclude_apps = parse_exclude_apps(obj, format, column.as_deref(), &what)?;
+    let pair_columns = parse_pair_columns(
+        obj,
+        is_stalkerware,
+        column.as_deref(),
+        exclude_apps.as_ref(),
+        &what,
+    )?;
     let max_entry_age_days = parse_max_entry_age(obj, format, &what)?;
 
     Ok(SourceSpec {
@@ -1131,6 +1161,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         growth,
         fp_alarm,
         exclude_apps,
+        pair_columns,
         max_entry_age_days,
     })
 }
@@ -1163,8 +1194,8 @@ fn parse_max_entry_age(
 }
 
 /// `growth_alarm` and `fp_alarm` (plan 5c Task FP-3).
-/// `growth_alarm` is for group (c) (`ads`, `trackers`, `shorteners`), `hosting` and the danger
-/// kinds; `fp_alarm` for the danger kinds only.
+/// `growth_alarm` is for group (c) (`ads`, `trackers`, `shorteners`), `hosting`, `stalkerware` and the
+/// danger kinds; `fp_alarm` for the danger kinds only.
 fn parse_alarms(
     obj: &Map<String, Value>,
     role: Role,
@@ -1177,9 +1208,14 @@ fn parse_alarms(
     let growth = match obj.get("growth_alarm") {
         None => None,
         Some(v) => {
-            if !kind.is_some_and(|k| is_danger(k) || is_group_c(k) || k == ListKind::Hosting) {
+            if !kind.is_some_and(|k| {
+                is_danger(k)
+                    || is_group_c(k)
+                    || matches!(k, ListKind::Hosting | ListKind::Stalkerware)
+            }) {
                 return Err(format!(
-                    "{what}: growth_alarm is for group (c) (ads, trackers, shorteners), hosting and the danger kinds"
+                    "{what}: growth_alarm is for group (c) (ads, trackers, shorteners), hosting, stalkerware and \
+                     the danger kinds"
                 ));
             }
             let w = format!("{what}: growth_alarm");
@@ -1300,6 +1336,55 @@ fn parse_exclude_apps(
         names_also.push(n.to_owned());
     }
     Ok(Some(ExcludeApps { column, names_also }))
+}
+
+/// `pair_columns`: an object with exactly `package` and `certificate`, two columns that are neither
+/// each other, nor the hash one, nor the app one. Required for kind `stalkerware`, with
+/// `exclude_apps`, and refused in any other: a pair is no file of malware.
+fn parse_pair_columns(
+    obj: &Map<String, Value>,
+    is_stalkerware: bool,
+    hash_column: Option<&str>,
+    exclude_apps: Option<&ExcludeApps>,
+    what: &str,
+) -> Result<Option<PairColumns>, String> {
+    let w = format!("{what}: pair_columns");
+    let v = match (obj.get("pair_columns"), is_stalkerware) {
+        (None, false) => return Ok(None),
+        (Some(_), false) => return Err(format!("{w} is for kind \"stalkerware\" only")),
+        (None, true) => return Err(format!("{what}: kind \"stalkerware\" needs pair_columns")),
+        (Some(v), true) => v,
+    };
+    let Some(apps) = exclude_apps else {
+        return Err(format!("{what}: kind \"stalkerware\" needs exclude_apps"));
+    };
+    let p = v.as_object().ok_or(format!("{w} must be an object"))?;
+    check_fields(p, &["package", "certificate"], &[], &w)?;
+    let column = |key: &str| match p.get(key) {
+        Some(Value::String(c))
+            if !c.is_empty() && c.len() <= COLUMN_MAX_BYTES && !c.chars().any(char::is_control) =>
+        {
+            Ok(c.clone())
+        }
+        _ => Err(format!(
+            "{w}: {key} must be a non-empty string of at most {COLUMN_MAX_BYTES} bytes without control characters"
+        )),
+    };
+    let (package, certificate) = (column("package")?, column("certificate")?);
+    let names: HashSet<&str> = [&package, &certificate, &apps.column]
+        .into_iter()
+        .map(String::as_str)
+        .chain(hash_column)
+        .collect();
+    if names.len() != 4 {
+        return Err(format!(
+            "{w}: the package, the certificate, the hash and the app are four different columns"
+        ));
+    }
+    Ok(Some(PairColumns {
+        package,
+        certificate,
+    }))
 }
 
 /// `confidence`, `copies` and `c02b_basis` (plan 5c Task FP-2;
@@ -1623,6 +1708,36 @@ fn read_hashes_allow(path: &Path) -> Result<HashSet<Sha256>, BuildError> {
     Ok(out)
 }
 
+/// Parses `--public-test-certificates`: the SHA-1 of a certificate per line, in 40 lowercase hex
+/// digits, `#` starts a comment. It is the project's own file: a line that is anything else, or no
+/// line at all, is an error.
+fn read_test_certificates(path: &Path) -> Result<HashSet<String>, BuildError> {
+    let text = read_text(path, LOCAL_MAX_BYTES)?;
+    let mut out = HashSet::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        let is_sha1 = line.len() == 40
+            && line
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if is_sha1 {
+            out.insert(line.to_owned());
+        } else if !line.is_empty() {
+            return Err(input(format!(
+                "--public-test-certificates {}: expected one lowercase SHA-1 per line",
+                path.display()
+            )));
+        }
+    }
+    if out.is_empty() {
+        return Err(input(format!(
+            "--public-test-certificates {}: no certificate",
+            path.display()
+        )));
+    }
+    Ok(out)
+}
+
 /// Accumulated input of one list kind.
 #[derive(Default)]
 struct KindInput {
@@ -1634,6 +1749,8 @@ struct KindInput {
     /// preferred to a source's entry of the same name.
     own: Vec<(String, MatchKind)>,
     hashes: Vec<Sha256>,
+    /// The package and certificate pairs of kind `stalkerware`, whose `hashes` are only of files.
+    pairs: Vec<Sha256>,
     /// The part of `hashes`, or of `domains`, that each upstream source gave, by source id.
     spans: Vec<(String, std::ops::Range<usize>)>,
     /// The KPS1 bytes of kind `psl`.
@@ -1722,6 +1839,10 @@ struct Collected {
     reports: Vec<SourceReport>,
     /// Rows of an `exclude_apps` source dropped, per source and app (as the rows write it).
     excluded_apps: BTreeMap<String, BTreeMap<String, usize>>,
+    /// The values of the rows a `stalkerware` source has of excluded apps: none may be published.
+    taken_out: HashSet<Sha256>,
+    /// Rows of `stalkerware` that gave no pair because of their certificate.
+    excluded_certificates: usize,
 }
 
 /// The names of `exclude_apps` (plan 5c Task FP-3): `<downloads>/<id>.apps` (one name per line,
@@ -1733,7 +1854,22 @@ fn read_exclude_apps(
     apps: &ExcludeApps,
     downloads: &Path,
 ) -> Result<HashSet<String>, BuildError> {
-    let path = downloads.join(format!("{id}.apps"));
+    let names = read_excluded_names(id, "apps", downloads)?;
+    Ok(names
+        .iter()
+        .chain(&apps.names_also)
+        .map(|n| n.trim().to_ascii_lowercase())
+        .collect())
+}
+
+/// The lines of `<downloads>/<id>.<what>`, trimmed: the `apps` or the `packages` that the fetch read
+/// from `names_from`.
+fn read_excluded_names(
+    id: &str,
+    what: &str,
+    downloads: &Path,
+) -> Result<HashSet<String>, BuildError> {
+    let path = downloads.join(format!("{id}.{what}"));
     let unreadable = |why: String| {
         BuildError::Safety(format!(
             "source {id}: exclude_apps names {}: {why}: nothing is built with this source unless \
@@ -1744,23 +1880,78 @@ fn read_exclude_apps(
     let bytes =
         read_capped(&path, LOCAL_MAX_BYTES).map_err(|e| unreadable(e.message().to_owned()))?;
     let text = String::from_utf8(bytes).map_err(|_| unreadable("not UTF-8".into()))?;
-    let from_file: HashSet<String> = text
+    let names: HashSet<String> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(str::to_ascii_lowercase)
+        .map(str::to_owned)
         .collect();
-    if from_file.is_empty() {
+    if names.is_empty() {
         return Err(unreadable("no name".into()));
     }
-    Ok(from_file
-        .into_iter()
-        .chain(
-            apps.names_also
-                .iter()
-                .map(|n| n.trim().to_ascii_lowercase()),
-        )
-        .collect())
+    Ok(names)
+}
+
+/// What [`read_stalkerware`] read of one source.
+struct StalkerwareSource {
+    rows: korin_core::hashset::StalkerwareRows,
+    /// Rows that gave a file hash.
+    files: usize,
+    taken_out: HashSet<Sha256>,
+}
+
+/// Reads a source of kind `stalkerware` without the apps, packages and certificates it must not
+/// have. As with rows that are not valid, too many certificates that make no pair are a change of
+/// format.
+fn read_stalkerware(
+    s: &SourceSpec,
+    text: &str,
+    downloads: &Path,
+    certificates: &HashSet<String>,
+    max_skipped: f64,
+) -> Result<StalkerwareSource, BuildError> {
+    let (Some(hash), Some(pair), Some(apps)) = (&s.column, &s.pair_columns, &s.exclude_apps) else {
+        return Err(input(format!(
+            "source {}: a stalkerware source without its columns",
+            s.id
+        )));
+    };
+    let names = read_exclude_apps(&s.id, apps, downloads)?;
+    let packages = read_excluded_names(&s.id, "packages", downloads)?;
+    let columns = StalkerwareColumns {
+        hash,
+        package: &pair.package,
+        certificate: &pair.certificate,
+        app: &apps.column,
+    };
+    let exclusions = StalkerwareExclusions {
+        apps: &names,
+        packages: &packages,
+        certificates,
+    };
+    let bad = |e| {
+        BuildError::Safety(format!(
+            "source {}: {e} (column {hash:?}, {:?}, {:?} or {:?})",
+            s.id, pair.package, pair.certificate, apps.column
+        ))
+    };
+    let mut rows = parse_stalkerware_csv(text, &columns, &exclusions).map_err(bad)?;
+    let taken_out = stalkerware_excluded_values(text, &columns, &exclusions).map_err(bad)?;
+    let signed = rows.pairs.len() + rows.bad_pairs;
+    if over_share(rows.bad_pairs, signed, max_skipped) {
+        return Err(BuildError::Safety(format!(
+            "source {}: {} of {signed} certificates make no pair: format change upstream?",
+            s.id, rows.bad_pairs
+        )));
+    }
+    let read = rows.hashes.len();
+    rows.hashes.retain(|h| *h != EMPTY_SHA256);
+    rows.skipped += read - rows.hashes.len();
+    Ok(StalkerwareSource {
+        files: rows.hashes.len(),
+        rows,
+        taken_out,
+    })
 }
 
 /// Reads every source not `held` and the project's own lists. `reading` is left with the id of the
@@ -1774,9 +1965,12 @@ fn collect_inputs(
     bounds: SourceBounds,
     held: &BTreeMap<String, &'static str>,
     today: &str,
+    test_certificates: &HashSet<String>,
     reading: &mut String,
 ) -> Result<Collected, BuildError> {
     let mut excluded_apps = BTreeMap::new();
+    let mut taken_out = HashSet::new();
+    let mut excluded_certificates = 0;
     // Domains of every source named in some `exclude`, read once.
     let mut excluded: HashMap<&str, Vec<(String, MatchKind)>> = HashMap::new();
     for s in &sources.sources {
@@ -1806,7 +2000,30 @@ fn collect_inputs(
         // Well-formed items a reader's policy left out: reported, never in the skipped ratio
         // (`suricata-et`).
         let mut filtered = None;
+        // CI audit M7: most lines rejected is a format change upstream, not
+        // a smaller source (a mixed source sets its own bound).
+        let (max_skipped, bound_name) = match s.max_skipped_ratio {
+            Some(r) => (r, "its max_skipped_ratio"),
+            None => (bounds.max_skipped_ratio, "--max-skipped-ratio"),
+        };
+        // The lines that gave an entry, when they are not as many as the entries.
+        let mut good_lines = None;
+        // Certificates that made no pair: counted with the lines skipped, of which they are none.
+        let mut bad_pairs = 0;
         let (valid, skipped) = match s.format {
+            SourceFormat::HashesCsv if kind == ListKind::Stalkerware => {
+                let r = read_stalkerware(s, &text, downloads, test_certificates, max_skipped)?;
+                good_lines = Some(r.files);
+                bad_pairs = r.rows.bad_pairs;
+                excluded_apps.insert(s.id.clone(), r.rows.excluded);
+                excluded_certificates += r.rows.excluded_certificates;
+                taken_out.extend(r.taken_out);
+                let entries = r.rows.hashes.len() + r.rows.pairs.len();
+                acc.skipped += r.rows.skipped + bad_pairs;
+                acc.hashes.extend(r.rows.hashes);
+                acc.pairs.extend(r.rows.pairs);
+                (entries, r.rows.skipped)
+            }
             SourceFormat::Domains(_) | SourceFormat::EchapWebsites | SourceFormat::SuricataEt => {
                 let (r, f) = s
                     .format
@@ -1912,17 +2129,11 @@ fn collect_inputs(
                 s.id
             )));
         }
-        // CI audit M7: most lines rejected is a format change upstream, not
-        // a smaller source (a mixed source sets its own bound).
-        let (max_skipped, bound_name) = match s.max_skipped_ratio {
-            Some(r) => (r, "its max_skipped_ratio"),
-            None => (bounds.max_skipped_ratio, "--max-skipped-ratio"),
-        };
-        if over_share(skipped, valid + skipped, max_skipped) {
+        let lines = good_lines.unwrap_or(valid) + skipped;
+        if over_share(skipped, lines, max_skipped) {
             return Err(BuildError::Safety(format!(
-                "source {}: {skipped} of {} lines skipped (above {bound_name} {max_skipped}): format change upstream?",
+                "source {}: {skipped} of {lines} lines skipped (above {bound_name} {max_skipped}): format change upstream?",
                 s.id,
-                valid + skipped,
             )));
         }
         acc.sources.push(SourceInfo {
@@ -1934,7 +2145,7 @@ fn collect_inputs(
         reports.push(SourceReport {
             id: s.id.clone(),
             entries: valid,
-            skipped,
+            skipped: skipped + bad_pairs,
             filtered,
         });
     }
@@ -1946,7 +2157,7 @@ fn collect_inputs(
     // files (`--own <kind>=<file>`).
     for kind in KINDS
         .into_iter()
-        .filter(|k| *k != ListKind::Hashes && !k.is_caution())
+        .filter(|k| !matches!(k, ListKind::Hashes | ListKind::Stalkerware) && !k.is_caution())
     {
         let file = format!("{}.txt", kind_name(kind));
         let path = own.join(&file);
@@ -2000,10 +2211,17 @@ fn collect_inputs(
         });
         acc.source_ids.push(None);
     }
+    // What one source takes out, no other brings back.
+    if let Some(acc) = by_kind.get_mut(&ListKind::Stalkerware) {
+        acc.hashes.retain(|h| !taken_out.contains(h));
+        acc.pairs.retain(|p| !taken_out.contains(p));
+    }
     Ok(Collected {
         by_kind,
         reports,
         excluded_apps,
+        taken_out,
+        excluded_certificates,
     })
 }
 
@@ -2859,6 +3077,58 @@ fn check_danger_lists(
     )))
 }
 
+/// Asks the compiled `stalkerware` list, read back from the bytes to be written, for every value of
+/// the rows of excluded apps. One of them there is a mistake of this program, not of the day's data,
+/// so the build fails. The error has a count, never a name.
+fn check_stalkerware_list(built: &[Built], taken_out: &HashSet<Sha256>) -> Result<(), BuildError> {
+    let Some(b) = built.iter().find(|b| b.entry.kind == ListKind::Stalkerware) else {
+        return Ok(());
+    };
+    let set = read_hash_set(b)?;
+    let hits = taken_out.iter().filter(|v| set.contains(v)).count();
+    if hits == 0 {
+        return Ok(());
+    }
+    Err(BuildError::Safety(format!(
+        "stalkerware_excluded_app: {hits} values of excluded apps are entries of the compiled list; \
+         nothing is published"
+    )))
+}
+
+fn read_hash_set(b: &Built) -> Result<HashSet256, BuildError> {
+    HashSet256::from_bytes(&b.bytes).map_err(|e| input_err(b.entry.kind, &e.to_string()))
+}
+
+/// The report's lines of the `stalkerware` list: its file hashes, its pairs and the rows that gave
+/// no pair because of their certificate, and how many of those files are in `hashes` too.
+fn stalkerware_lines(
+    built: &[Built],
+    files: &HashSet<Sha256>,
+    excluded_certificates: usize,
+) -> Result<Vec<String>, BuildError> {
+    let list = |kind| built.iter().find(|b| b.entry.kind == kind);
+    let Some(b) = list(ListKind::Stalkerware) else {
+        return Ok(Vec::new());
+    };
+    let set = read_hash_set(b)?;
+    let files: Vec<&Sha256> = files.iter().filter(|h| set.contains(h)).collect();
+    let in_hashes = match list(ListKind::Hashes) {
+        Some(hashes) => {
+            let hashes = read_hash_set(hashes)?;
+            files.iter().filter(|h| hashes.contains(h)).count()
+        }
+        None => 0,
+    };
+    Ok(vec![
+        format!(
+            "stalkerware files={} pairs={} excluded_certificates={excluded_certificates}",
+            files.len(),
+            set.len() - files.len()
+        ),
+        format!("stalkerware_in_hashes {in_hashes}"),
+    ])
+}
+
 // ---------------------------------------------------------------------------
 // Build
 // ---------------------------------------------------------------------------
@@ -2939,8 +3209,8 @@ fn finish(
             .to_bytes()
             .map_err(|e| input_err(kind, &e.to_string()))?;
         (bytes, set.len(), input.skipped, 0, "kfl")
-    } else if kind == ListKind::Hashes {
-        let mut unique: HashSet<Sha256> = input.hashes.into_iter().collect();
+    } else if matches!(kind, ListKind::Hashes | ListKind::Stalkerware) {
+        let mut unique: HashSet<Sha256> = input.hashes.into_iter().chain(input.pairs).collect();
         let before = unique.len();
         unique.retain(|h| !allowed.contains(h));
         removed_allowed = before - unique.len();
@@ -3050,11 +3320,12 @@ fn reuse_previous(
 /// deterministic, so an unchanged list gets the same bytes and name anyway.
 fn load_previous_files(prev: &Manifest, dir: &Path) -> HashMap<ListKind, Vec<u8>> {
     let mut out = HashMap::new();
-    for l in prev
-        .lists
-        .iter()
-        .filter(|l| !matches!(l.kind, ListKind::Hashes | ListKind::Psl))
-    {
+    for l in prev.lists.iter().filter(|l| {
+        !matches!(
+            l.kind,
+            ListKind::Hashes | ListKind::Psl | ListKind::Stalkerware
+        )
+    }) {
         let id = kind_name(l.kind);
         let want = format!("{id}-{}.kfl", l.sha256.get(..16).unwrap_or_default());
         let why = if l.id != id || l.file != want || l.sha256.len() != 64 {
@@ -3269,6 +3540,15 @@ pub fn fuzz_parsers(data: &[u8]) {
                 s.id
             );
             assert!(s.exclude.is_empty() || s.format.is_domains(), "{}", s.id);
+            // Pairs only with kind `stalkerware`, which never goes without what takes apps out.
+            let is_stalkerware = s.role == Role::Publish(ListKind::Stalkerware);
+            assert_eq!(is_stalkerware, s.pair_columns.is_some(), "{}", s.id);
+            assert!(
+                !is_stalkerware
+                    || (s.format == SourceFormat::HashesCsv
+                        && s.column.is_some()
+                        && s.exclude_apps.is_some())
+            );
             // Only hosts, domains and adblock are subtracted (plan 5c Task 12).
             assert!(s.role != Role::Exclude || s.format.list_format().is_some());
             for ex in &s.exclude {
@@ -4039,6 +4319,19 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             "the popularity list's source is held today and rule 5 is never left out",
         ));
     }
+    let has_stalkerware = sources
+        .sources
+        .iter()
+        .any(|s| s.role == Role::Publish(ListKind::Stalkerware));
+    let test_certificates = match &a.test_certificates {
+        Some(p) => read_test_certificates(p)?,
+        None if has_stalkerware => {
+            return Err(usage(
+                "a source of kind \"stalkerware\" needs --public-test-certificates".into(),
+            ));
+        }
+        None => HashSet::new(),
+    };
     // A hold names a published source of this file.
     for id in a.holds.keys() {
         if !sources
@@ -4128,6 +4421,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         by_kind: mut inputs,
         reports: source_reports,
         excluded_apps,
+        taken_out,
+        excluded_certificates,
     } = loop {
         let mut reading = String::new();
         let read = collect_inputs(
@@ -4138,6 +4433,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             a.bounds,
             &holds,
             a.generated_at.get(..10).unwrap_or_default(),
+            &test_certificates,
             &mut reading,
         );
         let (id, reason, why) = match read {
@@ -4234,6 +4530,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         _ => HashMap::new(),
     };
 
+    let stalkerware_files: HashSet<Sha256> = inputs
+        .get(&ListKind::Stalkerware)
+        .map(|i| i.hashes.iter().copied().collect())
+        .unwrap_or_default();
     let mut built = Vec::new();
     hold_lines_head.extend(holds.keys().map(|id| format!("held {id}")));
     // Review of FP-3, I-1: a held source's baseline for the next run is its previous count, never
@@ -4498,6 +4798,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         )?);
     }
     check_danger_lists(&built, &suffixes_read, &platforms)?;
+    check_stalkerware_list(&built, &taken_out)?;
+    let stalkerware = stalkerware_lines(&built, &stalkerware_files, excluded_certificates)?;
     if let Some(prev) = &previous {
         check_previous(
             prev,
@@ -4547,6 +4849,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         sources: source_reports,
         fp: fp_run.reports,
         holds: hold_lines,
+        stalkerware,
         popularity: fp_run.popularity,
         retirada,
         publishable: !matches!(a.popularity, PopularityArg::Pending),
@@ -4654,6 +4957,40 @@ mod tests {
         )
         .unwrap()
         .unwrap()
+    }
+
+    /// The rules that keep a watched-over app out run before this one: here the list is made by hand.
+    #[test]
+    fn excluded_app_inside_the_finished_list_stops_everything() {
+        let (kept, taken) = ([1; 32], [2; 32]);
+        let input = KindInput {
+            hashes: vec![kept],
+            pairs: vec![taken],
+            ..KindInput::default()
+        };
+        let none = HashSet::new();
+        let list = finish(
+            ListKind::Stalkerware,
+            input,
+            &HashSet::new(),
+            &HashSet::new(),
+            None,
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let lists = [list];
+        assert!(check_stalkerware_list(&lists, &none).is_ok());
+        assert!(check_stalkerware_list(&lists, &HashSet::from([[3; 32]])).is_ok());
+        let err = check_stalkerware_list(&lists, &HashSet::from([taken, [3; 32]])).unwrap_err();
+        assert!(matches!(err, BuildError::Safety(_)));
+        assert!(
+            err.message()
+                .starts_with("stalkerware_excluded_app: 1 values"),
+            "{}",
+            err.message()
+        );
     }
 
     fn compiled_psl() -> Built {
@@ -4975,7 +5312,12 @@ mod tests {
         ] {
             assert!(formats.contains(&format), "no seed with {format:?}");
         }
-        for kind in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
+        for kind in [
+            ListKind::Shorteners,
+            ListKind::Hosting,
+            ListKind::Psl,
+            ListKind::Stalkerware,
+        ] {
             assert!(
                 kinds.contains(&Role::Publish(kind)),
                 "no seed with {kind:?}"

@@ -6496,3 +6496,305 @@ fn manifest_check_takes_incomplete_kinds_it_knows_only() {
         assert!(said.contains(want), "{bad}: {said}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Kind `stalkerware`
+// ---------------------------------------------------------------------------
+
+const CERT: &str = "9ba9a0d0cbbc7be91ad484176ed38f58d8a339e0";
+const OTHER_CERT: &str = "90097a76c62a20394a45646b996233d16e79e295";
+/// A made-up certificate that the fixture's file of public test ones has.
+const TEST_CERT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// The SHA-256 text of the made-up file number `n`.
+fn file(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn stalkerware_row(n: u8, package: &str, cert: &str, app: &str) -> String {
+    format!("{},{package},{},1,{app}\n", file(n), cert.to_uppercase())
+}
+
+/// A `stalkerware` source `spy` of those rows, with the apps and packages that are taken out and
+/// the project's file of public test certificates.
+fn stalkerware_source(f: &mut BuildFixture, rows: &str) {
+    let csv = format!("SHA256,Package Name,Certificate,Version,App\n{rows}");
+    f.source("spy", "stalkerware", "hashes-csv", &csv)
+        .edit("spy", |s| {
+            s["column"] = "SHA256".into();
+            s["pair_columns"] =
+                serde_json::json!({"package": "Package Name", "certificate": "Certificate"});
+            s["exclude_apps"] = serde_json::json!({
+                "column": "App",
+                "names_from": "https://lists.example/watchware.yaml",
+                "names_also": ["Family Locator"]
+            });
+        });
+    let downloads = f.dir.join("downloads");
+    std::fs::write(downloads.join("spy.apps"), "Watch\nWatch Alias\n").unwrap();
+    std::fs::write(downloads.join("spy.packages"), "com.example.watch\n").unwrap();
+    std::fs::write(
+        f.dir.join("test-certificates.txt"),
+        format!("# made up\n{TEST_CERT}  # test key\n"),
+    )
+    .unwrap();
+}
+
+/// Runs a build with the fixture's file of public test certificates.
+fn run_stalkerware(f: &BuildFixture, extra: &[&str]) -> std::process::Output {
+    let certificates = f.dir.join("test-certificates.txt");
+    let mut args = vec!["--public-test-certificates", certificates.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    f.run(&args)
+}
+
+/// Two apps with their pairs, one with a public test certificate and one without any.
+fn spy_rows() -> String {
+    [
+        stalkerware_row(1, "com.example.one", CERT, "One"),
+        stalkerware_row(2, "com.example.two", OTHER_CERT, "Two"),
+        stalkerware_row(3, "com.example.test", TEST_CERT, "Three"),
+        stalkerware_row(4, "com.example.four", "", "Four"),
+    ]
+    .concat()
+}
+
+fn khs_hashes(bytes: &[u8]) -> Vec<String> {
+    let (header, body) = bytes.split_at(12);
+    assert_eq!(&header[..4], b"KHS1");
+    body.chunks(32).map(hex::encode).collect()
+}
+
+fn pair_hex(package: &str, cert: &str) -> String {
+    hex::encode(korin_core::hashset::package_certificate_value(package, cert).unwrap())
+}
+
+#[test]
+fn stalkerware_list_holds_files_and_pairs() {
+    let mut f = BuildFixture::new("spy-list");
+    let watchware = [
+        stalkerware_row(0x11, "com.example.w1", CERT, "WATCH"),
+        stalkerware_row(0x12, "com.example.w2", CERT, "watch alias"),
+        stalkerware_row(0x13, "com.example.watch", OTHER_CERT, "Someone"),
+        stalkerware_row(0x14, "com.example.w4", CERT, "Family Locator"),
+        // The same file and the same pair as one of the above, under other names.
+        stalkerware_row(0x11, "com.example.w5", CERT, "Fifth"),
+        stalkerware_row(0x16, "com.example.w4", CERT, "Sixth"),
+    ];
+    stalkerware_source(&mut f, &format!("{}{}", watchware.concat(), spy_rows()));
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let out = assert_ok(&run_stalkerware(
+        &f,
+        &["--fp-report", report.to_str().unwrap()],
+    ));
+    let mut want = vec![
+        file(1),
+        file(2),
+        file(3),
+        file(4),
+        pair_hex("com.example.one", CERT),
+        pair_hex("com.example.two", OTHER_CERT),
+    ];
+    want.sort();
+    assert_eq!(khs_hashes(&f.list_bytes("stalkerware")), want);
+    let m = f.manifest();
+    let [entry] = &m.lists[..] else {
+        panic!("{m:?}");
+    };
+    assert_eq!(
+        entry.file,
+        format!("stalkerware-{}.khs", &entry.sha256[..16])
+    );
+    assert_eq!(entry.sources.len(), 1);
+    assert!(
+        out.contains(
+            "\nstalkerware files=4 pairs=2 excluded_certificates=1\nstalkerware_in_hashes 0\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("\nsource spy entries=6 skipped=0\n"), "{out}");
+    assert!(
+        out.contains("\nwhole stalkerware entries=6 from=spy\n"),
+        "{out}"
+    );
+    // Which apps were taken out is only in the local report.
+    for name in ["WATCH", "Fifth", "com.example"] {
+        assert!(!out.contains(name), "{out}");
+    }
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        tsv.contains("\nspy\tFamily Locator\t1\nspy\tFifth\t1\n"),
+        "{tsv}"
+    );
+    // What the build writes, the check before signing takes.
+    let check = korin()
+        .args(["manifest", "check"])
+        .arg(f.out().join("manifest.json"))
+        .args(["--max-future-hours", "999999"])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
+/// Changes the fixture's `spy` source, builds and gives the exit code and stderr.
+fn stalkerware_edited(edit: impl FnOnce(&mut serde_json::Value)) -> (Option<i32>, String) {
+    let mut f = BuildFixture::new(std::thread::current().name().unwrap());
+    stalkerware_source(&mut f, &spy_rows());
+    f.edit("spy", edit);
+    let res = run_stalkerware(&f, &[]);
+    (res.status.code(), stderr_of(&res))
+}
+
+fn remove(key: &'static str) -> impl FnOnce(&mut serde_json::Value) {
+    move |s| {
+        s.as_object_mut().unwrap().remove(key).unwrap();
+    }
+}
+
+#[test]
+fn stalkerware_pair_columns_are_required_and_only_there() {
+    let (code, err) = stalkerware_edited(remove("pair_columns"));
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("needs pair_columns"), "{err}");
+    for other in ["hashes", "ads"] {
+        let (code, err) = stalkerware_edited(|s| s["kind"] = other.into());
+        assert_eq!(code, Some(1), "{other}: {err}");
+    }
+    let (_, err) = stalkerware_edited(|s| s["kind"] = "hashes".into());
+    assert!(err.contains("is for kind \"stalkerware\" only"), "{err}");
+    for bad in [
+        serde_json::json!(null),
+        serde_json::json!({"package": "P"}),
+        serde_json::json!({"package": "P", "certificate": "C", "app": "A"}),
+        serde_json::json!({"package": "", "certificate": "C"}),
+        serde_json::json!({"package": "P", "certificate": 1}),
+        // Four different columns.
+        serde_json::json!({"package": "P", "certificate": "P"}),
+        serde_json::json!({"package": "SHA256", "certificate": "C"}),
+        serde_json::json!({"package": "P", "certificate": "App"}),
+    ] {
+        let (code, err) = stalkerware_edited(|s| s["pair_columns"] = bad.clone());
+        assert_eq!(code, Some(1), "{bad}: {err}");
+        assert!(err.contains("pair_columns"), "{bad}: {err}");
+    }
+    // Only the CSV format has columns.
+    for format in ["hashes", "hashes-text", "domains"] {
+        let (code, err) = stalkerware_edited(|s| s["format"] = format.into());
+        assert_eq!(code, Some(1), "{format}: {err}");
+        assert!(err.contains("requires format \"hashes-csv\""), "{err}");
+    }
+}
+
+#[test]
+fn stalkerware_needs_exclude_apps() {
+    let (code, err) = stalkerware_edited(remove("exclude_apps"));
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("needs exclude_apps"), "{err}");
+}
+
+/// The file of public test certificates is the project's own, not a download.
+#[test]
+fn stalkerware_without_test_certificates_file_is_an_error() {
+    let mut f = BuildFixture::new("spy-certificates");
+    stalkerware_source(&mut f, &spy_rows());
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("needs --public-test-certificates"),
+        "{res:?}"
+    );
+    let path = f.dir.join("test-certificates.txt");
+    for bad in ["", "# only a comment\n", "61ED\n", &CERT.to_uppercase()] {
+        std::fs::write(&path, bad).unwrap();
+        let res = run_stalkerware(&f, &[]);
+        assert_eq!(res.status.code(), Some(1), "{bad:?}: {res:?}");
+        assert!(out_is_empty(&f), "{bad:?}");
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(run_stalkerware(&f, &[]).status.code(), Some(1));
+}
+
+#[test]
+fn stalkerware_never_enters_hashes_nor_a_filter_kind() {
+    let mut f = stable_fixture("spy-apart");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let (m, dir) = publish_first(&f, &assert_ok(&f.run(&[])));
+    let before = f.manifest();
+    stalkerware_source(&mut f, &spy_rows());
+    let certificates = f.dir.join("test-certificates.txt");
+    let out2 = f.dir.join("out2");
+    let res = f.run_into(
+        &out2,
+        &[
+            "--generated-at",
+            GEN_AT_NEXT,
+            "--previous",
+            m.to_str().unwrap(),
+            "--previous-dir",
+            dir.to_str().unwrap(),
+            "--previous-sources",
+            f.dir.join("prev-build.out").to_str().unwrap(),
+            "--public-test-certificates",
+            certificates.to_str().unwrap(),
+        ],
+    );
+    assert_ok(&res);
+    let after = next_manifest(&f);
+    assert_eq!(after.lists.len(), before.lists.len() + 1);
+    for l in &before.lists {
+        assert_eq!(list_file(&after, &l.id), list_file(&before, &l.id));
+    }
+}
+
+#[test]
+fn stalkerware_counts_what_is_also_in_hashes() {
+    let mut f = BuildFixture::new("spy-both");
+    stalkerware_source(&mut f, &spy_rows());
+    f.source(
+        "h",
+        "hashes",
+        "hashes",
+        &format!("{}\n{}\n", file(1), file(0x77)),
+    );
+    let out = assert_ok(&run_stalkerware(&f, &[]));
+    assert!(out.contains("\nstalkerware_in_hashes 1\n"), "{out}");
+    assert!(khs_hashes(&f.list_bytes("stalkerware")).contains(&file(1)));
+    assert!(khs_hashes(&f.list_bytes("hashes")).contains(&file(1)));
+}
+
+#[test]
+fn hashes_allow_applies_to_stalkerware_files() {
+    let mut f = BuildFixture::new("spy-allow");
+    stalkerware_source(&mut f, &spy_rows());
+    let allow = f.dir.join("allow.txt");
+    std::fs::write(&allow, format!("{}\n", file(1))).unwrap();
+    let out = assert_ok(&run_stalkerware(
+        &f,
+        &["--hashes-allow", allow.to_str().unwrap()],
+    ));
+    assert!(!khs_hashes(&f.list_bytes("stalkerware")).contains(&file(1)));
+    assert!(
+        out.contains("\nstalkerware files=3 pairs=2 excluded_certificates=1\n"),
+        "{out}"
+    );
+    assert!(stdout_line(&out, "stalkerware").contains(" removed_allowed=1 "));
+}
+
+#[test]
+fn build_without_the_source_has_no_entry_of_the_kind() {
+    let f = stable_fixture("spy-none");
+    let out = assert_ok(&f.run(&[]));
+    assert!(!out.contains("stalkerware"), "{out}");
+    let json = std::fs::read_to_string(f.out().join("manifest.json")).unwrap();
+    assert!(!json.contains("stalkerware"), "{json}");
+}
+
+/// A certificate that makes no pair is counted with what the source had wrong.
+#[test]
+fn stalkerware_certificates_that_make_no_pair_are_counted() {
+    let mut f = BuildFixture::new("spy-bad-pair");
+    let bad = stalkerware_row(5, "one-word", CERT, "Five");
+    stalkerware_source(&mut f, &format!("{}{bad}", spy_rows()));
+    let out = assert_ok(&run_stalkerware(&f, &[]));
+    assert!(out.contains("\nsource spy entries=7 skipped=1\n"), "{out}");
+}
