@@ -115,7 +115,11 @@ class ScanEngineTest {
     private fun engine(
         native: FakeNative,
         hashesFile: () -> File? = { hashes },
-    ) = NativeScanEngine(native, TrackerSignatures { ByteArrayInputStream(trackersJson.toByteArray()) }, hashesFile)
+    ) = NativeScanEngine(
+        native,
+        TrackerSignatures { ByteArrayInputStream(trackersJson.toByteArray()) },
+        hashesFile = hashesFile,
+    )
 
     private fun file(
         sha: String? = "\"$hashA\"",
@@ -384,7 +388,7 @@ class ScanEngineTest {
 private fun digestHex(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 /** What the engine's `nativeCheckListFile` checks: the size, then the SHA-256 (lowercase hex). */
-private fun realCheck(
+internal fun realCheck(
     sha256Hex: String,
     size: Long,
     bytes: ByteArray,

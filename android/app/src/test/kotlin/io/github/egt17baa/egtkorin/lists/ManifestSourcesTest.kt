@@ -232,6 +232,31 @@ class ManifestSourcesTest {
         assertEquals(emptyList<String>(), HashSources(null, listOf("ESET")).forMatchAt(null))
     }
 
+    /** The `stalkerware` list is only what the signed manifest names: a kept copy has no file and no date here. */
+    @Test
+    fun kept_copy_of_the_list_is_never_used() {
+        val file = "stalkerware-0123456789abcdef.khs"
+        val json = manifest(entry(STALKERWARE_KIND, file, "Fuente Uno"), entry(HASHES_KIND, hashesFile, "Otra"))
+        val named = generation(json, mapOf(STALKERWARE_KIND to file, HASHES_KIND to hashesFile))
+        assertEquals(file, named.stalkerwareFile()?.name)
+        assertEquals(GENERATED_AT, named.stalkerwareListAt())
+        assertEquals(HashSources(GENERATED_AT, listOf("Fuente Uno")), stalkerwareSources(named))
+
+        val copy = named.files.getValue(STALKERWARE_KIND)
+        val withheld =
+            named.copy(
+                files = named.files - STALKERWARE_KIND,
+                withheld = setOf(STALKERWARE_KIND),
+                kept = mapOf(STALKERWARE_KIND to copy),
+                keptAt = mapOf(STALKERWARE_KIND to GENERATED_AT),
+            )
+        for (none in listOf(withheld, withheld.copy(kept = emptyMap()), null)) {
+            assertEquals(null, none.stalkerwareFile())
+            assertEquals(null, none.stalkerwareListAt())
+            assertEquals(HashSources(), stalkerwareSources(none))
+        }
+    }
+
     @Test
     fun english_joins_with_and_and_no_comma_before_it() {
         assertEquals("ESET", joinSourceNames(listOf("ESET"), spanish = false))

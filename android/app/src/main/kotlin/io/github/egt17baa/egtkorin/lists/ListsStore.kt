@@ -26,7 +26,8 @@ data class ActiveLists(
     val generatedAtUnix: Long,
     /**
      * Kind to its verified file: `ads`, `trackers`, `phishing`, `malware`, `hashes` and the [CAUTION_KINDS]
-     * `shorteners`, `hosting` and `psl`; only the kinds this generation's signed manifest names (never one this
+     * `shorteners`, `hosting` and `psl`, and [STALKERWARE_KIND];
+     * only the kinds this generation's signed manifest names (never one this
      * version does not know: [ListFileNames.KINDS]), so only lists of [generatedAtUnix]. Never a [kept] copy.
      */
     val files: Map<String, File>,
@@ -103,7 +104,7 @@ interface ListsStore {
 
     /**
      * Makes the fully verified [stage] the active generation. [stage] holds `manifest.json`,
-     * `manifest.sig` and one list per kind named `<kind>-<16 hex>.kfl` (`.khs` for `hashes`, `.kps` for
+     * `manifest.sig` and one list per kind named `<kind>-<16 hex>.kfl` (`.khs` for the two of hashes, `.kps` for
      * `psl`), nothing else. Everything is flushed to disk before the pointer is replaced (atomic rename + fsync), so a
      * crash at any point leaves either the old or the new generation active. The previous generation
      * is kept on disk until the next [stageDir] (the next update run), so whoever still reads the old
@@ -196,6 +197,7 @@ internal object ListFileNames {
             "shorteners" to "kfl",
             "hosting" to "kfl",
             "psl" to "kps",
+            STALKERWARE_KIND to "khs",
         )
 
     /** The kinds this version knows; a signed entry of any other kind is ignored whole. */

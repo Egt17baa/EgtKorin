@@ -132,7 +132,8 @@ internal class AndroidFileOpening : FileOpening {
  * - **Its own scan context** [S6]: opened after [sha256SelfCheck] with `nativeScanOpen(trackersJson(), hashesPath())`,
  *   the list being **optional** (unlike `apps.NativeScanEngine`): without one the file is hashed, `known` is false,
  *   the scan is partial (`no_hash_list`) and the analysis runs all the same. The context is kept while the list path
- *   stays the same and closed once a new list replaces it and no call uses it, or by [releaseContext].
+ *   stays the same and closed once a new list replaces it and no call uses it, or by [releaseContext]. `beforeOpen`
+ *   runs right before one is asked for: this list goes before the one of `apps.StalkerwareMatcher`.
  * - [hash]: `nativeHashFd` with a budget of 120 s [N6] and the name rule (`nativeNameFindings`) on the display name.
  * - [analyze]: every file of at most 256 MiB goes to `analyzer.analyzeFile(pfd, 60 s)` [S7], whatever it looks like:
  *   the app reads no structure outside the isolated process. The reply is validated by `nativeParseAnalysis(…,
@@ -149,6 +150,7 @@ class NativeFileScanEngine internal constructor(
     private val trackerIds: () -> Set<String>,
     private val opening: FileOpening,
     private val structureCap: Long,
+    private val beforeOpen: () -> Unit = {},
 ) : FileScanEngine {
     constructor(
         native: KorinNativeApi,
@@ -156,7 +158,8 @@ class NativeFileScanEngine internal constructor(
         hashesPath: () -> String?,
         analyzer: Analyzer,
         trackerIds: () -> Set<String>,
-    ) : this(native, trackersJson, hashesPath, analyzer, trackerIds, AndroidFileOpening(), STRUCTURE_CAP)
+        beforeOpen: () -> Unit = {},
+    ) : this(native, trackersJson, hashesPath, analyzer, trackerIds, AndroidFileOpening(), STRUCTURE_CAP, beforeOpen)
 
     // --- Opening ---
 
@@ -479,7 +482,9 @@ class NativeFileScanEngine internal constructor(
                 safeLog("file scan: engine SHA-256 self-check failed")
                 null
             } else {
-                ScanContext(native.nativeScanOpen(trackersJson(), path), path)
+                val json = trackersJson()
+                beforeOpen()
+                ScanContext(native.nativeScanOpen(json, path), path)
             }
         } catch (e: Exception) {
             safeLog("file scan: scan context not opened", e)

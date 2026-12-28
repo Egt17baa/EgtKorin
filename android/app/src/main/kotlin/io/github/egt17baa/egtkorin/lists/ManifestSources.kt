@@ -8,11 +8,15 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import java.io.File
 import java.io.IOException
 
 /** The installed list of known malware samples (`hashes`): the one a known match comes from. */
 const val HASHES_KIND = "hashes"
+
+/** The installed list of apps used to watch somebody in secret (`stalkerware`): hashes, matched on their own. */
+const val STALKERWARE_KIND = "stalkerware"
 
 /**
  * The `name` of each source of the list [kind] in the signed manifest of the installed generation [installed], in the
@@ -90,6 +94,44 @@ fun ActiveLists?.hashesFile(): File? = this?.files?.get(HASHES_KIND)
 /** The `generated_at` of [hashesFile]'s generation: the date a hash match is made with. Null without one. */
 fun ActiveLists?.hashesListAt(): Long? = this?.takeIf { HASHES_KIND in it.files }?.generatedAtUnix
 
+/** The installed `stalkerware` list, with the rule of [hashesFile]: never the copy kept for a withheld kind. */
+fun ActiveLists?.stalkerwareFile(): File? = this?.files?.get(STALKERWARE_KIND)
+
+/** The `generated_at` of [stalkerwareFile]'s generation: the date a comparison is made with. Null without one. */
+fun ActiveLists?.stalkerwareListAt(): Long? = this?.takeIf { STALKERWARE_KIND in it.files }?.generatedAtUnix
+
+/** What a stored comparison with the `stalkerware` list says now ([comparedWith]). */
+enum class Compared {
+    /** In the list, whatever its date. */
+    MATCH,
+
+    /** Not in the list installed now, which is not old. */
+    NONE,
+
+    /** Nothing can be said: never read as [NONE]. */
+    NOT_COMPARED,
+}
+
+/**
+ * What a stored comparison is worth at [nowMs]: whether something [matched] (null: not compared), with the list of
+ * [rowListAt], when the list installed is that of [installedListAt] (null: none). A match stays with any list, or with
+ * none; [Compared.NONE] only for the very list installed now, and only while that one is not old
+ * ([ListsAge.isOldList]: past its days, or dated after the clock).
+ */
+fun comparedWith(
+    matched: Boolean?,
+    rowListAt: Long?,
+    installedListAt: Long?,
+    nowMs: Long,
+): Compared {
+    val current = rowListAt != null && rowListAt == installedListAt && !ListsAge.isOldList(rowListAt, nowMs)
+    return when {
+        matched == true -> Compared.MATCH
+        matched == false && current -> Compared.NONE
+        else -> Compared.NOT_COMPARED
+    }
+}
+
 /** The sources a known match names: [manifestSources] of the installed `hashes` list. */
 fun knownMatchSources(installed: ActiveLists?): List<String> = manifestSources(installed, HASHES_KIND)
 
@@ -117,6 +159,10 @@ fun hashSources(installed: ActiveLists?): HashSources {
     val listAt = installed.hashesListAt()
     return HashSources(listAt, knownMatchSources(installed))
 }
+
+/** [HashSources] of the installed `stalkerware` list of [installed]. Reads a file: off the main thread. */
+fun stalkerwareSources(installed: ActiveLists?): HashSources =
+    HashSources(installed.stalkerwareListAt(), manifestSources(installed, STALKERWARE_KIND))
 
 /**
  * [names] as one phrase, the way counsel's text joins them: «, » between them and, before the last one, «y» in Spanish

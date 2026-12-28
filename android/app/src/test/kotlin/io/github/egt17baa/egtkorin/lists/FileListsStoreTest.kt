@@ -381,10 +381,14 @@ class FileListsStoreTest {
         assertEquals("hosting", ListFileNames.kindOf("hosting-0123456789abcdef.kfl"))
         assertEquals("psl", ListFileNames.kindOf("psl-0123456789abcdef.kps"))
         assertEquals(setOf("shorteners", "hosting", "psl"), CAUTION_KINDS)
+        assertEquals(STALKERWARE_KIND, ListFileNames.kindOf("stalkerware-0123456789abcdef.khs"))
+        assertEquals("the kinds of the engine, and no other", ENGINE_KINDS, ListFileNames.KINDS)
+        assertEquals(9, ENGINE_KINDS.size)
         val bad =
             listOf(
                 "ads-0123456789abcdef.khs",
                 "hashes-0123456789abcdef.kfl",
+                "stalkerware-0123456789abcdef.kfl",
                 "psl-0123456789abcdef.kfl",
                 "ads-0123456789abcdef.kps",
                 "shorteners-0123456789abcdef.khs",
@@ -401,6 +405,7 @@ class FileListsStoreTest {
         assertEquals("malware-0123456789abcdef.kfl", ListFileNames.expected("malware", sha))
         assertEquals("psl-0123456789abcdef.kps", ListFileNames.expected("psl", sha))
         assertEquals("hosting-0123456789abcdef.kfl", ListFileNames.expected("hosting", sha))
+        assertEquals("stalkerware-0123456789abcdef.khs", ListFileNames.expected(STALKERWARE_KIND, sha))
     }
 
     @Test

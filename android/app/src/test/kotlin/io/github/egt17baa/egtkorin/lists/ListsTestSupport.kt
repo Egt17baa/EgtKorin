@@ -38,16 +38,17 @@ internal fun testList(
     text: String,
 ): TestList = TestList(kind, "${magicOf(kind)} ".toByteArray() + text.toByteArray())
 
-/** The magic a list of [kind] starts with: `KHS1` for hashes, `KPS1` for the public suffixes, else `KFL2`. */
+/** The magic a list of [kind] starts with: `KHS1` for both of hashes, `KPS1` for the public suffixes, else `KFL2`. */
 internal fun magicOf(kind: String): String =
     when (kind) {
-        "hashes" -> "KHS1"
+        "hashes", STALKERWARE_KIND -> "KHS1"
         "psl" -> "KPS1"
         else -> "KFL2"
     }
 
 /** The list kinds the engine knows (docs/formats.md, «Manifiesto firmado»); any other is ignored whole. */
-internal val ENGINE_KINDS = setOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
+internal val ENGINE_KINDS =
+    setOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl", STALKERWARE_KIND)
 
 /** Signs manifests with a throwaway Ed25519 key (JDK), in the exact format the engine verifies. */
 internal class TestSigner {
