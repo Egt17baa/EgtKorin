@@ -3,6 +3,9 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -100,6 +103,32 @@ class AppScanDaoTest {
                 )
             assertEquals("every other column as stored", expected, dao.get("a.app"))
             assertEquals("another row untouched", result("b.app"), dao.get("b.app"))
+        }
+
+    @Test
+    fun `set_watch_writes_only_its_columns - verdict, reasons and alert mark stay as stored`() =
+        runBlocking {
+            val dao = db.appScans()
+            val high = result("a.app").copy(verdict = AppVerdict.HIGH)
+            val stored = high.copy(reasons = listOf("SMS"), alertedKind = "HIGH_RISK")
+            dao.upsert(stored)
+            dao.upsert(result("b.app"))
+            val values = listOf("0b".repeat(32), "0c".repeat(32))
+
+            dao.setWatch("a.app", WatchLevel.CAPABLE, WatchState.UNKNOWN, MonitoringMark.CHILD, values)
+
+            val expected =
+                stored.copy(
+                    watchLevel = WatchLevel.CAPABLE,
+                    watchState = WatchState.UNKNOWN,
+                    monitoringMark = MonitoringMark.CHILD,
+                    pairValues = values,
+                )
+            assertEquals("every other column as stored", expected, dao.get("a.app"))
+            assertEquals("another row untouched", result("b.app"), dao.get("b.app"))
+
+            dao.setWatch("a.app", null, WatchState.PENDING, null, null)
+            assertEquals(stored.copy(watchState = WatchState.PENDING), dao.get("a.app"))
         }
 
     @Test

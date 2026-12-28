@@ -35,11 +35,13 @@ interface InstalledApps {
     /**
      * The facts of [packageName], or null when it is no longer installed. Each secondary read is contained (a
      * failure leaves that fact null, or the origin [InstallOrigin.UNREADABLE]); any other failure to read the package
-     * itself propagates (Task 10 stores it as `PACKAGE_UNREADABLE`).
+     * itself propagates (Task 10 stores it as `PACKAGE_UNREADABLE`). [knownMark]: what the app is already known to
+     * declare about itself, null when that has to be read: it opens its files, and only changes with them.
      */
     fun facts(
         packageName: String,
         caps: ActiveCapabilities,
+        knownMark: (AppSummary) -> MonitoringMark? = { null },
     ): AppFacts?
 
     /**
@@ -150,6 +152,7 @@ class AndroidInstalledApps internal constructor(
     override fun facts(
         packageName: String,
         caps: ActiveCapabilities,
+        knownMark: (AppSummary) -> MonitoringMark?,
     ): AppFacts? {
         val info =
             try {
@@ -157,7 +160,8 @@ class AndroidInstalledApps internal constructor(
             } catch (_: PackageManager.NameNotFoundException) {
                 return null
             }
-        return info.applicationInfo?.let { factsOf(info, it, caps) } // No applicationInfo: "not installed" (null).
+        // No applicationInfo: "not installed" (null).
+        return info.applicationInfo?.let { factsOf(info, it, caps, knownMark) }
     }
 
     override fun pairValues(packageName: String): List<String>? =
@@ -177,6 +181,7 @@ class AndroidInstalledApps internal constructor(
         info: PackageInfo,
         appInfo: ApplicationInfo,
         caps: ActiveCapabilities,
+        knownMark: (AppSummary) -> MonitoringMark?,
     ): AppFacts {
         val name = info.packageName
         val summary = summaryOf(info, appInfo)
@@ -224,7 +229,7 @@ class AndroidInstalledApps internal constructor(
             keyboardSelected = caps.keyboard.of(name),
             declaresAutofill = AUTOFILL_PERMISSIONS.any { it in services },
             autofillSelected = caps.autofill.of(name),
-            monitoring = read("monitoring mark") { pm.monitoringMarkOf(name) },
+            monitoring = knownMark(summary) ?: read("monitoring mark") { pm.monitoringMarkOf(name) },
             fromGooglePlay = if (summary.system) false else KnownStores.fromGooglePlay(origin, source?.installer),
             pairValues = read("signers") { PackageCertificate.of(info) },
         )

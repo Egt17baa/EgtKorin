@@ -178,7 +178,8 @@ class AppScanner(
      * Installed apps against Room: new or changed apps are scanned, uninstalled ones deleted, rows of an older hash
      * list re-matched, and then every other row re-scored from the facts ([rescore]). Records the time of the reconcile
      * in the scan cursor. One progress count: the pass's N apps, then N of N while the closing re-score runs (it
-     * reports no row of its own, so the count never goes back); cancellation is still checked before every row.
+     * reports no row of its own, so the count never goes back); cancellation is still checked before every row. The
+     * rows that are not scored again get at least their level ([fillWatch]), which does not count as a written row.
      */
     override suspend fun reconcile(): Int =
         serial { start ->
@@ -186,6 +187,7 @@ class AppScanner(
                 val pass = pass(batch)
                 progressState.value = ScanProgress(running = true, done = pass.apps, total = pass.apps, current = null)
                 val written = pass.written + rescoreRows(batch, results.all(), progress = false)
+                fillWatch(batch)
                 recordReconcile()
                 recordHealthyPass(batch)
                 written
@@ -220,7 +222,8 @@ class AppScanner(
     /**
      * The risk of unchanged, fully analysed rows (not FAILED, not KNOWN_MALWARE) computed again from the facts of now,
      * on the stored file data: no native session, no APK read. [names] null = every stored row. A row is written, and
-     * the alert sink told, only when its verdict or reasons changed; its scan time stays. An app no longer installed
+     * the alert sink told, only when its verdict or reasons changed; when only its level did, that is written and the
+     * sink not told. Its scan time stays. An app no longer installed
      * is deleted; one whose facts cannot be read is left as it is. A verdict of the same or a lower level is not
      * written when it drops a stored reason whose fact is unknown now (a failed read scores as absent); a higher one
      * always is. A PARTIAL or HASHED row keeps its status [S20]. Returns how many rows changed.
@@ -441,7 +444,7 @@ class AppScanner(
             settle(batch, listed, stored)?.let { return it.row }
         }
         val facts =
-            when (val read = readFacts(batch, name)) {
+            when (val read = readFacts(batch, name, stored)) {
                 is FactsRead.Failed -> return unreadable(batch, name, listed, stored, read.error)
                 is FactsRead.Gone -> return drop(name, stored)
                 is FactsRead.Found -> read.facts
@@ -579,7 +582,7 @@ class AppScanner(
             }
 
             Rematch.NeedsScan -> {
-                when (val read = readFacts(batch, row.packageName)) {
+                when (val read = readFacts(batch, row.packageName, row)) {
                     is FactsRead.Failed -> unreadable(batch, row.packageName, null, row, read.error)
                     is FactsRead.Gone -> drop(row.packageName, row)
                     is FactsRead.Found -> scanApp(batch, read.facts, row, retried = false)
@@ -633,13 +636,20 @@ class AppScanner(
         ) : FactsRead
     }
 
+    /**
+     * The facts of [name]. What it declares about itself is not read again when its [stored] row is still of the same
+     * app and has it, unless the scan is forced.
+     */
     @Suppress("TooGenericExceptionCaught") // Any failure to read the package is stored as PACKAGE_UNREADABLE.
     private fun readFacts(
         batch: Batch,
         name: String,
+        stored: AppScanResultEntity?,
     ): FactsRead =
         try {
-            apps.facts(name, batch.caps)?.let { FactsRead.Found(it) } ?: FactsRead.Gone
+            val known = stored?.takeUnless { batch.force }
+            val facts = apps.facts(name, batch.caps) { now -> known?.takeIf { sameApp(now, it) }?.monitoringMark }
+            facts?.let { FactsRead.Found(it) } ?: FactsRead.Gone
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -695,7 +705,7 @@ class AppScanner(
         val thrown = error?.let(::failureOf)
         if (!retried && (error != null || scan?.files.orEmpty().any { it.issue == ISSUE_UNREADABLE })) {
             // Gone or replaced while being read? A failure to read the facts again keeps the first answer.
-            val again = readFacts(batch, name)
+            val again = readFacts(batch, name, stored)
             if (again is FactsRead.Gone) return drop(name, stored)
             if (again is FactsRead.Found && again.facts.summary != summary) {
                 return scanApp(batch, again.facts, stored, retried = true, budget = budget)
@@ -826,16 +836,48 @@ class AppScanner(
             return false
         }
         if (name in batch.scored || !rescorable(row)) return false
-        val read = readFacts(batch, name)
-        if (read is FactsRead.Gone) drop(name, row)
-        // Facts that cannot be read leave the row as it is.
-        val facts = (read as? FactsRead.Found)?.facts ?: return false
-        if (!sameApp(facts.summary, row) || !batch.requiresFull(facts.summary.system)) return false
+        val facts = factsOfNow(batch, row)?.takeIf { batch.requiresFull(it.summary.system) } ?: return false
         val rescored = rescored(row, facts)
         if (rescored is Rescored.Held) safeLog("app scan: a reason lost to an unknown fact, stored verdict kept")
-        if (rescored is Rescored.Changed) write(row, rescored.row)
+        if (rescored is Rescored.Changed) {
+            if (rescored.onlyWatch) writeWatch(rescored.row) else write(row, rescored.row)
+        }
         return rescored is Rescored.Changed
     }
+
+    /**
+     * The facts of the app of [row] while it is still the one that was analysed. Null when they cannot be read or it is
+     * another one, and the row stays as it is; or when it is gone, and so is its row.
+     */
+    private suspend fun factsOfNow(
+        batch: Batch,
+        row: AppScanResultEntity,
+    ): AppFacts? {
+        val read = readFacts(batch, row.packageName, row)
+        if (read is FactsRead.Gone) drop(row.packageName, row)
+        return (read as? FactsRead.Found)?.facts?.takeIf { sameApp(it.summary, row) }
+    }
+
+    /**
+     * The level of the rows that no re-score gives one: those never worked out, whatever their verdict, and those of
+     * known malware and of a failed scan, which the re-score leaves alone. Only the columns of the level are written.
+     * A row whose facts cannot be read stays as it is.
+     */
+    private suspend fun fillWatch(batch: Batch) {
+        val rows =
+            results.all().filter {
+                val leftAlone = it.verdict == AppVerdict.KNOWN_MALWARE || it.status == ScanStatus.FAILED
+                it.watchState == WatchState.PENDING || (leftAlone && it.packageName !in batch.scored)
+            }
+        for (row in rows) {
+            currentCoroutineContext().ensureActive()
+            val filled = factsOfNow(batch, row)?.let { withWatch(row, it) }
+            if (filled != null && filled != row) writeWatch(filled)
+        }
+    }
+
+    private suspend fun writeWatch(row: AppScanResultEntity) =
+        results.setWatch(row.packageName, row.watchLevel, row.watchState, row.monitoringMark, row.pairValues)
 
     // ---- Room and the alert sink ----
 

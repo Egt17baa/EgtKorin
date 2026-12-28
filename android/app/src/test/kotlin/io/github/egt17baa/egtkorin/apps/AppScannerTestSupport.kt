@@ -79,6 +79,9 @@ internal class FakeApps : InstalledApps {
     val installed = linkedMapOf<String, AppFacts>()
     val throwing = mutableMapOf<String, Exception>()
     val factsCalls = mutableListOf<String>()
+
+    /** The packages whose files were opened to read what they declare about themselves, in order. */
+    val markReads = mutableListOf<String>()
     var capabilityReads = 0
 
     /** Runs before each answer of [facts]: lets a test change the device between two reads. */
@@ -98,11 +101,15 @@ internal class FakeApps : InstalledApps {
     override fun facts(
         packageName: String,
         caps: ActiveCapabilities,
+        knownMark: (AppSummary) -> MonitoringMark?,
     ): AppFacts? {
         factsCalls += packageName
         beforeFacts(packageName)
         throwing[packageName]?.let { throw it }
-        return installed[packageName]
+        val facts = installed[packageName] ?: return null
+        val known = knownMark(facts.summary)
+        if (known == null) markReads += packageName
+        return facts.copy(monitoring = known ?: facts.monitoring)
     }
 
     override fun pairValues(packageName: String): List<String>? = installed[packageName]?.pairValues
@@ -184,7 +191,10 @@ internal class FakeResults : AppScanDao {
     /** Each package's row as it was before its last upsert (null: none): what the scanner replaced. */
     val replaced = mutableMapOf<String, AppScanResultEntity?>()
 
-    /** Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>", "trackers <name>" (step 2). */
+    /**
+     * Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>", "trackers <name>" (step 2),
+     * "watch <name>".
+     */
     val writes = mutableListOf<String>()
 
     /** Runs after a row is stored, inside `upsert`: like Room, a cancellation here finds the row already written. */
@@ -236,6 +246,20 @@ internal class FakeResults : AppScanDao {
     ) {
         writes += "mark $packageName $kind"
         rows[packageName]?.let { rows[packageName] = it.copy(alertedKind = kind) }
+    }
+
+    override suspend fun setWatch(
+        packageName: String,
+        level: WatchLevel?,
+        state: WatchState,
+        mark: MonitoringMark?,
+        pairValues: List<String>?,
+    ) {
+        writes += "watch $packageName"
+        rows[packageName]?.let {
+            rows[packageName] =
+                it.copy(watchLevel = level, watchState = state, monitoringMark = mark, pairValues = pairValues)
+        }
     }
 }
 
@@ -435,6 +459,10 @@ abstract class AppScannerFixture {
         signingDigest = "sig-1",
         hashesListAtUnix = hashesListAt,
         scannedAtMs = scannedAt,
+        // As the scanner leaves it: nothing declared, and no level.
+        watchState = WatchState.KNOWN,
+        monitoringMark = MonitoringMark.NONE,
+        pairValues = emptyList(),
     )
 
     internal fun failedRow(

@@ -39,6 +39,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -200,6 +203,29 @@ class SafetyWarningScreenTest {
                 assertEquals("closed after the choice", 0, dialogs())
                 launched.clear()
             }
+        }
+    }
+
+    /** EgtKorin repeats what the app declares; a match with a list goes first, and so does any other declaration. */
+    @Test
+    fun declared_parental_control_has_its_own_first_sentence() {
+        show(AppVerdict.MEDIUM)
+        val child = scanRow(pkg, AppVerdict.MEDIUM).copy(monitoringMark = MonitoringMark.CHILD)
+        val cases =
+            listOf(
+                child to R.string.apps_safety_first_parental,
+                child.copy(watchLevel = WatchLevel.HIDDEN_ACCESS) to R.string.apps_safety_first_parental,
+                child.copy(verdict = AppVerdict.KNOWN_MALWARE) to R.string.apps_safety_first_malware,
+                child.copy(stalkerwareMatch = StalkerwareMatch.PAIR) to R.string.apps_safety_first_other,
+                child.copy(monitoringMark = MonitoringMark.ENTERPRISE) to R.string.apps_safety_first_other,
+                child.copy(monitoringMark = MonitoringMark.OTHER) to R.string.apps_safety_first_other,
+                child.copy(monitoringMark = null) to R.string.apps_safety_first_other,
+            )
+        for ((row, first) in cases) {
+            state = stateOf(row.verdict).copy(row = row)
+            tap(R.string.apps_action_uninstall)
+            assertEquals("${row.monitoringMark}/${row.verdict}", string(first), paragraphs()[1])
+            inDialog(R.string.apps_safety_keep).performClick()
         }
     }
 

@@ -5,9 +5,11 @@ package io.github.egt17baa.egtkorin.ui.apps
 import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.InstallOrigin
 import io.github.egt17baa.egtkorin.apps.Rescored
+import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.apps.rescorable
 import io.github.egt17baa.egtkorin.apps.rescored
 import io.github.egt17baa.egtkorin.apps.sameApp
+import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -16,9 +18,10 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
  * Whether the risk of the app of [state] is known to be low now, the one case in which removing it needs no warning:
  * the scanner is on, so its rows are kept up to date; the row says low on a complete analysis, compared with the
  * malware list installed now and not out of date; every fact was read live; a known store installed it or it came
- * with the phone (of any other, a low level says too little); the app is still the one analysed; and scoring those
- * facts again gives what the row says. Anything unread, unknown or changed since makes it false. The view model keeps
- * the answer in [AppDetailState.knownLow].
+ * with the phone (of any other, a low level says too little); it is known that nothing says that it can be used to
+ * watch ([noLevel]); the app is still the one analysed; and scoring those facts again gives what the row says.
+ * Anything unread, unknown or changed since makes it false. The view model keeps the answer in
+ * [AppDetailState.knownLow].
  */
 internal fun knownLow(state: AppDetailState): Boolean {
     val row = state.row
@@ -26,7 +29,7 @@ internal fun knownLow(state: AppDetailState): Boolean {
     if (row == null || facts == null) return false
     val rowsKept = state.enabled && !state.unreadable
     val listOfNow = state.hashListRead && state.listGap == null && !state.listsOld
-    val saysLow = low(row.verdict) && complete(row.status)
+    val saysLow = low(row.verdict) && complete(row.status) && noLevel(row)
     val fromStore = facts.origin == InstallOrigin.KNOWN_STORE
     return rowsKept && listOfNow && saysLow && fromStore && allKnown(facts) && analysedAsNow(row, facts)
 }
@@ -54,6 +57,13 @@ private fun analysedAsNow(
     row: AppScanResultEntity,
     facts: AppFacts,
 ): Boolean = sameApp(facts.summary, row) && rescorable(row) && rescored(row, facts) is Rescored.Unchanged
+
+/** The app of [row] has no level of [shownLevel], and that is known. No `else`: a new state is decided here. */
+private fun noLevel(row: AppScanResultEntity): Boolean =
+    when (row.watchState) {
+        WatchState.KNOWN -> shownLevel(row) == null
+        WatchState.PENDING, WatchState.UNKNOWN -> false
+    }
 
 private fun low(verdict: AppVerdict): Boolean =
     when (verdict) {

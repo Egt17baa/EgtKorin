@@ -104,6 +104,7 @@ private class AppsDouble(
     override fun facts(
         packageName: String,
         caps: ActiveCapabilities,
+        knownMark: (AppSummary) -> MonitoringMark?,
     ): AppFacts? = error("the runner never reads facts")
 
     override fun pairValues(packageName: String): List<String>? = error("the runner never reads signers")
@@ -349,6 +350,24 @@ class ScanModeRunnerTest {
             runner.run(ScanMode.CHANGES)
 
             assertEquals(listOf(setOf("a11y", "admin", "listener")), queue.rescored)
+        }
+
+    /** Another keyboard, autofill service or SMS app is no change of any package: only this tells of it. */
+    @Test
+    fun changes_run_rescores_the_chosen_keyboard_autofill_and_sms_app() =
+        runTest {
+            anchored()
+            val nobody = ActiveCapabilities(emptySet(), emptySet(), emptySet())
+            for (caps in listOf(
+                nobody.copy(keyboard = Choice.named("chosen")),
+                nobody.copy(autofill = Choice.named("chosen")),
+                nobody.copy(smsApp = Choice.named("chosen")),
+            )) {
+                apps.caps = caps
+                runner.run(ScanMode.CHANGES)
+                assertEquals(listOf(setOf("chosen")), queue.rescored)
+                queue.rescored.clear()
+            }
         }
 
     @Test

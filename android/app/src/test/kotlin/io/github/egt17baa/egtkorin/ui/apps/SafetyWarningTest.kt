@@ -3,6 +3,12 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
+import io.github.egt17baa.egtkorin.apps.AppFacts
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import org.junit.Assert.assertEquals
@@ -41,15 +47,17 @@ class SafetyWarningTest {
     private fun state(
         verdict: AppVerdict = AppVerdict.LOW,
         status: ScanStatus = ScanStatus.COMPLETE,
+        facts: AppFacts = liveFacts(pkg),
+        change: (AppScanResultEntity) -> AppScanResultEntity = { it },
     ): AppDetailState {
         val read =
             AppDetailState(
                 packageName = pkg,
                 loaded = true,
-                row = scanRow(pkg, verdict, status),
+                row = change(scanRow(pkg, verdict, status)),
                 enabled = true,
                 capabilities = ActiveCapabilities(emptySet(), emptySet(), emptySet()),
-                facts = liveFacts(pkg),
+                facts = facts,
                 nowMs = LIST_AT * 1000,
                 hashListAt = LIST_AT,
                 hashListRead = true,
@@ -82,6 +90,51 @@ class SafetyWarningTest {
         for (state in listOf(AppDetailState(), state().copy(knownLow = false))) {
             for (step in NoticeableStep.entries) assertTrue("$step", warnsBefore(step, state))
         }
+    }
+
+    private val removals = listOf(NoticeableStep.UNINSTALL, NoticeableStep.APP_SETTINGS)
+
+    private fun assertWarns(
+        what: String,
+        warns: Boolean,
+        state: AppDetailState,
+    ) {
+        for (step in removals) assertEquals("$what/$step", warns, warnsBefore(step, state))
+    }
+
+    @Test
+    fun any_level_or_a_level_not_known_warns_before_uninstalling() {
+        assertWarns("known and none", false, state())
+        for (level in WatchLevel.entries) {
+            for (watched in WatchState.entries) {
+                assertWarns("$level/$watched", true, state { it.copy(watchLevel = level, watchState = watched) })
+            }
+        }
+        for (watched in listOf(WatchState.PENDING, WatchState.UNKNOWN)) {
+            assertWarns("$watched", true, state { it.copy(watchState = watched) })
+        }
+    }
+
+    /** The row says what the facts of now say, so only the level itself is left to warn. */
+    @Test
+    fun a_level_that_the_facts_of_now_repeat_warns_too() {
+        val child = liveFacts(pkg).copy(monitoring = MonitoringMark.CHILD)
+        val declared =
+            state(facts = child) {
+                it.copy(watchLevel = WatchLevel.DECLARED, monitoringMark = MonitoringMark.CHILD)
+            }
+        assertWarns("declared", true, declared)
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            assertWarns("$match", true, state { it.copy(stalkerwareMatch = match) })
+        }
+        assertWarns("no match", false, state { it.copy(stalkerwareMatch = StalkerwareMatch.NONE) })
+    }
+
+    /** What the app declares now is not what its row says: the row is of before. */
+    @Test
+    fun a_level_that_the_row_does_not_have_yet_warns() {
+        assertWarns("declared now", true, state(facts = liveFacts(pkg).copy(monitoring = MonitoringMark.OTHER)))
+        assertWarns("not read now", true, state(facts = liveFacts(pkg).copy(monitoring = null)))
     }
 
     @Test

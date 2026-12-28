@@ -34,6 +34,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -184,10 +187,23 @@ internal fun OpenSafetyWarning(
     if (gone || open.packageName != packageName) {
         SideEffect { warning.value = null }
     } else if (row != null) {
-        SafetyDialog(open.step, row.verdict, onClose = { warning.value = null }) { step ->
+        SafetyDialog(open.step, firstSentence(row), onClose = { warning.value = null }) { step ->
             warning.value = null
             launch(intentOf(step, packageName))
         }
+    }
+}
+
+/**
+ * The first sentence of the warning about the app of [row]: a match goes first, then what the app declares of itself,
+ * which EgtKorin only repeats.
+ */
+internal fun firstSentence(row: AppScanResultEntity): Int {
+    val declares = row.monitoringMark == MonitoringMark.CHILD && shownLevel(row) != WatchLevel.LISTED
+    return when {
+        row.verdict == AppVerdict.KNOWN_MALWARE -> R.string.apps_safety_first_malware
+        declares -> R.string.apps_safety_first_parental
+        else -> R.string.apps_safety_first_other
     }
 }
 
@@ -208,19 +224,18 @@ private val COMMON_TEXT =
     )
 
 /**
- * The whole text under its title, scrolled when it does not fit, with its buttons always in sight. The button that
- * calls [goOn] looks like the one that closes, never more prominent; it ignores obscured touches (CRY-020), and does
- * nothing until the warning has been on screen for [GO_ON_AFTER_MS]. With no [step] the dialog only informs.
+ * The whole text, which starts with the sentence [first], under its title, scrolled when it does not fit, with its
+ * buttons always in sight. The button that calls [goOn] looks like the one that closes, never more prominent; it
+ * ignores obscured touches (CRY-020), and does nothing until the warning has been on screen for [GO_ON_AFTER_MS]. With
+ * no [step] the dialog only informs.
  */
 @Composable
 private fun SafetyDialog(
     step: NoticeableStep?,
-    verdict: AppVerdict,
+    first: Int,
     onClose: () -> Unit,
     goOn: (NoticeableStep) -> Unit,
 ) {
-    val known = verdict == AppVerdict.KNOWN_MALWARE
-    val first = if (known) R.string.apps_safety_first_malware else R.string.apps_safety_first_other
     val title = step?.title ?: R.string.apps_uninstall_safety_title
     val keepLabel = if (step == null) R.string.action_dismiss else R.string.apps_safety_keep
     var blocked by remember { mutableStateOf(false) }

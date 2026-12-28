@@ -1814,8 +1814,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
-    son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; no toca
-    `scannedAtMs`. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
+    son FAILED ni «Coincide con malware conocido». Solo escribe (y avisa) si cambian veredicto o motivos; si solo cambia
+    para qué puede servir la app (`WatchLevel`), escribe eso y no avisa. No toca `scannedAtMs`. En la pasada de cambios
+    entran las apps con un acceso activo y las elegidas como teclado, autorrelleno y app de SMS. **Nunca baja ni reescribe el nivel por no saber**: un motivo guardado se apoya en un hecho
     (`ACCESSIBILITY_ACTIVE` en la accesibilidad activa, `DEVICE_ADMIN_ACTIVE` en el administrador activo,
     `NOTIFICATION_ACCESS_ACTIVE` en el acceso a notificaciones, `OVERLAY` en la superposición de AppOps,
     `HIDDEN_FROM_LAUNCHER` en si está oculta y `UNKNOWN_SOURCE` en el origen; los demás motivos no se apoyan en nada que
@@ -2167,8 +2168,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     sigue quien pulsa «Desinstalar de todos modos» o «Abrir ajustes de todos modos»; «Mantener por ahora», Atrás o girar el
     móvil no abren nada. Los botones de administradora y de accesibilidad avisan siempre; «Desinstalar» y «Abrir ajustes de
     la app», siempre menos con riesgo bajo, análisis completo y todo lo que lo sostiene leído y de ahora (`knownLow`):
-    módulo activado; instalada por una tienda conocida; app, versión y accesos iguales a los analizados; icono,
-    permisos, firmante y marca de vigilancia (`monitoring`) leídos, y también cuál es la app de SMS, el teclado y el
+    módulo activado; ningún nivel de `WatchLevel`, y sabido; instalada por una tienda conocida; app, versión y accesos
+    iguales a los analizados; icono, permisos, firmante y marca de vigilancia (`monitoring`) leídos, y también cuál es la app de SMS, el teclado y el
     autorrelleno si la app podría serlo; y comparada con la lista de malware instalada, que no está anticuada. Una app
     de fuera de una tienda conocida, o de origen desconocido, avisa siempre, por bajo que sea su nivel. En cuanto se
     piden otra vez los datos (al volver a la ficha o abrirla de nuevo) y hasta que se leen, también avisa. Donde no
@@ -2246,9 +2247,30 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `origin == UNKNOWN`): ALTO con un administrador de dispositivo activo (H2); ALTO con instalar apps y estar oculta
     del lanzador (H3); ALTO con accesibilidad activa y SMS o acceso a notificaciones activo (H4); MEDIO con
     accesibilidad activa (M1); MEDIO con superposición (M3); y MEDIO con estar oculta del lanzador y algún dato personal
-    (SMS, llamadas, contactos, ubicación en segundo plano, cámara o micrófono) (M5). En todas ellas el origen
+    (SMS, llamadas, contactos, ubicación en segundo plano, cámara o micrófono) o incluir una VPN (M5). También ALTO, y
+    después de H4, con estar oculta del lanzador y ser el teclado o el autorrelleno elegido (H5), y con estar oculta,
+    accesibilidad activa y llamadas, ubicación en segundo plano o micrófono (H6). En todas ellas el origen
     desconocido es una de las condiciones. La regla H1 (accesibilidad activa, superposición y SMS) y las reglas M2 y M4
     no lo usan. El analizador se equivoca hacia el aviso, a propósito.
+- **Para qué puede servir una app (`WatchLevel`, `watchOf`)**: aparte del riesgo, y sin cambiarlo. Sale de los mismos
+  hechos. Gana el más alto:
+  - `LISTED`: coincide con la lista de apps de vigilancia (archivo o pareja); no sale de los hechos (`shownLevel` lo
+    pone delante).
+  - `HIDDEN_ACCESS`: riesgo alto, de fuera de una tienda conocida, oculta del lanzador y con algo con lo que vigilar:
+    un acceso activo (accesibilidad, notificaciones, teclado o autorrelleno elegidos) o un permiso concedido (SMS,
+    llamadas, ubicación en segundo plano o micrófono).
+  - `CAPABLE`: de fuera de una tienda conocida, con accesibilidad o acceso a notificaciones activos y dos o más de SMS,
+    llamadas, ubicación en segundo plano, micrófono e incluir una VPN.
+  - `DECLARED`: la propia app lo declara en su manifiesto (`MonitoringMark`). Declararlo no quita ningún otro nivel.
+
+  Ninguna señal sola da los dos del medio, y ninguno de los que salen de los hechos avisa. Con cada nivel va su estado
+  (`WatchState`): `PENDING`, sin calcular (filas de una versión anterior, análisis fallido); `KNOWN`, lo que no se pudo
+  leer no lo cambiaría; `UNKNOWN`, sí podría cambiarlo, y el nivel es el de lo leído, o el guardado si solo lo quita una
+  lectura fallida. Por eso solo «ningún nivel» con `KNOWN` dice que no tiene ninguno; los demás avisan antes de
+  desinstalar. Se guarda en cada análisis y cada vez que se puntúa otra vez; al final de `reconcile` se rellenan las
+  filas pendientes y se ponen al día las de malware conocido y las fallidas, solo en sus columnas
+  (`AppScanDao.setWatch`): ni el veredicto ni el aviso cambian. Lo que la app declara no se vuelve a leer mientras la
+  fila sea de la misma app y lo tenga; un análisis forzado, y la ficha, sí lo leen.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
@@ -2258,7 +2280,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   app de SMS elegidos tienen además su propio motivo, y `PARENTAL_FROM_PLAY` es el único sin texto. Los nombres se
   guardan y su orden es el que se enseña: un motivo nuevo va al final. Fuera de tienda:
   solo `origin == UNKNOWN`. Oculta: solo `true`. Decide la primera regla que se cumple
-  (H1–H4 alto, M1–M5 medio; tabla en el plan, tarea 8); ninguna ⇒ bajo, sin regla. P1, antes de H1, deja en medio una
+  (H1–H6 alto, M1–M5 medio; tabla en el plan, tarea 8); ninguna ⇒ bajo, sin regla. P1, antes de H1, deja en medio una
   app que se declara de control parental y cumple condiciones que EgtKorin ha podido leer; nunca la baja de medio, y
   una lectura que falla la deja en alto. EgtKorin no avisa de todas las apps que pueden vigilar, tampoco de todas las
   que se declaran de control parental o de supervisión: algunas solo aparecen en la lista de apps, con lo que pueden

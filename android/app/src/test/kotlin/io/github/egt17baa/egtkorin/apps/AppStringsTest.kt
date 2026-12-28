@@ -424,6 +424,13 @@ private val SAFETY_WARNING =
                 "This app matches the known-malware list. Some apps of that kind are used to watch a " +
                     "person without their knowledge.",
             ),
+        "apps_safety_first_parental" to
+            Pair(
+                "Esta app declara que es de control parental. EgtKorin no sabe quién la puso ni para qué se usa. " +
+                    "Si eres menor, háblalo antes con un adulto en quien confíes.",
+                "This app declares that it is for parental control. EgtKorin does not know who put it here or what " +
+                    "it is used for. If you are under 18, talk first to an adult you trust.",
+            ),
         "apps_safety_first_other" to
             Pair(
                 "EgtKorin no sabe quién instaló esta app ni para qué se usa.",

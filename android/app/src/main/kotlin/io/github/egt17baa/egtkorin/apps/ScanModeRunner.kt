@@ -208,10 +208,15 @@ class ScanModeRunner(
         if (anchored) write { it.copy(sequence = anchor, bootCount = boot) }
     }
 
-    /** The apps with a capability active now, re-scored; a set that cannot be read is left out. */
+    /**
+     * The apps with a capability active now, and the ones chosen as keyboard, autofill service and SMS app, re-scored;
+     * what cannot be read is left out.
+     */
     private suspend fun rescoreActive() {
         val caps = apps.capabilities()
-        val names = listOfNotNull(caps.accessibility, caps.deviceAdmins, caps.notificationListeners).flatten().toSet()
+        val active = listOfNotNull(caps.accessibility, caps.deviceAdmins, caps.notificationListeners).flatten()
+        val chosen = listOf(caps.keyboard, caps.autofill, caps.smsApp).mapNotNull { it.packageName }
+        val names = (active + chosen).toSet()
         if (names.isNotEmpty()) scanner.rescore(names)
     }
 

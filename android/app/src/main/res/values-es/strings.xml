@@ -307,6 +307,7 @@
     <string name="apps_uninstall_safety_title">Antes de eliminar</string>
     <string name="apps_safety_title_settings">Antes de seguir</string>
     <string name="apps_safety_first_malware">Esta app coincide con la lista de malware conocido. Algunas apps de ese tipo sirven para vigilar a una persona sin que lo sepa.</string>
+    <string name="apps_safety_first_parental">Esta app declara que es de control parental. EgtKorin no sabe quién la puso ni para qué se usa. Si eres menor, háblalo antes con un adulto en quien confíes.</string>
     <string name="apps_safety_first_other">EgtKorin no sabe quién instaló esta app ni para qué se usa.</string>
     <string name="apps_safety_emergency">En peligro inmediato, llama al 112 o al número de emergencias de tu país.</string>
     <string name="apps_safety_notice">Si crees que alguien la puso para vigilarte, esa persona puede notar que la quitas o que cambias sus permisos. Si temes por tu seguridad, pide ayuda antes, desde un móvil u ordenador que esa persona no haya podido tocar.</string>

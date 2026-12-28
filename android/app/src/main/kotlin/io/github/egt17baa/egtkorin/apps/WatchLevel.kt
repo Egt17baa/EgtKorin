@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.os.Bundle
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 
 /**
  * How far an app can be used to watch the user of the phone; a higher ordinal wins. Stored by name (never [LISTED],
@@ -49,14 +50,30 @@ private const val DELICATE_FOR_CAPABLE = 2
  * be read ([RiskScorer.unknownSignalsOf], and what the app declares) absent and present: if they do not matter, it is
  * [WatchState.KNOWN]; if they do, the level of the known facts alone, [WatchState.UNKNOWN]. So only no level and
  * `KNOWN` together say that the app has none.
+ *
+ * [stored]: the level that the app had. It stays while only facts that could not be read take it away: a level is never
+ * lowered by a read that failed.
  */
-fun watchOf(facts: AppFacts): Watch {
+fun watchOf(
+    facts: AppFacts,
+    stored: WatchLevel? = null,
+): Watch {
     val known = RiskScorer.signalsOf(facts)
     val declares = facts.monitoring != null && facts.monitoring != MonitoringMark.NONE
     val absent = levelOf(known, declares)
     val present = levelOf(known + RiskScorer.unknownSignalsOf(facts), declares || facts.monitoring == null)
-    return Watch(absent, if (absent == present) WatchState.KNOWN else WatchState.UNKNOWN)
+    val held = stored.takeIf { rank(absent) < rank(it) && rank(it) <= rank(present) }
+    return Watch(held ?: absent, if (absent == present) WatchState.KNOWN else WatchState.UNKNOWN)
 }
+
+private fun rank(level: WatchLevel?): Int = level?.ordinal ?: -1
+
+/** The level to show of the app of [row]: what it shares with the list goes above any that its facts give. */
+fun shownLevel(row: AppScanResultEntity): WatchLevel? =
+    when (row.stalkerwareMatch) {
+        StalkerwareMatch.FILE, StalkerwareMatch.PAIR -> WatchLevel.LISTED
+        StalkerwareMatch.NONE, null -> row.watchLevel
+    }
 
 private fun levelOf(
     signals: Set<RiskReason>,

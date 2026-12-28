@@ -21,7 +21,7 @@ private val KEPT_STATUSES = setOf(ScanStatus.PARTIAL, ScanStatus.HASHED)
 
 /** What re-scoring a row from the facts of now decided. */
 internal sealed interface Rescored {
-    /** Same verdict and reasons: nothing to write. */
+    /** Same verdict, reasons and level: nothing to write. */
     data object Unchanged : Rescored
 
     /**
@@ -30,9 +30,10 @@ internal sealed interface Rescored {
      */
     data object Held : Rescored
 
-    /** [row] is the row to write (the scanner writes it). */
+    /** [row] is the row to write (the scanner writes it); [onlyWatch]: its risk stays, so no alert can change. */
     class Changed(
         val row: AppScanResultEntity,
+        val onlyWatch: Boolean,
     ) : Rescored
 }
 
@@ -44,7 +45,7 @@ internal fun rescorable(row: AppScanResultEntity): Boolean =
         row.fullAnalysis &&
         row.files.isNotEmpty()
 
-/** [row] scored again from [facts], on its stored file data. */
+/** [row] scored again from [facts], on its stored file data, with how far its app can be used to watch. */
 internal fun rescored(
     row: AppScanResultEntity,
     facts: AppFacts,
@@ -52,22 +53,40 @@ internal fun rescored(
     val risk = RiskScorer.scoreInstalled(facts)
     val (decided, verdict) = Verdicts.decide(storedScan(row), risk, row.failure, fullAnalysis = true)
     val reasons = storedReasons(risk)
+    val same = verdict == row.verdict && reasons == row.reasons
+    val holds = !same && holds(row, verdict, reasons, facts)
+    // The stored tracker issues may have been lost to a corrupt cell: a rescore never completes an analysis.
+    // [S20] Nor does it end a HASHED one: only its tracker step sets COMPLETE or PARTIAL.
+    val status = if (row.status in KEPT_STATUSES) row.status else decided
+    val scored =
+        when {
+            same -> row
+            holds -> held(row, risk)
+            else -> row.copy(status = status, verdict = verdict, reasons = reasons)
+        }
+    val now = withWatch(scored, facts)
     return when {
-        verdict == row.verdict && reasons == row.reasons -> {
-            Rescored.Unchanged
-        }
-
-        holds(row, verdict, reasons, facts) -> {
-            held(row, risk)
-        }
-
-        else -> {
-            // The stored tracker issues may have been lost to a corrupt cell: a rescore never completes an analysis.
-            // [S20] Nor does it end a HASHED one: only its tracker step sets COMPLETE or PARTIAL.
-            val status = if (row.status in KEPT_STATUSES) row.status else decided
-            Rescored.Changed(row.copy(status = status, verdict = verdict, reasons = reasons))
-        }
+        now != row -> Rescored.Changed(now, onlyWatch = scored == row)
+        holds -> Rescored.Held
+        else -> Rescored.Unchanged
     }
+}
+
+/**
+ * [row] with the level that [facts], of the same app, give ([watchOf]). What it declares and its pair values only
+ * change with its files, so the stored ones stay when they could not be read now.
+ */
+internal fun withWatch(
+    row: AppScanResultEntity,
+    facts: AppFacts,
+): AppScanResultEntity {
+    val watch = watchOf(facts, row.watchLevel)
+    return row.copy(
+        watchLevel = watch.level,
+        watchState = watch.state,
+        monitoringMark = facts.monitoring ?: row.monitoringMark,
+        pairValues = facts.pairValues ?: row.pairValues,
+    )
 }
 
 /**
@@ -78,11 +97,10 @@ internal fun rescored(
 private fun held(
     row: AppScanResultEntity,
     risk: Risk,
-): Rescored {
+): AppScanResultEntity {
     val reasons = withUnknownMarks(row.reasons, risk.unknown)
     val status = if (risk.unknown.isNotEmpty() && row.status == ScanStatus.COMPLETE) ScanStatus.PARTIAL else row.status
-    val kept = row.copy(status = status, reasons = reasons)
-    return if (kept == row) Rescored.Held else Rescored.Changed(kept)
+    return row.copy(status = status, reasons = reasons)
 }
 
 /**

@@ -307,6 +307,7 @@
     <string name="apps_uninstall_safety_title">Before you remove it</string>
     <string name="apps_safety_title_settings">Before you continue</string>
     <string name="apps_safety_first_malware">This app matches the known-malware list. Some apps of that kind are used to watch a person without their knowledge.</string>
+    <string name="apps_safety_first_parental">This app declares that it is for parental control. EgtKorin does not know who put it here or what it is used for. If you are under 18, talk first to an adult you trust.</string>
     <string name="apps_safety_first_other">EgtKorin does not know who installed this app or what it is used for.</string>
     <string name="apps_safety_emergency">If you are in immediate danger, call 112 or the emergency number of your country.</string>
     <string name="apps_safety_notice">If you think someone put it there to watch you, that person may notice that you remove it or change its permissions. If you fear for your safety, ask for help first, from a phone or computer that person could not have had access to.</string>

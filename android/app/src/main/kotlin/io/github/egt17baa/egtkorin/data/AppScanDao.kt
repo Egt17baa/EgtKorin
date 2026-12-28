@@ -6,7 +6,11 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.TypeConverters
 import androidx.room.Update
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -43,5 +47,21 @@ interface AppScanDao {
     suspend fun setAlerted(
         packageName: String,
         kind: String?,
+    )
+
+    /**
+     * Writes what the facts of [packageName] say of how far it can be used to watch, and no other column: neither the
+     * verdict nor the alert mark. No row: nothing changes.
+     */
+    @Query(
+        "UPDATE app_scan_results SET watchLevel = :level, watchState = :state, monitoringMark = :mark, " +
+            "pairValues = :pairValues WHERE packageName = :packageName",
+    )
+    suspend fun setWatch(
+        packageName: String,
+        level: WatchLevel?,
+        state: WatchState,
+        mark: MonitoringMark?,
+        @TypeConverters(PairValuesConverter::class) pairValues: List<String>?,
     )
 }

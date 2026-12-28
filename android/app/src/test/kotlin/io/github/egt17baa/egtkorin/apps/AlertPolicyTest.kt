@@ -255,6 +255,20 @@ class AlertPolicyTest {
         assertEquals(AlertAction.Retire, AlertPolicy.action(high.marked("HIGH_RISK"), true))
     }
 
+    /** What an app can be used for, or says of itself, is shown in its row and its sheet: it never alerts. */
+    @Test
+    fun levels_by_facts_never_alert() {
+        for (verdict in listOf(AppVerdict.LOW, AppVerdict.MEDIUM, AppVerdict.NOT_RATED, AppVerdict.UNSCANNED)) {
+            for (level in WatchLevel.entries - WatchLevel.LISTED) {
+                for (state in WatchState.entries) {
+                    val row = row(verdict).copy(watchLevel = level, watchState = state)
+                    assertNull("$verdict/$level/$state", AlertPolicy.standing(row, false))
+                    assertEquals("$verdict/$level/$state", AlertAction.None, AlertPolicy.action(row, false))
+                }
+            }
+        }
+    }
+
     @Test
     fun carried_mark_is_cleared_only_by_a_new_alert() {
         val markedMalware = malware.marked("KNOWN_MALWARE")

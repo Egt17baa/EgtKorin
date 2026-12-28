@@ -175,6 +175,23 @@ class InstalledAppsTest {
         assertEquals("1.2", facts.versionName)
     }
 
+    /** The files of the app are opened to read it: not when the caller already knows it for the app of now. */
+    @Test
+    fun what_the_app_declares_is_not_read_when_it_is_already_known() {
+        val name = "com.example.known"
+        install(name)
+        val asked = mutableListOf<String>()
+
+        val known =
+            apps().facts(name, noCaps) {
+                asked += it.packageName
+                MonitoringMark.CHILD
+            }
+
+        assertEquals(MonitoringMark.CHILD, checkNotNull(known).monitoring)
+        assertEquals(listOf(name), asked)
+    }
+
     @Test
     fun declared_services_and_admin_receiver_detected() {
         val name = "com.example.caps"

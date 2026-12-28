@@ -4,9 +4,11 @@ package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.Choice
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.apps.appFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -53,6 +55,9 @@ internal fun scanRow(
     signingDigest = signingDigest,
     hashesListAtUnix = LIST_AT,
     scannedAtMs = 1_800_000_000_000,
+    watchState = WatchState.KNOWN,
+    monitoringMark = MonitoringMark.NONE,
+    pairValues = emptyList(),
 )
 
 /** The live facts of the app of [scanRow]: installed from a store, with a launcher icon and nothing delicate. */

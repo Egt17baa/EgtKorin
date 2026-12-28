@@ -12,6 +12,15 @@ import io.github.egt17baa.egtkorin.safeLog
 private const val SHA256_BYTES = 32
 private const val HEX_RADIX = 16
 
+/** Of a scan that failed: nobody looked at the code. */
+private val NOT_WORKED_OUT = Watch(null, WatchState.PENDING)
+
+private fun watchOfScan(
+    status: ScanStatus,
+    facts: AppFacts,
+    stored: AppScanResultEntity?,
+): Watch = if (status == ScanStatus.FAILED) NOT_WORKED_OUT else watchOf(facts, stored?.watchLevel)
+
 /**
  * The rows one batch of the scanner builds; it writes nothing. [hashesAt]: the batch's hash list time.
  * [requiresFull]: whether an app (system or not) needs the full analysis in this batch. [now]: the scan time.
@@ -51,6 +60,7 @@ internal class ScanRows(
         // With the unknown facts marked ([storedReasons]): the tracker step keeps such a row PARTIAL.
         val reasons = risk?.takeIf { status != ScanStatus.FAILED }?.let(::storedReasons).orEmpty()
         val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsRescan(it, decided, reasons, facts) }
+        val watch = watchOfScan(status, facts, stored)
         held?.let { safeLog("app scan: a reason lost to an unknown fact on a rescan, stored verdict kept") }
         return AppScanResultEntity(
             packageName = summary.packageName,
@@ -76,6 +86,8 @@ internal class ScanRows(
             hashesListAtUnix = if (scan?.hashesLoaded == true) hashesAt else null,
             scannedAtMs = now(),
             firstInstallTime = summary.firstInstallTime,
+            watchLevel = watch.level,
+            watchState = watch.state,
             monitoringMark = facts.monitoring,
             pairValues = facts.pairValues,
         ).withOldMatch(stored, summary.firstInstallTime)
@@ -125,8 +137,8 @@ internal class ScanRows(
                 trackerIssues = emptyList(),
                 hashesListAtUnix = null,
                 scannedAtMs = now(),
-                watchLevel = null,
-                watchState = WatchState.PENDING,
+                watchLevel = NOT_WORKED_OUT.level,
+                watchState = NOT_WORKED_OUT.state,
                 monitoringMark = facts?.monitoring,
                 pairValues = facts?.pairValues,
             )

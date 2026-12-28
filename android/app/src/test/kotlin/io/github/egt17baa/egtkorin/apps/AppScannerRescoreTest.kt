@@ -221,9 +221,11 @@ class AppScannerRescoreTest : AppScannerFixture() {
             assertTrue("HIDDEN_FROM_LAUNCHER" in high.reasons)
 
             // N1: the same level, with HIDDEN_FROM_LAUNCHER lost to an unknown fact, keeps the stored reasons...
+            // (Its level is kept too, and says that it is not known any more.)
             apps.install(facts(accessibility = true, hidden = null))
+            assertEquals(1, s.rescore())
+            assertEquals(high.copy(watchState = WatchState.UNKNOWN), results.rows.getValue("a"))
             assertEquals(0, s.rescore())
-            assertEquals(high, results.rows.getValue("a"))
 
             // ...so the later downgrade (accessibility off, H3 still unknown) still sees the reason it would lose.
             // (Review andc I1: the unknown fact that could raise it again is marked, and the row is PARTIAL.)
