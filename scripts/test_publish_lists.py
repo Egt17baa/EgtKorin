@@ -41,10 +41,9 @@ ET_OPEN = {"name": "Emerging Threats Open (phishing rules, ET-authored subset)",
            "license": "BSD-3-Clause"}
 
 
-def echap_sources():
-    """The Echap entries of data/sources.json, found by URL prefix (never by name)."""
-    doc = json.loads((Path(__file__).resolve().parent.parent / "data" / "sources.json").read_text(encoding="utf-8"))
-    return [s for s in doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
+# A source of the kind that stands apart, under CC-BY-4.0 (data/sources.json has none today).
+SPY_SOURCE = {"id": "spy", "kind": "stalkerware", "name": "Lista de ejemplo", "url": "https://listas.example/spy.csv",
+              "license": "CC-BY-4.0"}
 
 
 # The report of a build that ran every rule (Plan 5c Task FP-2: its last line).
@@ -648,22 +647,23 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops(), [])
         self.assertIn("would update release notes", out)
 
-    def echap_manifest_dir(self):
-        """A local dir whose manifest names the real Echap entries of data/sources.json (name, url, license)."""
-        files = {"hashes-aaaaaaaaaaaaaaaa.khs": b"HHH", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM"}
+    def cc_by_manifest_dir(self):
+        """A local dir whose manifest has one CC-BY source, the one of the list `stalkerware`."""
+        files = {"stalkerware-aaaaaaaaaaaaaaaa.khs": b"HHH", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM"}
         d = Path(tempfile.mkdtemp(dir=self.tmp.name))
         make_dir(d, files)
         doc = json.loads((d / "manifest.json").read_bytes())
         for lst in doc["lists"]:
-            lst["sources"] = [{k: s[k] for k in ("name", "url", "license")} for s in echap_sources()
-                              if (s["kind"] == "hashes") == (lst["kind"] == "hashes")]
+            lst["sources"] = [{k: SPY_SOURCE[k] for k in ("name", "url", "license")}
+                              for _ in range(lst["kind"] == SPY_SOURCE["kind"])]
         (d / "manifest.json").write_bytes(json.dumps(doc).encode())
         restamp(d)
         return d
 
     def test_publish_updates_release_notes_when_cc_by_source_appears(self):
-        # Task 7c: lists-current already exists with today's notes; the first build with Echap updates them.
-        d = self.echap_manifest_dir()
+        # lists-current already exists with today's notes; the first build with a CC-BY source updates them, also when
+        # its only list is `stalkerware`.
+        d = self.cc_by_manifest_dir()
         argv = ["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live", "none"]
         api = FakeApi(body=pl.release_body("o/r"))
         code, out, _ = run(argv + ["--dry-run"], api=api, environ={})
@@ -676,19 +676,18 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops()[-1], ("update_release", 5))
         doc = json.loads((d / "manifest.json").read_bytes())
         self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE + "\n\nLicence of each list:\n"
-                         "- hashes (hashes-aaaaaaaaaaaaaaaa.khs): Apache-2.0\n"
+                         "- stalkerware (stalkerware-aaaaaaaaaaaaaaaa.khs): Apache-2.0\n"
                          "- malware (malware-bbbbbbbbbbbbbbbb.kfl): Apache-2.0")
         self.assertEqual(api.body, pl.release_notes("o/r", doc))
 
-    def test_echap_licence_is_the_exact_cc_by_key(self):
-        # The CC-BY sentence keys on the exact string: another spelling would drop the attribution silently.
-        echap = echap_sources()
-        self.assertEqual(len(echap), 1)  # FP-R: the hashes source alone
-        for s in echap:
-            self.assertEqual(s["license"], pl.CC_BY_LICENCE, s["id"])
-        manifest = {"lists": [{"sources": [{k: s[k] for k in ("name", "url", "license")}]} for s in echap]}
-        self.assertIn(pl.CC_BY_LICENCE, pl.manifest_licences(manifest))
-        self.assertIn(pl.CC_BY_SENTENCE, pl.release_body("o/r", pl.manifest_licences(manifest)))
+    def test_the_kind_stalkerware_is_published_as_a_hash_list(self):
+        self.assertIn("stalkerware", pl.LIST_KINDS)
+        self.assertTrue(pl.FILE_RE.fullmatch("stalkerware-0123456789abcdef.khs"))
+        # Its other extensions are refused, as korin refuses them.
+        for bad in ("stalkerware-0123456789abcdef.kfl", "stalkerware-0123456789abcdef.kps",
+                    "stalkerware-0123456789abcde.khs", "stalkerware-0123456789ABCDEF.khs"):
+            self.assertIsNone(pl.FILE_RE.fullmatch(bad), bad)
+        self.assertEqual(pl.output_licence({"CC-BY-4.0"}, "stalkerware"), pl.output_licence({"CC-BY-4.0"}, "hashes"))
 
     def test_signature_and_manifest_replaced_back_to_back(self):
         """I2: the window without a matching pair is only delete+upload, nothing in between."""

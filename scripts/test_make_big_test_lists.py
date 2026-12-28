@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_snapshot  # noqa: E402
 import make_big_test_lists as big  # noqa: E402
 import make_test_lists as small  # noqa: E402
+import package_certificate  # noqa: E402
 import publish_lists  # noqa: E402
 
 ROOT = small.ROOT
@@ -79,11 +80,23 @@ class SmallLists(Folder):
 
     def test_kinds_are_the_published_ones_without_malware_or_psl(self):
         small.make(KORIN, self.secret, self.dir / "lists")
-        self.assertEqual({"ads", "trackers", "phishing", "shorteners", "hosting", "hashes"},
+        self.assertEqual({"ads", "trackers", "phishing", "shorteners", "hosting", "hashes", "stalkerware"},
                          set(self.manifest(self.dir / "lists")[1]))
         self.assertIn("phishing-ejemplo.test", small.MADE_UP["phishing"])
         self.assertIn("corto.test", small.MADE_UP["shorteners"])
         self.assertTrue(small.own_names(small.OWN_LISTS / "ads.txt"))
+
+    def test_the_stalkerware_list_has_made_up_files_and_pairs(self):
+        small.make(KORIN, self.secret, self.dir / "lists")
+        entry = self.manifest(self.dir / "lists")[1]["stalkerware"]
+        self.assertRegex(entry["file"], r"^stalkerware-[0-9a-f]{16}\.khs$")
+        data = (self.dir / "lists" / entry["file"]).read_bytes()
+        values = {data[i:i + 32].hex() for i in range(12, len(data), 32)}
+        pairs = {package_certificate.value(p, c) for p, c in small.MADE_UP_PAIRS}
+        self.assertNotIn(None, pairs)
+        self.assertTrue(pairs < values)
+        self.assertEqual(len(values), len(pairs) + small.MADE_UP_SPY_FILES)
+        self.assertTrue(all(p.startswith("com.example.") for p, _ in small.MADE_UP_PAIRS))
 
     def test_no_domain_is_printed(self):
         _, out, err = run_main(small.main, "--korin", KORIN, "--secret", self.secret, "--out", self.dir / "lists")

@@ -200,8 +200,8 @@ jobs:
           python3 -I scripts/plan_publish.py sources --build-out "$prev/build.out" --manifest "$prev/manifest.json" \
             --out "$prev/sources.txt" > "$RUNNER_TEMP/sources.msg" || rc=$?
           case "$rc" in
-            # sources.txt = the manifest-sha256 line, then the source lines. korin compares that line with the
-            # sha256 of --previous, which is this same $prev/manifest.json (downloaded once, never rewritten).
+            # sources.txt = the manifest-sha256 line, then the source, held, held-baseline and whole lines. korin
+            # compares the first line with the sha256 of --previous, which is this same $prev/manifest.json (downloaded once, never rewritten).
             0) echo "PREVIOUS_SOURCES=$prev/sources.txt" >> "$GITHUB_ENV" ;;
             3) echo "build.out unusable: $(cat "$RUNNER_TEMP/sources.msg")"; decide nosources
                echo "::error::unexpected baseline decision for nosources"; exit 1 ;;
@@ -341,6 +341,7 @@ jobs:
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
             --hashes-allow data/hashes-allow.txt \
+            --public-test-certificates data/certificados-publicos-de-prueba.txt \
             "${holds[@]}" \
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
           cat "$RUNNER_TEMP/build.out"
@@ -371,16 +372,16 @@ jobs:
           set -euo pipefail
           python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --ads-trackers-exceptions data/excepciones-anuncios-rastreo.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"
-      # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
-      # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed
-      # on request, docs/legal/fuentes-de-datos.md §4.3), and fails unless data/sources.json has exactly one Echap
-      # source, of kind hashes (one in any other kind, or none, fails: nothing of Echap is published); the manifest
-      # names it in the hashes list under CC-BY-4.0; its source line says entries > 0; and the release notes
-      # publish_lists.py would write for this manifest carry CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a
-      # warning: stopping the build would stop the update of every list. It reads no downloaded file and prints
-      # counts only. Suspending Echap (removing it from data/sources.json) needs this step changed too.
-      - name: Echap hashes source
-        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"
+      # Echap stalkerware-indicators (CC-BY-4.0): what is published of it is only the list `stalkerware`, without the apps
+      # its card leaves out (docs/legal/fuentes-de-datos.md, condition (c)). scripts/check_echap.py finds the source by
+      # its URL prefix, never by its name (its credit may be removed on request, §4.3). With no such source in
+      # data/sources.json the manifest must name none, and the rest is published. With one, it must be of that kind and
+      # the only source of its list, NOTICE must credit it, the release notes must carry CC_BY_SENTENCE, none of its files
+      # may be in the malware hashes, and no excluded app may be in the built list (a second reading of the download and
+      # of its filter, apart from korin's). A day the build holds it, the manifest names it nowhere and says that its list
+      # is withheld. Skipped rows of its CSV are only a warning. Prints ids and counts, never a value nor a name.
+      - name: Echap source
+        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists

@@ -190,7 +190,10 @@ El formato `json-array` (ScamSniffer) **no existe**: ScamSniffer queda fuera de 
 fuente con un formato que no está en esta lista se rechaza antes de descargarla
 (`scripts/fetch_sources.py`) y al compilar.
 
-## KHS1: conjunto de hashes SHA-256 de malware
+## KHS1: conjunto de valores SHA-256
+
+Es el formato de las listas `hashes` (huellas de archivos de malware) y `stalkerware` (huellas de archivos y valores de
+parejas de paquete y certificado: «Lista `stalkerware`»). El fichero no dice de qué lista es: lo dice el manifiesto.
 
 Lo genera `korin hashes compile --out <f.khs> <entradas>...`.
 
@@ -228,6 +231,48 @@ comilla sin cerrar (`NoHeader`); la cabecera no tiene la columna (`MissingColumn
 (`DuplicateColumn`); cabecera de más de 64 KiB o de más de 256 campos (`HeaderTooLarge`). Como en la
 entrada por líneas, el SHA-256 del fichero vacío se devuelve y lo quita `HashSet256::build` (`korin lists
 build` no lo cuenta como entrada de su fuente).
+
+### Lista `stalkerware`
+
+Una lista propia de apps espía conocidas (*stalkerware*), aparte de `hashes`: `stalkerware-<16 hex>.khs`, en formato
+KHS1. Junta dos clases de valores, que no se distinguen dentro del fichero: el SHA-256 de un archivo APK y el valor de
+una pareja de paquete y certificado. Lo de abajo basta para rehacerla con los mismos datos.
+
+**Valor de una pareja de paquete y certificado** (`package_certificate_value` en `korin-core`,
+`scripts/package_certificate.py`): el SHA-256 de estos bytes ASCII, con dos saltos de línea (`0x0A`) y ninguno al final:
+
+1. `egtkorin-package-certificate-v1` y un salto de línea. Separa este valor del SHA-256 de cualquier archivo.
+2. El nombre del paquete tal cual, con sus mayúsculas, y un salto de línea.
+3. El SHA-1 del certificado de firma en DER, en 40 hexadecimales en minúsculas.
+
+El paquete debe cumplir `[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+` y tener como mucho 255 bytes; el certificado,
+ser de 40 hexadecimales (de entrada, en mayúsculas o minúsculas). Si no, no hay valor. Es SHA-1 porque es lo que da la
+fuente: aquí identifica un certificado, nunca prueba la integridad de nada. Un paquete solo o un certificado solo no
+tienen valor y no pueden coincidir. Vectores, con el paquete `com.example.vector` (91 bytes en los dos casos):
+
+| Bytes que hacen de certificado | SHA-1 | Valor |
+|---|---|---|
+| `egtkorin test certificate 1` | `9ba9a0d0cbbc7be91ad484176ed38f58d8a339e0` | `21d5e6f5ac30ab78a7422ad96032e0b49bd2f3234d8554210dcab6102ebde43c` |
+| `egtkorin test certificate 2` | `90097a76c62a20394a45646b996233d16e79e295` | `80a9c30120f2278d725f9508e6f5fc6a8df8913a45e1f628983ec977ddac1e04` |
+
+**Entrada** (`parse_stalkerware_csv`): el mismo CSV con cabecera de «Entrada por columna», con las mismas reglas y
+límites, y cuatro columnas: la del hash (`column`), la del paquete y la del certificado (`pair_columns`) y la del nombre
+de la app (`exclude_apps`), que se lee solo para excluir. Que falte una o esté repetida es un error. Cada fila da la
+huella de su archivo y, si tiene certificado, su pareja. Una fila sin certificado da solo la huella; una con un
+certificado o un paquete que no hacen pareja, también, y se cuenta como saltada. Si más de `max_skipped_ratio` de los
+certificados no hacen pareja, es un cambio de formato de la fuente.
+
+**Lo que se quita.** Una fila no da **ni** huella **ni** pareja si:
+
+1. su app (recortada, sin distinguir mayúsculas) es uno de los nombres de `<id>.apps` o de `names_also`;
+2. su paquete es uno de los de `<id>.packages`, se llame como se llame su app; o
+3. su huella o su pareja es también la de una fila quitada por 1 o por 2, esté donde esté: quitar gana siempre.
+
+Con varias fuentes, lo que quita una no lo trae otra. Si su certificado es uno de los de `--public-test-certificates`
+(claves de prueba públicas, con las que puede firmar cualquiera), la fila da solo su huella, nunca la pareja. Antes de
+escribir nada, la compilación vuelve a leer la lista terminada y falla con 2 (`stalkerware_excluded_app`, con el
+recuento y sin nombres) si queda en ella un valor de una fila de 1 o 2. `scripts/check_echap.py` repite la comprobación
+con otra lectura, en Python.
 
 ## KPS1: sufijos públicos
 
@@ -1702,7 +1747,7 @@ el JSON.
   con los valores de los campos es un error) y `kind` es una cadena (`{"ads":null}` es un error).
   `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
   el cliente rechaza un manifiesto que no sea más reciente que el instalado (anti-rollback).
-- `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2), `hashes` (KHS1), y los tres tipos
+- `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2), `hashes` y `stalkerware` (KHS1), y los tres tipos
   de «Precaución» del comprobador (Plan 5c, Tarea 11): `shorteners` y `hosting` (KFL2) y `psl` (KPS1).
   Los de «Precaución» no bloquean nada: nunca pasan por la lista de nunca bloquear ni entran en la
   configuración del filtro DNS.
@@ -1815,7 +1860,8 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
 válido con `archive: "zip"`, `exclude`, opcional, y `column`, obligatorio con `format: "hashes-csv"` y
-prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_url` son opcionales.
+prohibido con cualquier otro, y `pair_columns`, obligatorio con `kind: "stalkerware"` y prohibido con cualquier otro.
+`max_skipped_ratio`, `min_entries` y `attribution_url` son opcionales.
 `confidence`, `copies` y `c02b_basis` son obligatorios en una fuente de `phishing` o `malware` y prohibidos en
 cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un error. `growth_alarm`, `fp_alarm` y
 `exclude_apps` son opcionales (Tarea FP-3). `korin lists build` y `scripts/fetch_sources.py` (`validate_source`,
@@ -1825,7 +1871,7 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 |-------------|------------------------------------------------------------------------------------------|
 | `version`   | entero 1                                                                                 |
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
-| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes`, `hashes-csv` o `hashes-text`, y solo con ellos), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), `popularity` (con `format` `crux-csv`, y solo con él; una sola por fichero: la lista de popularidad de la regla 5, Plan 5c, Tarea FP-2, paso 6; `korin lists build` nunca la lee como fuente, nunca la compila ni la publica, no figura en el manifiesto y no da línea `source`: su fichero le llega solo por `--popularity`; un `--hold` sobre ella hace fallar la compilación con 2, `popularity_unusable held`, sin nombrar la fuente ni el motivo), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita el formato `hosts`, `domains` o `adblock` y que alguna fuente la nombre en `exclude` |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes`, `hashes-csv` o `hashes-text`, y solo con ellos), `stalkerware` (con `format` `hashes-csv`, `column`, `pair_columns` y `exclude_apps`, todos obligatorios; tipo aparte: «Un tipo aparte»), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), `popularity` (con `format` `crux-csv`, y solo con él; una sola por fichero: la lista de popularidad de la regla 5, Plan 5c, Tarea FP-2, paso 6; `korin lists build` nunca la lee como fuente, nunca la compila ni la publica, no figura en el manifiesto y no da línea `source`: su fichero le llega solo por `--popularity`; un `--hold` sobre ella hace fallar la compilación con 2, `popularity_unusable held`, sin nombrar la fuente ni el motivo), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita el formato `hosts`, `domains` o `adblock` y que alguna fuente la nombre en `exclude` |
 | `format`    | `hosts`, `domains`, `adblock`, `echap-websites`, `suricata-et` (los cinco, de dominios; los dos últimos, «Reglas de las listas de origen»), `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna»), `hashes-text` («Reglas de las listas de origen»), `psl` (el texto de `public_suffix_list.dat`, que se convierte a KPS1: KPS1, «Conversión desde `public_suffix_list.dat`»), `crux-csv` (solo con `kind` `popularity`: la lista CrUX; ver «Popularidad» en el control de falsos positivos). Cualquier otro (también `json-array`) es error 1, y `scripts/fetch_sources.py` no lo descarga |
 | `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
 | `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` y `korin lists build` rechazan cualquier otra). Una de `kind` `popularity` nombra una carpeta de GitHub, `https://raw.githubusercontent.com/<dueño>/<repo>/<rama>/<carpeta>/` (acaba en `/`; `scripts/fetch_sources.py` rechaza otra forma): la descarga lista la carpeta con la API de contenidos de GitHub (el *token* de la ejecución solo va ahí), toma el `AAAAMM.csv.gz` más reciente (el mes sale del nombre, nunca de la fecha de descarga), lo descarga y lo descomprime (`max_bytes` para los dos) y lo escribe como `<id>-<AAAAMM>.csv` en la carpeta de descargas; con `--popularity-env <fichero>` añade ahí `POPULARITY=<ruta>` y `POPULARITY_MONTH=<AAAA-MM>` (los flujos pasan `$GITHUB_ENV`). Un listado sin ningún `AAAAMM.csv.gz`, un `.gz` roto o mayor que `max_bytes` hacen fallar la descarga entera (salida 1) |
@@ -1840,29 +1886,28 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
+| `pair_columns` | solo con `kind: "stalkerware"`, y obligatorio con él: objeto con exactamente `package` y `certificate`, las columnas del nombre del paquete y del SHA-1 del certificado (KHS1, «Lista `stalkerware`»). Cada una válida como `column`; las cuatro columnas de la fuente (con `column` y la de `exclude_apps`) son distintas. **No** pasa al manifiesto |
 | `confidence` | solo en `phishing` y `malware`, y obligatorio en ellos: `"confirmed"` (un CERT o un grupo que verifica cada entrada: sus entradas entran solas) o `"community"` (sus entradas necesitan una segunda fuente independiente: regla 6 del control de falsos positivos). `"heuristic"` nunca entra en una lista DNS: es error 1 |
 | `copies`    | solo en `phishing` y `malware`, y obligatorio en ellos: lista (puede ser vacía) de `id` distintos de **otras** fuentes del fichero que esta copia o que la copian. A efectos de corroboración la relación es simétrica: si A nombra a B, ni A corrobora a B ni B a A. Un `id` que no existe es error 1 |
 | `c02b_basis` | solo en `phishing` y `malware`, y obligatorio en ellos: la base C0.2.b de la fuente, un objeto con exactamente `via` (`"source-filter"` o `"channel"`; `"one-by-one"` es error 1: enmienda 70, no hay conjunto revisado en la V1), `date` (`AAAA-MM-DD`), `ref` (la ficha o el dictamen), `definition_sha256` (64 hex en minúsculas) y `measured` (el informe de la medición). `definition_sha256` es el SHA-256 de la **definición** de la fuente: su entrada sin `c02b_basis`, en JSON canónico (claves ordenadas, sin espacios, UTF-8; `fetch_sources.definition_sha256`). Si la definición cambia (`url`, `format`, `kind`…) sin una medición nueva, `scripts/test_data_files.py` falla (`danger_source_changed_without_new_measurement`); `korin lists build` solo comprueba su forma |
-| `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
+| `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `stalkerware`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo, o un grupo con fuentes de `stalkerware` y de otro tipo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
 | `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`) |
-| `exclude_apps` | opcional, solo con `format: "hashes-csv"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`. Fichero ausente o sin nombres: error 2, salvo con `--hold <id>:exclude_unreadable` |
+| `exclude_apps` | solo con `format: "hashes-csv"`; opcional con `kind: "hashes"` y obligatorio con `"stalkerware"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`) y, si la fuente tiene `pair_columns`, `<downloads>/<id>.packages`, con los paquetes del mismo fichero (cada `  - X` bajo `  packages:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`, y en `stalkerware` también toda fila de esos paquetes. Fichero ausente, ilegible o sin ninguna línea: en `hashes`, error 2, salvo con `--hold <id>:exclude_unreadable`; en `stalkerware`, la fuente queda retenida |
 | `max_entry_age_days` | solo con `format: "suricata-et"`, el único formato con fecha por entrada: entero de 1 a 546 (los 18 meses más cortos posibles), y la regla con `updated_at` de hace más días se filtra. Solo **acorta** la ventana fija de 18 meses de `suricata-et`, nunca la alarga. En otro formato, o fuera de ese rango, es error 1 (también para `scripts/fetch_sources.py`) |
 
-`hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
+`hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay dos fuentes,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
 `malware-ioc-master/`, por eso el `*` debe atravesar `/`) y `talos-iocs` (zip del repositorio con
 `members: "*.txt"`: todos los `.txt` de `IOCs-main/<año>/<mes>/`; mezclan hashes con IP, URL y
 dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`, por eso
 fija `max_skipped_ratio: 0.9` con `min_entries: 4500`; el 2026-12-17 daba 9396 entradas y 15305 `skipped`, un 62 %). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
-del siguiente. La tercera, `echap-stalkerware-hashes`, es `samples.csv` de Echap con
-`format: "hashes-csv"` y `column: "SHA256"`: solo se lee esa columna (no `Certificate`, que es un SHA-1,
-ni ninguna otra).
+del siguiente. Ninguna fuente de `data/sources.json` usa hoy `hashes-csv` ni el tipo `stalkerware`.
 
 **`hashes-csv` y una columna renombrada.** Si la fuente renombra o quita la columna, `korin lists
 build` falla con 2 (`source <id>: <mensaje> (column "<column>")`), como cualquier otra fuente rota: la
 compilación programada de `lists.yml` sale en rojo y la lista publicada sigue siendo la anterior hasta
-que se corrija `column`.
+que se corrija `column`. En el tipo `stalkerware` la fuente queda retenida y las demás listas se publican.
 
 **Fecha del origen y fuente parada** (Plan 5c, Tarea FP-2).
 `scripts/fetch_sources.py --upstream-out <fichero> [--previous-counts <source-counts.json>]` escribe, para cada
@@ -1883,11 +1928,21 @@ retenciones se escriben ahí, una `<id>:<motivo>` por línea, la descarga sigue 
 `source-counts.json` (`{"version":1,"sources":{"<id>":{"upstream_changed_at":…}}}`), que la ejecución siguiente
 descarga y pasa como `--previous-counts`.
 
-`scripts/fetch_sources.py` descarga todas las fuentes en modo **todo o nada** (fallo seguro, por
-diseño): si una sola fuente no responde o devuelve algo inválido, no se deja ninguna descarga, la
-ejecución de `lists.yml` falla y ese día no se actualiza **ninguna** lista; los clientes conservan
-las anteriores. Una caída de varios días de una fuente congela así todas las listas (ver
-`docs/claves.md` §1.6).
+**Una fuente que no se descarga** (no responde, o devuelve algo inválido) hace fallar `scripts/fetch_sources.py`: no
+se deja ninguna descarga, la ejecución de `lists.yml` falla y ese día no se actualiza **ninguna** lista; los clientes
+conservan las anteriores. Con `--holds-out`, en estos tres casos queda en cambio **retenida** (`unreachable`, de
+permiso) y lo demás sigue:
+
+- es de un tipo aparte (`KINDS_APART`; «Un tipo aparte»), esté o no en la publicación anterior;
+- la publicación anterior la conocía y no la tenía: ya estaba fuera, y sigue fuera;
+- la publicación anterior la tenía, pero ya tiene 3 días o más (`MAX_SILENT_DAYS`, desde su `generated_at`): las listas
+  no se quedan congeladas por una sola dirección caída.
+
+La publicación anterior son `--previous-manifest` (el manifiesto anterior, ya verificado) y `--previous-sources` (el
+mismo fichero que recibe la compilación). Sin ellas no se retiene ninguna fuente de los demás tipos; tampoco una que no
+conocen, que es un error del propio proyecto. La lista de sufijos públicos, la de popularidad y una fuente que otra
+resta (`exclude`) nunca se retienen: un día sin red no publica nada. La fuente retenida vuelve sola el día que se
+descarga, comparada con el recuento que conserva.
 
 ## Compilación de listas
 
@@ -1903,9 +1958,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
   [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
   [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
+  [--public-test-certificates <file>] \
   [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
   [--max-excluded-ratio <0..1, por defecto 0.2>] [--max-skipped-ratio <0..1, por defecto 0.5>] \
-  [--hold <id>:<licence|gone|unverified|stale|stale_unknown|exclude_unreadable>]... \
+  [--hold <id>:<licence|gone|unverified|stale|stale_unknown|exclude_unreadable|unreachable>]... \
   [--fp-report <file fuera de --out>] [--previous-counts <source-counts.json>] \
   [--dump-entries <dir fuera de --out>]
 ```
@@ -2122,9 +2178,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     con `--popularity-pending`): `publish_lists.py` solo publica un `build.out` con la línea `publishable true` y
     ninguna otra línea `publishable` (en `--dry-run` lo dice y sigue). El informe completo, con nombres, es el de `--fp-report`, solo en local.
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
-  `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl`, con `id` = `kind`. Las fuentes
+  `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl, stalkerware`, con `id` = `kind`. Las fuentes
   de cada lista aparecen en el orden de `sources.json` y la propia al final. Nombre del fichero:
-  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2), `.khs` (KHS1 para `hashes`) o `.kps`
+  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2), `.khs` (KHS1 para `hashes` y `stalkerware`) o `.kps`
   (KPS1 para `psl`).
 - **Never-block.** Cada línea del fichero debe ser un dominio válido (una línea inválida es un error,
   para que una errata no anule una protección), y debe haber al menos uno: un fichero vacío o solo con
@@ -2175,15 +2231,18 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   que ya existía. Una clave derivada del contenido sería peor.
 - **Retenciones y suelo por tipo** (Plan 5c, Tarea FP-3). Una fuente
   **retenida** no se lee ni se compila, no corrobora nada y no figura en el manifiesto. Motivos:
-  - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `stale_unknown` (los dos últimos los da
-    `fetch_sources.py`; `stale_unknown` es una fuente sin fecha posible, `"no_date"`);
+  - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `stale_unknown` y `unreachable` (los tres
+    últimos los da `fetch_sources.py`; `stale_unknown` es una fuente sin fecha posible, `"no_date"`, y `unreachable`,
+    una que no se descarga: «Una fuente que no se descarga»);
   - de **sospecha** sobre los datos de hoy: `exclude_unreadable` (`--hold`) y los que pone la propia
     compilación: `alarm` (`fp_alarm`), `suffix_rules` (más de 3 entradas de sufijo de una fuente de peligro
     quitadas por la regla 1 o la 5) y `growth` (`growth_alarm`);
   - de una fuente **conocida** que no estaba en la publicación anterior y hoy no está para volver (los pone la compilación, y
     cuentan como de permiso): `returned_short` (trae menos de `--source-min-ratio` × su recuento de antes de la
     retención) y `returned_unfit` (no tiene ninguna entrada válida, no llega a su mínimo, o rompe otro de los «Límites
-    por fuente»).
+    por fuente»);
+  - solo en un tipo aparte, también puestos por la compilación: `unusable` (sus datos no se pueden leer o usar) y
+    `shrunk` (la fuente o su lista encoge demasiado).
 
   «No estaba en la publicación anterior» es: el `build.out` anterior la retuvo, o no la leyó, o el manifiesto de
   `--previous` no publica ninguna lista de su tipo. Se mira por su `id`: con otra `url` es la misma fuente, y estaba.
@@ -2235,6 +2294,17 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 
   Sin ninguna retención, las comprobaciones de siempre no cambian; tampoco el error de una
   lista que queda vacía.
+
+  **Un tipo aparte** (`stands_apart` en `build.rs`, `KINDS_APART` en `fetch_sources.py`: solo `stalkerware`). Lo que
+  trae ese día la fuente de otro nunca detiene las demás listas; un error nuestro en un fichero revisado, sí. En ese
+  tipo, todo fallo del día de una fuente (descarga, filtro de apps o de paquetes ausente o vacío, columna que falta,
+  texto que no es UTF-8, demasiadas filas rechazadas, encogimiento, crecimiento, licencia) la retiene, aunque sea nueva,
+  y con una fuente retenida, por el motivo que sea, el tipo entero se retiene: `held <id>`, `kind_withheld stalkerware
+  held=<ids> entries=0 floor=1` y su nombre en `withheld` del manifiesto, que no nombra la fuente en ninguna parte. Las
+  demás listas salen byte a byte como si la fuente no existiera. El motivo solo está en el `--fp-report` local. Siguen
+  deteniéndolo todo: una entrada mal escrita en `sources.json`, el fichero de `--public-test-certificates` ausente,
+  vacío o mal escrito cuando hay una fuente del tipo (error 1), y un valor de una app excluida en la lista terminada
+  (error 2). El tipo sale entero o no sale: nunca va en `incomplete`.
 - **Último día entero** (`whole`): el último día en que un tipo se compiló sin que le faltara ninguna fuente por una
   retención (una fuente nueva retenida no le falta, salvo en el caso dicho en «Una fuente nueva»). Ese día
   la compilación imprime `whole <kind> entries=<n>` con las entradas de la lista (solo si el tipo tiene alguna fuente en
@@ -2338,7 +2408,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   fuente retenida, `held-baseline <id> entries=<n>` por fuente retenida con
   recuento anterior, `kind_withheld <kind> held=<ids>
   entries=<n> floor=<m>` y, si alguna fuente tiene `growth_alarm`, `growth-baseline previous|none` (y
-  `growth-baseline partial <grupo>`), y las líneas `whole` («Último día entero»). La CI copia al resumen de la ejecución las `fp`, `fp-guard`,
+  `growth-baseline partial <grupo>`), las líneas `whole` («Último día entero») y, si se publica la lista `stalkerware`,
+  `stalkerware files=<n> pairs=<m> excluded_certificates=<k>` (huellas de archivos y parejas de la lista, y filas que dan
+  solo su huella por su certificado) y `stalkerware_in_hashes <n>` (huellas de archivos que están también en `hashes`; la
+  lista las conserva, y `scripts/check_echap.py` detiene la publicación si no es 0). La CI copia al resumen de la ejecución las `fp`, `fp-guard`,
   `kind_withheld` y `growth-baseline`, y cada `held <id>` como la línea única del abogado (T-HOLD-LOG):
   `source <id>: not used in this publication (project publication rules; not an assessment of the source or
   its data)`. `publish_lists.py` las nombra en las notas de la release con los textos T-HOLD-1/2/3 y
@@ -2362,7 +2435,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   copia al `build.out` sellado), `scripts/check_echap.py` (la admite) y `scripts/publish_lists.py`, que
   la escribe en `source-counts.json` como `"filtered"`, junto a `"entries"`; ninguna ejecución la vuelve
   a leer.
-  `lists.yml` las lee para comprobar las fuentes de Echap.
+  En una fuente de `stalkerware`, `n` son sus huellas de archivos más sus parejas, y en `m` cuentan también las filas
+  cuyo certificado no hace pareja. `lists.yml` las lee para comprobar la fuente de Echap (`scripts/check_echap.py`).
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).
   Con `--previous` y `--previous-dir` de la publicación anterior, un `.kfl` cuyo conjunto de entradas

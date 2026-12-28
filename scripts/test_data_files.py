@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Sanity checks for data/sources.json, the own lists and never-block.txt."""
+import json
 import os
 import re
 import sys
@@ -9,6 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_echap  # noqa: E402
 import strict_json as _strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,7 +18,7 @@ LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
             "confidence", "copies", "c02b_basis", "max_entry_age_days",
-            "growth_alarm", "fp_alarm", "exclude_apps"}
+            "growth_alarm", "fp_alarm", "exclude_apps", "pair_columns"}
 GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
@@ -39,8 +41,6 @@ APPROVED = {
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
     # Plan 4 (docs/legal/fuentes-de-datos.md §7)
     "talos-iocs", "adguard-cname-trackers",
-    # Plan 5b Task 7c (docs/legal/fuentes-de-datos.md §9, user 2026-12-10)
-    "echap-stalkerware-hashes",
     # Plan 5c Task FP-1 (from Task 15): the PSL of the false-positive control and of the checker.
     "publicsuffix-list",
     # Plan 5c Task FP-2 Step 6 (second opinion of 2026-12-20 §2.4; owner's Q1 «Sí»): rule 5's popularity list.
@@ -149,7 +149,6 @@ NOTICE_SOURCE_ATTRIBUTIONS = {
     "cert-polska": "CERT Polska Warning List (NASK-PIB)",
     "eset-malware-ioc": "ESET malware-ioc (BSD-2-Clause)",
     "talos-iocs": "Cisco Talos IOCs, SHA-256 hashes",
-    "echap-stalkerware-hashes": "Stalkerware Indicators of Compromise, by Echap",
     "shadowwhisperer-urlshortener": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
     "shadowwhisperer-dynamic": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
     "shadowwhisperer-free": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
@@ -169,19 +168,21 @@ MIT_COPYRIGHTS = {
 }
 MIT_NOTICE_HEAD = "MIT permission notice, applicable to the MIT-licensed"
 # Every CI check identifies Echap by this URL prefix, never by its name (credit removal).
-ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+ECHAP_PREFIX = check_echap.PREFIX
 ECHAP_REPO = "https://github.com/AssoEchap/stalkerware-indicators"
-# The NOTICE block of the Echap card (8 lines), one string: NoticeTest.kt holds the same one.
+# The NOTICE block of the Echap card (counsel's literal), one string. NOTICE has it only while Echap is a source.
 ECHAP_NOTICE = (
     "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n"
-    "  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -\n"
+    "  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (columns SHA256,\n"
+    "  Package Name and Certificate; column App and file watchware.yaml used only to exclude apps) -\n"
     "  licensed under CC BY 4.0\n"
     "  (https://creativecommons.org/licenses/by/4.0/). Provided \"as is\", without warranties; see\n"
     "  the licence, section 5. The source states: \"there is no guarantee that it is accurate\".\n"
-    "  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and\n"
-    "  corrections) and merged with other lists, then compiled to the EgtKorin binary list format.\n"
-    "  No cooperation, partnership or endorsement by Echap is implied.\n"
+    "  Modified by EgtKorin: entries normalised, deduplicated and filtered; each package name and\n"
+    "  certificate pair converted to a SHA-256 value; compiled to the EgtKorin binary list format as\n"
+    "  a separate list. No cooperation, partnership or endorsement by Echap is implied.\n"
 )
+# The line of README.md for it, under the same rule.
 README_ECHAP = "Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`"
 # Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE. Empty since FP-R: norwegianlist
 # left with durablenapkin-scam, the one source it was subtracted from (amendment 70, M-6).
@@ -232,7 +233,8 @@ def source_rule_error(s):
 
 def sources_shape_error(sources):
     """None if the kinds and formats of `sources` follow korin-cli build.rs, else the first rule broken: a known kind
-    (or "exclude") and format; kind "psl" <-> format "psl"; kind "hashes" <-> a hash format; `exclude` only on a
+    (or "exclude") and format; kind "psl" <-> format "psl"; kinds "hashes" and "stalkerware" <-> a hash format (the
+    second, "hashes-csv" with `pair_columns` and `exclude_apps`, and nobody else `pair_columns`); `exclude` only on a
     domain source, naming only hosts, domains or adblock sources; kind "exclude" only in those; at most one psl
     source."""
     formats = {o.get("id"): o.get("format") for o in sources}
@@ -244,8 +246,11 @@ def sources_shape_error(sources):
             return "source %s: kind \"psl\" requires format \"psl\" and vice versa" % sid
         if (kind == POPULARITY_KIND) != (fmt == "crux-csv"):
             return "source %s: kind \"popularity\" requires format \"crux-csv\" and vice versa" % sid
-        if (kind == "hashes") != (fmt in HASH_FORMATS):
+        if (kind in ("hashes", "stalkerware")) != (fmt in HASH_FORMATS):
             return "source %s: kind \"hashes\" requires a hash format and vice versa" % sid
+        if (kind == "stalkerware") != ("pair_columns" in s) or kind == "stalkerware" and not (
+                fmt == "hashes-csv" and "exclude_apps" in s):
+            return "source %s: kind \"stalkerware\" needs hashes-csv, pair_columns and exclude_apps" % sid
         if kind == "exclude" and fmt not in SUBTRACTED_FORMATS:
             return "source %s: kind \"exclude\" needs format hosts, domains or adblock" % sid
         if s.get("exclude") and fmt not in DOMAIN_FORMATS:
@@ -548,26 +553,46 @@ class SourcesJson(unittest.TestCase):
             self.assertNotIn(bad, url)
 
     def test_echap_only_approved_files(self):
-        # Condition (c) of the Echap card, narrowed by FP-R (amendment 70): only samples.csv (column SHA256);
-        # generated/hosts is out of every list (§10.3).
-        echap = [s for s in self.doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
-        self.assertEqual(len(echap), 1, [s["id"] for s in echap])
-        self.assertEqual(echap[0]["kind"], "hashes")
-        self.assertTrue(echap[0]["url"].endswith("/master/samples.csv"), echap[0]["url"])
-        self.assertEqual((echap[0]["format"], echap[0].get("column")), ("hashes-csv", "SHA256"))
+        # Condition (c) of the Echap card: only samples.csv, in a list of its own, with the apps it leaves out;
+        # generated/hosts is out of every list (§10.3). Not one source of it is also right: nothing is published.
+        self.assertIsNone(echap_source_error(self.doc["sources"]))
         for s in self.doc["sources"]:
             self.assertNotIn("generated/hosts", s["url"], s["id"])
             for bad in ("hosts_full", "watchware"):
                 self.assertNotIn(bad, s["url"], s["id"])
 
+    def test_echap_source_rule_self_test(self):
+        def error(**kw):
+            return echap_source_error([{k: v for k, v in {**ECHAP_FIXTURE, **kw}.items() if v is not None}])
+
+        self.assertIsNone(echap_source_error([]))
+        self.assertIsNone(echap_source_error([{"id": "x", "kind": "hashes", "url": "https://listas.example/x"}]))
+        self.assertIsNone(error())
+        self.assertIsNone(sources_shape_error([ECHAP_FIXTURE]))
+        self.assertIsNotNone(echap_source_error([ECHAP_FIXTURE, dict(ECHAP_FIXTURE, id="otra")]))
+        exclude = ECHAP_FIXTURE["exclude_apps"]
+        for kw in ({"kind": "hashes"}, {"kind": "malware"}, {"url": ECHAP_PREFIX + "generated/hosts"},
+                   {"format": "hashes"}, {"column": "Certificate"}, {"pair_columns": None}, {"growth_alarm": None},
+                   {"pair_columns": {"package": "Certificate", "certificate": "Package Name"}}, {"exclude_apps": None},
+                   {"exclude_apps": dict(exclude, names_also=["Traccar", "Bark"])},
+                   {"exclude_apps": dict(exclude, names_also=[])}, {"exclude_apps": dict(exclude, column="Version")},
+                   {"exclude_apps": dict(exclude, names_from=ECHAP_PREFIX + "otro.yaml")}):
+            self.assertIsNotNone(error(**kw), kw)
+
+    def test_public_test_certificates_file(self):
+        text = (ROOT / "data" / "certificados-publicos-de-prueba.txt").read_text(encoding="utf-8")
+        lines = [line for line in text.split("\n") if line and not line.startswith("#")]
+        self.assertGreaterEqual(len(lines), 1)
+        for line in lines:
+            self.assertRegex(line, r"\A[0-9a-f]{40}\Z")
+        self.assertEqual(len(lines), len(set(lines)))
+        # Where they come from: the official repository and the commit the certificates were read at.
+        self.assertRegex(text, r"https://android\.googlesource\.com/platform/build/")
+        self.assertRegex(text, r"\b[0-9a-f]{40}\b(?=.*\n(?:.*\n)*[0-9a-f]{40}\n)")
+
     def test_notice_attributions(self):
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
-        # Echap (CC-BY-4.0, Task 7c): the card's 8-line block, whole, after the ESET BSD text.
-        self.assertIn(ECHAP_NOTICE, notice)
-        self.assertIn(ECHAP_REPO, notice)
-        self.assertGreater(notice.index(ECHAP_NOTICE), notice.index("ESET spol. s r.o."))
-        self.assertIn("\n\n" + ECHAP_NOTICE, notice)
-        # The card in fuentes-de-datos.md quotes the same block.
+        # The Echap card in fuentes-de-datos.md quotes the block that NOTICE has while Echap is a source.
         card = legal_section("### echap-stalkerware-hashes")
         fence = re.search(r"```text\n(.*?)\n *```", card, re.S).group(1).split("\n")
         indent = len(fence[0]) - len(fence[0].lstrip(" "))
@@ -809,15 +834,6 @@ class SourcesJson(unittest.TestCase):
         before = text.split(line)[0].rsplit("\n- **", 1)[1]
         self.assertTrue(before.startswith("Apps de monitorización (2026-12-20).**"), before[:60])
 
-    def test_echap_hashes_exclude_watchware_traccar_and_bark(self):
-        # Plan 5c Task FP-3: the Echap hashes leave out the apps of its watchware.yaml,
-        # Traccar and Bark.
-        echap = next(s for s in self.doc["sources"] if s["id"] == "echap-stalkerware-hashes")
-        self.assertEqual(echap["exclude_apps"], {
-            "column": "App",
-            "names_from": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml",
-            "names_also": ["Traccar", "Bark"]})
-
     def test_monitoring_source_is_not_in_a_danger_kind(self):
         for s in self.doc["sources"]:
             if s["id"] in MONITORING_SOURCES:
@@ -918,17 +934,20 @@ class SourcesJson(unittest.TestCase):
         self.assertIn("- ShadowWhisperer BlockLists: Ads, Tracking (Unlicense, public domain) - "
                       "https://github.com/ShadowWhisperer/BlockLists", notice)
 
-    def test_echap_notice_line_names_samples_csv_only(self):
+    def test_notice_and_readme_name_echap_only_if_it_is_a_source(self):
+        # Attribution goes with the data: the whole block and the README line while Echap is a source, and nothing of it
+        # while it is not (a notice that names a source nobody publishes says something false).
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
-        self.assertIn("- file samples.csv (SHA256 column) -", ECHAP_NOTICE)
-        self.assertNotIn("generated/hosts", ECHAP_NOTICE)
-        self.assertIn(ECHAP_NOTICE, notice)
-        self.assertNotIn("generated/hosts", notice)
-
-    def test_readme_credits_echap(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("## Fuentes de datos", readme)
-        self.assertIn(README_ECHAP, readme.split("## Fuentes de datos", 1)[1])
+        self.assertNotIn("generated/hosts", ECHAP_NOTICE)
+        if any(s["url"].startswith(ECHAP_PREFIX) for s in self.doc["sources"]):
+            self.assertEqual(notice.count("\n\n" + ECHAP_NOTICE), 1)
+            self.assertEqual(notice.count(ECHAP_REPO), 1)
+            self.assertIn(README_ECHAP, readme.split("## Fuentes de datos", 1)[1])
+        else:
+            for name, text in (("NOTICE", notice), ("README.md", readme)):
+                self.assertNotRegex(text, r"(?i)echap", name)
 
     def test_fuentes_has_credit_removal_note(self):
         # Condition (g): if Echap asks to remove its credit, every place that names it is listed.
@@ -937,7 +956,7 @@ class SourcesJson(unittest.TestCase):
         self.assertIsNotNone(m, "§4.3 has no credit removal note")
         note = m.group(0)
         for place in ("`NOTICE`", "`README.md`", "manifiesto", "§2", "§4.2", "§4.7", "`apps_known_malware_match`",
-                      "test_notice_attributions", "test_readme_credits_echap", "NoticeTest", "AppStringsTest"):
+                      "test_notice_attributions", "test_notice_and_readme_name_echap_only_if_it_is_a_source", "AppStringsTest"):
             self.assertIn(place, note)
 
     def test_fuentes_claims_channels_name_echap(self):
@@ -957,10 +976,26 @@ class SourcesJson(unittest.TestCase):
         for s in self.doc["sources"]:
             if s["kind"] == "hashes":
                 self.assertIn(s["id"], ids)
-        # The sources sentence names the three sources everywhere (Task 7c, :598).
-        text = flat(LEGAL.read_text(encoding="utf-8"))
-        self.assertNotIn("ESET y Cisco Talos", text)
-        self.assertIn("fuentes de la lista: ESET, Cisco Talos y Echap", text)
+        # Echap is no source of that list: its row says so, and no card says that the app names it as one.
+        row = next(l for l in section.splitlines() if l.startswith("| [`echap-stalkerware-hashes`]"))
+        self.assertIn("nunca en `hashes`", row)
+        self.assertNotIn("fuentes de la lista: ESET, Cisco Talos y Echap", flat(LEGAL.read_text(encoding="utf-8")))
+
+    def test_echap_card_conditions_are_counsels_literals(self):
+        card = flat(legal_section("### echap-stalkerware-hashes"))
+        for literal in (ECHAP_CONDITION_C, ECHAP_CONDITION_D):
+            self.assertEqual(card.count(literal), 1, literal[:20])
+        self.assertNotIn("ni los certificados (el motor no los admite", card)
+
+    def test_counsels_two_sentences_on_the_public_report_and_the_controls(self):
+        public = flat(legal_section("## 4. "))
+        public = public[public.index("**Qué es público.**"):]
+        self.assertIn("El informe de compilación publicado lleva además los recuentos de cada fuente y de la última lista "
+                      "entera. Son totales: no dicen el motivo ni son una valoración de ninguna fuente.",
+                      public[:public.index("**Echap**")])
+        self.assertIn("error del proyecto que hay que corregir. La lista de sufijos públicos y la de popularidad son "
+                      "controles de todas las demás: con una de ellas retenida no se publica nada.",
+                      flat(legal_section("### 10.9 ")))
 
     def test_echap_open_conditions_listed(self):
         card = legal_section("### echap-stalkerware-hashes")
@@ -1042,25 +1077,60 @@ def echap_victim_safety_open():
     return victim_safety_state(LEGAL.read_text(encoding="utf-8")) == "abierta"
 
 
-def targets_main(env):
-    """True on a GitHub Actions run of `main` (a push, schedule or manual run: GITHUB_REF) or of a pull request to
-    `main` (GITHUB_BASE_REF); False elsewhere, a local run included."""
-    return env.get("GITHUB_REF") == "refs/heads/main" or env.get("GITHUB_BASE_REF") == "main"
+# Counsel's literals for conditions (c) and (d) of the Echap card (2026-12-27).
+ECHAP_CONDITION_C = (
+    "(c) De `samples.csv` se usan las columnas `SHA256`, `Package Name` y `Certificate`; `App` se lee solo para excluir. "
+    "Paquete y certificado se usan solo juntos y de la misma fila, nunca uno sin el otro. Van en una lista propia de apps "
+    "espía, nunca en `hashes` ni en ningún tipo de peligro. Antes de compilar se quitan, tanto de las huellas como de las "
+    "parejas, las apps que `watchware.yaml` también lista, Traccar, Bark y Findmykids. De una fila firmada con una clave "
+    "pública de prueba se usa solo la huella del archivo, nunca la pareja. Si `watchware.yaml` no puede leerse, la lista no "
+    "se publica. No se usan `hosts`, `hosts_full` ni `websites`.")
+ECHAP_CONDITION_D = (
+    "(d) La app dice que coincide con «una lista pública de apps espía (*stalkerware*)», distingue el archivo idéntico de la "
+    "pareja de paquete y certificado, y toma la fuente y la fecha del manifiesto firmado. Nunca afirma que la app sea espía "
+    "o malware, ni atribuye una conducta a nadie. Textos: dictamen del 2026-12-27.")
+# The Echap source as it may come back (the counts of `growth_alarm` are made up).
+ECHAP_FIXTURE = {
+    "id": "echap-stalkerware-hashes", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
+    "url": check_echap.PREFIX + "samples.csv", "license": "CC-BY-4.0",
+    "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
+    "exclude_apps": {"column": "App", "names_from": check_echap.PREFIX + "watchware.yaml",
+                     "names_also": ["Traccar", "Bark", "Findmykids"]},
+    "growth_alarm": {"group": "echap", "max_entries": 10, "max_growth": 0.5},
+}
 
 
-def victim_safety_gate(env, condition_open):
-    """None when nothing stops the run, else why it must fail: Echap data waits for the stalkerware-protection plan
-    while the condition is open, and lists are published only from `main`."""
-    if condition_open and targets_main(env):
-        return ("the Echap card's open condition on victim safety (legal opinion 2026-12-12, I3) "
-                "is still open: Echap data stays unpublished, so nothing reaches main until plan C1 (ii) "
-                "closes it")
+def real_sources():
+    return json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))["sources"]
+
+
+def echap_source_error(sources):
+    """None if the Echap entries of `sources` are none, or one as condition (c) of its card says; else what is wrong."""
+    echap = check_echap.echap_sources(sources)
+    if not echap:
+        return None
+    if len(echap) != 1:
+        return "more than one Echap source"
+    s = echap[0]
+    for k in ("kind", "url", "format", "column", "license", "pair_columns", "exclude_apps"):
+        if s.get(k) != ECHAP_FIXTURE[k]:
+            return "the Echap source has another %s" % k
+    return None if "growth_alarm" in s else "the Echap source has no growth_alarm"
+
+
+def echap_gate(sources, condition_open):
+    """None when nothing stops the run, else why it must fail: no Echap source may be in data/sources.json while the
+    card's condition on victim safety is open, on any branch. With no such source nothing of Echap is published, and
+    there is nothing to stop."""
+    if condition_open and check_echap.echap_sources(sources):
+        return ("the Echap card's condition on victim safety is still open: its data stays unpublished, so "
+                "data/sources.json must not have an Echap source until that condition is closed")
     return None
 
 
 class EchapVictimSafetyGate(unittest.TestCase):
-    """Pinned by a check, not by memory. Red on `main` and on a pull request to `main` while
-    the Echap card lists the victim-safety condition as open; green on any other branch and locally."""
+    """Pinned by a check, not by memory. Red, on every branch and locally, while data/sources.json has an Echap source and
+    the Echap card lists the victim-safety condition as open."""
 
     def test_condition_is_listed_with_its_owner(self):
         items = [i for i in echap_open_conditions() if VICTIM_ID in i]
@@ -1068,25 +1138,23 @@ class EchapVictimSafetyGate(unittest.TestCase):
             return  # Closed by plan C1 (ii): victim_safety_state already checked that no item carries the id.
         item = items[0]
         for part in ("2026-12-12-revision-final-plan-5b.md", "I3", "C1 (ii)", "Dueño:", "commit de cierre",
-                     "EchapVictimSafetyGate", "pull request a `main`"):
+                     "EchapVictimSafetyGate", "`data/sources.json`"):
             self.assertIn(part, item)
 
-    def test_no_main_while_open(self):
-        why = victim_safety_gate(os.environ, echap_victim_safety_open())
+    def test_gate_table(self):
+        echap = [{"id": "x", "kind": "stalkerware", "url": check_echap.PREFIX + "samples.csv"}]
+        self.assertIsNotNone(echap_gate(echap, True))     # the red one: a source, and the condition still open
+        self.assertIsNone(echap_gate(echap, False))
+        self.assertIsNone(echap_gate([], True))           # nothing of it is published: nothing to stop
+        self.assertIsNone(echap_gate([], False))
+
+    def test_real_files_pass_the_gate(self):
+        why = echap_gate(real_sources(), echap_victim_safety_open())
         self.assertIsNone(why, why)
 
-    def test_gate_self_test(self):
-        main_push = {"GITHUB_REF": "refs/heads/main", "GITHUB_BASE_REF": ""}
-        pr_to_main = {"GITHUB_REF": "refs/pull/7/merge", "GITHUB_BASE_REF": "main"}
-        branch = {"GITHUB_REF": "refs/heads/claude/android-antimalware-app-mzchz4", "GITHUB_BASE_REF": ""}
-        pr_elsewhere = {"GITHUB_REF": "refs/pull/8/merge", "GITHUB_BASE_REF": "develop"}
-        for env in (main_push, pr_to_main):
-            self.assertIsNotNone(victim_safety_gate(env, True), env)
-            self.assertIsNone(victim_safety_gate(env, False), env)
-        for env in (branch, pr_elsewhere, {}):
-            self.assertIsNone(victim_safety_gate(env, True), env)
-        self.assertFalse(targets_main({"GITHUB_REF": "refs/heads/mainline"}))
-        self.assertFalse(targets_main({"GITHUB_REF": "refs/tags/main"}))
+    def test_real_card_with_the_source_put_back_is_red_while_open(self):
+        self.assertEqual(echap_victim_safety_open(),
+                         echap_gate(real_sources() + [ECHAP_FIXTURE], echap_victim_safety_open()) is not None)
 
     def test_marker_self_test(self):
         item = f"  - {VICTIM_ID} Seguridad de víctimas: texto (otra redacción).\n"
@@ -1123,28 +1191,10 @@ class EchapVictimSafetyGate(unittest.TestCase):
             victim_safety_state(card.format(**good) + CARD_HEADING + "\n")
         with self.assertRaises(AssertionError):
             victim_safety_state(card.format(**good).replace(CARD_HEADING, CARD_HEADING + "-v2"))
-        # A broken marker fails the real gate on any branch, not only on main.
-        for env in ({}, {"GITHUB_REF": "refs/heads/main"}):
+        # A broken marker fails the real gate, with an Echap source or without one.
+        for sources in ([], [ECHAP_FIXTURE]):
             with self.assertRaises(AssertionError):
-                victim_safety_gate(env, state(marker="- reworded") == "abierta")
-
-    def test_run_as_main_or_pr_to_main_fails_while_open(self):
-        # The real card, through the test runner, with the environment of a run on main and of a pull request to it.
-        if not echap_victim_safety_open():
-            self.skipTest("closed by plan C1 (ii)")
-        for env in ({"GITHUB_REF": "refs/heads/main"}, {"GITHUB_BASE_REF": "main"}):
-            suite = unittest.defaultTestLoader.loadTestsFromName("test_no_main_while_open", EchapVictimSafetyGate)
-            saved = dict(os.environ)
-            try:
-                os.environ.pop("GITHUB_REF", None)
-                os.environ.pop("GITHUB_BASE_REF", None)
-                os.environ.update(env)
-                result = unittest.TestResult()
-                suite.run(result)
-            finally:
-                os.environ.clear()
-                os.environ.update(saved)
-            self.assertEqual(1, len(result.failures), env)
+                echap_gate(sources, state(marker="- reworded") == "abierta")
 
 
 class DomainFiles(unittest.TestCase):

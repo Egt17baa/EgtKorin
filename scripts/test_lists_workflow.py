@@ -152,8 +152,10 @@ FILE_READERS = [
      'python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --ads-trackers-exceptions data/excepciones-anuncios-rastreo.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"'),
     ('false-positive exit gate',
      'python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"'),
-    ('Echap hashes source',
-     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"'),
+    # It also reads the source's download, its filter and the built list, to look for an excluded app in it; it prints
+    # ids and counts, never a value nor a name.
+    ('Echap source',
+     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt'),
     ('NOTICE covers the built lists',
      'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
     # Plan 5c Task 13: prints the name, entry count and file count of each source asset; never an entry.
@@ -211,7 +213,7 @@ EXPRESSIONS_ELSEWHERE = {"${{ github.token }}", "${{ github.workspace }}", "${{ 
                          "${{ github.event_name }}", "${{ github.ref }}"}
 # Steps of today's dry run named when the dry run was written: present in lists.yml, so copied.
 REQUIRED_DRY_STEPS = ("check data files (approved sources only)", "build korin", "plan", "previous manifest",
-                      "fetch sources", "build lists", "Echap hashes source", "NOTICE covers the built lists",
+                      "fetch sources", "build lists", "Echap source", "NOTICE covers the built lists",
                       "sign and verify (throwaway key)", "remove throwaway keys", "publish (dry run)", "summary")
 
 
@@ -451,9 +453,9 @@ class DryRunWorkflow(unittest.TestCase):
         # reads or prints a file (a shell reader, a pipe filter, python3, or a Python open/read) must be one of
         # FILE_READERS, each reviewed: today's dry run prints the plan, per-source counts, `ls -l` of out/ and the
         # publish dry-run log. Two steps read more and print counts only: the Echap step (scripts/check_echap.py since
-        # FP-R) reads sources.json, the manifest and build.out; `publish_lists.py sources` reads the downloads of the
-        # copyleft lists and prints only each source asset's name and its numbers of entries and files. A new reading
-        # command, in this file and lists.yml alike, goes red here until it is reviewed and added.
+        # FP-R) reads sources.json, the manifest, build.out, the source's download and its list; `publish_lists.py
+        # sources` reads the downloads of the copyleft lists and prints only each source asset's name and its numbers
+        # of entries and files. A new reading command, in this file and lists.yml alike, goes red here until it is reviewed and added.
         t = text(DRY)
         for word in ("fp-report", "fp-local", "entries-"):
             self.assertAbsent(word, t)
@@ -565,6 +567,26 @@ class PublishJobNames(unittest.TestCase):
         self.assertIn(r"upstream\.json", publish)
         self.assertNotIn(r"licence-check\.json", publish)  # never a release file
         self.assertEqual(self.alternatives("^(a|(b|c)d|e)$"), ["a", "(b|c)d", "e"])
+
+    def test_the_names_admit_every_published_kind_and_no_other(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import publish_lists
+        for job, step in (("build", "check unsigned out dir"), ("publish", "join and check contents")):
+            regex = self.name_re(job, step)
+            kinds = self.alternatives(regex)[0].split(")", 1)[0].lstrip("(").split("|")
+            self.assertEqual(sorted(kinds), sorted(publish_lists.LIST_KINDS), job)
+            self.assertTrue(re.match(regex, "stalkerware-0123456789abcdef.khs"), job)
+            self.assertIsNone(re.match(regex, "exclude-0123456789abcdef.kfl"), job)
+        self.assertEqual(len(publish_lists.LIST_KINDS), 9)
+        self.assertIn("only the nine published kinds", text(LISTS))
+
+    def test_the_builder_gets_the_public_test_certificates(self):
+        for wf in (LISTS, DRY):
+            build = "\n".join(dict(steps(wf))["build lists"])
+            self.assertIn("--public-test-certificates data/certificados-publicos-de-prueba.txt \\\n", build, wf)
+            # Every other data file of the build is given the same way, and this one exists.
+            self.assertTrue((WORKFLOWS.parent.parent / "data" / "certificados-publicos-de-prueba.txt").is_file())
 
 
 class FpReportNeverUploaded(unittest.TestCase):

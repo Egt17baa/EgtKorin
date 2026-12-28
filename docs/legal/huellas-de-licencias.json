@@ -173,28 +173,6 @@
         "by": "counsel, lote 5c final (2026-12-20), punto 1"
       }
     ],
-    "echap-stalkerware-hashes": [
-      {
-        "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/README.md",
-        "extract": {
-          "start": "## License",
-          "end": "there is no guarantee that it is accurate."
-        },
-        "sha256": "d8e47725e8464b90264b494d0f9b9cf6cb56f3277b7f7e89a2e326d3ccc5f0fc",
-        "approved": "2026-12-20",
-        "by": "counsel, lote 5c final (2026-12-20), punto 1"
-      },
-      {
-        "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/README.md",
-        "extract": {
-          "start": "These indicators are largely based on",
-          "end": "## Please Contribute"
-        },
-        "sha256": "8e11a89402170fcc99f851a5761771055dce7bb67eaf6dfdeda34c2bff4df5ae",
-        "approved": "2026-12-20",
-        "by": "counsel, lote 5c final (2026-12-20), punto 1"
-      }
-    ],
     "shadowwhisperer-urlshortener": [
       {
         "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",

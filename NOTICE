@@ -169,15 +169,6 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -
-  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -
-  licensed under CC BY 4.0
-  (https://creativecommons.org/licenses/by/4.0/). Provided "as is", without warranties; see
-  the licence, section 5. The source states: "there is no guarantee that it is accurate".
-  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and
-  corrections) and merged with other lists, then compiled to the EgtKorin binary list format.
-  No cooperation, partnership or endorsement by Echap is implied.
-
 Data sources approved for Plan 5c (each attribution applies from the first list publication or app release that includes that source)
 -------------------------------------------------------------------------------------------------------------------------------------
 - ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists

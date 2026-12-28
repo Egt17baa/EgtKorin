@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Tests for check_echap.py (Plan 5c Task FP-R, amendment 70): Echap is a hashes-only
-source, checked by the «Echap hashes source» step of lists.yml and lists-dry-run.yml."""
+"""Tests for check_echap.py: Echap's data is published only in the list `stalkerware`, without the apps its card
+excludes, and is checked by the «Echap source» step of lists.yml and lists-dry-run.yml."""
 import contextlib
+import hashlib
 import io
 import json
 import re
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,14 +16,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_echap as ce  # noqa: E402
+import package_certificate  # noqa: E402
 import publish_lists as pl  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 ECHAP = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-HASHES = {"id": "echap-stalkerware-hashes", "kind": "hashes", "format": "hashes-csv", "column": "SHA256",
-          "url": ECHAP + "samples.csv", "name": "Echap stalkerware-indicators (hashes)", "license": "CC-BY-4.0"}
+SPY = {"id": "echap-stalkerware", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
+       "url": ECHAP + "samples.csv", "name": "Echap stalkerware-indicators", "license": "CC-BY-4.0",
+       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": ["Familia"]},
+       "pair_columns": {"package": "Package Name", "certificate": "Certificate"}}
 DOMAINS = {"id": "echap-stalkerware-domains", "kind": "malware", "format": "domains",
            "url": ECHAP + "generated/hosts", "name": "Echap stalkerware-indicators (C2 domains)",
            "license": "CC-BY-4.0"}
@@ -31,188 +36,236 @@ ESET = {"id": "eset-malware-ioc", "kind": "hashes", "format": "hashes",
 CERT = {"id": "cert-polska", "kind": "phishing", "format": "domains",
         "url": "https://hole.cert.pl/domains/v2/domains.txt", "name": "CERT Polska Warning List (NASK-PIB)",
         "license": "LicenseRef-CERT-Polska-Warning-List"}
-STEP = "Echap hashes source"
+STEP = "Echap source"
 COMMAND = ('python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" '
-           '--build-out "$RUNNER_TEMP/build.out"')
+           '--build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE '
+           '--public-test-certificates data/certificados-publicos-de-prueba.txt')
+NOTICE = "- Lista de ejemplo -\n  https://github.com/AssoEchap/stalkerware-indicators - licensed under CC BY 4.0\n"
 
 
-def manifest(*sources):
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def cert(n):
+    return hashlib.sha1(b"certificado %d" % n).hexdigest()
+
+
+# One row per case: hash, package, certificate, version, app.
+ROWS = [
+    (sha("uno"), "com.example.uno", cert(1).upper(), "1", "Uno"),
+    (sha("dos"), "com.example.dos", "", "1", "Dos"),
+    (sha("prueba"), "com.example.prueba", cert(9), "1", "Con clave de prueba"),
+    (sha("control"), "com.example.control", cert(2), "1", "CONTROL"),        # by its name, in any case
+    (sha("familia"), "com.example.familia", cert(3), "1", "familia"),         # one of names_also
+    (sha("paquete"), "com.example.paquete", cert(4), "1", "Otro nombre"),     # by its package
+]
+KEPT = [sha("uno"), sha("dos"), sha("prueba"), package_certificate.value("com.example.uno", cert(1))]
+APPS, PACKAGES, TEST_CERTIFICATES = "Control\n", "com.example.paquete\n", "# de prueba\n%s\n" % cert(9)
+
+
+def csv_text(rows):
+    return "".join(",".join('"%s"' % c for c in r) + "\r\n"
+                   for r in [("SHA256", "Package Name", "Certificate", "Version", "App"), *rows])
+
+
+def khs(values):
+    digests = sorted(bytes.fromhex(v) for v in set(values))
+    return b"KHS1" + struct.pack("<HHI", 1, 0, len(digests)) + b"".join(digests)
+
+
+def file_of(kind):
+    return "%s-%s.%s" % (kind, "0" * 16, "khs" if kind in ("hashes", "stalkerware") else "kfl")
+
+
+def manifest(*sources, withheld=()):
     """A manifest with one list per kind of `sources`, each naming its sources as the build does."""
     lists = {}
     for s in sources:
         lists.setdefault(s["kind"], []).append({k: s[k] for k in ("name", "url", "license")})
-    return {"format": 1, "generated_at": "2026-12-20T00:00:00Z", "lists": [
-        {"id": k, "kind": k, "file": "%s-%s.%s" % (k, "0" * 16, "khs" if k == "hashes" else "kfl"),
-         "sha256": "0" * 64, "size": 12, "sources": v} for k, v in lists.items()]}
+    doc = {"format": 1, "generated_at": "2026-12-20T00:00:00Z", "lists": [
+        {"id": k, "kind": k, "file": file_of(k), "sha256": "0" * 64, "size": 12, "sources": v}
+        for k, v in lists.items()]}
+    return dict(doc, withheld=list(withheld)) if withheld else doc
 
 
 def report(*lines):
     return "".join(line + "\n" for line in lines)
 
 
-GOOD_OUT = report("list hashes entries=3301", "source eset-malware-ioc entries=73 skipped=0",
-                  "source echap-stalkerware-hashes entries=3228 skipped=0")
-GOOD_NOTES = pl.release_body("o/r", frozenset({"CC-BY-4.0"}))
+GOOD_OUT = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
+                  "source echap-stalkerware entries=4 skipped=0", "stalkerware files=3 pairs=1 excluded_certificates=1",
+                  "stalkerware_in_hashes 0")
+HELD_OUT = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0", "held echap-stalkerware",
+                  "kind_withheld stalkerware held=echap-stalkerware entries=0 floor=1")
 
 
-def errors(sources=(HASHES, ESET, CERT), m=None, out=GOOD_OUT, notes=GOOD_NOTES):
-    return ce.check_echap(list(sources), manifest(HASHES, ESET, CERT) if m is None else m, out, notes)
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def run_main(self, sources=(SPY, ESET, CERT), m=None, out=GOOD_OUT, notice=NOTICE, values=None, rows=ROWS,
+                 apps=APPS, packages=PACKAGES, certificates=TEST_CERTIFICATES):
+        """(exit code, printed lines) of the step over a build folder made of the arguments; None = no such file."""
+        d = Path(tempfile.mkdtemp(dir=self.dir))
+        (d / "downloads").mkdir()
+        (d / "sources.json").write_text(json.dumps({"version": 1, "sources": list(sources)}), encoding="utf-8")
+        m = manifest(*sources) if m is None else m
+        (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+        for name, content in (("build.out", out), ("NOTICE", notice), ("certificados.txt", certificates),
+                              ("downloads/echap-stalkerware", None if rows is None else csv_text(rows)),
+                              ("downloads/echap-stalkerware.apps", apps),
+                              ("downloads/echap-stalkerware.packages", packages)):
+            if content is not None:
+                (d / name).write_bytes(content.encode("utf-8"))
+        data = values if isinstance(values, bytes) else khs(KEPT if values is None else values)
+        (d / file_of("stalkerware")).write_bytes(data)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
+            code = ce.main(["--sources", str(d / "sources.json"), "--manifest", str(d / "manifest.json"),
+                            "--build-out", str(d / "build.out"), "--downloads", str(d / "downloads"),
+                            "--notice", str(d / "NOTICE"), "--public-test-certificates", str(d / "certificados.txt")])
+        printed = stdout.getvalue()
+        # Ids, kinds and counts only: never a value, a package, a certificate nor the name of an app.
+        for word in [c for r in ROWS for c in (r[0], r[1], r[4]) if c] + [cert(n) for n in range(10)] + ["Traceback"]:
+            self.assertNotIn(word, printed)
+        return code, printed.splitlines()
+
+    def fails(self, *words, **kw):
+        code, printed = self.run_main(**kw)
+        self.assertEqual(code, 1, printed)
+        errors = [line for line in printed if line.startswith("::error::")]
+        self.assertTrue(any(all(w in e for w in words) for e in errors), (words, printed))
+        return errors
+
+    def passes(self, **kw):
+        code, printed = self.run_main(**kw)
+        self.assertEqual(code, 0, printed)
+        return printed
 
 
-def step_lines(workflow, name):
-    lines = (WORKFLOWS / workflow).read_text(encoding="utf-8").splitlines()
-    start = lines.index("      - name: %s" % name)
-    end = next(i for i in range(start + 1, len(lines)) if re.match(r"^      (- |#)", lines[i]))
-    return lines[start:end]
+class CheckEchap(Base):
+    def test_no_echap_source_passes_if_the_manifest_names_none(self):
+        self.assertEqual(self.passes(sources=(ESET, CERT), notice="", rows=None, apps=None, packages=None,
+                                     out=report("source eset-malware-ioc entries=73 skipped=0")), [])
 
+    def test_no_echap_source_but_named_in_the_manifest_fails(self):
+        for kind in ("stalkerware", "hashes", "malware"):
+            self.fails("manifest", "no Echap source", sources=(ESET, CERT), m=manifest(dict(SPY, kind=kind), ESET, CERT))
+        # A list of the kind apart that no source of ours fills is nobody's either.
+        other = dict(ESET, kind="stalkerware")
+        self.fails("manifest", "stalkerware", sources=(ESET, CERT), m=manifest(other, ESET, CERT))
 
-class CheckEchap(unittest.TestCase):
-    def test_echap_hashes_alone_passes(self):
-        self.assertEqual(errors(), [])
+    def test_one_source_of_kind_stalkerware_passes(self):
+        self.assertEqual(self.passes(), ["source echap-stalkerware entries=4 skipped=0"])
 
-    def test_echap_in_a_danger_kind_fails(self):
-        # Amendment 70 (D1/M-6): an Echap source in any kind but hashes fails closed, with or without the hashes one.
-        for kind in ("malware", "phishing", "ads", "trackers"):
+    def test_echap_in_another_kind_fails(self):
+        for kind in ("hashes", "malware", "phishing", "ads", "trackers"):
             bad = dict(DOMAINS, kind=kind)
-            for sources in ((HASHES, bad, ESET), (bad, ESET)):
-                got = errors(sources, m=manifest(*sources))
-                self.assertTrue(any(kind in e and "Echap" in e for e in got), (kind, got))
+            for sources in ((SPY, bad, ESET, CERT), (bad, ESET, CERT)):
+                self.fails("kind " + kind, "Echap", sources=sources)
 
-    def test_echap_hashes_missing_fails(self):
-        got = errors((ESET, CERT), m=manifest(ESET, CERT))
-        self.assertEqual(len(got), 1, got)
-        self.assertIn("exactly one Echap source", got[0])
-        # Two hashes sources of Echap fail too (exactly one).
-        other = dict(HASHES, id="echap-two", url=ECHAP + "other.csv")
-        self.assertTrue(errors((HASHES, other, ESET), m=manifest(HASHES, other, ESET)))
+    def test_two_sources_fail(self):
+        other = dict(SPY, id="echap-two", url=ECHAP + "other.csv")
+        self.fails("one Echap source", "2", sources=(SPY, other, ESET, CERT))
 
     def test_echap_found_by_url_prefix_not_by_name(self):
-        renamed = dict(HASHES, id="stalkerware-hashes", name="stalkerware-indicators (hashes)")
-        out = GOOD_OUT.replace("echap-stalkerware-hashes", "stalkerware-hashes")
-        self.assertEqual(errors((renamed, ESET), m=manifest(renamed, ESET), out=out), [])
-        lookalike = dict(HASHES, url="https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators-x/master/x")
-        self.assertTrue(errors((lookalike, ESET), m=manifest(lookalike, ESET)))
+        renamed = dict(SPY, name="stalkerware-indicators")
+        self.passes(sources=(renamed, ESET, CERT))
+        lookalike = dict(SPY, url="https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators-x/master/x")
+        self.fails("manifest", "stalkerware", sources=(lookalike, ESET, CERT))
 
-    def test_echap_source_missing_from_manifest_or_not_cc_by_fails(self):
-        for m in (manifest(ESET, CERT),                                    # not in the manifest at all
-                  manifest(dict(HASHES, license="CC-BY-SA-4.0"), ESET),     # another licence
-                  manifest(dict(HASHES, kind="malware"), ESET),             # in another list, not in hashes
-                  manifest(HASHES, dict(HASHES, name="again"), ESET)):     # twice in the hashes list
-            got = errors(m=m)
-            self.assertTrue(any("manifest" in e and "CC-BY-4.0" in e for e in got), (m, got))
+    def test_missing_from_the_manifest_or_not_cc_by_fails(self):
+        for m in (manifest(ESET, CERT),
+                  manifest(dict(SPY, license="CC-BY-SA-4.0"), ESET, CERT),
+                  manifest(dict(SPY, kind="hashes"), ESET, CERT),
+                  manifest(SPY, dict(SPY, name="again"), ESET, CERT),
+                  manifest(SPY, dict(SPY, kind="hashes"), ESET, CERT),       # in its list and in another one
+                  manifest(SPY, dict(ESET, kind="stalkerware"), CERT)):      # its list has another source
+            self.fails("manifest", "echap-stalkerware", m=m)
 
-    def test_echap_zero_entries_fails(self):
-        for out in (GOOD_OUT.replace("entries=3228", "entries=0"),
-                    report("source eset-malware-ioc entries=73 skipped=0"),
-                    GOOD_OUT + "source echap-stalkerware-hashes entries=3228 skipped=0\n",
-                    "source echap-stalkerware-hashes entries=x skipped=0\n"):
-            got = errors(out=out)
-            self.assertEqual(got, ["korin lists build: no entries from echap-stalkerware-hashes"], out)
+    def test_zero_or_repeated_entries_fail(self):
+        for out in (GOOD_OUT.replace("entries=4", "entries=0"), GOOD_OUT.replace("source echap", "source other"),
+                    GOOD_OUT + "source echap-stalkerware entries=4 skipped=0\n"):
+            self.fails("no entries from echap-stalkerware", out=out)
 
-    def test_held_echap_passes_only_when_the_manifest_names_no_echap(self):
-        # Plan 5c Task FP-3: a held Echap source (its app names unreadable) is left out; the rest is published.
-        out = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
-                     "held echap-stalkerware-hashes")
-        self.assertEqual(errors(m=manifest(ESET, CERT), out=out, notes=pl.release_body("o/r")), [])
-        got = errors(out=out)
-        self.assertEqual(got, ["manifest: the Echap source echap-stalkerware-hashes was held by the build but the "
-                               "manifest names it"])
-        # A hold of another source changes nothing for Echap.
-        other = report("source eset-malware-ioc entries=73 skipped=0", "held eset-malware-ioc")
-        self.assertTrue(errors(m=manifest(ESET, CERT), out=other))
-        # Counsel's T-HOLD-RAW: the build says `held <id>`, never why; an old line with a reason is no hold.
-        old = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
-                     "held echap-stalkerware-hashes exclude_unreadable")
-        self.assertTrue(errors(m=manifest(ESET, CERT), out=old, notes=pl.release_body("o/r")))
+    def test_missing_credit_in_notice_fails(self):
+        for notice in ("", "https://github.com/AssoEchap/stalkerware-indicators-old\n", None):
+            self.fails("NOTICE", notice=notice)
 
-    def test_echap_skipped_rows_only_warn(self):
-        out = GOOD_OUT.replace("entries=3228 skipped=0", "entries=3228 skipped=7")
-        self.assertEqual(errors(out=out), [])
-        self.assertEqual(ce.echap_warnings([HASHES, ESET], out),
-                         ["echap-stalkerware-hashes: 7 CSV rows skipped (shape drift upstream?)"])
-        self.assertEqual(ce.echap_warnings([HASHES, ESET], GOOD_OUT), [])
+    def test_excluded_app_in_the_list_fails(self):
+        pair = package_certificate.value
+        for bad in (sha("control"), sha("familia"), sha("paquete"), pair("com.example.control", cert(2)),
+                    pair("com.example.familia", cert(3)), pair("com.example.paquete", cert(4)),
+                    pair("com.example.prueba", cert(9))):                    # never a pair of a public test key
+            errors = self.fails("excluded", "1 value", values=[*KEPT, bad])
+            self.assertEqual(len(errors), 1, errors)
+        # A hash shared with an excluded row leaves too, whatever its own row says.
+        twice = [*ROWS, (sha("uno"), "com.example.control", cert(2), "2", "Control")]
+        self.fails("excluded", "1 value", rows=twice)
+
+    def test_what_cannot_be_checked_fails(self):
+        for kw in ({"rows": None}, {"apps": None}, {"packages": None}, {"apps": "\n"}, {"packages": ""},
+                   {"certificates": None}, {"certificates": "# ninguna\n"}, {"values": b"KHS1"},
+                   {"values": khs(KEPT)[:-1]}, {"values": b"KFL2" + khs(KEPT)[4:]}):
+            self.fails("cannot check", **kw)
+
+    def test_stalkerware_in_hashes_not_zero_fails(self):
+        for line in ("stalkerware_in_hashes 1", "stalkerware_in_hashes 0\nstalkerware_in_hashes 0", "", "x"):
+            self.fails("stalkerware_in_hashes", out=GOOD_OUT.replace("stalkerware_in_hashes 0", line))
+
+    def test_held_source_passes_with_the_kind_withheld(self):
+        m = manifest(ESET, CERT, withheld=["stalkerware"])
+        # Nothing of it is published that day: its download and its filter may be missing.
+        self.assertEqual(self.passes(m=m, out=HELD_OUT, rows=None, apps=None, packages=None), [])
+        self.fails("held", "withheld", m=manifest(ESET, CERT), out=HELD_OUT)
+        self.fails("held", "names it", out=HELD_OUT)
+        self.fails("held", "names it", m=manifest(dict(SPY, kind="hashes"), ESET, CERT, withheld=["stalkerware"]),
+                   out=HELD_OUT)
+        # A hold of another source, or an old line with a reason, is no hold of this one.
+        self.fails("manifest", m=m, out=HELD_OUT.replace("held echap-stalkerware", "held eset-malware-ioc"))
+        self.fails("manifest", m=m, out=HELD_OUT.replace("held echap-stalkerware\n", "held echap-stalkerware gone\n"))
+
+    def test_skipped_rows_only_warn(self):
+        self.assertEqual(self.passes(out=GOOD_OUT.replace("entries=4 skipped=0", "entries=4 skipped=7")), [
+            "source echap-stalkerware entries=4 skipped=7",
+            "::warning::echap-stalkerware: 7 CSV rows skipped (shape drift upstream?)"])
 
     def test_notes_without_cc_by_sentence_fail(self):
-        for notes in (pl.release_body("o/r"), "", GOOD_NOTES.replace("NOTICE.", "NOTICE")):
-            got = errors(notes=notes)
+        sources, m = [SPY, ESET], manifest(SPY, ESET)
+        for notes in (pl.release_body("o/r"), ""):
+            got = ce.check_echap(sources, m, GOOD_OUT, notes, NOTICE, lambda s, item: 0)
             self.assertEqual(len(got), 1, got)
             self.assertIn("CC_BY_SENTENCE", got[0])
 
-    def test_echap_source_without_id_is_an_error(self):
-        # Review m4: an Echap entry without a string `id` is an error line, never a traceback.
-        for bad in ({k: v for k, v in HASHES.items() if k != "id"}, dict(HASHES, id=None), dict(HASHES, id=3)):
-            got = errors((bad, ESET), m=manifest(bad, ESET))
-            self.assertTrue(any("without an id" in e for e in got), (bad, got))
-            self.assertEqual(ce.echap_warnings([bad], GOOD_OUT.replace("skipped=0", "skipped=4")), [])
+    def test_source_without_id_is_an_error(self):
+        for bad in ({k: v for k, v in SPY.items() if k != "id"}, dict(SPY, id=None), dict(SPY, id=3)):
+            self.fails("without an id", sources=(bad, ESET, CERT))
 
-    def test_messages_name_no_list_entry(self):
-        # The step reads no downloaded file and no built list; its messages carry ids, kinds and counts only.
-        got = errors((DOMAINS,), m=manifest(ESET), out="", notes="")
-        self.assertTrue(got)
-        for e in got:
-            self.assertNotRegex(e, r"\b[a-z0-9-]+\.(com|org|net|eu)\b")
-
-
-class Main(unittest.TestCase):
-    def run_main(self, sources, m, out):
-        with tempfile.TemporaryDirectory() as tmp:
-            d = Path(tmp)
-            (d / "sources.json").write_text(json.dumps({"version": 1, "sources": sources}), encoding="utf-8")
-            (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
-            (d / "build.out").write_text(out, encoding="utf-8")
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
-                code = ce.main(["--sources", str(d / "sources.json"), "--manifest", str(d / "manifest.json"),
-                                "--build-out", str(d / "build.out")])
-        return code, stdout.getvalue()
-
-    def test_main_passes_and_prints_counts_only(self):
-        out = GOOD_OUT.replace("entries=3228 skipped=0", "entries=3228 skipped=2")
-        code, printed = self.run_main([HASHES, ESET, CERT], manifest(HASHES, ESET, CERT), out)
-        self.assertEqual(code, 0, printed)
-        self.assertEqual(printed.splitlines(), [
-            "source echap-stalkerware-hashes entries=3228 skipped=2",
-            "::warning::echap-stalkerware-hashes: 2 CSV rows skipped (shape drift upstream?)"])
-
-    def test_main_fails_closed(self):
-        code, printed = self.run_main([HASHES, DOMAINS, ESET, CERT], manifest(HASHES, DOMAINS, ESET, CERT), GOOD_OUT)
-        self.assertEqual(code, 1)
-        self.assertTrue(printed.splitlines())
-        for line in printed.splitlines():
-            self.assertRegex(line, r"^(source \S+ entries=\d+ skipped=\d+|::warning::.*|::error::.*)$")
-        self.assertIn("::error::", printed)
-
-    def test_main_computes_the_notes_publish_lists_would_write(self):
-        # The notes are publish_lists.release_notes for this manifest: without malware they carry the withdrawal
-        # note, and a phishing list from another source makes them (and so this step) fail.
-        code, _ = self.run_main([HASHES, ESET, CERT], manifest(HASHES, ESET, CERT), GOOD_OUT)
-        self.assertEqual(code, 0)
+    def test_the_notes_are_those_publish_lists_would_write(self):
+        # A phishing list from another source makes them (and so this step) fail, with no Echap source as well.
         other = dict(CERT, id="et-open-phishing", url="https://rules.emergingthreats.net/x.rules",
                      license="BSD-3-Clause")
-        code, printed = self.run_main([HASHES, ESET, CERT, other], manifest(HASHES, ESET, CERT, other), GOOD_OUT)
-        self.assertEqual(code, 1)
-        self.assertIn("withdrawal note", printed)
+        for sources in ((SPY, ESET, CERT, other), (ESET, CERT, other)):
+            self.fails("withdrawal note", sources=sources)
 
-    def test_main_fails_on_echap_source_without_id(self):
-        bad = {k: v for k, v in HASHES.items() if k != "id"}
-        code, printed = self.run_main([bad, ESET, CERT], manifest(bad, ESET, CERT), GOOD_OUT)
-        self.assertEqual(code, 1)
-        self.assertIn("::error::data/sources.json: an Echap source without an id", printed)
-        self.assertNotIn("Traceback", printed)
-
-    def test_main_rejects_unreadable_input(self):
-        code, printed = self.run_main([HASHES], {"format": 1, "lists": [{"x": True}]}, GOOD_OUT)
-        self.assertEqual(code, 1)
-        self.assertIn("::error::", printed)
+    def test_unreadable_input_fails(self):
+        self.fails("cannot read the inputs", m={"format": 1, "lists": [{"x": True}], "x": 1.5e999})
+        self.fails("cannot read the inputs", m=[])
 
 
 class Workflow(unittest.TestCase):
     def test_lists_yml_echap_step_calls_check_echap(self):
         for workflow in ("lists.yml", "lists-dry-run.yml"):
             text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-            self.assertNotIn("Echap in both lists", text, workflow)
             self.assertNotIn("bare_platform_domains", text, workflow)
-            self.assertEqual(step_lines(workflow, STEP), ["      - name: %s" % STEP, "        run: " + COMMAND])
+            self.assertNotIn("Echap hashes source", text, workflow)
+            lines = text.splitlines()
+            start = lines.index("      - name: %s" % STEP)
+            end = next(i for i in range(start + 1, len(lines)) if re.match(r"^      (- |#)", lines[i]))
+            self.assertEqual(lines[start:end], ["      - name: %s" % STEP, "        run: " + COMMAND])
             names = re.findall(r"^      - name: (.+)$", text, re.M)
             i = names.index(STEP)
             # Plan 5c Task FP-4: the false-positive exit gate sits between the build and this step.
@@ -226,17 +279,13 @@ class Workflow(unittest.TestCase):
         legal = LEGAL.read_text(encoding="utf-8")
         start = legal.index("\n3. **Cambios de licencia de las fuentes.**")
         review = re.sub(r"\s+", " ", legal[start:legal.index("\n4. **", start)])
-        # The lawyer's literal (amendment 70, I-3), with the step's new name.
         self.assertIn(
             "Si cambia la licencia o el README pasa a declarar fuentes ajenas, `echap-stalkerware-hashes` sale de "
-            "`data/sources.json` (suspensión; condición (g) de su ficha, §9). La suspensión exige editar también "
-            "el paso «%s» de `.github/workflows/lists.yml`, que exige esa entrada y falla si falta; hasta que se "
-            "edite, la publicación de las listas se detiene (falla cerrada, sin publicar datos de Echap)." % name,
-            review)
+            "`data/sources.json` (suspensión; condición (g) de su ficha, §9). El paso «%s» de "
+            "`.github/workflows/lists.yml` admite que no haya ninguna fuente de Echap, y entonces exige que el "
+            "manifiesto no nombre ninguna: las demás listas se publican, sin datos de Echap." % name, review)
         self.assertNotIn("echap-stalkerware-domains", review)
-        self.assertNotIn("las dos entradas", review)
-        self.assertNotIn("«stalkerware-indicators (C2 domains)»", review)
-        self.assertIn("que pasa a «stalkerware-indicators (hashes)»)", review)
+        self.assertNotIn("la publicación de las listas se detiene", review)
 
 
 if __name__ == "__main__":

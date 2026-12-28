@@ -828,15 +828,50 @@ class AppNames(Base):
         self.assertEqual(fs.read_watchware_names(""), [])
         self.assertEqual(fs.read_watchware_names("- name:\n- name: '\x01'\n"), [])
 
+    def test_watchware_packages_are_read(self):
+        text = ("# com.comentario.example\n"
+                "- name: AppUno\n  names:\n  - com.nombre.example\n  packages:\n  - com.uno.example\n"
+                "  - 'com.Uno.dos'  # nota\n  - com.nota.example # nota\n  certificates:\n  - com.certificado.example\n"
+                "- name: AppDos\n  packages:   \n  - \"com.dos.example\"\n  # com.otro.example\n  - com.suelto.example\n"
+                "  websites:\n  - dos.test\n  c2:\n    packages:\n    - com.dentro.example\n"
+                "- name: AppTres\n  packages:\n  - com.uno.example\n  - com.tres.example\n"
+                "packages:\n  - com.fuera.example\n")
+        self.assertEqual(fs.read_watchware_packages(text), ["com.uno.example", "com.Uno.dos", "com.nota.example",
+                                                            "com.dos.example", "com.suelto.example", "com.tres.example"])
+        self.assertEqual(fs.read_watchware_packages(WATCHWARE), ["com.uno.example"])
+        self.assertEqual(fs.read_watchware_packages(""), [])
+        # The reader of names is not moved by them.
+        self.assertEqual(fs.read_watchware_names(text), ["AppUno", "com.nombre.example", "AppDos", "AppTres"])
+
+    def spy(self):
+        return dict(self.echap(), id="spy", kind="stalkerware",
+                    pair_columns={"package": "Package Name", "certificate": "Certificate"})
+
+    def test_packages_file_is_written_for_a_source_with_pair_columns(self):
+        code, _, err, d = self.run_echap(200, WATCHWARE.encode(), holds_out=True, entry=self.spy())
+        self.assertEqual(code, 0, err)
+        self.assertEqual((d / "spy.apps").read_text(), "AppUno\nApp Uno Plus\nAppDos\n")
+        self.assertEqual((d / "spy.packages").read_text(), "com.uno.example\n")
+        self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
+
+    def test_a_filter_without_names_or_without_packages_holds_the_source_with_pairs(self):
+        for body in (b"- name: AppUno\n", b"- names:\n  packages:\n  - com.uno.example\n", b"\xff"):
+            for f in (self.tmpdir / "out").glob("*"):
+                f.unlink()
+            code, out, err, d = self.run_echap(200, body, holds_out=True, entry=self.spy())
+            self.assertEqual(code, 0, err)
+            self.assertEqual((self.tmpdir / "holds.txt").read_text(), "spy:exclude_unreadable\n", body)
+            self.assertEqual([p.name for p in d.iterdir()], ["spy"], body)
+
     def echap(self):
         return src(self.base, sid="e", path="/e.csv", kind="hashes", format="hashes-csv", column="SHA256",
                    exclude_apps={"column": "App", "names_from": "https://lists.example/w.yaml",
                                  "names_also": ["Traccar", "Bark"]})
 
-    def run_echap(self, names_status, names_body, holds_out):
+    def run_echap(self, names_status, names_body, holds_out, entry=None):
         self.route("/e.csv", b"SHA256,App\n")
         self.route("/w.yaml", names_body, status=names_status)
-        entry = self.echap()
+        entry = entry or self.echap()
         entry["exclude_apps"]["names_from"] = self.base + "/w.yaml"
         # names_from is https in sources.json; the test server is local http.
         with mock.patch.object(fs, "url_allowed", lambda url, insecure: True):
@@ -849,6 +884,7 @@ class AppNames(Base):
         code, out, err, d = self.run_echap(200, WATCHWARE.encode(), holds_out=True)
         self.assertEqual(code, 0, err)
         self.assertEqual((d / "e.apps").read_text(), "AppUno\nApp Uno Plus\nAppDos\n")
+        self.assertFalse((d / "e.packages").exists())
         self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
         # The log says the same whether the names file was read or the source is held.
         self.assertNotIn("app names", out + err)

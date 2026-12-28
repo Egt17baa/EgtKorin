@@ -17,8 +17,10 @@ held (holds()).
 
 A hashes-csv source with exclude_apps (plan 5c Task FP-3) also gets <out>/<id>.apps: the
 app names read from its names_from file (Echap's watchware.yaml) by a fixed line reader (read_watchware_names), one
-per line; `korin lists build` drops every row of those apps and of names_also. A names file that cannot be
-downloaded or read, or that names no app, holds the source ("exclude_unreadable").
+per line; `korin lists build` drops every row of those apps and of names_also. If it also has pair_columns, <out>/
+<id>.packages has the packages of the same file (read_watchware_packages), whose rows are dropped too. A names file that
+cannot be downloaded or read, that names no app or (with pair_columns) no package, holds the source
+("exclude_unreadable").
 
 A source that cannot be downloaded fails the run, except where may_be_held() says that it is a hold ("unreachable"):
 in a kind that stands apart, when it was already out of the previous publication, or when that publication
@@ -131,6 +133,7 @@ class Source:
     members: object
     max_bytes: int
     names_from: object = None
+    packages: bool = False  # names_from also gives <id>.packages (a source with pair_columns)
     popularity: bool = False
 
 
@@ -300,26 +303,41 @@ def read_watchware_names(text):
     reader, never a YAML module: the value of every top-level "- name: X" line and every "  - X" item right under a
     top-level entry's "  names:" line. Quotes around a value are dropped; blank, comment and other lines are
     skipped. Names in order of first appearance, without repeats (case kept)."""
-    names, in_names = [], False
+    return _read_watchware(text, "- name:", "  names:")
+
+
+def read_watchware_packages(text):
+    """The package names of the same file, by the same reader: every "  - X" item right under a top-level entry's
+    "  packages:" line, whatever the entry is called. As written, in order of first appearance, without repeats."""
+    return _read_watchware(text, None, "  packages:")
+
+
+QUOTED = re.compile(r"""\s*(["'])(.*?)\1\s*(?:#.*)?$""")
+
+
+def _read_watchware(text, single, block):
+    """The value of every line that starts with `single` (None: of no line) and of every "  - X" item right under a
+    line `block`; blank and comment lines do not end a block."""
+    found, inside = [], False
 
     def add(value):
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1].strip()
-        if _plain_name(value) and value not in names:
-            names.append(value)
+        # A comment after the value goes too: with it in the name, the exclusion would miss its app.
+        quoted = QUOTED.match(value)
+        value = (quoted.group(2) if quoted else re.sub(r"(^|\s)#.*", "", value)).strip()
+        if _plain_name(value) and value not in found:
+            found.append(value)
 
     for line in text.splitlines():
-        if line.startswith("- name:"):
-            add(line[len("- name:"):])
-            in_names = False
-        elif line.rstrip() == "  names:":
-            in_names = True
-        elif in_names and line.startswith("  - "):
+        if single is not None and line.startswith(single):
+            add(line[len(single):])
+            inside = False
+        elif line.rstrip() == block:
+            inside = True
+        elif inside and line.startswith("  - "):
             add(line[len("  - "):])
-        else:
-            in_names = False
-    return names
+        elif line.strip() and not line.lstrip().startswith("#"):
+            inside = False
+    return found
 
 
 def definition_sha256(entry):
@@ -405,7 +423,8 @@ def load_sources(path, allow_insecure_localhost=False):
         copies.append((sid, raw.get("copies", [])))
         raws.append(raw)
         names_from = raw["exclude_apps"]["names_from"] if "exclude_apps" in raw else None
-        out.append(Source(sid, url, raw["archive"], members, mb, names_from, raw["kind"] == POPULARITY_KIND))
+        out.append(Source(sid, url, raw["archive"], members, mb, names_from, "pair_columns" in raw,
+                          raw["kind"] == POPULARITY_KIND))
     # Every excluded id is another source of this file (downloaded too, so the
     # build can subtract it).
     for sid, exclude in excludes:
@@ -708,8 +727,9 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=
 
 
 def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE, clock=time.monotonic):
-    """Downloads the names file of an exclude_apps source and writes <out_dir>/<id>.apps, one name per line.
-    FetchError when it cannot be downloaded or names no app (the caller holds the source: exclude_unreadable)."""
+    """Downloads the names file of an exclude_apps source and writes <out_dir>/<id>.apps, one name per line, and, for a
+    source with pair_columns, <out_dir>/<id>.packages. FetchError when it cannot be downloaded or names no app, or no
+    package where they are needed (the caller holds the source: exclude_unreadable)."""
     names_src = Source(source.id + ".names", source.names_from, None, None, NAMES_MAX_BYTES)
     out_dir = Path(out_dir)
     fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
@@ -718,13 +738,15 @@ def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE
     try:
         _download(names_src, opener, tmp, sleep, clock() + deadline, clock)
         try:
-            names = read_watchware_names(tmp.read_bytes().decode("utf-8"))
+            text = tmp.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             raise FetchError("names file unreadable")
-        if not names:
-            raise FetchError("names file names no app")
-        final = out_dir / (source.id + ".apps")
-        final.write_text("".join(n + "\n" for n in names), encoding="utf-8")
+        names, packages = read_watchware_names(text), read_watchware_packages(text)
+        if not names or source.packages and not packages:
+            raise FetchError("names file names no app or no package")
+        for suffix, lines in ((".apps", names), (".packages", packages if source.packages else ())):
+            if lines:
+                (out_dir / (source.id + suffix)).write_text("".join(n + "\n" for n in lines), encoding="utf-8")
         return names
     finally:
         tmp.unlink(missing_ok=True)

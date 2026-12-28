@@ -1,0 +1,12 @@
+# Certificados de firma públicos de prueba de Android: cualquiera puede firmar con sus claves, así que no identifican a
+# nadie. De una app firmada con uno de ellos, `korin lists build --public-test-certificates` usa solo la huella de su
+# archivo, nunca la pareja de paquete y certificado (docs/formats.md).
+# Una línea por certificado: SHA-1 del DER, 40 hexadecimales en minúsculas. Calculados el 2026-12-28 de los ficheros
+# testkey, platform, shared, media y networkstack (.x509.pem), en este orden, de target/product/security en
+# https://android.googlesource.com/platform/build/ (commit 045a3d6a3e359633a14853a5a5e1e4f2a11cbdae), con
+# openssl x509 -in <fichero> -outform DER | sha1sum
+61ed377e85d386a8dfee6b864bd85b0bfaa5af81
+27196e386b875e76adf700e7ea84e4c6eee33dfa
+5b368cff2da2686996bc95eac190eaa4f5630fe5
+b79df4a82e90b57ea76525ab7037ab238a42f5d3
+7c8bdabd21f953a1b18ccbe7b91393d9fdf94830

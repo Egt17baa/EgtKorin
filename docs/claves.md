@@ -149,10 +149,12 @@ Dos comportamientos que conviene conocer:
   para publicar sin esperar a la siguiente ejecución. Revise la fecha de la release `lists-current`
   de vez en cuando. La app muestra la fecha de sus listas y avisa cuando tienen más
   de 7 días.
-- **Una sola fuente inaccesible bloquea la actualización de todas las listas ese día.** La descarga
-  es de todo o nada (fallo seguro, por diseño): si una fuente falla, la ejecución falla, no se
-  publica nada y los clientes conservan las listas anteriores. Si una fuente cae varios días, todas
-  las listas se quedan congeladas hasta que vuelva (la única señal es la ejecución fallida).
+- **Una sola fuente inaccesible puede bloquear la actualización de todas las listas unos días.** Si una fuente
+  que estaba en la última publicación no se descarga, la ejecución falla, no se publica nada y los clientes
+  conservan las listas anteriores (la única señal es la ejecución fallida). Cuando la última publicación
+  tiene ya 3 días o más, esa fuente se retiene y las demás listas se publican; vuelve sola cuando se
+  descarga. Las listas de sufijos públicos y de popularidad no se retienen nunca: sin ellas no se publica
+  nada (`docs/formats.md`, «Una fuente que no se descarga»).
 
 ### 1.7 Verificar una release a mano
 

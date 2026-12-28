@@ -48,7 +48,8 @@ Copiadas una a una de `docs/legal/fuentes-de-datos.md`, ficha `echap-stalkerware
   procedimiento de release del Plan 6. → **P6-05**.
 - [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
   en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía. →
-  **II-01** y **II-02**; hasta entonces `EchapVictimSafetyGate` falla en `main` y en un pull request a `main`.
+  **II-01** y **II-02**; hasta entonces `EchapVictimSafetyGate` falla, en cualquier rama, si `data/sources.json` tiene una
+  fuente de Echap (hoy, ninguna).
 
 ## 3. Revisor de CI, scripts, datos y docs (`final-review-ci.md`)
 

@@ -3238,10 +3238,10 @@ que ya tenía apuntado, EgtKorin puede mirarlo en mal momento, con el riesgo del
 - **Notas de la release de listas:** `scripts/publish_lists.py` (`release_notes`) pasa `manifest_licences(manifest)` a
   `release_body`; si alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified
   versions of the listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el
-  cuerpo es byte a byte el de siempre. Desde la tarea 7c lo es Echap (desde la tarea FP-R del Plan 5c, solo
-  `echap-stalkerware-hashes`), y su `license` en `data/sources.json` es exactamente `CC-BY-4.0`
-  (`test_echap_licence_is_the_exact_cc_by_key`: otra grafía quitaría la frase en silencio). `lists.yml` comprueba en
-  cada compilación que la frase está en el cuerpo (paso «Echap hashes source», `scripts/check_echap.py`). Desde la
+  cuerpo es byte a byte el de siempre. La fuente de Echap lo es, y su `license` es exactamente
+  `CC-BY-4.0` (`test_echap_source_rule_self_test`: otra grafía quitaría la frase en silencio); hoy no está en
+  `data/sources.json`. Cuando está, `lists.yml` comprueba en cada compilación que la frase está en el cuerpo (paso
+  «Echap source», `scripts/check_echap.py`). Desde la
   tarea FP-R, toda publicación cuyo manifiesto no tiene lista `malware` lleva al final `MALWARE_WITHDRAWAL_NOTE`, el
   texto literal del abogado (ES y EN); su frase de
   `phishing` nombra solo a CERT Polska, así que la publicación falla si la lista `phishing` tiene otra fuente, hasta que

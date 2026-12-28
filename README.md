@@ -19,10 +19,8 @@ Clave pública de las listas (`data/keys/lists.pub`):
 
 ## Fuentes de datos
 
-Fuentes de las listas que piden atribución en este README (las demás, con su licencia, en
-[`NOTICE`](NOTICE) y en [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)):
-
-- Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`.
+Las fuentes de las listas, con su licencia y su atribución, están en [`NOTICE`](NOTICE) y en
+[fuentes-de-datos.md](docs/legal/fuentes-de-datos.md).
 
 Los documentos de licencia de las fuentes se comprueban dos veces por semana (flujo `licence-watch` de GitHub Actions;
 detalles en el §4.3 de [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)). Cuando algo necesita revisión, esa

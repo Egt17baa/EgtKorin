@@ -8,7 +8,8 @@ a publication or on how many days passed; it is never committed. The debug APK o
 through `-PlistsSnapshotDir` (the ordinary verification, against that key), and never any APK that leaves the job.
 
 Lists: `ads` and `trackers` are the project's own (`data/lists`, whose names the filter tests ask for); `phishing` holds
-the made-up `phishing-ejemplo.test`, `shorteners` the made-up `corto.test`, `hosting` and `hashes` made-up entries. No
+the made-up `phishing-ejemplo.test`, `shorteners` the made-up `corto.test`, `hosting` and `hashes` made-up entries, and
+`stalkerware` made-up files and the pairs of MADE_UP_PAIRS (package_certificate.py). No
 `malware`, as in the published release (the manifest does not name it). `psl` is left out: Public Suffix List data is
 always copyleft for the build (`--refuse-copyleft`), so the test adds its own made-up one on the device
 (E2eCheckLists.kt).
@@ -26,18 +27,25 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import package_certificate  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 OWN_LISTS = ROOT / "data" / "lists"
 OWN_SOURCE = {"name": "EgtKorin test list (made up)", "url": "https://github.com/Egt17baa/EgtKorin",
               "license": "Apache-2.0"}
-# The kinds of a file compiled from domains; `hashes` is KHS1 and `psl` KPS1 (docs/formats.md).
-EXTENSIONS = {"hashes": "khs", "psl": "kps"}
+# The kinds of a file compiled from domains; `hashes` and `stalkerware` are KHS1 and `psl` KPS1 (docs/formats.md).
+EXTENSIONS = {"hashes": "khs", "stalkerware": "khs", "psl": "kps"}
 MADE_UP = {
     "phishing": ["phishing-ejemplo.test", "phishing-otro-ejemplo.test"],
     "shorteners": ["corto.test"],
     "hosting": ["alojamiento-ejemplo.test"],
 }
 MADE_UP_HASHES = 16
+MADE_UP_SPY_FILES = 4
+# (package, SHA-1 of the certificate): the vectors of docs/formats.md.
+MADE_UP_PAIRS = (("com.example.vector", "9ba9a0d0cbbc7be91ad484176ed38f58d8a339e0"),
+                 ("com.example.vector", "90097a76c62a20394a45646b996233d16e79e295"))
 
 
 class ListsError(Exception):
@@ -60,11 +68,14 @@ def compile_domains(korin, domains, out):
         run_korin(korin, "lists", "compile", "--format", "domains", "--out", out, text)
 
 
-def compile_hashes(korin, count, out):
+def made_up_hashes(what, count):
+    return [hashlib.sha256(b"egtkorin test %s %d" % (what, i)).hexdigest() for i in range(count)]
+
+
+def compile_hashes(korin, values, out):
     with tempfile.TemporaryDirectory(prefix="test-lists-") as tmp:
         text = Path(tmp) / "hashes.txt"
-        text.write_text("".join(hashlib.sha256(b"egtkorin test hash %d" % i).hexdigest() + "\n" for i in range(count)),
-                        encoding="ascii")
+        text.write_text("".join(v + "\n" for v in values), encoding="ascii")
         run_korin(korin, "hashes", "compile", "--out", out, text)
 
 
@@ -115,7 +126,10 @@ def make(korin, secret, out, now=None):
             files[kind] = tmp / kind
             compile_domains(korin, names, files[kind])
         files["hashes"] = tmp / "hashes"
-        compile_hashes(korin, MADE_UP_HASHES, files["hashes"])
+        compile_hashes(korin, made_up_hashes(b"hash", MADE_UP_HASHES), files["hashes"])
+        files["stalkerware"] = tmp / "stalkerware"
+        compile_hashes(korin, made_up_hashes(b"file", MADE_UP_SPY_FILES)
+                       + [package_certificate.value(*pair) for pair in MADE_UP_PAIRS], files["stalkerware"])
         return write_signed(korin, secret, files, out, now)
 
 
