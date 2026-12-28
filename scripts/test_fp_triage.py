@@ -6,16 +6,19 @@ Standard library only; nothing here talks to the network."""
 import contextlib
 import datetime
 import hashlib
+import http.server
 import io
 import json
 import re
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1112,6 +1115,40 @@ class ErrorsAreClosed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, unittest.mock.patch("urllib.request.urlopen", refuse):
             fp.download_release("o/r", d)
         self.assert_closed(errors)
+
+    def test_a_file_of_the_release_cut_half_way_is_left_out(self):
+        whole = json.dumps({"format": 1, "lists": []}).encode() + b" " * 100
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                half = whole[:60]
+                if self.server.cut == "chunked":
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(half), half))
+                    return
+                self.send_header("Content-Length", str(len(whole)))
+                self.end_headers()
+                self.wfile.write(half if self.server.cut else whole)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        real = urllib.request.urlopen
+
+        def local(req, timeout):
+            return real("http://127.0.0.1:%d/x" % server.server_port, timeout=timeout)
+
+        for cut, files in ((None, {"manifest.json", "source-counts.json"}), ("length", set()), ("chunked", set())):
+            server.cut = cut
+            with tempfile.TemporaryDirectory() as d, unittest.mock.patch("urllib.request.urlopen", local):
+                fp.download_release("o/r", d)
+                self.assertEqual({p.name for p in Path(d).iterdir()}, files, cut)
 
 
 class Workflow(unittest.TestCase):

@@ -83,6 +83,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if self.path == getattr(self.server, "cut", None):
+            # Half of the body, and the connection is closed.
+            self.close_connection = True
+            body = body[:len(body) // 2]
         self.wfile.write(body)
 
     def log_message(self, *args):
@@ -241,6 +245,14 @@ class DownloadTests(Base):
         self.assertEqual(code, 0)
         self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *LISTS]))
         self.assertEqual((self.out / "ads-aaaa.kfl").read_bytes(), LISTS["ads-aaaa.kfl"])
+
+    def test_a_body_cut_half_way_is_a_failed_download(self):
+        for name in ("manifest.json", "ads-aaaa.kfl"):
+            self.server.cut = "/lists-current/" + name
+            code, err = self.cli("--base-url", self.base)
+            self.assertEqual(code, 1)
+            self.assertIn("%s: download failed (IncompleteRead)" % name, err)
+            self.assertNothingWritten()
 
     def test_altered_signature_writes_nothing(self):
         self.server.files["/lists-current/manifest.sig"] = b"\x01" * 64

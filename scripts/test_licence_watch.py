@@ -45,6 +45,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         status, body = route
         self.send_response(status)
+        if self.path == srv.cut:
+            # Half of the document, and the connection is closed.
+            self.close_connection = True
+            half = body[:len(body) // 2]
+            if srv.cut_chunked:
+                self.send_header("Transfer-Encoding", "chunked")
+                half = b"%x\r\n%s\r\n" % (len(half), half)
+            else:
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(half)
+            return
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -68,6 +80,7 @@ class Base(unittest.TestCase):
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.server.routes = {"/a/LICENSE": (200, LICENCE), "/b/README.md": (200, README)}
         self.server.hits = {}
+        self.server.cut = None
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = "http://127.0.0.1:%d" % self.server.server_port
         self.sleeps = []
@@ -542,6 +555,15 @@ class Watch(Base):
         (self.dir / "prints.json").write_text("{}")
         self.assertEqual(self.gate()[0], 1)
 
+class CutBodies(Base):
+    def test_a_document_cut_half_way_is_unreachable_and_never_a_change(self):
+        for n, chunked in enumerate((False, True), 1):
+            self.server.cut, self.server.cut_chunked = "/a/LICENSE", chunked
+            with self.assertRaises(lw.Unreachable):
+                self.fetch_local(self.base + "/a/LICENSE")
+            self.assertEqual(self.server.hits["/a/LICENSE"], n * lw.ATTEMPTS)
+        self.server.cut = None
+        self.assertEqual(self.fetch_local(self.base + "/a/LICENSE"), LICENCE)
 
 
 class ErrorBodiesClosed(unittest.TestCase):

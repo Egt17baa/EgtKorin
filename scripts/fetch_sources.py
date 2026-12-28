@@ -649,7 +649,10 @@ def api_fetcher(opener, token=None):
         if token and urllib.parse.urlsplit(url).hostname == "api.github.com":
             req.add_header("Authorization", "Bearer " + token)
         with opener.open(req, timeout=TIMEOUT) as resp:
-            return dict(resp.headers.items()), b"" if head else resp.read(1 << 20)
+            body = b"" if head else resp.read(1 << 20)
+            if not head:
+                check_whole(resp)
+            return dict(resp.headers.items()), body
     return fetch
 
 
@@ -771,6 +774,14 @@ def build_opener(allow_insecure_localhost=False):
     return opener
 
 
+def check_whole(resp):
+    """IncompleteRead, a failed download that is tried again, when the connection was closed before the body was as long as
+    its Content-Length: http.client gives what came as if it were all, except to a read() without a size. It checks a cut
+    chunked body by itself. Call it once the body has been read."""
+    if resp.length:
+        raise http.client.IncompleteRead(b"", resp.length)
+
+
 def _download(source, opener, dest, sleep, deadline_at, clock, headers=None):
     """Stream the body to dest, at most max_bytes. Retry network errors and 5xx. `headers` (the popularity
     listing's) go with the request; never printed."""
@@ -784,6 +795,7 @@ def _download(source, opener, dest, sleep, deadline_at, clock, headers=None):
                         raise FetchError("download deadline exceeded")
                     chunk = resp.read1(min(CHUNK, source.max_bytes + 1 - total))
                     if not chunk:
+                        check_whole(resp)
                         return
                     total += len(chunk)
                     if total > source.max_bytes:

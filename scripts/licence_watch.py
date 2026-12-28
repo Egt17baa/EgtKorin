@@ -297,6 +297,7 @@ def http_fetcher(opener=None, sleep=time.sleep, attempts=ATTEMPTS, allow_insecur
                     body = resp.read(MAX_DOC_BYTES + 1)
                 if len(body) > MAX_DOC_BYTES:
                     raise Unreachable()
+                fetch_sources.check_whole(resp)
                 return body
             except urllib.error.HTTPError as e:
                 e.close()  # an error is a response too: left open, Python warns on stderr

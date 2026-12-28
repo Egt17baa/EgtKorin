@@ -21,6 +21,7 @@ import bisect
 import dataclasses
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -903,7 +904,9 @@ def download_release(repo, directory):
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "egtkorin-fp-triage"}),
                                         timeout=30) as r:
                 data = r.read(cap + 1)
-        except (urllib.error.URLError, OSError) as e:
+                if len(data) <= cap and r.length:  # cut before the end: http.client does not say it
+                    raise http.client.IncompleteRead(data, r.length)
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
             _close(e)
             return
         if len(data) <= cap:

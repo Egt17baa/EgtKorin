@@ -101,6 +101,8 @@ def _download(opener, url, dest, limit, exact=None):
             while True:
                 chunk = resp.read(min(CHUNK, limit + 1 - total))
                 if not chunk:
+                    if resp.length:  # the connection was closed before the end: http.client does not say it
+                        raise http.client.IncompleteRead(b"", resp.length)
                     break
                 total += len(chunk)
                 if total > limit:
