@@ -2311,8 +2311,12 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `sources.json`) y, en `phishing`, `malware` y `hashes`, ` only=<id>:<n>,…`: de las entradas de la lista final (tras el
   control de falsos positivos, nunca bloquear y `--hashes-allow`), cuántas da cada fuente y ninguna otra.
   En los demás tipos, ` from=<id>,…`: sus fuentes de ese día, sin recuentos.
-  Mientras al tipo le falte así una fuente, la compilación repite sin cambiarla la línea del `build.out` anterior
-  (`--previous-sources`): una lista nunca se compara con otra a la que ya le faltaba una fuente. No se lee de
+  Mientras al tipo le falte así una fuente, la compilación repite la línea del `build.out` anterior
+  (`--previous-sources`): una lista nunca se compara con otra a la que ya le faltaba una fuente. Solo le añade las
+  fuentes que ese día se publican y no estaban en ella (entraron durante la retención), para echarlas de menos si
+  después faltan. En ` only=`, el número de una fuente añadida así **no es un recuento**: es el de `entries`, el mayor
+  posible, porque no se sabe cuánto da ella sola; si falta, la lista se marca. El día entero siguiente lo sustituye por
+  el recuento. Con el tipo retenido entero no se añade nada. No se lee de
   `source-counts.json`, que puede faltar o ser de otro día. Sin esa línea, el suelo es solo el propio.
   **La primera publicación con un `build.out` anterior sin líneas `whole`** funciona: sin nada retenido es como
   siempre y las escribe; con una fuente retenida ese día, la conserva con su recuento de la línea `source`, y una lista
@@ -2330,11 +2334,11 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - a la lista le falta **más de una de cada 10** entradas de su último día entero, por lo que sea: la fuente retenida
     podía corroborar entradas de otra (`community`), u otra fuente ha encogido mientras tanto. También cuando la regla 6 le
     quita ese día a sus fuentes `community`, estando retenida una fuente que podía corroborarlas, más lo que daba ella
-    sola la retenida, más lo que daban solas las que ya no están (menos las entradas de las que no eran del tipo ese día y
-    hoy se publican), suma más de una de cada 10, aunque otra fuente crezca y tape la falta. Cuenta todo lo que quita la
+    sola la retenida, más lo que daban solas las que ya no están (menos las entradas que dan solas las que no
+    están en la línea `whole` anterior y hoy se publican: solo compensan el día en que entran), suma más de una de cada 10, aunque otra fuente crezca y tape la falta. Cuenta todo lo que quita la
     regla 6, así que puede marcar de más.
 
-  El recuento no cambia mientras dura la retención; la marca se quita, como tarde, el día en que el tipo se compila otra
+  Los recuentos de ese día no cambian mientras dura la retención; la marca se quita, como tarde, el día en que el tipo se compila otra
   vez con todas sus fuentes. En los demás tipos, una lista sin una fuente se publica sin marca.
 - **Alarma de crecimiento** (`growth_alarm`): la línea base es `--previous-counts`, el `source-counts.json`
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`

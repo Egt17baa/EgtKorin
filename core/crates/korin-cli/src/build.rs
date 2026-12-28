@@ -3925,7 +3925,7 @@ struct WholeKind {
     /// The entries of the published list.
     entries: usize,
     /// For the kinds of [`marks_incomplete`], the entries of that list that each source gave and
-    /// no other one did. `None`: not known.
+    /// no other one did (but for the ones that [`WholeKind::join`] wrote down). `None`: not known.
     only: Option<BTreeMap<String, usize>>,
     /// For the other kinds, its sources of that day. `None`: not known.
     from: Option<BTreeSet<String>>,
@@ -3956,6 +3956,20 @@ impl WholeKind {
             (Some(only), _) => Some(only.keys().map(String::as_str).collect()),
             (None, Some(from)) => Some(from.iter().map(String::as_str).collect()),
             (None, None) => None,
+        }
+    }
+
+    /// Writes down the sources of `ids` that are not of that day. What each gives alone is not known
+    /// (another one is held), so its number is no count but the most there can be: without it, the list is
+    /// marked.
+    fn join<'a>(&mut self, ids: impl Iterator<Item = &'a String>) {
+        for id in ids {
+            if let Some(only) = &mut self.only {
+                only.entry(id.clone()).or_insert(self.entries);
+            }
+            if let Some(from) = &mut self.from {
+                from.insert(id.clone());
+            }
         }
     }
 
@@ -4672,7 +4686,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         Some(format!("held-baseline {id} entries={n}"))
     }));
     let mut hold_lines = hold_lines_head;
-    let mut whole_lines = Vec::new();
+    let mut wholes: Vec<(ListKind, WholeKind)> = Vec::new();
     let mut withheld = Vec::new();
     let mut incomplete = Vec::new();
     let mut gutted: Option<String> = None;
@@ -4709,7 +4723,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         if stands_apart(kind) && !held_all.is_empty() {
             // The last whole day waits for the sources to come back.
             let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
-            whole_lines.extend(whole.map(|w| w.line(kind)));
+            wholes.extend(whole.map(|w| (kind, w.clone())));
             hold_lines.push(withheld_line(kind, &held_all, 0, 1));
             withheld.push(kind);
             continue;
@@ -4717,10 +4731,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         let finished = apart.remove(&kind);
         let input = inputs.remove(&kind);
         let given = input.is_some();
-        // What only each source gives, for the days one is held.
+        // What only each source gives: for the days one is held, and on them for what a new one makes up for.
         let only = input
             .as_ref()
-            .filter(|_| is_whole && marks_incomplete(kind))
+            .filter(|_| marks_incomplete(kind))
             .map(|i| sole_entries(kind, i, &protected, &allowed));
         let from: BTreeSet<String> = sources
             .sources
@@ -4761,7 +4775,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                             only,
                             from,
                         };
-                        whole_lines.push(whole.line(kind));
+                        wholes.push((kind, whole));
                     }
                     built.push(b);
                 }
@@ -4780,9 +4794,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             continue;
         }
         // While a source of the kind, or one that corroborated it, or a new one in the place of
-        // either, is held, its last whole day is kept as it was: today's list says nothing of a whole one.
+        // either, is held, its last whole day is kept: today's list says nothing of a whole one.
         let whole = previous_build.as_ref().and_then(|p| p.whole.get(&kind));
-        whole_lines.extend(whole.map(|w| w.line(kind)));
+        wholes.extend(whole.map(|w| (kind, w.clone())));
         // What its sources lost to rule 6 today because of a held one.
         let lost: usize = sources
             .sources
@@ -4802,13 +4816,11 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             let ids = before.and_then(|b| b.sources(kind));
             ids.is_none_or(|ids| ids.contains(id))
         };
-        let joined: usize = sources
-            .sources
+        let joined: usize = only
             .iter()
-            .filter(|s| s.role == Role::Publish(kind) && !holds.contains_key(&s.id))
-            .filter(|s| !was_in(&s.id))
-            .filter_map(|s| source_reports.iter().find(|r| r.id == s.id))
-            .map(|r| r.entries)
+            .flatten()
+            .filter(|(id, _)| !was_in(id))
+            .map(|(_, n)| n)
             .sum();
         let lost = lost.saturating_add(gone.saturating_sub(joined));
         if held_here.is_empty() {
@@ -4923,7 +4935,16 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             }
         ));
     }
-    hold_lines.extend(whole_lines);
+    // Those published today without being of that day came in during the hold: from now on people have
+    // what they give, and it is missed as what the others gave.
+    for (kind, whole) in &mut wholes {
+        if !withheld.contains(kind) {
+            let published =
+                |s: &&SourceSpec| s.role == Role::Publish(*kind) && !holds.contains_key(&s.id);
+            whole.join(sources.sources.iter().filter(published).map(|s| &s.id));
+        }
+    }
+    hold_lines.extend(wholes.iter().map(|(kind, whole)| whole.line(*kind)));
     if built.is_empty() {
         return Err(BuildError::Safety(
             "no list has any input: refusing to publish an empty manifest".into(),

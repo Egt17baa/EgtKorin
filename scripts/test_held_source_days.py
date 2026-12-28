@@ -521,8 +521,8 @@ class DeadAddress(Days):
         self.assertEqual(self.ch.entries("hashes"), 100)
 
 
-class Replaced(Days):
-    """A source is taken out and the one that stands in its place is held: the last whole day is still the measure."""
+class Ranges(Days):
+    """Sources with the entries of a range of numbers."""
 
     FORMATS = {"hashes": "hashes", "malware": "domains", "ads": "domains"}
 
@@ -541,6 +541,10 @@ class Replaced(Days):
         self.put(kind, "vieja", 0, gone)
         self.put(kind, "fija", gone, gone + rest)
         self.ok()
+
+
+class Replaced(Ranges):
+    """A source is taken out and the one that stands in its place is held: the last whole day is still the measure."""
 
     def test_the_list_is_marked_while_the_new_source_is_held(self):
         alarm = {"growth_alarm": {"group": "nueva", "max_entries": 30, "max_growth": 0.5}}
@@ -665,6 +669,44 @@ class Replaced(Days):
         self.assertNotIn("incomplete", self.ok("nueva:licence"))
         self.assertEqual(self.ch.entries("hashes"), 100)
 
+    def test_what_makes_up_for_it_is_only_what_nobody_else_gives(self):
+        # «relevo» gives what «fija» gave already, and «fija» grows as much as is missing.
+        self.start("hashes")
+        self.take_out("vieja")
+        self.put("hashes", "nueva", 0, 45)
+        self.put("hashes", "relevo", 45, 100)
+        self.put("hashes", "fija", 45, 145)
+        for _ in range(3):
+            self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+            self.assertEqual(self.ch.entries("hashes"), 100)
+
+    def test_one_held_by_its_growth_alarm_makes_up_for_nothing(self):
+        # Its entries of today were read, but they are not published.
+        self.start("malware")
+        self.take_out("vieja")
+        self.put("malware", "nueva", 0, 45,
+                 growth_alarm={"group": "nueva", "max_entries": 30, "max_growth": 0.5})
+        self.put("malware", "fija", 45, 145)
+        for _ in range(3):
+            self.assertEqual(self.ok()["incomplete"], ["malware"])
+            self.assertIn("held nueva\n", self.ch.res.stdout)
+            self.assertEqual(self.ch.entries("malware"), 100)
+
+    def test_one_held_by_its_growth_alarm_lends_no_floor(self):
+        # «nueva» was never published: its min_entries, over all there is, is not of this list.
+        for kind in ("malware", "ads"):
+            with self.subTest(kind=kind):
+                self.start(kind, 45, 15)
+                self.put(kind, "nueva", 500, 600, min_entries=90,
+                         growth_alarm={"group": "nueva", "max_entries": 30, "max_growth": 0.5})
+                for _ in range(3):
+                    m = self.ok()
+                    self.assertIn("held nueva\n", self.ch.res.stdout)
+                    self.assertEqual((m.get("incomplete"), m.get("withheld")), (None, None))
+                    self.assertEqual(self.ch.entries(kind), 60)
+                # Nor beside one of the list that is held too.
+                self.assertNotIn("withheld", self.ok("vieja:licence"))
+
     def test_the_size_is_still_compared(self):
         for kind in ("hashes", "ads"):
             with self.subTest(kind=kind):
@@ -707,6 +749,69 @@ class Replaced(Days):
             self.assertEqual(self.kept()["malware"]["entries"], 50)
             self.assertNotIn("held vecinal", self.ch.res.stdout)
         self.assertNotIn("incomplete", self.ok())
+
+
+class CameDuringAHold(Ranges):
+    """A source that came in while another one was held is in no whole day of its own, and it is missed as the others."""
+
+    def came(self, kind="hashes", n=100):
+        """«vieja» (5 entries) and «fija» (95); with «vieja» held, «tarde» comes in and is published with `n`."""
+        self.start(kind, 5, 95)
+        self.assertNotIn("incomplete", self.ok("vieja:licence"))
+        self.put(kind, "tarde", 100, 100 + n)
+        for _ in range(2):
+            self.assertNotIn("incomplete", self.ok("vieja:licence"))
+            self.assertEqual(self.ch.entries(kind), 95 + n)
+
+    def test_replaced_by_a_held_one(self):
+        for kind, n in (("hashes", 100), ("hashes", 300), ("malware", 100)):
+            with self.subTest(kind=kind, n=n):  # With 300, what is left is under half of the day before.
+                self.came(kind, n)
+                self.take_out("tarde")
+                self.put(kind, "nueva", 100, 100 + n)
+                for holds in (("vieja:licence", "nueva:licence"),) * 2 + (("nueva:licence",),) * 2:
+                    self.assertEqual(self.ok(*holds)["incomplete"], [kind])
+                    self.assertEqual(self.kept()[kind]["entries"], 100)
+                self.assertNotIn("incomplete", self.ok())
+                self.assertEqual(self.kept()[kind], {
+                    "entries": 100 + n, "only": {"fija": 95, "nueva": n, "vieja": 5}})
+
+    def test_held_and_with_another_id(self):
+        self.came()
+        self.assertEqual(self.ok("tarde:licence")["incomplete"], ["hashes"])
+        self.take_out("tarde")
+        self.put("hashes", "tarde-2", 100, 200)
+        for _ in range(3):
+            self.assertEqual(self.ok("tarde-2:licence")["incomplete"], ["hashes"])
+
+    def test_taken_out_while_the_other_one_is_still_held(self):
+        self.came()
+        self.take_out("tarde")
+        for _ in range(2):
+            self.assertEqual(self.ok("vieja:licence")["incomplete"], ["hashes"])
+        self.assertNotIn("incomplete", self.ok())
+
+    def test_it_does_not_make_up_for_one_that_goes_later(self):
+        self.came()
+        self.take_out("fija")
+        self.put("hashes", "nueva", 5, 100)
+        self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
+
+    def test_in_the_kinds_that_are_not_marked_its_floor_counts_as_that_of_the_others(self):
+        self.start("ads", 5, 95)
+        self.ok("vieja:licence")
+        self.put("ads", "tarde", 100, 200, min_entries=100)
+        self.ok("vieja:licence")
+        self.assertEqual(self.ok("tarde:licence")["withheld"], ["ads"])
+
+    def test_with_its_kind_withheld_it_never_came_in(self):
+        self.start("hashes", 50, 50)
+        self.put("hashes", "vieja", 0, 50, min_entries=60)
+        self.assertEqual(self.ok("vieja:licence")["withheld"], ["hashes"])
+        kept = self.kept()["hashes"]
+        self.put("hashes", "tarde", 100, 105)
+        self.assertEqual(self.ok("vieja:licence")["withheld"], ["hashes"])
+        self.assertEqual(self.kept()["hashes"], kept)
 
 
 class Moved(Days):
