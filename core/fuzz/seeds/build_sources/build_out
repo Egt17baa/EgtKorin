@@ -6,5 +6,6 @@ held-baseline fuente-b entries=12
 whole ads entries=40
 whole hosting entries=7 from=fuente-c,fuente-d
 whole hashes entries=100 only=fuente-a:88,fuente-b:10
+whole malware entries=50 from=fuente-e,fuente-f joined=fuente-f
 growth-baseline previous
 publishable true

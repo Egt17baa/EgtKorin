@@ -25,7 +25,8 @@ LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 ECHAP = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 SPY = {"id": "echap-stalkerware", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
        "url": ECHAP + "samples.csv", "name": "Echap stalkerware-indicators", "license": "CC-BY-4.0",
-       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": ["Familia"]},
+       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": ["Familia"],
+                        "min_names": 1, "min_packages": 1},
        "pair_columns": {"package": "Package Name", "certificate": "Certificate"}}
 DOMAINS = {"id": "echap-stalkerware-domains", "kind": "malware", "format": "domains",
            "url": ECHAP + "generated/hosts", "name": "Echap stalkerware-indicators (C2 domains)",
@@ -115,7 +116,7 @@ class Base(unittest.TestCase):
         m = manifest(*sources) if m is None else m
         (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
         for name, content in (("build.out", out), ("NOTICE", notice), ("certificados.txt", certificates),
-                              ("downloads/echap-stalkerware", None if rows is None else csv_text(rows)),
+                              ("downloads/echap-stalkerware", rows if rows is None or isinstance(rows, str) else csv_text(rows)),
                               ("downloads/echap-stalkerware.apps", apps),
                               ("downloads/echap-stalkerware.packages", packages)):
             if content is not None:
@@ -206,14 +207,70 @@ class CheckEchap(Base):
         twice = [*ROWS, (sha("uno"), "com.example.control", cert(2), "2", "Control")]
         self.fails("excluded", "1 value", rows=twice)
 
+    def test_the_other_rows_of_the_package_of_an_excluded_app_are_left_out(self):
+        other = (sha("otra"), "com.example.control", cert(5), "2", "Sin nombre conocido")
+        for rows in ([*ROWS, other], [other, *ROWS]):
+            for bad in (other[0], package_certificate.value(other[1], cert(5))):
+                self.fails("excluded", "1 value", rows=rows, values=[*KEPT, bad])
+        # What is not a package takes out nothing.
+        rows = [*ROWS, (sha("vacio"), "", cert(2), "1", "Control"), (sha("sin"), "", "", "1", "Sin paquete")]
+        self.passes(rows=rows, values=[*KEPT, sha("sin")])
+
+    def test_a_row_that_korin_cannot_read_hides_no_other(self):
+        def row(name, package, app):
+            return csv_text([(sha(name), package, cert(6), "1", app)]).split("\r\n", 1)[1]
+
+        good = csv_text(ROWS)
+        head, first = good.split("\r\n", 1)[0] + "\r\n", row("tarde", "com.example.tarde", "Control")
+        clean = "".join(row("n%d" % i, "com.example.n%d" % i, "N") for i in range(3000))
+        for broken in ('%s,com.example.roto,,1,"Roto\r\n' % sha("roto"),
+                       '"%s","com.example.largo","","1","%s"\r\n' % (sha("largo"), "x" * 200000),
+                       '%s,com.example.largo,,1,%s\r\n' % (sha("largo"), "x" * 70000),
+                       '"%s"x,com.example.roto,,1,Roto\r\n' % sha("roto"), "," * 300 + "\r\n", "a,b\r\n", "# nada\r\n",
+                       "\x0b\r\n"):
+            for more in ("", clean):
+                text = good + broken + more + first
+                self.fails("excluded", "1 value", rows=text, values=[*KEPT, sha("tarde")])
+                self.passes(rows=text, values=[*KEPT, sha("n0")])
+        for text in (head, "\ufeff# nota\r\n\r\n" + good, good.replace("\r\n", "\n"), good.replace('"', "")):
+            self.passes(rows=text)
+        for bad in (good.replace('"App"', '"App'), good.replace('"App"', '"App","App"'), good.replace('"App"', '"Otra"'),
+                    "," * 300 + "\r\n" + good, "x" * 70000 + "," + good, "", "# nada\n"):
+            self.fails("cannot check", rows=bad)
+
+    def test_a_line_is_split_as_korin_does(self):
+        for line, fields in (('a, "b,""c""" ,\xa0d\u3000,', ["a", 'b,"c"', "d", ""]), ('a"b,c', ['a"b', "c"]), ("", [""]),
+                             (",", ["", ""]), ('""', [""]), ('"a', None), ('"a"b', None), ('"a" b,c', None), ('a, "b', None), (' "a" ,b', ["a", "b"]),
+                             (",".join("a" * 256), ["a"] * 256), (",".join("a" * 257), None), ("a" * 65536, ["a" * 65536]),
+                             ("a" * 65537, None), ("\xe1" * 32769, None), ("\u200ba", ["\u200ba"]), ("\x1ca", ["\x1ca"])):
+            self.assertEqual(ce.csv_fields(line), fields, line[:40])
+
+    def test_the_list_it_reads_is_the_one_the_manifest_names(self):
+        m = manifest(SPY, ESET, CERT)
+        own = next(x for x in m["lists"] if x["kind"] == "stalkerware")
+        # The first one is that same list, by another path.
+        for name in ("downloads/../" + own["file"], "x", own["file"] + "\n"):
+            own["file"] = name
+            self.fails("cannot check", m=m)
+        m = manifest(dict(SPY, url=ECHAP + "otra.csv"), ESET, CERT)
+        self.fails("manifest", "only source", m=m)
+
     def test_what_cannot_be_checked_fails(self):
         for kw in ({"rows": None}, {"apps": None}, {"packages": None}, {"apps": "\n"}, {"packages": ""},
                    {"certificates": None}, {"certificates": "# ninguna\n"}, {"values": b"KHS1"},
                    {"values": khs(KEPT)[:-1]}, {"values": b"KFL2" + khs(KEPT)[4:]}):
             self.fails("cannot check", **kw)
 
-    def test_stalkerware_in_hashes_not_zero_fails(self):
-        for line in ("stalkerware_in_hashes 1", "stalkerware_in_hashes 0\nstalkerware_in_hashes 0", "", "x"):
+    def test_files_in_the_malware_hashes_too_only_warn(self):
+        self.assertEqual(self.passes(out=GOOD_OUT.replace("stalkerware_in_hashes 0", "stalkerware_in_hashes 3")), [
+            "source echap-stalkerware entries=4 skipped=0",
+            "::warning::stalkerware_in_hashes: 3 file(s) of the list are in the malware hashes too"])
+        # Nor on the day it is held, when the build does not say it.
+        self.assertNotIn("stalkerware_in_hashes", HELD_OUT)
+
+    def test_a_report_that_does_not_say_it_once_fails(self):
+        for line in ("stalkerware_in_hashes 0\nstalkerware_in_hashes 0", "stalkerware_in_hashes 1\nstalkerware_in_hashes 0",
+                     "stalkerware_in_hashes", "stalkerware_in_hashes -1", "stalkerware_in_hashes 0 0", "", "x"):
             self.fails("stalkerware_in_hashes", out=GOOD_OUT.replace("stalkerware_in_hashes 0", line))
 
     def test_held_source_passes_with_the_kind_withheld(self):

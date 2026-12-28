@@ -538,8 +538,8 @@ Acciones que solo usted puede hacer:
       solo entonces borrar `lists.key` del equipo (1.4).
 - [ ] De vez en cuando, comprobar que el flujo `lists` sigue activo y que `lists-current` es reciente:
       GitHub desactiva los flujos programados tras 60 días sin actividad en el repositorio
-      (reactivar en **Actions → lists → Enable workflow**), y una sola fuente caída detiene la
-      actualización de todas las listas (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
+      (reactivar en **Actions → lists → Enable workflow**), y una fuente que no se puede
+      descargar puede detener la actualización de todas las listas, hasta tres días si es una dirección muerta (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
 - [ ] Generar el keystore de la APK (2.1), crear el entorno `release` con los cuatro secretos `APK_*` (2.2), dos copias
       cifradas fuera de línea, y publicar la huella en el README (2.3).
 - [ ] Generar la clave de prueba (3.1), guardarla en su gestor de contraseñas (3.2) y crear el entorno `prueba` (solo `main`)

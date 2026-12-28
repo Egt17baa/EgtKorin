@@ -835,6 +835,9 @@ struct FpAlarm {
 struct ExcludeApps {
     column: String,
     names_also: Vec<String>,
+    /// The fewest names and packages of `names_from` that its source may be built with.
+    min_names: usize,
+    min_packages: usize,
 }
 
 /// `pair_columns`: the columns whose values make, together and from the same row, the value of a
@@ -1282,7 +1285,8 @@ fn parse_alarms(
 
 /// `exclude_apps` (plan 5c Task FP-3): a `hashes-csv` source only;
 /// `column` (the app name's column, not the hash column), `names_from` (an https URL the
-/// fetcher reads) and `names_also` (distinct non-empty names, possibly none).
+/// fetcher reads), `names_also` (distinct non-empty names, possibly none), and `min_names` and
+/// `min_packages` (at least 1): with fewer of them read, the source is not used.
 fn parse_exclude_apps(
     obj: &Map<String, Value>,
     format: SourceFormat,
@@ -1297,7 +1301,14 @@ fn parse_exclude_apps(
         return Err(format!("{w} only applies to format \"hashes-csv\""));
     }
     let e = v.as_object().ok_or(format!("{w} must be an object"))?;
-    check_fields(e, &["column", "names_from", "names_also"], &[], &w)?;
+    let fields = [
+        "column",
+        "names_from",
+        "names_also",
+        "min_names",
+        "min_packages",
+    ];
+    check_fields(e, &fields, &[], &w)?;
     let column = match e.get("column") {
         Some(Value::String(c))
             if !c.is_empty() && c.len() <= COLUMN_MAX_BYTES && !c.chars().any(char::is_control) =>
@@ -1338,7 +1349,19 @@ fn parse_exclude_apps(
         }
         names_also.push(n.to_owned());
     }
-    Ok(Some(ExcludeApps { column, names_also }))
+    let least = |key: &str| {
+        e.get(key)
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(format!("{w}: {key} must be a positive integer"))
+    };
+    Ok(Some(ExcludeApps {
+        min_names: least("min_names")?,
+        min_packages: least("min_packages")?,
+        column,
+        names_also,
+    }))
 }
 
 /// `pair_columns`: an object with exactly `package` and `certificate`, two columns that are neither
@@ -1863,14 +1886,14 @@ struct Collected {
 
 /// The names of `exclude_apps` (plan 5c Task FP-3): `<downloads>/<id>.apps` (one name per line,
 /// written by `scripts/fetch_sources.py` from `names_from`) and `names_also`, lowercase. A missing
-/// or unreadable file, or one without any name, is a safety error: the source must then be held
+/// or unreadable file, or one with fewer than `min_names`, is a safety error: the source must then be held
 /// (`--hold <id>:exclude_unreadable`), never published with the samples it must not have.
 fn read_exclude_apps(
     id: &str,
     apps: &ExcludeApps,
     downloads: &Path,
 ) -> Result<HashSet<String>, BuildError> {
-    let names = read_excluded_names(id, "apps", downloads)?;
+    let names = read_excluded_names(id, "apps", apps.min_names, downloads)?;
     Ok(names
         .iter()
         .chain(&apps.names_also)
@@ -1879,10 +1902,11 @@ fn read_exclude_apps(
 }
 
 /// The lines of `<downloads>/<id>.<what>`, trimmed: the `apps` or the `packages` that the fetch read
-/// from `names_from`.
+/// from `names_from`, at least `min` of them.
 fn read_excluded_names(
     id: &str,
     what: &str,
+    min: usize,
     downloads: &Path,
 ) -> Result<HashSet<String>, BuildError> {
     let path = downloads.join(format!("{id}.{what}"));
@@ -1902,8 +1926,8 @@ fn read_excluded_names(
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect();
-    if names.is_empty() {
-        return Err(unreadable("no name".into()));
+    if names.len() < min {
+        return Err(unreadable(format!("{} names, under {min}", names.len())));
     }
     Ok(names)
 }
@@ -1933,7 +1957,7 @@ fn read_stalkerware(
         )));
     };
     let names = read_exclude_apps(&s.id, apps, downloads)?;
-    let packages = read_excluded_names(&s.id, "packages", downloads)?;
+    let packages = read_excluded_names(&s.id, "packages", apps.min_packages, downloads)?;
     let columns = StalkerwareColumns {
         hash,
         package: &pair.package,
@@ -3115,13 +3139,16 @@ fn read_hash_set(b: &Built) -> Result<HashSet256, BuildError> {
     HashSet256::from_bytes(&b.bytes).map_err(|e| input_err(b.entry.kind, &e.to_string()))
 }
 
-/// The report's lines of the `stalkerware` list: its file hashes, its pairs and the rows that gave
-/// no pair because of their certificate, and how many of those files are in `hashes` too.
+/// Checks the `stalkerware` list ([`check_stalkerware_list`]) and gives its lines of the report: its
+/// file hashes, its pairs and the rows that gave no pair because of their certificate, and how many
+/// of those files are in `hashes` too. In one function, so no build has the lines without the check.
 fn stalkerware_lines(
     built: &[Built],
+    taken_out: &HashSet<Sha256>,
     files: &HashSet<Sha256>,
     excluded_certificates: usize,
 ) -> Result<Vec<String>, BuildError> {
+    check_stalkerware_list(built, taken_out)?;
     let list = |kind| built.iter().find(|b| b.entry.kind == kind);
     let Some(b) = list(ListKind::Stalkerware) else {
         return Ok(Vec::new());
@@ -3929,6 +3956,8 @@ struct WholeKind {
     only: Option<BTreeMap<String, usize>>,
     /// For the other kinds, its sources of that day. `None`: not known.
     from: Option<BTreeSet<String>>,
+    /// Those of the above that [`WholeKind::join`] wrote down: they are not of that day.
+    joined: BTreeSet<String>,
 }
 
 impl WholeKind {
@@ -3943,14 +3972,20 @@ impl WholeKind {
         } else {
             String::new()
         };
+        let joined = if self.joined.is_empty() {
+            String::new()
+        } else {
+            let ids: Vec<&str> = self.joined.iter().map(String::as_str).collect();
+            format!(" joined={}", ids.join(","))
+        };
         format!(
-            "whole {} entries={}{sources}",
+            "whole {} entries={}{sources}{joined}",
             kind_name(kind),
             self.entries
         )
     }
 
-    /// Its sources of that day, when they are known.
+    /// Its sources of that day, when they are known, and those written down since.
     fn sources(&self) -> Option<BTreeSet<&str>> {
         match (&self.only, &self.from) {
             (Some(only), _) => Some(only.keys().map(String::as_str).collect()),
@@ -3964,12 +3999,16 @@ impl WholeKind {
     /// marked.
     fn join<'a>(&mut self, ids: impl Iterator<Item = &'a String>) {
         for id in ids {
+            if self.sources().is_none_or(|s| s.contains(id.as_str())) {
+                continue;
+            }
             if let Some(only) = &mut self.only {
-                only.entry(id.clone()).or_insert(self.entries);
+                only.insert(id.clone(), self.entries);
             }
             if let Some(from) = &mut self.from {
                 from.insert(id.clone());
             }
+            self.joined.insert(id.clone());
         }
     }
 
@@ -3985,19 +4024,20 @@ impl WholeKind {
                 entries,
                 only: None,
                 from: None,
+                joined: BTreeSet::new(),
             });
         };
+        let (sources, joined) = match sources.split_once(" joined=") {
+            Some((sources, ids)) => (sources, Self::parse_ids(ids)?),
+            None => (sources, BTreeSet::new()),
+        };
         if let Some(ids) = sources.strip_prefix("from=") {
-            let mut from = BTreeSet::new();
-            for id in ids.split(',') {
-                if !valid_source_id(id) || !from.insert(id.to_owned()) {
-                    return None;
-                }
-            }
-            return Some(WholeKind {
+            let from = Self::parse_ids(ids)?;
+            return joined.is_subset(&from).then_some(WholeKind {
                 entries,
                 only: None,
                 from: Some(from),
+                joined,
             });
         }
         let only = sources.strip_prefix("only=")?;
@@ -4009,11 +4049,24 @@ impl WholeKind {
                 return None;
             }
         }
-        Some(WholeKind {
+        let known = joined.iter().all(|id| rows.contains_key(id));
+        known.then_some(WholeKind {
             entries,
             only: Some(rows),
             from: None,
+            joined,
         })
+    }
+
+    /// Distinct source ids, separated by commas.
+    fn parse_ids(text: &str) -> Option<BTreeSet<String>> {
+        let mut ids = BTreeSet::new();
+        for id in text.split(',') {
+            if !valid_source_id(id) || !ids.insert(id.to_owned()) {
+                return None;
+            }
+        }
+        Some(ids)
     }
 
     /// The entries only `id` gave, while every source of that day is still in `sources.json`:
@@ -4361,7 +4414,7 @@ fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), Bui
 
 /// A kind's own floor (plan 5c Task FP-3): the sum, over every source of the kind in
 /// `sources.json` (held ones too, but for those `left_out`: held, and never published or not of this
-/// kind on its last whole day), of the larger of its `min_entries` and `--source-min-entries`.
+/// kind on its last whole day, even if it came in later), of the larger of its `min_entries` and `--source-min-entries`.
 fn own_floor(
     kind: ListKind,
     sources: &[SourceSpec],
@@ -4774,6 +4827,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                             entries: b.report.entries,
                             only,
                             from,
+                            joined: BTreeSet::new(),
                         };
                         wholes.push((kind, whole));
                     }
@@ -4871,8 +4925,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .iter()
             .any(|(id, r)| class(id, r) == HoldClass::Suspicion);
         let entries = b.as_ref().map_or(0, |b| b.report.entries);
+        // One that came in while another was held is not of the day the list is compared with.
+        let came_later = |id: &str| whole.is_some_and(|w| w.joined.contains(id));
         let mut floor = own_floor(kind, &sources.sources, a.bounds.min_entries, |id| {
-            holds.contains_key(id) && (never.contains(id) || !was_in(id))
+            holds.contains_key(id) && (never.contains(id) || !was_in(id) || came_later(id))
         })
         .max(1);
         if suspicion {
@@ -4961,8 +5017,12 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         )?);
     }
     check_danger_lists(&built, &suffixes_read, &platforms)?;
-    check_stalkerware_list(&built, &taken_out)?;
-    let stalkerware = stalkerware_lines(&built, &stalkerware_files, excluded_certificates)?;
+    let stalkerware = stalkerware_lines(
+        &built,
+        &taken_out,
+        &stalkerware_files,
+        excluded_certificates,
+    )?;
     if let Some(prev) = &previous {
         check_previous(
             prev,
@@ -5058,14 +5118,16 @@ mod tests {
         let good = "source a entries=3 skipped=0\nheld b\nheld-baseline b entries=60\nheld c\n\
                     kind_withheld ads held=b entries=0 floor=1\nwhole ads entries=9\n\
                     whole hashes entries=9 only=a:3,b:0\nwhole futuro entries=1\n\
-                    whole hosting entries=4 from=a,b\n";
+                    whole hosting entries=4 from=a,b\n\
+                    whole trackers entries=4 from=a,b joined=b\n\
+                    whole malware entries=9 only=a:3,b:9 joined=b\n";
         fuzz_parsers(good.as_bytes());
         let p = parse_previous_build(good).unwrap();
         assert_eq!(
             ["a", "b", "c", "d"].map(|id| p.baseline(id)),
             [Some(3), Some(60), None, None]
         );
-        assert_eq!(p.whole.len(), 3);
+        assert_eq!(p.whole.len(), 5);
         assert_eq!(
             p.whole[&ListKind::Hosting].line(ListKind::Hosting),
             "whole hosting entries=4 from=a,b"
@@ -5098,6 +5160,12 @@ mod tests {
             "whole hashes entries=9 from=a:1",
             "whole hashes entries=9 from=a,a",
             "whole hashes entries=9 only=a:1 from=a",
+            "whole hashes entries=9 joined=a",
+            "whole hashes entries=9 only=a:1 joined=",
+            "whole hashes entries=9 only=a:1 joined=b",
+            "whole hashes entries=9 only=a:1 joined=a,a",
+            "whole hosting entries=9 from=a joined=b",
+            "whole hosting entries=9 joined=a from=a",
             "whole hashes entries=9\nwhole hashes entries=9",
         ] {
             assert!(parse_previous_build(bad).is_err(), "{bad}");
@@ -5132,6 +5200,9 @@ mod tests {
             ..KindInput::default()
         };
         let none = HashSet::new();
+        let check = |lists: &[Built], taken_out: &HashSet<Sha256>| {
+            stalkerware_lines(lists, taken_out, &HashSet::from([kept]), 0)
+        };
         let list = finish(
             ListKind::Stalkerware,
             input,
@@ -5144,9 +5215,9 @@ mod tests {
         .unwrap()
         .unwrap();
         let lists = [list];
-        assert!(check_stalkerware_list(&lists, &none).is_ok());
-        assert!(check_stalkerware_list(&lists, &HashSet::from([[3; 32]])).is_ok());
-        let err = check_stalkerware_list(&lists, &HashSet::from([taken, [3; 32]])).unwrap_err();
+        assert!(check(&lists, &none).is_ok());
+        assert!(check(&lists, &HashSet::from([[3; 32]])).is_ok());
+        let err = check(&lists, &HashSet::from([taken, [3; 32]])).unwrap_err();
         assert!(matches!(err, BuildError::Safety(_)));
         assert!(
             err.message()

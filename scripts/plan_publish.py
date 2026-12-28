@@ -38,8 +38,8 @@ SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(
 # What the next build needs of the sources held today and of the lists on their last whole day (docs/formats.md, «Último
 # día entero»): only build.out is bound to the manifest, so they are taken from here and never from source-counts.json.
 KEPT_LINE = re.compile(r"held [a-z0-9-]{1,32}|held-baseline [a-z0-9-]{1,32} entries=[0-9]+"
-                       r"|whole [a-z]{1,16} entries=[1-9][0-9]*(?: only=[a-z0-9-]{1,32}:[0-9]+(?:,[a-z0-9-]{1,32}:[0-9]+)*"
-                       r"| from=[a-z0-9-]{1,32}(?:,[a-z0-9-]{1,32})*)?")
+                       r"|whole [a-z]{1,16} entries=[1-9][0-9]*(?:(?: only=[a-z0-9-]{1,32}:[0-9]+(?:,[a-z0-9-]{1,32}:[0-9]+)*"
+                       r"| from=[a-z0-9-]{1,32}(?:,[a-z0-9-]{1,32})*)(?: joined=[a-z0-9-]{1,32}(?:,[a-z0-9-]{1,32})*)?)?")
 LAST_LINE = re.compile(r"publishable (?:true|false)")
 HEADER = "manifest-sha256 "
 

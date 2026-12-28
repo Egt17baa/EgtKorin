@@ -1089,13 +1089,13 @@ ECHAP_CONDITION_D = (
     "(d) La app dice que coincide con «una lista pública de apps espía (*stalkerware*)», distingue el archivo idéntico de la "
     "pareja de paquete y certificado, y toma la fuente y la fecha del manifiesto firmado. Nunca afirma que la app sea espía "
     "o malware, ni atribuye una conducta a nadie. Textos: dictamen del 2026-12-27.")
-# The Echap source as it may come back (the counts of `growth_alarm` are made up).
+# The Echap source as it may come back (the counts of `growth_alarm` and the minimums of `exclude_apps` are made up).
 ECHAP_FIXTURE = {
     "id": "echap-stalkerware-hashes", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
     "url": check_echap.PREFIX + "samples.csv", "license": "CC-BY-4.0",
     "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
     "exclude_apps": {"column": "App", "names_from": check_echap.PREFIX + "watchware.yaml",
-                     "names_also": ["Traccar", "Bark", "Findmykids"]},
+                     "names_also": ["Traccar", "Bark", "Findmykids"], "min_names": 2, "min_packages": 2},
     "growth_alarm": {"group": "echap", "max_entries": 10, "max_growth": 0.5},
 }
 
@@ -1112,8 +1112,11 @@ def echap_source_error(sources):
     if len(echap) != 1:
         return "more than one Echap source"
     s = echap[0]
+    def without_minimums(v):
+        return {k: x for k, x in v.items() if k not in ("min_names", "min_packages")} if isinstance(v, dict) else v
+
     for k in ("kind", "url", "format", "column", "license", "pair_columns", "exclude_apps"):
-        if s.get(k) != ECHAP_FIXTURE[k]:
+        if without_minimums(s.get(k)) != without_minimums(ECHAP_FIXTURE[k]):
             return "the Echap source has another %s" % k
     return None if "growth_alarm" in s else "the Echap source has no growth_alarm"
 

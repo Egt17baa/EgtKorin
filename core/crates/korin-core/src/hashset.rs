@@ -193,8 +193,8 @@ pub const CSV_MAX_LINE: usize = 64 * 1024;
 /// Most fields a CSV line may have for [`parse_hash_csv_column`].
 pub const CSV_MAX_FIELDS: usize = 256;
 
-/// Why a CSV hash list cannot be read at all. A bad row is never an error:
-/// it is skipped and counted.
+/// Why a CSV hash list cannot be read at all. A bad row is skipped and counted, never an error, but
+/// for [`CsvHashError::ExcludedRowRejected`].
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CsvHashError {
     #[error(
@@ -207,6 +207,9 @@ pub enum CsvHashError {
     DuplicateColumn,
     #[error("the CSV header is longer than 64 KiB or has more than 256 fields")]
     HeaderTooLarge,
+    /// Only of [`parse_stalkerware_csv`]: what that row has is not known, so it cannot be taken out.
+    #[error("a row that cannot be read names an app or a package that is taken out")]
+    ExcludedRowRejected,
 }
 
 /// Why a CSV line could not be split into fields.
@@ -302,7 +305,7 @@ pub struct CsvHashes {
 
 /// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, in any
 /// case) is in `apps` (lowercase). Plan 5c Task FP-3: the
-/// samples of the apps Echap's watchware file names, of Traccar and of Bark leave the hash list.
+/// samples of the apps that the source's own names file and the project name leave the hash list.
 /// `app_column` is read only to decide; its value is never a hash. A header without
 /// `app_column`, or with it twice, is an error like the hash column's.
 pub fn parse_hash_csv_excluding(
@@ -484,7 +487,10 @@ pub struct StalkerwareRows {
 }
 
 /// Every valid file hash and pair of the rows that [`parse_stalkerware_csv`] takes out by their app
-/// or their package, read apart from it: none of them may be in the finished list.
+/// or their package: none of them may be in the finished list. It is a second pass with the same
+/// reader of rows and the same comparison of names: it sees a mistake in what the list keeps, never
+/// one in reading a row or in comparing a name. The reading that is apart is the one of
+/// `scripts/check_echap.py`.
 pub fn stalkerware_excluded_values(
     text: &str,
     columns: &StalkerwareColumns,
@@ -495,24 +501,32 @@ pub fn stalkerware_excluded_values(
     let package = column_index(&csv.names, columns.package)?;
     let certificate = column_index(&csv.names, columns.certificate)?;
     let app = column_index(&csv.names, columns.app)?;
-    let mut out = HashSet::new();
-    for fields in csv.fields().flatten() {
-        let get = |i: usize| fields.get(i).map_or("", String::as_str);
-        if exclusions.apps.contains(&get(app).to_lowercase())
-            || exclusions.packages.contains(get(package))
-        {
-            out.extend(parse_hex64(get(hash)));
-            out.extend(package_certificate_value(get(package), get(certificate)));
+    let (mut packages, mut values) = (exclusions.packages.clone(), HashSet::new());
+    // Once for the packages of the apps, and once for the rows with them.
+    for only_packages in [true, false] {
+        for fields in csv.fields().flatten() {
+            let get = |i: usize| fields.get(i).map_or("", String::as_str);
+            let by_name = exclusions.apps.contains(&get(app).to_lowercase());
+            if only_packages {
+                if by_name && is_package_name(get(package)) {
+                    packages.insert(get(package).to_owned());
+                }
+            } else if by_name || packages.contains(get(package)) {
+                values.extend(parse_hex64(get(hash)));
+                values.extend(package_certificate_value(get(package), get(certificate)));
+            }
         }
     }
-    Ok(out)
+    Ok(values)
 }
 
 /// Reads the rows of a stalkerware source: each gives its file hash and, with a package and a
-/// certificate, their pair. A row gives neither if its app or its package is excluded, or if its
-/// hash or its pair is also that of such a row: taking out wins over the order and over any other
-/// name the same app has. The limits of a row are those of [`parse_hash_csv_column`]; a column that
-/// is missing or repeated is an error.
+/// certificate, their pair. A row gives neither if its app or its package is excluded, if its
+/// package is that of a row whose app is, or if its hash or its pair is also that of a row taken
+/// out: taking out wins over the order and over any other name the same app has.
+///
+/// The limits of a row are those of [`parse_hash_csv_column`]. A column that is missing or repeated
+/// is an error, and so is a skipped row that is of an excluded app or package, or that names one anywhere in its line.
 pub fn parse_stalkerware_csv(
     text: &str,
     columns: &StalkerwareColumns,
@@ -533,26 +547,41 @@ pub fn parse_stalkerware_csv(
     let package = column_index(&csv.names, columns.package)?;
     let certificate = column_index(&csv.names, columns.certificate)?;
     let app = column_index(&csv.names, columns.app)?;
+    let by_name = |app: &str| exclusions.apps.contains(&app.to_lowercase());
+    let packages: HashSet<String> = csv
+        .fields()
+        .flatten()
+        .filter(|f| f.get(app).is_some_and(|a| by_name(a)))
+        .filter_map(|mut f| f.get_mut(package).map(std::mem::take))
+        .filter(|p| is_package_name(p))
+        .chain(exclusions.packages.iter().cloned())
+        .collect();
+    // Of a row that is skipped, whatever is wrong with it.
+    let names_an_excluded = |line: &str| {
+        let lower = line.to_lowercase();
+        exclusions.apps.iter().any(|a| lower.contains(a.as_str()))
+            || packages.iter().any(|p| line.contains(p.as_str()))
+    };
     let mut out = StalkerwareRows::default();
     let mut rows = Vec::new();
     let mut gone: HashSet<Sha256> = HashSet::new();
-    for fields in csv.fields() {
-        let Some(fields) = fields else {
+    for (line, fields) in csv.lines.iter().zip(csv.fields()) {
+        let get = |i: usize| {
+            let fields = fields.as_ref();
+            fields.and_then(|f| f.get(i)).map_or("", String::as_str)
+        };
+        let excluded = by_name(get(app)) || packages.contains(get(package));
+        let Some(hash) = parse_hex64(get(hash)) else {
+            if excluded || names_an_excluded(line) {
+                return Err(CsvHashError::ExcludedRowRejected);
+            }
             out.skipped += 1;
             continue;
         };
-        let get = |i: usize| fields.get(i).map_or("", String::as_str);
-        let excluded = exclusions.apps.contains(&get(app).to_lowercase())
-            || exclusions.packages.contains(get(package));
         let pair = package_certificate_value(get(package), get(certificate));
-        let hash = parse_hex64(get(hash));
         if excluded {
-            gone.extend(hash.into_iter().chain(pair));
+            gone.extend(std::iter::once(hash).chain(pair));
         }
-        let Some(hash) = hash else {
-            out.skipped += 1;
-            continue;
-        };
         rows.push(Row {
             hash,
             pair,

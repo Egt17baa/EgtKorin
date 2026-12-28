@@ -17,9 +17,11 @@
     "column": "App",
     "names_from": "https://example.org/watchware.yaml",
     "names_also": [
-     "Traccar",
-     "Bark"
-    ]
+     "Familia Uno",
+     "Familia Dos"
+    ],
+    "min_names": 2,
+    "min_packages": 3
    },
    "pair_columns": {
     "package": "Package Name",

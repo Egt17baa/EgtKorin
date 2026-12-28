@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 
 use korin_core::hashset::{
-    StalkerwareColumns, StalkerwareExclusions, package_certificate_value, parse_hash_csv_column,
-    parse_stalkerware_csv, stalkerware_excluded_values,
+    CsvHashError, StalkerwareColumns, StalkerwareExclusions, package_certificate_value,
+    parse_hash_csv_column, parse_stalkerware_csv, stalkerware_excluded_values,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -35,7 +35,9 @@ fn stalkerware(text: &str) {
     let rows = parse_stalkerware_csv(text, &columns, &exclusions);
     let taken_out = stalkerware_excluded_values(text, &columns, &exclusions);
     let (Ok(rows), Ok(taken_out)) = (&rows, &taken_out) else {
-        assert_eq!(rows.is_ok(), taken_out.is_ok());
+        // Only a rejected row that names something taken out is an error of the first reading alone.
+        let rejected = matches!(rows, Err(CsvHashError::ExcludedRowRejected));
+        assert_eq!(rejected, taken_out.is_ok());
         return;
     };
     assert!(

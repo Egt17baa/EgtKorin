@@ -1482,24 +1482,30 @@ fn real_data_files_are_accepted() {
             "hashes" => (0..s["min_entries"].as_u64().unwrap_or(1))
                 .map(|i| format!("{:064x}\n", 0xf5_0000_0000_u64 + i))
                 .collect(),
-            // With exclude_apps (plan 5c Task FP-3): its app column and the names file fetch_sources.py
-            // writes; the Traccar row is dropped, the other kept.
+            // With exclude_apps (plan 5c Task FP-3): its app column and the files fetch_sources.py
+            // writes, with as many lines as it asks for; the row of one of names_also is dropped.
             "hashes-csv" => {
-                let apps = s["exclude_apps"]["column"].as_str().unwrap_or("x");
-                if s.get("exclude_apps").is_some() {
+                let (id, exclude) = (s["id"].as_str().unwrap(), &s["exclude_apps"]);
+                for (suffix, min) in [("apps", "min_names"), ("packages", "min_packages")] {
+                    let lines: String = (0..exclude[min].as_u64().unwrap_or(0))
+                        .map(|i| format!("com.example.n{i}\n"))
+                        .collect();
                     std::fs::write(
-                        f.dir
-                            .join("downloads")
-                            .join(format!("{}.apps", s["id"].as_str().unwrap())),
-                        "WiseMo\n",
+                        f.dir.join("downloads").join(format!("{id}.{suffix}")),
+                        lines,
                     )
                     .unwrap();
                 }
+                let pair = &s["pair_columns"];
                 format!(
-                    "{},{apps}\n{},Otra\n{},Traccar\n",
+                    "{},{},{},{}\n{},,,Otra\n{},,,{}\n",
                     s["column"].as_str().unwrap(),
+                    pair["package"].as_str().unwrap_or("p"),
+                    pair["certificate"].as_str().unwrap_or("c"),
+                    exclude["column"].as_str().unwrap_or("x"),
                     "f6".repeat(32),
-                    "f7".repeat(32)
+                    "f7".repeat(32),
+                    exclude["names_also"][0].as_str().unwrap_or("Nadie"),
                 )
             }
             // Enough entries that the one the exclusion removes is within
@@ -5562,13 +5568,15 @@ fn echap_source(f: &mut BuildFixture, csv: &str) {
             s["exclude_apps"] = serde_json::json!({
                 "column": "App",
                 "names_from": "https://lists.example/watchware.yaml",
-                "names_also": ["Traccar", "Bark"]
+                "names_also": ["Familia Uno", "Familia Dos"],
+                "min_names": 2,
+                "min_packages": 1
             });
         });
 }
 
 #[test]
-fn echap_hashes_drop_watchware_traccar_and_bark_samples() {
+fn echap_hashes_drop_the_samples_of_excluded_apps() {
     let mut f = BuildFixture::new("fp3-echap");
     let (w, t, b, o) = (
         "a1".repeat(32),
@@ -5579,12 +5587,12 @@ fn echap_hashes_drop_watchware_traccar_and_bark_samples() {
     echap_source(
         &mut f,
         &format!(
-            "SHA256,Package Name,App\n{w},com.w,wisemo\n{t},com.t,TRACCAR\n{b},com.b,Bark\n{o},com.o,Otra\n"
+            "SHA256,Package Name,App\n{w},com.w,app uno\n{t},com.t,FAMILIA UNO\n{b},com.b,Familia Dos\n{o},com.o,Otra\n"
         ),
     );
     std::fs::write(
         f.dir.join("downloads").join("echap.apps"),
-        "WiseMo\nFamiSafe\n",
+        "App Uno\nApp Dos\n",
     )
     .unwrap();
     let report = f.dir.join("fp-local").join("fp-report.tsv");
@@ -5596,7 +5604,7 @@ fn echap_hashes_drop_watchware_traccar_and_bark_samples() {
     let tsv = std::fs::read_to_string(&report).unwrap();
     assert!(
         tsv.ends_with(
-            "\n\nsource\tapp\tremoved\nechap\tBark\t1\nechap\tTRACCAR\t1\nechap\twisemo\t1\n"
+            "\n\nsource\tapp\tremoved\nechap\tFAMILIA UNO\t1\nechap\tFamilia Dos\t1\nechap\tapp uno\t1\n"
         ),
         "{tsv}"
     );
@@ -5621,8 +5629,10 @@ fn echap_hashes_held_when_watchware_unreadable() {
         "{res:?}"
     );
     assert!(no_hold_reason(&stderr_of(&res)), "{res:?}");
-    std::fs::write(f.dir.join("downloads").join("echap.apps"), "\n\n").unwrap();
-    assert_eq!(f.run(&[]).status.code(), Some(2));
+    for few in ["\n\n", "App Uno\nApp Uno\n"] {
+        std::fs::write(f.dir.join("downloads").join("echap.apps"), few).unwrap();
+        assert_eq!(f.run(&[]).status.code(), Some(2), "{few:?}");
+    }
     // Held, the kind is published without it.
     let out = assert_ok(&f.run(&["--hold", "echap:exclude_unreadable"]));
     assert_eq!(lines_with(&out, "held "), ["held echap"]);
@@ -6530,7 +6540,9 @@ fn stalkerware_source(f: &mut BuildFixture, rows: &str) {
             s["exclude_apps"] = serde_json::json!({
                 "column": "App",
                 "names_from": "https://lists.example/watchware.yaml",
-                "names_also": ["Family Locator"]
+                "names_also": ["Family Locator"],
+                "min_names": 2,
+                "min_packages": 1
             });
         });
     let downloads = f.dir.join("downloads");
@@ -6639,6 +6651,33 @@ fn stalkerware_list_holds_files_and_pairs() {
     assert!(check.status.success(), "{check:?}");
 }
 
+/// The app and the package that one source takes out are not brought back by another one, whose own
+/// names do not have them.
+#[test]
+fn what_one_stalkerware_source_takes_out_no_other_brings_back() {
+    let mut f = BuildFixture::new("spy-two");
+    let shared = |app| stalkerware_row(0x21, "com.example.shared", CERT, app);
+    stalkerware_source(&mut f, &format!("{}{}", spy_rows(), shared("Watch")));
+    let mut second = f.sources.iter().find(|s| s["id"] == "spy").unwrap().clone();
+    second["id"] = "spy2".into();
+    second["url"] = "https://lists.example/spy2".into();
+    f.sources.push(second);
+    let downloads = f.dir.join("downloads");
+    let csv = format!(
+        "SHA256,Package Name,Certificate,Version,App\n{}{}",
+        shared("Shared"),
+        stalkerware_row(0x22, "com.example.other", CERT, "Other")
+    );
+    std::fs::write(downloads.join("spy2"), csv).unwrap();
+    std::fs::write(downloads.join("spy2.apps"), "Nobody\nNo One\n").unwrap();
+    std::fs::write(downloads.join("spy2.packages"), "com.example.nobody\n").unwrap();
+    assert_ok(&run_stalkerware(&f, &[]));
+    let list = khs_hashes(&f.list_bytes("stalkerware"));
+    assert!(list.contains(&file(1)) && list.contains(&file(0x22)));
+    assert!(!list.contains(&file(0x21)));
+    assert!(!list.contains(&pair_hex("com.example.shared", CERT)));
+}
+
 /// Changes the fixture's `spy` source, builds and gives the exit code and stderr.
 fn stalkerware_edited(edit: impl FnOnce(&mut serde_json::Value)) -> (Option<i32>, String) {
     let mut f = BuildFixture::new(std::thread::current().name().unwrap());
@@ -6693,6 +6732,17 @@ fn stalkerware_needs_exclude_apps() {
     let (code, err) = stalkerware_edited(remove("exclude_apps"));
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("needs exclude_apps"), "{err}");
+    for key in ["min_names", "min_packages"] {
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!(1.5),
+            serde_json::json!(null),
+        ] {
+            let (code, err) = stalkerware_edited(|s| s["exclude_apps"][key] = bad.clone());
+            assert_eq!(code, Some(1), "{key} {bad}: {err}");
+            assert!(err.contains(key), "{key} {bad}: {err}");
+        }
+    }
 }
 
 /// The file of public test certificates is the project's own, not a download.
@@ -6863,6 +6913,20 @@ fn each_failure_of_a_kind_apart_withholds_only_it() {
         }),
         ("empty-apps", &[], |f| {
             std::fs::write(on_download(f, "spy.apps"), "\n").unwrap()
+        }),
+        ("few-apps", &[], |f| {
+            std::fs::write(on_download(f, "spy.apps"), "Watch\nWatch\n").unwrap()
+        }),
+        ("few-packages", &[], |f| {
+            f.edit("spy", |s| s["exclude_apps"]["min_packages"] = 2.into());
+        }),
+        ("rejected-excluded-row", &[], |f| {
+            let bad = format!("{},com.example.w,,1,Watch,2\n", file(0x31));
+            spy_download(f, &format!("{}{bad}", spy_rows()));
+        }),
+        ("rejected-excluded-package", &[], |f| {
+            let bad = format!("# {},com.example.watch,,1,Other\n", file(0x31));
+            spy_download(f, &format!("{}{bad}", spy_rows()));
         }),
         ("bytes-apps", &[], |f| {
             std::fs::write(on_download(f, "spy.apps"), b"\xff\n").unwrap()

@@ -8,18 +8,20 @@ It is found by the prefix of its download URL, never by its name (its credit may
 - No Echap source in data/sources.json: the manifest names none and has no list `stalkerware`. The rest is published.
 - One, of kind `stalkerware` (any other kind, or two sources, is an error), that the build did not hold: it is the only
   source of the list `stalkerware`, under CC-BY-4.0, and is in no other list; the build's line for it says entries > 0;
-  `stalkerware_in_hashes` is 0; the release notes publish_lists.py would write carry CC_BY_SENTENCE; NOTICE names its
-  page; and no value of a row that is left out is in the built list. This last check is a second reading of the download
-  and of its filter (<id>.apps, <id>.packages), apart from korin's: the rows of an excluded app or package, by file hash
-  and by pair, and the pairs of the rows signed with a public test certificate.
+  the build says how many of its files are in the malware hashes too (`stalkerware_in_hashes`); the release notes
+  publish_lists.py would write carry CC_BY_SENTENCE; NOTICE names its page; and no value of a row that is left out is in
+  the built list. This last check is a second reading of the download and of its filter (<id>.apps, <id>.packages), line
+  by line and with the limits of korin's, but in another code: the rows of an excluded app or package, or with the package
+  of a row of an excluded app, by file hash and by pair, and the pairs of the rows signed with a public test certificate.
 - One that the build held (`held <id>`, never why): the manifest names it nowhere and says that the list `stalkerware` is
   withheld. The rest is published.
 
-Skipped rows of its CSV are only a warning. Prints ids, kinds and counts, never a value of a list, a package, a
+Skipped rows of its CSV, and files that are in the malware hashes too, are only a warning, with their number: another
+source may add one of those files any day. That number must be 0 only in the dry run done before the source comes in, and
+whoever does it looks at it there. Prints ids, kinds and counts, never a value of a list, a package, a
 certificate nor the name of an app. Exit 0 if every check passes, 1 otherwise. Standard library only.
 """
 import argparse
-import csv
 import re
 import struct
 import sys
@@ -37,7 +39,13 @@ KIND = "stalkerware"
 # ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12); never an Echap one.
 SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)(?: filtered=\d+)?")
 HELD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
-IN_HASHES = "stalkerware_in_hashes"
+IN_HASHES = re.compile(r"stalkerware_in_hashes (\d+)")
+# The CSV reader of korin (korin-core's hashset.rs): what it takes for a space, its limits, and a field, quoted or not.
+SPACES = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+MAX_LINE = 64 * 1024
+MAX_FIELDS = 256
+FIELD = re.compile(r'[%s]*+(?:"((?:[^"]|"")*)"[%s]*|([^",][^,]*)?)(?:,|\Z)' % (SPACES, SPACES))
+BLANKS = re.compile(r"\A[%s]+|[%s]+\Z" % (SPACES, SPACES))
 
 
 def echap_sources(sources):
@@ -70,6 +78,51 @@ def list_values(path):
     return {data[i:i + 32].hex() for i in range(12, len(data), 32)}
 
 
+def in_hashes(build_out):
+    """How many files of the list `stalkerware` are in the malware hashes too, by the build report; None if it does not
+    say it once."""
+    lines = [x for x in build_out.splitlines() if x.split(" ")[0] == "stalkerware_in_hashes"]
+    m = IN_HASHES.fullmatch(lines[0]) if len(lines) == 1 else None
+    return int(m.group(1)) if m else None
+
+
+def trim(text):
+    return BLANKS.sub("", text)
+
+
+def csv_fields(line):
+    """The fields of a CSV line, trimmed; None if it is too long, has too many or a quote is not closed as it should."""
+    if len(line.encode("utf-8")) > MAX_LINE:
+        return None
+    fields, at = [], 0
+    while len(fields) < MAX_FIELDS:
+        m = FIELD.match(line, at)
+        if not m:
+            return None
+        quoted, plain = m.groups()
+        fields.append(trim(plain or "" if quoted is None else quoted.replace('""', '"')))
+        at = m.end()
+        if not m.group(0).endswith(","):
+            return fields
+    return None
+
+
+def csv_rows(text, columns):
+    """The values of `columns` in each row that korin can read, in order; ValueError for a header it cannot. A quote never
+    goes past its line, so one that is left open hides its own row and no other."""
+    lines = [x[:-1] if x.endswith("\r") else x for x in text.split("\n")]
+    lines = [x for x in lines if trim(x)]
+    start = next((i for i, x in enumerate(lines) if not trim(x).startswith("#")), None)
+    header = None if start is None else csv_fields(lines[start])
+    if header is None or any(header.count(c) != 1 for c in columns):
+        raise ValueError("a header that cannot be read")
+    at = [header.index(c) for c in columns]
+    for line in lines[start + 1:]:
+        row = None if trim(line).startswith("#") else csv_fields(line)
+        if row is not None and len(row) == len(header):
+            yield [row[i] for i in at]
+
+
 def left_out_values(source, downloads, certificates):
     """The values of the download of `source` that its list may not have. OSError or ValueError if they cannot be
     known."""
@@ -80,18 +133,16 @@ def left_out_values(source, downloads, certificates):
     public = {x.lower() for x in data_lines(certificates)}
     columns = (source["column"], source["pair_columns"]["package"], source["pair_columns"]["certificate"],
                source["exclude_apps"]["column"])
+    rows = list(csv_rows((downloads / source["id"]).read_bytes().decode("utf-8-sig"), columns))
+    # Another row with the package of an excluded app is that app under another name.
+    packages |= {package for _, package, _, app in rows if app.casefold() in apps and package_certificate.is_package(package)}
     out = set()
-    with open(downloads / source["id"], encoding="utf-8-sig", newline="") as f:
-        rows = csv.DictReader(f)
-        if not set(columns) <= set(rows.fieldnames or ()):
-            raise ValueError("a column is missing")
-        for row in rows:
-            sha256, package, certificate, app = ((row[c] or "").strip() for c in columns)
-            pair = package_certificate.value(package, certificate)
-            if app.casefold() in apps or package in packages:
-                out |= {sha256.lower(), pair}
-            elif certificate.lower() in public:
-                out.add(pair)
+    for sha256, package, certificate, app in rows:
+        pair = package_certificate.value(package, certificate)
+        if app.casefold() in apps or package in packages:
+            out |= {sha256.lower(), pair}
+        elif certificate.lower() in public:
+            out.add(pair)
     return out - {None}
 
 
@@ -137,7 +188,7 @@ def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
     else:
         try:
             left = count_left_out(source, own[0])
-        except (OSError, ValueError, KeyError, TypeError, csv.Error) as e:
+        except (OSError, ValueError, KeyError, TypeError) as e:
             errors.append("cannot check that the list %s has no excluded app (%s)" % (KIND, type(e).__name__))
         else:
             if left:
@@ -145,9 +196,9 @@ def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
     line = source_lines(build_out, sid)
     if len(line) != 1 or int(line[0].group(2)) == 0:
         errors.append("korin lists build: no entries from %s" % sid)
-    if [x for x in build_out.splitlines() if x.split(" ")[0] == IN_HASHES] != [IN_HASHES + " 0"]:
-        errors.append("korin lists build: %s is not 0: the same file is in the malware hashes; look at it before "
-                      "anything is published" % IN_HASHES)
+    if in_hashes(build_out) is None:
+        errors.append("korin lists build: it does not say once how many files are in the malware hashes too "
+                      "(stalkerware_in_hashes)")
     if publish_lists.CC_BY_SENTENCE not in notes:
         errors.append("the release notes lack CC_BY_SENTENCE although the Echap source is CC-BY-4.0")
     if not PAGE.search(notice):
@@ -156,12 +207,15 @@ def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
 
 
 def echap_warnings(sources, build_out):
-    """Warnings that never stop the build: CSV rows of the Echap source that korin skipped."""
+    """Warnings that never stop the build: CSV rows of the Echap source that korin skipped, and how many of its files are
+    in the malware hashes too."""
     out = []
     for s in filter(has_id, echap_sources(sources)):
         line = source_lines(build_out, s["id"])
         if len(line) == 1 and int(line[0].group(3)) > 0:
             out.append("%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
+        if len(line) == 1 and in_hashes(build_out):
+            out.append("stalkerware_in_hashes: %d file(s) of the list are in the malware hashes too" % in_hashes(build_out))
     return out
 
 

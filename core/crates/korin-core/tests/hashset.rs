@@ -4,7 +4,7 @@ use korin_core::hashset::{
     CSV_MAX_FIELDS, CSV_MAX_LINE, CsvHashError, HashSet256, HashSetError,
     PACKAGE_CERTIFICATE_PREFIX, Sha256, StalkerwareColumns, StalkerwareExclusions, StalkerwareRows,
     package_certificate_value, parse_hash_csv_column, parse_hash_lines, parse_stalkerware_csv,
-    sha256_reader,
+    sha256_reader, stalkerware_excluded_values,
 };
 use std::collections::HashSet;
 use std::io::Read;
@@ -662,28 +662,38 @@ fn owned(items: &[&str]) -> HashSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+const STALKERWARE_COLUMNS: StalkerwareColumns = StalkerwareColumns {
+    hash: "SHA256",
+    package: "Package Name",
+    certificate: "Certificate",
+    app: "App",
+};
+
 /// Reads `rows` with those apps, packages and certificates taken out.
-fn stalkerware(
+fn try_stalkerware(
     rows: &str,
     apps: &[&str],
     packages: &[&str],
     certificates: &[&str],
-) -> StalkerwareRows {
+) -> Result<StalkerwareRows, CsvHashError> {
     parse_stalkerware_csv(
         &format!("{STALKERWARE_HEADER}{rows}"),
-        &StalkerwareColumns {
-            hash: "SHA256",
-            package: "Package Name",
-            certificate: "Certificate",
-            app: "App",
-        },
+        &STALKERWARE_COLUMNS,
         &StalkerwareExclusions {
             apps: &owned(apps),
             packages: &owned(packages),
             certificates: &owned(certificates),
         },
     )
-    .unwrap()
+}
+
+fn stalkerware(
+    rows: &str,
+    apps: &[&str],
+    packages: &[&str],
+    certificates: &[&str],
+) -> StalkerwareRows {
+    try_stalkerware(rows, apps, packages, certificates).unwrap()
 }
 
 fn pair(package: &str, cert: &str) -> Sha256 {
@@ -843,13 +853,154 @@ fn watchware_never_enters_by_hash_nor_by_pair() {
         let r = stalkerware(&row, &["watch", "vigía"], &["com.example.watch"], &[]);
         assert_eq!((r.hashes.len(), r.pairs.len()), (0, 0), "{package} {app}");
     }
-    // The pair of a row taken out counts though its hash is not valid.
+}
+
+/// Its name is the only thing that takes it out: another row with its package is the same app under
+/// another name, whatever it is signed with.
+#[test]
+fn the_package_of_an_app_taken_out_by_its_name_takes_out_its_other_rows() {
+    let watch = format!("{},com.example.watch,{CERT_1},1,Watch\n", fake(1));
+    let kept = format!("{},com.example.spy,{CERT_1},1,Spy\n", fake(9));
+    for other in [
+        format!("{},com.example.watch,{CERT_2},1,Other\n", fake(2)),
+        format!("{},com.example.watch,,1,Other\n", fake(2)),
+    ] {
+        for rows in [
+            format!("{watch}{other}{kept}"),
+            format!("{kept}{other}{watch}"),
+        ] {
+            let r = stalkerware(&rows, &["watch"], &[], &[]);
+            assert_eq!(r.hashes, [h(&fake(9))], "{rows}");
+            assert_eq!(r.pairs, [pair("com.example.spy", CERT_1)], "{rows}");
+            assert_eq!(r.excluded.values().sum::<usize>(), 2, "{rows}");
+        }
+    }
+    // What is no package name joins no two apps: most rows have none.
+    for package in ["", "-", "android"] {
+        let rows = format!(
+            "{},{package},,1,Watch\n{},{package},,1,Spy\n",
+            fake(1),
+            fake(2)
+        );
+        let r = stalkerware(&rows, &["watch"], &[], &[]);
+        assert_eq!(r.hashes, [h(&fake(2))], "{package:?}");
+    }
+    // Only by its name: a row taken out by its hash says nothing of its package.
     let rows = format!(
-        "x,com.example.shared,{CERT_2},1,Watch\n{},com.example.shared,{CERT_2},1,Other\n",
+        "{watch}{},com.example.b,,1,B\n{},com.example.b,,1,B\n",
+        fake(1),
         fake(3)
     );
     let r = stalkerware(&rows, &["watch"], &[], &[]);
-    assert_eq!((r.hashes.len(), r.pairs.len(), r.skipped), (0, 0, 1));
+    assert_eq!(r.hashes, [h(&fake(3))]);
+}
+
+/// What it has is not known, so it could be in another row: nothing of that day is used.
+#[test]
+fn a_rejected_row_that_names_an_excluded_app_is_an_error() {
+    let good = format!("{},com.example.spy,{CERT_1},1,Spy\n", fake(1));
+    let named = format!("{},com.example.named,,1,Vigía\n", fake(3));
+    let long = "x".repeat(CSV_MAX_LINE);
+    let many = ",".repeat(300);
+    for (what, line) in [
+        (
+            "a loose comma",
+            format!("{},com.example.a,,1,WATCH,2", fake(2)),
+        ),
+        ("a comment", format!("#{},com.example.a,,1,Watch", fake(2))),
+        (
+            "an open quote",
+            format!("{},com.example.a,,1,\"Watch", fake(2)),
+        ),
+        (
+            "too long",
+            format!("{},com.example.a,{long},1,Watch", fake(2)),
+        ),
+        ("too many fields", format!("{many}Watch")),
+        (
+            "its package",
+            format!("{},com.example.watch,,1,Other,2", fake(2)),
+        ),
+        (
+            "the package of one named",
+            format!("{},com.example.named,,1,Other,2", fake(2)),
+        ),
+        ("letters outside ASCII", format!("{},,,1,VIGÍA,2", fake(2))),
+        ("no hash", "x,com.example.a,,1,Watch".to_owned()),
+        (
+            "no hash, by its package",
+            "x,com.example.watch,,1,Other".to_owned(),
+        ),
+    ] {
+        for rows in [
+            format!("{good}{named}{line}\n"),
+            format!("{line}\n{named}{good}"),
+        ] {
+            let r = try_stalkerware(&rows, &["watch", "vigía"], &["com.example.watch"], &[]);
+            assert_eq!(r, Err(CsvHashError::ExcludedRowRejected), "{what}");
+        }
+        // With nothing of it taken out, it is one more row skipped.
+        let r = stalkerware(
+            &format!("{good}{line}\n"),
+            &["nobody"],
+            &["com.example.no"],
+            &[],
+        );
+        assert_eq!((r.hashes.len(), r.skipped), (1, 1), "{what}");
+    }
+}
+
+/// The second pass gives, by itself, every value of the rows of an excluded app or package.
+#[test]
+fn the_second_pass_gives_every_value_of_the_rows_taken_out() {
+    let values = |rows: &str| {
+        stalkerware_excluded_values(
+            &format!("{STALKERWARE_HEADER}{rows}"),
+            &STALKERWARE_COLUMNS,
+            &StalkerwareExclusions {
+                apps: &owned(&["watch"]),
+                packages: &owned(&["com.example.file"]),
+                certificates: &owned(&[]),
+            },
+        )
+        .unwrap()
+    };
+    let kept = format!("{},com.example.spy,{CERT_1},1,Spy\n", fake(9));
+    assert_eq!(values(&kept), HashSet::new());
+    for (how, row, want) in [
+        (
+            "name",
+            format!("{},com.example.a,{CERT_1},1,WATCH\n", fake(1)),
+            vec![h(&fake(1)), pair("com.example.a", CERT_1)],
+        ),
+        (
+            "package",
+            format!("{},com.example.file,{CERT_1},1,Other\n", fake(1)),
+            vec![h(&fake(1)), pair("com.example.file", CERT_1)],
+        ),
+        (
+            "package of a name",
+            format!(
+                "{},com.example.a,{CERT_2},1,Other\n{},com.example.a,,1,Watch\n",
+                fake(1),
+                fake(2)
+            ),
+            vec![h(&fake(1)), pair("com.example.a", CERT_2), h(&fake(2))],
+        ),
+        (
+            "no pair",
+            format!("{},,,1,Watch\n", fake(1)),
+            vec![h(&fake(1))],
+        ),
+        (
+            "no hash",
+            format!("x,com.example.a,{CERT_1},1,Watch\n"),
+            vec![pair("com.example.a", CERT_1)],
+        ),
+    ] {
+        let got = values(&format!("{kept}{row}"));
+        assert_eq!(got, want.into_iter().collect(), "{how}");
+    }
 }
 
 #[test]

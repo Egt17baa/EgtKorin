@@ -406,10 +406,11 @@ jobs:
       # its card leaves out (docs/legal/fuentes-de-datos.md, condition (c)). scripts/check_echap.py finds the source by
       # its URL prefix, never by its name (its credit may be removed on request, §4.3). With no such source in
       # data/sources.json the manifest must name none, and the rest is published. With one, it must be of that kind and
-      # the only source of its list, NOTICE must credit it, the release notes must carry CC_BY_SENTENCE, none of its files
-      # may be in the malware hashes, and no excluded app may be in the built list (a second reading of the download and
-      # of its filter, apart from korin's). A day the build holds it, the manifest names it nowhere and says that its list
-      # is withheld. Skipped rows of its CSV are only a warning. Prints ids and counts, never a value nor a name.
+      # the only source of its list, NOTICE must credit it, the release notes must carry CC_BY_SENTENCE, and no excluded
+      # app may be in the built list (a second reading of the download and of its filter, apart from korin's). A day the
+      # build holds it, the manifest names it nowhere and says that its list is withheld. Skipped rows of its CSV, and
+      # files that are in the malware hashes too, are only a warning: that number must be 0 only in the dry run done
+      # before the source comes in. Prints ids and counts, never a value nor a name.
       - name: Echap source
         run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of

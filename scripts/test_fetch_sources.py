@@ -4,6 +4,7 @@
 """Tests for fetch_sources.py. Network: only a local http.server on 127.0.0.1."""
 import contextlib
 import datetime
+import http.client
 import io
 import json
 import os
@@ -75,14 +76,33 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         self.send_response(status)
+        headers = dict(headers)
+        cut = headers.pop("cut", None)
         for k, v in headers.items():
             self.send_header(k, v)
+        if cut:
+            # Half of the body, and the connection is closed.
+            self.close_connection = True
+            half = body[:len(body) // 2]
+            if cut == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(half), half))
+            else:
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(half)
+            return
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def log_message(self, *args):
         pass
+
+
+# The two ways a server says how long a body is, for one it cuts half way.
+CUTS = ("length", "chunked")
 
 
 def make_zip(files):
@@ -178,6 +198,28 @@ class FetchPlain(Base):
     def test_exactly_max_ok(self):
         self.route("/a", b"x" * 1000)
         self.assertEqual(len(self.fetch(self.one()).read_bytes()), 1000)
+
+    def test_a_body_cut_half_way_is_a_failed_download(self):
+        for n, cut in enumerate(CUTS, 1):
+            self.route("/a", b"uno.example\ndos.example\n", headers={"cut": cut})
+            with self.assertRaises(fs.FetchError, msg=cut):
+                self.fetch(self.one())
+            self.assertEqual((self.server.hits["/a"], len(self.sleeps)), (3 * n, 2 * n), cut)
+            self.assertEqual(list((self.tmpdir / "out").iterdir()), [])
+            # Whole the next time, it is that one that is kept.
+            whole = iter([{"cut": cut}, {}])
+            routes = self.server.routes
+            self.server.routes = mock.Mock(get=lambda path: (200, b"uno.example\n", next(whole)))
+            self.assertEqual(self.fetch(self.one(id="b")).read_bytes(), b"uno.example\n")
+            self.server.routes = routes
+            (self.tmpdir / "out" / "b").unlink()
+            self.server.hits["/a"], self.sleeps[:] = 3 * n, self.sleeps[:2 * n]
+
+    def test_a_date_cut_half_way_is_a_failed_lookup(self):
+        for cut in CUTS:
+            self.route("/a", b"[]  ", headers={"cut": cut})
+            with self.assertRaises(http.client.IncompleteRead, msg=cut):
+                fs.api_fetcher(self.opener())(self.base + "/a", False)
 
     def test_404_fails_immediately(self):
         with self.assertRaises(fs.FetchError):
@@ -817,8 +859,6 @@ WATCHWARE = """\
   websites:
   - dos.test
 - name: AppUno
-names:
-  - NoEsNombre
 """
 
 
@@ -828,22 +868,92 @@ class AppNames(Base):
     def test_watchware_reader_reads_names_of_fabricated_file(self):
         self.assertEqual(fs.read_watchware_names(WATCHWARE), ["AppUno", "App Uno Plus", "AppDos"])
         self.assertEqual(fs.read_watchware_names(""), [])
-        self.assertEqual(fs.read_watchware_names("- name:\n- name: '\x01'\n"), [])
 
     def test_watchware_packages_are_read(self):
         text = ("# com.comentario.example\n"
                 "- name: AppUno\n  names:\n  - com.nombre.example\n  packages:\n  - com.uno.example\n"
                 "  - 'com.Uno.dos'  # nota\n  - com.nota.example # nota\n  certificates:\n  - com.certificado.example\n"
                 "- name: AppDos\n  packages:   \n  - \"com.dos.example\"\n  # com.otro.example\n  - com.suelto.example\n"
-                "  websites:\n  - dos.test\n  c2:\n    packages:\n    - com.dentro.example\n"
-                "- name: AppTres\n  packages:\n  - com.uno.example\n  - com.tres.example\n"
-                "packages:\n  - com.fuera.example\n")
+                "  websites:\n  - dos.test\n  c2:\n    domains:\n    - com.dentro.example\n"
+                "- name: AppTres\n  packages:\n  - com.uno.example\n  - com.tres.example\n")
         self.assertEqual(fs.read_watchware_packages(text), ["com.uno.example", "com.Uno.dos", "com.nota.example",
                                                             "com.dos.example", "com.suelto.example", "com.tres.example"])
         self.assertEqual(fs.read_watchware_packages(WATCHWARE), ["com.uno.example"])
         self.assertEqual(fs.read_watchware_packages(""), [])
         # The reader of names is not moved by them.
         self.assertEqual(fs.read_watchware_names(text), ["AppUno", "com.nombre.example", "AppDos", "AppTres"])
+
+    def test_items_deeper_than_their_key_are_read(self):
+        for sep in ("\n", "\r\n"):
+            for spaces in (2, 3, 4, 8):
+                item = " " * spaces + "- "
+                text = sep.join(["- type: watchware", "  names:", "  - AppUno", item + "App Dos", "  packages:",
+                                 item + "com.uno.example", "", "  # nota", item + "com.dos.example", "  name: AppTres",
+                                 "-   name: AppCuatro", "    packages:", "    " + item + "com.tres.example", ""])
+                self.assertEqual(fs.read_watchware_names(text), ["AppUno", "App Dos", "AppTres", "AppCuatro"], spaces)
+                self.assertEqual(fs.read_watchware_packages(text),
+                                 ["com.uno.example", "com.dos.example", "com.tres.example"], spaces)
+
+    def test_a_form_that_is_not_known_is_an_error_and_never_a_shorter_list(self):
+        good = "- name: AppUno\n  names:\n  - AppDos\n  packages:\n  - com.uno.example\n"
+        self.assertEqual((fs.read_watchware_names(good), fs.read_watchware_packages(good)),
+                         (["AppUno", "AppDos"], ["com.uno.example"]))
+        lists = ("%s: [a.b]", "%s: []", "%s: # nota\n  - a.b", "%s:", "%s:\n  # nota", "%s: &x\n  - a.b", "%s: *x",
+                 "%s:\n   a.b", "%s :\n  - a.b", '"%s":\n  - a.b', "%s:\n\t- a.b", "%s:\n - a.b", "%s:\n  - a.b\n    c",
+                 "%s:\n  - a.b\n c", "%s: a.b", "c2:\n    %s:\n    - a.b", "c2: {%s: [a.b]}")
+        items = ("", "[a.b]", "{a: b}", "&x a.b", "*x", "|", ">", "- a.b", "a: b", "a.b:", '"a.b', '"a\\tb"', "'a''b'",
+                 "? a.b", "@a.b", "a.b\x01", "a.b\u2028", "# nota", "! a.b", '"a.b" c')
+        for key, read in (("names", fs.read_watchware_names), ("packages", fs.read_watchware_packages)):
+            bad = [good + "- type: x\n  " + form % key for form in lists]
+            bad += [good + "- type: x\n  %s:\n  - a.c\n  - %s\n  - a.d" % (key, i) for i in items]
+            bad += [good + "%s:\n  - a.b" % key, "{%s: [a.b]}" % key]
+            for text in bad:
+                for end in ("", "\n", "\n  type: y\n", "\n- type: y\n"):
+                    with self.assertRaises(fs.FetchError, msg=repr(text + end)):
+                        read(text + end)
+        for value in ("", *items[1:], "App  Dos", "App\u200bDos", "App\xa0Dos", "App\n    Dos"):
+            with self.assertRaises(fs.FetchError, msg=repr(value)):
+                fs.read_watchware_names(good + "- name: %s\n" % value)
+        # A package that is not one takes out nothing: what it stood for is not known.
+        for value in ("com.uno.*", "uno", "com uno", "com.uno,com.dos"):
+            with self.assertRaises(fs.FetchError, msg=value):
+                fs.read_watchware_packages(good + "- packages:\n  - %s\n" % value)
+        # The names do not depend on the packages.
+        self.assertEqual(fs.read_watchware_names(good + "- packages: []\n"), ["AppUno", "AppDos"])
+
+    def test_a_name_is_read_as_it_is_seen(self):
+        text = ("- name: \"It's Uno\"\n- name: It's Dos\n- name: ' Tres (v1.0), + '\n- name: Vigi\u0301a #4 # nota\n"
+                "- name: Cinco#5\n- name: Seis\u2122\n")
+        self.assertEqual(fs.read_watchware_names(text), ["It's Uno", "It's Dos", "Tres (v1.0), +", "Vig\xeda",
+                                                         "Cinco#5", "Seis\u2122"])
+
+    def test_the_two_counts_of_the_names_file_must_agree(self):
+        real = fs._count_watchware
+        for more in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            with mock.patch.object(fs, "_count_watchware",
+                                   lambda *a: tuple(n + m for n, m in zip(real(*a), more))):
+                for read in (fs.read_watchware_names, fs.read_watchware_packages):
+                    with self.assertRaises(fs.FetchError):
+                        read(WATCHWARE)
+
+    def test_fewer_names_or_packages_than_the_source_needs_hold_it(self):
+        for entry, field, enough in ((self.spy, "min_names", 3), (self.spy, "min_packages", 1), (self.echap, "min_names", 3)):
+            for n, held in ((enough, False), (enough + 1, True)):
+                for f in (self.tmpdir / "out").glob("*"):
+                    f.unlink()
+                source = entry()
+                source["exclude_apps"][field] = n
+                code, _, err, d = self.run_echap(200, WATCHWARE.encode(), holds_out=True, entry=source)
+                self.assertEqual(code, 0, err)
+                want = "%s:exclude_unreadable\n" % source["id"] if held else ""
+                self.assertEqual((self.tmpdir / "holds.txt").read_text(), want, (field, n))
+                self.assertEqual((d / (source["id"] + ".apps")).exists(), not held)
+        # Without pairs there are no packages to read.
+        source = self.echap()
+        source["exclude_apps"]["min_packages"] = 99
+        for f in (self.tmpdir / "out").glob("*"):
+            f.unlink()
+        self.assertEqual(self.run_echap(200, WATCHWARE.encode(), holds_out=False, entry=source)[0], 0)
 
     def spy(self):
         return dict(self.echap(), id="spy", kind="stalkerware",
@@ -857,7 +967,8 @@ class AppNames(Base):
         self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
 
     def test_a_filter_without_names_or_without_packages_holds_the_source_with_pairs(self):
-        for body in (b"- name: AppUno\n", b"- names:\n  packages:\n  - com.uno.example\n", b"\xff"):
+        for body in (b"- name: AppUno\n", WATCHWARE.encode() + b"- packages: [com.dos.example]\n",
+                     b"- names:\n  packages:\n  - com.uno.example\n", b"\xff"):
             for f in (self.tmpdir / "out").glob("*"):
                 f.unlink()
             code, out, err, d = self.run_echap(200, body, holds_out=True, entry=self.spy())
@@ -868,7 +979,7 @@ class AppNames(Base):
     def echap(self):
         return src(self.base, sid="e", path="/e.csv", kind="hashes", format="hashes-csv", column="SHA256",
                    exclude_apps={"column": "App", "names_from": "https://lists.example/w.yaml",
-                                 "names_also": ["Traccar", "Bark"]})
+                                 "names_also": ["Familia Uno", "Familia Dos"], "min_names": 1, "min_packages": 1})
 
     def run_echap(self, names_status, names_body, holds_out, entry=None):
         self.route("/e.csv", b"SHA256,App\n")
@@ -890,6 +1001,19 @@ class AppNames(Base):
         self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
         # The log says the same whether the names file was read or the source is held.
         self.assertNotIn("app names", out + err)
+
+    def test_a_names_file_cut_half_way_holds_the_source(self):
+        body = b"- name: AppUno\n  packages:\n  - com.uno.example\n" * 2
+        real = self.route
+        for cut in CUTS:
+            for f in (self.tmpdir / "out").glob("*"):
+                f.unlink()
+            with mock.patch.object(self, "route", lambda path, *a, **kw: real(
+                    path, *a, **dict(kw, headers={"cut": cut} if path == "/w.yaml" else {}))):
+                code, _, err, d = self.run_echap(200, body, holds_out=True, entry=self.spy())
+            self.assertEqual(code, 0, err)
+            self.assertEqual((self.tmpdir / "holds.txt").read_text(), "spy:exclude_unreadable\n", cut)
+            self.assertEqual([p.name for p in d.iterdir()], ["spy"], cut)
 
     def test_unreadable_or_empty_names_file_holds_the_source(self):
         for status, body in ((404, b""), (200, b"# nada\n"), (200, b"\xff\xfe")):
@@ -948,14 +1072,16 @@ class DownloadHolds(Base):
 
     def spy(self, path):
         return src(self.base, sid="spy", path=path, kind="stalkerware", format="hashes-csv", column="SHA256",
-                   exclude_apps={"column": "App", "names_from": self.base + "/w.yaml", "names_also": []},
+                   exclude_apps={"column": "App", "names_from": self.base + "/w.yaml", "names_also": [],
+                                 "min_names": 1, "min_packages": 1},
                    pair_columns={"package": "P", "certificate": "C"})
 
     IN = ("source a entries=3 skipped=0", "source b entries=3 skipped=0")
 
     def test_failed_download_of_a_kind_apart_is_a_hold(self):
         # New today or not, and with no publication before.
-        for previous in ((), self.previous(1, *self.IN), self.previous(1, "source spy entries=3 skipped=0", *self.IN)):
+        for lines in ((), self.IN, ("source spy entries=3 skipped=0", *self.IN)):
+            previous = self.previous(1, *lines) if lines else ()
             code, log, holds, d = self.day([self.spy("/dead"), self.good()], previous)
             self.assertEqual((code, holds), (0, "spy:unreachable\n"), log)
             self.assertEqual([p.name for p in d.iterdir()], ["b"])
@@ -963,7 +1089,8 @@ class DownloadHolds(Base):
         self.assertEqual(self.day([self.spy("/dead"), self.good()], holds=False)[0], 1)
 
     def test_failed_download_of_another_kind_stops_everything(self):
-        for previous in ((), self.previous(1, *self.IN), self.previous(2.99, *self.IN)):
+        for days in (None, 1, 2.99):
+            previous = self.previous(days, *self.IN) if days else ()
             code, log, holds, d = self.day([self.dead(), self.good()], previous)
             self.assertEqual((code, holds), (1, None), log)
             self.assertFalse(d.exists() and any(d.iterdir()))
@@ -975,11 +1102,11 @@ class DownloadHolds(Base):
             self.assertEqual([p.name for p in d.iterdir()], ["b"])
 
     def test_out_of_the_previous_publication_it_is_a_hold_at_once(self):
-        for previous in (self.previous(1, *self.IN, "held a", "held-baseline a entries=3"),
-                         self.previous(1, self.IN[1], "held a"),
-                         self.previous(1, *self.IN, kinds=("hashes",))):
-            code, log, holds, _ = self.day([self.dead(), self.good()], previous)
-            self.assertEqual((code, holds), (0, "a:unreachable\n"), log)
+        # Each publication is written just before its day: they are the same two files.
+        for lines, kinds in (((*self.IN, "held a", "held-baseline a entries=3"), ("ads", "hashes")),
+                             ((self.IN[1], "held a"), ("ads", "hashes")), (self.IN, ("hashes",))):
+            code, log, holds, _ = self.day([self.dead(), self.good()], self.previous(1, *lines, kinds=kinds))
+            self.assertEqual((code, holds), (0, "a:unreachable\n"), (log, lines, kinds))
 
     def test_new_today_it_stops_everything(self):
         # No line of the previous build names it: a mistake in this repository, and it is seen.

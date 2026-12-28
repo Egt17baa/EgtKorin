@@ -19,8 +19,8 @@ A hashes-csv source with exclude_apps (plan 5c Task FP-3) also gets <out>/<id>.a
 app names read from its names_from file (Echap's watchware.yaml) by a fixed line reader (read_watchware_names), one
 per line; `korin lists build` drops every row of those apps and of names_also. If it also has pair_columns, <out>/
 <id>.packages has the packages of the same file (read_watchware_packages), whose rows are dropped too. A names file that
-cannot be downloaded or read, that names no app or (with pair_columns) no package, holds the source
-("exclude_unreadable").
+cannot be downloaded or read whole, or that has fewer than min_names names or (with pair_columns) min_packages
+packages, holds the source ("exclude_unreadable").
 
 A source that cannot be downloaded fails the run, except where may_be_held() says that it is a hold ("unreachable"):
 in a kind that stands apart, when it was already out of the previous publication, or when that publication
@@ -63,6 +63,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import package_certificate  # noqa: E402
 import strict_json  # noqa: E402
 
 TIMEOUT = 60
@@ -134,6 +135,8 @@ class Source:
     max_bytes: int
     names_from: object = None
     packages: bool = False  # names_from also gives <id>.packages (a source with pair_columns)
+    min_names: int = 1  # the fewest names and packages of names_from the source is used with
+    min_packages: int = 1
     popularity: bool = False
 
 
@@ -270,8 +273,12 @@ as `korin lists build` reads them: the list of problems, empty when valid. Wheth
         also = e.get("names_also") if isinstance(e, dict) else None
         if entry.get("format") != "hashes-csv":
             problems.append('source %s: exclude_apps only applies to format "hashes-csv"' % sid)
-        elif not (isinstance(e, dict) and set(e) == {"column", "names_from", "names_also"}):
-            problems.append("source %s: exclude_apps has exactly the fields column, names_from, names_also" % sid)
+        elif not (isinstance(e, dict)
+                  and set(e) == {"column", "names_from", "names_also", "min_names", "min_packages"}):
+            problems.append("source %s: exclude_apps has exactly the fields column, names_from, names_also, min_names, "
+                            "min_packages" % sid)
+        elif not (_uint(e["min_names"], 1) and _uint(e["min_packages"], 1)):
+            problems.append("source %s: exclude_apps min_names and min_packages must be positive integers" % sid)
         elif not _valid_column(e["column"]) or e["column"] == entry.get("column"):
             problems.append("source %s: exclude_apps column must be a valid column other than the hash column" % sid)
         elif not (isinstance(e["names_from"], str) and url_allowed(e["names_from"], False)):
@@ -299,45 +306,91 @@ as `korin lists build` reads them: the list of problems, empty when valid. Wheth
 
 
 def read_watchware_names(text):
-    """The app names of Echap's watchware.yaml (plan 5c Task FP-3), by a fixed line
-    reader, never a YAML module: the value of every top-level "- name: X" line and every "  - X" item right under a
-    top-level entry's "  names:" line. Quotes around a value are dropped; blank, comment and other lines are
-    skipped. Names in order of first appearance, without repeats (case kept)."""
-    return _read_watchware(text, "- name:", "  names:")
+    """The app names of Echap's watchware.yaml (plan 5c Task FP-3), by a fixed line reader, never a YAML module: the
+    value of `name:` and every item of `names:` of each entry of the top-level list. In order of first appearance,
+    without repeats (case kept). A form it does not know is a FetchError, never a shorter list."""
+    return _read_watchware(text, "name", "names", _is_app_name)
 
 
 def read_watchware_packages(text):
-    """The package names of the same file, by the same reader: every "  - X" item right under a top-level entry's
-    "  packages:" line, whatever the entry is called. As written, in order of first appearance, without repeats."""
-    return _read_watchware(text, None, "  packages:")
+    """The package names of the same file, by the same reader: every item of `packages:` of each entry, whatever the
+    entry is called."""
+    return _read_watchware(text, None, "packages", package_certificate.is_package)
 
 
-QUOTED = re.compile(r"""\s*(["'])(.*?)\1\s*(?:#.*)?$""")
+def _is_app_name(name):
+    """Not empty, and with nothing in it that is not seen and would make it differ from the name of a row: only single
+    plain spaces, and no control or format character."""
+    return name != "" and "  " not in name and all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in name)
 
 
-def _read_watchware(text, single, block):
-    """The value of every line that starts with `single` (None: of no line) and of every "  - X" item right under a
-    line `block`; blank and comment lines do not end a block."""
-    found, inside = [], False
+QUOTED = re.compile(r"""(?:"([^"\\]*)"|'([^']*)')(?:[ \t]+#.*)?""")
+# The start of a plain value that is something else in YAML (a list, a reference, a block of text...).
+NOT_PLAIN = tuple("[]{}&*!|>%@`\"'#,?-:")
 
-    def add(value):
-        # A comment after the value goes too: with it in the name, the exclusion would miss its app.
-        quoted = QUOTED.match(value)
-        value = (quoted.group(2) if quoted else re.sub(r"(^|\s)#.*", "", value)).strip()
-        if _plain_name(value) and value not in found:
-            found.append(value)
 
+def _scalar(text):
+    """The value written after a `name:` or a `- `; FetchError for any form but plain or simply quoted text."""
+    text = text.strip(" \t")
+    quoted = QUOTED.fullmatch(text)
+    if quoted:
+        text = quoted.group(quoted.lastindex)
+    else:
+        text = re.sub(r"[ \t]#.*", "", text)
+        if text.startswith(NOT_PLAIN) or ": " in text or text.rstrip().endswith(":"):
+            raise FetchError("names file: a value that cannot be read")
+    return unicodedata.normalize("NFC", text.strip(" \t"))
+
+
+def _read_watchware(text, single, block, valid):
+    """The value of the key `single` (None: of no key) and the items of the key `block` of each entry. An entry is a
+    `- ` at the start of a line, and its keys are in the column of its first one; an item is a `- X` in that column or
+    deeper. FetchError when a value is not `valid` or is written in another form, when a `block` has no item, and when
+    a second count of the keys and of the items does not agree (_count_watchware)."""
+    found, keys, items = [], 0, 0
+    column = 0       # of the keys of the entry; 0 before the first one
+    open_key = None  # the `single` or `block` whose value may still go on
+    empty = False    # whether it is a `block` with no item yet
+    for line in text.split("\n"):
+        line = line.rstrip(" \t\r")
+        if not line or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        entry = re.match(r"- +", line)
+        if entry:
+            column = indent = len(entry.group(0))
+        elif open_key == block and column and indent >= column and line.startswith("- ", indent):
+            found.append(_scalar(line[indent + 2:]))
+            items, empty = items + 1, False
+            continue
+        key = re.match(r"([\w-]+):(?: +(.*))?$", line[column:]) if column and indent == column else None
+        if open_key and (empty or not key):
+            raise FetchError("names file: a list or a value that cannot be read")
+        open_key = key.group(1) if key and key.group(1) in (single, block) else None
+        if open_key:
+            keys, empty = keys + 1, open_key == block
+            if not empty:
+                found.append(_scalar(key.group(2) or ""))
+            elif key.group(2):
+                raise FetchError("names file: a list in a form that cannot be read")
+    if empty or (keys, items) != _count_watchware(text, single, block) or not all(map(valid, found)):
+        raise FetchError("names file: a name or a package was not read")
+    return list(dict.fromkeys(found))
+
+
+def _count_watchware(text, single, block):
+    """(keys, items) of _read_watchware, counted without looking at what is an entry: every mention of the keys, in
+    whatever place and form, and every line that starts with spaces and a dash after one of `block`."""
+    mention = re.compile(r"""(?<![^\s{,"'-])(?:%s)["']?[ \t]*:""" % "|".join(k for k in (single, block) if k))
+    keys, items, inside = 0, 0, False
     for line in text.splitlines():
-        if single is not None and line.startswith(single):
-            add(line[len(single):])
-            inside = False
-        elif line.rstrip() == block:
-            inside = True
-        elif inside and line.startswith("  - "):
-            add(line[len("  - "):])
-        elif line.strip() and not line.lstrip().startswith("#"):
-            inside = False
-    return found
+        line = re.sub(r"(?:^|[ \t])#.*", "", line).rstrip()
+        keys += len(mention.findall(line))
+        if inside and re.match(r"\s+-", line):
+            items += 1
+        elif line:
+            inside = line.lstrip(" -") == block + ":"
+    return keys, items
 
 
 def definition_sha256(entry):
@@ -422,9 +475,9 @@ def load_sources(path, allow_insecure_localhost=False):
         excludes.append((sid, exclude))
         copies.append((sid, raw.get("copies", [])))
         raws.append(raw)
-        names_from = raw["exclude_apps"]["names_from"] if "exclude_apps" in raw else None
-        out.append(Source(sid, url, raw["archive"], members, mb, names_from, "pair_columns" in raw,
-                          raw["kind"] == POPULARITY_KIND))
+        names = raw.get("exclude_apps", {})
+        out.append(Source(sid, url, raw["archive"], members, mb, names.get("names_from"), "pair_columns" in raw,
+                          names.get("min_names", 1), names.get("min_packages", 1), raw["kind"] == POPULARITY_KIND))
     # Every excluded id is another source of this file (downloaded too, so the
     # build can subtract it).
     for sid, exclude in excludes:
@@ -731,8 +784,9 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=
 
 def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE, clock=time.monotonic):
     """Downloads the names file of an exclude_apps source and writes <out_dir>/<id>.apps, one name per line, and, for a
-    source with pair_columns, <out_dir>/<id>.packages. FetchError when it cannot be downloaded or names no app, or no
-    package where they are needed (the caller holds the source: exclude_unreadable)."""
+    source with pair_columns, <out_dir>/<id>.packages. FetchError when it cannot be downloaded or read whole, or has fewer
+    than min_names names or, where they are needed, min_packages packages (the caller holds the source:
+    exclude_unreadable)."""
     names_src = Source(source.id + ".names", source.names_from, None, None, NAMES_MAX_BYTES)
     out_dir = Path(out_dir)
     fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
@@ -744,10 +798,10 @@ def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE
             text = tmp.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             raise FetchError("names file unreadable")
-        names, packages = read_watchware_names(text), read_watchware_packages(text)
-        if not names or source.packages and not packages:
-            raise FetchError("names file names no app or no package")
-        for suffix, lines in ((".apps", names), (".packages", packages if source.packages else ())):
+        names, packages = read_watchware_names(text), read_watchware_packages(text) if source.packages else ()
+        if len(names) < source.min_names or source.packages and len(packages) < source.min_packages:
+            raise FetchError("names file with fewer names or packages than the source needs")
+        for suffix, lines in ((".apps", names), (".packages", packages)):
             if lines:
                 (out_dir / (source.id + suffix)).write_text("".join(n + "\n" for n in lines), encoding="utf-8")
         return names

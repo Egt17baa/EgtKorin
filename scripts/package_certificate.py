@@ -14,8 +14,12 @@ _PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 _SHA1 = re.compile(r"[0-9A-Fa-f]{40}")
 
 
+def is_package(package):
+    return len(package) <= MAX_PACKAGE and _PACKAGE.fullmatch(package) is not None
+
+
 def value(package, sha1_hex):
     """The 64 lowercase hex digits of the pair, or None if the package name or the 40 hex digits are not valid."""
-    if len(package) > MAX_PACKAGE or not _PACKAGE.fullmatch(package) or not _SHA1.fullmatch(sha1_hex):
+    if not is_package(package) or not _SHA1.fullmatch(sha1_hex):
         return None
     return hashlib.sha256("\n".join((PREFIX, package, sha1_hex.lower())).encode("ascii")).hexdigest()

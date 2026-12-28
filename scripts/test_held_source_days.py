@@ -401,7 +401,8 @@ class Apart(Days):
     def spy(self, n=20, **fields):
         self.ch.source("espia", "stalkerware", "hashes-csv", spy_csv(n), **dict({
             "column": "SHA256", "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
-            "exclude_apps": {"column": "App", "names_from": "https://listas.example/nombres", "names_also": ["Familia"]},
+            "exclude_apps": {"column": "App", "names_from": "https://listas.example/nombres", "names_also": ["Familia"],
+                             "min_names": 1, "min_packages": 1},
             "growth_alarm": {"group": "espia", "max_entries": 1000, "max_growth": 0.5}}, **fields))
         self.ch.download("espia.apps", "Otra\n")
         self.ch.download("espia.packages", "com.example.otra\n")
@@ -797,12 +798,36 @@ class CameDuringAHold(Ranges):
         self.put("hashes", "nueva", 5, 100)
         self.assertEqual(self.ok("nueva:licence")["incomplete"], ["hashes"])
 
-    def test_in_the_kinds_that_are_not_marked_its_floor_counts_as_that_of_the_others(self):
-        self.start("ads", 5, 95)
+    def test_its_floor_is_not_that_of_the_day_the_list_is_compared_with(self):
+        # What was published while it was in would be withheld on the day it is out too.
+        self.start("hashes", 40, 60)
         self.ok("vieja:licence")
-        self.put("ads", "tarde", 100, 200, min_entries=100)
+        self.put("hashes", "tarde", 100, 200, min_entries=90)
         self.ok("vieja:licence")
-        self.assertEqual(self.ok("tarde:licence")["withheld"], ["ads"])
+        self.assertIn("whole hashes entries=100 only=fija:60,tarde:100,vieja:40 joined=tarde\n", self.ch.res.stdout)
+        for _ in range(3):
+            m = self.ok("vieja:licence", "tarde:licence")
+            self.assertEqual((m["incomplete"], m.get("withheld")), (["hashes"], None))
+            self.assertEqual(self.ch.entries("hashes"), 60)
+        # Whole, it is one more of them.
+        self.ok()
+        self.assertNotIn("joined=", self.ch.res.stdout)
+        self.assertEqual(self.ok("vieja:licence", "tarde:licence")["withheld"], ["hashes"])
+
+    def test_its_growth_alarm_does_not_stop_everything(self):
+        self.start("ads", 40, 60)
+        self.put("ads", "fija", 40, 100, min_entries=45)
+        self.ok("vieja:licence")
+        self.put("ads", "tarde", 100, 150, min_entries=37,
+                 growth_alarm={"group": "tarde", "max_entries": 60, "max_growth": 0.5})
+        self.ok("vieja:licence")
+        self.assertEqual(self.ch.entries("ads"), 110)
+        self.put("ads", "tarde", 100, 190, min_entries=37,
+                 growth_alarm={"group": "tarde", "max_entries": 60, "max_growth": 0.5})
+        for _ in range(3):
+            self.assertNotIn("withheld", self.ok("vieja:licence"))
+            self.assertIn("held tarde\n", self.ch.res.stdout)
+            self.assertEqual(self.ch.entries("ads"), 60)
 
     def test_with_its_kind_withheld_it_never_came_in(self):
         self.start("hashes", 50, 50)

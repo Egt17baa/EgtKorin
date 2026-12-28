@@ -651,8 +651,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
    declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
 7. **App marcada por error** (dictamen de 2026-12-09, I3; texto del proyecto del 2026-12-20). Es el cauce de
-   rectificación del desarrollador de una app que la pestaña «Apps» muestra como coincidencia con malware conocido (el
-   §4.2 cubre los dominios; `README.md` enlaza este apartado):
+   rectificación del desarrollador de una app que la pestaña «Apps» muestra como coincidencia con malware conocido o con
+   una lista pública de apps espía (el §4.2 cubre los dominios; `README.md` enlaza este apartado):
 
    > **App marcada por error.** Si desarrollas o distribuyes una app o un archivo que EgtKorin muestra como
    > coincidencia con una fuente de malware conocido y crees que es un error, pide la corrección a la fuente que nombra
@@ -1235,7 +1235,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `id: "echap-stalkerware-hashes"`, `kind: "stalkerware"`, `format: "hashes-csv"`, `column: "SHA256"`,
   `pair_columns: {"package": "Package Name", "certificate": "Certificate"}`, `url` la de `samples.csv`,
   `archive: null`, `auth: null`, `license: "CC-BY-4.0"`, `growth_alarm` con su límite medido, y `exclude_apps` con
-  `column: "App"`, `names_from` la de `watchware.yaml` y `names_also: ["Traccar", "Bark", "Findmykids"]`;
+  `column: "App"`, `names_from` la de `watchware.yaml` y `names_also: ["Traccar", "Bark", "Findmykids"]`,
+  `min_names` y `min_packages` (dos tercios de los nombres y los paquetes de la última copia revisada);
   `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`. Con ella vuelven sus huellas de licencia a
   `docs/legal/huellas-de-licencias.json`. `scripts/test_data_files.py` (`echap_source_error`) no admite otra.
 - Seguridad de las víctimas: abierta
@@ -1280,6 +1281,9 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   de falsos positivos identifica por su nombre de paquete (Plan 5c, tarea FP-3); si el fichero de *watchware* no
   puede leerse, la fuente se retiene. Coste aceptado: esos APK no se señalan.
 - **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml`. Se usa **solo como filtro**: se leen los nombres de sus apps para descartar sus muestras de `samples.csv`. Ningún dato suyo se publica, se compila en una lista ni entra en el APK; por eso no añade obligación de atribución propia (las condiciones del §3 de CC BY 4.0 se activan al compartir) y la atribución de Echap en `NOTICE` no cambia. Si no puede leerse, la fuente se retiene (párrafo anterior). Precisa la condición (c): `watchware.yaml` sigue sin usarse como dato.
+- **Lo que cambia desde entonces en ese filtro** (texto del proyecto, 2026-12-28). De `watchware.yaml` se leen también los
+  paquetes, para lo mismo: quitar filas. El bloque de `NOTICE` que cita esta ficha sí nombra ese fichero, como el que
+  dice qué se quita.
 
 ### echap-stalkerware-domains
 
@@ -1667,6 +1671,11 @@ no estaba en la publicación anterior y hoy trae datos insuficientes o sospechos
 permiso, y no detiene las demás listas. Una fuente recién añadida que no se puede usar sí lo detiene todo, porque es un
 error del proyecto que hay que corregir. La lista de sufijos públicos y la de popularidad son controles de todas las
 demás: con una de ellas retenida no se publica nada.
+
+Dos excepciones (texto del proyecto, 2026-12-28). La lista de apps espía es un tipo aparte: un fallo del día en los datos
+de su fuente, por el motivo que sea y aunque la fuente sea nueva, solo deja fuera esa lista, entera. Y una fuente de
+cualquier otra lista, salvo esos dos controles, cuya dirección no responde lo detiene todo solo los tres primeros días desde la última publicación;
+después se retiene y las demás listas se publican (`docs/formats.md`).
 
 **Valores de la V1 por fuente de peligro** (decisión del proyecto del 2026-12-20, en `data/sources.json`):
 
