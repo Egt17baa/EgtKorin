@@ -396,6 +396,20 @@ class LegalRegister(unittest.TestCase):
         self.assertIn("seguridad.egt17baa@gmail.com", item)
         self.assertEqual([], human_promises(item))
 
+    def test_what_egtkorin_says_by_itself_has_its_channel(self):
+        # Counsel's literals: a risk level or an access comes from no source, so no source can correct it.
+        item = wrong_app_item(legal_section("## 4. "))
+        self.assertIn(
+            "Si lo que crees erróneo es el nivel de riesgo, un acceso o que la app aparezca como app de control parental "
+            "o de supervisión, eso no viene de una lista: lo calcula o lo lee EgtKorin. Escribe a "
+            "seguridad.egt17baa@gmail.com con el nombre de paquete, la versión y lo que crees que está mal. Si es un "
+            "error, se corregirá en una versión posterior.", item)
+        self.assertIn(
+            "If what you believe is wrong is the risk level, an access, or the app being shown as a parental control or "
+            "monitoring app, that does not come from a list: EgtKorin calculates it or reads it. Write to "
+            "seguridad.egt17baa@gmail.com with the package name, the version and what you believe is wrong. If it is an "
+            "error, it will be corrected in a later version.", item)
+
     def test_hash_section_self_test(self):
         text = "\n7. **App marcada por error** x\n   > Si se confirma, su hash se añade a `data/hashes-allow.txt`.\n"
         self.assertEqual(["si se confirma", "hashes-allow.txt"], human_promises(wrong_app_item(text)))

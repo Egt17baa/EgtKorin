@@ -660,6 +660,16 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    > retira, deja de coincidir desde la publicación siguiente. El canal automático de avisos cubre solo dominios: un
    > aviso sobre una app no recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses.
    > Una reclamación formal va por seguridad.egt17baa@gmail.com.
+   >
+   > Si lo que crees erróneo es el nivel de riesgo, un acceso o que la app aparezca como app de control parental o de
+   > supervisión, eso no viene de una lista: lo calcula o lo lee EgtKorin. Escribe a seguridad.egt17baa@gmail.com con
+   > el nombre de paquete, la versión y lo que crees que está mal. Si es un error, se corregirá en una versión
+   > posterior.
+   >
+   > If what you believe is wrong is the risk level, an access, or the app being shown as a parental control or
+   > monitoring app, that does not come from a list: EgtKorin calculates it or reads it. Write to
+   > seguridad.egt17baa@gmail.com with the package name, the version and what you believe is wrong. If it is an error,
+   > it will be corrected in a later version.
 8. **Datos personales en las listas.** Un dominio puede ser dato personal (art. 4.1 RGPD). Base: interés legítimo en la
    seguridad de las redes y de la información (art. 6.1.f y considerando 49 RGPD). Información: este documento y el
    README (art. 14.5.b). Minimización: en la app y en las listas compiladas solo se guarda el nombre de dominio, el
