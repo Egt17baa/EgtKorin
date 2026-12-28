@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Certificados de firma públicos de prueba de Android: cualquiera puede firmar con sus claves, así que no identifican a
 # nadie. De una app firmada con uno de ellos, `korin lists build --public-test-certificates` usa solo la huella de su
 # archivo, nunca la pareja de paquete y certificado (docs/formats.md).
