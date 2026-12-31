@@ -102,7 +102,8 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 - Las pruebas JVM compilan antes la `libkorin_jni.so` del equipo (`cargo build -p korin-jni --release
   --locked`, tarea `buildHostKorinJni`) y la cargan: si falta, `KorinNativeHostTest` falla con un mensaje claro.
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
-  protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre.
+  protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre. Las `-keepnames` conservan solo los
+  nombres por los que `safeLog` quita líneas del registro (la lista `UNSAID` de `SafeLog.kt`; `SafeLogTest` las compara).
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
   (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
@@ -2205,7 +2206,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     volver se lee todo otra vez: solo dice «Hecho» de lo que se leyó como hecho; lo que no se pudo leer, «No se pudo
     comprobar». Un paso sin hacer no corta el camino. Lo leído se olvida al ocultarse la pantalla, y todo lo demás al
     salir de ella; no se guarda ni se registra nada, tampoco un fallo, y `safeLog` quita de las trazas las líneas de estas
-    clases. El aviso de seguridad sale antes del primer paso, sea cual sea, otra vez si se sale del asistente o la app
+    clases, también en la versión publicada: R8 conserva sus nombres. No los de sus lambdas, que junta con otras en clases
+    de cualquier nombre: por eso lo que lee por `InstalledApps`, que sí registra sus fallos, son referencias a funciones
+    (`RemovalSources.of`). Si una pantalla de Android no se abre, el registro lo dice sin decir cuál. El aviso de seguridad sale antes del primer paso, sea cual sea, otra vez si se sale del asistente o la app
     cambia, y siempre antes de desinstalar. Tras pedir la desinstalación se comprueba durante unos segundos si la app sigue;
     si sigue, lo dice y aconseja pedir ayuda, y lo mismo, sin ofrecer pasos, si la app administra el móvil o el perfil
     (`DevicePolicyManager`). Android no distingue para EgtKorin entre un fallo y una persona que cancela.

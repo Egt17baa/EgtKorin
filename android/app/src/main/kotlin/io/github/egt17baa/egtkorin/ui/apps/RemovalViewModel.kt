@@ -48,10 +48,11 @@ class RemovalSources(
             row: suspend (String) -> AppScanResultEntity?,
         ): RemovalSources {
             val reader = RemovalEntryReader(context)
+            // References, not lambdas: their classes keep their names, by which their lines are left out of the log.
             return RemovalSources(
                 row = row,
-                capabilities = { apps.capabilities() },
-                facts = { name, caps -> apps.facts(name, caps) },
+                capabilities = apps::capabilities,
+                facts = apps::facts,
                 entries = reader::entriesOf,
                 manages = reader::manages,
             )

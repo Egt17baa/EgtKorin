@@ -93,7 +93,8 @@ object SystemIntents {
  * Opens system screens for the UI: [resolve] (normally [SystemIntents.resolve]) runs on [io], [start] on [scope]'s
  * thread (the main thread in the activity). A screen with no system app sets [notFound], and the UI says
  * `system_screen_not_found`; a start Android refuses is logged and sets [refused], and the UI says
- * `system_screen_refused` (Task 21: the user is told, not only the log).
+ * `system_screen_refused` (Task 21: the user is told, not only the log). The log does not say which screen it was: some
+ * are opened only by who is removing an app.
  */
 class SystemScreens(
     private val resolve: (Intent) -> Intent?,
@@ -125,10 +126,10 @@ class SystemScreens(
             try {
                 start(explicit)
             } catch (e: ActivityNotFoundException) {
-                log("system screen vanished: ${intent.action}", e)
+                log("system screen vanished", e)
                 refusedState.value = true
             } catch (e: SecurityException) {
-                log("system screen refused: ${intent.action}", e)
+                log("system screen refused", e)
                 refusedState.value = true
             }
         }
@@ -146,7 +147,7 @@ class SystemScreens(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log("system screen unresolved: ${intent.action}", e)
+            log("system screen unresolved", e)
             null
         }
 }

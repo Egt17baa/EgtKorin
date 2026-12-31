@@ -73,6 +73,9 @@ private fun nameOf(e: Throwable): String {
 
 private fun unsaid(className: String): Boolean = UNSAID.any(className::startsWith)
 
-/** The packages of the reports and of who to call, and the classes of the assistant that helps to remove an app. */
-private val UNSAID = listOf("report.", "ui.help.", "ui.apps.Removal").map { "io.github.egt17baa.egtkorin.$it" }
+/**
+ * The packages of the reports and of who to call, and the classes of the assistant that helps to remove an app. The
+ * same list is in `proguard-rules.pro`, which keeps their names: R8 would give them others, not found here.
+ */
+internal val UNSAID = listOf("report.", "ui.help.", "ui.apps.Removal").map { "io.github.egt17baa.egtkorin.$it" }
 private const val MAX_THROWABLES = 16

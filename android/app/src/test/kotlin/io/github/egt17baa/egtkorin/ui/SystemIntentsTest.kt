@@ -148,7 +148,13 @@ class SystemIntentsTest {
             refused.open(Intent(Settings.ACTION_SECURITY_SETTINGS))
             advanceUntilIdle()
             assertFalse(refused.notFound.value)
-            assertEquals(2, log.entries.size)
+
+            val gone = SystemScreens({ it }, { throw ActivityNotFoundException("gone") }, TestScope(io), io, log)
+            gone.open(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            advanceUntilIdle()
+            // Which screen it was would say what the person was doing: some are only opened to remove an app.
+            val said = listOf("system screen unresolved", "system screen refused", "system screen vanished")
+            assertEquals(said, log.entries.map { it.first })
         }
 
     // Task 21: a start Android refuses is shown to the user, not only logged; dismissing clears it.

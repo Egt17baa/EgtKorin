@@ -9,6 +9,9 @@ import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.files.FsFailure
 import io.github.egt17baa.egtkorin.files.QuarantineFsException
 import io.github.egt17baa.egtkorin.report.FailureForTests
+import io.github.egt17baa.egtkorin.report.ReportData
+import io.github.egt17baa.egtkorin.ui.apps.RemovalViewModel
+import io.github.egt17baa.egtkorin.ui.help.ContactLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.NoSuchFileException
@@ -140,6 +144,19 @@ class SafeLogTest {
         for (line in kept) assertTrue(text, "at $line.step(Made.kt:7)" in text)
     }
 
+    /**
+     * R8 gives other names to the classes of the published app: those that are left out by their name keep it, and no
+     * other rule keeps names of ours.
+     */
+    @Test
+    fun the_names_that_are_left_out_are_the_ones_that_the_published_app_keeps() {
+        val rules = File("proguard-rules.pro").readLines().filter { it.startsWith("-keepnames") }
+        val kept = rules.map { KEPT.matchEntire(it)?.destructured?.let { (all, some) -> all + some } ?: it }
+        assertEquals(UNSAID, kept)
+        val named = listOf(ReportData::class, ContactLine::class, RemovalViewModel::class).map { it.java.name }
+        for ((prefix, name) in UNSAID.zip(named)) assertTrue("$prefix, $name", name.startsWith(prefix))
+    }
+
     /** One of that package is given the name of what it is a kind of. */
     @Test
     fun an_exception_of_the_report_is_not_named() {
@@ -155,5 +172,8 @@ class SafeLogTest {
 
     private companion object {
         const val NAME = "nomina-de-prueba-7731"
+
+        /** All of a package and those below it, or the classes of one whose name starts so, with those inside them. */
+        val KEPT = Regex("""-keepnames class (?:([\w.]+\.)\*\*|([\w.]+\w)\*)""")
     }
 }

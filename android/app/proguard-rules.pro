@@ -15,6 +15,13 @@
     native <methods>;
 }
 
+# SafeLog.kt leaves the lines of these classes out of the log by their names, so they keep them: with the names that R8
+# would give them, the log of the published app would have those lines, and its mapping file would say whose they are.
+# The same list as UNSAID there (SafeLogTest compares them), and no more. They are still removed when nothing uses them.
+-keepnames class io.github.egt17baa.egtkorin.report.**
+-keepnames class io.github.egt17baa.egtkorin.ui.help.**
+-keepnames class io.github.egt17baa.egtkorin.ui.apps.Removal*
+
 # zxing-android-embedded 4.3.0 (Plan 5c Task 21b): only its IntentIntegrator, which EgtKorin never
 # uses, names these two androidx.fragment classes, and the app has no androidx.fragment dependency (the owner did not
 # approve one). Exactly these two classes; no -keep of the library.

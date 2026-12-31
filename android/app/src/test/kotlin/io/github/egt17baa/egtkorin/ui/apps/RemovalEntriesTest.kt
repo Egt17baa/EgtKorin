@@ -12,6 +12,8 @@ import android.content.pm.ComponentInfo
 import android.content.pm.PackageInfo
 import android.content.pm.ServiceInfo
 import android.provider.Settings
+import io.github.egt17baa.egtkorin.UNSAID
+import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -114,6 +116,19 @@ class RemovalEntriesTest {
         listeners(null)
         assertEquals(RemovalEntries(), reader.entriesOf("com.example.none"))
         assertEquals(emptyList<ShadowLog.LogItem>(), ShadowLog.getLogsForTag("EgtKorin"))
+    }
+
+    /**
+     * What these ask for may fail and be logged, with their lines left out by the name of their class. R8 puts a lambda
+     * in a class of its own, with any name: each one here is a class with its name.
+     */
+    @Test
+    fun what_is_read_through_the_doors_that_log_is_not_a_lambda() {
+        val sources = RemovalSources.of(context, AndroidInstalledApps(context)) { null }
+        for (read in listOf(sources.capabilities, sources.facts, sources.entries, sources.manages)) {
+            val name = read.javaClass.name
+            assertTrue(name, UNSAID.any(name::startsWith) && "Lambda" !in name)
+        }
     }
 
     @Test

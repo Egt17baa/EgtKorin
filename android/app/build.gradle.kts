@@ -307,6 +307,8 @@ val syncRobolectricRuntime =
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostKorinJni, syncRobolectricRuntime)
     inputs.files(buildHostKorinJni).withPropertyName("hostKorinJni")
+    // SafeLogTest compares it with the list of SafeLog.kt.
+    inputs.file("proguard-rules.pro").withPropertyName("r8Rules").withPathSensitivity(PathSensitivity.NONE)
     inputs.dir(robolectricDepsDir).withPropertyName("robolectricDeps").withPathSensitivity(PathSensitivity.NONE)
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.path)
