@@ -370,7 +370,7 @@ class ObscuredTouchTest {
         val density = rule.activity.resources.displayMetrics.density
         val shown = inDialog(note).fetchSemanticsNode().boundsInRoot.height / density
         assertTrue("one line of it at least: $shown dp", shown >= 40)
-        if (text) inDialog(string(R.string.apps_safety_anar)).assertIsDisplayed()
+        if (text) inDialog(string(R.string.apps_safety_calls)).assertIsDisplayed()
         for (button in listOf(R.string.apps_safety_keep, R.string.apps_uninstall_safety_confirm)) {
             val node = inDialog(string(button)).assertIsDisplayed().fetchSemanticsNode()
             assertEquals("not cut off", node.size.height.toFloat(), node.boundsInRoot.height, 1f)

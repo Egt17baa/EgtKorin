@@ -486,6 +486,13 @@ private val SAFETY_WARNING =
                 "En España, si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial.",
                 "In Spain, if you are under 18: ANAR, 900 20 20 10. Free and confidential.",
             ),
+        "apps_safety_calls" to
+            Pair(
+                "Las llamadas y los mensajes pueden quedar en el móvil desde el que los hagas: si " +
+                    "puedes, usa otro.",
+                "Calls and messages may stay on the phone you use to make them: if you can, use " +
+                    "another one.",
+            ),
         "apps_safety_keep" to
             Pair(
                 "Mantener por ahora",

@@ -319,6 +319,7 @@
     <string name="apps_safety_company">Si el móvil es de una empresa, consulta antes sus normas.</string>
     <string name="apps_safety_no_hurry">No tienes que decidirlo ahora.</string>
     <string name="apps_safety_anar">En España, si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial.</string>
+    <string name="apps_safety_calls">Las llamadas y los mensajes pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.</string>
     <string name="apps_safety_keep">Mantener por ahora</string>
     <string name="apps_uninstall_safety_confirm">Desinstalar de todos modos</string>
     <string name="apps_settings_safety_confirm">Abrir ajustes de todos modos</string>

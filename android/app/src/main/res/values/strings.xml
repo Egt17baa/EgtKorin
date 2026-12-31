@@ -319,6 +319,7 @@
     <string name="apps_safety_company">If the phone belongs to a company, check its rules first.</string>
     <string name="apps_safety_no_hurry">You do not have to decide now.</string>
     <string name="apps_safety_anar">In Spain, if you are under 18: ANAR, 900 20 20 10. Free and confidential.</string>
+    <string name="apps_safety_calls">Calls and messages may stay on the phone you use to make them: if you can, use another one.</string>
     <string name="apps_safety_keep">Keep it for now</string>
     <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
     <string name="apps_settings_safety_confirm">Open settings anyway</string>

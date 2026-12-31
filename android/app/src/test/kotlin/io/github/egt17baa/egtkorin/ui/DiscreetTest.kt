@@ -41,7 +41,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** What Android was last told of its image for the recents, and how many times it was asked to go. */
-private class WatchedActivity : ComponentActivity() {
+internal class WatchedActivity : ComponentActivity() {
     var recentsImage: Boolean? = null
     var removals = 0
 

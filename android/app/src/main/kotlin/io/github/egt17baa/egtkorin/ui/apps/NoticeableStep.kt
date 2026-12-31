@@ -292,6 +292,7 @@ private val COMMON_TEXT =
         R.string.apps_safety_company,
         R.string.apps_safety_no_hurry,
         R.string.apps_safety_anar,
+        R.string.apps_safety_calls,
     )
 
 /**

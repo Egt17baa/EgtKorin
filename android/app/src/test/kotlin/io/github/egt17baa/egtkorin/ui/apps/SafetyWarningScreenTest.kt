@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
-import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.ComponentDialog
@@ -47,12 +46,14 @@ import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
 import io.github.egt17baa.egtkorin.apps.WatchLevel
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.ui.WatchedActivity
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -149,6 +150,7 @@ class SafetyWarningScreenTest {
             R.string.apps_safety_company,
             R.string.apps_safety_no_hurry,
             R.string.apps_safety_anar,
+            R.string.apps_safety_calls,
             R.string.contacts_see,
         )
 
@@ -321,18 +323,18 @@ class SafetyWarningScreenTest {
         assertEquals(0, launched.size)
     }
 
-    /** The warning covers the screen below, which has its own button: this window needs one, at once. */
+    /** The warning covers the screen below, which has its own button: this window needs one, that acts the same. */
     @Test
     fun the_app_can_be_left_from_the_warning_and_nothing_is_launched() {
-        var activity: Activity? = null
+        val activity = Robolectric.buildActivity(WatchedActivity::class.java).setup().get()
         state = stateOf(AppVerdict.HIGH)
-        rule.setContent {
-            activity = LocalActivity.current
-            content()()
-        }
+        rule.setContent { CompositionLocalProvider(LocalActivity provides activity, content()) }
         tap(R.string.apps_action_uninstall)
         inDialog(R.string.action_leave_now).performClick()
-        rule.runOnIdle { assertTrue(checkNotNull(activity).isFinishing) }
+        rule.runOnIdle {
+            assertTrue(activity.isFinishing)
+            assertEquals("out of the recents", 1, activity.removals)
+        }
         assertEquals(0, launched.size)
     }
 
