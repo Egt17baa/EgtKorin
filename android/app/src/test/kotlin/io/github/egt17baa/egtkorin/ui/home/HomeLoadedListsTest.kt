@@ -37,6 +37,7 @@ class HomeLoadedListsTest {
                 apps = PROTECTING,
                 listsInstalledAtUnix = now / 1000,
                 listsLoadedAtUnix = old,
+                listsIncomplete = emptySet(),
                 nowMs = now,
             )
         rule.setContent { AuroraTheme { HomeScreen(home, actions = HomeActions(), notice = HomeNotice()) } }

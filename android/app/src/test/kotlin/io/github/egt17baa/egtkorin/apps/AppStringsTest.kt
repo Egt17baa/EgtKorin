@@ -400,6 +400,8 @@ class AppStringsTest {
                 // Review S-I2: they name the list itself (none installed, or not compared yet), never an app.
                 "apps_shield_no_hash_list",
                 "apps_shield_not_rematched",
+                // The limits of that list, on the screen of the scanner.
+                "apps_limits_list",
             )
     }
 }

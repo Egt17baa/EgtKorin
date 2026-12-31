@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.home.Shield
@@ -60,6 +61,7 @@ class FilesModuleVersionTest {
         fullRunning = MutableStateFlow(false),
         analyzerUnstable = MutableStateFlow(false),
         hashListAt = MutableStateFlow(1_700_000_000),
+        hashListWhole = MutableStateFlow(ListWhole.WHOLE),
         canPost = { true },
         periodicLast = MutableStateFlow(FILES_CHECKED),
         clock = MutableStateFlow(FILES_NOW),

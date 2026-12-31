@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.ApkFileFacts
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.text.DisplayText
 import io.github.egt17baa.egtkorin.ui.ListsAge
@@ -51,6 +52,17 @@ object FileTexts {
     ): Boolean =
         row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE &&
             (listAt == null || row.hashesListAtUnix != listAt)
+
+    /**
+     * What is said beside the results compared with the hash list installed now, when it came out incomplete or nobody
+     * knows whether it did; null for a whole one. It changes no result.
+     */
+    fun wholenessText(whole: ListWhole): Int? =
+        when (whole) {
+            ListWhole.WHOLE -> null
+            ListWhole.INCOMPLETE -> R.string.hash_list_incomplete
+            ListWhole.NOT_KNOWN -> R.string.hash_list_not_known
+        }
 
     /** What a name that is only hidden characters shows (never the path). */
     private const val NO_NAME = "?"

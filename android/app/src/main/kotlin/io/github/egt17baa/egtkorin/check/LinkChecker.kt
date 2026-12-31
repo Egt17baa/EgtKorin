@@ -207,7 +207,8 @@ class LinkChecker(
 /**
  * The `configJson` of `nativeCheckOpen` (docs/formats.md, «Comprobador: configuración») and the issues the app knows
  * from it: each list or asset it sends as null is `list_missing:<slot>` whatever the engine says (Review point 3), and
- * so is each kind the channel withheld (FP-7), whose kept copy is still sent.
+ * so is each kind the channel withheld (FP-7), whose kept copy is still sent. A list that came out incomplete, or not
+ * known to be whole, is sent and named too.
  */
 internal class CheckConfig private constructor(
     val json: String,
@@ -272,7 +273,7 @@ internal class CheckConfig private constructor(
                 KINDS
                     .filter { (files[it] == null && !(it == MALWARE && absent)) || it in withheld }
                     .map { "list_missing:$it" } +
-                    listOfNotNull("list_missing:brands".takeIf { brands == null })
+                    listOfNotNull("list_missing:brands".takeIf { brands == null }) + notWhole(active, files.keys)
             val json =
                 buildString {
                     append("{\"lists\":{")
@@ -286,6 +287,23 @@ internal class CheckConfig private constructor(
                 }
             val kept = KINDS.filter { it in withheld && files[it] != null }.toSet()
             return CheckConfig(json, missing, kept)
+        }
+
+        /**
+         * Of the kinds [sent] from [active], those whose list came out incomplete, or one code for all when that is
+         * not known: what they do not match is never «Sin coincidencias». A withheld kind is a missing one already.
+         */
+        private fun notWhole(
+            active: ActiveLists?,
+            sent: Set<String>,
+        ): List<String> {
+            val own = KINDS.filter { it in sent && it !in active?.withheld.orEmpty() }
+            val incomplete = active?.incomplete
+            return when {
+                own.isEmpty() -> emptyList()
+                incomplete == null -> listOf(CheckReportParser.LISTS_NOT_KNOWN)
+                else -> own.filter { it in incomplete }.map { CheckReportParser.LIST_INCOMPLETE + it }
+            }
         }
 
         private fun String?.json(): String = this?.let(::jsonString) ?: "null"

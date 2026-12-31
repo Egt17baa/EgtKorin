@@ -139,8 +139,10 @@ class ListsUpdater(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val before = store.active()
+                val ready = readiness()
+                screensReadAgain(before)
                 val outcome =
-                    when (val ready = readiness()) {
+                    when (ready) {
                         Readiness.Ready -> bundled?.installInto(store)
                         is Readiness.Blocked -> bundledAtLeast(ready.floorUnix)
                         Readiness.NotReady -> null
@@ -155,8 +157,10 @@ class ListsUpdater(
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val before = store.active()
+                val ready = readiness()
+                screensReadAgain(before)
                 val result =
-                    when (val ready = readiness()) {
+                    when (ready) {
                         Readiness.Ready -> {
                             bundled?.installInto(store)
                             attempt()
@@ -266,6 +270,15 @@ class ListsUpdater(
         } catch (_: OutOfMemoryError) {
             UpdateResult.Failed(UpdateFailure.STORAGE)
         }
+
+    /**
+     * What [readiness] learnt of the lists installed (which came out incomplete, once an update of the app looks at
+     * it) or took away is shown now, not after the snapshot or the download that follow, which may take long.
+     * [onListsChanged] is told once, at the end ([notifyIfChanged]).
+     */
+    private fun screensReadAgain(before: ActiveLists?) {
+        if (store.active() != before) switches.value += 1
+    }
 
     /**
      * Tells [onListsChanged] if the active lists are not [before] any more: a new generation, a recovered

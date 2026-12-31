@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.WhileVisible
@@ -59,6 +60,8 @@ class FileDetailSources(
     val held: HeldFiles = HeldFiles.ALWAYS,
     /** Wall clock (ms) for the age of the list that the row was compared with. */
     val clock: () -> Long = System::currentTimeMillis,
+    /** Whether the hash list installed now came out whole; a failure: not known. */
+    val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 )
 
 data class FileDetailState(
@@ -95,7 +98,19 @@ data class FileDetailState(
      * ([FileTexts.verdictTexts]). 0, not asked yet: that age is not known, never current.
      */
     val nowMs: Long = 0,
+    /** Whether the list of [hashListAt] came out whole. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
 ) {
+    /**
+     * The line of a result, not a known match, that rests on a hash list not known to have come out whole. Not
+     * beside the text that there is none.
+     */
+    val wholenessText: Int?
+        get() {
+            val rests = row != null && row.verdict != FileVerdict.KNOWN_MALWARE && hashListAt != null
+            return if (rests) FileTexts.wholenessText(hashListWhole) else null
+        }
+
     /** [outcome] while the row shown (or gone) is the file that it is about: never beside another one at its path. */
     val shownOutcome: FileMoveOutcome?
         get() = outcome.takeIf { row == null || (about != null && sameFile(row, about)) }
@@ -223,6 +238,11 @@ class FileDetailViewModel(
                 .unknownWhileFailing(log, "hash list")
                 .collect { at -> mutableState.update { it.copy(hashListAt = at) } }
         }
+        scope.launch {
+            sources.hashListWhole
+                .unknownWhileFailing(log, "hash list")
+                .collect { w -> mutableState.update { it.copy(hashListWhole = w ?: ListWhole.NOT_KNOWN) } }
+        }
         // Task 23b: a known match names the sources of the hash list installed now, if it was made with it (M-4).
         scope.launch {
             sources.hashSources
@@ -252,6 +272,7 @@ class FileDetailViewModel(
                 path = path,
                 analyzerVersion = it.analyzerVersion,
                 hashListAt = it.hashListAt,
+                hashListWhole = it.hashListWhole,
                 hashSources = it.hashSources,
                 moving = path in it.asked,
                 about = it.asked[path],

@@ -381,8 +381,8 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   que quien aún lea sus ficheros (el filtro de la tarea 9, hasta que recargue) nunca los ve desaparecer. El
   suelo anti-retroceso es el `generated_at` del puntero aunque falten los ficheros: entonces se puede volver a
   instalar esa misma generación (descargada o de la APK), nunca una anterior.
-- Conjunto de claves y puntero ilegible (revisión de seguridad, CRY-007 y CRY-008): el puntero (`egtkorin-lists 2`;
-  el formato 1 se sigue leyendo) guarda también `keys=`, la huella (SHA-256) del conjunto de claves con el que se
+- Conjunto de claves y puntero ilegible (revisión de seguridad, CRY-007 y CRY-008): el puntero (`egtkorin-lists 4`;
+  los formatos 1 a 3 se siguen leyendo) guarda también `keys=`, la huella (SHA-256) del conjunto de claves con el que se
   verificó la generación. Si no coincide con el de la app (una clave se retiró) o falta (puntero 1), la app
   vuelve a verificar el manifiesto guardado con las claves actuales antes de cualquier descarga o instalación
   de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
@@ -413,6 +413,21 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   verificación (`KorinException`, manifiesto o firma ausentes o de tamaño raro) cuenta como clave retirada; un error de
   lectura deja las listas y el suelo como están y da `STORAGE` (M1). Si una ejecución deja sin generación activa, se
   avisa al filtro con `onListsChanged(null)` para que deje de usar las listas borradas (I3).
+- Listas que se publicaron incompletas (`incomplete` del manifiesto firmado, `ActiveLists.incomplete`): el puntero pasa
+  al formato 4 y lo guarda. En uno anterior no consta: `null`, «no se sabe», nunca «completa» (`ListWhole`, con sus tres
+  valores). Se aprende del manifiesto guardado, con su firma vuelta a verificar, en lo primero que hace la siguiente
+  ejecución (`revalidate`), que empieza al arrancar la app; las pantallas lo releen en ese momento (`installs`), sin
+  esperar a la instantánea ni a la descarga. Hasta entonces dicen que no se ha podido comprobar.
+  - `hashes` incompleta, o sin saberlo: su línea en la lista de apps, en la ficha de cada app, en Archivos y en la ficha
+    de cada archivo, detrás de «no hay lista» y de «no comparado con la instalada», y «Protección parcial» en Inicio si
+    el módulo está encendido. Antes de desinstalar una app sale siempre el aviso de seguridad.
+  - `phishing` o `malware`: «Protección parcial» con el nombre de la categoría, si se pidió y filtra. Las de anuncios y
+    rastreadores no cambian el escudo.
+  - Comprobador de enlaces: `list_incomplete:<lista>` o `lists_not_known_whole` entre lo no comprobado, así que
+    «Análisis parcial», nunca «Sin coincidencias»; lo que coincide sigue siendo «Peligro». Lo segundo, que dura solo
+    hasta esa relectura, se dice con el texto general de lo no comprobado.
+  - Una coincidencia vale igual en una lista incompleta, y la marca no cambia ningún resultado guardado: es de la lista,
+    no de la app ni del archivo.
 - Autoridades de certificación vetadas (revisión final I4, `DistrustedCas`, `PlatformChainCheck`): tras la
   validación TLS normal, la cadena que Android validó (`X509TrustManagerExtensions.checkServerTrusted`) más la que
   envió el servidor se rechaza si algún certificado lleva una de las 113 claves públicas (SHA-256 del SPKI) de

@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.files.RealtimeSupport
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
@@ -57,6 +58,12 @@ enum class FilesGap {
      * current one cannot be read): it waits for its read at the current version.
      */
     ANALYZER_UPDATED,
+
+    /** The hash list installed came out incomplete: it may miss something that another version has. */
+    LIST_INCOMPLETE,
+
+    /** Nobody knows whether it did. */
+    LIST_NOT_KNOWN,
 
     /** No full pass is known to have ended in the last 8 days (audit C-4). */
     WEEKLY_OVERDUE,
@@ -199,6 +206,8 @@ data class FilesModuleState(
      * coincidencias» or a declared limit alone. Failure rows are not here: they hold the module on their own.
      */
     val positiveVersions: Set<Int> = emptySet(),
+    /** Whether the list of [hashListAt] came out whole; not read, or its read failed: not known. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
 ) {
     /** The 15-minute check has no run within [CheckAge.PERIODIC_BOUND_MS] (audit C-4, K-3). */
     val periodicOverdue: Boolean get() = CheckAge.overdue(periodicStamp, clock, CheckAge.PERIODIC_BOUND_MS)
@@ -264,7 +273,8 @@ data class FilesModuleState(
      * or gone; it is never acknowledged away. A declared limit alone (`hash_only_format`) does not: the file stays
      * «Análisis parcial», counted in [partial]. A row that would back a positive
      * ([positiveVersions]) of another analyzer version does not either. An analyzer that cannot
-     * say its version ([analyzerVersion] null once read) is not answering, whatever rows exist.
+     * say its version ([analyzerVersion] null once read) is not answering, whatever rows exist. Last, as nothing the
+     * person does changes it, a list that did not come out whole, or that is not known to have.
      */
     private val analysisGap: FilesGap?
         get() =
@@ -274,7 +284,15 @@ data class FilesModuleState(
                 analyzerUnstable || unanswered > 0 || analyzerVersion == null -> FilesGap.ANALYZER_NOT_ANSWERING
                 hashed > 0 || unscanned > 0 || partialFailures > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
                 positiveVersions.any { it != analyzerVersion } -> FilesGap.ANALYZER_UPDATED
-                else -> null
+                else -> wholeGap
+            }
+
+    private val wholeGap: FilesGap?
+        get() =
+            when (hashListWhole) {
+                ListWhole.WHOLE -> null
+                ListWhole.INCOMPLETE -> FilesGap.LIST_INCOMPLETE
+                ListWhole.NOT_KNOWN -> FilesGap.LIST_NOT_KNOWN
             }
 
     /**
@@ -369,6 +387,8 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
         FilesGap.ANALYZER_UPDATED -> R.string.files_gap_analyzer_updated
+        FilesGap.LIST_INCOMPLETE -> R.string.hash_list_incomplete
+        FilesGap.LIST_NOT_KNOWN -> R.string.hash_list_not_known
         FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
         FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
         FilesGap.NOTIFICATIONS_OFF -> R.string.files_gap_notifications_off
@@ -441,6 +461,8 @@ class FilesSources(
      * rows of a removable volume that is not there count neither as positive nor as a gap.
      */
     val volumes: Flow<StorageRootsNow?> = flowOf(null),
+    /** Whether the list of [hashListAt] came out whole, again after every lists switch. */
+    val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 )
 
 /**
@@ -506,11 +528,14 @@ fun filesModule(
         }
         launch {
             // A list that cannot be read is not installed (fail-safe), retried with backoff.
-            sources.hashListAt
+            combine(sources.hashListAt, sources.hashListWhole, ::Pair)
                 .retryWithBackoff { e ->
                     log("files module: hash list unreadable", e)
-                    state.update { it.copy(hashListAt = null, hashListRead = true) }
-                }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
+                    val none = ListWhole.NOT_KNOWN
+                    state.update { it.copy(hashListAt = null, hashListWhole = none, hashListRead = true) }
+                }.collect { (at, whole) ->
+                    state.update { it.copy(hashListAt = at, hashListWhole = whole, hashListRead = true) }
+                }
         }
         launch {
             // A version that cannot be read is unknown (fail-safe), retried with backoff.

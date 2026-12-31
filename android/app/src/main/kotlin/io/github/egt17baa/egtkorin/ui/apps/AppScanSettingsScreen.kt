@@ -66,6 +66,7 @@ private fun AppScanLimits() {
         listOf(
             R.string.apps_limits_new_app,
             R.string.apps_limits_trackers,
+            R.string.apps_limits_list,
             R.string.apps_limits_alerts,
             R.string.apps_limits_watching,
             R.string.apps_limits_not_alerted,

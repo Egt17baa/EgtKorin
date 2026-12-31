@@ -51,6 +51,7 @@ class HomeViewModelTest {
         listsChanged,
         installed,
         { now },
+        listsIncomplete = { emptySet() },
         appScan =
             AppScanAccess(
                 sources = apps.sources(),

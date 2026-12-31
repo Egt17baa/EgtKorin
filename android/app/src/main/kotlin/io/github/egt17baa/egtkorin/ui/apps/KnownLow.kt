@@ -17,10 +17,10 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 /**
  * Whether the risk of the app of [state] is known to be low now, the one case in which removing it needs no warning:
  * the scanner is on, so its rows are kept up to date; the row says low on a complete analysis, compared with the
- * malware list installed now and not out of date; every fact was read live; a known store installed it or it came
- * with the phone (of any other, a low level says too little); it is known that nothing says that it can be used to
- * watch ([noLevel]); the app is still the one analysed; and scoring those facts again gives what the row says.
- * Anything unread, unknown or changed since makes it false. The view model keeps the answer in
+ * malware list installed now, which came out whole and is not out of date; every fact was read live; a known store
+ * installed it or it came with the phone (of any other, a low level says too little); it is known that nothing says
+ * that it can be used to watch ([noLevel]); the app is still the one analysed; and scoring those facts again gives
+ * what the row says. Anything unread, unknown or changed since makes it false. The view model keeps the answer in
  * [AppDetailState.knownLow].
  */
 internal fun knownLow(state: AppDetailState): Boolean {

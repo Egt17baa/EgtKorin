@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.CoroutineDispatcher
@@ -60,6 +61,7 @@ class AppsListGapTest {
     private fun state(
         row: AppScanResultEntity,
         installed: Long?,
+        whole: ListWhole = ListWhole.WHOLE,
     ) = AppDetailState(
         packageName = pkg,
         loaded = true,
@@ -68,6 +70,7 @@ class AppsListGapTest {
         nowMs = LIST_AT * 1000,
         hashListAt = installed,
         hashListRead = true,
+        hashListWhole = whole,
     )
 
     @Test
@@ -111,6 +114,7 @@ class AppsListGapTest {
         rows: Flow<List<AppScanResultEntity>>,
         installed: Flow<Long?>,
         dispatcher: CoroutineDispatcher,
+        whole: Flow<ListWhole> = flowOf(ListWhole.WHOLE),
     ) = AppListViewModel(
         flowOf(Settings(appScanEnabled = true)),
         rows,
@@ -118,6 +122,7 @@ class AppsListGapTest {
         dispatcher,
         hashListAt = installed,
         clock = { LIST_AT * 1000 },
+        hashListWhole = whole,
     )
 
     @Test
@@ -155,6 +160,45 @@ class AppsListGapTest {
             model.close()
         }
 
+    private val marks =
+        mapOf(
+            ListWhole.WHOLE to null,
+            ListWhole.INCOMPLETE to R.string.hash_list_incomplete,
+            ListWhole.NOT_KNOWN to R.string.hash_list_not_known,
+        )
+
+    /** A list that did not come out whole, or nobody knows: under the level, which stays, and after the other two. */
+    @Test
+    fun the_details_say_that_the_list_came_out_incomplete() {
+        assertEquals(ListWhole.entries.toSet(), marks.keys)
+        var shown by mutableStateOf(state(scanRow(pkg), LIST_AT))
+        rule.setContent { AuroraTheme { AppDetailScreen(shown, pkg) } }
+        for ((whole, said) in marks) {
+            shown = state(scanRow(pkg), LIST_AT, whole)
+            for (text in marks.values.filterNotNull()) assertEquals("$whole", if (text == said) 1 else 0, count(text))
+            assertEquals(1, count(verdictTitle(appRow(scanRow(pkg), null))))
+            assertEquals(AppsListGap.NO_HASH_LIST, state(scanRow(pkg), null, whole).listGap)
+            assertEquals(AppsListGap.NOT_REMATCHED, state(scanRow(pkg), LIST_AT + 1, whole).listGap)
+            assertNull(state(scanRow(pkg, AppVerdict.KNOWN_MALWARE), LIST_AT, whole).listGap)
+        }
+    }
+
+    @Test
+    fun the_list_of_apps_says_once_above_that_the_list_came_out_incomplete() =
+        runTest {
+            val whole = MutableStateFlow(ListWhole.WHOLE)
+            val rows = MutableStateFlow(listOf(scanRow("com.example.a"), scanRow("com.example.b")))
+            val model = listModel(rows, flowOf(LIST_AT), UnconfinedTestDispatcher(testScheduler), whole)
+            var shown by mutableStateOf(model.state.value)
+            rule.setContent { AuroraTheme { AppListScreen(shown) } }
+            for ((now, said) in marks) {
+                whole.value = now
+                shown = model.state.value
+                for (text in marks.values.filterNotNull()) assertEquals("$now", if (text == said) 1 else 0, count(text))
+            }
+            model.close()
+        }
+
     @Test
     fun the_details_follow_the_installed_list_and_say_nothing_before_it_is_read() =
         runTest {
@@ -174,6 +218,7 @@ class AppsListGapTest {
                         scan = { _, _ -> 0 },
                         clock = { LIST_AT * 1000 },
                         hashListAt = installed,
+                        hashListWhole = flowOf(ListWhole.WHOLE),
                     ),
                     UnconfinedTestDispatcher(testScheduler),
                 )

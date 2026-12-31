@@ -510,13 +510,13 @@ class CheckViewModelTest {
         File(dir, "manifest.json").writeText(
             """{"lists":[{"kind":"phishing","file":"phishing.kfl","sources":[{"name":"CERT Polska"}]}]}""",
         )
-        return ActiveLists(at, mapOf("phishing" to phishing))
+        return ActiveLists(at, mapOf("phishing" to phishing), incomplete = emptySet())
     }
 }
 
 /** [outcome] from lists of now: current by the phone's clock, so it does not age while a test looks at it. */
 internal fun doneNow(outcome: CheckOutcome): CheckResult.Done =
-    CheckResult.Done(outcome, ActiveLists(System.currentTimeMillis() / 1000, emptyMap()))
+    CheckResult.Done(outcome, ActiveLists(System.currentTimeMillis() / 1000, emptyMap(), incomplete = emptySet()))
 
 /** The view model's doubles: every call recorded, in order. */
 internal class CheckFakes {

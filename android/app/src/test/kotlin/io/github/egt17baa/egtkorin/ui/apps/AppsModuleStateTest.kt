@@ -8,8 +8,14 @@ import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.home.AppsGap
+import io.github.egt17baa.egtkorin.ui.home.EngineStatus
+import io.github.egt17baa.egtkorin.ui.home.HomeState
+import io.github.egt17baa.egtkorin.ui.home.Shield
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -122,6 +128,49 @@ class AppsModuleStateTest {
         }
 
     @Test
+    fun incomplete_goes_after_no_list_and_not_compared_and_before_notifications() {
+        val gaps =
+            mapOf(
+                ListWhole.INCOMPLETE to (AppsListGap.LIST_INCOMPLETE to AppsGap.LIST_INCOMPLETE),
+                ListWhole.NOT_KNOWN to (AppsListGap.LIST_NOT_KNOWN to AppsGap.LIST_NOT_KNOWN),
+            )
+        for ((whole, said) in gaps) {
+            val apps = PROTECTING.copy(hashListWhole = whole, notificationsAllowed = false)
+            assertEquals(said.first, apps.listGap)
+            assertFalse(apps.copy(notificationsAllowed = true).protects)
+            assertEquals(said.second, partial(apps))
+            assertEquals(AppsGap.NO_HASH_LIST, partial(apps.copy(hashListAt = null)))
+            assertEquals(AppsGap.NOT_REMATCHED, partial(apps.copy(rowListTimes = setOf(LIST_AT - 1))))
+            assertEquals(AppsGap.SOME_UNSCANNED, partial(apps.copy(failed = 1)))
+        }
+    }
+
+    private fun partial(apps: AppsModuleState): AppsGap? =
+        (
+            HomeState(
+                engine = EngineStatus.Ready("1"),
+                checking = false,
+                filter = FilterState.Active(emptySet()),
+                apps = apps,
+            ).shield as Shield.Partial
+        ).apps
+
+    /** The mark is read with the date, and neither says anything before both are. */
+    @Test
+    fun the_mark_follows_the_installed_list() =
+        runTest {
+            val seen = follow()
+            assertTrue(seen.last().protects)
+            for (whole in listOf(ListWhole.INCOMPLETE, ListWhole.NOT_KNOWN)) {
+                fake.hashListWhole.value = whole
+                runCurrent()
+                assertEquals(whole, seen.last().hashListWhole)
+                assertFalse(seen.last().protects)
+            }
+            assertTrue("never a gap for a moment", seen.none { it.hashListRead && it.hashListAt == null })
+        }
+
+    @Test
     fun rows_and_trust_failures_are_contained_too() =
         runTest {
             var reads = 0
@@ -141,6 +190,7 @@ class AppsModuleStateTest {
                         fullRunning = it.fullRunning,
                         root = it.root,
                         hashListAt = it.hashListAt,
+                        hashListWhole = it.hashListWhole,
                         canPost = it.canPost,
                     )
                 }

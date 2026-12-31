@@ -68,6 +68,8 @@ internal fun listGapText(gap: AppsListGap): Int =
     when (gap) {
         AppsListGap.NO_HASH_LIST -> R.string.apps_shield_no_hash_list
         AppsListGap.NOT_REMATCHED -> R.string.apps_shield_not_rematched
+        AppsListGap.LIST_INCOMPLETE -> R.string.hash_list_incomplete
+        AppsListGap.LIST_NOT_KNOWN -> R.string.hash_list_not_known
     }
 
 /** The root banner's text, or null with no signal: nothing is ever said about a phone with no hint. */

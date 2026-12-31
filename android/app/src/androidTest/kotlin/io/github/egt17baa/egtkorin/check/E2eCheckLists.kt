@@ -164,7 +164,7 @@ internal class E2eBigLists(
                 list.getString("kind") to file
             }
         val at = Instant.parse(manifest.getString("generated_at")).epochSecond
-        return ActiveLists(at, files, files.keys, emptySet())
+        return ActiveLists(at, files, files.keys, emptySet(), incomplete = emptySet())
     }
 
     fun delete() {

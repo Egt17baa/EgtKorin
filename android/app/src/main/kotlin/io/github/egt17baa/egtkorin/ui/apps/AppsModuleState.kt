@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.apps.notAnalysed
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
@@ -25,8 +26,11 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Why the app scanner's rows are not known to be compared with the list of now (review S-I2). */
-enum class AppsListGap { NO_HASH_LIST, NOT_REMATCHED }
+/**
+ * Why the app scanner's rows are not known to be compared with the list of now (review S-I2), or that list may miss
+ * something: it came out incomplete, or nobody knows whether it did.
+ */
+enum class AppsListGap { NO_HASH_LIST, NOT_REMATCHED, LIST_INCOMPLETE, LIST_NOT_KNOWN }
 
 /** Where the app scanner stands, as the Apps tab, the home button and the module settings show it (decisions D1). */
 enum class AppScanPhase { OFF, PAUSED, RUNNING, PENDING, DONE }
@@ -73,6 +77,8 @@ data class AppsModuleState(
      * (review S-m2): meanwhile the shield is still checking, nothing is claimed and no «no hash list» is said.
      */
     val hashListRead: Boolean = true,
+    /** Whether the list of [hashListAt] came out whole; not read, or its read failed: not known. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
 ) {
     /** On, with the hash list not read yet: [HomeState] waits for it (review S-m2). */
     val listPending: Boolean get() = enabled && !hashListRead && !unreadable
@@ -100,21 +106,38 @@ data class AppsModuleState(
 
     /**
      * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed
-     * now ([AppsListGap.NOT_REMATCHED]): no app is known to be compared with the list of now.
+     * now ([AppsListGap.NOT_REMATCHED]): no app is known to be compared with the list of now. Then, that list did not
+     * come out whole, or it is not known.
      */
     val listGap: AppsListGap?
-        get() = listGap(hashListAt, rowListTimes)
+        get() = listGap(hashListAt, rowListTimes, hashListWhole)
 }
 
-/** The gap of rows compared with the lists of [rowListTimes] while the one installed now is of [hashListAt]. */
+/**
+ * The gap of rows compared with the lists of [rowListTimes] while the one installed now is of [hashListAt] and came
+ * out [whole] or not.
+ */
 internal fun listGap(
     hashListAt: Long?,
     rowListTimes: Set<Long?>,
+    whole: ListWhole,
 ): AppsListGap? =
     when {
-        hashListAt == null -> AppsListGap.NO_HASH_LIST
-        rowListTimes.any { it != hashListAt } -> AppsListGap.NOT_REMATCHED
-        else -> null
+        hashListAt == null -> {
+            AppsListGap.NO_HASH_LIST
+        }
+
+        rowListTimes.any { it != hashListAt } -> {
+            AppsListGap.NOT_REMATCHED
+        }
+
+        else -> {
+            when (whole) {
+                ListWhole.WHOLE -> null
+                ListWhole.INCOMPLETE -> AppsListGap.LIST_INCOMPLETE
+                ListWhole.NOT_KNOWN -> AppsListGap.LIST_NOT_KNOWN
+            }
+        }
     }
 
 /** The lists that [rows] were compared with; a FAILED row was with none, and its own text says so. */
@@ -136,6 +159,8 @@ class AppsSources(
     val canPost: () -> Boolean,
     /** `generated_at` of the verified `hashes` list installed now, again after every lists switch; null: none. */
     val hashListAt: Flow<Long?> = flowOf(null),
+    /** Whether that list came out whole, again after every lists switch. */
+    val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 )
 
 /**
@@ -176,11 +201,14 @@ fun appsModule(
         }
         launch {
             // A list that cannot be read is no list (fail-safe), retried with backoff.
-            sources.hashListAt
+            combine(sources.hashListAt, sources.hashListWhole, ::Pair)
                 .retryWithBackoff { e ->
                     log("apps module: hash list unreadable", e)
-                    state.update { it.copy(hashListAt = null, hashListRead = true) }
-                }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
+                    val none = ListWhole.NOT_KNOWN
+                    state.update { it.copy(hashListAt = null, hashListWhole = none, hashListRead = true) }
+                }.collect { (at, whole) ->
+                    state.update { it.copy(hashListAt = at, hashListWhole = whole, hashListRead = true) }
+                }
         }
         launch {
             sources.progress

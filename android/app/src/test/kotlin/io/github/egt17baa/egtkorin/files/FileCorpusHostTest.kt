@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.files.FILES_CHECKED
@@ -209,6 +210,7 @@ class FileCorpusHostTest {
             fullRunning = MutableStateFlow(false),
             analyzerUnstable = MutableStateFlow(false),
             hashListAt = MutableStateFlow(1_700_000_000),
+            hashListWhole = MutableStateFlow(ListWhole.WHOLE),
             canPost = { true },
             periodicLast = MutableStateFlow(FILES_CHECKED),
             clock = MutableStateFlow(FILES_NOW),

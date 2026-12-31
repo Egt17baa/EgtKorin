@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
@@ -85,6 +86,7 @@ internal val FILES_PROTECTING =
         periodicStamp = FILES_CHECKED,
         clock = FILES_NOW,
         analyzerVersion = 1,
+        hashListWhole = ListWhole.WHOLE,
     )
 
 /** A cursor whose first and last passes were complete, just now. */
@@ -102,10 +104,12 @@ internal fun homeShield(files: FilesModuleState): Shield =
         files = files,
         listsInstalledAtUnix = 1_700_000_000,
         listsLoadedAtUnix = 1_700_000_000,
+        listsIncomplete = emptySet(),
         nowMs = 1_700_000_000_000,
     ).shield
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // One test per rule of what the module says, over the same sources.
 class FilesModuleStateTest {
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private val access = MutableStateFlow<Boolean?>(true)
@@ -115,6 +119,7 @@ class FilesModuleStateTest {
     private val watch = MutableStateFlow(WatchMode.REALTIME)
     private val reason = MutableStateFlow<String?>(null)
     private val hashList = MutableStateFlow<Long?>(1_700_000_000)
+    private val whole = MutableStateFlow(ListWhole.WHOLE)
     private val unstable = MutableStateFlow(false)
     private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val log = RecordingLog()
@@ -145,6 +150,7 @@ class FilesModuleStateTest {
         fullRunning = MutableStateFlow(false),
         analyzerUnstable = unstable,
         hashListAt = hashListFlow,
+        hashListWhole = whole,
         canPost = { canPost },
         periodicLast = MutableStateFlow(FILES_CHECKED),
         clock = clock,
@@ -202,6 +208,37 @@ class FilesModuleStateTest {
             assertEquals(Shield.Partial(emptySet(), emptySet(), filesGap = gap), homeShield(files))
         }
     }
+
+    @Test
+    fun incomplete_goes_after_no_list_and_not_compared_and_before_notifications() {
+        val gaps =
+            mapOf(
+                ListWhole.INCOMPLETE to FilesGap.LIST_INCOMPLETE,
+                ListWhole.NOT_KNOWN to FilesGap.LIST_NOT_KNOWN,
+            )
+        for ((mark, gap) in gaps) {
+            val files = FILES_PROTECTING.copy(hashListWhole = mark, notificationsAllowed = false)
+            assertEquals(gap, files.gap)
+            assertFalse(files.copy(notificationsAllowed = true).protects)
+            assertFalse("nor «no match» on its card", files.copy(notificationsAllowed = true).fullNoMatchShown)
+            assertEquals(FilesGap.NO_HASH_LIST, files.copy(hashListAt = null).gap)
+            assertEquals(FilesGap.NOT_REMATCHED, files.copy(rowListTimes = setOf(1_600_000_000)).gap)
+            assertEquals(FilesGap.SOME_UNANALYSED, files.copy(unscanned = 1).gap)
+        }
+    }
+
+    @Test
+    fun the_mark_follows_the_installed_list() =
+        runTest {
+            val seen = follow()
+            assertTrue(seen.last().protects)
+            for (mark in listOf(ListWhole.INCOMPLETE, ListWhole.NOT_KNOWN)) {
+                whole.value = mark
+                runCurrent()
+                assertEquals(mark, seen.last().hashListWhole)
+                assertFalse(seen.last().protects)
+            }
+        }
 
     /**
      * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» line is shown: the list is

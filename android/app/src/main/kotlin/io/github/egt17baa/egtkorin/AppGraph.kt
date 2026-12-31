@@ -102,14 +102,17 @@ import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.FileListsStore
+import io.github.egt17baa.egtkorin.lists.HASHES_KIND
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.HttpsListsDownloader
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashesFile
 import io.github.egt17baa.egtkorin.lists.hashesListAt
+import io.github.egt17baa.egtkorin.lists.wholeness
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -507,6 +510,9 @@ class AppGraph(
     /** `generated_at` of the verified `hashes` list installed now, read again after every lists switch (S-I2). */
     fun hashListAt(): Flow<Long?> = listsUpdater.installs.map { hashesListAt() }
 
+    /** Whether that list came out whole, read again after every lists switch. */
+    fun hashListWhole(): Flow<ListWhole> = listsUpdater.installs.map { listsStore.active().wholeness(HASHES_KIND) }
+
     /**
      * The sources the installed hash list's signed manifest names, read again at each install (Task 23b): what a
      * known match names. Collect it off the main thread (it reads a file).
@@ -738,6 +744,7 @@ class AppGraph(
             analyzerVersion = analyzerVersionNow(),
             // Read again every minute, so a card taken out or put back is seen.
             volumes = clockTicks.map { storageRootsNow() }.flowOn(Dispatchers.Default),
+            hashListWhole = hashListWhole(),
         )
 
     /** The primary shared storage and the volumes mounted now. */

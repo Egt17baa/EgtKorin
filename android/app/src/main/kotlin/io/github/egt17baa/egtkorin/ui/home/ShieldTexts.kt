@@ -129,6 +129,12 @@ private fun partialDetails(
     listOfNotNull(
         shield.disabled.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_disabled, names(it)) },
         shield.notReady.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.shield_detail_not_ready, names(it)) },
+        shield.incomplete
+            .takeIf { it.isNotEmpty() }
+            ?.let { stringResource(R.string.shield_lists_incomplete, names(it)) },
+        shield.notKnownWhole
+            .takeIf { it.isNotEmpty() }
+            ?.let { stringResource(R.string.shield_lists_not_known, names(it)) },
         shield.apps?.let { stringResource(appsGapText(it)) },
         shield.filesGap?.let { stringResource(filesGapText(it)) },
         shield.lists?.let {
@@ -140,7 +146,8 @@ private fun partialDetails(
                 },
             )
         },
-    ) + filesIncompleteDetails(shield.filesGap, files)
+        // Apps and files say the same of the hash list: once.
+    ).distinct() + filesIncompleteDetails(shield.filesGap, files)
 
 /**
  * Task 20: a pass that did not go through everything never sets the first full scan as done; the shield says why, so
@@ -165,6 +172,8 @@ private fun appsGapText(gap: AppsGap): Int =
         AppsGap.SOME_UNSCANNED -> R.string.apps_shield_some_unscanned
         AppsGap.NO_HASH_LIST -> R.string.apps_shield_no_hash_list
         AppsGap.NOT_REMATCHED -> R.string.apps_shield_not_rematched
+        AppsGap.LIST_INCOMPLETE -> R.string.hash_list_incomplete
+        AppsGap.LIST_NOT_KNOWN -> R.string.hash_list_not_known
         AppsGap.NOTIFICATIONS_OFF -> R.string.apps_shield_notifications_off
         AppsGap.NOTIFICATIONS_UNREAD -> R.string.apps_shield_notifications_unread
     }

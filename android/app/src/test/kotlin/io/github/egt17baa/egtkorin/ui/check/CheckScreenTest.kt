@@ -187,6 +187,16 @@ class CheckScreenTest {
         assertNotShown(str(R.string.check_level_no_match))
     }
 
+    @Test
+    fun a_list_that_came_out_incomplete_is_said_with_its_name() {
+        val issues = listOf("list_incomplete:phishing", CheckReportParser.LISTS_NOT_KNOWN)
+        showResult(outcome(CheckLevel.UNCHECKED, complete = false, issues = issues))
+        assertShown(str(R.string.check_partial_heading))
+        assertShown(str(R.string.check_issue_list_incomplete, str(R.string.check_list_label_phishing)))
+        assertShown(str(R.string.check_issue_unknown))
+        assertNotShown(str(R.string.check_level_no_match))
+    }
+
     /** Point 9 (b): with no usable copy (past the 7 days, or none), the kind is still `check_issue_list_missing`. */
     @Test
     fun withheld_kind_without_a_usable_copy_is_still_missing() {

@@ -89,7 +89,8 @@ enum class ListsGap {
  * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
  * so it was never compared with the list (general audit A-I2), or its level is undetermined.
  * [NOTIFICATIONS_OFF]: an app alert cannot be shown; [NOTIFICATIONS_UNREAD]: whether one can is
- * not known (not read yet, or its read failed: review m1).
+ * not known (not read yet, or its read failed: review m1). [LIST_INCOMPLETE]: the hash list came out incomplete;
+ * [LIST_NOT_KNOWN]: nobody knows whether it did.
  */
 enum class AppsGap {
     OFF,
@@ -98,6 +99,8 @@ enum class AppsGap {
     SOME_UNSCANNED,
     NO_HASH_LIST,
     NOT_REMATCHED,
+    LIST_INCOMPLETE,
+    LIST_NOT_KNOWN,
     NOTIFICATIONS_OFF,
     NOTIFICATIONS_UNREAD,
 }
@@ -147,7 +150,8 @@ sealed interface Shield {
      * Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]), or the app
      * scanner does not back the claim yet ([apps]), or the file module, switched on, does not yet ([filesGap]), or the
      * lists are old or of an unknown date ([lists]). [noList] as in [Protected]: said on the shield, never a reason
-     * for the partial shield.
+     * for the partial shield. [incomplete]: of phishing and malware, those that filter with a list that came out
+     * incomplete; [notKnownWhole]: those of which nobody knows whether it did.
      */
     data class Partial(
         val disabled: Set<FilterCategory>,
@@ -156,6 +160,8 @@ sealed interface Shield {
         val filesGap: FilesGap? = null,
         val lists: ListsGap? = null,
         val noList: Set<FilterCategory> = emptySet(),
+        val incomplete: Set<FilterCategory> = emptySet(),
+        val notKnownWhole: Set<FilterCategory> = emptySet(),
     ) : Shield
 
     /** Strict private DNS: Android sends DNS elsewhere and the filter sees nothing. */
@@ -199,6 +205,8 @@ data class HomeState(
      * shield is still checking, never «no se ha podido leer la fecha» for a moment.
      */
     val listsRead: Boolean = true,
+    /** The kinds of the installed lists that came out incomplete (`ActiveLists.incomplete`); null: not known. */
+    val listsIncomplete: Set<String>? = null,
     val nowMs: Long = 0,
     /** Reading the settings failed (logged); retried with backoff, cleared by the next good read. */
     val settingsFailed: Boolean = false,
@@ -305,6 +313,11 @@ data class HomeState(
         val gap = appsGap()
         val filesGap = files.gap
         val lists = listsGap(dangerous)
+        // What filters now with a list of its own: ads and trackers are not safety, the rest is said by itself.
+        val filtering = DANGEROUS - missing - noList
+        val incomplete = filtering.filter { it.name.lowercase() in listsIncomplete.orEmpty() }.toSet()
+        val notKnownWhole = if (listsIncomplete == null) filtering else emptySet()
+        val whole = incomplete.isEmpty() && notKnownWhole.isEmpty()
         return when {
             privateDnsBypass == StrictPrivateDns.YES -> {
                 Shield.PrivateDns
@@ -314,13 +327,14 @@ data class HomeState(
                 Shield.Unknown
             }
 
-            dangerous.isEmpty() && gap == null && filesGap == null && lists == null -> {
+            dangerous.isEmpty() && gap == null && filesGap == null && lists == null && whole -> {
                 Shield.Protected(noList)
             }
 
             else -> {
                 val off = dangerous - settings.categories
-                Shield.Partial(off, dangerous intersect settings.categories, gap, filesGap, lists, noList)
+                val notReady = dangerous intersect settings.categories
+                Shield.Partial(off, notReady, gap, filesGap, lists, noList, incomplete, notKnownWhole)
             }
         }
     }
@@ -354,6 +368,8 @@ data class HomeState(
             apps.failed > 0 -> AppsGap.SOME_UNSCANNED
             apps.listGap == AppsListGap.NO_HASH_LIST -> AppsGap.NO_HASH_LIST
             apps.listGap == AppsListGap.NOT_REMATCHED -> AppsGap.NOT_REMATCHED
+            apps.listGap == AppsListGap.LIST_INCOMPLETE -> AppsGap.LIST_INCOMPLETE
+            apps.listGap == AppsListGap.LIST_NOT_KNOWN -> AppsGap.LIST_NOT_KNOWN
             apps.notificationsAllowed == false -> AppsGap.NOTIFICATIONS_OFF
             else -> AppsGap.NOTIFICATIONS_UNREAD
         }

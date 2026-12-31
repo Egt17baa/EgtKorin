@@ -30,6 +30,7 @@ class ModuleLimitSentences(
     val quarantineOtherApp: String,
     val appsTitle: String,
     val trackers: String,
+    val malwareList: String,
     val alerts: String,
     val watching: String,
     val notAlerted: String,
@@ -50,6 +51,9 @@ private val SPANISH =
                 "mientras EgtKorin lo mueve o lo restaura puede perderse.",
         appsTitle = "Lo que el antivirus de apps no cubre",
         trackers = "EgtKorin solo reconoce los rastreadores de su lista.",
+        malwareList =
+            "La lista de malware conocido no lo tiene todo, y en una versión pueden faltar entradas que " +
+                "otra sí tenía. Que una app no coincida no garantiza nada sobre ella.",
         alerts =
             "Un aviso puede no llegarte o desaparecer: abre EgtKorin de vez en cuando y mira el estado y la lista " +
                 "de apps.",
@@ -84,6 +88,9 @@ private val ENGLISH =
                 "while EgtKorin moves or restores it may be lost.",
         appsTitle = "What the app antivirus does not cover",
         trackers = "EgtKorin only recognises the trackers in its list.",
+        malwareList =
+            "The known-malware list does not have everything, and one version may lack entries that " +
+                "another one had. An app not matching guarantees nothing about it.",
         alerts =
             "An alert may not reach you or may disappear: open EgtKorin from time to time and look at the status " +
                 "and the app list.",
@@ -135,6 +142,7 @@ abstract class ModuleLimitSentencesTest(
     fun the_app_antivirus_says_what_may_not_reach_you_and_what_it_may_not_know() {
         rule.setContent { AuroraTheme { AppScanSettingsScreen(AppScanSettingsState()) } }
         rule.assertWhole(say.appsTitle)
+        rule.assertWhole(say.malwareList)
         rule.assertWhole(say.alerts)
         rule.assertWhole(say.watching)
         rule.assertWhole(say.notAlerted)
@@ -142,6 +150,7 @@ abstract class ModuleLimitSentencesTest(
         rule.assertWhole(say.correction)
         rule.assertReadNext(
             say.trackers,
+            say.malwareList,
             say.alerts,
             say.watching,
             say.notAlerted,

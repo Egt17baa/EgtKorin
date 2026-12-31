@@ -43,6 +43,11 @@
 >
 > Las conclusiones del dictamen no cambian.
 
+> **Nota de cambio (2026-12-31).** Se añade un texto al Anexo A: `check_issue_list_incomplete`, entre lo no comprobado,
+> cuando una de las listas usadas salió con bastante menos de lo habitual y así se publicó.
+>
+> Las conclusiones del dictamen no cambian.
+
 ## 1. Conclusión
 
 1. **Los textos del Anexo A pueden publicarse tal como están**, con las condiciones del §9. Describen lo que hace
@@ -503,6 +508,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `check_issue_list_missing` | Falta la lista de %1$s: esa parte no se ha comprobado. | The %1$s list is missing: that part has not been checked. |
 | `check_issue_list_unreadable` | La lista de %1$s no se ha podido leer: esa parte no se ha comprobado. | The %1$s list could not be read: that part has not been checked. |
 | `check_issue_list_kept` | La última publicación de listas no incluye la de %1$s: esa parte se ha comprobado con la copia anterior que tenía este móvil, que puede no estar al día. | The latest list publication does not include the %1$s list: that part was checked against the previous copy on this phone, which may not be up to date. |
+| `check_issue_list_incomplete` | La lista de %1$s salió incompleta: esa parte se ha comprobado solo con lo que trae. | The %1$s list was published incomplete: that part was checked only with what it contains. |
 | `check_list_label_phishing` | phishing | phishing |
 | `check_list_label_malware` | malware | malware |
 | `check_list_label_shorteners` | acortadores de enlaces | link shorteners |

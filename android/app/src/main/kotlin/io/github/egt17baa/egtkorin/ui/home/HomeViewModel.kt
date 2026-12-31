@@ -54,6 +54,8 @@ class HomeSources(
     val appScan: AppScanAccess,
     /** The file antimalware: its state ([filesModule]) and its controls (off and empty by default). */
     val files: FilesAccess = FilesAccess(),
+    /** The kinds of the installed lists that came out incomplete (`ActiveLists.incomplete`); null: not known. */
+    val listsIncomplete: () -> Set<String>? = { null },
 )
 
 /**
@@ -101,8 +103,14 @@ class HomeViewModel(
             // Read once at start, then after every update attempt and every refresh (the screen coming back).
             merge(sources.listsChanged, refreshes).collect {
                 val installed = readInstalled(sources.listsInstalledAtUnix, log)
+                val incomplete = readInstalled(sources.listsIncomplete, log)
                 mutableState.update {
-                    it.copy(listsInstalledAtUnix = installed, listsRead = true, nowMs = sources.clock())
+                    it.copy(
+                        listsInstalledAtUnix = installed,
+                        listsIncomplete = incomplete,
+                        listsRead = true,
+                        nowMs = sources.clock(),
+                    )
                 }
             }
         }
@@ -317,17 +325,17 @@ private fun engineStatus(
 /** How often the clock is read again while the home screen is visible (review S-m3). */
 private const val CLOCK_TICK_MS = 60_000L
 
-/** The installed lists' date; a failed disk read is logged and means "unknown". */
+/** What [read] says of the installed lists (their date); a failed disk read is logged and means "unknown". */
 @Suppress("TooGenericExceptionCaught")
-private fun readInstalled(
-    read: () -> Long?,
+private fun <T> readInstalled(
+    read: () -> T?,
     log: (String, Throwable?) -> Unit,
-): Long? =
+): T? =
     try {
         read()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        log("lists date unreadable", e)
+        log("installed lists unreadable", e)
         null
     }

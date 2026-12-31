@@ -69,6 +69,11 @@ class AppScanSettingsScreenTest {
         rule.onNodeWithText(title).assertExists()
         rule
             .onNodeWithText(
+                "La lista de malware conocido no lo tiene todo, y en una versión pueden faltar entradas que otra sí " +
+                    "tenía. Que una app no coincida no garantiza nada sobre ella.",
+            ).assertExists()
+        rule
+            .onNodeWithText(
                 "Con el filtro o la vigilancia de Descargas en tiempo real en marcha, EgtKorin suele " +
                     "enterarse al momento de una app nueva, aunque no siempre. Si no se entera, la revisa cuando " +
                     "abres EgtKorin o en la revisión de apps de cada 15 minutos, que Android puede retrasar. " +

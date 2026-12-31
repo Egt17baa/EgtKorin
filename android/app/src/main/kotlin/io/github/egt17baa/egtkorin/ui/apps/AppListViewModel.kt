@@ -14,6 +14,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
@@ -130,10 +131,15 @@ data class AppListState(
     val nowMs: Long = 0,
     /** The `hashesListAtUnix` of the rows not FAILED: the lists they were compared with. */
     val rowListTimes: Set<Long?> = emptySet(),
+    /** Whether the hash list installed now came out whole. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
 ) {
-    /** There is no hash list, or some row was compared with another one than the installed: said once, above. */
+    /**
+     * There is no hash list, some row was compared with another one than the installed, or that one did not come out
+     * whole, as far as it is known: said once, above.
+     */
     val listGap: AppsListGap?
-        get() = if (main.isEmpty() && system.isEmpty()) null else listGap(hashListAt, rowListTimes)
+        get() = if (main.isEmpty() && system.isEmpty()) null else listGap(hashListAt, rowListTimes, hashListWhole)
 
     /** There is some stored row and the installed hash list is old, or dated after the clock: said once, above. */
     val listsOld: Boolean
@@ -159,6 +165,8 @@ class AppListViewModel(
     hashListAt: Flow<Long?> = flowOf(null),
     /** Wall clock (ms) for its age. */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether that list came out whole; a failure: not known. */
+    hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("app list failed", e) })
@@ -169,11 +177,13 @@ class AppListViewModel(
     init {
         scope.launch {
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
-            combine(settings, rows, trust, listAt) { s, r, t, at -> read(s, r, t, at) }
-                .retryWithBackoff { e ->
-                    log("app list unreadable", e)
-                    mutableState.update { it.copy(loaded = true, unreadable = true) }
-                }.collect { mutableState.value = it }
+            val wholes = hashListWhole.unknownWhileFailing(log, "hash list")
+            combine(settings, rows, trust, listAt, wholes) { s, r, t, at, whole ->
+                read(s, r, t, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
+            }.retryWithBackoff { e ->
+                log("app list unreadable", e)
+                mutableState.update { it.copy(loaded = true, unreadable = true) }
+            }.collect { mutableState.value = it }
         }
     }
 
@@ -209,8 +219,12 @@ class AppListViewModel(
             rows: () -> Flow<List<AppScanResultEntity>>,
             trust: () -> Flow<List<TrustedAppEntity>>,
             hashListAt: () -> Flow<Long?>,
+            hashListWhole: () -> Flow<ListWhole>,
         ): ViewModelProvider.Factory {
-            val create = { AppListViewModel(settings(), rows(), trust(), hashListAt = hashListAt()) }
+            val create = {
+                val (at, whole) = hashListAt() to hashListWhole()
+                AppListViewModel(settings(), rows(), trust(), hashListAt = at, hashListWhole = whole)
+            }
             return viewModelFactory { initializer { create() } }
         }
     }

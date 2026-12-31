@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
@@ -495,6 +496,7 @@ class FullScanRunnerTest {
                                 .toList(),
                         ),
                     hashListAt = flowOf(LIST_AT),
+                    hashListWhole = flowOf(ListWhole.WHOLE),
                     analyzerVersion = flowOf(version),
                     canPost = { true },
                     clock = flowOf(null),

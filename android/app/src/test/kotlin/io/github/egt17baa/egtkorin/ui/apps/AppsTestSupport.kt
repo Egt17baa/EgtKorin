@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,6 +99,7 @@ internal class FakeAppsSources(
     val fullRunning = MutableStateFlow(false)
     val root = MutableStateFlow<Set<RootSignal>>(emptySet())
     val hashListAt = MutableStateFlow<Long?>(LIST_AT)
+    val hashListWhole = MutableStateFlow(ListWhole.WHOLE)
 
     @Volatile var canPost = true
     var canPostCalls = 0
@@ -119,6 +121,7 @@ internal class FakeAppsSources(
         fullRunning = fullRunningFlow,
         root = rootFlow,
         hashListAt = hashListFlow,
+        hashListWhole = hashListWhole,
         canPost = {
             canPostCalls++
             canPostError?.let { throw it }
@@ -132,4 +135,10 @@ internal const val LIST_AT = 1_700_000_000L
 
 /** A module that protects: on, first scan done, nothing found, a verified hash list installed. */
 internal val PROTECTING =
-    AppsModuleState(enabled = true, initialDone = true, hashListAt = LIST_AT, notificationsAllowed = true)
+    AppsModuleState(
+        enabled = true,
+        initialDone = true,
+        hashListAt = LIST_AT,
+        notificationsAllowed = true,
+        hashListWhole = ListWhole.WHOLE,
+    )

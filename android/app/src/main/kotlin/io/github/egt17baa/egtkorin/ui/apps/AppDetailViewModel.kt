@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +75,8 @@ class AppDetailSources(
      * names (Task 23b, M-4); reads a file, never on the main thread; a failure is none known.
      */
     val knownMatchSources: () -> HashSources = { HashSources() },
+    /** Whether the hash list installed now came out whole; a failure: not known. */
+    val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 )
 
 /** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
@@ -144,6 +148,8 @@ data class AppDetailState(
     val hashListAt: Long? = null,
     /** [hashListAt] has been read, or its read failed: before that nothing is said of it. */
     val hashListRead: Boolean = false,
+    /** Whether that list came out whole. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
     /** What Android says of the app now, read with [capabilities]; null: not read yet, being read again, or gone. */
     val facts: AppFacts? = null,
     /**
@@ -165,14 +171,15 @@ data class AppDetailState(
                 ListsAge.isStale(row.hashesListAtUnix, nowMs)
 
     /**
-     * There is no hash list, or the app was compared with another one than the installed: one line under the level,
-     * which stays. Never on a known match or a failed analysis, nor beside the text that there was no list.
+     * There is no hash list, the app was compared with another one than the installed, or that one did not come out
+     * whole, as far as it is known: one line under the level, which stays. Never on a known match or a failed
+     * analysis, nor beside the text that there was no list.
      */
     val listGap: AppsListGap?
         get() {
             val level = row?.takeIf { hashListRead && !known && it.status != ScanStatus.FAILED } ?: return null
             val said = hashListAt == null && level.failure == ScanFailure.NO_HASH_LIST
-            return if (said) null else listGap(hashListAt, setOf(level.hashesListAtUnix))
+            return if (said) null else listGap(hashListAt, setOf(level.hashesListAtUnix), hashListWhole)
         }
 
     /** A failed analysis is not rated, whatever verdict was stored before (decisions D11). */
@@ -271,9 +278,12 @@ class AppDetailViewModel(
             scope.launch {
                 launch { readExtras(packageName, read, trackers = true) }
                 launch {
-                    sources.hashListAt.unknownWhileFailing(log, "hash list").collect { at ->
-                        update(packageName) { it.copy(hashListAt = at, hashListRead = true) }
-                    }
+                    val wholes = sources.hashListWhole.unknownWhileFailing(log, "hash list")
+                    combine(sources.hashListAt.unknownWhileFailing(log, "hash list"), wholes, ::Pair)
+                        .collect { (at, whole) ->
+                            val now = whole ?: ListWhole.NOT_KNOWN
+                            update(packageName) { it.copy(hashListAt = at, hashListWhole = now, hashListRead = true) }
+                        }
                 }
                 combine(sources.row(packageName), sources.trust, sources.settings) { row, trust, settings ->
                     Triple(row, trust.firstOrNull { it.packageName == packageName }, settings.appScanEnabled)

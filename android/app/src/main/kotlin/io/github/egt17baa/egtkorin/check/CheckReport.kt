@@ -150,6 +150,12 @@ object CheckReportParser {
     /** Kotlin's own issue: the lists the check used are not [ListsAgeState.CURRENT] now. */
     const val LISTS_OLD = "lists_old"
 
+    /** Kotlin's own issue, before its kind: that list came out incomplete, and the check used what it has. */
+    const val LIST_INCOMPLETE = "list_incomplete:"
+
+    /** Kotlin's own issue: whether the lists of the check came out incomplete is not known. */
+    const val LISTS_NOT_KNOWN = "lists_not_known_whole"
+
     /** The known note of amendment 66: the installed manifest names no `malware` list. */
     const val NO_LIST_MALWARE = "no_list:malware"
 

@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -71,6 +74,81 @@ class FilesNotRematchedScreenTest {
         rule.waitForIdle()
         assertEquals(0, count(notRematched))
         assertEquals(0, count(noList))
+    }
+
+    private fun wholenessTexts(): Map<ListWhole, String?> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return mapOf(
+            ListWhole.WHOLE to null,
+            ListWhole.INCOMPLETE to context.getString(R.string.hash_list_incomplete),
+            ListWhole.NOT_KNOWN to context.getString(R.string.hash_list_not_known),
+        )
+    }
+
+    /** A list that did not come out whole, or nobody knows: once above the list, and on each sheet it concerns. */
+    @Test
+    fun an_incomplete_list_is_said_above_the_list_and_on_the_sheet() {
+        val plain = storedRow("/sdcard/Download/a.pdf")
+        val threat = storedRow("/sdcard/Download/b.pdf", FileVerdict.KNOWN_MALWARE)
+        var whole by mutableStateOf(ListWhole.WHOLE)
+        var row by mutableStateOf<FileScanResultEntity?>(null)
+        var at by mutableStateOf(plain.hashesListAtUnix)
+        rule.setContent {
+            AuroraTheme {
+                when (val shown = row) {
+                    null -> {
+                        FilesScreen(
+                            FilesListState(
+                                loaded = true,
+                                noMatch = 3,
+                                noHashList = at == null,
+                                hashListAt = at,
+                                nowMs = plain.hashesListAtUnix!! * 1000,
+                                hashListWhole = whole,
+                            ),
+                        )
+                    }
+
+                    else -> {
+                        FileDetailScreen(
+                            FileDetailState(
+                                path = shown.path,
+                                loaded = true,
+                                row = shown,
+                                analyzerVersion = shown.analyzerVersion,
+                                hashListAt = at,
+                                nowMs = plain.hashesListAtUnix!! * 1000,
+                                hashListWhole = whole,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val texts = wholenessTexts()
+
+        fun assertSaid(
+            what: String,
+            said: String?,
+        ) {
+            rule.waitForIdle()
+            for (text in texts.values.filterNotNull()) assertEquals(what, if (text == said) 1 else 0, count(text))
+        }
+        for ((now, said) in texts) {
+            whole = now
+            at = plain.hashesListAtUnix
+            row = null
+            assertSaid("list $now", said)
+            row = plain
+            assertSaid("sheet $now", said)
+            row = threat
+            assertSaid("a match is a match $now", null)
+            at = null
+            row = plain
+            assertSaid("no list on the sheet $now", null)
+            row = null
+            assertSaid("no list above $now", null)
+        }
     }
 
     /**

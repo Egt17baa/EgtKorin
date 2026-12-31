@@ -96,6 +96,7 @@ class AppContentTest {
                 flowOf(null),
                 { null },
                 { 0L },
+                listsIncomplete = { emptySet() },
                 appScan = AppScanAccess(FakeAppsSources().sources(), {}, { true }, { true }),
             ),
             dispatcher = Dispatchers.Unconfined,

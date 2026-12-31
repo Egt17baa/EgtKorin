@@ -36,6 +36,7 @@ import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.Route
@@ -55,6 +56,7 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
+@Suppress("LargeClass") // One test per card of the home, over the same states.
 class HomeScreenTest {
     @get:Rule
     val rule = createComposeRule()
@@ -76,8 +78,30 @@ class HomeScreenTest {
         apps = apps,
         listsInstalledAtUnix = 1_700_000_000,
         listsLoadedAtUnix = 1_700_000_000,
+        listsIncomplete = emptySet(),
         nowMs = 1_700_000_000_000,
     )
+
+    /** The apps, the files and the dangerous lists may lack the same thing: said once, in the shield. */
+    @Test
+    fun `a list that came out incomplete is said once and never as protection`() {
+        val cases =
+            mapOf(
+                ListWhole.INCOMPLETE to R.string.hash_list_incomplete,
+                ListWhole.NOT_KNOWN to R.string.hash_list_not_known,
+            )
+        var shown by mutableStateOf(state())
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        rule.onNodeWithText("Protección activa").assertExists()
+        for ((whole, text) in cases) {
+            val files = FILES_PROTECTING.copy(hashListWhole = whole)
+            shown = state(apps = PROTECTING.copy(hashListWhole = whole)).copy(files = files)
+            rule.onNodeWithText("Protección parcial").assertExists()
+            rule.onNodeWithText("Protección activa").assertDoesNotExist()
+            val said = ApplicationProvider.getApplicationContext<Context>().getString(text)
+            assertEquals(1, rule.onAllNodesWithText(said).fetchSemanticsNodes().size)
+        }
+    }
 
     private fun showApps(
         apps: AppsModuleState,

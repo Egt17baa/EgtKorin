@@ -114,13 +114,21 @@ class LinkCheckerTest {
     private val nowMs = 1_800_000_000_000L
     private val genAt = nowMs / 1000 - 3600
 
+    @Suppress("LongParameterList") // Named defaults: each test sets only what it is about.
     private fun lists(
         kinds: Collection<String> = ALL_KINDS,
         generatedAtUnix: Long = genAt,
         dir: String = "/data/lists/gen-1",
         named: Set<String>? = null,
         withheld: Set<String>? = null,
-    ) = ActiveLists(generatedAtUnix, kinds.associateWith { File("$dir/$it.kfl") }, named, withheld)
+        incomplete: Set<String>? = emptySet(),
+    ) = ActiveLists(
+        generatedAtUnix,
+        kinds.associateWith { File("$dir/$it.kfl") },
+        named,
+        withheld,
+        incomplete = incomplete,
+    )
 
     private fun checker(
         native: FakeCheckNative = FakeCheckNative(),
@@ -252,6 +260,53 @@ class LinkCheckerTest {
         val result = runBlocking { checker(assets = FakeAssets(brands = null)).checkText("x.test") }
         assertEquals(CheckLevel.UNCHECKED, outcome(result).level)
         assertTrue("list_missing:brands" in outcome(result).issues)
+    }
+
+    // --- lists that came out incomplete, or not known to be whole ------------------------------------------------
+
+    @Test
+    fun incomplete_list_is_partial_never_no_match() {
+        for (kind in CheckConfig.KINDS) {
+            val native = FakeCheckNative()
+            val marked = lists(incomplete = setOf(kind, "ads", "hashes"))
+            val outcome = outcome(runBlocking { checker(native, active = { marked }).checkText("x.test") })
+            assertEquals(kind, listOf("list_incomplete:$kind"), outcome.issues)
+            assertFalse(outcome.complete)
+            assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+            val opened = listPaths(native.configs.single())
+            assertEquals("it is checked all the same", "/data/lists/gen-1/$kind.kfl", opened[kind])
+        }
+    }
+
+    @Test
+    fun lists_not_known_to_be_whole_are_partial_never_no_match() {
+        val outcome = outcome(runBlocking { checker(active = { lists(incomplete = null) }).checkText("x.test") })
+        assertEquals(listOf(CheckReportParser.LISTS_NOT_KNOWN), outcome.issues)
+        assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+        // With no list at all, that is what is said.
+        val none = outcome(runBlocking { checker(active = { null }).checkText("x.test") })
+        assertFalse(CheckReportParser.LISTS_NOT_KNOWN in none.issues)
+    }
+
+    /** Its previous copy is not the list the mark is about: the kind is missing, and that is what is said. */
+    @Test
+    fun a_withheld_kind_is_missing_not_incomplete() {
+        val kept = mapOf("malware" to File("/data/lists/gen-1/malware.kfl"))
+        val marked =
+            lists(ALL_KINDS - "malware", withheld = setOf("malware"), incomplete = setOf("malware"))
+                .copy(kept = kept, keptAt = mapOf("malware" to genAt))
+        val outcome = outcome(runBlocking { checker(active = { marked }).checkText("x.test") })
+        assertEquals(listOf("list_missing:malware"), outcome.issues)
+        assertEquals(setOf("malware"), outcome.kept)
+    }
+
+    @Test
+    fun a_match_in_an_incomplete_list_is_still_danger() {
+        val marked = lists(incomplete = setOf("phishing"))
+        val danger = NO_MATCH_REPORT.replace(""""level":"nomatch"""", """"level":"danger"""")
+        val result = runBlocking { checker(FakeCheckNative(danger), active = { marked }).checkText("x.test") }
+        assertEquals(CheckHeading.DANGER, outcome(result).heading())
+        assertTrue("list_incomplete:phishing" in outcome(result).issues)
     }
 
     // --- lists age, read at the end of the check ----------------------------------------------------------------

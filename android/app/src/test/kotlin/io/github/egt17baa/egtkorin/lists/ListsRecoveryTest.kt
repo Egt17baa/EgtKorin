@@ -460,6 +460,31 @@ class ListsRecoveryTest {
         }
     }
 
+    /** After an update of the app the screens know it before the snapshot and the download, which may take long. */
+    @Test
+    fun the_screens_learn_the_mark_before_anything_is_installed() {
+        installMarked(::toPointerV3)
+        var seen: Pair<Long, Set<String>?>? = null
+        lateinit var updater: ListsUpdater
+        val slow =
+            object : KorinNativeApi by engine {
+                override fun nativeValidateListFile(
+                    kind: String,
+                    path: String,
+                ) {
+                    seen = seen ?: (updater.installs.value to store.active()?.incomplete)
+                    engine.nativeValidateListFile(kind, path)
+                }
+            }
+        val newer = TestRelease("2026-12-07T00:00:00Z", release1.lists, signer)
+        publish(newer)
+        updater = updaterWith(slow, ListsKeys.PUBLIC_KEYS_HEX)
+        assertEquals(UpdateResult.Updated(newer.generatedAtUnix), runBlocking { updater.runOnce() })
+        assertEquals(1L to setOf("malware"), seen)
+        assertEquals("and the new lists after", 2L, updater.installs.value)
+        assertEquals("the filter is told once", listOf(store.active()), changes)
+    }
+
     /** Format 3 again, with `malware` withheld and, if [kept], the copy of before. What the filter then uses. */
     private fun relearnWithheld(kept: Boolean): ActiveLists {
         if (kept) installFirst()

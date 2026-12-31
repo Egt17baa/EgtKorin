@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,36 @@ class FilesViewModelsTest {
         restoreIno = null,
         alertedKind = null,
     )
+
+    /** The mark of the installed list; the sheet keeps it from one file to the next. */
+    @Test
+    fun both_screens_follow_whether_the_list_came_out_whole() =
+        runTest {
+            val whole = MutableStateFlow(ListWhole.INCOMPLETE)
+            val row = storedRow("/sdcard/a.pdf")
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val rows = MutableStateFlow(listOf(row))
+            val list = FilesViewModel(rows, MutableStateFlow(1), listAt, dispatcher, log, hashListWhole = whole)
+            val sources =
+                FileDetailSources(
+                    row = { MutableStateFlow(row) },
+                    moveByUser = { _, _ -> null },
+                    hashListAt = listAt,
+                    hashListWhole = whole,
+                )
+            val sheet = FileDetailViewModel(sources, dispatcher, log)
+            sheet.show(row.path)
+            for (mark in listOf(ListWhole.INCOMPLETE, ListWhole.WHOLE, ListWhole.NOT_KNOWN, ListWhole.INCOMPLETE)) {
+                whole.value = mark
+                testScheduler.advanceUntilIdle()
+                assertEquals(mark, list.state.value.hashListWhole)
+                assertEquals(mark, sheet.state.value.hashListWhole)
+            }
+            sheet.show("/sdcard/b.pdf")
+            assertEquals(ListWhole.INCOMPLETE, sheet.state.value.hashListWhole)
+            list.close()
+            sheet.close()
+        }
 
     @Test
     fun rows_sorted_by_gravity_no_match_only_counted() =

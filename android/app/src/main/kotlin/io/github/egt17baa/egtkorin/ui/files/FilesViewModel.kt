@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.ListsAge
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -135,16 +137,26 @@ data class FilesListState(
     val hashListAt: Long? = null,
     /** The clock, asked when the screen becomes visible and every minute while it is; 0: not asked yet. */
     val nowMs: Long = 0,
+    /** Whether the list of [hashListAt] came out whole. */
+    val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
 ) {
+    /** There is some stored result. */
+    private val anyResult: Boolean
+        get() = noMatch + pendingAgain + notRematched > 0 || rows.isNotEmpty() || readEmpty.isNotEmpty()
+
+    /**
+     * There is some stored result and a hash list installed that is not known to have come out whole: said once, at the
+     * top ([FileTexts.wholenessText]). None installed has its own text ([noHashList]).
+     */
+    val wholenessText: Int?
+        get() = if (anyResult && hashListAt != null) FileTexts.wholenessText(hashListWhole) else null
+
     /**
      * There is some stored result and the installed hash list is old, or dated after the clock: the screen says it
      * once. The count of [noMatch] and the rows stay as they are.
      */
     val listsOld: Boolean
-        get() {
-            val counted = noMatch + pendingAgain + notRematched > 0
-            return (counted || rows.isNotEmpty() || readEmpty.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
-        }
+        get() = anyResult && ListsAge.isOldList(hashListAt, nowMs)
 }
 
 class FilesListActions(
@@ -153,6 +165,7 @@ class FilesListActions(
 )
 
 /** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
+@Suppress("LongParameterList") // One flow per source, and three that only tests give.
 class FilesViewModel(
     rows: Flow<List<FileScanResultEntity>>,
     /** The analyzer's version now; null or a failure: unknown (no row is then «Sin coincidencias»). */
@@ -166,6 +179,8 @@ class FilesViewModel(
     log: (String, Throwable?) -> Unit = ::safeLog,
     /** Wall clock (ms) for the age of the installed hash list. */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether that list came out whole; a failure: not known. */
+    hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("file list failed", e) })
@@ -177,8 +192,9 @@ class FilesViewModel(
         scope.launch {
             // A version that cannot be read is unknown: then no row is «Sin coincidencias».
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
-            combine(rows, analyzerVersion.unknownWhileFailing(log), listAt) { stored, version, at ->
-                read(stored, version, at)
+            val wholes = hashListWhole.unknownWhileFailing(log, "hash list")
+            combine(rows, analyzerVersion.unknownWhileFailing(log), listAt, wholes) { stored, version, at, whole ->
+                read(stored, version, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
             }.retryWithBackoff { e ->
                 log("file list unreadable", e)
                 mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -230,9 +246,10 @@ class FilesViewModel(
             rows: () -> Flow<List<FileScanResultEntity>>,
             analyzerVersion: () -> Flow<Int?>,
             hashListAt: () -> Flow<Long?>,
+            hashListWhole: () -> Flow<ListWhole>,
         ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt()) }
+                initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt(), hashListWhole = hashListWhole()) }
             }
     }
 }

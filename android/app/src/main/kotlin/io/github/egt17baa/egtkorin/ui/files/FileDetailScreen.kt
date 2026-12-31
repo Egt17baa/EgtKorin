@@ -107,6 +107,7 @@ private fun Details(
                 Text(shown, color = text, style = body)
             }
         }
+        state.wholenessText?.let { Text(stringResource(it), color = text, style = body) }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
     }

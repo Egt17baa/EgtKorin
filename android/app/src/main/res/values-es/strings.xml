@@ -819,4 +819,11 @@
     <string name="still_visible_title">Lo que se sigue viendo</string>
     <string name="still_visible_limits">EgtKorin procura llamar poco la atención en estas pantallas. No te protege de una app que vigile este móvil ni oculta que está instalado.</string>
     <string name="still_visible_list">Se siguen viendo: EgtKorin en los ajustes de Android; su notificación fija y la llave de la VPN, si están en marcha; lo que haya en la pantalla, si alguien la mira o la graba; y los informes que guardes. Quien tenga el móvil desbloqueado puede desinstalar EgtKorin o borrar sus datos. Lo más seguro es pedir ayuda desde otro móvil.</string>
+    <!-- Lists that came out incomplete, and the list of apps used to watch somebody. -->
+    <string name="hash_list_incomplete">La lista de malware conocido instalada salió incompleta: puede no reconocer algo que otra versión sí reconocería.</string>
+    <string name="hash_list_not_known">No se pudo comprobar si la lista de malware conocido instalada salió incompleta.</string>
+    <string name="check_issue_list_incomplete">La lista de %1$s salió incompleta: esa parte se ha comprobado solo con lo que trae.</string>
+    <string name="shield_lists_incomplete">Listas instaladas que salieron incompletas: %1$s. Pueden no reconocer algo que otra versión sí reconocería.</string>
+    <string name="shield_lists_not_known">No se pudo comprobar si estas listas instaladas salieron incompletas: %1$s.</string>
+    <string name="apps_limits_list">La lista de malware conocido no lo tiene todo, y en una versión pueden faltar entradas que otra sí tenía. Que una app no coincida no garantiza nada sobre ella.</string>
 </resources>

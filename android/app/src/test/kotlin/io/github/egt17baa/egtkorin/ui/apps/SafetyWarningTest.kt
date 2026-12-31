@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,7 @@ class SafetyWarningTest {
         verdict: AppVerdict = AppVerdict.LOW,
         status: ScanStatus = ScanStatus.COMPLETE,
         facts: AppFacts = liveFacts(pkg),
+        whole: ListWhole = ListWhole.WHOLE,
         change: (AppScanResultEntity) -> AppScanResultEntity = { it },
     ): AppDetailState {
         val read =
@@ -64,6 +66,7 @@ class SafetyWarningTest {
                 nowMs = LIST_AT * 1000,
                 hashListAt = LIST_AT,
                 hashListRead = true,
+                hashListWhole = whole,
             )
         return read.copy(knownLow = knownLow(read))
     }
@@ -115,6 +118,14 @@ class SafetyWarningTest {
         }
         for (watched in listOf(WatchState.PENDING, WatchState.UNKNOWN)) {
             assertWarns("$watched", true, state { it.copy(watchState = watched) })
+        }
+    }
+
+    @Test
+    fun incomplete_hashes_always_warns() {
+        assertWarns("whole", false, state())
+        for (whole in listOf(ListWhole.INCOMPLETE, ListWhole.NOT_KNOWN)) {
+            assertWarns("$whole", true, state(whole = whole))
         }
     }
 

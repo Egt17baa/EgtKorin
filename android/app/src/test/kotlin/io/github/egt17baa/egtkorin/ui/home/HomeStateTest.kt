@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.FilterCategory.ADS
 import io.github.egt17baa.egtkorin.settings.FilterCategory.MALWARE
@@ -35,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
+@Suppress("LargeClass") // One test per rule of the shield and the cards.
 class HomeStateTest {
     private val all = FilterCategory.entries.toSet()
 
@@ -48,6 +50,7 @@ class HomeStateTest {
         engine = EngineStatus.Ready("1"),
         listsInstalledAtUnix = (NOW - DAY_MS) / 1000,
         listsLoadedAtUnix = (NOW - DAY_MS) / 1000,
+        listsIncomplete = emptySet(),
         nowMs = NOW,
         checking = false,
         filter = filter,
@@ -255,6 +258,68 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), emptySet(), lists = ListsGap.STALE), installedOld.shield)
         // The filter does not filter: nothing is claimed for what it had loaded.
         assertFalse(state(FilterState.Off).copy(listsLoadedAtUnix = old).listsStale)
+    }
+
+    private val wholes =
+        mapOf(
+            ListWhole.INCOMPLETE to (AppsGap.LIST_INCOMPLETE to FilesGap.LIST_INCOMPLETE),
+            ListWhole.NOT_KNOWN to (AppsGap.LIST_NOT_KNOWN to FilesGap.LIST_NOT_KNOWN),
+        )
+
+    /** All the rest is well: with the apps on, with the files on, and with both. */
+    private fun assertPartialWith(whole: ListWhole) {
+        val (appsGap, filesGap) = wholes.getValue(whole)
+        val apps = PROTECTING.copy(hashListWhole = whole)
+        val files = FILES_PROTECTING.copy(hashListWhole = whole)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), appsGap), state(filtering, apps = apps).shield)
+        val onlyFiles = Shield.Partial(emptySet(), emptySet(), filesGap = filesGap)
+        assertEquals(onlyFiles, state(filtering, files = files).shield)
+        val both = Shield.Partial(emptySet(), emptySet(), appsGap, filesGap)
+        assertEquals(both, state(filtering, apps = apps, files = files).shield)
+    }
+
+    @Test
+    fun incomplete_hashes_is_partial_never_protected() = assertPartialWith(ListWhole.INCOMPLETE)
+
+    @Test
+    fun not_known_if_incomplete_is_not_protected() {
+        assertPartialWith(ListWhole.NOT_KNOWN)
+        val unread = state(filtering).copy(listsIncomplete = null)
+        assertEquals(Shield.Partial(emptySet(), emptySet(), notKnownWhole = setOf(PHISHING, MALWARE)), unread.shield)
+        // Nobody asked for it, or there is none: said already, once.
+        val off = state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING).copy(listsIncomplete = null)
+        assertEquals(Shield.Partial(setOf(PHISHING), emptySet(), notKnownWhole = setOf(MALWARE)), off.shield)
+        assertFalse("the default is the fail-safe state", HomeState().listsIncomplete != null)
+    }
+
+    @Test
+    fun a_match_still_wins() {
+        for (whole in wholes.keys) {
+            val apps = PROTECTING.copy(hashListWhole = whole, knownMalware = 1)
+            val files = FILES_PROTECTING.copy(hashListWhole = whole, threats = 2)
+            val home = state(filtering, apps = apps, files = files).copy(listsIncomplete = setOf("phishing", "hashes"))
+            assertEquals(Shield.Threat(1, 2), home.shield)
+        }
+    }
+
+    @Test
+    fun incomplete_phishing_is_partial_with_its_category() {
+        for (category in DANGEROUS) {
+            val home = state(filtering).copy(listsIncomplete = setOf(category.name.lowercase()))
+            assertEquals(Shield.Partial(emptySet(), emptySet(), incomplete = setOf(category)), home.shield)
+        }
+        // One that does not filter has its own words.
+        val missing = state(FilterState.Active(setOf(PHISHING))).copy(listsIncomplete = setOf("phishing"))
+        assertEquals(Shield.Partial(emptySet(), setOf(PHISHING)), missing.shield)
+        val noList = FilterState.Active(emptySet(), noList = setOf(MALWARE))
+        val absent = state(noList).copy(listsIncomplete = setOf("malware"))
+        assertEquals(Shield.Protected(setOf(MALWARE)), absent.shield)
+    }
+
+    @Test
+    fun incomplete_ads_or_tracking_do_not_touch_the_shield() {
+        val home = state(filtering).copy(listsIncomplete = setOf("ads", "trackers", "psl", "shorteners", "hosting"))
+        assertEquals(Shield.Protected(), home.shield)
     }
 
     /** The home card's date is that of the lists the shield speaks of; Ajustes keeps the installed ones. */

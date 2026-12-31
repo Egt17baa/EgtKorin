@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.WatchCoverage
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.awaitCancellation
@@ -41,6 +42,7 @@ class FilesAgesTest {
         coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
         progress = MutableStateFlow(FileScanProgress.IDLE),
         hashListAt = MutableStateFlow(1_700_000_000),
+        hashListWhole = MutableStateFlow(ListWhole.WHOLE),
         periodicLast = periodicFlow,
         clock = clockFlow,
         analyzerVersion = MutableStateFlow(1),

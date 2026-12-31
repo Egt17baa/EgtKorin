@@ -174,7 +174,7 @@ internal fun smallLists(
             file("hosting", EMPTY_KFL.hexToByteArray()),
             file("psl", "KPS1\ncom\nes\ntest\n".toByteArray()),
         )
-    return ActiveLists(System.currentTimeMillis() / MS_PER_S, files, files.keys, emptySet())
+    return ActiveLists(System.currentTimeMillis() / MS_PER_S, files, files.keys, emptySet(), incomplete = emptySet())
 }
 
 private const val MS_PER_S = 1_000L

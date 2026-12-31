@@ -96,6 +96,7 @@ class MainActivity :
                         resume = graph::resumeAppScan,
                     ),
                 files = filesAccess(graph),
+                listsIncomplete = { graph.listsStore.active()?.incomplete },
             )
         }
     }
@@ -108,6 +109,7 @@ class MainActivity :
             rows = { graph.db.appScans().observeAll() },
             trust = { graph.db.trustedApps().observeAll() },
             hashListAt = graph::hashListAt,
+            hashListWhole = graph::hashListWhole,
         )
     }
     private val appDetail by viewModels<AppDetailViewModel> { AppDetailViewModel.factory { appDetailSources(graph) } }
@@ -146,7 +148,12 @@ class MainActivity :
     }
 
     private val files by viewModels<FilesViewModel> {
-        FilesViewModel.factory({ graph.db.fileScans().observeAll() }, graph::analyzerVersionNow, graph::hashListAt)
+        FilesViewModel.factory(
+            { graph.db.fileScans().observeAll() },
+            graph::analyzerVersionNow,
+            graph::hashListAt,
+            graph::hashListWhole,
+        )
     }
     private val fileDetail by viewModels<FileDetailViewModel> {
         FileDetailViewModel.factory {
@@ -158,6 +165,7 @@ class MainActivity :
                 graph.hashListAt(),
                 graph.knownMatchSources(),
                 HeldFiles.of(graph.db.quarantine()),
+                hashListWhole = graph.hashListWhole(),
             )
         }
     }
@@ -345,6 +353,7 @@ class MainActivity :
             root = graph.appScanner.rootSignals,
             canPost = graph.appAlerts::canPost,
             hashListAt = graph.hashListAt(),
+            hashListWhole = graph.hashListWhole(),
         )
 
     /** The Antivirus card's switch: `Settings.appScanEnabled` and nothing else (the `AppGraph` observer follows it). */
@@ -386,6 +395,7 @@ private fun appDetailSources(graph: AppGraph) =
         clock = System::currentTimeMillis,
         hashListAt = graph.hashListAt(),
         knownMatchSources = { hashSources(graph.listsStore.active()) },
+        hashListWhole = graph.hashListWhole(),
     )
 
 /** The settings screen's view of the app's single list updater and store. */

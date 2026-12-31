@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -49,6 +50,7 @@ class SafetyExceptionTest {
     private var row: Flow<AppScanResultEntity?> = rows
     private val settings = MutableStateFlow(Settings(appScanEnabled = true))
     private var hashListAt: Flow<Long?> = flowOf(LIST_AT)
+    private var hashListWhole: Flow<ListWhole> = flowOf(ListWhole.WHOLE)
     private var now = LIST_AT * 1000
 
     /** The row that the scanner stores for [facts], its tracker step ended with nothing found. */
@@ -73,6 +75,7 @@ class SafetyExceptionTest {
                 scan = { _, _ -> 0 },
                 clock = { now },
                 hashListAt = hashListAt,
+                hashListWhole = hashListWhole,
             ),
             dispatcher = dispatcher,
             log = RecordingLog(),
@@ -291,6 +294,20 @@ class SafetyExceptionTest {
             )
         for ((case, at) in cases) {
             hashListAt = at
+            assertTrue(case, warnsOnceRead())
+        }
+    }
+
+    @Test
+    fun a_list_not_known_to_have_come_out_whole_warns() {
+        val cases =
+            mapOf(
+                "incomplete" to flowOf(ListWhole.INCOMPLETE),
+                "not known" to flowOf(ListWhole.NOT_KNOWN),
+                "unreadable" to flow<ListWhole> { throw IOException("lists") },
+            )
+        for ((case, whole) in cases) {
+            hashListWhole = whole
             assertTrue(case, warnsOnceRead())
         }
     }

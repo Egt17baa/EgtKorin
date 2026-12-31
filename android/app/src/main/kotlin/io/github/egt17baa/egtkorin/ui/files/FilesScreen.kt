@@ -54,6 +54,7 @@ fun FilesScreen(
     SubScreen(stringResource(R.string.files_results_title), actions.onBack) {
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
+        if (ready) wholeness(state)
         if (state.unreadable) item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
         if (ready && state.rows.isEmpty() && state.readEmpty.isEmpty()) {
             item { NoticeCard(stringResource(R.string.files_results_empty)) }
@@ -71,6 +72,12 @@ fun FilesScreen(
         }
         if (ready) readEmptyItems(state.readEmpty, readEmptyOpen, actions.onOpen) { readEmptyOpen = !readEmptyOpen }
     }
+}
+
+/** What the installed hash list lacks, said once; nothing when it came out whole. */
+private fun LazyListScope.wholeness(state: FilesListState) {
+    val text = state.wholenessText ?: return
+    item { NoticeCard(stringResource(text)) }
 }
 
 /** The files with no match, only counted. An old list is said once, beside the count, which stays as it is. */
