@@ -13,7 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -33,6 +35,7 @@ import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -282,6 +285,8 @@ class RemovalAssistantTest {
         take(ways[0], does = false)
         assertTrue("read on coming back", phone.reads > before)
         assertEquals(1, count(active))
+        val live = onScreen(active).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion)
+        assertEquals("a screen reader says it by itself", LiveRegionMode.Polite, live)
         assertEquals(0, count(done))
         take(ways[0])
         assertEquals(1, count(done))
@@ -291,6 +296,99 @@ class RemovalAssistantTest {
         comeBack()
         assertEquals("not read is not done", 0, count(done))
         assertTrue(count(string(R.string.removal_unknown)) > 0)
+    }
+
+    /** Neither the first step, that warned, nor a later one, that did not, stops the way when it is not done. */
+    @Test
+    fun a_step_that_is_not_done_does_not_stop_the_way() {
+        show()
+        for (way in ways.dropLast(1)) take(way, does = false)
+        val uninstall = hasText(string(R.string.apps_action_uninstall)) and hasClickAction()
+        rule.onNode(uninstall).assertIsDisplayed()
+        assertEquals(ways.size - 1, count(string(R.string.removal_still_active)))
+    }
+
+    @Test
+    fun turning_the_phone_keeps_the_open_warning_and_the_steps_taken() {
+        show()
+        tap(R.string.apps_action_admin_settings)
+        turn()
+        assertEquals("the warning", 1, dialogs())
+        assertEquals(0, launched.size)
+        goOn(R.string.apps_settings_safety_confirm)
+        away()
+        comeBack()
+        turn()
+        assertEquals("nothing opens by itself", 1, launched.size)
+        assertEquals(1, count(string(R.string.removal_still_active)))
+        tap(R.string.apps_action_accessibility_settings)
+        assertEquals("already warned", 0, dialogs())
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, launched.last().action)
+    }
+
+    /** Android makes the activity again, and the view model stays. */
+    private fun turn() {
+        rule.activityRule.scenario.recreate()
+        show()
+    }
+
+    /** Until the app is read, what its steps are is not known, nor what the warning has to say. */
+    @Test
+    fun no_step_can_be_taken_before_the_app_is_read() {
+        val card = RemovalCard(RemovalStep.ADMIN, StepResult.STILL_ACTIVE, listOf("Example"))
+        val read = RemovalState(packageName = WATCHER, label = "Example", read = true, cards = listOf(card))
+        var now by mutableStateOf(read.unread())
+        rule.runOnUiThread { rule.activity.setContent { AuroraTheme { RemovalAssistantScreen(now, WATCHER) } } }
+        val button = rule.onNode(hasText(string(R.string.apps_action_admin_settings)) and hasClickAction())
+        onScreen(string(R.string.removal_step_admin)).assertIsDisplayed()
+        button.assertDoesNotExist()
+        now = read
+        button.assertIsDisplayed()
+    }
+
+    /** While it is read again it is not known whether a step is done: its warning waits. */
+    @Test
+    fun a_warning_stays_open_while_the_app_is_read_again() {
+        val cards =
+            listOf(
+                RemovalCard(RemovalStep.ADMIN, StepResult.DONE, listOf("Example")),
+                RemovalCard(RemovalStep.ACCESSIBILITY, StepResult.STILL_ACTIVE, listOf("Example")),
+            )
+        val first = R.string.apps_safety_first_other
+        val read = RemovalState(WATCHER, "Example", first, read = true, cards = cards)
+        var now by mutableStateOf(read)
+        rule.runOnUiThread { rule.activity.setContent { AuroraTheme { RemovalAssistantScreen(now, WATCHER) } } }
+        tap(R.string.apps_action_accessibility_settings)
+        for (next in listOf(read.unread(), read)) {
+            now = next
+            rule.waitForIdle()
+            assertEquals("read: ${next.read}", 1, dialogs())
+        }
+    }
+
+    @Test
+    fun what_was_read_is_forgotten_when_the_screen_is_hidden() {
+        show()
+        assertTrue(vm.state.value.read)
+        away()
+        rule.waitForIdle()
+        assertFalse(vm.state.value.read)
+        val results = vm.state.value.run { cards.map { it.result } }
+        assertEquals(listOf<StepResult?>(null), results.distinct())
+    }
+
+    @Test
+    fun an_app_that_turns_out_to_manage_the_phone_takes_its_warning_with_it() {
+        show()
+        tap(R.string.apps_action_admin_settings)
+        assertEquals(1, dialogs())
+        for (manages in listOf(true, false)) {
+            phone.manages = manages
+            away()
+            comeBack()
+            assertEquals("manages: $manages", 0, dialogs())
+        }
+        assertEquals(0, launched.size)
     }
 
     @Test

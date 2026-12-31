@@ -72,6 +72,21 @@ class RemovalViewModelTest {
             assertFalse("not known is not gone", vm.state.value.gone)
         }
 
+    /** A failed read in between does not hide that the app is another one: its steps begin again. */
+    @Test
+    fun another_version_is_seen_after_a_read_that_failed() =
+        runTest {
+            val vm = opened()
+            vm.opened(RemovalStep.ADMIN)
+            phone.failing += FakeRemovalPhone.Part.FACTS
+            comeBack(vm)
+            assertEquals("not read is not another", setOf(RemovalStep.ADMIN), vm.state.value.opened)
+            phone.failing.clear()
+            phone.facts = phone.facts?.let { it.copy(summary = it.summary.copy(versionCode = 77)) }
+            comeBack(vm)
+            assertEquals(emptySet<RemovalStep>(), vm.state.value.opened)
+        }
+
     /** The first read may fail too: then every step is one that may be needed, and the warning has its sentence. */
     @Test
     fun an_app_of_which_nothing_is_read_has_every_step() =
