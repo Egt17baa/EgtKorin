@@ -92,12 +92,14 @@ class ListedFileScreenTest {
         canMove: Boolean = true,
         moved: Boolean = false,
         verdict: FileVerdict = FileVerdict.RISK,
+        failure: MoveFailure? = null,
     ) {
         val decision = FileDecision(FileStatus.COMPLETE, verdict, findings, emptyList())
         val result = PickedResult(Uri.parse("content://docs/1"), "a.docm", null, decision, canMove)
         val actions = PickedResultActions(onMove = { done += "done" }, onContacts = { done += "contacts" })
         val gone = if (moved) setOf(result.uri) else emptySet()
-        val state = PickedResultState(total = 1, analysed = 1, results = listOf(result), moved = gone)
+        val said = failure?.let { mapOf(result.uri to MoveMessage("a.docm", FileMoveOutcome.NotMoved(it))) }.orEmpty()
+        val state = PickedResultState(total = 1, analysed = 1, results = listOf(result), moved = gone, said = said)
         show { PickedResultScreen(state, actions) }
     }
 
@@ -229,6 +231,25 @@ class ListedFileScreenTest {
     @Test
     fun a_picked_file_that_can_be_moved_is_not_warned_of_on_its_card() {
         picked(listed)
+        onItsCard(0)
+    }
+
+    /** The app that it comes from let it be deleted when it was analysed, and not when it was moved. */
+    @Test
+    fun a_picked_file_whose_move_was_refused_by_its_app_is_warned_of_on_its_card() {
+        picked(listed, failure = MoveFailure.PROVIDER_REFUSED_DELETE)
+        onItsCard(1)
+    }
+
+    @Test
+    fun a_picked_file_whose_move_failed_for_another_reason_is_not_warned_of_on_its_card() {
+        picked(listed, failure = MoveFailure.NO_SPACE)
+        onItsCard(0)
+    }
+
+    @Test
+    fun another_picked_file_whose_move_was_refused_by_its_app_has_no_warning() {
+        picked(other, failure = MoveFailure.PROVIDER_REFUSED_DELETE)
         onItsCard(0)
     }
 

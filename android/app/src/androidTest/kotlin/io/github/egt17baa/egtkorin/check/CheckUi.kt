@@ -367,7 +367,9 @@ internal class CheckUi(
     /** What is on screen, for a failure. The tests' own texts are made up; no list's names are shown by the checker. */
     fun diagnostics(): String {
         val shown = nodes().mapNotNull { it.text ?: it.description }.take(MAX_SHOWN).joinToString(" | ")
-        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\n" +
+        // The app keeps some screens for accessibility tools: without this one being such, they look empty here.
+        val tool = automation.serviceInfo?.isAccessibilityTool
+        return "API ${Build.VERSION.SDK_INT}; accessibility tool: $tool; ${E2e.resumedActivities()}\n" +
             "last click: ${lastClick ?: "none"}${stillNote()}\n" +
             "window ${activePackage()}: $shown"
     }

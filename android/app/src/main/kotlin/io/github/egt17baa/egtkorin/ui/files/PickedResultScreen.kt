@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.sayListed
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -110,7 +111,11 @@ private class PickedMove(
     /** What it said has been on the screen. */
     val onSeen: (MoveMessage) -> Unit,
     val onDismiss: () -> Unit,
-)
+) {
+    /** The app that the file comes from does not let it be deleted, though it did when the file was analysed. */
+    val refusedByItsApp: Boolean
+        get() = (said?.outcome as? FileMoveOutcome.NotMoved)?.why == MoveFailure.PROVIDER_REFUSED_DELETE
+}
 
 @Composable
 private fun PickedCard(
@@ -249,6 +254,8 @@ private fun WhatToDo(
         } else if (result.canMove) {
             MoveButton(enabled = !move.moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))
+            // What the move said sends the person to that app.
+            if (result.isListed && move.refusedByItsApp) DeletedElsewhereWarning(onContacts)
         } else {
             if (result.isListed) DeletedElsewhereWarning(onContacts)
             NoticeCard(stringResource(R.string.files_picked_delete_from_source))
@@ -257,8 +264,8 @@ private fun WhatToDo(
 }
 
 /**
- * On the card of a file of the stalkerware list that EgtKorin cannot move: deleted from another app, no warning of ours
- * comes before.
+ * On the card of a file of the stalkerware list that EgtKorin cannot move, or could not because its app refused:
+ * deleted from another app, no warning of ours comes before.
  */
 @Composable
 private fun DeletedElsewhereWarning(onContacts: () -> Unit) {
