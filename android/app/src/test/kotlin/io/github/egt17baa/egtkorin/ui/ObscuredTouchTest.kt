@@ -284,6 +284,37 @@ class ObscuredTouchTest {
         }
     }
 
+    /** Once warned the next step opens its screen at the first touch: that one is guarded too, and says why. */
+    @Test
+    fun a_step_of_the_assistant_with_no_warning_left_ignores_obscured_touches() {
+        val pkg = "com.example.app"
+        val launched = mutableListOf<String?>()
+        var step by mutableStateOf(RemovalStep.ADMIN)
+        rule.setContent {
+            val cards = listOf(RemovalCard(step, StepResult.STILL_ACTIVE, listOf("Example")))
+            val state = RemovalState(pkg, "Example", R.string.apps_safety_first_other, "1", read = true, cards = cards)
+            AuroraTheme { RemovalAssistantScreen(state, pkg, RemovalActions(launch = { launched += it.action })) }
+        }
+        val first = string(R.string.apps_action_admin_settings)
+        scrollTo(first)
+        onScreen(first).performScrollTo().tap(0)
+        rule.mainClock.advanceTimeBy(700)
+        inDialog(string(R.string.apps_settings_safety_confirm)).tap(0)
+        assertEquals(1, launched.size)
+
+        step = RemovalStep.ACCESSIBILITY
+        rule.waitForIdle()
+        val second = string(R.string.apps_action_accessibility_settings)
+        for (flags in listOf(MotionEvent.FLAG_WINDOW_IS_OBSCURED, MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED)) {
+            scrollTo(second)
+            onScreen(second).performScrollTo().tap(flags)
+            assertEquals("opened under an overlay", 1, launched.size)
+        }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(string(R.string.obscured_touch_rejected)))
+        onScreen(second).performScrollTo().tap(0)
+        assertEquals("with no warning, at a clear touch", 2, launched.size)
+    }
+
     private companion object {
         /** Those that only the assistant has. */
         val OF_THE_ASSISTANT =

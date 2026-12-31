@@ -181,19 +181,24 @@ internal fun SafetyButton(
     packageName: String,
     ask: (NoticeableStep?) -> Unit,
     launch: (Intent) -> Unit,
-) = SafetyButton(step, warnsBefore(step, state), StepTarget(packageName), ask, launch)
+) {
+    val warns = warnsBefore(step, state)
+    SafetyButton(step, warns, guarded = warns, StepTarget(packageName), ask, launch)
+}
 
-/** The same, for a screen that says itself whether the button [warns]. */
+/** The same, for a screen that says itself whether the button [warns] and is [guarded] from obscured touches. */
+@Suppress("LongParameterList") // What it does, on what, and its two ways on.
 @Composable
 internal fun SafetyButton(
     step: NoticeableStep,
     warns: Boolean,
+    guarded: Boolean,
     target: StepTarget,
     ask: (NoticeableStep?) -> Unit,
     launch: (Intent) -> Unit,
 ) {
     var blocked by remember { mutableStateOf(false) }
-    val guard = if (warns) Modifier.rejectObscuredTouches { blocked = true } else Modifier
+    val guard = if (guarded) Modifier.rejectObscuredTouches { blocked = true } else Modifier
     DetailButton(stringResource(step.label), modifier = guard) {
         blocked = false
         if (warns) ask(step) else launch(intentOf(step, target))

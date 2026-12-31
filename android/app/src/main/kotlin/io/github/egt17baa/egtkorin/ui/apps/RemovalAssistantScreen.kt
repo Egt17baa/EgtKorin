@@ -54,7 +54,7 @@ fun RemovalAssistantScreen(
                 val step = noticeOf(card.step)
                 val warns = !warned || step == NoticeableStep.UNINSTALL
                 val ask = { asked: NoticeableStep? -> warning.value = SafetyWarning(packageName, asked) }
-                SafetyButton(step, warns, target, ask) {
+                SafetyButton(step, warns, guarded = true, target, ask) {
                     actions.onOpened(card.step)
                     actions.launch(it)
                 }
