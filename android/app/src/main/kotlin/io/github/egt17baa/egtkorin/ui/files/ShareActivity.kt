@@ -135,7 +135,7 @@ internal sealed interface ShareMode {
 
     data object Check : ShareMode
 
-    /** Who to call, from the warning on the file results. */
+    /** Who to call, from the file results: their warning, or the card of a file. */
     data object Contacts : ShareMode
 
     data class AskImage(

@@ -160,8 +160,7 @@ object CheckTexts {
             "text_too_long" to R.string.check_issue_text_too_long,
             "report_too_large" to R.string.check_issue_report_too_large,
             CheckReportParser.LISTS_OLD to R.string.check_lists_old,
-            // It lasts until the app reads the manifest again, moments after it starts: the general words.
-            CheckReportParser.LISTS_NOT_KNOWN to R.string.check_issue_unknown,
+            CheckReportParser.LISTS_NOT_KNOWN to R.string.check_issue_lists_not_known,
         )
 
     private val SLOTS: Map<String, Int> =

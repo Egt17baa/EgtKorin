@@ -145,7 +145,7 @@ class PickedResultActions(
     val onBack: () -> Unit = {},
     val onDismissLate: (MoveMessage) -> Unit = {},
     val onSeen: (MoveMessage) -> Unit = {},
-    /** Who to call, from the warning before moving a file of the stalkerware list. */
+    /** Who to call, from the warning before moving a file of the stalkerware list, or from the card of one. */
     val onContacts: () -> Unit = {},
 )
 

@@ -106,6 +106,8 @@ class CheckStringsTest {
                     "check_issue_list_missing",
                     "check_issue_list_kept",
                     "check_issue_list_unreadable",
+                    "check_issue_list_incomplete",
+                    "check_issue_lists_not_known",
                     "check_issue_unknown",
                 ) +
                 QR_KINDS.map { "check_qr_kind_$it" } +
@@ -282,12 +284,13 @@ class CheckStringsTest {
         /**
          * The two SHA-256 of the checker's strings as counsel read them (`name\tvalue\n`, sorted by name), with
          * `check_issue_list_kept` as counsel's opinion on lot 5c, point 9 (b), writes it, and
-         * `check_issue_list_incomplete`, which Annex A adds with its note of 2026-12-31.
+         * `check_issue_list_incomplete` and `check_issue_lists_not_known`, which Annex A adds with its note of
+         * 2026-12-31.
          */
         val COUNSEL_READ =
             mapOf(
-                "values" to "1af750aec9153bbc63cadabd83b733f30dad71b8c9943ae4e188848674e0846d",
-                "values-es" to "df65b153476a570d1cad323499ea796be6f582fbe7c6ad62a3f200d906e09401",
+                "values" to "312749e7a75cfc013b37d0dc15ff9a280f90dd9c111fab76ac526d4aed339fa0",
+                "values-es" to "2f64b2b59bba141d89169c3fbada002a40dbeddf694e6f95d647572fcfd32ecf",
             )
 
         /** docs/formats.md § Niveles: the code and the key of its heading. */

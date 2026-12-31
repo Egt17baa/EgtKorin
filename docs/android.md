@@ -425,7 +425,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
     rastreadores no cambian el escudo.
   - Comprobador de enlaces: `list_incomplete:<lista>` o `lists_not_known_whole` entre lo no comprobado, así que
     «Análisis parcial», nunca «Sin coincidencias»; lo que coincide sigue siendo «Peligro». Lo segundo, que dura solo
-    hasta esa relectura, se dice con el texto general de lo no comprobado.
+    hasta esa relectura, tiene su texto (`check_issue_lists_not_known`).
   - Una coincidencia vale igual en una lista incompleta, y la marca no cambia ningún resultado guardado: es de la lista,
     no de la app ni del archivo.
 - Autoridades de certificación vetadas (revisión final I4, `DistrustedCas`, `PlatformChainCheck`): tras la
@@ -2430,6 +2430,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     La fila no guarda los hashes de sus entradas: de una coincidencia por una entrada solo se sabe si se movió con ella.
   - Un archivo elegido o compartido dice, como la ficha, si la lista de malware salió incompleta o no se sabe
     (`PickedResultState.listWhole`); si la lista cambia durante la tanda, no se sabe.
+  - Un archivo elegido o compartido de la lista de apps espía que EgtKorin no puede mover lo avisa en su tarjeta, antes
+    de «EgtKorin no puede borrar este archivo…»: `files_picked_safety_notice`, `files_safety_evidence`,
+    `files_safety_other_ways` y «Ver a quién llamar», que abre los contactos; al volver está el mismo resultado, sin
+    analizar otra vez.
 
 ### Antimalware de archivos (Plan 5b)
 

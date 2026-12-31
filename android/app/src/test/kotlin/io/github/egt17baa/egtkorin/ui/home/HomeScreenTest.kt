@@ -45,8 +45,10 @@ import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
+import io.github.egt17baa.egtkorin.ui.textsInOrder
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,6 +103,44 @@ class HomeScreenTest {
             val said = ApplicationProvider.getApplicationContext<Context>().getString(text)
             assertEquals(1, rule.onAllNodesWithText(said).fetchSemanticsNodes().size)
         }
+    }
+
+    /** What is said of the lists of phishing and malware is a reason of the partial shield: it stands on no other. */
+    @Test
+    fun `the sentences on incomplete lists only stand under partial protection`() {
+        val sentences =
+            listOf(R.string.shield_lists_incomplete, R.string.shield_lists_not_known)
+                .map { context.getText(it).toString().substringBefore("%") }
+        val both = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
+        val shields =
+            listOf(
+                state(),
+                state(FilterState.Active(emptySet(), noList = both)),
+                state(apps = PROTECTING.copy(knownMalware = 1)),
+                state(FilterState.Off),
+                state(FilterState.Starting),
+                state(FilterState.Paused(Settings.PAUSED_UNTIL_REENABLED)),
+                state(bypass = StrictPrivateDns.YES),
+                state(bypass = StrictPrivateDns.UNKNOWN),
+            )
+        val marks = listOf(null, setOf("phishing", "malware"), setOf("phishing"), setOf("ads", "hashes"), emptySet())
+        var shown by mutableStateOf(state())
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        val titles = mutableMapOf<String, Int>()
+        for (home in shields) {
+            for (mark in marks) {
+                shown = home.copy(listsIncomplete = mark)
+                rule.waitForIdle()
+                val texts = rule.textsInOrder()
+                val said = sentences.count { sentence -> texts.any { sentence in it } }
+                val title = str(shieldTitle(shown.shield))
+                rule.onNodeWithText(title).assertExists()
+                if (title != "Protección parcial") assertEquals("$title/$mark", 0, said)
+                titles.merge(title, said, Int::plus)
+            }
+        }
+        assertEquals("said under it", 3, titles["Protección parcial"])
+        assertTrue("$titles", "Protección activa" in titles)
     }
 
     private fun showApps(

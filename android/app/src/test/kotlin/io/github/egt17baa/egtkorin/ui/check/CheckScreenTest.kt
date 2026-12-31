@@ -193,7 +193,8 @@ class CheckScreenTest {
         showResult(outcome(CheckLevel.UNCHECKED, complete = false, issues = issues))
         assertShown(str(R.string.check_partial_heading))
         assertShown(str(R.string.check_issue_list_incomplete, str(R.string.check_list_label_phishing)))
-        assertShown(str(R.string.check_issue_unknown))
+        assertShown(str(R.string.check_issue_lists_not_known))
+        assertNotShown(str(R.string.check_issue_unknown))
         assertNotShown(str(R.string.check_level_no_match))
     }
 

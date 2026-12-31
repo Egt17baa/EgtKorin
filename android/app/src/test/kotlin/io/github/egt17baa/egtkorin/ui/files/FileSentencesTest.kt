@@ -73,6 +73,8 @@ class FileSentences(
     val keep: String,
     val move: String,
     val delete: String,
+    /** On the card of such a file that EgtKorin cannot move. */
+    val pickedNotice: String,
 )
 
 private val SPANISH =
@@ -120,6 +122,10 @@ private val SPANISH =
         keep = "Dejarlo donde está",
         move = "Mover a cuarentena de todos modos",
         delete = "Borrar de todos modos",
+        pickedNotice =
+            "Si crees que alguien dejó o envió este archivo para vigilarte, esa persona puede notar que " +
+                "lo borras. Si temes por tu seguridad, pide ayuda antes de borrarlo, desde un móvil u " +
+                "ordenador que esa persona no haya podido tocar.",
     )
 
 private val ENGLISH =
@@ -170,6 +176,10 @@ private val ENGLISH =
         keep = "Leave it where it is",
         move = "Move to quarantine anyway",
         delete = "Delete anyway",
+        pickedNotice =
+            "If you think someone left or sent this file to watch you, that person may notice that you " +
+                "delete it. If you fear for your safety, ask for help before you delete it, from a phone or " +
+                "computer that person could not have had access to.",
     )
 
 /**
@@ -454,6 +464,22 @@ abstract class FileSentencesTest(
             say.warning.forEach { rule.assertWhole(it) }
             for (label in listOf(say.keep, button)) rule.onNodeWithText(label).assertIsDisplayed()
         }
+    }
+
+    /** It is still in its place: what is said of one that EgtKorin takes away does not fit it. */
+    @Test
+    fun a_picked_file_of_the_list_that_cannot_be_moved_warns_before_it_is_deleted_elsewhere() {
+        rule.setContent { AuroraTheme { Picked(Case(FileVerdict.RISK, findings = match)) } }
+        val (evidence, otherWays) = say.warning.drop(3)
+        for (text in listOf(say.pickedNotice, evidence, otherWays)) rule.assertWhole(text)
+        rule.assertReadNext(
+            say.pickedNotice,
+            evidence,
+            otherWays,
+            resources.getString(R.string.contacts_see),
+            resources.getString(R.string.files_picked_delete_from_source),
+        )
+        rule.assertSaid(0, say.warning[2])
     }
 
     @Test

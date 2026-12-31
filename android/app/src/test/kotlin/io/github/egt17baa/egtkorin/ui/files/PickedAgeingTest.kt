@@ -59,6 +59,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A chosen or shared file ages with the hash list that its batch was compared with (Invariant 1): its complete «Sin
@@ -85,6 +86,9 @@ class PickedAgeingTest {
     /** Runs while a file is analysed: a list installed in the middle of the batch. */
     @Volatile private var meanwhile: () -> Unit = {}
 
+    /** How many times a file was analysed. */
+    private val analysed = AtomicInteger()
+
     /** What the engine says of the file. */
     @Volatile private var shape: (FileScanOutcome) -> FileScanOutcome = { it }
     private val closing = mutableListOf<() -> Unit>()
@@ -102,6 +106,7 @@ class PickedAgeingTest {
                 file: OpenedFile,
                 hash: FileHash,
             ): FileScanOutcome {
+                analysed.incrementAndGet()
                 meanwhile()
                 val analysis = ParsedAnalysis("other", emptyList(), emptyList(), null, emptyList())
                 return shape(FileScanOutcome(hash, analysis, null, emptyList(), null))
@@ -439,6 +444,31 @@ class PickedAgeingTest {
             assertEquals(0, count(contacts))
             assertEquals("its result again", 1, count(R.string.files_alert_quarantine))
         }
+    }
+
+    /** From its card, when EgtKorin cannot move it: the same result comes back, not analysed again. */
+    @Test
+    fun a_shared_file_that_cannot_be_moved_leads_to_who_to_call_and_back() {
+        listed()
+        val way = shared()
+        val result = way.vm.state.value.results
+        val contacts = context.getString(R.string.contacts_title)
+        for (back in listOf("‹ Atrás", null)) {
+            rule.onNodeWithText(context.getString(R.string.contacts_see)).performClick()
+            rule.waitForIdle()
+            assertEquals(1, count(contacts))
+            assertEquals("the result is not under it", 0, count(R.string.files_picked_safety_notice))
+            if (back != null) {
+                rule.onNodeWithText(back).performClick()
+            } else {
+                way.screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            }
+            rule.waitForIdle()
+            assertEquals(0, count(contacts))
+            assertEquals("its result again", 1, count(R.string.files_picked_safety_notice))
+        }
+        assertEquals(result, way.vm.state.value.results)
+        assertEquals(1, analysed.get())
     }
 
     // --- the model ----------------------------------------------------------------------------------------------

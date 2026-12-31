@@ -2342,7 +2342,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   > These counts say how much each source added to the last complete list. They are not an assessment of any source.
 
   El número de una fuente que entró mientras otra estaba retenida (` joined=`) no es un recuento: quiere decir que no se
-  sabe cuánto da.
+  sabe cuánto da ella sola.
 - **Lista incompleta** (`incomplete` del manifiesto): un tipo `phishing`, `malware` o `hashes` que se publica con
   alguna fuente retenida, por el motivo que sea, se marca si se cumple una de estas:
   - la fuente retenida daba ella sola **más de una de cada 10** entradas de la lista de su último día entero

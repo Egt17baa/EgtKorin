@@ -282,7 +282,10 @@ class LinkCheckerTest {
     fun lists_not_known_to_be_whole_are_partial_never_no_match() {
         val outcome = outcome(runBlocking { checker(active = { lists(incomplete = null) }).checkText("x.test") })
         assertEquals(listOf(CheckReportParser.LISTS_NOT_KNOWN), outcome.issues)
+        assertFalse(outcome.complete)
         assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+        val known = outcome(runBlocking { checker(active = { lists() }).checkText("x.test") })
+        assertEquals("the same check, but for that", CheckHeading.NO_MATCH, known.heading())
         // With no list at all, that is what is said.
         val none = outcome(runBlocking { checker(active = { null }).checkText("x.test") })
         assertFalse(CheckReportParser.LISTS_NOT_KNOWN in none.issues)

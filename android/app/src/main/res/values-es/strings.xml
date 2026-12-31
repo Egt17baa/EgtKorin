@@ -390,6 +390,8 @@
     <string name="files_safety_keep">Dejarlo donde está</string>
     <string name="files_safety_move">Mover a cuarentena de todos modos</string>
     <string name="files_safety_delete">Borrar de todos modos</string>
+    <!-- On the card of a chosen or shared file of that list that EgtKorin cannot move: it is still in its place. -->
+    <string name="files_picked_safety_notice">Si crees que alguien dejó o envió este archivo para vigilarte, esa persona puede notar que lo borras. Si temes por tu seguridad, pide ayuda antes de borrarlo, desde un móvil u ordenador que esa persona no haya podido tocar.</string>
     <!-- Archivos: lo que no se pudo hacer. Un análisis que EgtKorin sabe incompleto nunca se muestra como «Sin coincidencias»; lo que no sabe, lo dice la nota de ese resultado. -->
     <string name="files_issue_structure_too_large">El archivo es demasiado grande para revisar su estructura; solo se ha comparado su hash</string>
     <string name="files_issue_hash_only_format">Este formato solo se compara por su hash</string>
@@ -837,6 +839,7 @@
     <string name="hash_list_incomplete">La lista de malware conocido instalada salió incompleta: puede no reconocer algo que otra versión sí reconocería.</string>
     <string name="hash_list_not_known">No se pudo comprobar si la lista de malware conocido instalada salió incompleta.</string>
     <string name="check_issue_list_incomplete">La lista de %1$s salió incompleta: esa parte se ha comprobado solo con lo que trae.</string>
+    <string name="check_issue_lists_not_known">No se pudo comprobar si las listas instaladas salieron incompletas.</string>
     <string name="shield_lists_incomplete">Listas instaladas que salieron incompletas: %1$s. Pueden no reconocer algo que otra versión sí reconocería.</string>
     <string name="shield_lists_not_known">No se pudo comprobar si estas listas instaladas salieron incompletas: %1$s.</string>
     <string name="apps_safety_first_listed">Esta app coincide con una lista pública de apps espía.</string>

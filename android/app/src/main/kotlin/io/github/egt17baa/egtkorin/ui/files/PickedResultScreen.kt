@@ -38,6 +38,7 @@ import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.apps.DetailButton
 import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.rejectObscuredTouches
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -48,7 +49,8 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * (`files_picked_not_stored`), how many of the files that came were analysed when not all were (`files_picked_count`),
  * and each file with its verdict, the reasons and what could not be seen. A match or a risk offers «Mover a
  * cuarentena» only when its provider can delete the document, and says that restoring it means choosing where to save
- * it; otherwise it says to delete it from the app it came from. What a move did is said with its file's card, and that
+ * it; otherwise it says to delete it from the app it came from, after a warning and who to call if it is of the
+ * stalkerware list. What a move did is said with its file's card, and that
  * of a file not shown any more apart, each by its name. The honest limit is on the same screen.
  */
 @Composable
@@ -76,7 +78,8 @@ fun PickedResultScreen(
                 PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null, actions.onSeen) {
                     actions.onDismiss(uri)
                 }
-            PickedCard(result, state, shown) { if (result.isListed) warned = uri.toString() else actions.onMove(uri) }
+            val onMove = { if (result.isListed) warned = uri.toString() else actions.onMove(uri) }
+            PickedCard(result, state, shown, onMove, actions.onContacts)
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
@@ -115,13 +118,14 @@ private fun PickedCard(
     state: PickedResultState,
     move: PickedMove,
     onMove: () -> Unit,
+    onContacts: () -> Unit,
 ) {
     val decision = result.decision
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Verdict(result, verdict, status, state, move.moved)
-        Details(result, state.stalkerwareSources, move, onMove)
+        Details(result, state.stalkerwareSources, move, onMove, onContacts)
     }
 }
 
@@ -194,6 +198,7 @@ private fun Details(
     stalkerware: HashSources,
     move: PickedMove,
     onMove: () -> Unit,
+    onContacts: () -> Unit,
 ) {
     val decision = result.decision
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
@@ -225,7 +230,7 @@ private fun Details(
     move.said?.let { said ->
         Seen(said, { move.onSeen(said) }) { MessageCard(moveSentence(said), move.onDismiss) }
     }
-    WhatToDo(result, verdict, move, onMove)
+    WhatToDo(result, verdict, move, onMove, onContacts)
 }
 
 /** What the user can do about a match or a risk, or where it is now. */
@@ -235,6 +240,7 @@ private fun WhatToDo(
     verdict: FileVerdict,
     move: PickedMove,
     onMove: () -> Unit,
+    onContacts: () -> Unit,
 ) {
     if (verdict == FileVerdict.KNOWN_MALWARE || verdict == FileVerdict.RISK) {
         if (move.moved) {
@@ -244,14 +250,22 @@ private fun WhatToDo(
             MoveButton(enabled = !move.moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))
         } else {
-            if (result.isListed) {
-                // Deleted elsewhere, no warning of ours comes before.
-                NoticeCard(stringResource(R.string.files_safety_notice))
-                NoticeCard(stringResource(R.string.files_safety_evidence))
-            }
+            if (result.isListed) DeletedElsewhereWarning(onContacts)
             NoticeCard(stringResource(R.string.files_picked_delete_from_source))
         }
     }
+}
+
+/**
+ * On the card of a file of the stalkerware list that EgtKorin cannot move: deleted from another app, no warning of ours
+ * comes before.
+ */
+@Composable
+private fun DeletedElsewhereWarning(onContacts: () -> Unit) {
+    NoticeCard(stringResource(R.string.files_picked_safety_notice))
+    NoticeCard(stringResource(R.string.files_safety_evidence))
+    NoticeCard(stringResource(R.string.files_safety_other_ways))
+    GlassCard { DetailButton(stringResource(R.string.contacts_see), onClick = onContacts) }
 }
 
 private val PickedResult.isListed: Boolean get() = decision?.findings.orEmpty().sayListed()

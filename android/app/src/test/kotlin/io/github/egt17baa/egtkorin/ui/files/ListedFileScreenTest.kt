@@ -91,8 +91,9 @@ class ListedFileScreenTest {
         findings: List<FileFinding>,
         canMove: Boolean = true,
         moved: Boolean = false,
+        verdict: FileVerdict = FileVerdict.RISK,
     ) {
-        val decision = FileDecision(FileStatus.COMPLETE, FileVerdict.RISK, findings, emptyList())
+        val decision = FileDecision(FileStatus.COMPLETE, verdict, findings, emptyList())
         val result = PickedResult(Uri.parse("content://docs/1"), "a.docm", null, decision, canMove)
         val actions = PickedResultActions(onMove = { done += "done" }, onContacts = { done += "contacts" })
         val gone = if (moved) setOf(result.uri) else emptySet()
@@ -192,8 +193,49 @@ class ListedFileScreenTest {
     @Test
     fun a_picked_file_that_is_deleted_elsewhere_is_warned_of_on_its_card() {
         picked(listed, canMove = false)
-        rule.onNodeWithText(text(R.string.files_safety_notice)).assertExists()
-        rule.onNodeWithText(text(R.string.files_safety_evidence)).assertExists()
+        onItsCard(1)
+        rule.onNodeWithText(text(R.string.files_safety_notice)).assertDoesNotExist()
+        tap(R.string.contacts_see)
+        warnings(0)
+        assertEquals(listOf("contacts"), done)
+        onItsCard(1)
+    }
+
+    /** What only the card of a file of the list that EgtKorin cannot move has. */
+    private fun onItsCard(n: Int) {
+        val own =
+            listOf(
+                R.string.files_picked_safety_notice,
+                R.string.files_safety_evidence,
+                R.string.files_safety_other_ways,
+                R.string.contacts_see,
+            )
+        for (id in own) rule.onAllNodesWithText(text(id)).assertCountEquals(n)
+    }
+
+    @Test
+    fun known_malware_of_the_list_that_is_deleted_elsewhere_is_warned_of_too() {
+        picked(listed, canMove = false, verdict = FileVerdict.KNOWN_MALWARE)
+        onItsCard(1)
+    }
+
+    @Test
+    fun another_picked_file_that_is_deleted_elsewhere_has_no_warning() {
+        picked(other, canMove = false)
+        rule.onNodeWithText(text(R.string.files_picked_delete_from_source)).assertExists()
+        onItsCard(0)
+    }
+
+    @Test
+    fun a_picked_file_that_can_be_moved_is_not_warned_of_on_its_card() {
+        picked(listed)
+        onItsCard(0)
+    }
+
+    @Test
+    fun a_picked_file_that_was_moved_is_not_warned_of_on_its_card() {
+        picked(listed, canMove = false, moved = true)
+        onItsCard(0)
     }
 
     @Test

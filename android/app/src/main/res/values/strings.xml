@@ -390,6 +390,8 @@
     <string name="files_safety_keep">Leave it where it is</string>
     <string name="files_safety_move">Move to quarantine anyway</string>
     <string name="files_safety_delete">Delete anyway</string>
+    <!-- On the card of a chosen or shared file of that list that EgtKorin cannot move: it is still in its place. -->
+    <string name="files_picked_safety_notice">If you think someone left or sent this file to watch you, that person may notice that you delete it. If you fear for your safety, ask for help before you delete it, from a phone or computer that person could not have had access to.</string>
     <!-- Archivos: lo que no se pudo hacer. Un análisis que EgtKorin sabe incompleto nunca se muestra como «Sin coincidencias»; lo que no sabe, lo dice la nota de ese resultado. -->
     <string name="files_issue_structure_too_large">The file is too large to examine its structure; only its hash was compared</string>
     <string name="files_issue_hash_only_format">This format is only compared by its hash</string>
@@ -827,6 +829,7 @@
     <string name="hash_list_incomplete">The installed known-malware list was published incomplete: it may miss something another version would recognise.</string>
     <string name="hash_list_not_known">Could not check whether the installed known-malware list was published incomplete.</string>
     <string name="check_issue_list_incomplete">The %1$s list was published incomplete: that part was checked only with what it contains.</string>
+    <string name="check_issue_lists_not_known">Could not check whether the installed lists were published incomplete.</string>
     <string name="shield_lists_incomplete">Installed lists that were published incomplete: %1$s. They may miss something another version would recognise.</string>
     <string name="shield_lists_not_known">Could not check whether these installed lists were published incomplete: %1$s.</string>
     <string name="apps_safety_first_listed">This app matches a public list of spy apps.</string>

@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui
 
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -41,13 +42,17 @@ import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.FakeDocumentCalls
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
+import io.github.egt17baa.egtkorin.files.FileScanOutcome
 import io.github.egt17baa.egtkorin.files.FileSource
 import io.github.egt17baa.egtkorin.files.OpenedFile
+import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
@@ -88,6 +93,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /** No `MainActivity` and no `AppGraph` (decisions D5): the real navigation over view models on fakes. */
 @RunWith(RobolectricTestRunner::class)
@@ -165,11 +172,13 @@ class AppContentTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
+    private val files = ListedFileEngine()
+    private val documents = FakeDocumentCalls()
     private val picked by lazy {
         val scans =
             PickedScans(
-                engine = NoFileEngine,
-                gate = ProviderGate(FakeDocumentCalls(), tmp.root),
+                engine = files,
+                gate = ProviderGate(documents, File(tmp.root, "picked")),
                 hold = { _, _, _, _, _ -> error("never moved here") },
                 markTold = {},
                 isDocumentUri = { false },
@@ -340,6 +349,31 @@ class AppContentTest {
         tapBack()
         rule.onNodeWithText("Emergencias: 112").assertDoesNotExist()
         rule.onNodeWithText("Detalles", substring = true).assertExists()
+    }
+
+    /** The same from the card of a chosen file that EgtKorin cannot move: its result is kept, not made again. */
+    @Test
+    fun the_card_of_a_chosen_file_leads_to_who_to_call_and_back_to_the_same_result() {
+        val uri = Uri.parse("content://docs/1")
+        documents.documents[uri] = tmp.newFile().apply { writeText("chosen") }
+        picked.scan(listOf(uri))
+        rule.waitUntil(5_000) { picked.state.value.run { !scanning && analysed == 1 } }
+        val result = picked.state.value.results
+        assertEquals(FileVerdict.RISK, result.single().decision?.verdict)
+        show()
+        openAt(listOf(Screen(Route.PickedResult)))
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ver a quién llamar"))
+        rule.onNodeWithText("Ver a quién llamar").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Emergencias: 112").assertExists()
+        assertDiscreet("who to call")
+        tapBack()
+        rule.onNodeWithText("Emergencias: 112").assertDoesNotExist()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("dejó o envió este archivo", substring = true))
+        assertDiscreet("the result again")
+        assertEquals(result, picked.state.value.results)
+        assertEquals("analysed once", 1, files.analysed.get())
+        assertEquals(0, launched)
     }
 
     /** Nothing in the app leads to it yet: a state saved with it on top does. */
@@ -577,16 +611,23 @@ class AppContentTest {
     }
 }
 
-/** No file is read here. */
-private object NoFileEngine : FileScanEngine {
+/** Every file is in the list of spy apps. */
+private class ListedFileEngine : FileScanEngine {
+    val analysed = AtomicInteger()
+
     override suspend fun open(source: FileSource.Path): OpenedFile = error("not used")
 
-    override suspend fun hash(file: OpenedFile): FileHash = error("not used")
+    override suspend fun hash(file: OpenedFile) = FileHash(true, "ab".repeat(32), 6, null, false, 0, nameRuleRan = true)
 
     override suspend fun analyze(
         file: OpenedFile,
         hash: FileHash,
-    ) = error("not used")
+    ): FileScanOutcome {
+        analysed.incrementAndGet()
+        val analysis = ParsedAnalysis("other", emptyList(), emptyList(), null, emptyList())
+        val answer = StalkerwareFileAnswer(LIST_AT, own = true, entries = emptyList(), whole = true)
+        return FileScanOutcome(hash, analysis, null, emptyList(), null, answer)
+    }
 
     override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
 }

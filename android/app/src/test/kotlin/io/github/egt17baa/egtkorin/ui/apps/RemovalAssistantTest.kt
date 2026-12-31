@@ -193,6 +193,7 @@ class RemovalAssistantTest {
             rule.waitForIdle()
             tap(way.button)
             assertEquals("${way.step}", 1, dialogs())
+            inDialog(R.string.contacts_see).assertExists()
             inDialog(R.string.apps_safety_keep).performClick()
         }
         assertEquals(0, launched.size)
