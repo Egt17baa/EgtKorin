@@ -251,6 +251,24 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
             assertEquals(1, asked.size)
         }
 
+    /** Only failures one after another give the list up: with an answer in between, every app is reached. */
+    @Test
+    fun failures_that_are_not_in_a_row_do_not_stop_the_pass() =
+        runTest {
+            repeat(20) { store(plain("com.example.a$it")) }
+            var turn = 0
+            val shaky =
+                ScanEngine {
+                    object : ScanSession by list.open() {
+                        override fun match(hashes: List<ByteArray>): BooleanArray =
+                            if (turn++ % 3 == 2) BooleanArray(hashes.size) else throw IOException("EIO")
+                    }
+                }
+            second = StalkerwareMatcher(shaky) { listAt }
+            assertEquals("one of each three", 6, scanner(this).rematchStalkerware())
+            assertEquals("every app was tried", 20, turn)
+        }
+
     /** A list that does not open is not loaded again for each of the apps. */
     @Test
     fun a_list_that_fails_is_given_up_for_the_pass() =

@@ -61,10 +61,13 @@ private fun ListsStore.learnIncomplete(
         val manifest = verifiedManifest(native, publicKeys, manifestFile, File(dir, ListFileNames.SIGNATURE), read)
         val at = active.generatedAtUnix
         if (manifest != null && manifest.generatedAtUnix == at) {
-            // The pointer's scope stays as it was: a kind that is not in it (not known then) is not marked either.
-            val named = active.named.orEmpty()
+            // The pointer's scope stays as it was: a kind that is not in it (not known then) is not marked either. Only
+            // of the stalkerware list is it said now too, or it would read as one that never was published.
+            val second = setOf(STALKERWARE_KIND)
+            val named = active.named.orEmpty() + (manifest.named intersect second)
+            val withheld = active.withheld.orEmpty() + (manifest.withheld intersect second)
             val incomplete = manifest.incomplete intersect named
-            repoint(dir, at, lists.map { it.name }, current, named, active.withheld.orEmpty(), incomplete)
+            repoint(dir, at, lists.map { it.name }, current, named, withheld, incomplete)
         }
     } catch (_: IOException) {
         // Not read or not written now: still not known.

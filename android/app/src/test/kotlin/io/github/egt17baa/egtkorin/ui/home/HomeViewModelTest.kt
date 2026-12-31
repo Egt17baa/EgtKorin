@@ -45,13 +45,14 @@ class HomeViewModelTest {
     private fun sources(
         settingsFlow: Flow<Settings> = settings,
         installed: () -> Long? = { installedAt },
+        incomplete: () -> Set<String>? = { emptySet() },
     ) = HomeSources(
         controls,
         settingsFlow,
         listsChanged,
         installed,
         { now },
-        listsIncomplete = { emptySet() },
+        listsIncomplete = incomplete,
         appScan =
             AppScanAccess(
                 sources = apps.sources(),
@@ -317,6 +318,27 @@ class HomeViewModelTest {
             assertEquals(null, vm.state.value.listsInstalledAtUnix)
             assertTrue(log.entries.isNotEmpty())
             vm.close()
+        }
+
+    /** Which lists came out incomplete, when nobody knows it or it cannot be read, is never «none of them». */
+    @Test
+    fun `a mark of the lists that is not known stays not known`() =
+        runTest {
+            for (mark in listOf<() -> Set<String>?>({ null }, { error("disk") })) {
+                val vm =
+                    HomeViewModel(
+                        loader = NativeLoader {},
+                        sources = sources(incomplete = mark),
+                        dispatcher = StandardTestDispatcher(testScheduler),
+                        engineVersion = { "1" },
+                        log = log,
+                    )
+                testScheduler.advanceUntilIdle()
+
+                assertTrue("the lists were read", vm.state.value.listsRead)
+                assertEquals(null, vm.state.value.listsIncomplete)
+                vm.close()
+            }
         }
 
     @Test

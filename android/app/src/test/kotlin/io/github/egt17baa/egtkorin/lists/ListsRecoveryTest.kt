@@ -568,6 +568,46 @@ class ListsRecoveryTest {
         assertEquals(emptySet<String>(), active.incomplete)
     }
 
+    /**
+     * [release] installed by a version that did not know the stalkerware list, and learnt again by this one: what the
+     * app says of that list afterwards. Every other kind stays as that pointer had it.
+     */
+    private fun learntFrom(release: TestRelease): StalkerwareList {
+        publish(release)
+        runBlocking { updater().runOnce() }
+        val pointer = File(root, "active")
+        val before =
+            toPointerV3(pointer.readText())
+                .replace(Regex("list=$STALKERWARE_KIND-.*\n"), "")
+                .replace("named=ads,malware,$STALKERWARE_KIND", "named=ads,malware")
+                .replace("withheld=$STALKERWARE_KIND", "withheld=")
+        assertFalse(before, STALKERWARE_KIND in before)
+        pointer.writeText(before)
+        assertTrue("what that version left", stalkerwareList(store.active()).unpublished)
+
+        store.revalidate(engine, ListsKeys.PUBLIC_KEYS_HEX)
+        val active = checkNotNull(store.active())
+        assertEquals(setOf("ads", "malware"), active.named.orEmpty() - STALKERWARE_KIND)
+        assertEquals(setOf("ads", "malware"), active.files.keys)
+        return stalkerwareList(active)
+    }
+
+    /** Published and never installed by the version of before is not a list that never was published. */
+    @Test
+    fun a_list_that_the_version_before_did_not_know_is_learnt_as_named() {
+        val lists = release1.lists + testList(STALKERWARE_KIND, "second")
+        assertEquals(StalkerwareList(), learntFrom(TestRelease(release1.generatedAt, lists, signer)))
+        assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
+    }
+
+    @Test
+    fun a_list_that_the_version_before_did_not_know_is_learnt_as_withheld() {
+        val withheld = listOf(STALKERWARE_KIND)
+        val release = TestRelease(release1.generatedAt, release1.lists, signer, withheld = withheld)
+        assertEquals(StalkerwareList(), learntFrom(release))
+        assertEquals(setOf("ads", "malware"), checkNotNull(store.active()).named)
+    }
+
     @Test
     fun recovery_and_new_keys_keep_the_mark() {
         publish(marked)

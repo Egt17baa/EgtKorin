@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.lists.ListFileNames
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.STALKERWARE_KIND
 import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.lists.testList
@@ -34,11 +35,13 @@ class AppGraphStalkerwareTest {
     private val second = testList(STALKERWARE_KIND, "s")
 
     @Before
-    fun installBothLists() {
+    fun installBothLists() = install()
+
+    private fun install(incomplete: Set<String>? = null) {
         val stage = graph.listsStore.stageDir()
         for (list in listOf(malware, second)) File(stage, list.file).writeBytes(list.bytes)
         for (name in listOf(ListFileNames.MANIFEST, ListFileNames.SIGNATURE)) File(stage, name).writeText(name)
-        graph.listsStore.commit(stage, NOW, "ab".repeat(32))
+        graph.listsStore.commit(stage, NOW, "ab".repeat(32), incomplete = incomplete)
         runBlocking { graph.settings.update { it.copy(appScanEnabled = true) } }
     }
 
@@ -84,6 +87,17 @@ class AppGraphStalkerwareTest {
         assertEquals("the apps", NOW, row().hashesListAtUnix)
         assertEquals(List(2) { listOf(second.file, malware.file) }.flatten(), namesOpened().take(ScanContexts.MAX))
         assertEquals(emptyList<String>(), contexts.faults)
+    }
+
+    /** What a file says of the malware list is that list's own mark, whatever is missing in another. */
+    @Test
+    fun whether_the_malware_list_is_whole_is_its_own_mark() {
+        val whole = { runBlocking { graph.hashListWhole().first() } }
+        assertEquals("nobody says it", ListWhole.NOT_KNOWN, whole())
+        install(incomplete = setOf("hashes"))
+        assertEquals(ListWhole.INCOMPLETE, whole())
+        install(incomplete = setOf(STALKERWARE_KIND))
+        assertEquals(ListWhole.WHOLE, whole())
     }
 
     private companion object {
