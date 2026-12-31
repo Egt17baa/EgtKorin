@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -82,14 +83,21 @@ class StalkerwareMatcherTest {
             trackersJson: String,
             hashesPath: String?,
         ): Long {
+            // Looked at before the list is loaded and again after, as the engine does.
+            room()
             onOpen(hashesPath)
             return synchronized(this) {
-                if (live.size >= MAX) throw KorinException("too many scan contexts", KorinErrorKind.LIMIT)
+                room()
                 opened += hashesPath
                 live[++last] = hashesPath
                 most = maxOf(most, live.size)
                 last
             }
+        }
+
+        private fun room() {
+            val taken = synchronized(this) { live.size }
+            if (taken >= MAX) throw KorinException("too many scan contexts", KorinErrorKind.LIMIT)
         }
 
         override fun nativeMatchHashes(
@@ -137,12 +145,12 @@ class StalkerwareMatcherTest {
     private fun match(vararg hex: String) = runBlocking { matcher.match(hex.toList()) }
 
     /** The engine of the apps, as the graph builds it. */
-    private fun apps() = NativeScanEngine(native, trackers(), matcher::release) { malware }
+    private fun apps() = NativeScanEngine(native, trackers(), matcher::givingWay) { malware }
 
     /** The engine of the files, as the graph builds it, with the list at [path]. */
     private fun files(path: () -> String): NativeFileScanEngine {
         val ids = { emptySet<String>() }
-        return NativeFileScanEngine(native, { TRACKERS }, path, NoAnalyzer, ids, matcher::release)
+        return NativeFileScanEngine(native, { TRACKERS }, path, NoAnalyzer, ids, matcher::givingWay)
     }
 
     private object NoAnalyzer : Analyzer {
@@ -234,6 +242,51 @@ class StalkerwareMatcherTest {
         held.forEach(native::nativeScanClose)
         assertEquals(0, native.alive)
     }
+
+    /** Two lists replaced while in use, and a comparison that asks for the place just as the malware list opens. */
+    private fun placeIsKept(appsLast: Boolean) {
+        var path = "/lists/one.khs"
+        val files = files { path }
+        val using = mapOf("/lists/one.khs" to CountDownLatch(1), "/lists/two.khs" to CountDownLatch(1))
+        val letGo = CountDownLatch(1)
+        native.onMatch = { list -> using[list]?.let { it.countDown().also { letGo.await(WAIT_S, TimeUnit.SECONDS) } } }
+        val others = mutableListOf<Thread>()
+        val comparing: (String?) -> Unit = { list ->
+            if (list != second.absolutePath) others += thread { match(KNOWN) }.also { it.join(SHORT_MS) }
+        }
+
+        runBlocking(Dispatchers.IO) {
+            val old =
+                using.map { (list, inUse) ->
+                    path = list
+                    async { files.knownHashes(listOf(OTHER)) }.also { inUse.met() }
+                }
+            path = malware.absolutePath
+            val filesMatch = suspend { assertEquals("files", listOf(false), files.knownHashes(listOf(OTHER))) }
+            if (appsLast) filesMatch()
+            native.onOpen = comparing
+            val batch = apps().open()
+            if (!appsLast) filesMatch()
+            assertEquals(4, native.alive)
+
+            native.onOpen = {}
+            letGo.countDown()
+            old.awaitAll().forEach { assertEquals(listOf(false), it) }
+            batch.close()
+        }
+        others.forEach { it.join() }
+        assertTrue("it asked", others.isNotEmpty())
+        files.releaseContext()
+        matcher.release()
+        assertEquals(0, native.alive)
+        assertEquals(emptyList<String>(), native.faults)
+    }
+
+    @Test
+    fun no_comparison_takes_the_place_the_apps_were_left() = placeIsKept(appsLast = true)
+
+    @Test
+    fun no_comparison_takes_the_place_the_files_were_left() = placeIsKept(appsLast = false)
 
     @Test
     fun release_waits_for_the_comparison_in_progress() {
@@ -365,6 +418,27 @@ class StalkerwareMatcherTest {
         assertEquals(false, answered)
         assertEquals(0, native.alive)
         assertEquals(emptyList<String>(), native.faults)
+    }
+
+    /** Whoever is cancelled while waiting for its turn takes nothing from the others. */
+    @Test
+    fun cancelled_while_it_waits_leaves_the_context_of_the_others() {
+        val using = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        native.onMatch = { using.countDown().also { letGo.await(WAIT_S, TimeUnit.SECONDS) } }
+        runBlocking(Dispatchers.IO) {
+            val first = async { matcher.match(listOf(KNOWN)) }
+            using.met()
+            val waiting = launch { matcher.match(listOf(OTHER)) }
+            delay(SHORT_MS)
+            waiting.cancel()
+            letGo.countDown()
+            assertEquals(listOf(true), first.await()?.known)
+            waiting.join()
+        }
+        assertEquals(1, native.alive)
+        assertNotNull(match(KNOWN))
+        assertEquals("the same one", 1, native.opened.size)
     }
 
     private companion object {

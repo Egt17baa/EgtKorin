@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.check.CheckConfig
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
@@ -457,6 +458,41 @@ class ListsRecoveryTest {
             assertEquals("the screens learn it", listOf(store.active()), changes)
             store.reset()
         }
+    }
+
+    /** Format 3 again, with `malware` withheld and, if [kept], the copy of before. What the filter then uses. */
+    private fun relearnWithheld(kept: Boolean): ActiveLists {
+        if (kept) installFirst()
+        val ads = listOf(testList("ads", "ads two"))
+        val held = listOf("malware")
+        val news = TestRelease("2026-12-06T00:00:00Z", ads, signer, withheld = held, incomplete = listOf("ads"))
+        publish(news)
+        assertEquals(UpdateResult.Updated(news.generatedAtUnix), runBlocking { updater().runOnce() })
+        val pointer = File(root, "active")
+        pointer.writeText(toPointerV3(pointer.readText()))
+        assertNull(checkNotNull(store.active()).incomplete)
+        store.revalidate(engine, ListsKeys.PUBLIC_KEYS_HEX)
+        return checkNotNull(store.active()).also { assertEquals(setOf("ads"), it.incomplete) }
+    }
+
+    /** A kind withheld is a fault of the publication; without it, it would read as one that never was in it. */
+    @Test
+    fun learning_the_mark_keeps_what_was_withheld() {
+        val active = relearnWithheld(kept = false)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse("out of the scope", CheckConfig.absentByManifest(active))
+    }
+
+    /** The filter goes on blocking with the copy, and the mark is learnt once: nothing is verified again. */
+    @Test
+    fun learning_the_mark_keeps_the_kept_copy_and_happens_once() {
+        val active = relearnWithheld(kept = true)
+        assertEquals(setOf("malware"), active.kept.keys)
+        assertTrue(active.kept.getValue("malware").isFile)
+        val verified = engine.verifications.get()
+        store.revalidate(engine, ListsKeys.PUBLIC_KEYS_HEX)
+        assertEquals(verified, engine.verifications.get())
+        assertEquals(active, store.active())
     }
 
     /** Whatever stops it, the lists stay and what came out incomplete stays not known: never «none». */

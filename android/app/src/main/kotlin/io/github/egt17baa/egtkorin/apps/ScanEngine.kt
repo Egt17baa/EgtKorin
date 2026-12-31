@@ -86,13 +86,13 @@ fun interface ScanEngine {
  * The [ScanEngine] of the Rust engine. [hashesFile] gives the active `hashes` list (`ActiveLists.files["hashes"]`), or
  * null if there is none. Every [open] first checks the engine's SHA-256 ([sha256SelfCheck]) and opens no context when
  * it fails: a wrong hash backend on this CPU must not decide that a file matches, or does not match, the list.
- * [beforeOpen] runs right before a context is asked for: the malware list goes first, so its engine makes the
- * [StalkerwareMatcher] let its own go.
+ * [opening] runs the call that asks for a context: the malware list goes first, so its engine opens inside
+ * [StalkerwareMatcher.givingWay].
  */
 class NativeScanEngine(
     private val native: KorinNativeApi,
     private val trackers: TrackerSignatures,
-    private val beforeOpen: () -> Unit = {},
+    private val opening: (() -> Long) -> Long = { open -> open() },
     private val hashesFile: () -> File?,
 ) : ScanEngine {
     override fun open(): ScanSession {
@@ -104,8 +104,7 @@ class NativeScanEngine(
             hashesFile()?.takeIf { it.isFile }
                 ?: throw ScanEngineException(ScanFailure.NO_HASH_LIST, "no hash list")
         val json = trackers.json()
-        beforeOpen()
-        val handle = linked { native.nativeScanOpen(json, hashes.absolutePath) }
+        val handle = linked { opening { native.nativeScanOpen(json, hashes.absolutePath) } }
         return NativeScanSession(native, handle)
     }
 }

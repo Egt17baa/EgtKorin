@@ -16,7 +16,8 @@ import java.io.IOException
  * null without one.
  *
  * The context is opened by the first comparison and kept while [listAt] stays the same. [release] closes it: at the
- * end of every pass, when the list changes, and before a context with the malware list is opened, which goes first.
+ * end of every pass and when the list changes. The malware list goes first: its engines open their contexts inside
+ * [givingWay].
  */
 class StalkerwareMatcher(
     private val engine: ScanEngine,
@@ -33,7 +34,12 @@ class StalkerwareMatcher(
         val session: ScanSession,
     )
 
-    /** Held for a whole comparison. The engine's own locks are never taken while waiting for it. */
+    /**
+     * Held for a whole comparison and while the malware list opens ([givingWay]). The file engine asks for it with its
+     * own lock held, so the order is always that one first and this one after: nothing under this lock may call the
+     * file engine or the scan queues, or the two would wait for each other. Never asked for on the main thread: it may
+     * wait for a whole list to load.
+     */
     private val lock = Any()
     private var open: Open? = null
 
@@ -51,7 +57,11 @@ class StalkerwareMatcher(
         val hashes = hex.map { it.hexToByteArray() }
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            synchronized(lock) { answer(hashes) { context.ensureActive() } }
+            synchronized(lock) {
+                // Cancelled while it waited: the context, which others use, stays as it is.
+                context.ensureActive()
+                answer(hashes) { context.ensureActive() }
+            }
         }
     }
 
@@ -59,6 +69,17 @@ class StalkerwareMatcher(
     fun release() {
         synchronized(lock) { closeLocked() }
     }
+
+    /**
+     * Runs [open], which opens a context with the malware list, with this one's closed and no comparison going on: none
+     * can take the place left free before [open] has it. Blocks while a comparison ends, never on the main thread. The
+     * caller may hold the file engine's lock; [open] takes no lock that somebody may hold while waiting for this one.
+     */
+    fun <T> givingWay(open: () -> T): T =
+        synchronized(lock) {
+            closeLocked()
+            open()
+        }
 
     /** The comparison, with [lock] held. Whatever stops it closes the context: the next one starts afresh. */
     @Suppress("TooGenericExceptionCaught") // Any failure is «not compared»; cancellation is rethrown.
@@ -68,7 +89,6 @@ class StalkerwareMatcher(
     ): Answer? {
         var answer: Answer? = null
         try {
-            ensureActive()
             val held = current()
             if (held != null) {
                 val known = held.session.match(hashes)
