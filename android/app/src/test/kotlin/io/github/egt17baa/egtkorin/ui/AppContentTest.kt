@@ -8,12 +8,24 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -32,7 +44,11 @@ import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
+import io.github.egt17baa.egtkorin.ui.apps.FakeRemovalPhone
 import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
+import io.github.egt17baa.egtkorin.ui.apps.RemovalState
+import io.github.egt17baa.egtkorin.ui.apps.RemovalViewModel
+import io.github.egt17baa.egtkorin.ui.apps.WATCHER
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.RecentsScreenshotShadow
@@ -42,6 +58,7 @@ import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -121,6 +138,10 @@ class AppContentTest {
     private var systemBack: OnBackPressedDispatcher? = null
     private var activity: Activity? = null
     private val scans = mutableListOf<Pair<List<String>, Boolean>>()
+    private val removal = RemovalViewModel(FakeRemovalPhone().sources(), Dispatchers.Unconfined)
+    private var launched = 0
+    private val missing = MutableStateFlow(false)
+    private var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
     private val owner = TestLifecycleOwner()
     private val gate =
         object : PermissionGate {
@@ -144,19 +165,38 @@ class AppContentTest {
                 licenses = { error("not shown") },
                 check = { check },
                 liveQrScan = { ZxingLiveQrScan() },
+                removal = { removal },
             )
         rule.setContent {
+            val saved = registry ?: return@setContent
             activity = LocalActivity.current
             systemBack = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, SystemScreenUi({}))
+            CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalSaveableStateRegistry provides saved) {
+                val screens = SystemScreenUi({ launched++ }, missing)
+                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, screens)
             }
         }
         rule.waitForIdle()
     }
 
+    /** The app as Android brings it back after ending its process, with [stack] as what was saved of its screens. */
+    private fun restoreAt(stack: BackStack) {
+        val saved = rule.runOnIdle { checkNotNull(registry).performSave() }
+        rule.runOnIdle { registry = null }
+        val home = BackStack().encode()
+        val restored = saved.mapValues { (_, values) -> values.map { it.replaced(home, stack.encode()) } }
+        rule.runOnIdle { registry = SaveableStateRegistry(restored) { true } }
+        rule.waitForIdle()
+    }
+
+    private fun Any?.replaced(
+        text: String,
+        by: String,
+    ): Any? = if (this is MutableState<*> && value == text) mutableStateOf(by) else this
+
     @After
     fun tearDown() {
+        removal.close()
         home.close()
         detail.close()
         list.close()
@@ -241,6 +281,54 @@ class AppContentTest {
         rule.waitForIdle()
 
         rule.onNodeWithText(old).assertExists()
+    }
+
+    /** «Ver a quién llamar», in the warning of an app's details, and back to them. */
+    @Test
+    fun the_warning_of_the_details_leads_to_who_to_call() {
+        show()
+        requests.request(stored.packageName)
+        rule.waitForIdle()
+        val uninstall = rule.onNode(hasText("Desinstalar") and hasClickAction())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Desinstalar"))
+        uninstall.performScrollTo().performClick()
+        rule.onNodeWithText("Ver a quién llamar").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Emergencias: 112").assertExists()
+        assertEquals(0, launched)
+        tapBack()
+        rule.onNodeWithText("Emergencias: 112").assertDoesNotExist()
+        rule.onNodeWithText("Detalles", substring = true).assertExists()
+    }
+
+    /** Nothing in the app leads to it yet: a state saved with it on top does. */
+    @Test
+    fun the_assistant_opens_for_its_app_and_forgets_it_on_leaving() {
+        show()
+        restoreAt(BackStack().push(Screen(Route.RemovalAssistant, WATCHER)))
+        rule.onNodeWithText("Quiero quitarla").assertExists()
+        rule.onNodeWithText("Paquete: $WATCHER").assertExists()
+        assertEquals(false, recentsImage())
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ver a quién llamar"))
+        rule.onNodeWithText("Ver a quién llamar").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Emergencias: 112").assertExists()
+        assertEquals("nothing kept while it is not shown", RemovalState(), removal.state.value)
+        tapBack()
+        rule.onNodeWithText("Paquete: $WATCHER").assertExists()
+        tapBack()
+        rule.onNodeWithText("Inicio").assertExists()
+        assertEquals(RemovalState(), removal.state.value)
+        assertEquals(0, launched)
+    }
+
+    /** What Android could not open is said over any screen, so its window is as discreet as the one below may be. */
+    @Test
+    fun the_message_of_a_screen_not_found_is_kept_for_accessibility_tools() {
+        missing.value = true
+        show()
+        val dialog = rule.onNode(isDialog()).fetchSemanticsNode().root as ViewRootForTest
+        assertTrue(dialog.view.isAccessibilityDataSensitive)
     }
 
     @Test

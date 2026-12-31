@@ -170,6 +170,7 @@ fun SystemScreenNotFound(onDismiss: () -> Unit) = SystemScreenMessage(R.string.s
 @Composable
 fun SystemScreenRefused(onDismiss: () -> Unit) = SystemScreenMessage(R.string.system_screen_refused, onDismiss)
 
+/** [Discreet], as it may be over a screen that is. */
 @Composable
 private fun SystemScreenMessage(
     text: Int,
@@ -182,6 +183,6 @@ private fun SystemScreenMessage(
                 Text(stringResource(R.string.action_dismiss))
             }
         },
-        text = { Text(stringResource(text)) },
+        text = { Discreet { Text(stringResource(text)) } },
     )
 }

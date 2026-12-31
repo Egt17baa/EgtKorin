@@ -319,9 +319,6 @@
     <string name="apps_safety_company">Si el móvil es de una empresa, consulta antes sus normas.</string>
     <string name="apps_safety_no_hurry">No tienes que decidirlo ahora.</string>
     <string name="apps_safety_anar">En España, si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial.</string>
-    <string name="apps_safety_016">En España, 016: violencia contra las mujeres. Gratuito y confidencial, 24 horas por teléfono. También atiende por WhatsApp en el 600 000 016 (solo mensajes).</string>
-    <string name="apps_safety_017">En España, 017, de INCIBE: dudas de ciberseguridad, todos los días de 8:00 a 23:00. No es un teléfono de emergencias.</string>
-    <string name="apps_safety_footer">El 016, su WhatsApp, el 017 y ANAR son servicios de España. Las llamadas y los mensajes pueden quedar en el móvil desde el que los hagas: si puedes, usa otro.</string>
     <string name="apps_safety_keep">Mantener por ahora</string>
     <string name="apps_uninstall_safety_confirm">Desinstalar de todos modos</string>
     <string name="apps_settings_safety_confirm">Abrir ajustes de todos modos</string>
@@ -784,4 +781,38 @@
     <string name="check_qr_photo_tips">Para que se lea mejor: usa una captura de pantalla si puedes; si es una foto, que el código salga entero, recto, enfocado y con buena luz, sin reflejos.</string>
     <!-- Plan 5c Tasks FP-7 and 22 (amendment 66; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">Sin lista disponible: %1$s</string>
+    <!-- Help to remove an app safely, and who to call. The texts of the contacts are counsel's and were checked one by one against official pages: ContactTextsTest compares them whole. -->
+    <string name="action_leave_now">Salir ya</string>
+    <string name="contacts_see">Ver a quién llamar</string>
+    <string name="contacts_title">A quién llamar</string>
+    <string name="contacts_emergency">Emergencias: 112</string>
+    <string name="contacts_violence">016: violencia contra las mujeres. Gratuito y confidencial, 24 horas por teléfono. También atiende a personas de su entorno.</string>
+    <string name="contacts_violence_text_phone">Teléfono de texto del 016: 900 116 016</string>
+    <string name="contacts_violence_whatsapp">WhatsApp del 016: 600 000 016 (solo mensajes)</string>
+    <string name="contacts_violence_written">016 por escrito, 24 horas. Correo: 016-online@igualdad.gob.es. Chat: en la web violenciagenero.igualdad.gob.es, en «Chat online 016».</string>
+    <string name="contacts_police">Policía Nacional: 091 · Guardia Civil: 062</string>
+    <string name="contacts_cybersecurity">017, de INCIBE: dudas de ciberseguridad, todos los días de 8:00 a 23:00. Gratuito y confidencial. No es un teléfono de emergencias.</string>
+    <string name="contacts_minors">Si eres menor: ANAR, 900 20 20 10. Gratuito y confidencial, 24 horas.</string>
+    <string name="contacts_not_violence">El 016 atiende la violencia contra las mujeres. Si no es tu caso, tu seguridad importa igual. En peligro inmediato, llama al 112. Para denunciar o preguntar, puedes ir a una comisaría o a un puesto de la Guardia Civil, o llamar al 091 o al 062. Si eres menor, llama a ANAR, 900 20 20 10. Para dudas sobre el móvil, el 017.</string>
+    <string name="contacts_more">Más recursos</string>
+    <string name="contacts_minors_families">ANAR para familias y centros escolares: 600 50 51 52</string>
+    <string name="contacts_victims_service">ATENPRO: servicio para víctimas de violencia contra las mujeres. Tiene requisitos: pregunta en los servicios sociales de tu ayuntamiento. No es un número de emergencias.</string>
+    <string name="contacts_footer">Contactos de España, comprobados el %1$s. Las llamadas, los mensajes, los correos y las webs que visites pueden quedar en el móvil desde el que lo hagas. Si puedes, usa otro.</string>
+    <string name="removal_title">Quiero quitarla</string>
+    <string name="removal_first_step">La app puede enterarse desde el primer paso.</string>
+    <string name="removal_step_admin">Administradora del dispositivo</string>
+    <string name="removal_step_accessibility">Accesibilidad</string>
+    <string name="removal_step_notifications">Acceso a notificaciones</string>
+    <string name="removal_step_keyboard">Teclado</string>
+    <string name="removal_step_autofill">Autorrelleno</string>
+    <string name="removal_turn_off">Busca «%1$s» en la pantalla que se abre y desactívala ahí.</string>
+    <string name="removal_choose_other">En la pantalla que se abre, elige otro en lugar de «%1$s».</string>
+    <string name="removal_open_notifications">Abrir ajustes de acceso a notificaciones</string>
+    <string name="removal_open_keyboard">Abrir ajustes de teclado</string>
+    <string name="removal_open_autofill">Abrir ajustes de autorrelleno</string>
+    <string name="removal_done">Hecho</string>
+    <string name="removal_still_active">Sigue activo</string>
+    <string name="removal_unknown">No se pudo comprobar</string>
+    <string name="removal_stays">No se ha podido quitar esta app. Pide ayuda antes de seguir. Si el móvil es de una empresa, consulta antes sus normas.</string>
+    <string name="removal_reset">Restablecer el móvil borra todo, también las pruebas. Pide consejo antes.</string>
 </resources>

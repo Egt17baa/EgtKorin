@@ -61,10 +61,10 @@ interface InstalledApps {
 }
 
 /** Secure setting with the enabled notification listeners (what `NotificationManagerCompat` reads). */
-private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
+internal const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
 
 /** What protects an autofill service: Android still takes one with the first name that this permission had. */
-private val AUTOFILL_PERMISSIONS = setOf(Manifest.permission.BIND_AUTOFILL_SERVICE, "android.permission.BIND_AUTOFILL")
+internal val AUTOFILL_PERMISSIONS = setOf(Manifest.permission.BIND_AUTOFILL_SERVICE, "android.permission.BIND_AUTOFILL")
 
 private const val FACT_FLAGS =
     PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS

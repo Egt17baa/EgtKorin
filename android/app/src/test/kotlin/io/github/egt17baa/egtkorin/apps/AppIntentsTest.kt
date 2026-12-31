@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -57,6 +58,25 @@ class AppIntentsTest {
         assertEquals("package:com.example.app", settings.dataString)
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, AppIntents.accessibilitySettings().action)
         assertEquals(Settings.ACTION_SECURITY_SETTINGS, AppIntents.deviceAdminSettings().action)
+    }
+
+    @Test
+    fun the_screens_of_the_accesses_that_an_app_leaves_are_the_ones_of_the_system() {
+        val listener = ComponentName("com.example.app", "com.example.app.Listener")
+        val own = AppIntents.notificationAccess(listener)
+        assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS, own.action)
+        assertEquals(
+            listener.flattenToString(),
+            own.getStringExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME),
+        )
+        val all = AppIntents.notificationAccess(null)
+        assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, all.action)
+        assertNull(all.extras)
+        assertEquals(Settings.ACTION_INPUT_METHOD_SETTINGS, AppIntents.inputMethods().action)
+        val autofill = AppIntents.autofillServices("com.example.own")
+        assertEquals(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, autofill.action)
+        assertEquals("package:com.example.own", autofill.dataString)
+        for (intent in listOf(own, all, AppIntents.inputMethods(), autofill)) assertNull(intent.component)
     }
 
     @Test
@@ -234,9 +254,9 @@ class AppIntentsTest {
     fun nothing_is_uninstalled_but_through_the_details_screen_button() {
         // Task 29 (legal opinion C1 (i)): nothing is removed automatically. The only
         // uninstall there is, the system's dialog (`ACTION_DELETE`, built once in AppIntents), is launched only by
-        // the details screen's «Desinstalar», after its warning (SafetyWarningScreenTest); no API that removes a
-        // package by itself is used, and the manifest cannot ask for one. The settings of an app and of its accesses
-        // open from the same place only, so every one goes through the warning's rule.
+        // the button of a step (`SafetyButton`), after its warning (SafetyWarningScreenTest, RemovalAssistantTest); no
+        // API that removes a package by itself is used, and the manifest cannot ask for one. The settings of an app
+        // and of its accesses open from the same place only, so every one goes through the warning's rule.
         val root = File("src/main/kotlin")
         val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
         val comment = Regex("""^\s*(//|/?\*)""")
@@ -256,11 +276,19 @@ class AppIntentsTest {
                 "ACTION_SECURITY_SETTINGS" to "settings.SECURITY_SETTINGS",
                 "ACTION_ACCESSIBILITY_SETTINGS" to "settings.ACCESSIBILITY_SETTINGS",
                 "ACTION_APPLICATION_DETAILS_SETTINGS" to "settings.APPLICATION_DETAILS_SETTINGS",
+                "ACTION_NOTIFICATION_LISTENER_SETTINGS" to "settings.ACTION_NOTIFICATION_LISTENER_SETTINGS",
+                "ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS" to
+                    "settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS",
+                "ACTION_INPUT_METHOD_SETTINGS" to "settings.INPUT_METHOD_SETTINGS",
+                "ACTION_REQUEST_SET_AUTOFILL_SERVICE" to "settings.REQUEST_SET_AUTOFILL_SERVICE",
             )
         for ((constant, text) in screens) {
             assertEquals(constant, mapOf(APP_INTENTS to 1), count(Regex("""\b($constant|${Regex.escape(text)})\b""")))
         }
-        for (step in listOf("uninstall", "appSettings", "accessibilitySettings", "deviceAdminSettings")) {
+        val builders =
+            listOf("uninstall", "appSettings", "accessibilitySettings", "deviceAdminSettings") +
+                listOf("notificationAccess", "inputMethods", "autofillServices")
+        for (step in builders) {
             assertEquals(step, mapOf(NOTICEABLE_STEP to 1), count(Regex("""\bAppIntents\s*(\.|::)\s*$step\b""")))
         }
         val removers = Regex("""\b(PackageInstaller|deletePackage|ACTION_UNINSTALL_PACKAGE|uninstallFromAlert)\b""")

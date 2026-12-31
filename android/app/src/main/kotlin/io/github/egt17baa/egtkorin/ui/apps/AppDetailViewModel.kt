@@ -210,6 +210,7 @@ data class AppDetailState(
     }
 }
 
+@Suppress("LongParameterList") // One callback per thing the screen can ask for, each a no-op by default.
 class AppDetailActions(
     val onTrust: () -> Unit = {},
     val onUntrust: () -> Unit = {},
@@ -218,6 +219,8 @@ class AppDetailActions(
     val onBack: () -> Unit = {},
     /** `MainActivity`'s contained `startActivity`: the system's dialogs and settings decide, never this app. */
     val launch: (Intent) -> Unit = {},
+    /** «Ver a quién llamar», from the safety warning. */
+    val onContacts: () -> Unit = {},
 )
 
 /**

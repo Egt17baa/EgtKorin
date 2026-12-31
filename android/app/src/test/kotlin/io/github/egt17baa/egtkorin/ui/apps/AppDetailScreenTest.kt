@@ -416,7 +416,7 @@ class AppDetailScreenTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE) // Real text measurement: lines wrap as on a device.
     fun `on a small landscape screen with large text the whole safety text can be scrolled to and read`() {
         // Task 29 review I1: Material 3's AlertDialog clips its text slot and does not scroll it. Every line, the help
-        // numbers included (112 first, 016 and 017 last), must be reachable, not only «Desinstalar de todos modos».
+        // numbers and who to call at its end included, must be reachable, not only «Desinstalar de todos modos».
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE))
         // The screen is a lazy list: on a short screen the button is composed only once scrolled to.
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("Desinstalar"))
@@ -429,11 +429,11 @@ class AppDetailScreenTest {
             val top = node.positionInRoot.y
             top >= viewport.top && top + node.size.height <= viewport.bottom
         }
-        val last = "Las llamadas y los mensajes pueden quedar"
+        val last = "Ver a quién llamar"
         assertTrue("the text starts at its first sentence", shown("Esta app coincide con la lista"))
         assertFalse("on this screen the end of the text does not fit before scrolling", shown(last))
 
-        for (part in listOf("112", "600 000 016", "de 8:00 a 23:00", last)) {
+        for (part in listOf("112", "900 20 20 10", last)) {
             inDialog(part, substring = true).performScrollTo()
             assertTrue("«$part» reached", shown(part))
         }

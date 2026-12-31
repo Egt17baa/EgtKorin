@@ -13,8 +13,8 @@ import java.util.IdentityHashMap
  * a throwable reaches the device's log (`scripts/test_log_without_exception_text.py`): of [e], its causes and its
  * suppressed ones it writes their classes, a number or a constant of ours and the lines of their stacks, never their
  * text, which may hold a path, a file's name or what another app wrote (that of a `java.nio.file` exception is the
- * whole path). Nor that a report about an app was asked for: the lines and the names of [REPORT] are left out. [message]
- * is the caller's own words, with none of those in it.
+ * whole path). Nor that a report about an app was asked for, or help to remove one: the lines and the names of [UNSAID]
+ * are left out. [message] is the caller's own words, with none of those in it.
  */
 internal fun safeLog(
     message: String,
@@ -45,7 +45,7 @@ private class Unworded(
         ): Unworded? {
             if (seen.size >= MAX_THROWABLES || !seen.add(e)) return null
             val unworded = Unworded(kindOf(e), e.cause?.let { of(it, seen) })
-            unworded.stackTrace = e.stackTrace.filterNot { it.className.startsWith(REPORT) }.toTypedArray()
+            unworded.stackTrace = e.stackTrace.filterNot { unsaid(it.className) }.toTypedArray()
             e.suppressed.forEach { s -> of(s, seen)?.let(unworded::addSuppressed) }
             return unworded
         }
@@ -65,10 +65,14 @@ private fun kindOf(e: Throwable): String {
     return nameOf(e) + known?.let { "($it)" }.orEmpty()
 }
 
-/** Its class; of one of [REPORT], the first that it extends and is not. */
-private fun nameOf(e: Throwable): String =
-    generateSequence<Class<*>>(e.javaClass) { it.superclass }.map { it.name }.first { !it.startsWith(REPORT) }
+/** Its class; of one of [UNSAID], the first that it extends and is not. */
+private fun nameOf(e: Throwable): String {
+    val kinds = generateSequence<Class<*>>(e.javaClass) { it.superclass }.map { it.name }
+    return kinds.first { !unsaid(it) }
+}
 
-/** The package of the reports. */
-private const val REPORT = "io.github.egt17baa.egtkorin.report."
+private fun unsaid(className: String): Boolean = UNSAID.any(className::startsWith)
+
+/** The packages of the reports and of who to call, and the classes of the assistant that helps to remove an app. */
+private val UNSAID = listOf("report.", "ui.help.", "ui.apps.Removal").map { "io.github.egt17baa.egtkorin.$it" }
 private const val MAX_THROWABLES = 16

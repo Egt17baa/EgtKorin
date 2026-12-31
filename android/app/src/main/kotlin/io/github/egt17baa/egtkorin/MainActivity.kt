@@ -40,6 +40,8 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppsSources
+import io.github.egt17baa.egtkorin.ui.apps.RemovalSources
+import io.github.egt17baa.egtkorin.ui.apps.RemovalViewModel
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.clipboardCopier
 import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
@@ -108,6 +110,11 @@ class MainActivity :
         )
     }
     private val appDetail by viewModels<AppDetailViewModel> { AppDetailViewModel.factory { appDetailSources(graph) } }
+    private val removal by viewModels<RemovalViewModel> {
+        RemovalViewModel.factory {
+            RemovalSources.of(applicationContext, graph.installedApps) { graph.db.appScans().get(it) }
+        }
+    }
     private val log by viewModels<LogViewModel> {
         LogViewModel.factory(
             events = { graph.db.blockEvents().recent(LogViewModel.MAX_ITEMS) },
@@ -247,6 +254,7 @@ class MainActivity :
                 picked = { picked },
                 check = { check },
                 liveQrScan = { liveQrScan },
+                removal = { removal },
             )
         setContent {
             AppContent(

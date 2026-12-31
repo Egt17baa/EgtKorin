@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // The rule of the steps, their buttons and their one warning.
+
 package io.github.egt17baa.egtkorin.ui.apps
 
+import android.content.ComponentName
 import android.content.Intent
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -32,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.AppIntents
@@ -40,6 +45,7 @@ import io.github.egt17baa.egtkorin.apps.WatchLevel
 import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.ui.Discreet
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.rejectObscuredTouches
@@ -48,8 +54,9 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import kotlinx.coroutines.delay
 
 /**
- * A step out of an app's details that whoever installed the app may notice: it opens a system screen that removes the
- * app or changes what it may do. Each is a [SafetyButton], the only thing that opens those screens.
+ * A step out of an app's details, or of the assistant that removes it, that whoever installed the app may notice: it
+ * opens a system screen that removes the app or changes what it may do. Each is a [SafetyButton], the only thing that
+ * opens those screens.
  */
 enum class NoticeableStep(
     val label: Int,
@@ -76,6 +83,21 @@ enum class NoticeableStep(
         R.string.apps_safety_title_settings,
         R.string.apps_settings_safety_confirm,
     ),
+    NOTIFICATION_SETTINGS(
+        R.string.removal_open_notifications,
+        R.string.apps_safety_title_settings,
+        R.string.apps_settings_safety_confirm,
+    ),
+    KEYBOARD_SETTINGS(
+        R.string.removal_open_keyboard,
+        R.string.apps_safety_title_settings,
+        R.string.apps_settings_safety_confirm,
+    ),
+    AUTOFILL_SETTINGS(
+        R.string.removal_open_autofill,
+        R.string.apps_safety_title_settings,
+        R.string.apps_settings_safety_confirm,
+    ),
 }
 
 /**
@@ -89,19 +111,34 @@ fun warnsBefore(
 ): Boolean =
     when (step) {
         NoticeableStep.ADMIN_SETTINGS, NoticeableStep.ACCESSIBILITY_SETTINGS -> true
+
         NoticeableStep.UNINSTALL, NoticeableStep.APP_SETTINGS -> !state.knownLow
+
+        NoticeableStep.NOTIFICATION_SETTINGS,
+        NoticeableStep.KEYBOARD_SETTINGS,
+        NoticeableStep.AUTOFILL_SETTINGS,
+        -> true
     }
+
+/** The app that a step is taken on, and the [listener] of notifications that it has on; null: none, or not known. */
+internal data class StepTarget(
+    val packageName: String,
+    val listener: ComponentName? = null,
+)
 
 /** The system screen of [step]: launched only through `SystemScreens` (CRY-017). */
 private fun intentOf(
     step: NoticeableStep,
-    packageName: String,
+    target: StepTarget,
 ): Intent =
     when (step) {
         NoticeableStep.ADMIN_SETTINGS -> AppIntents.deviceAdminSettings()
         NoticeableStep.ACCESSIBILITY_SETTINGS -> AppIntents.accessibilitySettings()
-        NoticeableStep.UNINSTALL -> AppIntents.uninstall(packageName)
-        NoticeableStep.APP_SETTINGS -> AppIntents.appSettings(packageName)
+        NoticeableStep.UNINSTALL -> AppIntents.uninstall(target.packageName)
+        NoticeableStep.APP_SETTINGS -> AppIntents.appSettings(target.packageName)
+        NoticeableStep.NOTIFICATION_SETTINGS -> AppIntents.notificationAccess(target.listener)
+        NoticeableStep.KEYBOARD_SETTINGS -> AppIntents.inputMethods()
+        NoticeableStep.AUTOFILL_SETTINGS -> AppIntents.autofillServices(BuildConfig.APPLICATION_ID)
     }
 
 /**
@@ -124,13 +161,13 @@ private val WARNING_SAVER =
     )
 
 /**
- * The open warning of the details screen, null with none. The screen holds it outside its list, whose cards come, go
- * and are not composed while out of sight.
+ * The open warning of the screen, null with none, and none again when one of [keys] changes. The screen holds it
+ * outside its list, whose cards come, go and are not composed while out of sight.
  */
 @Composable
-internal fun rememberSafetyWarning(): MutableState<SafetyWarning?> {
+internal fun rememberSafetyWarning(vararg keys: Any?): MutableState<SafetyWarning?> {
     val none = { mutableStateOf<SafetyWarning?>(null) }
-    return rememberSaveable(stateSaver = WARNING_SAVER, init = none)
+    return rememberSaveable(*keys, stateSaver = WARNING_SAVER, init = none)
 }
 
 /**
@@ -144,13 +181,22 @@ internal fun SafetyButton(
     packageName: String,
     ask: (NoticeableStep?) -> Unit,
     launch: (Intent) -> Unit,
+) = SafetyButton(step, warnsBefore(step, state), StepTarget(packageName), ask, launch)
+
+/** The same, for a screen that says itself whether the button [warns]. */
+@Composable
+internal fun SafetyButton(
+    step: NoticeableStep,
+    warns: Boolean,
+    target: StepTarget,
+    ask: (NoticeableStep?) -> Unit,
+    launch: (Intent) -> Unit,
 ) {
     var blocked by remember { mutableStateOf(false) }
-    val warns = warnsBefore(step, state)
     val guard = if (warns) Modifier.rejectObscuredTouches { blocked = true } else Modifier
     DetailButton(stringResource(step.label), modifier = guard) {
         blocked = false
-        if (warns) ask(step) else launch(intentOf(step, packageName))
+        if (warns) ask(step) else launch(intentOf(step, target))
     }
     if (blocked) ObscuredTouchNote(LocalAuroraColors.current.onGlass(GlassLevel.Subtle))
 }
@@ -171,27 +217,41 @@ internal fun SafetyLink(
     }
 }
 
+/** Where the open warning leads: to the screen of its step, or to who can be called. */
+internal class SafetyDoors(
+    val launch: (Intent) -> Unit,
+    val contacts: () -> Unit,
+    /** The person goes on with a step: called before its screen opens. */
+    val goesOn: (NoticeableStep) -> Unit = {},
+)
+
 /**
- * The dialog of [warning] on the details of [packageName], which starts with the sentence [first] ([firstSentence];
- * null while its stored row is not known: the dialog waits). Only its own button calls [launch]; closing, going
- * back or turning the phone never does. The warning is dropped, not hidden, when the details pass to another app or the
- * app is [gone], so it never opens again by itself.
+ * The dialog of [warning] on a screen about the app of [target], which starts with the sentence [first]
+ * ([firstSentence]; null while its stored row is not known: the dialog waits). Only its own button opens a screen of
+ * Android; closing, going back, seeing who to call or turning the phone never does. The warning is dropped, not
+ * hidden, when the screen passes to another app or the app is [gone], so it never opens again by itself.
  */
 @Composable
 internal fun OpenSafetyWarning(
     warning: MutableState<SafetyWarning?>,
-    packageName: String,
+    target: StepTarget,
     first: Int?,
     gone: Boolean,
-    launch: (Intent) -> Unit,
+    doors: SafetyDoors,
 ) {
     val open = warning.value ?: return
-    if (gone || open.packageName != packageName) {
+    if (gone || open.packageName != target.packageName) {
         SideEffect { warning.value = null }
     } else if (first != null) {
-        SafetyDialog(open.step, first, onClose = { warning.value = null }) { step ->
-            warning.value = null
-            launch(intentOf(step, packageName))
+        val close = { warning.value = null }
+        val contacts = {
+            close()
+            doors.contacts()
+        }
+        SafetyDialog(open.step, first, close, contacts) { step ->
+            close()
+            doors.goesOn(step)
+            doors.launch(intentOf(step, target))
         }
     }
 }
@@ -213,7 +273,10 @@ internal fun firstSentence(
     }
 }
 
-/** Counsel's text after its first sentence, one paragraph each, in this order. */
+/**
+ * Counsel's text after its first sentence, one paragraph each, in this order. The numbers of 016 and 017 are with the
+ * rest of the contacts, one tap away.
+ */
 private val COMMON_TEXT =
     listOf(
         R.string.apps_safety_emergency,
@@ -224,24 +287,24 @@ private val COMMON_TEXT =
         R.string.apps_safety_company,
         R.string.apps_safety_no_hurry,
         R.string.apps_safety_anar,
-        R.string.apps_safety_016,
-        R.string.apps_safety_017,
-        R.string.apps_safety_footer,
     )
 
 /**
- * The whole text, which starts with the sentence [first], under its title, scrolled when it does not fit, with its
- * buttons always in sight. The button that calls [goOn] looks like the one that closes, never more prominent; it
- * ignores obscured touches (CRY-020), and does nothing until the warning has been on screen for [GO_ON_AFTER_MS]. With
- * no [step] the dialog only informs.
+ * The whole text, which starts with the sentence [first], under its title, scrolled when it does not fit, and at its
+ * end the button of who to call ([onContacts]). The other buttons are always in sight, and one leaves EgtKorin, since
+ * this window covers the one of the screen below. The button that calls [goOn] looks like the one that closes, never
+ * more prominent; it ignores obscured touches (CRY-020), and does nothing until the warning has been on screen for
+ * [GO_ON_AFTER_MS]. With no [step] the dialog only informs.
  */
 @Composable
 private fun SafetyDialog(
     step: NoticeableStep?,
     first: Int,
     onClose: () -> Unit,
+    onContacts: () -> Unit,
     goOn: (NoticeableStep) -> Unit,
 ) {
+    val activity = LocalActivity.current
     val title = step?.title ?: R.string.apps_uninstall_safety_title
     val keepLabel = if (step == null) R.string.action_dismiss else R.string.apps_safety_keep
     var blocked by remember { mutableStateOf(false) }
@@ -262,6 +325,7 @@ private fun SafetyDialog(
                 }
                 FlowRow(Modifier.align(Alignment.End), Arrangement.spacedBy(BUTTON_GAP, Alignment.End)) {
                     DialogButton(keepLabel, onClick = onClose)
+                    DialogButton(R.string.action_leave_now) { activity?.finishAndRemoveTask() }
                     if (step != null) {
                         DialogButton(step.confirm, Modifier.rejectObscuredTouches { blocked = true }) {
                             if (answers.value) goOn(step)
@@ -273,14 +337,18 @@ private fun SafetyDialog(
         text = {
             // Material 3's AlertDialog clips its text slot and does not scroll it. The title scrolls with the text:
             // fixed above it, on a phone lying down with a large font it leaves two lines to read.
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(PARAGRAPH_GAP)) {
-                Text(
-                    stringResource(title),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.semantics { heading() },
-                )
-                (listOf(first) + COMMON_TEXT).forEach { Text(stringResource(it)) }
+            // One for the whole window, buttons included.
+            Discreet {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(PARAGRAPH_GAP)) {
+                    Text(
+                        stringResource(title),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    (listOf(first) + COMMON_TEXT).forEach { Text(stringResource(it)) }
+                    DialogButton(R.string.contacts_see, onClick = onContacts)
+                }
             }
         },
     )

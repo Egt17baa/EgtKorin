@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -58,6 +59,27 @@ object AppIntents {
 
     /** The security settings: there is no public action for the list of device admin apps. */
     fun deviceAdminSettings(): Intent = Intent(Settings.ACTION_SECURITY_SETTINGS)
+
+    /**
+     * The screen of the access to the notifications that [listener] has on, where the user turns it off; without one,
+     * the list of every app with that access.
+     */
+    fun notificationAccess(listener: ComponentName?): Intent =
+        if (listener == null) {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener.flattenToString())
+        }
+
+    /** The list of keyboards, where the user turns one off. */
+    fun inputMethods(): Intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+
+    /** The list of autofill services, where the user chooses another. Android asks for the package that opens it. */
+    fun autofillServices(ownPackage: String): Intent {
+        val action = Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE
+        return Intent(action, packageUri(ownPackage))
+    }
 
     /** This app's notification settings («Avisos» hints). */
     fun notificationSettings(packageName: String): Intent =

@@ -31,10 +31,14 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
+import io.github.egt17baa.egtkorin.ui.apps.RemovalActions
+import io.github.egt17baa.egtkorin.ui.apps.RemovalRoute
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.check.LeavableCheckRoute
 import io.github.egt17baa.egtkorin.ui.check.RecentsImage
 import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
+import io.github.egt17baa.egtkorin.ui.help.ContactsScreen
+import io.github.egt17baa.egtkorin.ui.help.contactWords
 import io.github.egt17baa.egtkorin.ui.home.HomeActions
 import io.github.egt17baa.egtkorin.ui.home.HomeNotice
 import io.github.egt17baa.egtkorin.ui.home.HomeScreen
@@ -57,7 +61,7 @@ import kotlinx.coroutines.launch
  * a system screen (uninstall, settings) through `SystemScreens` (CRY-017) and, while one was not found, shows
  * `system_screen_not_found` until dismissed.
  */
-@Suppress("LongParameterList", "CyclomaticComplexMethod") // The activity's inputs; one branch per route.
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod") // The activity's inputs; one branch per route.
 @Composable
 fun AppContent(
     models: ScreenModels,
@@ -108,7 +112,7 @@ fun AppContent(
                 }
 
                 Route.AppDetail -> {
-                    screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, back) }
+                    screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, navigate, back) }
                 }
 
                 Route.Files -> {
@@ -130,6 +134,16 @@ fun AppContent(
 
                 Route.Check -> {
                     LeavableCheckRoute(models.check(), models.liveQrScan(), back)
+                }
+
+                Route.RemovalAssistant -> {
+                    val contacts = { navigate(Screen(Route.Contacts)) }
+                    val actions = RemovalActions(onBack = back, onContacts = contacts, launch = launch)
+                    screen.arg?.let { RemovalRoute(models.removal(), it, actions) }
+                }
+
+                Route.Contacts -> {
+                    ContactsScreen(contactWords(LocalContext.current.resources), back)
                 }
             }
         }
@@ -252,6 +266,7 @@ private fun AppDetailRoute(
     vm: AppDetailViewModel,
     packageName: String,
     launch: (Intent) -> Unit,
+    navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
     FollowVisible(vm, vm::visible)
@@ -272,6 +287,7 @@ private fun AppDetailRoute(
             onDismiss = vm::dismissMessage,
             onBack = back,
             launch = launch,
+            onContacts = { navigate(Screen(Route.Contacts)) },
         ),
     )
 }

@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.ComponentDialog
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.Composable
@@ -16,6 +18,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -78,6 +81,7 @@ class SafetyWarningScreenTest {
 
     private val pkg = "com.example.app"
     private val launched = mutableListOf<Intent>()
+    private var contacts = 0
     private var state by mutableStateOf(AppDetailState())
     private var shownPackage by mutableStateOf(pkg)
 
@@ -96,7 +100,10 @@ class SafetyWarningScreenTest {
     )
 
     private fun content(): @Composable () -> Unit =
-        { AuroraTheme { AppDetailScreen(state, shownPackage, AppDetailActions(launch = { launched += it })) } }
+        {
+            val actions = AppDetailActions(launch = { launched += it }, onContacts = { contacts++ })
+            AuroraTheme { AppDetailScreen(state, shownPackage, actions) }
+        }
 
     private fun show(verdict: AppVerdict) {
         state = stateOf(verdict)
@@ -142,9 +149,7 @@ class SafetyWarningScreenTest {
             R.string.apps_safety_company,
             R.string.apps_safety_no_hurry,
             R.string.apps_safety_anar,
-            R.string.apps_safety_016,
-            R.string.apps_safety_017,
-            R.string.apps_safety_footer,
+            R.string.contacts_see,
         )
 
     /** Each button: its label, the warning's title, its own button and the action it launches. */
@@ -192,7 +197,8 @@ class SafetyWarningScreenTest {
             val first = if (known) R.string.apps_safety_first_malware else R.string.apps_safety_first_other
             for (step in steps) {
                 tap(step.label)
-                val texts = listOf(step.title, first) + common + listOf(R.string.apps_safety_keep, step.confirm)
+                val buttons = listOf(R.string.apps_safety_keep, R.string.action_leave_now, step.confirm)
+                val texts = listOf(step.title, first) + common + buttons
                 assertEquals("$verdict/${string(step.label)}", texts.map(::string), paragraphs())
                 assertEquals("nothing launched before the choice", 0, launched.size)
                 inDialog(R.string.apps_safety_keep).performClick()
@@ -281,7 +287,8 @@ class SafetyWarningScreenTest {
         tap(R.string.apps_safety_link)
 
         val texts = listOf(R.string.apps_uninstall_safety_title, R.string.apps_safety_first_other) + common
-        assertEquals((texts + R.string.action_dismiss).map(::string), paragraphs())
+        val buttons = listOf(R.string.action_dismiss, R.string.action_leave_now)
+        assertEquals((texts + buttons).map(::string), paragraphs())
         inDialog(R.string.action_dismiss).performClick()
         assertEquals(0, dialogs())
         assertEquals(0, launched.size)
@@ -296,6 +303,45 @@ class SafetyWarningScreenTest {
             val links = rule.onAllNodes(hasText(string(R.string.apps_safety_link))).fetchSemanticsNodes().size
             assertEquals("$verdict", if (verdict == AppVerdict.LOW) 1 else 0, links)
         }
+    }
+
+    /** From the warning of a step and from the link: it closes, opens no screen of Android and does not go on. */
+    @Test
+    fun who_to_call_is_at_the_end_of_the_text_and_launches_nothing() {
+        show(AppVerdict.HIGH)
+        tap(R.string.apps_action_uninstall)
+        inDialog(R.string.contacts_see).performScrollTo().performClick()
+        assertEquals(1, contacts)
+        assertEquals(0, dialogs())
+        state = stateOf(AppVerdict.LOW)
+        tap(R.string.apps_safety_link)
+        inDialog(R.string.contacts_see).performScrollTo().performClick()
+        assertEquals(2, contacts)
+        assertEquals(0, dialogs())
+        assertEquals(0, launched.size)
+    }
+
+    /** The warning covers the screen below, which has its own button: this window needs one, at once. */
+    @Test
+    fun the_app_can_be_left_from_the_warning_and_nothing_is_launched() {
+        var activity: Activity? = null
+        state = stateOf(AppVerdict.HIGH)
+        rule.setContent {
+            activity = LocalActivity.current
+            content()()
+        }
+        tap(R.string.apps_action_uninstall)
+        inDialog(R.string.action_leave_now).performClick()
+        rule.runOnIdle { assertTrue(checkNotNull(activity).isFinishing) }
+        assertEquals(0, launched.size)
+    }
+
+    @Test
+    fun the_warning_is_kept_for_accessibility_tools() {
+        show(AppVerdict.HIGH)
+        tap(R.string.apps_action_uninstall)
+        val window = inDialog(R.string.apps_safety_keep).fetchSemanticsNode().root as ViewRootForTest
+        assertTrue(window.view.isAccessibilityDataSensitive)
     }
 
     @Test
@@ -580,7 +626,9 @@ class SafetyWarningScreenTest {
             }
             val height = readableHeight()
             assertTrue("${string(step.confirm)}: only $height dp of text", height >= readable)
-            for (id in listOf(R.string.apps_safety_keep, step.confirm)) assertWhole(inDialog(id))
+            for (id in listOf(R.string.apps_safety_keep, R.string.action_leave_now, step.confirm)) {
+                assertWhole(inDialog(id))
+            }
             inDialog(R.string.apps_safety_keep).performClick()
             assertEquals(0, launched.size)
             tap(step.label)
@@ -590,7 +638,7 @@ class SafetyWarningScreenTest {
         }
         state = stateOf(AppVerdict.LOW)
         tap(R.string.apps_safety_link)
-        inDialog(R.string.apps_safety_footer).performScrollTo().assertIsDisplayed()
+        assertWhole(inDialog(R.string.contacts_see).performScrollTo())
         assertWhole(inDialog(R.string.action_dismiss))
         inDialog(R.string.action_dismiss).performClick()
         assertEquals(0, dialogs())

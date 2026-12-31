@@ -2186,6 +2186,22 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     mucho); el SHA-256, entero. Administradora activa ⇒ explicación y botón a los
     ajustes de seguridad; accesibilidad activa ⇒ botón a sus ajustes; capacidades desconocidas ⇒ ningún bloque.
     `MainActivity` lanza esas pantallas conteniendo `ActivityNotFoundException` y `SecurityException`.
+  - **Quitar una app paso a paso y a quién llamar** (`Route.RemovalAssistant`, con el paquete; `RemovalViewModel`,
+    `RemovalAssistantScreen`): enseña los pasos que la app necesita, de uno en uno y en este orden: administradora,
+    accesibilidad, acceso a notificaciones, teclado, autorrelleno y desinstalar (`stepsFor`). Cada paso dice el nombre que
+    hay que buscar, que es el que la app dio a ese acceso y puede no ser el suyo (`RemovalEntryReader`), y tiene un botón que
+    abre la pantalla de Android por `SystemScreens`. Nada se abre sin un toque, y la app no cambia nada por su cuenta. Al
+    volver se lee todo otra vez: solo dice «Hecho» de lo que se leyó como hecho; lo que no se pudo leer, «No se pudo
+    comprobar». Un paso sin hacer no corta el camino. Lo leído se olvida al ocultarse la pantalla, y todo lo demás al
+    salir de ella; no se guarda ni se registra nada, tampoco un fallo, y `safeLog` quita de las trazas las líneas de estas
+    clases. El aviso de seguridad sale antes del primer paso, sea cual sea, otra vez si se sale del asistente o la app
+    cambia, y siempre antes de desinstalar. Tras pedir la desinstalación se comprueba durante unos segundos si la app sigue;
+    si sigue, lo dice y aconseja pedir ayuda, y lo mismo, sin ofrecer pasos, si la app administra el móvil o el perfil
+    (`DevicePolicyManager`). Android no distingue para EgtKorin entre un fallo y una persona que cancela.
+    «Ver a quién llamar», aquí y al final del aviso de seguridad, abre los contactos (`Route.Contacts`). Sus textos
+    están comparados enteros, línea a línea, con los comprobados (`ContactTextsTest`); los números no son enlaces. El aviso
+    tiene también «Salir ya», porque tapa el de la pantalla de debajo, y sus tres botones están siempre a la vista. Por
+    ahora ningún botón de la app abre el asistente.
   - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o riesgo
     alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto, sin
     analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado se

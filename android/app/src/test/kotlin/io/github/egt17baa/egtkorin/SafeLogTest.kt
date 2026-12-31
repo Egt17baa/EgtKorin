@@ -121,6 +121,25 @@ class SafeLogTest {
         assertEquals("what was thrown is as it was", 4, e.stackTrace.size)
     }
 
+    /** Nor that someone looked for help to remove an app: what is read for it fails through doors that do log. */
+    @Test
+    fun the_lines_of_the_help_to_remove_an_app_are_left_out() {
+        val app = "io.github.egt17baa.egtkorin"
+        val unsaid =
+            listOf(
+                "$app.ui.apps.RemovalViewModel\$read\$1",
+                "$app.ui.apps.RemovalSources\$Companion",
+                "$app.ui.apps.RemovalEntryReader",
+                "$app.ui.help.ContactsScreenKt",
+            )
+        val kept = listOf("$app.apps.InstalledApps", "$app.ui.apps.AppDetailViewModel")
+        val e = IOException()
+        e.stackTrace = (unsaid + kept).map { StackTraceElement(it, "step", "Made.kt", 7) }.toTypedArray()
+        val text = logged(e)
+        for (line in unsaid) assertFalse(text, line in text)
+        for (line in kept) assertTrue(text, "at $line.step(Made.kt:7)" in text)
+    }
+
     /** One of that package is given the name of what it is a kind of. */
     @Test
     fun an_exception_of_the_report_is_not_named() {

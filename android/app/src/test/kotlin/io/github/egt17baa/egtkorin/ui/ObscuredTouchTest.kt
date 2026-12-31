@@ -9,8 +9,10 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -31,6 +33,12 @@ import io.github.egt17baa.egtkorin.ui.apps.AppDetailActions
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailState
 import io.github.egt17baa.egtkorin.ui.apps.NoticeableStep
+import io.github.egt17baa.egtkorin.ui.apps.RemovalActions
+import io.github.egt17baa.egtkorin.ui.apps.RemovalAssistantScreen
+import io.github.egt17baa.egtkorin.ui.apps.RemovalCard
+import io.github.egt17baa.egtkorin.ui.apps.RemovalState
+import io.github.egt17baa.egtkorin.ui.apps.RemovalStep
+import io.github.egt17baa.egtkorin.ui.apps.StepResult
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.files.FileDetailActions
 import io.github.egt17baa.egtkorin.ui.files.FileDetailScreen
@@ -237,12 +245,53 @@ class ObscuredTouchTest {
         val launched = mutableListOf<String?>()
         showSheet(AppVerdict.HIGH, launched)
         val emergency = string(R.string.apps_safety_emergency)
-        for (step in NoticeableStep.entries) {
+        for (step in NoticeableStep.entries - OF_THE_ASSISTANT) {
             val label = string(step.label)
             scrollTo(label)
             checkProtected(label, string(step.confirm), emergency) { launched.size }
             launched.clear()
         }
+    }
+
+    /** The same for every button of the assistant, the first of all to be tapped in it. */
+    @Test
+    fun the_steps_of_the_assistant_ignore_obscured_touches() {
+        val pkg = "com.example.app"
+        val launched = mutableListOf<String?>()
+        var step by mutableStateOf(RemovalStep.ADMIN)
+        rule.setContent {
+            val cards = listOf(RemovalCard(step, StepResult.STILL_ACTIVE, listOf("Example")))
+            val state =
+                RemovalState(pkg, "Example", R.string.apps_safety_first_other, "$step", read = true, cards = cards)
+            AuroraTheme { RemovalAssistantScreen(state, pkg, RemovalActions(launch = { launched += it.action })) }
+        }
+        val buttons =
+            mapOf(
+                RemovalStep.ADMIN to NoticeableStep.ADMIN_SETTINGS,
+                RemovalStep.ACCESSIBILITY to NoticeableStep.ACCESSIBILITY_SETTINGS,
+                RemovalStep.NOTIFICATIONS to NoticeableStep.NOTIFICATION_SETTINGS,
+                RemovalStep.KEYBOARD to NoticeableStep.KEYBOARD_SETTINGS,
+                RemovalStep.AUTOFILL to NoticeableStep.AUTOFILL_SETTINGS,
+            )
+        assertEquals(RemovalStep.entries - RemovalStep.UNINSTALL, buttons.keys.toList())
+        for ((next, button) in buttons) {
+            step = next
+            rule.waitForIdle()
+            val label = string(button.label)
+            scrollTo(label)
+            checkProtected(label, string(button.confirm), string(R.string.apps_safety_emergency)) { launched.size }
+            launched.clear()
+        }
+    }
+
+    private companion object {
+        /** Those that only the assistant has. */
+        val OF_THE_ASSISTANT =
+            setOf(
+                NoticeableStep.NOTIFICATION_SETTINGS,
+                NoticeableStep.KEYBOARD_SETTINGS,
+                NoticeableStep.AUTOFILL_SETTINGS,
+            )
     }
 
     /** The link only opens a text, which may be needed in a hurry: an overlay does not take it away. */
@@ -274,15 +323,15 @@ class ObscuredTouchTest {
     @Test
     @Config(qualifiers = "es-w480dp-h272dp-land", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun the_note_of_a_blocked_touch_never_cuts_the_buttons_of_the_warning() = noteBesideTheButtons(footer = false)
+    fun the_note_of_a_blocked_touch_never_cuts_the_buttons_of_the_warning() = noteBesideTheButtons(text = false)
 
-    private fun noteBesideTheButtons(footer: Boolean = true) {
+    private fun noteBesideTheButtons(text: Boolean = true) {
         showSheet(AppVerdict.HIGH, mutableListOf())
         val label = string(R.string.apps_action_uninstall)
         scrollTo(label)
         onScreen(label).performScrollTo().tap(0)
         rule.mainClock.advanceTimeBy(700)
-        inDialog(string(R.string.apps_safety_footer)).performScrollTo()
+        inDialog(string(R.string.contacts_see)).performScrollTo()
         inDialog(string(R.string.apps_uninstall_safety_confirm)).tap(MotionEvent.FLAG_WINDOW_IS_OBSCURED)
 
         val note = string(R.string.obscured_touch_rejected)
@@ -290,7 +339,7 @@ class ObscuredTouchTest {
         val density = rule.activity.resources.displayMetrics.density
         val shown = inDialog(note).fetchSemanticsNode().boundsInRoot.height / density
         assertTrue("one line of it at least: $shown dp", shown >= 40)
-        if (footer) inDialog(string(R.string.apps_safety_footer)).assertIsDisplayed()
+        if (text) inDialog(string(R.string.apps_safety_anar)).assertIsDisplayed()
         for (button in listOf(R.string.apps_safety_keep, R.string.apps_uninstall_safety_confirm)) {
             val node = inDialog(string(button)).assertIsDisplayed().fetchSemanticsNode()
             assertEquals("not cut off", node.size.height.toFloat(), node.boundsInRoot.height, 1f)

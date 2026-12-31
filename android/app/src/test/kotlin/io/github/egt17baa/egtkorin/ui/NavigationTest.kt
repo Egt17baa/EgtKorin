@@ -59,6 +59,22 @@ class NavigationTest {
         assertEquals(BackStack(), BackStack().push(Screen(Route.AppDetail)))
     }
 
+    /** The assistant is of one app too; who to call is of none. */
+    @Test
+    fun the_assistant_needs_a_package_and_the_contacts_none() {
+        val assistant = Screen(Route.RemovalAssistant, "com.example.app")
+        val s = BackStack().push(assistant).push(Screen(Route.Contacts, "x"))
+        assertEquals("Home,RemovalAssistant:com.example.app,Contacts", s.encode())
+        assertEquals(s, BackStack.decode(s.encode()))
+        assertEquals(assistant, s.pop().current)
+        assertEquals(BackStack(), BackStack().push(Screen(Route.RemovalAssistant)))
+        assertEquals(BackStack(), BackStack().push(Screen(Route.RemovalAssistant, "not a package")))
+        assertEquals(BackStack(), BackStack.decode("Home,RemovalAssistant,RemovalAssistant:1bad"))
+        val other = Screen(Route.RemovalAssistant, "com.example.other")
+        val replaced = BackStack().push(assistant).push(other)
+        assertEquals("the second replaces the first", listOf(home, other), replaced.screens)
+    }
+
     @Test
     fun pushing_a_second_detail_replaces_the_first() {
         val s =

@@ -26,6 +26,9 @@ class SafetyWarningTest {
             NoticeableStep.ACCESSIBILITY_SETTINGS to false,
             NoticeableStep.UNINSTALL to true,
             NoticeableStep.APP_SETTINGS to true,
+            NoticeableStep.NOTIFICATION_SETTINGS to false,
+            NoticeableStep.KEYBOARD_SETTINGS to false,
+            NoticeableStep.AUTOFILL_SETTINGS to false,
         )
     private val verdictMayPass =
         mapOf(

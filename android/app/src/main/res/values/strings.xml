@@ -319,9 +319,6 @@
     <string name="apps_safety_company">If the phone belongs to a company, check its rules first.</string>
     <string name="apps_safety_no_hurry">You do not have to decide now.</string>
     <string name="apps_safety_anar">In Spain, if you are under 18: ANAR, 900 20 20 10. Free and confidential.</string>
-    <string name="apps_safety_016">In Spain, 016: violence against women. Free and confidential, 24 hours by phone. It also answers on WhatsApp at 600 000 016 (messages only).</string>
-    <string name="apps_safety_017">In Spain, 017, run by INCIBE: cybersecurity questions, every day from 8:00 to 23:00. It is not an emergency number.</string>
-    <string name="apps_safety_footer">016, its WhatsApp number, 017 and ANAR are Spanish services. Calls and messages may stay on the phone you use to make them: if you can, use another one.</string>
     <string name="apps_safety_keep">Keep it for now</string>
     <string name="apps_uninstall_safety_confirm">Uninstall anyway</string>
     <string name="apps_settings_safety_confirm">Open settings anyway</string>
@@ -774,4 +771,38 @@
     <string name="check_qr_photo_tips">To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections.</string>
     <!-- Plan 5c Tasks FP-7 and 22 (amendment 66; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">No list available: %1$s</string>
+    <!-- Help to remove an app safely, and who to call. The texts of the contacts are counsel's and were checked one by one against official pages: ContactTextsTest compares them whole. -->
+    <string name="action_leave_now">Leave now</string>
+    <string name="contacts_see">See who to call</string>
+    <string name="contacts_title">Who to call</string>
+    <string name="contacts_emergency">Emergencies: 112</string>
+    <string name="contacts_violence">016: violence against women. Free and confidential, 24 hours by phone. It also helps people close to a victim.</string>
+    <string name="contacts_violence_text_phone">Text telephone of 016: 900 116 016</string>
+    <string name="contacts_violence_whatsapp">WhatsApp of 016: 600 000 016 (messages only)</string>
+    <string name="contacts_violence_written">016 in writing, 24 hours. Email: 016-online@igualdad.gob.es. Chat: on the website violenciagenero.igualdad.gob.es, at “Chat online 016”.</string>
+    <string name="contacts_police">National Police: 091 · Civil Guard: 062</string>
+    <string name="contacts_cybersecurity">017, run by INCIBE: cybersecurity questions, every day from 8:00 to 23:00. Free and confidential. It is not an emergency number.</string>
+    <string name="contacts_minors">If you are under 18: ANAR, 900 20 20 10. Free and confidential, 24 hours.</string>
+    <string name="contacts_not_violence">016 helps with violence against women. If that is not your case, your safety matters just as much. In immediate danger, call 112. To report something or ask, you can go to a police station or a Civil Guard post, or call 091 or 062. If you are under 18, call ANAR, 900 20 20 10. For questions about the phone, 017.</string>
+    <string name="contacts_more">More resources</string>
+    <string name="contacts_minors_families">ANAR for families and schools: 600 50 51 52</string>
+    <string name="contacts_victims_service">ATENPRO: a service for victims of violence against women. It has requirements: ask at the social services of your town council. It is not an emergency number.</string>
+    <string name="contacts_footer">Contacts for Spain, checked on %1$s. Calls, messages, emails and the websites you visit may stay on the phone you use. If you can, use another one.</string>
+    <string name="removal_title">I want to remove it</string>
+    <string name="removal_first_step">The app may find out from the first step.</string>
+    <string name="removal_step_admin">Device admin</string>
+    <string name="removal_step_accessibility">Accessibility</string>
+    <string name="removal_step_notifications">Notification access</string>
+    <string name="removal_step_keyboard">Keyboard</string>
+    <string name="removal_step_autofill">Autofill</string>
+    <string name="removal_turn_off">Look for “%1$s” on the screen that opens and turn it off there.</string>
+    <string name="removal_choose_other">On the screen that opens, choose another one instead of “%1$s”.</string>
+    <string name="removal_open_notifications">Open notification access settings</string>
+    <string name="removal_open_keyboard">Open keyboard settings</string>
+    <string name="removal_open_autofill">Open autofill settings</string>
+    <string name="removal_done">Done</string>
+    <string name="removal_still_active">Still active</string>
+    <string name="removal_unknown">Could not check</string>
+    <string name="removal_stays">This app could not be removed. Ask for help before you go on. If the phone belongs to a company, check its rules first.</string>
+    <string name="removal_reset">Resetting the phone erases everything, including the evidence. Ask for advice first.</string>
 </resources>
