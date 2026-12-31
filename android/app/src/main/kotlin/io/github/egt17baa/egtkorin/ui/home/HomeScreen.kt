@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.Discreet
+import io.github.egt17baa.egtkorin.ui.LeaveButton
 import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -118,6 +120,11 @@ fun HomeScreen(
     // The bar sits below the scrolling area, never on top of it: a node scrolled into view (a test's
     // performScrollTo, TalkBack or the keyboard bringing it into view) is never hidden under the bar.
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // Above what scrolls: always in sight, and the first that a screen reader finds.
+        if (tab == Tab.Apps) {
+            val leave = Modifier.align(Alignment.End).padding(horizontal = 8.dp)
+            LeaveButton(stringResource(R.string.action_leave_now), leave)
+        }
         Column(
             Modifier
                 .weight(1f)
@@ -138,17 +145,15 @@ fun HomeScreen(
                 }
 
                 Tab.Apps -> {
-                    AppsModuleCard(
-                        state.apps,
-                        state.appScanBusy,
-                        state.appScanFailed,
+                    val tabActions =
                         AppsTabActions(
                             scan = actions.scan,
                             onOpenList = { actions.onOpen(Route.Apps) },
                             onOpenSettings = { actions.onOpen(Route.AppScanSettings) },
                             onNotificationSettings = actions.onNotificationSettings,
-                        ),
-                    )
+                            onStillVisible = { actions.onOpen(Route.StillVisible) },
+                        )
+                    Discreet { AppsModuleCard(state.apps, state.appScanBusy, state.appScanFailed, tabActions) }
                 }
 
                 Tab.Files -> {

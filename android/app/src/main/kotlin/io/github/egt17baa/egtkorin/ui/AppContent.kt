@@ -38,6 +38,7 @@ import io.github.egt17baa.egtkorin.ui.check.LeavableCheckRoute
 import io.github.egt17baa.egtkorin.ui.check.RecentsImage
 import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
 import io.github.egt17baa.egtkorin.ui.help.ContactsScreen
+import io.github.egt17baa.egtkorin.ui.help.StillVisibleScreen
 import io.github.egt17baa.egtkorin.ui.help.contactWords
 import io.github.egt17baa.egtkorin.ui.home.HomeActions
 import io.github.egt17baa.egtkorin.ui.home.HomeNotice
@@ -108,11 +109,13 @@ fun AppContent(
                 }
 
                 Route.Apps -> {
-                    AppListRoute(models.appList(), navigate, back)
+                    DiscreetScreen { AppListRoute(models.appList(), navigate, back) }
                 }
 
                 Route.AppDetail -> {
-                    screen.arg?.let { AppDetailRoute(models.appDetail(), it, launch, navigate, back) }
+                    screen.arg?.let { name ->
+                        DiscreetScreen { AppDetailRoute(models.appDetail(), name, launch, navigate, back) }
+                    }
                 }
 
                 Route.Files -> {
@@ -138,12 +141,17 @@ fun AppContent(
 
                 Route.RemovalAssistant -> {
                     val contacts = { navigate(Screen(Route.Contacts)) }
-                    val actions = RemovalActions(onBack = back, onContacts = contacts, launch = launch)
+                    val visible = { navigate(Screen(Route.StillVisible)) }
+                    val actions = RemovalActions(back, contacts, visible, launch = launch)
                     screen.arg?.let { RemovalRoute(models.removal(), it, actions) }
                 }
 
                 Route.Contacts -> {
                     ContactsScreen(contactWords(LocalContext.current.resources), back)
+                }
+
+                Route.StillVisible -> {
+                    StillVisibleScreen(back)
                 }
             }
         }
@@ -253,7 +261,8 @@ private fun AppListRoute(
 ) {
     FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
-    AppListScreen(state, AppListActions(onOpen = { navigate(Screen(Route.AppDetail, it)) }, onBack = back))
+    val open = { name: String -> navigate(Screen(Route.AppDetail, name)) }
+    AppListScreen(state, AppListActions(open, back) { navigate(Screen(Route.StillVisible)) })
 }
 
 /**
@@ -288,6 +297,7 @@ private fun AppDetailRoute(
             onBack = back,
             launch = launch,
             onContacts = { navigate(Screen(Route.Contacts)) },
+            onStillVisible = { navigate(Screen(Route.StillVisible)) },
         ),
     )
 }

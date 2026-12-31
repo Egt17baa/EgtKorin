@@ -216,6 +216,11 @@ class AppDetailRequests {
     fun consume(packageName: String) {
         state.compareAndSet(packageName, null)
     }
+
+    /** Whatever was asked for is not wanted any more. */
+    fun clear() {
+        state.value = null
+    }
 }
 
 /**

@@ -805,4 +805,7 @@
     <string name="removal_unknown">Could not check</string>
     <string name="removal_stays">This app could not be removed. Ask for help before you go on. If the phone belongs to a company, check its rules first.</string>
     <string name="removal_reset">Resetting the phone erases everything, including the evidence. Ask for advice first.</string>
+    <string name="still_visible_title">What can still be seen</string>
+    <string name="still_visible_limits">EgtKorin tries not to draw attention on these screens. It does not protect you from an app that is watching this phone, and it does not hide that it is installed.</string>
+    <string name="still_visible_list">These can still be seen: EgtKorin in the Android settings; its permanent notification and the VPN key, if they are running; whatever is on the screen, if someone looks at it or records it; and the reports you save. Anyone who has the phone unlocked can uninstall EgtKorin or clear its data. The safest thing is to ask for help from another phone.</string>
 </resources>

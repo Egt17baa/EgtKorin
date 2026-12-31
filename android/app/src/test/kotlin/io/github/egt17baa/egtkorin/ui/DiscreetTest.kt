@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -183,6 +184,25 @@ class DiscreetTest {
         change { second = false }
         assertFalse(sensitive("plain"))
         assertFalse(sendsMarked("plain"))
+    }
+
+    /** A button that asks first is on many screens: its question is as discreet as each. */
+    @Test
+    fun a_confirmation_is_as_discreet_as_the_screen_that_asks_for_it() {
+        show()
+        for (discreet in listOf(true, false)) {
+            rule.runOnUiThread {
+                activity.setContent {
+                    val button = @Composable { ConfirmedButton("Pedir", null, "Pregunta", "Hacer") {} }
+                    AuroraTheme { if (discreet) Discreet { button() } else button() }
+                }
+            }
+            rule.onNodeWithText("Pedir").performClick()
+            val window = rule.onNodeWithText("Pregunta").fetchSemanticsNode().root as ViewRootForTest
+            assertNotSame(activity.window.decorView, window.view.rootView)
+            assertEquals(discreet, window.view.isAccessibilityDataSensitive)
+            rule.onNodeWithText("Hacer").performClick()
+        }
     }
 
     @Test

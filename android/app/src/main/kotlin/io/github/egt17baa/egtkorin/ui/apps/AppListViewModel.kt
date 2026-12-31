@@ -143,6 +143,8 @@ data class AppListState(
 class AppListActions(
     val onOpen: (String) -> Unit = {},
     val onBack: () -> Unit = {},
+    /** «Lo que se sigue viendo». */
+    val onStillVisible: () -> Unit = {},
 )
 
 /** The app list (decisions D13): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */

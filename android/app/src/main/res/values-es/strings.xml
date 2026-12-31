@@ -815,4 +815,7 @@
     <string name="removal_unknown">No se pudo comprobar</string>
     <string name="removal_stays">No se ha podido quitar esta app. Pide ayuda antes de seguir. Si el móvil es de una empresa, consulta antes sus normas.</string>
     <string name="removal_reset">Restablecer el móvil borra todo, también las pruebas. Pide consejo antes.</string>
+    <string name="still_visible_title">Lo que se sigue viendo</string>
+    <string name="still_visible_limits">EgtKorin procura llamar poco la atención en estas pantallas. No te protege de una app que vigile este móvil ni oculta que está instalado.</string>
+    <string name="still_visible_list">Se siguen viendo: EgtKorin en los ajustes de Android; su notificación fija y la llave de la VPN, si están en marcha; lo que haya en la pantalla, si alguien la mira o la graba; y los informes que guardes. Quien tenga el móvil desbloqueado puede desinstalar EgtKorin o borrar sus datos. Lo más seguro es pedir ayuda desde otro móvil.</string>
 </resources>

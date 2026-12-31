@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.help.StillVisibleLink
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -40,6 +41,8 @@ fun AppListScreen(
     actions: AppListActions = AppListActions(),
 ) {
     SubScreen(stringResource(R.string.apps_open_list), actions.onBack) {
+        // Before the rows: there may be hundreds of them.
+        item { StillVisibleLink(actions.onStillVisible) }
         if (!state.enabled) item { NoticeCard(stringResource(R.string.apps_stale_results)) }
         val gap = state.listGap.takeIf { !state.unreadable }
         if (gap != null) item { NoticeCard(stringResource(listGapText(gap))) }

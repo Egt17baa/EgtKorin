@@ -34,7 +34,7 @@ import java.util.Base64
  * name the held file an alert asked for ([QuarantineArg]). [PickedResult] is the one-off result of «Analizar archivo»
  * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty. [Check] is «Comprobar
  * enlace, mensaje o QR» (Plan 5c Task 22), in memory only too. [RemovalAssistant] helps to remove one app and needs its
- * package; [Contacts] is who to call.
+ * package; [Contacts] is who to call, and [StillVisible] what the screens about apps do not hide.
  */
 enum class Route {
     Home,
@@ -52,6 +52,7 @@ enum class Route {
     Check,
     RemovalAssistant,
     Contacts,
+    StillVisible,
 }
 
 /**

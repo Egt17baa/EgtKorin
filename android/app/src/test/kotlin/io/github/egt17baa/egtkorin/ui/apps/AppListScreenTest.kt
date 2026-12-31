@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 
 /** Decisions D13 on screen: two sections, the stale line, rows that open the details (Robolectric). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "es")
+@Config(sdk = [35], qualifiers = "es-w320dp-h800dp") // Tall enough to compose every row of these lists.
 class AppListScreenTest {
     @get:Rule
     val rule = createComposeRule()

@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
  * ([FileRequestHandler] sets `AppGraph.fileScreenRequests`, Task 23 navigates): no intent restores, deletes or moves
  * anything [N15].
  */
+@Suppress("TooManyFunctions") // The activity's callbacks, and one small function per thing its screens ask for.
 class MainActivity :
     ComponentActivity(),
     PermissionGate {
@@ -274,6 +275,16 @@ class MainActivity :
         super.onNewIntent(intent)
         setIntent(intent)
         handleAlert(intent)
+    }
+
+    /**
+     * «Salir ya»: with the screens go what they were asked to open, so that the next start gives Home. Nothing else
+     * is touched: the protection goes on.
+     */
+    override fun finishAndRemoveTask() {
+        graph.appDetailRequests.clear()
+        graph.fileScreenRequests.clear()
+        super.finishAndRemoveTask()
     }
 
     /** An alert's request, if [intent] is one (anyone can send this exported activity intents). */

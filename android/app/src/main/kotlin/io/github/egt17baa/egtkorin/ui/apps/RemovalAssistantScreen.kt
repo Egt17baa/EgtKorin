@@ -26,10 +26,10 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
-import io.github.egt17baa.egtkorin.ui.Discreet
+import io.github.egt17baa.egtkorin.ui.DiscreetScreen
 import io.github.egt17baa.egtkorin.ui.GlassCard
-import io.github.egt17baa.egtkorin.ui.Leavable
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.help.StillVisibleLink
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -61,6 +61,7 @@ fun RemovalAssistantScreen(
             }
         }
         item { WaysOutCard(actions) }
+        item { StillVisibleLink(actions.onStillVisible) }
     }
     // A step that is not to be taken any more takes its warning with it.
     val offered = if (state.manages) emptyList() else state.shown.filter { it.result != StepResult.DONE }
@@ -233,13 +234,11 @@ internal fun RemovalRoute(
         vm.refresh()
         onPauseOrDispose {}
     }
-    Discreet {
-        Leavable(stringResource(R.string.action_leave_now)) {
-            RemovalAssistantScreen(
-                state,
-                packageName,
-                RemovalActions(actions.onBack, actions.onContacts, vm::opened, actions.launch),
-            )
-        }
+    DiscreetScreen {
+        RemovalAssistantScreen(
+            state,
+            packageName,
+            RemovalActions(actions.onBack, actions.onContacts, actions.onStillVisible, vm::opened, actions.launch),
+        )
     }
 }

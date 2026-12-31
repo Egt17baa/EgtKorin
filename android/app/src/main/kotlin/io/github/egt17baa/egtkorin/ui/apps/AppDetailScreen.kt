@@ -35,6 +35,7 @@ import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.buttonLabelColor
+import io.github.egt17baa.egtkorin.ui.help.StillVisibleLink
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -57,17 +58,22 @@ fun AppDetailScreen(
     val ask = { step: NoticeableStep? -> warning.value = SafetyWarning(packageName, step) }
     // A fixed title; the label, chosen by the app's author, is never a heading (AboutCard).
     SubScreen(stringResource(R.string.apps_detail_title), actions.onBack) {
-        if (!mine) return@SubScreen
+        if (!mine) {
+            item { StillVisibleLink(actions.onStillVisible) }
+            return@SubScreen
+        }
         state.message?.let { m -> item { MessageCard(stringResource(messageText(m)), actions.onDismiss) } }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.apps_detail_unreadable)) }
         if (row == null) {
             if (!state.unreadable) item { Missing(packageName, actions.onBack) }
+            item { StillVisibleLink(actions.onStillVisible) }
             return@SubScreen
         }
         item { VerdictCard(state, row) }
         item { AboutCard(row) }
         if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
         item { ActionsCard(state, row, actions, ask) }
+        item { StillVisibleLink(actions.onStillVisible) }
     }
     // Not read yet, or not readable, is not gone: a warning restored with the screen waits for the row.
     val first = row?.let { firstSentence(it, state.facts) }

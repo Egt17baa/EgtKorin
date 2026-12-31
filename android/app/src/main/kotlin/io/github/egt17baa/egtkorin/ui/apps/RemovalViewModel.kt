@@ -110,6 +110,8 @@ data class RemovalState(
 class RemovalActions(
     val onBack: () -> Unit = {},
     val onContacts: () -> Unit = {},
+    /** «Lo que se sigue viendo». */
+    val onStillVisible: () -> Unit = {},
     val onOpened: (RemovalStep) -> Unit = {},
     val launch: (Intent) -> Unit = {},
 )

@@ -15,10 +15,13 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -192,7 +196,7 @@ class AppContentTest {
     private fun Any?.replaced(
         text: String,
         by: String,
-    ): Any? = if (this is MutableState<*> && value == text) mutableStateOf(by) else this
+    ): Any? = if (this is MutableState<*> && (value as? String)?.startsWith(text) == true) mutableStateOf(by) else this
 
     @After
     fun tearDown() {
@@ -320,6 +324,96 @@ class AppContentTest {
         rule.onNodeWithText("Inicio").assertExists()
         assertEquals(RemovalState(), removal.state.value)
         assertEquals(0, launched)
+    }
+
+    /** The screens about apps that may be watching, each with what is saved to open it. */
+    private val discreet =
+        mapOf(
+            "the list" to listOf(Screen(Route.Apps)),
+            "the details" to listOf(Screen(Route.AppDetail, "com.example.stored")),
+            "the details of none" to listOf(Screen(Route.AppDetail, "com.example.none")),
+            "the assistant" to listOf(Screen(Route.RemovalAssistant, WATCHER)),
+            "who to call" to listOf(Screen(Route.Contacts)),
+            "what is still seen" to listOf(Screen(Route.StillVisible)),
+        )
+
+    private fun openAt(screens: List<Screen>) = restoreAt(screens.fold(BackStack(), BackStack::push))
+
+    private fun sensitive(): Boolean {
+        val window =
+            rule
+                .onAllNodes(isRoot())
+                .fetchSemanticsNodes()
+                .first()
+                .root as ViewRootForTest
+        return window.view.isAccessibilityDataSensitive
+    }
+
+    /** From the first frame, back from another app, and with a dialog or a system screen in between. */
+    private fun assertDiscreet(name: String) {
+        assertEquals(name, false, recentsImage())
+        assertTrue(name, sensitive())
+        leaveAndComeBack()
+        assertEquals("$name, come back to", false, recentsImage())
+        val leave = rule.onNode(hasText("Salir ya") and hasClickAction())
+        leave.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun every_screen_about_apps_is_discreet_and_can_be_left() {
+        show()
+        for ((name, screens) in discreet) {
+            openAt(screens)
+            assertDiscreet(name)
+            rule.onNodeWithText("‹ Atrás").performClick()
+            rule.waitForIdle()
+            assertEquals("$name: its last frame may still be on the screen", false, recentsImage())
+            assertFalse(name, sensitive())
+            leaveAndComeBack()
+            assertEquals("$name is left", true, recentsImage())
+            rule.onNodeWithText("Salir ya").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun the_tab_of_the_apps_is_discreet_and_the_others_are_not() {
+        show()
+        assertFalse(sensitive())
+        rule.onNodeWithText("Apps").performClick()
+        rule.waitForIdle()
+        assertDiscreet("the tab")
+        rule.onNodeWithText("Inicio").performClick()
+        rule.waitForIdle()
+        assertFalse(sensitive())
+        rule.onNodeWithText("Salir ya").assertDoesNotExist()
+        assertEquals("not yet", false, recentsImage())
+        leaveAndComeBack()
+        assertEquals(true, recentsImage())
+    }
+
+    /** Not from who to call, that has no button but the two that leave it. */
+    @Test
+    fun still_visible_text_is_reachable_from_each_screen() {
+        show()
+        for ((name, screens) in discreet - "who to call" - "what is still seen") {
+            openAt(screens)
+            val link = hasText("Lo que se sigue viendo", substring = true)
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(link)
+            readsWhatIsStillSeen(name)
+            tapBack()
+        }
+        openAt(emptyList())
+        rule.onNodeWithText("Apps").performClick()
+        readsWhatIsStillSeen("the tab")
+    }
+
+    private fun readsWhatIsStillSeen(from: String) {
+        rule.onNodeWithText("Lo que se sigue viendo", substring = true).performScrollTo().performClick()
+        rule.waitForIdle()
+        for (text in listOf("ni oculta que está instalado", "Lo más seguro es pedir ayuda desde otro móvil")) {
+            val found = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+            assertEquals("$from: $text", 1, found)
+        }
     }
 
     /** What Android could not open is said over any screen, so its window is as discreet as the one below may be. */

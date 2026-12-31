@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.buttonLabelColor
+import io.github.egt17baa.egtkorin.ui.help.StillVisibleLink
 import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
@@ -46,6 +47,8 @@ class AppsTabActions(
     val onOpenList: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onNotificationSettings: () -> Unit = {},
+    /** «Lo que se sigue viendo». */
+    val onStillVisible: () -> Unit = {},
 )
 
 /** The glass levels the app screens draw text on (the contrast test checks each). */
@@ -175,6 +178,7 @@ fun AppsModuleCard(
         if (apps.enabled && apps.notificationsAllowed != true) NotificationsHint(actions.onNotificationSettings)
         LinkCard(stringResource(R.string.apps_open_list), onClick = actions.onOpenList)
         LinkCard(stringResource(R.string.apps_open_settings), onClick = actions.onOpenSettings)
+        StillVisibleLink(actions.onStillVisible)
     }
 }
 

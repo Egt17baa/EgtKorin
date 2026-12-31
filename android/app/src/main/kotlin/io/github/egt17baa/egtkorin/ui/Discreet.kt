@@ -16,16 +16,20 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.check.keepOutOfRecentsThumbnail
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import java.util.WeakHashMap
@@ -51,7 +55,22 @@ fun Discreet(content: @Composable () -> Unit) {
         ForToolsOnly.hold(view)
         onDispose { ForToolsOnly.release(view) }
     }
-    content()
+    CompositionLocalProvider(LocalDiscreet provides true, content)
+}
+
+/** Whether a [Discreet] is above, in this window or in the one that opened it. */
+private val LocalDiscreet = compositionLocalOf { false }
+
+/** [content] of a dialog that any screen may open: [Discreet] when the screen that opens it is. */
+@Composable
+fun DiscreetAsBelow(content: @Composable () -> Unit) {
+    if (LocalDiscreet.current) Discreet(content) else content()
+}
+
+/** A whole screen that is [Discreet] and [Leavable] with the words of the app. */
+@Composable
+fun DiscreetScreen(content: @Composable () -> Unit) {
+    Discreet { Leavable(stringResource(R.string.action_leave_now), content) }
 }
 
 /**
@@ -112,20 +131,27 @@ fun Leavable(
     label: String,
     content: @Composable () -> Unit,
 ) {
-    val activity = LocalActivity.current
     Box(Modifier.fillMaxSize().semantics { isTraversalGroup = true }) {
         content()
-        TextButton(
-            onClick = { activity?.finishAndRemoveTask() },
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 8.dp)
-                    .heightIn(min = MIN_TOUCH)
-                    .semantics { traversalIndex = -1f },
-        ) {
-            Text(label, color = LocalAuroraColors.current.onBase)
-        }
+        LeaveButton(
+            label,
+            Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 8.dp)
+                .semantics { traversalIndex = -1f },
+        )
+    }
+}
+
+/** The button of [Leavable] alone, for a screen with a place of its own for it. */
+@Composable
+fun LeaveButton(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val activity = LocalActivity.current
+    TextButton(onClick = { activity?.finishAndRemoveTask() }, modifier = modifier.heightIn(min = MIN_TOUCH)) {
+        Text(label, color = LocalAuroraColors.current.onBase)
     }
 }

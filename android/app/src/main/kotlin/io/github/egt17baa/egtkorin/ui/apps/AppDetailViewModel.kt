@@ -221,6 +221,8 @@ class AppDetailActions(
     val launch: (Intent) -> Unit = {},
     /** «Ver a quién llamar», from the safety warning. */
     val onContacts: () -> Unit = {},
+    /** «Lo que se sigue viendo». */
+    val onStillVisible: () -> Unit = {},
 )
 
 /**

@@ -119,9 +119,11 @@ fun ConfirmedButton(
             // Material 3's AlertDialog clips its text slot and does not scroll it: a long text, on a
             // small or landscape screen or with large text, must still be readable to its end.
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(text)
-                    if (blocked) ObscuredTouchNote(Color.Unspecified)
+                DiscreetAsBelow {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(text)
+                        if (blocked) ObscuredTouchNote(Color.Unspecified)
+                    }
                 }
             },
         )
