@@ -8,10 +8,10 @@ import io.github.egt17baa.egtkorin.text.DisplayText
 import java.security.MessageDigest
 
 /**
- * Why an app has an alert (kept private: no alert says it): a hash match with the known-malware list, or a high risk
- * score.
+ * Why an app has an alert (kept private: no alert says it): a hash match with the known-malware list, a match with the
+ * stalkerware list, or a high risk score.
  */
-enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
+enum class AlertKind { KNOWN_MALWARE, STALKERWARE_LIST, HIGH_RISK }
 
 /**
  * When an app alerts (spec Plan 5a §2.3, Task 12 ruling 2; Plan 5b §5.2). What to do is decided from what is stored
@@ -23,7 +23,10 @@ enum class AlertKind { KNOWN_MALWARE, HIGH_RISK }
 object AlertPolicy {
     private const val EVIDENCE_BYTES = 8
 
-    /** What [current] merits now, whatever came before. Only the verdict and [trusted] are read. */
+    /**
+     * What [current] merits now, whatever came before: one kind at most, so one alert. Only the verdict, the match with
+     * the list and [trusted] are read.
+     */
     fun standing(
         current: AppScanResultEntity,
         trusted: Boolean,
@@ -32,15 +35,26 @@ object AlertPolicy {
             // A hash match alerts even for a trusted app: trust hides scores, never a known sample.
             current.verdict == AppVerdict.KNOWN_MALWARE -> AlertKind.KNOWN_MALWARE
 
-            current.verdict == AppVerdict.HIGH && !trusted -> AlertKind.HIGH_RISK
+            // Nor a match with the other list: whoever set the app up may be the one who trusted it.
+            isListed(current) -> AlertKind.STALKERWARE_LIST
+
+            highRisk(current, trusted) -> AlertKind.HIGH_RISK
 
             else -> null
         }
 
+    /** [row] is of high risk and not [trusted]: said of it whatever else it is alerted for. */
+    fun highRisk(
+        row: AppScanResultEntity,
+        trusted: Boolean,
+    ): Boolean = row.verdict == AppVerdict.HIGH && !trusted
+
     /**
      * What to post now. Null on every write that changes nothing. A match with known malware alerts when the row
      * becomes one, or when a known hash appears that [previous] did not have (a set that only shrinks is silent). High
-     * risk alerts when the row becomes high, or when both signers are known and differ (a repackaged app).
+     * risk alerts when the row becomes high, or when both signers are known and differ (a repackaged app). A match with
+     * the stalkerware list alerts when there was none: neither a new date nor a pair that becomes a file is news. What
+     * stands for another reason than before is merited afresh.
      */
     fun decide(
         previous: AppScanResultEntity?,
@@ -48,17 +62,14 @@ object AlertPolicy {
         trusted: Boolean,
     ): AlertKind? {
         val kind = standing(current, trusted) ?: return null
-        val changed =
-            when (kind) {
-                AlertKind.KNOWN_MALWARE -> {
-                    previous?.verdict != AppVerdict.KNOWN_MALWARE || newKnownHash(previous, current)
-                }
-
-                AlertKind.HIGH_RISK -> {
-                    previous?.verdict != AppVerdict.HIGH || signerChanged(previous, current)
-                }
+        val news =
+            when {
+                previous == null || standing(previous, trusted) != kind -> true
+                kind == AlertKind.KNOWN_MALWARE -> newKnownHash(previous, current)
+                kind == AlertKind.HIGH_RISK -> signerChanged(previous, current)
+                else -> false
             }
-        return kind.takeIf { changed }
+        return kind.takeIf { news }
     }
 
     /**
@@ -98,8 +109,9 @@ object AlertPolicy {
     ): String = DisplayText.clean(label, packageName)
 
     /**
-     * A short digest of what [row]'s alert of [kind] stands on (re-review andc m2): the known hashes for a match, the
-     * signer and the stored reasons for a high risk. An alert stands only for the evidence it was posted for; new
+     * A short digest of what [row]'s alert of [kind] stands on (re-review andc m2): the known hashes for a match with
+     * known malware, the pair values and the hashes of the files for one with the stalkerware list, the signer and the
+     * stored reasons for a high risk. An alert stands only for the evidence it was posted for; new
      * evidence is a new alert.
      */
     fun evidence(
@@ -109,6 +121,7 @@ object AlertPolicy {
         val basis =
             when (kind) {
                 AlertKind.KNOWN_MALWARE -> knownHashes(row).sorted().joinToString(",")
+                AlertKind.STALKERWARE_LIST -> lookedUp(row).sorted().joinToString(",")
                 AlertKind.HIGH_RISK -> row.signingDigest.orEmpty() + "/" + row.reasons.joinToString(",")
             }
         val digest = MessageDigest.getInstance("SHA-256").digest(basis.toByteArray(Charsets.UTF_8))
@@ -135,4 +148,10 @@ object AlertPolicy {
         val now = current.signingDigest
         return before != null && now != null && before != now
     }
+}
+
+/** What of [row] is looked up in the stalkerware list. */
+private fun lookedUp(row: AppScanResultEntity): Set<String> {
+    val files = row.files.mapNotNull { it.sha256 }
+    return files.toSet() + row.pairValues.orEmpty()
 }

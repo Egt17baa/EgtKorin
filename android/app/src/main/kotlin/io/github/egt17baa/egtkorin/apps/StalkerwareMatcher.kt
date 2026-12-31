@@ -65,6 +65,18 @@ class StalkerwareMatcher(
         }
     }
 
+    /** The date of the list installed now; null without one, or if it cannot be read. */
+    @Suppress("TooGenericExceptionCaught") // Not known is «no list»: nothing is compared, and nothing is said of it.
+    fun installedAt(): Long? =
+        try {
+            listAt()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("second list: date unreadable", e)
+            null
+        }
+
     /** Closes the context, if there is one, once a comparison in progress ends. Blocks meanwhile; never throws. */
     fun release() {
         synchronized(lock) { closeLocked() }

@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +55,76 @@ class AlertPolicyTest {
 
     private val malware = row(AppVerdict.KNOWN_MALWARE, files = listOf(file("a", known = true)))
     private val high = row(AppVerdict.HIGH, reasons = listOf("SMS", "OVERLAY"))
+
+    // ---- the stalkerware list ----
+
+    private fun listed(
+        match: StalkerwareMatch = StalkerwareMatch.FILE,
+        verdict: AppVerdict = AppVerdict.LOW,
+        at: Long = 100,
+    ) = row(verdict).copy(stalkerwareMatch = match, stalkerwareListAtUnix = at, pairValues = listOf("0a", "0b"))
+
+    @Test
+    fun list_match_alerts_even_if_trusted_and_low() {
+        fun assertAlerts(
+            now: AppScanResultEntity,
+            trusted: Boolean,
+        ) {
+            val what = "${now.stalkerwareMatch} ${now.verdict} $trusted"
+            val was = row(now.verdict)
+            assertEquals(what, AlertKind.STALKERWARE_LIST, AlertPolicy.standing(now, trusted))
+            for (before in listOf(null, was, was.copy(stalkerwareMatch = StalkerwareMatch.NONE))) {
+                assertEquals(what, AlertKind.STALKERWARE_LIST, AlertPolicy.decide(before, now, trusted))
+            }
+        }
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            for (verdict in AppVerdict.entries - AppVerdict.KNOWN_MALWARE) {
+                assertAlerts(listed(match, verdict), trusted = true)
+                assertAlerts(listed(match, verdict), trusted = false)
+            }
+        }
+        for (match in listOf(StalkerwareMatch.NONE, null)) {
+            assertNull("$match", AlertPolicy.standing(row(AppVerdict.LOW).copy(stalkerwareMatch = match), false))
+        }
+    }
+
+    @Test
+    fun known_malware_wins_over_the_list() {
+        val both = malware.copy(stalkerwareMatch = StalkerwareMatch.FILE)
+        assertEquals(AlertKind.KNOWN_MALWARE, AlertPolicy.standing(both, false))
+        assertNull("already told", AlertPolicy.decide(malware, both, false))
+        assertEquals(AlertKind.KNOWN_MALWARE, AlertPolicy.decide(listed(), both, false))
+        // The malware list drops it, the other one does not.
+        assertEquals(AlertKind.STALKERWARE_LIST, AlertPolicy.decide(both, listed(), false))
+    }
+
+    @Test
+    fun same_match_with_a_new_date_does_not_alert_again() {
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            val before = listed(match).copy(alertedKind = AlertKind.STALKERWARE_LIST.name)
+            val now = listed(match, at = 200)
+            assertNull(AlertPolicy.decide(before, now, false))
+            assertNull("nor a higher risk", AlertPolicy.decide(before, listed(match, AppVerdict.HIGH, 200), false))
+            assertEquals(before.alertedKind, AlertPolicy.carriedMark(before, now, false))
+        }
+    }
+
+    @Test
+    fun pair_that_becomes_file_does_not_alert_again() {
+        assertNull(AlertPolicy.decide(listed(StalkerwareMatch.PAIR), listed(StalkerwareMatch.FILE), false))
+        assertNull(AlertPolicy.decide(listed(StalkerwareMatch.FILE), listed(StalkerwareMatch.PAIR), false))
+    }
+
+    /** What the alert stands on is what is looked up in the list, in any order; never the date nor how it matched. */
+    @Test
+    fun list_evidence_is_the_values_looked_up() {
+        fun of(row: AppScanResultEntity) = AlertPolicy.evidence(row, AlertKind.STALKERWARE_LIST)
+        val two = listed().copy(files = listOf(file("a"), file("b")))
+        assertEquals(of(two), of(two.copy(files = two.files.reversed(), pairValues = listOf("0b", "0a"))))
+        assertEquals(of(two), of(two.copy(stalkerwareMatch = StalkerwareMatch.PAIR, stalkerwareListAtUnix = 7)))
+        assertNotEquals(of(two), of(two.copy(files = listOf(file("a")))))
+        assertNotEquals(of(two), of(two.copy(pairValues = listOf("0a"))))
+    }
 
     // ---- known malware ----
 

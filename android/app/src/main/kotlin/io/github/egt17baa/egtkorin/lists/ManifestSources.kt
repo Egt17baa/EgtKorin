@@ -100,6 +100,23 @@ fun ActiveLists?.stalkerwareFile(): File? = this?.files?.get(STALKERWARE_KIND)
 /** The `generated_at` of [stalkerwareFile]'s generation: the date a comparison is made with. Null without one. */
 fun ActiveLists?.stalkerwareListAt(): Long? = this?.takeIf { STALKERWARE_KIND in it.files }?.generatedAtUnix
 
+/**
+ * The stalkerware list as far as it is known now: the date of the one installed ([listAt]; null: none) and, without
+ * one, whether the publication never had such a list ([unpublished]): it was not withheld, refused or lost.
+ */
+data class StalkerwareList(
+    val listAt: Long? = null,
+    val unpublished: Boolean = false,
+)
+
+/** [StalkerwareList] of [installed]. Whatever the signed manifest is not known to say is not [unpublished]. */
+fun stalkerwareList(installed: ActiveLists?): StalkerwareList {
+    val named = installed?.named
+    val withheld = installed?.withheld
+    val absent = named != null && withheld != null && STALKERWARE_KIND !in named + withheld
+    return StalkerwareList(installed.stalkerwareListAt(), absent)
+}
+
 /** What a stored comparison with the `stalkerware` list says now ([comparedWith]). */
 enum class Compared {
     /** In the list, whatever its date. */

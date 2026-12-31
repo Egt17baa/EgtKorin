@@ -270,10 +270,11 @@ internal fun firstSentence(
     facts: AppFacts?,
 ): Int {
     val mark = facts?.monitoring ?: row.monitoringMark
-    val declares = mark == MonitoringMark.CHILD && shownLevel(row) != WatchLevel.LISTED
+    val listed = shownLevel(row) == WatchLevel.LISTED
     return when {
         row.verdict == AppVerdict.KNOWN_MALWARE -> R.string.apps_safety_first_malware
-        declares -> R.string.apps_safety_first_parental
+        listed -> R.string.apps_safety_first_listed
+        mark == MonitoringMark.CHILD -> R.string.apps_safety_first_parental
         else -> R.string.apps_safety_first_other
     }
 }

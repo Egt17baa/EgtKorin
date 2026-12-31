@@ -396,6 +396,7 @@ private fun appDetailSources(graph: AppGraph) =
         hashListAt = graph.hashListAt(),
         knownMatchSources = { hashSources(graph.listsStore.active()) },
         hashListWhole = graph.hashListWhole(),
+        stalkerwareList = graph.stalkerwareList(),
     )
 
 /** The settings screen's view of the app's single list updater and store. */

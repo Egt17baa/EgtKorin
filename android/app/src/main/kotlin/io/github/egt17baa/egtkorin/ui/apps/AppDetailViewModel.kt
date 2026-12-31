@@ -19,6 +19,7 @@ import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
@@ -77,6 +78,8 @@ class AppDetailSources(
     val knownMatchSources: () -> HashSources = { HashSources() },
     /** Whether the hash list installed now came out whole; a failure: not known. */
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
+    /** `stalkerwareList(listsStore.active())`, again after every lists switch; a failure: not known. */
+    val stalkerwareList: Flow<StalkerwareList> = flowOf(StalkerwareList()),
 )
 
 /** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
@@ -150,6 +153,8 @@ data class AppDetailState(
     val hashListRead: Boolean = false,
     /** Whether that list came out whole. */
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
+    /** What is known of the stalkerware list installed now; the default: nothing. */
+    val stalkerwareList: StalkerwareList = StalkerwareList(),
     /** What Android says of the app now, read with [capabilities]; null: not read yet, being read again, or gone. */
     val facts: AppFacts? = null,
     /**
@@ -284,6 +289,11 @@ class AppDetailViewModel(
                             val now = whole ?: ListWhole.NOT_KNOWN
                             update(packageName) { it.copy(hashListAt = at, hashListWhole = now, hashListRead = true) }
                         }
+                }
+                launch {
+                    sources.stalkerwareList.unknownWhileFailing(log, "second list").collect { list ->
+                        update(packageName) { it.copy(stalkerwareList = list ?: StalkerwareList()) }
+                    }
                 }
                 combine(sources.row(packageName), sources.trust, sources.settings) { row, trust, settings ->
                     Triple(row, trust.firstOrNull { it.packageName == packageName }, settings.appScanEnabled)

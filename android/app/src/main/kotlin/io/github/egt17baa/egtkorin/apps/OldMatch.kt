@@ -15,15 +15,29 @@ internal fun AppScanResultEntity.withOldMatch(
     stored: AppScanResultEntity?,
     installedAt: Long?,
 ): AppScanResultEntity {
-    val old =
-        stored?.takeIf {
-            status == ScanStatus.FAILED &&
-                it.stalkerwareMatch in setOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR) &&
-                !differ(it.signingDigest, signingDigest) &&
-                !differ(it.firstInstallTime, installedAt)
-        }
+    val old = stored?.takeIf { status == ScanStatus.FAILED && isMatchOf(it, installedAt) }
     return copy(stalkerwareMatch = old?.stalkerwareMatch, stalkerwareListAtUnix = old?.stalkerwareListAtUnix)
 }
+
+/**
+ * This row, which nothing was compared with yet, with the match of [stored] and its date, unless the app is known to be
+ * another one: it stays until a whole comparison says otherwise. That it was not in the list is not kept.
+ */
+internal fun AppScanResultEntity.keepingMatch(stored: AppScanResultEntity?): AppScanResultEntity =
+    if (stalkerwareMatch == null && stored != null && isMatchOf(stored, firstInstallTime)) {
+        copy(stalkerwareMatch = stored.stalkerwareMatch, stalkerwareListAtUnix = stored.stalkerwareListAtUnix)
+    } else {
+        this
+    }
+
+/** [stored] has a match, and nothing says that its app, installed at [installedAt], is not the one of this row. */
+private fun AppScanResultEntity.isMatchOf(
+    stored: AppScanResultEntity,
+    installedAt: Long?,
+): Boolean =
+    isListed(stored) &&
+        !differ(stored.signingDigest, signingDigest) &&
+        !differ(stored.firstInstallTime, installedAt)
 
 /**
  * These facts with what [stored] knows of the very same app ([sameApp]) where it could not be read now: what it

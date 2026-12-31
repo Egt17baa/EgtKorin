@@ -124,6 +124,7 @@ private fun listKindName(kind: String): String =
         "phishing" -> stringResource(R.string.licenses_kind_phishing)
         "malware" -> stringResource(R.string.licenses_kind_malware)
         "hashes" -> stringResource(R.string.licenses_kind_hashes)
+        "stalkerware" -> stringResource(R.string.licenses_kind_stalkerware)
         "shorteners" -> stringResource(R.string.licenses_kind_shorteners)
         "hosting" -> stringResource(R.string.licenses_kind_hosting)
         "psl" -> stringResource(R.string.licenses_kind_psl)

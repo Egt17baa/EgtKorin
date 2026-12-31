@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
-import io.github.egt17baa.egtkorin.apps.AlertKind
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
@@ -10,6 +9,7 @@ import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.apps.notAnalysed
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.lists.ListWhole
@@ -232,7 +232,6 @@ private fun stored(
     trust: List<TrustedAppEntity>,
 ): (AppsModuleState) -> AppsModuleState {
     val trustBy = trust.associateBy { it.packageName }
-    val standing = rows.map { AlertPolicy.standing(it, isTrusted(it, trustBy[it.packageName])) }
     // An app with no level, or a level below HIGH, because a fact could not be read: not analysed.
     val failed = rows.count { notAnalysed(it) }
     return {
@@ -242,8 +241,8 @@ private fun stored(
             paused = cursor.firstScanPausedMs != null,
             trackerStepStopped = cursor.trackerStepStoppedMs != null,
             scanned = rows.size - failed,
-            knownMalware = standing.count { s -> s == AlertKind.KNOWN_MALWARE },
-            high = standing.count { s -> s == AlertKind.HIGH_RISK },
+            knownMalware = rows.count { r -> r.verdict == AppVerdict.KNOWN_MALWARE },
+            high = rows.count { r -> AlertPolicy.highRisk(r, isTrusted(r, trustBy[r.packageName])) },
             failed = failed,
             unreadable = false,
             rowListTimes = rowListTimes(rows),

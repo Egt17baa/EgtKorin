@@ -68,12 +68,15 @@ fun watchOf(
 
 private fun rank(level: WatchLevel?): Int = level?.ordinal ?: -1
 
-/** The level to show of the app of [row]: what it shares with the list goes above any that its facts give. */
-fun shownLevel(row: AppScanResultEntity): WatchLevel? =
+/** One of the files of [row], or its package with its certificate, is in the list, whatever the list's date. */
+fun isListed(row: AppScanResultEntity): Boolean =
     when (row.stalkerwareMatch) {
-        StalkerwareMatch.FILE, StalkerwareMatch.PAIR -> WatchLevel.LISTED
-        StalkerwareMatch.NONE, null -> row.watchLevel
+        StalkerwareMatch.FILE, StalkerwareMatch.PAIR -> true
+        StalkerwareMatch.NONE, null -> false
     }
+
+/** The level to show of the app of [row]: what it shares with the list goes above any that its facts give. */
+fun shownLevel(row: AppScanResultEntity): WatchLevel? = if (isListed(row)) WatchLevel.LISTED else row.watchLevel
 
 private fun levelOf(
     signals: Set<RiskReason>,

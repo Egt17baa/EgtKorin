@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,11 +49,13 @@ class SafetyWarningTest {
             ScanStatus.HASHED to false,
         )
 
+    @Suppress("LongParameterList") // Named defaults: each test sets only what it is about.
     private fun state(
         verdict: AppVerdict = AppVerdict.LOW,
         status: ScanStatus = ScanStatus.COMPLETE,
         facts: AppFacts = liveFacts(pkg),
         whole: ListWhole = ListWhole.WHOLE,
+        list: StalkerwareList = StalkerwareList(unpublished = true),
         change: (AppScanResultEntity) -> AppScanResultEntity = { it },
     ): AppDetailState {
         val read =
@@ -67,6 +70,7 @@ class SafetyWarningTest {
                 hashListAt = LIST_AT,
                 hashListRead = true,
                 hashListWhole = whole,
+                stalkerwareList = list,
             )
         return read.copy(knownLow = knownLow(read))
     }
@@ -127,6 +131,31 @@ class SafetyWarningTest {
         for (whole in listOf(ListWhole.INCOMPLETE, ListWhole.NOT_KNOWN)) {
             assertWarns("$whole", true, state(whole = whole))
         }
+    }
+
+    /** Only the app that is known not to be in the list of now; with none, only if there never was one. */
+    @Test
+    fun a_list_that_the_app_is_not_known_to_be_out_of_warns() {
+        val installed = StalkerwareList(LIST_AT)
+
+        fun compared(
+            match: StalkerwareMatch?,
+            at: Long?,
+            list: StalkerwareList = installed,
+        ) = state(list = list) { it.copy(stalkerwareMatch = match, stalkerwareListAtUnix = at) }
+        assertWarns("not in it", false, compared(StalkerwareMatch.NONE, LIST_AT))
+        assertWarns("not compared", true, compared(null, null))
+        assertWarns("compared with another", true, compared(StalkerwareMatch.NONE, LIST_AT - 1))
+        val old = LIST_AT - 8 * 24 * 3600
+        assertWarns("an old list", true, compared(StalkerwareMatch.NONE, old, StalkerwareList(old)))
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            for (list in listOf(installed, StalkerwareList(), StalkerwareList(unpublished = true))) {
+                assertWarns("$match $list", true, compared(match, LIST_AT, list))
+            }
+        }
+        assertWarns("none, and why is not known", true, compared(null, null, StalkerwareList()))
+        assertWarns("nor for one of before", true, compared(StalkerwareMatch.NONE, LIST_AT, StalkerwareList()))
+        assertWarns("none ever published", false, compared(null, null, StalkerwareList(unpublished = true)))
     }
 
     /** The row says what the facts of now say, so only the level itself is left to warn. */

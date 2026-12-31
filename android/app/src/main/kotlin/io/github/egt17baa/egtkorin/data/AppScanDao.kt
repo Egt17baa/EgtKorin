@@ -9,6 +9,7 @@ import androidx.room.Query
 import androidx.room.TypeConverters
 import androidx.room.Update
 import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
 import io.github.egt17baa.egtkorin.apps.WatchLevel
 import io.github.egt17baa.egtkorin.apps.WatchState
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +63,21 @@ interface AppScanDao {
         level: WatchLevel?,
         state: WatchState,
         mark: MonitoringMark?,
+        @TypeConverters(PairValuesConverter::class) pairValues: List<String>?,
+    )
+
+    /**
+     * Writes the comparison of [packageName] with the stalkerware list and the pair values it was made with, and no
+     * other column. For a comparison that changes no alert. No row: nothing changes.
+     */
+    @Query(
+        "UPDATE app_scan_results SET stalkerwareMatch = :match, stalkerwareListAtUnix = :listAt, " +
+            "pairValues = :pairValues WHERE packageName = :packageName",
+    )
+    suspend fun setStalkerware(
+        packageName: String,
+        match: StalkerwareMatch?,
+        listAt: Long?,
         @TypeConverters(PairValuesConverter::class) pairValues: List<String>?,
     )
 }

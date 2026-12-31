@@ -43,8 +43,10 @@
 >
 > Las conclusiones del dictamen no cambian.
 
-> **Nota de cambio (2026-12-31).** Se añade un texto al Anexo A: `check_issue_list_incomplete`, entre lo no comprobado,
-> cuando una de las listas usadas salió con bastante menos de lo habitual y así se publicó.
+> **Nota de cambio (2026-12-31).** Se añaden dos textos al Anexo A:
+> - `check_issue_list_incomplete`: entre lo no comprobado, cuando una de las listas usadas salió con bastante menos de lo
+>   habitual y así se publicó.
+> - `licenses_kind_stalkerware`: el nombre de ese tipo de lista en «Licencias».
 >
 > Las conclusiones del dictamen no cambian.
 
@@ -632,4 +634,5 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `licenses_kind_malware` | webs de malware | Malware sites |
 | `licenses_kind_hashes` | hashes de malware conocido | Known malware hashes |
 | `licenses_kind_hosting` | alojamientos y DNS dinámico | Hosting and dynamic DNS |
+| `licenses_kind_stalkerware` | apps espía (stalkerware) | spy apps (stalkerware) |
 | `licenses_lists_note` | La licencia indicada es la de cada lista compilada. Los datos de cada fuente mantienen sus propias condiciones y avisos, que están en NOTICE. | The licence shown is that of each compiled list. The data from each source keeps its own terms and notices, which are in NOTICE. |

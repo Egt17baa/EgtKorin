@@ -14,6 +14,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -51,6 +52,7 @@ class SafetyExceptionTest {
     private val settings = MutableStateFlow(Settings(appScanEnabled = true))
     private var hashListAt: Flow<Long?> = flowOf(LIST_AT)
     private var hashListWhole: Flow<ListWhole> = flowOf(ListWhole.WHOLE)
+    private var stalkerware: Flow<StalkerwareList> = flowOf(StalkerwareList(unpublished = true))
     private var now = LIST_AT * 1000
 
     /** The row that the scanner stores for [facts], its tracker step ended with nothing found. */
@@ -76,6 +78,7 @@ class SafetyExceptionTest {
                 clock = { now },
                 hashListAt = hashListAt,
                 hashListWhole = hashListWhole,
+                stalkerwareList = stalkerware,
             ),
             dispatcher = dispatcher,
             log = RecordingLog(),
@@ -308,6 +311,20 @@ class SafetyExceptionTest {
             )
         for ((case, whole) in cases) {
             hashListWhole = whole
+            assertTrue(case, warnsOnceRead())
+        }
+    }
+
+    @Test
+    fun without_a_stalkerware_list_only_one_never_published_shows_no_warning() {
+        val cases =
+            mapOf(
+                "none, and nothing known of it" to flowOf(StalkerwareList()),
+                "unreadable" to flow<StalkerwareList> { throw IOException("lists") },
+                "installed, and the app not compared" to flowOf(StalkerwareList(LIST_AT)),
+            )
+        for ((case, list) in cases) {
+            stalkerware = list
             assertTrue(case, warnsOnceRead())
         }
     }

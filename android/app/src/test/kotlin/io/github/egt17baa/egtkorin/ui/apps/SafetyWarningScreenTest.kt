@@ -224,7 +224,12 @@ class SafetyWarningScreenTest {
                 child to R.string.apps_safety_first_parental,
                 child.copy(watchLevel = WatchLevel.HIDDEN_ACCESS) to R.string.apps_safety_first_parental,
                 child.copy(verdict = AppVerdict.KNOWN_MALWARE) to R.string.apps_safety_first_malware,
-                child.copy(stalkerwareMatch = StalkerwareMatch.PAIR) to R.string.apps_safety_first_other,
+                child.copy(stalkerwareMatch = StalkerwareMatch.PAIR) to R.string.apps_safety_first_listed,
+                child.copy(monitoringMark = null, stalkerwareMatch = StalkerwareMatch.FILE) to
+                    R.string.apps_safety_first_listed,
+                child.copy(verdict = AppVerdict.KNOWN_MALWARE, stalkerwareMatch = StalkerwareMatch.FILE) to
+                    R.string.apps_safety_first_malware,
+                child.copy(stalkerwareMatch = StalkerwareMatch.NONE) to R.string.apps_safety_first_parental,
                 child.copy(monitoringMark = MonitoringMark.ENTERPRISE) to R.string.apps_safety_first_other,
                 child.copy(monitoringMark = MonitoringMark.OTHER) to R.string.apps_safety_first_other,
                 child.copy(monitoringMark = null) to R.string.apps_safety_first_other,
@@ -256,7 +261,7 @@ class SafetyWarningScreenTest {
                 Triple(
                     none.copy(stalkerwareMatch = StalkerwareMatch.FILE),
                     MonitoringMark.CHILD,
-                    R.string.apps_safety_first_other,
+                    R.string.apps_safety_first_listed,
                 ),
             )
         for ((row, now, first) in cases) {

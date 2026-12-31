@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.InstallOrigin
 import io.github.egt17baa.egtkorin.apps.Rescored
 import io.github.egt17baa.egtkorin.apps.WatchState
+import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.rescorable
 import io.github.egt17baa.egtkorin.apps.rescored
 import io.github.egt17baa.egtkorin.apps.sameApp
@@ -13,6 +14,8 @@ import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.Compared
+import io.github.egt17baa.egtkorin.lists.comparedWith
 
 /**
  * Whether the risk of the app of [state] is known to be low now, the one case in which removing it needs no warning:
@@ -29,7 +32,7 @@ internal fun knownLow(state: AppDetailState): Boolean {
     if (row == null || facts == null) return false
     val rowsKept = state.enabled && !state.unreadable
     val listOfNow = state.hashListRead && state.listGap == null && !state.listsOld
-    val saysLow = low(row.verdict) && complete(row.status) && noLevel(row)
+    val saysLow = low(row.verdict) && complete(row.status) && noLevel(row) && notListed(row, state)
     val fromStore = facts.origin == InstallOrigin.KNOWN_STORE
     return rowsKept && listOfNow && saysLow && fromStore && allKnown(facts) && analysedAsNow(row, facts)
 }
@@ -64,6 +67,23 @@ private fun noLevel(row: AppScanResultEntity): Boolean =
         WatchState.KNOWN -> shownLevel(row) == null
         WatchState.PENDING, WatchState.UNKNOWN -> false
     }
+
+/**
+ * The app of [row] is known not to be in the stalkerware list: compared with the one installed, which is not old. Only
+ * if no publication ever had one is there nothing to compare with.
+ */
+private fun notListed(
+    row: AppScanResultEntity,
+    state: AppDetailState,
+): Boolean {
+    val list = state.stalkerwareList
+    val matched = row.stalkerwareMatch?.let { isListed(row) }
+    return if (list.listAt == null) {
+        list.unpublished
+    } else {
+        comparedWith(matched, row.stalkerwareListAtUnix, list.listAt, state.nowMs) == Compared.NONE
+    }
+}
 
 private fun low(verdict: AppVerdict): Boolean =
     when (verdict) {

@@ -317,7 +317,8 @@ class AppStringsTest {
     fun tracker_texts_are_neutral() {
         val loaded = Regex("""(esp[ií]a|spy|spies|spying|ilegal|illegal)""", RegexOption.IGNORE_CASE)
         for (dir in languages) {
-            for ((name, text) in appsStrings(dir)) {
+            // The one that names the list an app matches by what that list is.
+            for ((name, text) in appsStrings(dir) - "apps_safety_first_listed") {
                 assertTrue("$dir/$name: $text", loaded.find(text) == null)
             }
         }
@@ -432,6 +433,11 @@ private val SAFETY_WARNING =
                     "para qué se usa. Si eres menor, háblalo antes con un adulto en quien confíes.",
                 "This app declares that it is for parental control. EgtKorin does not know whether that is true, " +
                     "who put it here or what it is used for. If you are under 18, talk first to an adult you trust.",
+            ),
+        "apps_safety_first_listed" to
+            Pair(
+                "Esta app coincide con una lista pública de apps espía.",
+                "This app matches a public list of spy apps.",
             ),
         "apps_safety_first_other" to
             Pair(

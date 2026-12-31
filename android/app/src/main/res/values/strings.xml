@@ -815,5 +815,7 @@
     <string name="check_issue_list_incomplete">The %1$s list was published incomplete: that part was checked only with what it contains.</string>
     <string name="shield_lists_incomplete">Installed lists that were published incomplete: %1$s. They may miss something another version would recognise.</string>
     <string name="shield_lists_not_known">Could not check whether these installed lists were published incomplete: %1$s.</string>
+    <string name="apps_safety_first_listed">This app matches a public list of spy apps.</string>
+    <string name="licenses_kind_stalkerware">spy apps (stalkerware)</string>
     <string name="apps_limits_list">The known-malware list does not have everything, and one version may lack entries that another one had. An app not matching guarantees nothing about it.</string>
 </resources>

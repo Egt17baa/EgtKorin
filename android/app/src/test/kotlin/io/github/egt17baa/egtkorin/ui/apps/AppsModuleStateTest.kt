@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.ui.apps
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -168,6 +169,21 @@ class AppsModuleStateTest {
                 assertFalse(seen.last().protects)
             }
             assertTrue("never a gap for a moment", seen.none { it.hashListRead && it.hashListAt == null })
+        }
+
+    /** The match with the list has its own place: until then, an app of high risk goes on being counted as such. */
+    @Test
+    fun an_app_in_the_list_still_counts_for_its_risk() =
+        runTest {
+            val rows =
+                listOf(
+                    scanRow("com.example.a", AppVerdict.HIGH).copy(stalkerwareMatch = StalkerwareMatch.FILE),
+                    scanRow("com.example.b", AppVerdict.KNOWN_MALWARE).copy(stalkerwareMatch = StalkerwareMatch.PAIR),
+                    scanRow("com.example.c", AppVerdict.LOW).copy(stalkerwareMatch = StalkerwareMatch.PAIR),
+                )
+            fake.rows.value = rows
+            val seen = follow().last()
+            assertEquals(1 to 1, seen.knownMalware to seen.high)
         }
 
     @Test

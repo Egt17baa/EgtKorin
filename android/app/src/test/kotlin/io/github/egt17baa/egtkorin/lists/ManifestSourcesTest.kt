@@ -232,6 +232,24 @@ class ManifestSourcesTest {
         assertEquals(emptyList<String>(), HashSources(null, listOf("ESET")).forMatchAt(null))
     }
 
+    /** That there never was such a list is only known from a manifest that neither names it nor says it withheld it. */
+    @Test
+    fun a_list_never_published_is_told_from_one_that_is_missing() {
+        val none = ActiveLists(GENERATED_AT, emptyMap(), named = setOf("hashes"), withheld = setOf("malware"))
+        assertEquals(StalkerwareList(unpublished = true), stalkerwareList(none))
+        val missing =
+            mapOf(
+                "nothing installed" to null,
+                "refused by the engine" to none.copy(named = setOf("hashes", STALKERWARE_KIND)),
+                "withheld" to none.copy(withheld = setOf(STALKERWARE_KIND)),
+                "names not known" to none.copy(named = null),
+                "withheld not known" to none.copy(withheld = null),
+            )
+        for ((case, lists) in missing) assertEquals(case, StalkerwareList(), stalkerwareList(lists))
+        val installed = none.copy(files = mapOf(STALKERWARE_KIND to File("x.khs")), named = setOf(STALKERWARE_KIND))
+        assertEquals(StalkerwareList(GENERATED_AT), stalkerwareList(installed))
+    }
+
     /** The `stalkerware` list is only what the signed manifest names: a kept copy has no file and no date here. */
     @Test
     fun kept_copy_of_the_list_is_never_used() {

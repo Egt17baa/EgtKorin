@@ -32,6 +32,7 @@ import io.github.egt17baa.egtkorin.apps.PackageCollector
 import io.github.egt17baa.egtkorin.apps.PackageEvent
 import io.github.egt17baa.egtkorin.apps.PackageWatch
 import io.github.egt17baa.egtkorin.apps.ScanCursorStore
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.TrackerSignatures
 import io.github.egt17baa.egtkorin.apps.androidRootSignals
@@ -109,9 +110,13 @@ import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashesFile
 import io.github.egt17baa.egtkorin.lists.hashesListAt
+import io.github.egt17baa.egtkorin.lists.stalkerwareFile
+import io.github.egt17baa.egtkorin.lists.stalkerwareList
+import io.github.egt17baa.egtkorin.lists.stalkerwareListAt
 import io.github.egt17baa.egtkorin.lists.wholeness
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -159,6 +164,8 @@ import io.github.egt17baa.egtkorin.lists.hashSources as installedHashSources
 @Suppress("TooManyFunctions") // The graph is the process's one entry point: each public function is one wired action.
 class AppGraph(
     context: Context,
+    /** The engine; only a test gives another one. */
+    val native: KorinNativeApi = KorinNative,
 ) {
     val appContext: Context = context.applicationContext
 
@@ -167,8 +174,6 @@ class AppGraph(
      * loaded once per process. Never create another one in app code.
      */
     val nativeLoader: NativeLoader = KorinNative.loader
-
-    val native: KorinNativeApi = KorinNative
 
     val settings: SettingsRepository by lazy {
         DataStoreSettingsRepository(
@@ -343,7 +348,10 @@ class AppGraph(
     val appScanner: AppScanner by lazy {
         AppScanner(
             apps = installedApps,
-            engine = NativeScanEngine(native, trackerSignatures) { listsStore.active().hashesFile() },
+            engine =
+                NativeScanEngine(native, trackerSignatures, stalkerwareMatcher::givingWay) {
+                    listsStore.active().hashesFile()
+                },
             trackers = IsolatedTrackerAnalyzer(analyzer, native) { trackerIds },
             budgets = { AppBudget(clock = SystemClock::elapsedRealtime) },
             results = db.appScans(),
@@ -357,7 +365,17 @@ class AppGraph(
             selfPackage = appContext.packageName,
             sweeper = alertSweeper,
             analyzerVersion = analyzerVersions::read,
+            stalkerware = stalkerwareMatcher,
         )
+    }
+
+    /**
+     * The process's only comparison with the stalkerware list, with one scan context of its own, which gives way to
+     * those of the `hashes` list ([StalkerwareMatcher.givingWay]).
+     */
+    val stalkerwareMatcher: StalkerwareMatcher by lazy {
+        val engine = NativeScanEngine(native, trackerSignatures) { listsStore.active().stalkerwareFile() }
+        StalkerwareMatcher(engine) { listsStore.active().stalkerwareListAt() }
     }
 
     /**
@@ -392,6 +410,7 @@ class AppGraph(
             },
             analyzer = analyzer,
             trackerIds = { trackerIds },
+            asking = stalkerwareMatcher::givingWay,
         )
     }
 
@@ -509,6 +528,9 @@ class AppGraph(
 
     /** `generated_at` of the verified `hashes` list installed now, read again after every lists switch (S-I2). */
     fun hashListAt(): Flow<Long?> = listsUpdater.installs.map { hashesListAt() }
+
+    /** What is known of the stalkerware list, read again after every lists switch. */
+    fun stalkerwareList(): Flow<StalkerwareList> = listsUpdater.installs.map { stalkerwareList(listsStore.active()) }
 
     /** Whether that list came out whole, read again after every lists switch. */
     fun hashListWhole(): Flow<ListWhole> = listsUpdater.installs.map { listsStore.active().wholeness(HASHES_KIND) }
@@ -1038,7 +1060,10 @@ class AppGraph(
         }
     }
 
-    /** A new list generation: match the stored app hashes again in the background (reconcile catches a missed one). */
+    /**
+     * A new list generation: compare the stored apps with both lists again in the background (reconcile catches a
+     * missed one).
+     */
     @Suppress("TooGenericExceptionCaught") // Contained: the updater's callback must never fail.
     private fun rematchHashesSoon() {
         background.launch {

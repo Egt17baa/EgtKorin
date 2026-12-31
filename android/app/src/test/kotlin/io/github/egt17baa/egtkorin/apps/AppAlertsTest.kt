@@ -823,6 +823,58 @@ class AppAlertsTest {
         }
     }
 
+    /** All that a notification gives to whoever reads it from outside, but its tag, its post id and its time. */
+    private fun outside(n: Notification): List<Any?> {
+        val ids = Regex("[0-9a-f-]{16,}")
+        val extras =
+            n.extras
+                .keySet()
+                .sorted()
+                .map { key ->
+                    key to
+                        n.extras
+                            .get(key)
+                            .toString()
+                            .replace(ids, "id")
+                }
+        val shown = listOf(n.channelId, n.group, n.color, n.priority, n.visibility, n.flags, n.category, n.number)
+        val seen = listOf(n.smallIcon?.resId, n.getLargeIcon()?.toString(), n.sortKey)
+        val more = seen + listOf(n.groupAlertBehavior, n.tickerText)
+        val times = listOf(n.timeoutAfter, n.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+        return shown + more + times + n.actionTitles() + extras + listOf(n.publicVersion?.let(::outside))
+    }
+
+    @Test
+    fun malware_and_list_match_look_the_same_from_outside() {
+        val names = listOf("com.example.malware", "com.example.listed", "com.example.high")
+        val listed = row(names[1], AppVerdict.LOW).copy(stalkerwareMatch = StalkerwareMatch.FILE)
+        // Each in a run of its own, so that all three sound.
+        assertEquals(Published.POSTED, postMalware(names[0]))
+        assertEquals("trusted or not", Published.POSTED, alerts.publish(listed, true))
+        assertEquals(Published.POSTED, postHigh(names[2]))
+
+        val seen = names.map { outside(checkNotNull(alertOf(it))) }
+        assertEquals(seen[0], seen[1])
+        assertEquals(seen[0], seen[2])
+        val said = seen.toString() + outside(checkNotNull(summary()))
+        for (word in names + names.map { "Label $it" } + listOf("spy", "malware", "stalker", "STALKERWARE_LIST")) {
+            assertFalse(word, said.contains(word, ignoreCase = true))
+        }
+    }
+
+    /** One app, one alert: a match found after its alert of high risk takes its place. */
+    @Test
+    fun a_match_with_the_list_replaces_the_alert_of_the_app() {
+        val high = high("com.a")
+        assertEquals(Published.POSTED, postHigh("com.a"))
+        val listed = high.copy(stalkerwareMatch = StalkerwareMatch.PAIR)
+        assertEquals(Published.POSTED, write(high, listed, false))
+        assertEquals(1, real.active().count { it.id == AppAlerts.ID_BASE })
+        assertEquals("told already", Published.NOTHING, write(listed, listed.copy(stalkerwareListAtUnix = 7), false))
+        assertEquals("not in it any more", Published.RETIRED, write(listed, row("com.a", AppVerdict.LOW), false))
+        assertEquals(0, real.active().count { it.id == AppAlerts.ID_BASE })
+    }
+
     @Test
     fun public_version_says_the_two_neutral_lines_and_has_no_action() {
         postMalware("com.a")

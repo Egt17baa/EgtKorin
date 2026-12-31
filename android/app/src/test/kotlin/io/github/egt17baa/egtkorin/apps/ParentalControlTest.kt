@@ -170,6 +170,48 @@ class ParentalControlTest : AppScannerFixture() {
         assertTrue("$bases", bases == 1 shl (switches.size - 4))
     }
 
+    /** What the app says of itself neither hides that it is in the list nor puts it there. */
+    @Test
+    fun declared_app_in_the_list_is_listed() =
+        runTest {
+            answer = policyAnswer()
+            val spy = "com.example.spy"
+            val shown = base.copy(summary = appFacts(spy).summary, pairValues = listOf("0b".repeat(32)))
+            val listed = mutableSetOf<String>()
+            val list =
+                ScanEngine {
+                    object : ScanSession {
+                        override fun hash(
+                            paths: List<String>,
+                            budgetMs: Long,
+                        ): NativeScan = error("not used")
+
+                        override fun match(hashes: List<ByteArray>): BooleanArray {
+                            val answers = hashes.map { hex(it) in listed }
+                            return answers.toBooleanArray()
+                        }
+
+                        override fun close() = Unit
+                    }
+                }
+            second = StalkerwareMatcher(list) { 7 }
+            apps.install(shown)
+            val s = scanner(this)
+            s.scanPackages(listOf(spy))
+            val declared = results.rows.getValue(spy)
+            assertEquals(WatchLevel.DECLARED to null, shownLevel(declared) to declared.alertedKind)
+
+            for (inList in listOf(shown.pairValues.orEmpty().single(), hashOf("/data/app/$spy/base.apk"))) {
+                listed.clear()
+                listed += inList
+                s.scanPackages(listOf(spy), force = true)
+                val row = results.rows.getValue(spy)
+                assertEquals("its risk stays", AppVerdict.MEDIUM, row.verdict)
+                assertEquals(MonitoringMark.CHILD, row.monitoringMark)
+                assertEquals(WatchLevel.LISTED to AlertKind.STALKERWARE_LIST.name, shownLevel(row) to row.alertedKind)
+            }
+        }
+
     @Test
     fun base_that_later_hides_its_icon() =
         runTest {

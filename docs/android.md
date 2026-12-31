@@ -2354,6 +2354,27 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (alto). `AppStringsTest` lee los `strings.xml` con el parser XML del JDK y comprueba que ningún `apps_*` dice
   «virus», «maliciosa», «limpia» ni «segura» (palabras completas: «Seguridad» y «Antivirus» sí valen) y que todos
   existen en los dos idiomas.
+- **Apps y la lista de apps espía (`stalkerware`)** (`StalkerwareMatcher`, `StalkerwareRows`): una lista de hashes aparte
+  de la de malware, que nunca cambia el veredicto, los motivos ni el estado del análisis. Se buscan los hashes de los
+  archivos de la app y los valores de su paquete junto con cada uno de sus certificados (`PackageCertificate`): el
+  paquete solo, o el certificado solo, no son una coincidencia.
+  - Lo guardado (`stalkerwareMatch`, `stalkerwareListAtUnix`): `FILE`, `PAIR` o `NONE` con la fecha de la lista; `null` es
+    no comparada. `NONE` solo si se buscaron todos los archivos y todos los firmantes; con uno sin leer, `null`. Una
+    coincidencia se queda con su fecha si la comparación falla o ya no hay lista, también si la app se analiza otra vez:
+    solo la quita otra comparación entera de la misma app. Lo que dice cada valor hoy lo decide `comparedWith`: una lista
+    vieja o distinta de la instalada es «no comparada», nunca «no está».
+  - Se compara justo antes de guardar la fila, para que haya un aviso y no dos, y al final de cada pasada completa o de
+    una lista nueva con las filas que no son de la lista de ahora, sin leer ningún APK. Cada fila, una vez por pasada;
+    tras tres fallos seguidos no se compara más hasta la siguiente.
+  - Aviso (`AlertKind.STALKERWARE_LIST`): también en una app de confianza y de riesgo bajo; el malware conocido va
+    antes. Una fecha nueva, o un par que pasa a ser archivo, no avisa otra vez. Por fuera es igual que los demás: no
+    dice la clase ni la app.
+  - Contextos: como mucho uno, que deja su sitio a la lista de malware (`givingWay`): se cierra y el de malware se abre
+    sin soltar el cerrojo, para que ninguna comparación ocupe el hueco. Orden de cerrojos: primero el motor de archivos,
+    después este; con este en la mano no se llama al motor de archivos, y nunca se pide en el hilo principal.
+  - Aviso de seguridad antes de desinstalar: su primera frase dice la coincidencia con la lista
+    (`apps_safety_first_listed`). Sale siempre salvo que se sepa que la app no está en la lista instalada, o que la
+    publicación nunca tuvo esa lista (`StalkerwareList.unpublished`; retirada, rechazada o sin saberlo no cuenta).
 
 ### Antimalware de archivos (Plan 5b)
 

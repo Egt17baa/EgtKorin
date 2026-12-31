@@ -142,12 +142,13 @@ class LicensesScreenTest {
                         ListLicence("hashes", "Apache-2.0", false),
                         ListLicence("hosting", "Apache-2.0", false),
                         ListLicence("malware", "Apache-2.0", false),
+                        ListLicence("stalkerware", "Apache-2.0", false),
                     ),
             )
         rule.setContent { AuroraTheme { LicensesScreen(state) } }
         shown(
             "Lista de hashes de malware conocido: Apache-2.0\nLista de alojamientos y DNS dinámico: Apache-2.0\n" +
-                "Lista de webs de malware: Apache-2.0",
+                "Lista de webs de malware: Apache-2.0\nLista de apps espía (stalkerware): Apache-2.0",
         ).assertExists()
     }
 

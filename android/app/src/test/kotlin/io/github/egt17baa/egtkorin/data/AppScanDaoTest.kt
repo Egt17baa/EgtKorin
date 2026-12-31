@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
 import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
 import io.github.egt17baa.egtkorin.apps.WatchLevel
 import io.github.egt17baa.egtkorin.apps.WatchState
 import kotlinx.coroutines.flow.first
@@ -129,6 +130,25 @@ class AppScanDaoTest {
 
             dao.setWatch("a.app", null, WatchState.PENDING, null, null)
             assertEquals(stored.copy(watchState = WatchState.PENDING), dao.get("a.app"))
+        }
+
+    @Test
+    fun `set_stalkerware_writes_only_its_columns - verdict, level and alert mark stay as stored`() =
+        runBlocking {
+            val dao = db.appScans()
+            val stored = result("a.app").copy(verdict = AppVerdict.HIGH, alertedKind = "HIGH_RISK")
+            dao.upsert(stored)
+            dao.upsert(result("b.app"))
+            val values = listOf("0b".repeat(32))
+
+            dao.setStalkerware("a.app", StalkerwareMatch.NONE, 7, values)
+
+            val compared = stored.copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = 7)
+            assertEquals("every other column as stored", compared.copy(pairValues = values), dao.get("a.app"))
+            assertEquals("another row untouched", result("b.app"), dao.get("b.app"))
+
+            dao.setStalkerware("a.app", null, null, null)
+            assertEquals("not compared, as such", stored, dao.get("a.app"))
         }
 
     @Test

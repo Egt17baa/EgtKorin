@@ -108,6 +108,10 @@ internal fun shuffled(apps: List<AppSummary>): List<AppSummary> = apps.shuffled(
  * row is retried when forced, when the engine or the hash list was missing (a session that cannot open counts as a
  * missing engine), or a day after it failed. A failed scan of an unchanged app never replaces a valid result. EgtKorin
  * itself ([selfPackage]) is never scanned.
+ *
+ * Every row is compared with the list of [stalkerware] just before it is written ([StalkerwareRows]), so that whatever
+ * it merits is one alert; the passes over every app end by comparing the stored rows of an older list. That comparison
+ * never changes the verdict, its reasons or the status.
  */
 @Suppress(
     // The constructor takes the queue's collaborators, as Task 10 defines them; failed() takes what ScanRows.failed
@@ -115,8 +119,9 @@ internal fun shuffled(apps: List<AppSummary>): List<AppSummary> = apps.shuffled(
     // re-indent the whole class.
     "LongParameterList",
     // The functions left here are the steps that share the private Batch, the serial lock and the writes; the pure
-    // decisions live in HashRematch.kt, Rescore.kt, ScanRows.kt and ChunkedScan.kt.
+    // decisions live in HashRematch.kt, Rescore.kt, ScanRows.kt, ChunkedScan.kt and StalkerwareRows.kt.
     "TooManyFunctions",
+    "LargeClass",
 )
 class AppScanner(
     private val apps: InstalledApps,
@@ -141,6 +146,8 @@ class AppScanner(
     private val analyzerVersion: () -> Int? = { null },
     /** The order in which a full pass takes the installed apps. */
     private val order: (List<AppSummary>) -> List<AppSummary> = ::shuffled,
+    /** The process's one comparison with the stalkerware list; null: nothing is compared. */
+    private val stalkerware: StalkerwareMatcher? = null,
 ) : AppScanQueue {
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
@@ -171,7 +178,12 @@ class AppScanner(
     /** Every installed app; rows of apps no longer installed are deleted. [force] re-reads unchanged apps too. */
     suspend fun scanAll(force: Boolean = false): Int =
         serial { start ->
-            Batch(start, force).use { batch -> pass(batch).written.also { recordHealthyPass(batch) } }
+            Batch(start, force).use { batch ->
+                val written = pass(batch).written
+                compareRows(batch)
+                recordHealthyPass(batch)
+                written
+            }
         }
 
     /**
@@ -179,7 +191,8 @@ class AppScanner(
      * list re-matched, and then every other row re-scored from the facts ([rescore]). Records the time of the reconcile
      * in the scan cursor. One progress count: the pass's N apps, then N of N while the closing re-score runs (it
      * reports no row of its own, so the count never goes back); cancellation is still checked before every row. The
-     * rows that are not scored again get at least their level ([fillWatch]), which does not count as a written row.
+     * rows that are not scored again get at least their level ([fillWatch]) and those of an older stalkerware list are
+     * compared ([compareRows]), which do not count as written rows.
      */
     override suspend fun reconcile(): Int =
         serial { start ->
@@ -188,6 +201,7 @@ class AppScanner(
                 progressState.value = ScanProgress(running = true, done = pass.apps, total = pass.apps, current = null)
                 val written = pass.written + rescoreRows(batch, results.all(), progress = false)
                 fillWatch(batch)
+                compareRows(batch)
                 recordReconcile()
                 recordHealthyPass(batch)
                 written
@@ -198,25 +212,38 @@ class AppScanner(
      * Rows whose hash list is not the current one, matched again from their stored hashes, without reading any APK.
      * A row that stops being KNOWN_MALWARE (its hash left the list), or whose stored hash is unreadable, is scanned
      * from its APKs in the same pass. A HASHED row stays HASHED [S20] (its tracker step runs on the next pass).
-     * Returns how many rows became KNOWN_MALWARE. No hash list: 0, nothing touched.
+     * Returns how many rows became KNOWN_MALWARE; no hash list: 0. With or without it, the rows of an older stalkerware
+     * list are compared at the end ([compareRows]).
      */
     suspend fun rematchHashes(): Int =
         serial { start ->
-            Batch(start, force = false).use { batch ->
-                val at = batch.hashesAt ?: return@use 0
-                val old = results.all().filter { it.status != ScanStatus.FAILED && it.hashesListAtUnix != at }
-                // As in a full pass: a pass that waits shows this count in its notification.
-                val stale = old.shuffled(SecureRandom())
-                var newlyKnown = 0
-                stale.forEachIndexed { i, row ->
-                    step(i, stale.size, row.packageName)
-                    val written = rematchOrRescan(batch, row)
-                    if (written?.verdict == AppVerdict.KNOWN_MALWARE && row.verdict != AppVerdict.KNOWN_MALWARE) {
-                        newlyKnown++
-                    }
-                }
-                newlyKnown
+            Batch(start, force = false).use { batch -> rematchStale(batch).also { compareRows(batch) } }
+        }
+
+    private suspend fun rematchStale(batch: Batch): Int {
+        val at = batch.hashesAt ?: return 0
+        val old = results.all().filter { it.status != ScanStatus.FAILED && it.hashesListAtUnix != at }
+        // As in a full pass: a pass that waits shows this count in its notification.
+        val stale = old.shuffled(SecureRandom())
+        var newlyKnown = 0
+        stale.forEachIndexed { i, row ->
+            step(i, stale.size, row.packageName)
+            val written = rematchOrRescan(batch, row)
+            if (written?.verdict == AppVerdict.KNOWN_MALWARE && row.verdict != AppVerdict.KNOWN_MALWARE) {
+                newlyKnown++
             }
+        }
+        return newlyKnown
+    }
+
+    /**
+     * The stored rows not compared with the stalkerware list of now, whatever their verdict or status, compared from
+     * their stored hashes and pair values, without reading any APK. Returns how many rows changed; no list: 0, nothing
+     * touched.
+     */
+    suspend fun rematchStalkerware(): Int =
+        serial { start ->
+            Batch(start, force = false).use { batch -> compareRows(batch) }
         }
 
     /**
@@ -263,6 +290,8 @@ class AppScanner(
                     progressState.value = ScanProgress.IDLE
                     // Idle: the analyzer is let go (it never waits for a call); the next call binds again.
                     trackers.release()
+                    // It waits for a comparison of the other queue, never on the main thread: see [dispatcher].
+                    stalkerware?.release()
                 }
             }
         }
@@ -343,6 +372,9 @@ class AppScanner(
 
         /** Packages whose facts this batch read and scored: [reconcile]'s re-score skips them. */
         val scored = mutableSetOf<String>()
+
+        /** The comparison of this batch's rows with the stalkerware list. */
+        val second = StalkerwareRows(stalkerware, apps::pairValues)
 
         /** The rows this batch builds. */
         val rows = ScanRows(hashesAt, ::requiresFull, clock)
@@ -618,7 +650,7 @@ class AppScanner(
                 return Rematch.Kept
             }
         val rematched = rematched(stored, hashes, found, batch.hashesAt)
-        if (rematched is Rematch.Changed) write(stored, rematched.row)
+        if (rematched is Rematch.Changed) return Rematch.Changed(write(batch, stored, rematched.row))
         return rematched
     }
 
@@ -713,7 +745,8 @@ class AppScanner(
         }
         batch.scored += name
         // Step 1: the row of the hash step, written and alerted; null keeps a valid result.
-        val hashed = batch.rows.scanned(facts, stored, scan, thrown, full)?.let { write(stored, it) } ?: return null
+        val row = batch.rows.scanned(facts, stored, scan, thrown, full) ?: return null
+        val hashed = write(batch, stored, row)
         if (files == null || hashed.status != ScanStatus.HASHED) return hashed
         // Step 2, with what is left of the same budget.
         return trackerStep(batch, hashed, files, budget) ?: hashed
@@ -806,7 +839,7 @@ class AppScanner(
             return null
         }
         batch.scored += name
-        return write(stored, batch.rows.failed(name, summary, facts, stored, failure))
+        return write(batch, stored, batch.rows.failed(name, summary, facts, stored, failure))
     }
 
     // ---- re-scoring from the facts ----
@@ -840,7 +873,7 @@ class AppScanner(
         val rescored = rescored(row, facts)
         if (rescored is Rescored.Held) safeLog("app scan: a reason lost to an unknown fact, stored verdict kept")
         if (rescored is Rescored.Changed) {
-            if (rescored.onlyWatch) writeWatch(rescored.row) else write(row, rescored.row)
+            if (rescored.onlyWatch) writeWatch(rescored.row) else write(batch, row, rescored.row)
         }
         return rescored is Rescored.Changed
     }
@@ -881,22 +914,41 @@ class AppScanner(
     private suspend fun writeWatch(row: AppScanResultEntity) =
         results.setWatch(row.packageName, row.watchLevel, row.watchState, row.monitoringMark, row.pairValues)
 
+    // ---- the stalkerware list ----
+
+    /**
+     * Compares the stored rows that [batch] has not compared yet and that are of another list than the one of now
+     * ([StalkerwareRows.waits]); each at most once. A match that comes or goes is written with its alert; anything
+     * else, only in the columns of the comparison. Returns how many rows changed.
+     */
+    private suspend fun compareRows(batch: Batch): Int =
+        batch.second.compareAll(results.all().filter { it.packageName != selfPackage }) { was, now ->
+            if (isListed(now) != isListed(was)) {
+                write(batch, was, now)
+            } else {
+                results.setStalkerware(now.packageName, now.stalkerwareMatch, now.stalkerwareListAtUnix, now.pairValues)
+            }
+        }
+
     // ---- Room and the alert sink ----
 
     /**
-     * Writes [row] and its alert, in this order (spec Plan 5b §5.2 point 3): (0) a new alert merited, the sink forgets
-     * the record of an earlier one ([AppAlertSink.newAlertMerited]; failing, nothing is written and the call throws);
-     * (1) the row, with the mark [AlertPolicy.carriedMark] gives (a new alert merited clears it; nothing else touches
-     * it); (2) the sink publishes what the stored row asks for; (3) the mark of what was published (null when
-     * retired). Without permission (3) is not written, so the sweep posts it later; if the process dies between (1)
-     * and (3), the sweep posts it at the next start. A failing publish is logged and the queue goes on. The trust is
-     * read first; once the write starts it runs to
-     * the end even if the call is cancelled, alone with the sweeps, and the mark it carries is the stored one of now.
+     * Writes [scanned], compared with the stalkerware list, and its alert, in this order (spec Plan 5b §5.2 point 3):
+     * (0) a new alert merited, the sink forgets the record of an earlier one ([AppAlertSink.newAlertMerited]; failing,
+     * nothing is written and the call throws); (1) the row, with the mark [AlertPolicy.carriedMark] gives (a new alert
+     * merited clears it; nothing else touches it); (2) the sink publishes what the stored row asks for; (3) the mark of
+     * what was published (null when retired). Without permission (3) is not written, so the sweep posts it later; if
+     * the process dies between (1) and (3), the sweep posts it at the next start. A failing publish is logged and the
+     * queue goes on. The trust is read first; once the write starts it runs to the end even if the call is cancelled,
+     * alone with the sweeps, and the mark it carries is the stored one of now.
      */
     private suspend fun write(
+        batch: Batch,
         previous: AppScanResultEntity?,
-        row: AppScanResultEntity,
+        scanned: AppScanResultEntity,
     ): AppScanResultEntity {
+        // Before anything is stored: one write, and one alert for all that is known of the app.
+        val row = batch.second.compared(previous, scanned)
         val isTrusted = isTrusted(row)
         return withContext(NonCancellable) {
             alone {

@@ -193,7 +193,7 @@ internal class FakeResults : AppScanDao {
 
     /**
      * Every write in order: "upsert <name>", "delete <names>", "mark <name> <kind>", "trackers <name>" (step 2),
-     * "watch <name>".
+     * "watch <name>", "compared <name>".
      */
     val writes = mutableListOf<String>()
 
@@ -261,6 +261,19 @@ internal class FakeResults : AppScanDao {
                 it.copy(watchLevel = level, watchState = state, monitoringMark = mark, pairValues = pairValues)
         }
     }
+
+    override suspend fun setStalkerware(
+        packageName: String,
+        match: StalkerwareMatch?,
+        listAt: Long?,
+        pairValues: List<String>?,
+    ) {
+        writes += "compared $packageName"
+        rows[packageName]?.let {
+            rows[packageName] =
+                it.copy(stalkerwareMatch = match, stalkerwareListAtUnix = listAt, pairValues = pairValues)
+        }
+    }
 }
 
 internal class FakeTrusted : TrustedAppDao {
@@ -323,6 +336,9 @@ abstract class AppScannerFixture {
     internal var hashesAt: Long? = 100L
     internal val events = mutableListOf<String>()
     internal val engine = FakeEngine(hashesAtReads = { events += "open" })
+
+    /** Replaces [engine] (a test with the real one). */
+    internal var engineOverride: ScanEngine? = null
     internal val results = FakeResults()
     internal val trusted = FakeTrusted()
     internal val settings = FakeSettingsRepo(Settings(appScanEnabled = true))
@@ -364,6 +380,9 @@ abstract class AppScannerFixture {
     /** What the recording sink answers; by default nothing was done, so no mark is written. */
     internal var answer: (AppScanResultEntity, Boolean) -> Published = { _, _ -> Published.NOTHING }
 
+    /** The comparison with the stalkerware list (none by default). */
+    internal var second: StalkerwareMatcher? = null
+
     /** Replaces the recording sink (a test with the real `AppAlerts`). */
     internal var sink: AppAlertSink? = null
 
@@ -404,7 +423,7 @@ abstract class AppScannerFixture {
     internal fun scanner(scope: TestScope? = null) =
         AppScanner(
             apps = apps,
-            engine = engine,
+            engine = engineOverride ?: engine,
             trackers = trackersOverride ?: trackerStep,
             budgets = { AppBudget(clock = { elapsedMs }) },
             results = results,
@@ -423,6 +442,7 @@ abstract class AppScannerFixture {
             sweeper = sweeper,
             analyzerVersion = { analyzerVersion },
             order = order,
+            stalkerware = second,
         )
 
     @Suppress("LongParameterList") // Each test names only what it changes.
