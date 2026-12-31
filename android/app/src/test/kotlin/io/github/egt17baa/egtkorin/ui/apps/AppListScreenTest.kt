@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -13,9 +16,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
+import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,7 +57,7 @@ class AppListScreenTest {
         system: Boolean = false,
         trusted: Boolean = false,
         trackers: Int = 0,
-    ) = AppRow(name, label, verdict, status, trackers, trusted, system)
+    ) = AppRow(name, label, verdict, status, trackers, trusted, system, watchState = WatchState.KNOWN)
 
     private fun show(state: AppListState) {
         rule.setContent { AuroraTheme { AppListScreen(state, AppListActions(onOpen = { opened += it })) } }
@@ -176,4 +191,116 @@ class AppListScreenTest {
                 .joinToString("")
         assertTrue(description, description.startsWith("Nombre de la app: Segura. Coincide con malware conocido"))
     }
+
+    /** What a row says of itself after its name. */
+    private fun assertDetails(
+        row: AppRow,
+        vararg said: String,
+    ) {
+        shown = AppListState(loaded = true, main = listOf(row))
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Nombre de la app: ${row.label}. " + said.joinToString(". ")).assertExists()
+    }
+
+    private var shown by mutableStateOf(AppListState())
+
+    @Test
+    fun a_level_is_said_first_and_a_low_risk_never_beside_it() {
+        rule.setContent { AuroraTheme { AppListScreen(shown) } }
+        val low = row("com.example.a", "Alfa", AppVerdict.LOW)
+        val listed = "Coincide con una lista pública de apps espía"
+        val hidden = "Sin icono, origen sin comprobar y con accesos delicados"
+        assertDetails(low, "Riesgo bajo")
+        assertDetails(low.copy(level = WatchLevel.LISTED), listed)
+        assertDetails(low.copy(level = WatchLevel.LISTED, verdict = AppVerdict.NOT_RATED), listed)
+        assertDetails(low.copy(level = WatchLevel.HIDDEN_ACCESS, verdict = AppVerdict.HIGH), hidden, "Riesgo alto")
+        assertDetails(low.copy(level = WatchLevel.CAPABLE), "Tiene accesos que también permiten vigilar")
+        val marks =
+            mapOf(
+                MonitoringMark.CHILD to "Se declara app de control parental",
+                MonitoringMark.ENTERPRISE to "Se declara app para gestionar móviles de empresa",
+                MonitoringMark.OTHER to "Se declara app de supervisión",
+            )
+        for ((mark, title) in marks) {
+            assertDetails(low.copy(level = WatchLevel.DECLARED, mark = mark), title)
+            val medium = low.copy(level = WatchLevel.DECLARED, mark = mark, verdict = AppVerdict.MEDIUM)
+            assertDetails(medium, title, "Riesgo medio")
+            assertDetails(medium.copy(verdict = AppVerdict.LOW, undetermined = true), title, "Riesgo sin determinar")
+        }
+        val both = low.copy(level = WatchLevel.LISTED, verdict = AppVerdict.KNOWN_MALWARE)
+        assertDetails(both, listed, "Coincide con malware conocido")
+        val other = both.copy(level = WatchLevel.HIDDEN_ACCESS)
+        assertDetails(other, "Coincide con malware conocido", hidden)
+    }
+
+    @Test
+    fun a_level_not_known_is_never_a_low_risk() {
+        rule.setContent { AuroraTheme { AppListScreen(shown) } }
+        val pending = row("com.example.a", "Alfa", AppVerdict.LOW).copy(watchState = WatchState.PENDING)
+        val unknown = pending.copy(watchState = WatchState.UNKNOWN)
+        val notYet = "Pendiente de comprobar si puede vigilar"
+        val capable = "Tiene accesos que también permiten vigilar"
+        assertDetails(pending, notYet)
+        assertDetails(pending.copy(verdict = AppVerdict.MEDIUM), "Riesgo medio", notYet)
+        assertDetails(unknown, "No se pudo comprobar si esta app puede vigilar")
+        assertDetails(unknown.copy(verdict = AppVerdict.MEDIUM), "Riesgo medio")
+        assertDetails(unknown.copy(level = WatchLevel.CAPABLE), capable)
+        assertDetails(pending.copy(level = WatchLevel.LISTED), "Coincide con una lista pública de apps espía")
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun rows_not_compared_say_so_once() =
+        runTest {
+            val compared =
+                listOf("com.example.a", "com.example.b").map {
+                    scanRow(it).copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = LIST_AT)
+                }
+            val installed = StalkerwareList(LIST_AT, whole = ListWhole.WHOLE)
+            val rows = MutableStateFlow(compared)
+            val list = MutableStateFlow(installed)
+            val model =
+                AppListViewModel(
+                    flowOf(Settings(appScanEnabled = true)),
+                    rows,
+                    flowOf(emptyList()),
+                    UnconfinedTestDispatcher(testScheduler),
+                    hashListAt = flowOf(LIST_AT),
+                    clock = { LIST_AT * 1000 },
+                    hashListWhole = flowOf(ListWhole.WHOLE),
+                    stalkerwareList = list,
+                )
+            rule.setContent { AuroraTheme { AppListScreen(shown) } }
+
+            fun said(text: String): Int {
+                shown = model.state.value
+                rule.waitForIdle()
+                return rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+            }
+            val notCompared = "Apps no comparadas con la lista de apps espía"
+            val incomplete = "La lista de apps espía instalada salió incompleta"
+            val notWhole = "No se pudo comprobar si la lista de apps espía instalada salió incompleta"
+            assertEquals(listOf(0, 0, 0), listOf(notCompared, incomplete, notWhole).map(::said))
+
+            rows.value = compared.map { it.copy(stalkerwareListAtUnix = LIST_AT - 1) }
+            assertEquals("once, not on each", 1, said(notCompared))
+            rows.value = compared.map { it.copy(stalkerwareMatch = StalkerwareMatch.FILE, stalkerwareListAtUnix = 1) }
+            assertEquals("a match stays", 0, said(notCompared))
+            rows.value = compared
+            for (none in listOf(StalkerwareList(), StalkerwareList(unpublished = true))) {
+                list.value = none
+                assertEquals("$none", 1, said(notCompared))
+            }
+            list.value = installed.copy(whole = ListWhole.INCOMPLETE)
+            assertEquals(listOf(0, 1, 0), listOf(notCompared, incomplete, notWhole).map(::said))
+            list.value = installed.copy(whole = ListWhole.NOT_KNOWN)
+            assertEquals(listOf(0, 0, 1), listOf(notCompared, incomplete, notWhole).map(::said))
+            val old = LIST_AT - 8 * 24 * 3600
+            list.value = StalkerwareList(old, whole = ListWhole.WHOLE)
+            rows.value = compared.map { it.copy(stalkerwareListAtUnix = old) }
+            assertEquals(1 to 1, said(notCompared) to said("7 días"))
+            rows.value = emptyList()
+            assertEquals("no app, nothing to compare", 0, said(notCompared))
+            model.close()
+        }
 }

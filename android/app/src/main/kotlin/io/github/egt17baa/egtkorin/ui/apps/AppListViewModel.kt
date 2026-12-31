@@ -7,7 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
+import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.apps.undetermined
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -15,6 +20,7 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
@@ -49,6 +55,12 @@ data class AppRow(
      * [io.github.egt17baa.egtkorin.apps.undetermined]): shown as «Riesgo sin determinar», never as a level.
      */
     val undetermined: Boolean = false,
+    /** How far it can be used to watch somebody ([shownLevel]); null: see [watchState]. */
+    val level: WatchLevel? = null,
+    /** Only [WatchState.KNOWN] with no [level] says that it has none. */
+    val watchState: WatchState = WatchState.PENDING,
+    /** What it declares of itself. */
+    val mark: MonitoringMark? = null,
 )
 
 /** What a row's place and title are read from: a failed analysis is not rated, whatever was stored before. */
@@ -57,29 +69,51 @@ internal fun gravity(row: AppRow): AppVerdict {
     return if (failed) AppVerdict.UNSCANNED else row.verdict
 }
 
-private val ORDER =
-    listOf(
-        AppVerdict.KNOWN_MALWARE,
-        AppVerdict.HIGH,
-        AppVerdict.UNSCANNED,
-        AppVerdict.MEDIUM,
-        AppVerdict.LOW,
-        AppVerdict.NOT_RATED,
-    )
+/** The places of the list, the first ones on top. */
+private enum class Place {
+    BOTH_LISTS,
+    KNOWN_MALWARE,
+    LISTED,
+    HIDDEN_ACCESS,
+    HIGH,
 
-/**
- * Where [row] sorts: by [gravity], except that «Riesgo sin determinar» ([AppRow.undetermined]) sorts with UNSCANNED,
- * above MEDIUM and LOW (review andc M6): an app whose risk could not be told is not listed among the low ones.
- */
-private fun sortRank(row: AppRow): Int = ORDER.indexOf(if (row.undetermined) AppVerdict.UNSCANNED else gravity(row))
+    /** Not analysed, or of a risk that could not be told: not among the low ones (review andc M6). */
+    NOT_TOLD,
+    CAPABLE,
+    MEDIUM,
+    DECLARED,
+    LOW,
+    NOT_RATED,
+}
 
-/**
- * KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED, and an undetermined app), MEDIUM, LOW, NOT_RATED; then by label, then by
- * package.
- */
+private fun riskPlace(row: AppRow): Place =
+    when (if (row.undetermined) AppVerdict.UNSCANNED else gravity(row)) {
+        AppVerdict.KNOWN_MALWARE -> Place.KNOWN_MALWARE
+        AppVerdict.HIGH -> Place.HIGH
+        AppVerdict.UNSCANNED -> Place.NOT_TOLD
+        AppVerdict.MEDIUM -> Place.MEDIUM
+        AppVerdict.LOW -> Place.LOW
+        AppVerdict.NOT_RATED -> Place.NOT_RATED
+    }
+
+/** Where [row] sorts: by its risk or by its level, whichever goes higher; first of all what is in both lists. */
+private fun placeOf(row: AppRow): Place {
+    val risk = riskPlace(row)
+    val level =
+        when (row.level) {
+            WatchLevel.LISTED -> if (risk == Place.KNOWN_MALWARE) Place.BOTH_LISTS else Place.LISTED
+            WatchLevel.HIDDEN_ACCESS -> Place.HIDDEN_ACCESS
+            WatchLevel.CAPABLE -> Place.CAPABLE
+            WatchLevel.DECLARED -> Place.DECLARED
+            null -> risk
+        }
+    return minOf(risk, level)
+}
+
+/** By [Place]; then by label, then by package. */
 fun sortRows(rows: List<AppRow>): List<AppRow> =
     rows.sortedWith(
-        compareBy<AppRow> { sortRank(it) }
+        compareBy<AppRow> { placeOf(it) }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
             .thenBy { it.packageName },
     )
@@ -91,17 +125,17 @@ data class AppSections(
 )
 
 /**
- * Main: every user app, and the system apps that match known malware or are rated high (a system app that matches
- * known malware must not sit under hundreds of factory rows). «Apps del sistema»: the other system apps.
+ * Main: every user app, and the system apps that match a list, are rated high or have no icon and accesses to watch
+ * with ([hiddenOrListed]): they must not sit under hundreds of factory rows. «Apps del sistema»: the other system apps.
  */
 fun appSections(rows: List<AppRow>): AppSections {
-    val (main, system) = rows.partition { !it.system || gravity(it) in RAISED }
+    val (main, system) = rows.partition { !it.system || gravity(it) in RAISED || hiddenOrListed(it.level) }
     return AppSections(sortRows(main), sortRows(system))
 }
 
 private val RAISED = setOf(AppVerdict.KNOWN_MALWARE, AppVerdict.HIGH)
 
-/** A stored row as the list shows it; trust counts only with the same known signer, and never on a known match. */
+/** A stored row as the list shows it; trust counts only with the same known signer, and never on a match. */
 fun appRow(
     row: AppScanResultEntity,
     trust: TrustedAppEntity?,
@@ -112,9 +146,12 @@ fun appRow(
         verdict = row.verdict,
         status = row.status,
         trackers = row.trackers.size,
-        trusted = row.verdict != AppVerdict.KNOWN_MALWARE && isTrusted(row, trust),
+        trusted = row.verdict != AppVerdict.KNOWN_MALWARE && !isListed(row) && isTrusted(row, trust),
         system = row.system,
         undetermined = undetermined(row),
+        level = shownLevel(row),
+        watchState = row.watchState,
+        mark = row.monitoringMark,
     )
 
 data class AppListState(
@@ -133,6 +170,10 @@ data class AppListState(
     val rowListTimes: Set<Long?> = emptySet(),
     /** Whether the hash list installed now came out whole. */
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
+    /** The comparisons of the rows with the list of apps used to watch somebody. */
+    val spyStamps: Set<SpyStamp> = emptySet(),
+    /** What is known of the one installed now; null: not read yet. */
+    val spyList: StalkerwareList? = null,
 ) {
     /**
      * There is no hash list, some row was compared with another one than the installed, or that one did not come out
@@ -141,9 +182,15 @@ data class AppListState(
     val listGap: AppsListGap?
         get() = if (main.isEmpty() && system.isEmpty()) null else listGap(hashListAt, rowListTimes, hashListWhole)
 
-    /** There is some stored row and the installed hash list is old, or dated after the clock: said once, above. */
+    /** The same of the list of apps used to watch somebody. */
+    val spyListGap: SpyListGap? get() = spyListGap(spyStamps, spyList, nowMs)
+
+    /** There is some stored row and an installed list is old, or dated after the clock: said once, above. */
     val listsOld: Boolean
-        get() = (main.isNotEmpty() || system.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
+        get() {
+            val hashes = (main.isNotEmpty() || system.isNotEmpty()) && ListsAge.isOldList(hashListAt, nowMs)
+            return hashes || spyListOld(spyListGap, spyList, nowMs)
+        }
 }
 
 class AppListActions(
@@ -167,6 +214,8 @@ class AppListViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether that list came out whole; a failure: not known. */
     hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
+    /** What is known of the list of apps used to watch somebody; a failure: nothing. */
+    stalkerwareList: Flow<StalkerwareList> = flowOf(StalkerwareList()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("app list failed", e) })
@@ -178,8 +227,11 @@ class AppListViewModel(
         scope.launch {
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
             val wholes = hashListWhole.unknownWhileFailing(log, "hash list")
-            combine(settings, rows, trust, listAt, wholes) { s, r, t, at, whole ->
-                read(s, r, t, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
+            val spyLists = stalkerwareList.unknownWhileFailing(log, "second list")
+            val lists = combine(listAt, wholes, spyLists, ::Triple)
+            combine(settings, rows, trust, lists) { s, r, t, (at, whole, spyList) ->
+                val known = spyList ?: StalkerwareList()
+                read(s, r, t, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN, spyList = known)
             }.retryWithBackoff { e ->
                 log("app list unreadable", e)
                 mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -206,6 +258,7 @@ class AppListViewModel(
             hashListAt = hashListAt,
             nowMs = clock(),
             rowListTimes = rowListTimes(rows),
+            spyStamps = rows.map(::spyStamp).toSet(),
         )
     }
 
@@ -214,16 +267,24 @@ class AppListViewModel(
     override fun onCleared() = close()
 
     companion object {
+        @Suppress("LongParameterList") // One source per part of the list, by name.
         fun factory(
             settings: () -> Flow<Settings>,
             rows: () -> Flow<List<AppScanResultEntity>>,
             trust: () -> Flow<List<TrustedAppEntity>>,
             hashListAt: () -> Flow<Long?>,
             hashListWhole: () -> Flow<ListWhole>,
+            stalkerwareList: () -> Flow<StalkerwareList>,
         ): ViewModelProvider.Factory {
             val create = {
-                val (at, whole) = hashListAt() to hashListWhole()
-                AppListViewModel(settings(), rows(), trust(), hashListAt = at, hashListWhole = whole)
+                AppListViewModel(
+                    settings(),
+                    rows(),
+                    trust(),
+                    hashListAt = hashListAt(),
+                    hashListWhole = hashListWhole(),
+                    stalkerwareList = stalkerwareList(),
+                )
             }
             return viewModelFactory { initializer { create() } }
         }

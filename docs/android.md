@@ -2271,9 +2271,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     recientes; `MainActivity.finishAndRemoveTask` olvida además lo que un aviso hubiera pedido abrir, así que la próxima vez
     se abre Inicio. La protección sigue como estaba. «Lo que se sigue viendo» dice, desde cada una de estas pantallas menos
     los contactos y las de archivos, qué no ocultan.
-  - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o riesgo
-    alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto, sin
-    analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado se
+  - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema en una de las dos listas, con
+    riesgo alto o sin icono y con accesos (`HIDDEN_ACCESS`), marcadas «Sistema»; «Apps del sistema», al final, el resto.
+    Orden (`Place`; cuenta lo más alto entre el nivel y el riesgo): en las dos listas, malware conocido, en la de apps
+    espía, `HIDDEN_ACCESS`, riesgo alto, sin analizar (y no se pudo analizar, o riesgo sin determinar), `CAPABLE`,
+    medio, `DECLARED`, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado se
     muestran las filas guardadas bajo «Antivirus de apps desactivado: estos resultados pueden estar anticuados». La
     etiqueta de una app siempre pasa por `AlertPolicy.label`. El origen solo aparece como el motivo «EgtKorin no ha
     podido comprobar que la instalara una tienda que reconoce»; el nombre del paquete, en «Acerca de» («Paquete:
@@ -2362,6 +2364,24 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   falla y la app es la misma (`sameApp`), queda lo que la fila tenía, también los valores de la pareja, y con ello se
   puntúa. La primera frase del aviso de antes de desinstalar usa lo que la ficha acaba de leer o, si no lo tiene, lo de
   la fila; una coincidencia con una lista va delante.
+  **Cómo se enseña** (`watchText`, `WatchCard`, `sheetOrder`, `rowTitles`):
+  - Cada nivel tiene su título y su texto, los mismos en la ficha y en la lista. Lo que la app declara se dice con
+    cualquier nivel, y si se declara de control parental su texto habla aparte al menor, a la persona adulta y a quien la
+    puso. Los accesos que se nombran son los concedidos o activos, más la función de VPN, que el nivel también cuenta
+    (`accessNames`); si esta vez no se pudo leer ninguno, no hay esa frase.
+  - Con un nivel, el riesgo sale debajo solo si es medio, alto o sin determinar: nunca «Riesgo bajo». Sin nivel, si no
+    se sabe que no lo tiene (`PENDING`, `UNKNOWN`), eso ocupa el sitio de «Riesgo bajo»; en los demás casos se añade.
+  - `HIDDEN_ACCESS` y `LISTED` llevan un borde de 2 dp y un salvavidas de un color fijo (`AuroraColors.watch`), que no
+    sigue al color elegido, llega a 3:1 sobre cualquier cristal y nunca es el de un texto. El título ya lo dice todo sin
+    ellos, así que el icono no se lee en voz alta. Los demás niveles y el malware no los llevan.
+  - En esos dos, la ficha ofrece primero ayuda, que no se nota («Ver a quién llamar», «Mantener por ahora», que solo
+    cierra la ficha), y al final quitar la app, sin destacar y con su aviso; después, los datos y el resto de botones.
+    Los otros niveles y el malware conservan el orden de siempre. En las dos listas a la vez va delante la de apps
+    espía, también en el aviso de seguridad, que dice las dos frases.
+  - Si la app es el teclado o el autorrelleno del móvil, la ficha avisa de que no se busque ayuda escribiendo en él; en
+    una coincidencia con la lista de apps espía, es lo primero que dice.
+  - «Confío en esta app» no quita el nivel ni el aviso, dice desde qué día y no se ofrece en una coincidencia con la
+    lista de apps espía: quien la marcó puede no ser quien usa el móvil.
 - **Puntuación de riesgo (`RiskScorer`)** (spec Plan 5a §5): función pura sobre `AppFacts`; no ve los rastreadores
   (no puntúan) ni las señales de root. Cada señal es un `RiskReason` con su texto `apps_reason_<nombre>` (es y en), que
   explica qué permite, sin acusar. `*_ACTIVE` solo si Android dice que está activa; si la app la declara y está
@@ -2402,6 +2422,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Contextos: como mucho uno, que deja su sitio a la lista de malware (`givingWay`): se cierra y el de malware se abre
     sin soltar el cerrojo, para que ninguna comparación ocupe el hueco. Orden de cerrojos: primero el motor de archivos,
     después este; con este en la mano no se llama al motor de archivos, y nunca se pide en el hilo principal.
+  - En la pestaña Apps, la lista y la ficha (`SpyListGap`): lo que no está comparado con la lista instalada, porque es
+    otra, es antigua o no la hay, lo dice («No comparada con la lista de apps espía»; en la pestaña y en la lista, una
+    vez), y también si esa lista salió incompleta o no se sabe. Nunca se añade a una coincidencia. La pestaña Apps cuenta
+    las que coinciden, aunque sean de confianza o estén también en la de malware, y las que se declaran de supervisión;
+    un cero de coincidencias solo sale si se compararon todas.
   - Aviso de seguridad antes de desinstalar: su primera frase dice la coincidencia con la lista
     (`apps_safety_first_listed`). Sale siempre salvo que se sepa que la app no está en la lista instalada, o que la
     publicación nunca tuvo esa lista (`StalkerwareList.unpublished`; retirada, rechazada o sin saberlo no cuenta).
@@ -2772,7 +2797,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     dicen, con esa línea debajo. En la pestaña Archivos, la línea va en el sitio de «Sin coincidencias en lo analizado»
     del último análisis completo.
   - **Solo se añade la línea**, una vez, en los resultados de archivos (justo antes de la cuenta), en la lista de apps
-    (arriba) y en la ficha de una app (bajo el título; no en una coincidencia ni en un análisis fallido). El nivel de
+    (arriba) y en la ficha de una app (no en una coincidencia ni en un análisis fallido, salvo que la antigua sea la
+    lista de apps espía, que la ficha y la lista de apps dicen con la misma línea). El nivel de
     una app no cambia: sale de lo que la app declara, no de la lista.
   - **Sin lista, o comparada con otra** (`AppsListGap`): si no hay instalada una lista de hashes, o si la app se comparó
     con una que no es la instalada, lo dicen la ficha de la app (bajo el nivel, que no cambia) y la lista de apps (una

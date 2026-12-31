@@ -3,7 +3,9 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -12,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -29,7 +32,6 @@ import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.help.StillVisibleLink
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
-import io.github.egt17baa.egtkorin.ui.theme.glass
 
 /**
  * «Lista de apps» (decisions D13): the main section, then «Apps del sistema»; a lazy list (hundreds of rows). With the
@@ -46,6 +48,8 @@ fun AppListScreen(
         if (!state.enabled) item { NoticeCard(stringResource(R.string.apps_stale_results)) }
         val gap = state.listGap.takeIf { !state.unreadable }
         if (gap != null) item { NoticeCard(stringResource(listGapText(gap))) }
+        val spyGap = state.spyListGap.takeIf { !state.unreadable }
+        if (spyGap != null) item { NoticeCard(stringResource(spyListGapText(spyGap, several = true))) }
         if (!state.unreadable && state.listsOld) item { NoticeCard(stringResource(R.string.check_lists_old)) }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.apps_list_unreadable)) }
         val empty = state.main.isEmpty() && state.system.isEmpty()
@@ -82,13 +86,14 @@ private fun AppListRow(
     onClick: () -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val amber = hiddenOrListed(row.level)
     val details = rowDetails(row)
     // The name first (a list is browsed by name), framed as a name, never heard as a statement.
     val description = (listOf(stringResource(R.string.apps_label_named, row.label)) + details).joinToString(". ")
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .glass(GlassLevel.Medium)
+            .watchGlass(GlassLevel.Medium, amber)
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -100,16 +105,21 @@ private fun AppListRow(
                     true
                 }
             },
+        horizontalArrangement = Arrangement.spacedBy(ICON_GAP),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(row.label, color = text, style = MaterialTheme.typography.titleMedium)
-        Text(details.joinToString(" · "), color = text, style = MaterialTheme.typography.bodyMedium)
+        if (amber) Lifebuoy()
+        Column {
+            Text(row.label, color = text, style = MaterialTheme.typography.titleMedium)
+            Text(details.joinToString(" · "), color = text, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
 @Composable
 private fun rowDetails(row: AppRow): List<String> =
     buildList {
-        add(stringResource(verdictTitle(row)))
+        rowTitles(row).forEach { add(stringResource(it).removeSuffix(".")) }
         if (incomplete(row.status)) add(stringResource(R.string.apps_list_partial))
         if (row.trusted) add(stringResource(R.string.apps_list_trusted))
         if (row.system) add(stringResource(R.string.apps_list_system))

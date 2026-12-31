@@ -355,7 +355,7 @@ class RemovalAssistantTest {
                 RemovalCard(RemovalStep.ADMIN, StepResult.DONE, listOf("Example")),
                 RemovalCard(RemovalStep.ACCESSIBILITY, StepResult.STILL_ACTIVE, listOf("Example")),
             )
-        val first = R.string.apps_safety_first_other
+        val first = listOf(R.string.apps_safety_first_other)
         val read = RemovalState(WATCHER, "Example", first, read = true, cards = cards)
         var now by mutableStateOf(read)
         rule.runOnUiThread { rule.activity.setContent { AuroraTheme { RemovalAssistantScreen(now, WATCHER) } } }

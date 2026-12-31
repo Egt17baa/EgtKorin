@@ -41,8 +41,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.MonitoringMark
-import io.github.egt17baa.egtkorin.apps.WatchLevel
-import io.github.egt17baa.egtkorin.apps.shownLevel
+import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.ui.Discreet
@@ -231,16 +230,17 @@ internal class SafetyDoors(
 )
 
 /**
- * The dialog of [warning] on a screen about the app of [target], which starts with the sentence [first]
- * ([firstSentence]; null while its stored row is not known: the dialog waits). Only its own button opens a screen of
- * Android; closing, going back, seeing who to call or turning the phone never does. The warning is dropped, not
+ * The dialog of [warning] on a screen about the app of [target], which starts with the sentences
+ * [first] ([firstSentences]; null while its stored row is not known: the dialog waits). Only its own button opens a
+ * screen of Android; closing, going back, seeing who to call or turning the phone never does. The warning is
+ * dropped, not
  * hidden, when the screen passes to another app or the app is [gone], so it never opens again by itself.
  */
 @Composable
 internal fun OpenSafetyWarning(
     warning: MutableState<SafetyWarning?>,
     target: StepTarget,
-    first: Int?,
+    first: List<Int>?,
     gone: Boolean,
     doors: SafetyDoors,
 ) {
@@ -264,21 +264,23 @@ internal fun OpenSafetyWarning(
 }
 
 /**
- * The first sentence of the warning about the app of [row]: a match goes first, then what the app declares of itself,
- * which EgtKorin only repeats: as the live [facts] say, or as the row does when they do not.
+ * What the warning about the app of [row] says first: its matches, that with the list of apps used to watch somebody
+ * before the malware one; with none, what the app declares of itself, which EgtKorin only repeats: as the live [facts]
+ * say, or as the row does when they do not.
  */
-internal fun firstSentence(
+internal fun firstSentences(
     row: AppScanResultEntity,
     facts: AppFacts?,
-): Int {
+): List<Int> {
     val mark = facts?.monitoring ?: row.monitoringMark
-    val listed = shownLevel(row) == WatchLevel.LISTED
-    return when {
-        row.verdict == AppVerdict.KNOWN_MALWARE -> R.string.apps_safety_first_malware
-        listed -> R.string.apps_safety_first_listed
-        mark == MonitoringMark.CHILD -> R.string.apps_safety_first_parental
-        else -> R.string.apps_safety_first_other
-    }
+    val matches =
+        listOfNotNull(
+            R.string.apps_safety_first_listed.takeIf { isListed(row) },
+            R.string.apps_safety_first_malware.takeIf { row.verdict == AppVerdict.KNOWN_MALWARE },
+        )
+    val child = mark == MonitoringMark.CHILD
+    val other = if (child) R.string.apps_safety_first_parental else R.string.apps_safety_first_other
+    return matches.ifEmpty { listOf(other) }
 }
 
 /**
@@ -294,7 +296,7 @@ internal class SafetyWords(
 
 private fun wordsOf(
     step: NoticeableStep?,
-    first: Int,
+    first: List<Int>,
 ) = SafetyWords(
     title = step?.title ?: R.string.apps_uninstall_safety_title,
     text = safetyText(first),
@@ -307,23 +309,23 @@ private fun wordsOf(
  * numbers of 016 and 017 are with the rest of the contacts, one tap away.
  */
 internal fun safetyText(
-    first: Int,
+    first: List<Int>,
     notice: Int = R.string.apps_safety_notice,
     evidence: Int = R.string.apps_safety_evidence,
     otherWays: Int = R.string.apps_safety_other_ways,
 ): List<Int> =
-    listOf(
-        first,
-        R.string.apps_safety_emergency,
-        notice,
-        evidence,
-        R.string.apps_safety_passwords,
-        otherWays,
-        R.string.apps_safety_company,
-        R.string.apps_safety_no_hurry,
-        R.string.apps_safety_anar,
-        R.string.apps_safety_calls,
-    )
+    first +
+        listOf(
+            R.string.apps_safety_emergency,
+            notice,
+            evidence,
+            R.string.apps_safety_passwords,
+            otherWays,
+            R.string.apps_safety_company,
+            R.string.apps_safety_no_hurry,
+            R.string.apps_safety_anar,
+            R.string.apps_safety_calls,
+        )
 
 /**
  * The whole text of [words] under its title, scrolled when it does not fit, and at its

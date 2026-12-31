@@ -145,15 +145,7 @@ fun HomeScreen(
                 }
 
                 Tab.Apps -> {
-                    val tabActions =
-                        AppsTabActions(
-                            scan = actions.scan,
-                            onOpenList = { actions.onOpen(Route.Apps) },
-                            onOpenSettings = { actions.onOpen(Route.AppScanSettings) },
-                            onNotificationSettings = actions.onNotificationSettings,
-                            onStillVisible = { actions.onOpen(Route.StillVisible) },
-                        )
-                    Discreet { AppsModuleCard(state.apps, state.appScanBusy, state.appScanFailed, tabActions) }
+                    Discreet { AppsTab(state, actions) }
                 }
 
                 Tab.Files -> {
@@ -167,6 +159,22 @@ fun HomeScreen(
         }
         BottomBar(tab, { selected = it.ordinal })
     }
+}
+
+@Composable
+private fun AppsTab(
+    state: HomeState,
+    actions: HomeActions,
+) {
+    val tabActions =
+        AppsTabActions(
+            scan = actions.scan,
+            onOpenList = { actions.onOpen(Route.Apps) },
+            onOpenSettings = { actions.onOpen(Route.AppScanSettings) },
+            onNotificationSettings = actions.onNotificationSettings,
+            onStillVisible = { actions.onOpen(Route.StillVisible) },
+        )
+    AppsModuleCard(state.apps, state.appScanBusy, state.appScanFailed, tabActions, state.nowMs)
 }
 
 @Composable

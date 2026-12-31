@@ -122,7 +122,7 @@ internal fun FileSafetyWarning(
 
 private val FILE_TEXT =
     safetyText(
-        first = R.string.files_safety_first,
+        first = listOf(R.string.files_safety_first),
         notice = R.string.files_safety_notice,
         evidence = R.string.files_safety_evidence,
         otherWays = R.string.files_safety_other_ways,

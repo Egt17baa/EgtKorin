@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,7 +22,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 /** The state Haze samples the backdrop through; set by [AuroraTheme]. */
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
-private val GLASS_EDGE = Color.White.copy(alpha = 0.14f)
+private val GLASS_EDGE = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
 
 /**
  * Frosted glass: Haze blur under a translucent veil. Must be used under [AuroraTheme] (without it the blur is skipped
@@ -32,6 +33,7 @@ fun Modifier.glass(
     level: GlassLevel,
     shape: Shape = RoundedCornerShape(24.dp),
     colors: AuroraColors = LocalAuroraColors.current,
+    edge: BorderStroke = GLASS_EDGE,
 ): Modifier {
     val hazeState = LocalHazeState.current
     val blurred = hazeState != null
@@ -47,5 +49,5 @@ fun Modifier.glass(
     val alpha = if (blurred) level.tintAlpha else level.fallbackAlpha
     return withBlur
         .background(colors.glassTint.copy(alpha = alpha), shape)
-        .border(1.dp, GLASS_EDGE, shape)
+        .border(edge, shape)
 }

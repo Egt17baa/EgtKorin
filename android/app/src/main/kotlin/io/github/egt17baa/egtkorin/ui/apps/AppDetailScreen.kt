@@ -6,6 +6,7 @@ package io.github.egt17baa.egtkorin.ui.apps
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -20,7 +21,10 @@ import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.apps.reasonText
+import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.apps.unknownFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -69,16 +73,53 @@ fun AppDetailScreen(
             item { StillVisibleLink(actions.onStillVisible) }
             return@SubScreen
         }
-        item { VerdictCard(state, row) }
-        item { AboutCard(row) }
-        if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
-        item { ActionsCard(state, row, actions, ask) }
+        sheetOrder(row).forEach { part -> sheetPart(part, state, row, actions, ask) }
         item { StillVisibleLink(actions.onStillVisible) }
     }
     // Not read yet, or not readable, is not gone: a warning restored with the screen waits for the row.
-    val first = row?.let { firstSentence(it, state.facts) }
+    val first = row?.let { firstSentences(it, state.facts) }
     val gone = mine && row == null && !state.unreadable
     OpenSafetyWarning(warning, StepTarget(packageName), first, gone, SafetyDoors(actions.launch, actions.onContacts))
+}
+
+/** The cards of [part]; the parts of [HELP_THEN_REMOVAL] share one, at the place of the first. */
+private fun LazyListScope.sheetPart(
+    part: SheetPart,
+    state: AppDetailState,
+    row: AppScanResultEntity,
+    actions: AppDetailActions,
+    ask: (NoticeableStep?) -> Unit,
+) {
+    when (part) {
+        SheetPart.WATCH -> {
+            item { LevelCard(state, row) }
+        }
+
+        SheetPart.MALWARE, SheetPart.RISK -> {
+            item { VerdictCard(state, row) }
+        }
+
+        HELP_THEN_REMOVAL.first() -> {
+            item { HelpCard(state, row.packageName, actions, ask) }
+        }
+
+        SheetPart.CONTACTS, SheetPart.KEEP, SheetPart.REPORT, SheetPart.ASSISTANT -> {
+            Unit
+        }
+
+        SheetPart.FACTS -> {
+            item { AboutCard(row) }
+            if (row.trackers.isNotEmpty()) item { TrackersCard(row.trackers, state) }
+        }
+
+        SheetPart.UNINSTALL -> {
+            item { ActionsCard(state, row, actions, ask, removal = true) }
+        }
+
+        SheetPart.REST -> {
+            item { ActionsCard(state, row, actions, ask, removal = false) }
+        }
+    }
 }
 
 private fun messageText(message: DetailMessage): Int =
@@ -101,7 +142,66 @@ private fun Missing(
     }
 }
 
-/** Decisions D11: from the status first; a failed analysis never shows a level or reasons. */
+/** What helps and is not noticed, then the removal, each in the place of its [SheetPart]. */
+@Composable
+private fun HelpCard(
+    state: AppDetailState,
+    packageName: String,
+    actions: AppDetailActions,
+    ask: (NoticeableStep?) -> Unit,
+) {
+    GlassCard {
+        HELP_THEN_REMOVAL.forEach { part ->
+            when (part) {
+                SheetPart.CONTACTS -> DetailButton(stringResource(R.string.contacts_see), onClick = actions.onContacts)
+                SheetPart.KEEP -> DetailButton(stringResource(R.string.apps_safety_keep), onClick = actions.onBack)
+                SheetPart.ASSISTANT -> Removal(state, packageName, actions, ask)
+                else -> Unit
+            }
+        }
+    }
+}
+
+/** The way to take the app away. */
+@Composable
+private fun Removal(
+    state: AppDetailState,
+    packageName: String,
+    actions: AppDetailActions,
+    ask: (NoticeableStep?) -> Unit,
+) {
+    SafetyButton(NoticeableStep.UNINSTALL, state, packageName, ask, actions.launch)
+    Body(stringResource(R.string.apps_uninstall_note))
+}
+
+/** The level of the app and, with any level, what to know before looking for help on this phone. */
+@Composable
+private fun LevelCard(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+) {
+    val text = watchText(LocalContext.current.resources, row, state.stalkerwareSources) ?: return
+    val level = shownLevel(row)
+    WatchCard(stringResource(text.title), hiddenOrListed(level)) {
+        val typing = typingWarning(row, state.facts)?.let { stringResource(it) }
+        val lines = if (level == WatchLevel.LISTED) listOf(typing) + text.lines else text.lines + typing
+        lines.filterNotNull().forEach { Body(it, GlassLevel.Medium) }
+        // A match says more than any level could: whether the facts were read adds nothing to it.
+        if (level != WatchLevel.LISTED) LevelNotKnown(row)
+        Body(stringResource(R.string.apps_watch_other_phone), GlassLevel.Medium)
+    }
+}
+
+/** What could not be read could give the app a level, or a higher one. */
+@Composable
+private fun LevelNotKnown(row: AppScanResultEntity) {
+    if (row.watchState != WatchState.KNOWN) Body(stringResource(R.string.apps_watch_unknown), GlassLevel.Medium)
+}
+
+/**
+ * Decisions D11: from the status first; a failed analysis never shows a level or reasons. Below a level ([LevelCard])
+ * the risk is a title only when it is one to look at ([riskBesideLevel]).
+ */
 @Composable
 private fun VerdictCard(
     state: AppDetailState,
@@ -110,23 +210,7 @@ private fun VerdictCard(
     GlassCard(level = GlassLevel.Medium) {
         when {
             row.verdict == AppVerdict.KNOWN_MALWARE -> {
-                Heading(stringResource(R.string.apps_verdict_known_malware))
-                // Task 23b: the sources the installed hash list names, or the sentence without them; named only when
-                // the match was made with that very generation (review M-4).
-                val sentence =
-                    knownMatchSentence(
-                        LocalContext.current.resources,
-                        R.string.apps_known_malware_match,
-                        R.string.apps_known_malware_match_no_sources,
-                        state.matchSources.forMatchAt(row.hashesListAtUnix),
-                    )
-                Body(sentence, GlassLevel.Medium)
-                row.files.filter { it.known }.forEach { file ->
-                    // The file name comes from the app's author: cleaned like the label (one line, 40 code points).
-                    val name = AlertPolicy.label(file.name, "apk")
-                    val line = stringResource(R.string.apps_detail_known_file, name, file.sha256.orEmpty())
-                    Body(line, GlassLevel.Medium)
-                }
+                MalwareVerdict(state, row)
             }
 
             row.status == ScanStatus.FAILED -> {
@@ -138,16 +222,61 @@ private fun VerdictCard(
                 LevelVerdict(state, row)
             }
         }
+        BesideVerdict(state, row)
         if (incomplete(row.status)) {
             partialMotives(row).forEach { motive ->
                 Body(stringResource(R.string.apps_status_partial, stringResource(motive)), GlassLevel.Medium)
             }
         }
-        if (state.trusted) {
-            Body(stringResource(R.string.apps_list_trusted), GlassLevel.Medium)
-            Body(stringResource(R.string.apps_trusted_note), GlassLevel.Medium)
+        if (state.trusted) Body(stringResource(R.string.apps_list_trusted), GlassLevel.Medium)
+        // On a match with the list too: whoever has the phone may not be who marked it.
+        state.trustedSinceMs?.let {
+            Body(stringResource(R.string.apps_trusted_since, Formats.date(it / MS)), GlassLevel.Medium)
         }
+        if (state.trusted) Body(stringResource(R.string.apps_trusted_note), GlassLevel.Medium)
         if (state.signerChanged) Body(stringResource(R.string.apps_detail_signer_changed), GlassLevel.Medium)
+    }
+}
+
+/** The match with the malware list, with its sources and the files that match. */
+@Composable
+private fun MalwareVerdict(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+) {
+    Heading(stringResource(R.string.apps_verdict_known_malware))
+    // Task 23b: the sources the installed hash list names, or the sentence without them; named only when
+    // the match was made with that very generation (review M-4).
+    val sentence =
+        knownMatchSentence(
+            LocalContext.current.resources,
+            R.string.apps_known_malware_match,
+            R.string.apps_known_malware_match_no_sources,
+            state.matchSources.forMatchAt(row.hashesListAtUnix),
+        )
+    Body(sentence, GlassLevel.Medium)
+    row.files.filter { it.known }.forEach { file ->
+        // The file name comes from the app's author: cleaned like the label (one line, 40 code points).
+        val name = AlertPolicy.label(file.name, "apk")
+        val line = stringResource(R.string.apps_detail_known_file, name, file.sha256.orEmpty())
+        Body(line, GlassLevel.Medium)
+    }
+}
+
+/** What the verdict leaves unsaid: with no level, what can be read on this phone; and the gaps of the second list. */
+@Composable
+private fun BesideVerdict(
+    state: AppDetailState,
+    row: AppScanResultEntity,
+) {
+    if (shownLevel(row) == null) {
+        typingWarning(row, state.facts)?.let { Body(stringResource(it), GlassLevel.Medium) }
+        if (!lowNotKnown(row)) LevelNotKnown(row)
+    }
+    state.spyListGap?.let { Body(stringResource(spyListGapText(it, several = false)), GlassLevel.Medium) }
+    val rated = row.verdict != AppVerdict.KNOWN_MALWARE && row.status != ScanStatus.FAILED
+    if (state.spyListOld || (rated && state.listsOld)) {
+        Body(stringResource(R.string.check_lists_old), GlassLevel.Medium)
     }
 }
 
@@ -157,23 +286,37 @@ private fun LevelVerdict(
     state: AppDetailState,
     row: AppScanResultEntity,
 ) {
-    // A level on an analysis that is not complete is never heard alone.
-    val title = stringResource(verdictTitle(appRow(row, null)))
-    val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
-    Heading(listOfNotNull(title, partial).joinToString(" · "))
+    val shown = appRow(row, null)
+    val risk = shown.level == null || riskBesideLevel(shown)
+    if (risk) {
+        // A level on an analysis that is not complete is never heard alone.
+        val title = if (lowNotKnown(row)) R.string.apps_watch_unknown else verdictTitle(shown)
+        val partial = stringResource(R.string.apps_list_partial).takeIf { incomplete(row.status) }
+        Heading(listOfNotNull(stringResource(title).removeSuffix("."), partial).joinToString(" · "))
+    }
     state.listGap?.let { Body(stringResource(listGapText(it)), GlassLevel.Medium) }
-    if (state.listsOld) Body(stringResource(R.string.check_lists_old), GlassLevel.Medium)
     row.reasons
         .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
         .mapNotNull { reasonText(it) }
         .forEach { Body(stringResource(it), GlassLevel.Medium) }
     // Legal opinion M3: only a level (high, medium, low) needs saying what it is.
-    val shown = appRow(row, null)
-    if (gravity(shown) in LEVELS && !shown.undetermined) {
+    val told = gravity(shown) in LEVELS && !shown.undetermined
+    if (risk && told && !lowNotKnown(row)) {
         Body(stringResource(R.string.apps_detail_risk_note), GlassLevel.Medium)
+    }
+    // With a level its own card says it.
+    if (shown.level == null && (gravity(shown) in LOOKED_AT || shown.undetermined)) {
+        Body(stringResource(R.string.apps_watch_other_phone), GlassLevel.Medium)
     }
     // With any level, none included: a low one must not be read as "nobody is watching".
     Body(stringResource(R.string.apps_limits_watching), GlassLevel.Medium)
+}
+
+/** A low risk is not said while it is not known that the app has no level: that takes its place. */
+private fun lowNotKnown(row: AppScanResultEntity): Boolean {
+    val shown = appRow(row, null)
+    val low = gravity(shown) == AppVerdict.LOW && !shown.undetermined
+    return low && shown.level == null && noLevelTitle(shown.watchState) != null
 }
 
 @Composable
@@ -211,12 +354,14 @@ private fun TrackersCard(
     }
 }
 
+/** Every action but [Removal], which is among them only with [removal]. */
 @Composable
 private fun ActionsCard(
     state: AppDetailState,
     row: AppScanResultEntity,
     actions: AppDetailActions,
     ask: (NoticeableStep?) -> Unit,
+    removal: Boolean,
 ) {
     val name = row.packageName
     GlassCard {
@@ -248,14 +393,13 @@ private fun ActionsCard(
             SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, name, ask, actions.launch)
         }
         SafetyLink(state, ask)
-        SafetyButton(NoticeableStep.UNINSTALL, state, name, ask, actions.launch)
-        Body(stringResource(R.string.apps_uninstall_note))
+        if (removal) Removal(state, name, actions, ask)
         SafetyButton(NoticeableStep.APP_SETTINGS, state, name, ask, actions.launch)
     }
 }
 
 @Composable
-private fun Heading(
+internal fun Heading(
     text: String,
     level: GlassLevel = GlassLevel.Medium,
 ) {
@@ -268,7 +412,7 @@ private fun Heading(
 }
 
 @Composable
-private fun Body(
+internal fun Body(
     text: String,
     level: GlassLevel = GlassLevel.Subtle,
     modifier: Modifier = Modifier,
@@ -295,6 +439,8 @@ internal fun DetailButton(
 }
 
 private val LEVELS = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
+private val LOOKED_AT = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM)
+private const val MS = 1000L
 
 /** Legal opinion §4 and C9: one «could not read» line per capability. */
 private val UNKNOWN_TEXT =

@@ -36,6 +36,12 @@ data class AuroraColors(
     /** Accent used for the shield glow and the active tab, adjusted so it is readable over [base]. */
     val accent: Color = contentColorFor(base, seed)
 
+    /**
+     * The edge and the icon of an app that may be watching somebody, never a text: the same whatever the accent, and at
+     * least 3:1 against any glass.
+     */
+    val watch: Color = if (backdrop == Backdrop.Light) Color(0xFF8A5A00) else Color(0xFFFFB454)
+
     /** Soft radial blobs of the background: the seed with different hue-neutral strengths. */
     val blobs: List<Color> =
         listOf(

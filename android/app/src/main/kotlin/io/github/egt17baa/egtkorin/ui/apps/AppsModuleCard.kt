@@ -156,6 +156,8 @@ fun AppsModuleCard(
     busy: Boolean,
     failed: ScanAction?,
     actions: AppsTabActions,
+    /** The clock: 0, not asked yet. */
+    nowMs: Long = 0,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -167,7 +169,7 @@ fun AppsModuleCard(
                 modifier = Modifier.semantics { heading() },
             )
             AppScanPanel(apps, busy, failed, actions.scan, level = GlassLevel.Medium)
-            if (apps.enabled && !apps.unreadable) Counts(apps)
+            if (apps.enabled && !apps.unreadable) Counts(apps, nowMs)
         }
         // Only from a cursor read now and while a pass can still run it again (Task 13 m1, m2: never claim).
         if (apps.enabled && !apps.unreadable && apps.trackerStepStopped) {
@@ -183,12 +185,25 @@ fun AppsModuleCard(
 }
 
 @Composable
-private fun Counts(apps: AppsModuleState) {
+private fun Counts(
+    apps: AppsModuleState,
+    nowMs: Long,
+) {
+    val gap = apps.spyListGap(nowMs)
+    // None found says something only of apps that were all compared; one found is always said.
+    val compared = apps.spyList != null && apps.spyStamps.isNotEmpty() && gap != SpyListGap.NOT_COMPARED
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val style = MaterialTheme.typography.bodyMedium
     Text(stringResource(R.string.apps_count_known_malware, apps.knownMalware), color = text, style = style)
+    if (apps.listed > 0 || compared) {
+        Text(stringResource(R.string.apps_count_listed, apps.listed), color = text, style = style)
+    }
     Text(stringResource(R.string.apps_count_high, apps.high), color = text, style = style)
     Text(stringResource(R.string.apps_count_failed, apps.failed), color = text, style = style)
+    if (apps.declared > 0) {
+        Text(stringResource(R.string.apps_count_declared, apps.declared), color = text, style = style)
+    }
+    gap?.let { Text(stringResource(spyListGapText(it, several = true)), color = text, style = style) }
 }
 
 /** Decisions D8: alerts cannot be shown (permission or channel); what is found meanwhile is shown only here. */

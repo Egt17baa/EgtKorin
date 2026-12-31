@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +101,7 @@ internal class FakeAppsSources(
     val root = MutableStateFlow<Set<RootSignal>>(emptySet())
     val hashListAt = MutableStateFlow<Long?>(LIST_AT)
     val hashListWhole = MutableStateFlow(ListWhole.WHOLE)
+    val stalkerwareList = MutableStateFlow(StalkerwareList(LIST_AT, whole = ListWhole.WHOLE))
 
     @Volatile var canPost = true
     var canPostCalls = 0
@@ -112,6 +114,7 @@ internal class FakeAppsSources(
         fullRunningFlow: Flow<Boolean> = fullRunning,
         rootFlow: Flow<Set<RootSignal>> = root,
         hashListFlow: Flow<Long?> = hashListAt,
+        stalkerwareListFlow: Flow<StalkerwareList> = stalkerwareList,
     ) = AppsSources(
         settings = settings,
         cursor = cursorFlow,
@@ -122,6 +125,7 @@ internal class FakeAppsSources(
         root = rootFlow,
         hashListAt = hashListFlow,
         hashListWhole = hashListWhole,
+        stalkerwareList = stalkerwareListFlow,
         canPost = {
             canPostCalls++
             canPostError?.let { throw it }

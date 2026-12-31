@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
@@ -11,6 +12,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.home.AppsGap
@@ -171,7 +173,7 @@ class AppsModuleStateTest {
             assertTrue("never a gap for a moment", seen.none { it.hashListRead && it.hashListAt == null })
         }
 
-    /** The match with the list has its own place: until then, an app of high risk goes on being counted as such. */
+    /** The match with the list has a count of its own, and takes the app out of no other. */
     @Test
     fun an_app_in_the_list_still_counts_for_its_risk() =
         runTest {
@@ -491,5 +493,76 @@ class AppsModuleStateTest {
             fake.cursor.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 2, trackerStepStoppedMs = null)
             runCurrent()
             assertFalse(seen.last().trackerStepStopped)
+        }
+
+    @Test
+    fun count_of_listed_apps_counts_only_the_list() =
+        runTest {
+            fake.rows.value =
+                listOf(
+                    listedRow(),
+                    listedRow(StalkerwareMatch.PAIR).copy(packageName = "com.example.b", system = true),
+                    malwareRow().listed().copy(packageName = "com.example.c"),
+                    malwareRow().copy(packageName = "com.example.d"),
+                    hiddenRow().copy(packageName = "com.example.e", stalkerwareMatch = StalkerwareMatch.NONE),
+                    declaredRow().copy(packageName = "com.example.f"),
+                )
+            // Trust hides no match.
+            fake.trust.value = listOf(trustOf(WATCHED))
+            val seen = follow().last()
+            assertEquals(3, seen.listed)
+            assertEquals("in both lists, in both counts", 2, seen.knownMalware)
+        }
+
+    @Test
+    fun declared_apps_are_counted_whatever_else_they_are() =
+        runTest {
+            val rows =
+                listOf(
+                    declaredRow(MonitoringMark.CHILD),
+                    declaredRow(MonitoringMark.ENTERPRISE).copy(packageName = "com.example.b", system = true),
+                    listedRow().copy(packageName = "com.example.c", monitoringMark = MonitoringMark.OTHER),
+                    malwareRow().copy(packageName = "com.example.d", monitoringMark = MonitoringMark.CHILD),
+                    hiddenRow().copy(packageName = "com.example.e", monitoringMark = MonitoringMark.NONE),
+                    capableRow().copy(packageName = "com.example.f", monitoringMark = null),
+                )
+            fake.rows.value = rows
+            assertEquals(4, follow().last().declared)
+        }
+
+    /** Nothing is said of the list before it is read, and a failed read is not a comparison. */
+    @Test
+    fun the_module_knows_whether_its_apps_were_compared_with_the_list() =
+        runTest {
+            val none = scanRow(WATCHED).copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = LIST_AT)
+            fake.rows.value = listOf(none)
+            val now = LIST_AT * 1000
+            val lists = MutableSharedFlow<StalkerwareList>()
+            var fails = true
+            val flaky =
+                flow {
+                    lists.collect {
+                        if (fails) throw IOException("lists")
+                        emit(it)
+                    }
+                }
+            val seen = follow(fake.sources(stalkerwareListFlow = flaky))
+            assertEquals(null, seen.last().spyListGap(now))
+            lists.emit(StalkerwareList(LIST_AT, whole = ListWhole.WHOLE))
+            runCurrent()
+            assertEquals(SpyListGap.NOT_COMPARED, seen.last().spyListGap(now))
+            assertTrue("nothing else changes", seen.last().protects)
+
+            fails = false
+            advanceTimeBy(1_001)
+            runCurrent()
+            lists.emit(StalkerwareList(LIST_AT, whole = ListWhole.WHOLE))
+            runCurrent()
+            assertEquals(null, seen.last().spyListGap(now))
+            assertEquals("aged", SpyListGap.NOT_COMPARED, seen.last().spyListGap(now + 8 * 24 * 3_600_000L))
+            lists.emit(StalkerwareList(LIST_AT, whole = ListWhole.INCOMPLETE))
+            runCurrent()
+            assertEquals(SpyListGap.LIST_INCOMPLETE, seen.last().spyListGap(now))
+            assertTrue("home has its own rules", seen.last().protects)
         }
 }

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.MonitoringMark
@@ -185,5 +186,19 @@ class SafetyWarningTest {
         val trusted = state(AppVerdict.HIGH).copy(trustRow = trustOf(pkg))
         assertTrue(trusted.trusted)
         for (step in NoticeableStep.entries) assertTrue("$step", warnsBefore(step, trusted))
+    }
+
+    @Test
+    fun a_match_goes_before_the_parental_sentence() {
+        val child = scanRow(pkg).copy(monitoringMark = MonitoringMark.CHILD)
+        val malware = child.copy(verdict = AppVerdict.KNOWN_MALWARE)
+        assertEquals(listOf(R.string.apps_safety_first_parental), firstSentences(child, null))
+        assertEquals(listOf(R.string.apps_safety_first_malware), firstSentences(malware, null))
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            val listed = listOf(R.string.apps_safety_first_listed)
+            assertEquals(listed, firstSentences(child.copy(stalkerwareMatch = match), null))
+            val both = listed + R.string.apps_safety_first_malware
+            assertEquals(both, firstSentences(malware.copy(stalkerwareMatch = match), null))
+        }
     }
 }

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -80,6 +81,8 @@ class AppDetailSources(
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
     /** `stalkerwareList(listsStore.active())`, again after every lists switch; a failure: not known. */
     val stalkerwareList: Flow<StalkerwareList> = flowOf(StalkerwareList()),
+    /** `stalkerwareSources(listsStore.active())`, again after every lists switch; a failure: none known. */
+    val stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
 )
 
 /** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
@@ -155,6 +158,10 @@ data class AppDetailState(
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
     /** What is known of the stalkerware list installed now; the default: nothing. */
     val stalkerwareList: StalkerwareList = StalkerwareList(),
+    /** [stalkerwareList] has been read, or its read failed: before that nothing is said of it. */
+    val stalkerwareListRead: Boolean = false,
+    /** What a match with that list names as its sources; empty: none known. */
+    val stalkerwareSources: HashSources = HashSources(),
     /** What Android says of the app now, read with [capabilities]; null: not read yet, being read again, or gone. */
     val facts: AppFacts? = null,
     /**
@@ -164,6 +171,9 @@ data class AppDetailState(
     val knownLow: Boolean = false,
 ) {
     private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
+
+    /** In the list of apps used to watch somebody: whoever put it there may also have marked it as trusted. */
+    private val listed: Boolean get() = row != null && isListed(row)
 
     /**
      * The hash list that the app was compared with is old, or its date is not known: one line says so, and neither the
@@ -187,22 +197,33 @@ data class AppDetailState(
             return if (said) null else listGap(hashListAt, setOf(level.hashesListAtUnix), hashListWhole)
         }
 
+    /** What takes away from the row's comparison with the list of apps used to watch somebody; never on a match. */
+    val spyListGap: SpyListGap?
+        get() = row?.let { spyListGap(listOf(spyStamp(it)), stalkerwareList.takeIf { stalkerwareListRead }, nowMs) }
+
+    /** That list is old, or dated after the clock. */
+    val spyListOld: Boolean get() = spyListOld(spyListGap, stalkerwareList, nowMs)
+
     /** A failed analysis is not rated, whatever verdict was stored before (decisions D11). */
     private val rated: Boolean
         get() = row != null && row.status != ScanStatus.FAILED && row.verdict in TRUSTABLE
 
-    /** Trust counts with the same known signer, and never on a known match (it is not even mentioned there). */
-    val trusted: Boolean get() = row != null && !known && isTrusted(row, trustRow)
+    /** When the app was marked as trusted (ms), with the certificate that it has; null: it is not, or a known match. */
+    val trustedSinceMs: Long?
+        get() = trustRow?.addedMs.takeIf { row != null && !known && isTrusted(row, trustRow) }
+
+    /** Trust counts with the same known signer, and never on a match with a list. */
+    val trusted: Boolean get() = trustedSinceMs != null && !listed
 
     /** A trust row for another certificate: no longer counts, and the screen says why. */
     val signerChanged: Boolean
-        get() = row != null && !known && trustRow != null && row.signingDigest != null && !trusted
+        get() = row != null && !known && trustRow != null && row.signingDigest != null && trustedSinceMs == null
 
-    /** «Confío en esta app». */
-    val canTrust: Boolean get() = rated && row?.signingDigest != null && !trusted && !busy
+    /** «Confío en esta app»: not offered on a match with the list of apps used to watch somebody. */
+    val canTrust: Boolean get() = rated && !listed && row?.signingDigest != null && !trusted && !busy
 
     /** No known signer: «Confío» is not offered, and one line says why. */
-    val noSigner: Boolean get() = rated && row?.signingDigest == null
+    val noSigner: Boolean get() = rated && !listed && row?.signingDigest == null
 
     /** «Ya no confío». */
     val canUntrust: Boolean get() = row != null && !known && trustRow != null && !busy
@@ -292,7 +313,13 @@ class AppDetailViewModel(
                 }
                 launch {
                     sources.stalkerwareList.unknownWhileFailing(log, "second list").collect { list ->
-                        update(packageName) { it.copy(stalkerwareList = list ?: StalkerwareList()) }
+                        val now = list ?: StalkerwareList()
+                        update(packageName) { it.copy(stalkerwareList = now, stalkerwareListRead = true) }
+                    }
+                }
+                launch {
+                    sources.stalkerwareSources.unknownWhileFailing(log, "second list sources").collect { known ->
+                        update(packageName) { it.copy(stalkerwareSources = known ?: HashSources()) }
                     }
                 }
                 combine(sources.row(packageName), sources.trust, sources.settings) { row, trust, settings ->

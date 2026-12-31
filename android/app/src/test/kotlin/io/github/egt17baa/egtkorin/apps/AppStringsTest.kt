@@ -317,10 +317,34 @@ class AppStringsTest {
     fun tracker_texts_are_neutral() {
         val loaded = Regex("""(esp[ií]a|spy|spies|spying|ilegal|illegal)""", RegexOption.IGNORE_CASE)
         for (dir in languages) {
-            // The one that names the list an app matches by what that list is.
-            for ((name, text) in appsStrings(dir) - "apps_safety_first_listed") {
+            // Those that name the list an app matches by what that list is.
+            for ((name, text) in appsStrings(dir) - ABOUT_THE_LIST) {
                 assertTrue("$dir/$name: $text", loaded.find(text) == null)
             }
+        }
+    }
+
+    /** Every text of the app, by name. */
+    private fun everyText(dir: String): Map<String, String> =
+        Regex("<string name=\"([^\"]+)\"[^>]*>(.*?)</string>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(File("src/main/res/$dir/strings.xml").readText())
+            .associate { it.groupValues[1] to it.groupValues[2] }
+
+    /** What a list says is said as of that list; no text says it of the app or of the person. */
+    @Test
+    fun only_the_texts_of_the_list_say_what_the_list_is_of() {
+        val spying = Regex("""esp[ií]a|\bspy\b|stalkerware""", RegexOption.IGNORE_CASE)
+        val never =
+            Regex(
+                """echap|watchware|es una app esp[ií]a|app esp[ií]a detectada|te vigilan|es segur[ao]|""" +
+                    """is a spy app|spy app detected|you are being watched|is safe""",
+                RegexOption.IGNORE_CASE,
+            )
+        for (dir in languages) {
+            val texts = everyText(dir)
+            val apps = texts.filterValues { spying.containsMatchIn(it) }.keys
+            assertEquals(dir, ABOUT_THE_LIST + FILES_ABOUT_THE_LIST, apps)
+            for ((name, text) in texts) assertFalse("$dir/$name: $text", never.containsMatchIn(text))
         }
     }
 
@@ -381,6 +405,28 @@ class AppStringsTest {
     }
 
     private companion object {
+        /** The `apps_*` texts about the list of apps used to watch somebody. */
+        val ABOUT_THE_LIST =
+            setOf(
+                "apps_safety_first_listed",
+                "apps_watch_listed_title",
+                "apps_watch_listed_file",
+                "apps_watch_listed_pair",
+                "apps_watch_not_compared",
+                "apps_watch_some_not_compared",
+                "apps_watch_list_incomplete",
+                "apps_watch_list_not_known",
+                "apps_count_listed",
+            )
+
+        /** The others. */
+        val FILES_ABOUT_THE_LIST =
+            setOf(
+                "files_finding_stalkerware_list_match",
+                "files_not_compared_spy_apps",
+                "licenses_kind_stalkerware",
+            )
+
         /**
          * Outside `apps_alert_*`, the only texts that may say «malware»: the exact hash match and what is built on it
          * (the verdict, its fixed sentence, the count and the shield), and «only compared with the known-malware list».

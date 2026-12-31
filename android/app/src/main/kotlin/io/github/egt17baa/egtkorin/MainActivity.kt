@@ -110,6 +110,7 @@ class MainActivity :
             trust = { graph.db.trustedApps().observeAll() },
             hashListAt = graph::hashListAt,
             hashListWhole = graph::hashListWhole,
+            stalkerwareList = graph::stalkerwareList,
         )
     }
     private val appDetail by viewModels<AppDetailViewModel> { AppDetailViewModel.factory { appDetailSources(graph) } }
@@ -361,6 +362,7 @@ class MainActivity :
             canPost = graph.appAlerts::canPost,
             hashListAt = graph.hashListAt(),
             hashListWhole = graph.hashListWhole(),
+            stalkerwareList = graph.stalkerwareList(),
         )
 
     /** The Antivirus card's switch: `Settings.appScanEnabled` and nothing else (the `AppGraph` observer follows it). */
@@ -404,6 +406,7 @@ private fun appDetailSources(graph: AppGraph) =
         knownMatchSources = { hashSources(graph.listsStore.active()) },
         hashListWhole = graph.hashListWhole(),
         stalkerwareList = graph.stalkerwareList(),
+        stalkerwareSources = graph.stalkerwareSources(),
     )
 
 /** The settings screen's view of the app's single list updater and store. */

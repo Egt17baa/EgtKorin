@@ -227,8 +227,6 @@ class SafetyWarningScreenTest {
                 child.copy(stalkerwareMatch = StalkerwareMatch.PAIR) to R.string.apps_safety_first_listed,
                 child.copy(monitoringMark = null, stalkerwareMatch = StalkerwareMatch.FILE) to
                     R.string.apps_safety_first_listed,
-                child.copy(verdict = AppVerdict.KNOWN_MALWARE, stalkerwareMatch = StalkerwareMatch.FILE) to
-                    R.string.apps_safety_first_malware,
                 child.copy(stalkerwareMatch = StalkerwareMatch.NONE) to R.string.apps_safety_first_parental,
                 child.copy(monitoringMark = MonitoringMark.ENTERPRISE) to R.string.apps_safety_first_other,
                 child.copy(monitoringMark = MonitoringMark.OTHER) to R.string.apps_safety_first_other,
@@ -238,6 +236,20 @@ class SafetyWarningScreenTest {
             state = stateOf(row.verdict).copy(row = row)
             tap(R.string.apps_action_uninstall)
             assertEquals("${row.monitoringMark}/${row.verdict}", string(first), paragraphs()[1])
+            inDialog(R.string.apps_safety_keep).performClick()
+        }
+    }
+
+    @Test
+    fun both_lists_give_both_first_sentences_the_spy_one_first() {
+        show(AppVerdict.KNOWN_MALWARE)
+        val row = scanRow(pkg, AppVerdict.KNOWN_MALWARE).copy(monitoringMark = MonitoringMark.CHILD)
+        for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+            state = stateOf(row.verdict).copy(row = row.copy(stalkerwareMatch = match))
+            tap(R.string.apps_action_uninstall)
+            val first = listOf(R.string.apps_safety_first_listed, R.string.apps_safety_first_malware)
+            val texts = listOf(R.string.apps_uninstall_safety_title) + first + common
+            assertEquals(texts.map(::string), paragraphs().take(texts.size))
             inDialog(R.string.apps_safety_keep).performClick()
         }
     }

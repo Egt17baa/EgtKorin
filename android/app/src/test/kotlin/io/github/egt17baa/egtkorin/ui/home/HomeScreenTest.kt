@@ -37,13 +37,16 @@ import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.Route
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
+import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
+import io.github.egt17baa.egtkorin.ui.apps.SpyStamp
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
 import io.github.egt17baa.egtkorin.ui.textsInOrder
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -658,6 +661,34 @@ class HomeScreenTest {
         rule.onNodeWithText("Coincidencias con malware conocido: 1").assertExists()
         rule.onNodeWithText("Riesgo alto: 2").assertExists()
         rule.onNodeWithText("No se pudieron analizar: 3").assertExists()
+    }
+
+    /** Zero is said only of apps that were all compared, and never of what they declare. */
+    @Test
+    fun declared_apps_are_counted_and_the_count_is_not_shown_at_zero() {
+        val listed = "Apps que coinciden con una lista pública de apps espía"
+        val declared = "Apps que se declaran de supervisión"
+        val notCompared = "Apps no comparadas con la lista de apps espía"
+        val compared = PROTECTING.copy(spyStamps = setOf(SpyStamp(false, LIST_AT)), spyList = StalkerwareList(LIST_AT))
+        var apps by mutableStateOf(compared)
+        rule.setContent { AuroraTheme { HomeScreen(state(apps = apps)) } }
+        rule.onNodeWithText("Apps").performClick()
+
+        fun said(text: String): Int {
+            rule.waitForIdle()
+            return rule.textsInOrder().count { text in it }
+        }
+        assertEquals(listOf(1, 0, 0), listOf("$listed: 0", declared, notCompared).map(::said))
+        apps = compared.copy(listed = 2, declared = 1)
+        assertEquals(listOf(1, 1, 0), listOf("$listed: 2", "$declared: 1", notCompared).map(::said))
+        apps = compared.copy(spyList = StalkerwareList())
+        assertEquals("not zero: not compared", listOf(0, 1), listOf(listed, notCompared).map(::said))
+        apps = compared.copy(spyList = StalkerwareList(), listed = 1)
+        assertEquals(listOf(1, 1), listOf("$listed: 1", notCompared).map(::said))
+        apps = compared.copy(spyList = null)
+        assertEquals("not read yet", listOf(0, 0), listOf(listed, notCompared).map(::said))
+        apps = compared.copy(spyList = StalkerwareList(LIST_AT, whole = ListWhole.INCOMPLETE))
+        assertEquals(1, said("La lista de apps espía instalada salió incompleta"))
     }
 
     @Test

@@ -95,7 +95,7 @@ class RemovalViewModelTest {
             val vm = opened()
             assertEquals(RemovalStep.entries.associateWith { StepResult.UNKNOWN }, vm.results)
             assertEquals(WATCHER, vm.state.value.label)
-            assertEquals(R.string.apps_safety_first_other, vm.state.value.first)
+            assertEquals(listOf(R.string.apps_safety_first_other), vm.state.value.first)
         }
 
     @Test
@@ -243,12 +243,12 @@ class RemovalViewModelTest {
     fun the_first_sentence_is_the_one_of_the_details() =
         runTest {
             phone.row = scanRow(WATCHER, AppVerdict.KNOWN_MALWARE)
-            assertEquals(R.string.apps_safety_first_malware, opened().state.value.first)
+            assertEquals(listOf(R.string.apps_safety_first_malware), opened().state.value.first)
             phone.row = scanRow(WATCHER)
             phone.facts = phone.facts?.copy(monitoring = MonitoringMark.CHILD)
-            assertEquals(R.string.apps_safety_first_parental, opened().state.value.first)
+            assertEquals(listOf(R.string.apps_safety_first_parental), opened().state.value.first)
             phone.row = null
-            assertEquals(R.string.apps_safety_first_other, opened().state.value.first)
+            assertEquals(listOf(R.string.apps_safety_first_other), opened().state.value.first)
         }
 
     @Test

@@ -75,8 +75,8 @@ data class RemovalState(
     val packageName: String? = null,
     /** The name of the app, as its author wrote it. */
     val label: String? = null,
-    /** The first sentence of the safety warning; null: not known yet, and the warning waits. */
-    val first: Int? = null,
+    /** What the safety warning says first; null: not known yet, and the warning waits. */
+    val first: List<Int>? = null,
     /** Which install and version of the app this is of: with another one everything begins again. */
     val install: String? = null,
     /** The results are of a read made since the screen came to the front. */
@@ -260,7 +260,7 @@ private fun RemovalState.after(
     val uninstallAsked = RemovalStep.UNINSTALL in before.opened
     return before.copy(
         label = label,
-        first = now.row?.let { firstSentence(it, now.facts) } ?: R.string.apps_safety_first_other,
+        first = now.row?.let { firstSentences(it, now.facts) } ?: listOf(R.string.apps_safety_first_other),
         install = now.install ?: before.install,
         read = true,
         cards =

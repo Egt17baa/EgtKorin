@@ -3,6 +3,8 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -26,7 +28,7 @@ class AppListTest {
         status: ScanStatus = ScanStatus.COMPLETE,
         system: Boolean = false,
         label: String = name,
-    ) = AppRow(name, label, verdict, status, trackers = 0, trusted = false, system = system)
+    ) = AppRow(name, label, verdict, status, 0, trusted = false, system = system, watchState = WatchState.KNOWN)
 
     @Test
     fun rows_sorted_by_gravity_with_system_last() {
@@ -237,5 +239,56 @@ class AppListTest {
                 row("e.high", AppVerdict.HIGH),
             )
         assertEquals(listOf("e.high", "c.u", "d.unscanned", "b.medium"), sortRows(rows).map { it.packageName })
+    }
+
+    @Test
+    fun order_is_both_lists_malware_listed_hidden_high_capable_medium_declared() {
+        val levels =
+            listOf(
+                row("i.low", AppVerdict.LOW),
+                row("h.declared", AppVerdict.LOW).copy(level = WatchLevel.DECLARED),
+                row("g.medium", AppVerdict.MEDIUM),
+                row("f.capable", AppVerdict.LOW).copy(level = WatchLevel.CAPABLE),
+                row("e2.unscanned", AppVerdict.UNSCANNED),
+                row("e.high", AppVerdict.HIGH),
+                row("d.hidden", AppVerdict.HIGH).copy(level = WatchLevel.HIDDEN_ACCESS),
+                row("c.listed", AppVerdict.LOW).copy(level = WatchLevel.LISTED),
+                row("b.malware", AppVerdict.KNOWN_MALWARE),
+                row("zz.both", AppVerdict.KNOWN_MALWARE).copy(level = WatchLevel.LISTED),
+            )
+        assertEquals(levels.map { it.packageName }.reversed(), sortRows(levels).map { it.packageName })
+        // The higher of its level and its risk places an app.
+        val declaredMedium = row("z.declared.medium", AppVerdict.MEDIUM).copy(level = WatchLevel.DECLARED)
+        val capableHigh = row("z.capable.high", AppVerdict.HIGH).copy(level = WatchLevel.CAPABLE)
+        val order = sortRows(levels + declaredMedium + capableHigh).map { it.packageName }
+        assertEquals(order.indexOf("g.medium") + 1, order.indexOf("z.declared.medium"))
+        assertEquals(order.indexOf("e.high") + 1, order.indexOf("z.capable.high"))
+    }
+
+    @Test
+    fun system_app_with_level_3_goes_up_to_the_main_part() {
+        val rows =
+            (WatchLevel.entries + null).map { row("s.$it", AppVerdict.NOT_RATED, system = true).copy(level = it) }
+        val sections = appSections(rows)
+        assertEquals(listOf("s.LISTED", "s.HIDDEN_ACCESS"), sections.main.map { it.packageName })
+        assertEquals(listOf("s.CAPABLE", "s.DECLARED", "s.null"), sections.system.map { it.packageName })
+    }
+
+    @Test
+    fun a_row_keeps_what_is_known_of_its_level() {
+        val stored = declaredRow().copy(watchState = WatchState.UNKNOWN)
+        assertEquals(
+            Triple(WatchLevel.DECLARED, WatchState.UNKNOWN, stored.monitoringMark),
+            appRow(stored, null).run { Triple(level, watchState, mark) },
+        )
+        assertEquals(WatchLevel.LISTED, appRow(stored.listed(), null).level)
+        assertEquals(
+            "nothing is known until it is said",
+            WatchState.PENDING,
+            AppRow("a", "a", AppVerdict.LOW, ScanStatus.COMPLETE, 0, false, false).watchState,
+        )
+        // Trusted before it was in the list: the match is said, never the trust beside it.
+        assertFalse(appRow(listedRow(), trustOf(WATCHED)).trusted)
+        assertTrue(appRow(hiddenRow(), trustOf(WATCHED)).trusted)
     }
 }

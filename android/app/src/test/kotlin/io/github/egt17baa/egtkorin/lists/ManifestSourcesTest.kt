@@ -248,6 +248,17 @@ class ManifestSourcesTest {
         for ((case, lists) in missing) assertEquals(case, StalkerwareList(), stalkerwareList(lists))
         val installed = none.copy(files = mapOf(STALKERWARE_KIND to File("x.khs")), named = setOf(STALKERWARE_KIND))
         assertEquals(StalkerwareList(GENERATED_AT), stalkerwareList(installed))
+        val marks =
+            mapOf(
+                emptySet<String>() to ListWhole.WHOLE,
+                setOf(HASHES_KIND) to ListWhole.WHOLE,
+                setOf(STALKERWARE_KIND) to ListWhole.INCOMPLETE,
+            )
+        for ((incomplete, whole) in marks) {
+            val marked = installed.copy(incomplete = incomplete)
+            assertEquals(StalkerwareList(GENERATED_AT, whole = whole), stalkerwareList(marked))
+            assertEquals("no list, nothing whole", StalkerwareList(), stalkerwareList(marked.copy(files = emptyMap())))
+        }
     }
 
     /** The `stalkerware` list is only what the signed manifest names: a kept copy has no file and no date here. */

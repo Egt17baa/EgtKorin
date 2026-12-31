@@ -101,12 +101,14 @@ fun ActiveLists?.stalkerwareFile(): File? = this?.files?.get(STALKERWARE_KIND)
 fun ActiveLists?.stalkerwareListAt(): Long? = this?.takeIf { STALKERWARE_KIND in it.files }?.generatedAtUnix
 
 /**
- * The stalkerware list as far as it is known now: the date of the one installed ([listAt]; null: none) and, without
- * one, whether the publication never had such a list ([unpublished]): it was not withheld, refused or lost.
+ * The stalkerware list as far as it is known now: the date of the one installed ([listAt]; null: none), whether that
+ * one came out [whole] and, without one, whether the publication never had such a list ([unpublished]): it was not
+ * withheld, refused or lost.
  */
 data class StalkerwareList(
     val listAt: Long? = null,
     val unpublished: Boolean = false,
+    val whole: ListWhole = ListWhole.NOT_KNOWN,
 )
 
 /** [StalkerwareList] of [installed]. Whatever the signed manifest is not known to say is not [unpublished]. */
@@ -114,7 +116,9 @@ fun stalkerwareList(installed: ActiveLists?): StalkerwareList {
     val named = installed?.named
     val withheld = installed?.withheld
     val absent = named != null && withheld != null && STALKERWARE_KIND !in named + withheld
-    return StalkerwareList(installed.stalkerwareListAt(), absent)
+    val listAt = installed.stalkerwareListAt()
+    val whole = if (listAt == null) ListWhole.NOT_KNOWN else installed.wholeness(STALKERWARE_KIND)
+    return StalkerwareList(listAt, absent, whole)
 }
 
 /** What a stored comparison with the `stalkerware` list says now ([comparedWith]). */

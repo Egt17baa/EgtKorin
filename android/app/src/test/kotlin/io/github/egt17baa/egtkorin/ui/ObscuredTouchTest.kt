@@ -64,6 +64,9 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ObscuredTouchTest {
+    /** What the safety warning of the assistant says first. */
+    private val first = listOf(R.string.apps_safety_first_other)
+
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -262,7 +265,7 @@ class ObscuredTouchTest {
         rule.setContent {
             val cards = listOf(RemovalCard(step, StepResult.STILL_ACTIVE, listOf("Example")))
             val state =
-                RemovalState(pkg, "Example", R.string.apps_safety_first_other, "$step", read = true, cards = cards)
+                RemovalState(pkg, "Example", first, "$step", read = true, cards = cards)
             AuroraTheme { RemovalAssistantScreen(state, pkg, RemovalActions(launch = { launched += it.action })) }
         }
         val buttons =
@@ -292,7 +295,7 @@ class ObscuredTouchTest {
         var step by mutableStateOf(RemovalStep.ADMIN)
         rule.setContent {
             val cards = listOf(RemovalCard(step, StepResult.STILL_ACTIVE, listOf("Example")))
-            val state = RemovalState(pkg, "Example", R.string.apps_safety_first_other, "1", read = true, cards = cards)
+            val state = RemovalState(pkg, "Example", first, "1", read = true, cards = cards)
             AuroraTheme { RemovalAssistantScreen(state, pkg, RemovalActions(launch = { launched += it.action })) }
         }
         val first = string(R.string.apps_action_admin_settings)

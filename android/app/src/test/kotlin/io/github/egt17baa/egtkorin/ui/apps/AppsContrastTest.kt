@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import io.github.egt17baa.egtkorin.ui.buttonLabelColor
 import io.github.egt17baa.egtkorin.ui.theme.AuroraColors
@@ -40,6 +41,31 @@ class AppsContrastTest {
                 assertEquals("enabled: unchanged", text, buttonLabelColor(text, enabled = true))
                 assertEquals(text.copy(alpha = 0.38f), buttonLabelColor(text, enabled = false))
             }
+        }
+    }
+
+    /** The edge of a card and its icon: 3:1 is what something that is not text needs. */
+    @Test
+    fun watch_colour_reaches_3_to_1_on_every_backdrop_and_glass() {
+        for (backdrop in Backdrop.entries) {
+            val colors = AuroraColors(backdrop = backdrop)
+            val grounds = listOf(colors.base) + colors.blobs.map { it.compositeOver(colors.base) }
+            // The veil drawn over a blur is the weaker one.
+            val veils = APPS_GLASS_LEVELS.flatMap { listOf(it.fallbackAlpha, it.tintAlpha) }
+            val glasses = veils.flatMap { alpha -> grounds.map { colors.glassTint.copy(alpha).compositeOver(it) } }
+            for (glass in glasses) {
+                val ratio = contrastRatio(colors.watch, glass)
+                assertTrue("$backdrop: $ratio", ratio >= 3.0)
+            }
+        }
+    }
+
+    @Test
+    fun watch_colour_does_not_follow_the_accent() {
+        for (backdrop in Backdrop.entries) {
+            val watch = AuroraColors(backdrop = backdrop).watch
+            assertEquals(if (backdrop == Backdrop.Light) Color(0xFF8A5A00) else Color(0xFFFFB454), watch)
+            assertEquals(watch, AuroraColors(seed = Color(0xFF00FF00), backdrop = backdrop).watch)
         }
     }
 }

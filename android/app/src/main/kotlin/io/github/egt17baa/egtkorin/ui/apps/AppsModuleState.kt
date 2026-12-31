@@ -3,9 +3,11 @@
 package io.github.egt17baa.egtkorin.ui.apps
 
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.apps.notAnalysed
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
@@ -13,6 +15,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
@@ -79,7 +82,18 @@ data class AppsModuleState(
     val hashListRead: Boolean = true,
     /** Whether the list of [hashListAt] came out whole; not read, or its read failed: not known. */
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
+    /** Rows in the list of apps used to watch somebody, whatever else they are; trust takes none away. */
+    val listed: Int = 0,
+    /** Rows of apps that declare that they are for monitoring, whatever else they are. */
+    val declared: Int = 0,
+    /** The comparisons of the rows with that list. */
+    val spyStamps: Set<SpyStamp> = emptySet(),
+    /** What is known of the one installed now; null: not read yet, and nothing is said of it. */
+    val spyList: StalkerwareList? = null,
 ) {
+    /** The gap of the rows with the list of apps used to watch somebody. It takes nothing away from [protects]. */
+    fun spyListGap(nowMs: Long): SpyListGap? = spyListGap(spyStamps, spyList, nowMs)
+
     /** On, with the hash list not read yet: [HomeState] waits for it (review S-m2). */
     val listPending: Boolean get() = enabled && !hashListRead && !unreadable
 
@@ -145,7 +159,7 @@ internal fun rowListTimes(rows: List<AppScanResultEntity>): Set<Long?> =
     rows.filter { it.status != ScanStatus.FAILED }.map { it.hashesListAtUnix }.toSet()
 
 /** Where [appsModule] reads from (the app graph's flows; tests pass their own). */
-@Suppress("LongParameterList") // The eight sources of decisions C3, by name.
+@Suppress("LongParameterList") // The sources of decisions C3, by name.
 class AppsSources(
     val settings: Flow<Settings>,
     /** The scan cursor: may throw an `IOException`. */
@@ -161,6 +175,8 @@ class AppsSources(
     val hashListAt: Flow<Long?> = flowOf(null),
     /** Whether that list came out whole, again after every lists switch. */
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
+    /** What is known of the list of apps used to watch somebody, again after every lists switch. */
+    val stalkerwareList: Flow<StalkerwareList> = flowOf(StalkerwareList()),
 )
 
 /**
@@ -211,6 +227,13 @@ fun appsModule(
                 }
         }
         launch {
+            sources.stalkerwareList
+                .retryWithBackoff { e ->
+                    log("apps module: second list unreadable", e)
+                    state.update { it.copy(spyList = StalkerwareList()) }
+                }.collect { list -> state.update { it.copy(spyList = list) } }
+        }
+        launch {
             sources.progress
                 .catch { emit(ScanProgress.IDLE) }
                 .collect { p -> state.update { it.copy(progress = p) } }
@@ -246,9 +269,19 @@ private fun stored(
             failed = failed,
             unreadable = false,
             rowListTimes = rowListTimes(rows),
+            listed = rows.count(::isListed),
+            declared = rows.count(::declares),
+            spyStamps = rows.map(::spyStamp).toSet(),
         )
     }
 }
+
+/** The app of [row] says of itself that it is for monitoring; what could not be read is not counted. */
+private fun declares(row: AppScanResultEntity): Boolean =
+    when (row.monitoringMark) {
+        MonitoringMark.CHILD, MonitoringMark.ENTERPRISE, MonitoringMark.OTHER -> true
+        MonitoringMark.NONE, null -> false
+    }
 
 /** Null when the notification state cannot be read: the hint then shows, which only invites a check. */
 @Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged, never a crash.
