@@ -135,16 +135,18 @@ def left_out_values(source, downloads, certificates):
     """The values of the download of `source` that its list may not have. OSError or ValueError if they cannot be
     known."""
     downloads = Path(downloads)
-    apps = {x.casefold() for x in data_lines(downloads / (source["id"] + ".apps"))}
+    apps = {x.lower() for x in data_lines(downloads / (source["id"] + ".apps"))}
     by_hash, reviewed = set(source["exclude_apps"]["names_also"]), set(source["reviewed_names"])
     packages = set(data_lines(downloads / (source["id"] + ".packages")))
     public = {x.lower() for x in data_lines(certificates)}
     columns = (source["column"], source["pair_columns"]["package"], source["pair_columns"]["certificate"],
                source["exclude_apps"]["column"])
-    rows = list(csv_rows((downloads / source["id"]).read_bytes().decode("utf-8-sig"), columns))
+    # As korin reads it: a byte that is no text spoils its own row at most.
+    text = (downloads / source["id"]).read_bytes().decode("utf-8-sig", "replace")
+    rows = list(csv_rows(text, columns))
 
     def excluded(app):
-        return app.casefold() in apps or name_hash(app) in by_hash
+        return app.lower() in apps or name_hash(app) in by_hash
 
     # Another row with the package of an excluded app is that app under another name.
     packages |= {package for _, package, _, app in rows if excluded(app) and package_certificate.is_package(package)}

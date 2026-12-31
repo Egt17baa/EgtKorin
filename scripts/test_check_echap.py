@@ -122,7 +122,7 @@ class Base(unittest.TestCase):
                               ("downloads/echap-stalkerware.apps", apps),
                               ("downloads/echap-stalkerware.packages", packages)):
             if content is not None:
-                (d / name).write_bytes(content.encode("utf-8"))
+                (d / name).write_bytes(content.encode("utf-8", "surrogateescape"))
         data = values if isinstance(values, bytes) else khs(KEPT if values is None else values)
         (d / file_of("stalkerware")).write_bytes(data)
         stdout = io.StringIO()
@@ -265,6 +265,22 @@ class CheckEchap(Base):
         for bad in (good.replace('"App"', '"App'), good.replace('"App"', '"App","App"'), good.replace('"App"', '"Otra"'),
                     "," * 300 + "\r\n" + good, "x" * 70000 + "," + good, "", "# nada\n"):
             self.fails("cannot check", rows=bad)
+
+    def test_a_byte_that_is_no_text_stops_nothing_and_hides_no_row(self):
+        head, rest = csv_text(ROWS).split("\r\n", 1)
+        late = csv_text([(sha("tarde"), "com.example.tarde", cert(6), "1", "Control")]).split("\r\n", 1)[1]
+        for bad in ('%s,com.example.roto,,1,Roto\udcff\r\n' % sha("roto"), "a,\udcff\r\n", "# \udcff\r\n"):
+            text = "\r\n".join((head, bad + rest)) + late
+            self.passes(rows=text)
+            self.fails("excluded", "1 value", rows=text, values=[*KEPT, sha("tarde")])
+
+    def test_names_are_compared_in_lower_case_as_korin_does(self):
+        app = "Stra\xdfe"
+        spy = dict(SPY, reviewed_names=sorted([*SPY["reviewed_names"], ce.name_hash(app)]))
+        rows = [*ROWS, (sha("calle"), "com.example.calle", "", "1", app)]
+        kw = {"sources": (spy, ESET, CERT), "rows": rows, "values": [*KEPT, sha("calle")]}
+        self.passes(apps=APPS + "STRASSE\n", **kw)
+        self.fails("excluded", "1 value", apps=APPS + "STRA\xdfE\n", **kw)
 
     def test_a_line_is_split_as_korin_does(self):
         for line, fields in (('a, "b,""c""" ,\xa0d\u3000,', ["a", 'b,"c"', "d", ""]), ('a"b,c', ['a"b', "c"]), ("", [""]),
