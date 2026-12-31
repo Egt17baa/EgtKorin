@@ -7,7 +7,9 @@ import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.RiskLevel
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.EntryHashes
+import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
@@ -93,6 +95,9 @@ import java.nio.file.Paths
  *   `analyzer_unavailable`: such a file is put back, once, at the end of the pass, and if the analyzer is still not
  *   there it keeps its HASHED row (the next pass takes it again); it is never stored as «No se pudo analizar». A
  *   known match does not wait for the analyzer: its hash is the verdict, and it is moved.
+ * - **The stalkerware list** goes apart: a match is a risk pointed out, never a reason to move a file, and a row not
+ *   compared with it is not read again for that, but for an archive whose entry hashes are not stored
+ *   ([rematchListed]).
  * - **A read of 0 bytes** is never a result: through the mount an empty file and one
  *   Android hands over empty cannot be told apart, and what the watch heard is in memory only. With a `MODIFY` or a
  *   move known it is the failure row ([readEmptyAfterModify]); else it never replaces a row that knows more
@@ -251,9 +256,11 @@ class FileScanQueue(
             sweeper?.sweep(SweepReason.PASS_START)
             val pass = Pass(readVersion(), readListAt(), ownDirs())
             if (takeUpStored) rematch(pass)
+            if (takeUpStored) rematchListed(pass)
             if (!pass.stopped) scanList(pass, left, onDone)
             if (takeUpStored && !pass.stopped) retryStored(pass)
             if (takeUpStored && !pass.stopped) readStale(pass)
+            if (takeUpStored && !pass.stopped) readUnlisted(pass)
             PassResult(pass.examined, pass.written, pass.found, pass.stopped)
         }
 
@@ -386,10 +393,181 @@ class FileScanQueue(
     suspend fun rematchStored(): Int =
         serial(0) {
             val pass = Pass(readVersion(), readListAt(), ownDirs())
-            rematch(pass)
-            if (!pass.stopped) readStale(pass)
+            alerts.batch {
+                rematch(pass)
+                rematchListed(pass)
+                if (!pass.stopped) readStale(pass)
+                if (!pass.stopped) readUnlisted(pass)
+            }
             pass.written
         }
+
+    // --- The stalkerware list ---
+
+    /** The date of the list that [tried] is about. */
+    private var triedListAt: Long? = null
+
+    /**
+     * Path and hash of the rows that this process has already compared with the list of [triedListAt] as far as they
+     * can be, and that did not become a whole comparison: they are not asked for again at every pass.
+     */
+    private val tried = HashSet<Pair<String, String>>()
+
+    /** Those of the archives read again for that list ([readUnlisted]). */
+    private val readFor = HashSet<Pair<String, String>>()
+
+    /**
+     * The stored hashes not compared with the stalkerware list of now are matched with it, whatever the malware list
+     * is, without reading any file: each row's own, and the entry hashes its analysis stored. One in the list ⇒ a risk
+     * pointed out ([storeListed]): nothing is moved, and nothing else of the row changes. None, once all were looked
+     * up ⇒ stamped, and an older match with this list goes ([withdraw]). An archive whose entries are not stored is
+     * read once ([readUnlisted]). A row whose analysis did not list every entry is compared by its own hash alone, and
+     * stays «not compared». A comparison that did not answer changes nothing: the next pass tries again.
+     */
+    private suspend fun rematchListed(pass: Pass) {
+        val at = engine.stalkerwareListAt() ?: return
+        if (triedListAt != at) {
+            tried.clear()
+            readFor.clear()
+        }
+        triedListAt = at
+        if (!matchListed(pass, at)) safeLog("file scan: stored hashes not matched with the second list, left for later")
+    }
+
+    /** What the list says of one stored row. */
+    private enum class Listed { MATCH, NONE, READ_IT, OWN_ONLY, NO_ANSWER }
+
+    /** [rematchListed] with the list of [at]; false: it stopped answering, and the rest stays as it is. */
+    private suspend fun matchListed(
+        pass: Pass,
+        at: Long,
+    ): Boolean {
+        val rows =
+            results.notComparedWithStalkerware(at).filter { it.key() !in tried && SHA256_HEX.matches(it.sha256!!) }
+        if (rows.isEmpty()) return true
+        val own = listedNow(rows.map { it.sha256!! }, at)
+        val none = mutableListOf<Pair<String, String>>()
+        var answers = own != null
+        for ((row, known) in rows.zip(own.orEmpty())) {
+            currentCoroutineContext().ensureActive()
+            when (if (known) Listed.MATCH else ofEntries(pass, row, at)) {
+                Listed.MATCH -> storeListed(pass, row, at)
+                Listed.NONE -> if (row.findings.sayListed()) withdraw(row, at) else none += row.key()
+                Listed.READ_IT -> askToRead(pass, row)
+                Listed.OWN_ONLY -> tried += row.key()
+                Listed.NO_ANSWER -> answers = false
+            }
+            if (none.size >= STAMPS_AT_ONCE) stampListed(none, at)
+            if (!answers) break
+        }
+        stampListed(none, at)
+        return answers
+    }
+
+    /** [row]'s entries are not known: to be read, unless it was for this list, or nobody could analyse it now. */
+    private fun askToRead(
+        pass: Pass,
+        row: FileScanResultEntity,
+    ) {
+        if (pass.version != null && row.key() !in readFor) pass.unlisted += row.path
+    }
+
+    /** Whether each of [hashes] is in the list of [at]; null: no answer, or that of another list. */
+    private suspend fun listedNow(
+        hashes: List<String>,
+        at: Long,
+    ): List<Boolean>? =
+        engine
+            .stalkerwareMatch(hashes)
+            ?.takeIf { it.listAt == at }
+            ?.known
+            ?.takeIf { it.size == hashes.size }
+
+    /** What the list of [at] says of [row] by its entries; its own hash is not in it. */
+    private suspend fun ofEntries(
+        pass: Pass,
+        row: FileScanResultEntity,
+        at: Long,
+    ): Listed {
+        if (!StalkerwareFileAnswer.readWhole(row)) return Listed.OWN_ONLY
+        val inside = if (row.entries > 0) storedEntries(pass, row) else emptyList()
+        val known = inside?.let { if (it.isEmpty()) emptyList() else listedNow(it, at) }
+        return when {
+            inside == null -> Listed.READ_IT
+            known == null -> Listed.NO_ANSWER
+            known.any { it } -> Listed.MATCH
+            else -> Listed.NONE
+        }
+    }
+
+    private fun FileScanResultEntity.key() = path to sha256!!
+
+    /** [row]'s stored entry hashes, of this pass's analyzer version; null: there are none, and it must be read. */
+    private suspend fun storedEntries(
+        pass: Pass,
+        row: FileScanResultEntity,
+    ): List<String>? = if (row.analyzerVersion == pass.version) kept(row) else null
+
+    /** Stamps [none], compared wholly with the list of [at] and not in it, and empties it. */
+    private suspend fun stampListed(
+        none: MutableList<Pair<String, String>>,
+        at: Long,
+    ) {
+        if (none.isNotEmpty()) results.setStalkerwareListAt(none.toList(), at)
+        none.clear()
+    }
+
+    /** [row] as it is stored now, while it is still about the same bytes. */
+    private suspend fun same(row: FileScanResultEntity): FileScanResultEntity? {
+        val now = results.get(row.path)
+        return now?.takeIf { it.sha256 == row.sha256 }
+    }
+
+    /** The file of [row], or one inside it, is in the list of [at]: a risk, whose alert says nothing of it. */
+    private suspend fun storeListed(
+        pass: Pass,
+        row: FileScanResultEntity,
+        at: Long,
+    ) {
+        val now = same(row) ?: return
+        val finding = FileFinding(AnalyzerCodes.STALKERWARE_LIST_MATCH, null)
+        val listed =
+            now.copy(
+                verdict = if (now.verdict == FileVerdict.KNOWN_MALWARE) now.verdict else FileVerdict.RISK,
+                status = if (now.status == FileStatus.FAILED) FileStatus.PARTIAL else now.status,
+                findings = if (now.findings.sayListed()) now.findings else now.findings + finding,
+                stalkerwareListAtUnix = at,
+            )
+        store(listed, alert = listed.verdict == FileVerdict.RISK, entries = kept(now))
+        if (!now.findings.sayListed()) count(pass, listed)
+    }
+
+    /** [row] was in an older list and none of its hashes is in that of [at]: only what that list said goes. */
+    private suspend fun withdraw(
+        row: FileScanResultEntity,
+        at: Long,
+    ) {
+        val now = same(row) ?: return
+        val left = now.findings.filterNot(::isListed)
+        val risk = now.verdict == FileVerdict.RISK
+        val verdict = if (risk && left.isEmpty()) FileVerdict.NO_MATCH else now.verdict
+        val clean = now.copy(verdict = verdict, findings = left, stalkerwareListAtUnix = at)
+        store(clean, alert = risk, entries = kept(now))
+    }
+
+    /**
+     * The archives that [rematchListed] could not compare without their entries, read as [readStale] does and with its
+     * same waits; but each once at most while the app runs, for each list, whatever that read leaves.
+     */
+    private suspend fun readUnlisted(pass: Pass) {
+        for (path in pass.unlisted) {
+            currentCoroutineContext().ensureActive()
+            if (stopForDeaths(pass) || pass.analyzerAway || offersWaiting()) return
+            val row = results.get(path)?.takeIf { it.sha256 != null && it.stalkerwareListAtUnix != triedListAt }
+            if (row == null || !readFor.add(row.key())) continue
+            rescan(pass, path, row)
+        }
+    }
 
     /**
      * The stored hashes not compared with the list of now (`hashesListAtUnix`) are matched with it, without reading
@@ -623,6 +801,9 @@ class FileScanQueue(
          * match could not run): never stamped, read by [readStale] (route S).
          */
         val stale = mutableListOf<String>()
+
+        /** Archives to read because of the stalkerware list ([readUnlisted]): their analysis is never «unchanged». */
+        val unlisted = LinkedHashSet<String>()
 
         /** Path and hash of the rows compared with the new list and not stamped yet ([stampCompared]). */
         val compared = mutableListOf<Pair<String, String>>()
@@ -959,7 +1140,8 @@ class FileScanQueue(
         val another = FileIdentities.anotherFile(previous, file.identity)
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
         val stored = previous?.takeUnless { another }
-        if (stored != null && !emulated(path) && sameContent(pass, stored, hash)) return Outcome.UNCHANGED
+        val unchanged = stored != null && !emulated(path) && sameContent(pass, stored, hash)
+        if (unchanged && path !in pass.unlisted) return Outcome.UNCHANGED
         val newContent = FileScanRules.newContent(previous, hash.sha256, another)
         // Read before step 1 drops them: a final row kept as it was ([keepFinal]) stores its own list again.
         val previousEntries = carried ?: entriesKept(path, previous, hash.sha256)
@@ -1058,6 +1240,7 @@ class FileScanQueue(
             status = decision.status,
             findings = decision.findings,
             issues = decision.issues,
+            stalkerwareListAtUnix = outcome.stalkerware?.stamp,
             entries = outcome.analysis?.entries?.size ?: 0,
             scannedAtMs = clock(),
             apkRisk = outcome.apkRisk?.level?.name,
@@ -1289,11 +1472,12 @@ class FileScanQueue(
             // Emulator fault point (debug only): the verdict is stored and its alert not yet told; the startup
             // sweep must post it when the app comes back (Plan 5b Task 27).
             if (alert) TestHooks.point("after-file-verdict-write")
-            val merited = FileAlertKind.of(marked)?.name
+            val merited = FileAlertKind.of(marked)
+            val told = merited?.let { FileAlertKind.told(marked.alertedKind, it) } ?: (marked.alertedKind == null)
             val repost = newContent && merited != null
-            if (alert && (merited != marked.alertedKind || repost)) {
+            if (alert && (!told || repost)) {
                 when (tell { alerts.publish(marked, null) }) {
-                    Published.POSTED -> if (merited != null) results.setAlerted(marked.path, merited)
+                    Published.POSTED -> if (merited != null) results.setAlerted(marked.path, merited.name)
                     Published.RETIRED -> if (merited == null) results.setAlerted(marked.path, null)
                     Published.NOT_PERMITTED, Published.NOTHING -> Unit
                 }
@@ -1460,6 +1644,7 @@ class FileScanQueue(
         /** How old a row to retry must be before a pass takes it up on its own. */
         private const val RETRY_AFTER_MS = 60_000L
         private const val UNKNOWN = -1L
+        private val SHA256_HEX = Regex("[0-9a-f]{64}")
         private const val ANALYZER_DIED = "analyzer_died"
         private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
         private const val INVALID_REPLY = "invalid_reply"
@@ -1522,33 +1707,67 @@ internal object FileScanRules {
      * any known match: its move, its failed moves counted, its `moveFailure` and mark), and a final row reads PARTIAL.
      * A list asked that does not know the hash withdrew it: not carried. The alert mark is the stored one
      * ([FileScanQueue] `store`). Nothing here makes a row more positive: it only adds bad news and lowers COMPLETE.
+     *
+     * A match with the stalkerware list is that list's word, and goes apart from the other findings: it stays, with
+     * the date of its list, while [row] was not wholly compared with one not older ([keepsListed]), whatever its
+     * status; a row that was withdraws it.
      */
     fun carried(
         previous: FileScanResultEntity?,
         row: FileScanResultEntity,
     ): FileScanResultEntity {
         val sha = row.sha256
-        val same = previous?.takeIf { sha != null && sha.equals(it.sha256, ignoreCase = true) }
-        val risk = same != null && carriesRisk(same, row)
-        val match = same != null && keepsMatch(same, row)
-        if (same == null || (!risk && !match)) return row
-        val apk = if (risk && apkRank(same.apkRisk) > apkRank(row.apkRisk)) same else row
-        val known = match || row.verdict == FileVerdict.KNOWN_MALWARE
-        return row.copy(
-            verdict = if (known) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
-            status = if (row.status == FileStatus.HASHED) row.status else FileStatus.PARTIAL,
-            findings = if (risk) (row.findings + same.findings).distinct() else row.findings,
-            apkRisk = apk.apkRisk,
-            apkReasons = apk.apkReasons,
-            apkTrackers = apk.apkTrackers,
-        )
+        val same = previous?.takeIf { sha != null && sha.equals(it.sha256, ignoreCase = true) } ?: return row
+        val risk = carriesRisk(same, row)
+        val match = keepsMatch(same, row)
+        val rest =
+            if (risk || match) {
+                val apk = if (risk && apkRank(same.apkRisk) > apkRank(row.apkRisk)) same else row
+                val known = match || row.verdict == FileVerdict.KNOWN_MALWARE
+                row.copy(
+                    verdict = if (known) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
+                    status = if (row.status == FileStatus.HASHED) row.status else FileStatus.PARTIAL,
+                    findings =
+                        if (risk) (row.findings + same.findings.filterNot(::isListed)).distinct() else row.findings,
+                    apkRisk = apk.apkRisk,
+                    apkReasons = apk.apkReasons,
+                    apkTrackers = apk.apkTrackers,
+                )
+            } else {
+                row
+            }
+        return if (keepsListed(same, row)) withListed(rest, same) else rest
     }
 
-    /** [row] is not COMPLETE and [same] (the same content) holds a risk: its verdict or findings. */
+    /** [row] with what the stalkerware list said of [same], the same content: its findings, and its list's date. */
+    private fun withListed(
+        row: FileScanResultEntity,
+        same: FileScanResultEntity,
+    ) = row.copy(
+        verdict = if (row.verdict == FileVerdict.KNOWN_MALWARE) row.verdict else FileVerdict.RISK,
+        status = if (row.status == FileStatus.FAILED) FileStatus.PARTIAL else row.status,
+        findings = (row.findings + same.findings.filter(::isListed)).distinct(),
+        stalkerwareListAtUnix = same.stalkerwareListAtUnix,
+    )
+
+    /** [row] is not COMPLETE and [same] (the same content) holds a risk of its own: its verdict or findings. */
     private fun carriesRisk(
         same: FileScanResultEntity,
         row: FileScanResultEntity,
-    ): Boolean = row.status != FileStatus.COMPLETE && (same.verdict == FileVerdict.RISK || same.findings.isNotEmpty())
+    ): Boolean {
+        val rules = same.findings.any { !isListed(it) } || (same.verdict == FileVerdict.RISK && same.findings.isEmpty())
+        return row.status != FileStatus.COMPLETE && rules
+    }
+
+    /** [same] (the same content) is in the stalkerware list, and [row] was not compared with one as new. */
+    private fun keepsListed(
+        same: FileScanResultEntity,
+        row: FileScanResultEntity,
+    ): Boolean {
+        val asked = row.stalkerwareListAtUnix
+        val answered = asked != null && asked >= (same.stalkerwareListAtUnix ?: asked)
+        return same.findings.sayListed() && !answered
+    }
 
     /** [same] (the same content) is a known match that [row] is not, and [row]'s hash step asked no list. */
     private fun keepsMatch(

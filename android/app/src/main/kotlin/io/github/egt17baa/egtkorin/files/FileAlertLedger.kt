@@ -45,7 +45,7 @@ class FileAlertLedger(
         // runs at every pass, and most rows (no match, already posted) ask for nothing.
         val files =
             results.all().mapNotNull { row ->
-                actionOf(row)?.let { LedgerEntry(remember(row), it, quietGroup = it == RISK) }
+                actionOf(row)?.let { LedgerEntry(remember(row), it, quietGroup = it in RISKS) }
             }
         val held =
             heldRows().mapNotNull { q ->
@@ -166,7 +166,7 @@ class FileAlertLedger(
 
     private companion object {
         const val QUARANTINE = "q:"
-        val RISK = AlertAction.Post(FileAlertKind.RISK.name)
+        val RISKS = FileAlertKind.entries.filter { it.isRisk }.map { AlertAction.Post(it.name) }
 
         /** Post what is merited and not stored as posted; retire a stored mark no longer merited; else nothing. */
         fun action(
@@ -174,7 +174,7 @@ class FileAlertLedger(
             marked: String?,
         ): AlertAction? =
             when {
-                merits != null && merits.name != marked -> AlertAction.Post(merits.name)
+                merits != null && !FileAlertKind.told(marked, merits) -> AlertAction.Post(merits.name)
                 merits == null && marked != null -> AlertAction.Retire
                 else -> null
             }

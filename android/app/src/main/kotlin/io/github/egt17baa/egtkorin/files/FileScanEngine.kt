@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.apps.Risk
 import io.github.egt17baa.egtkorin.apps.RiskScorer
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.apps.sha256SelfCheck
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
@@ -59,6 +60,8 @@ data class FileScanOutcome(
     val analyzerFailure: String?,
     val knownEntries: List<String>,
     val apkRisk: Risk?,
+    /** The comparison with the stalkerware list, in the app's process too; null: not compared. */
+    val stalkerware: StalkerwareFileAnswer? = null,
 )
 
 /**
@@ -100,8 +103,20 @@ interface FileScanEngine {
      */
     suspend fun knownHashes(sha256s: List<String>): List<Boolean>?
 
-    /** Lets the engine's scan context (and its hash list) go: the queue calls it when it goes idle. */
+    /** Lets the engine's scan contexts (and their hash lists) go: the queue calls it when it goes idle. */
     fun releaseContext() = Unit
+
+    /** The date of the stalkerware list installed now; null: none, or it cannot be read. */
+    fun stalkerwareListAt(): Long? = null
+
+    /**
+     * The stored SHA-256s [sha256s] matched with that list, as [knownHashes] does with the other one. Null when they
+     * were not compared: never «not in it».
+     */
+    suspend fun stalkerwareMatch(sha256s: List<String>): StalkerwareMatcher.Answer? = null
+
+    /** Lets only the stalkerware list go: for who calls no [releaseContext]. */
+    fun releaseStalkerware() = Unit
 }
 
 /** How files are opened and read: a seam, so that the engine is tested on the JVM, where `Os` has no `fstat`. */
@@ -139,7 +154,8 @@ internal class AndroidFileOpening : FileOpening {
  *   the app reads no structure outside the isolated process. The reply is validated by `nativeParseAnalysis(…,
  *   "file")` and read strictly; a tracker id the app's signatures do not have is `invalid_reply`; the entries' hashes
  *   are matched with `nativeMatchHashes` on the same context (not without a list). Over 256 MiB the analyzer is not
- *   called: `structure_too_large`, as the analyzer itself would answer.
+ *   called: `structure_too_large`, as the analyzer itself would answer. However it ends, the hashes it has are then
+ *   compared with the stalkerware list by the process's one [stalkerware] matcher, never with this engine's lock held.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // The steps, each named; the plan's collaborators and two seams.
 class NativeFileScanEngine internal constructor(
@@ -151,6 +167,7 @@ class NativeFileScanEngine internal constructor(
     private val opening: FileOpening,
     private val structureCap: Long,
     private val asking: (() -> Long) -> Long = { open -> open() },
+    private val stalkerware: StalkerwareMatcher? = null,
 ) : FileScanEngine {
     constructor(
         native: KorinNativeApi,
@@ -159,7 +176,18 @@ class NativeFileScanEngine internal constructor(
         analyzer: Analyzer,
         trackerIds: () -> Set<String>,
         asking: (() -> Long) -> Long = { open -> open() },
-    ) : this(native, trackersJson, hashesPath, analyzer, trackerIds, AndroidFileOpening(), STRUCTURE_CAP, asking)
+        stalkerware: StalkerwareMatcher? = null,
+    ) : this(
+        native,
+        trackersJson,
+        hashesPath,
+        analyzer,
+        trackerIds,
+        AndroidFileOpening(),
+        STRUCTURE_CAP,
+        asking,
+        stalkerware,
+    )
 
     // --- Opening ---
 
@@ -285,19 +313,46 @@ class NativeFileScanEngine internal constructor(
     override suspend fun analyze(
         file: OpenedFile,
         hash: FileHash,
-    ): FileScanOutcome =
-        withContext(Dispatchers.IO) {
-            val size = file.identity?.size ?: hash.sha256?.let { hash.size }
-            if (size != null && size > structureCap) {
-                return@withContext FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null)
-            }
-            val context = acquire() ?: return@withContext failed(hash, ENGINE_UNAVAILABLE)
-            try {
-                analyzeWith(context, file, hash)
-            } finally {
-                release(context)
-            }
+    ): FileScanOutcome = withContext(Dispatchers.IO) { compared(analyzed(file, hash)) }
+
+    @Suppress("ReturnCount") // Too large, no context, or analysed.
+    private suspend fun analyzed(
+        file: OpenedFile,
+        hash: FileHash,
+    ): FileScanOutcome {
+        val size = file.identity?.size ?: hash.sha256?.let { hash.size }
+        if (size != null && size > structureCap) return FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null)
+        val context = acquire() ?: return failed(hash, ENGINE_UNAVAILABLE)
+        return try {
+            analyzeWith(context, file, hash)
+        } finally {
+            release(context)
         }
+    }
+
+    /** [scan] with what the stalkerware list says of its hashes; a read of 0 bytes has nothing to compare. */
+    private suspend fun compared(scan: FileScanOutcome): FileScanOutcome {
+        val own = scan.hash.sha256?.takeIf { scan.hash.size > 0 }
+        val entries = scan.analysis?.entries.orEmpty()
+        val hashes = listOfNotNull(own) + entries.map { it.second }
+        val answer = stalkerware?.match(hashes) ?: return scan
+        val inside = answer.known.takeLast(entries.size)
+        val listed = entries.filterIndexed { i, _ -> inside[i] }.map { it.first }
+        val whole = own != null && StalkerwareFileAnswer.readWhole(scan)
+        val said = StalkerwareFileAnswer(answer.listAt, own != null && answer.known.first(), listed, whole)
+        return scan.copy(stalkerware = said)
+    }
+
+    override fun stalkerwareListAt(): Long? = stalkerware?.installedAt()
+
+    override suspend fun stalkerwareMatch(sha256s: List<String>): StalkerwareMatcher.Answer? {
+        val second = stalkerware ?: return null
+        return second.match(sha256s)
+    }
+
+    override fun releaseStalkerware() {
+        stalkerware?.release()
+    }
 
     @Suppress("ReturnCount") // One early exit per analyzer outcome that is not a valid reply.
     private suspend fun analyzeWith(
@@ -512,6 +567,7 @@ class NativeFileScanEngine internal constructor(
      */
     override fun releaseContext() {
         synchronized(contextLock) { current?.let(::retireLocked) }
+        releaseStalkerware()
         // The isolated analyzer goes too, unless a call (of the app queue, which shares it) is in progress.
         analyzer.releaseIfIdle()
     }

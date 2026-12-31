@@ -11,7 +11,9 @@ import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.MoveAnswer
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.WhileVisible
@@ -67,6 +69,15 @@ data class PickedResultState(
      * another batch begins: a clock that goes back takes no doubt away.
      */
     val listsOld: Boolean = false,
+    /**
+     * Whether the list that this batch began with came out whole; not known if another one was installed before it
+     * ended.
+     */
+    val batchListWhole: ListWhole = ListWhole.NOT_KNOWN,
+    /** The stalkerware list installed now: what the files' comparison with it is worth, and its sources. */
+    val stalkerwareSources: HashSources = HashSources(),
+    /** The clock, as [aged] last asked it in this batch, never going back; 0: not asked, and no list is of now. */
+    val nowMs: Long = 0,
 ) {
     /**
      * The date of the list that the cards name: only if the same one was installed when the batch began and when it
@@ -74,13 +85,19 @@ data class PickedResultState(
      */
     val listShownAt: Long? get() = batchListAt?.takeIf { it == batchListEndAt }
 
+    /** [batchListWhole], but not known either as soon as another list is installed while the batch still runs. */
+    val listWhole: ListWhole
+        get() = if (scanning && hashKnown.listAt != batchListAt) ListWhole.NOT_KNOWN else batchListWhole
+
     /**
      * [listsOld] asked at [nowMs]; if the list changed in the middle of the batch, the older one judges. Nothing is
      * judged before the batch's first result.
      */
     internal fun aged(nowMs: Long): PickedResultState {
         val at = batchListAt?.let { minOf(it, batchListEndAt ?: it) }
-        return if (results.isEmpty() || listsOld || !ListsAge.isStale(at, nowMs)) this else copy(listsOld = true)
+        val now = maxOf(this.nowMs, nowMs)
+        val old = listsOld || (results.isNotEmpty() && ListsAge.isStale(at, nowMs))
+        return if (old == listsOld && now == this.nowMs) this else copy(listsOld = old, nowMs = now)
     }
 
     /** The messages of [saidLate], by their files' names. */
@@ -128,6 +145,8 @@ class PickedResultActions(
     val onBack: () -> Unit = {},
     val onDismissLate: (MoveMessage) -> Unit = {},
     val onSeen: (MoveMessage) -> Unit = {},
+    /** Who to call, from the warning before moving a file of the stalkerware list. */
+    val onContacts: () -> Unit = {},
 )
 
 /**
@@ -136,7 +155,7 @@ class PickedResultActions(
  * card is only ever shown with the batch that it is of, and the answer of a move with its card or, once that is gone,
  * apart and by its file's name.
  */
-@Suppress("TooManyFunctions") // One small entry per thing the screen asks for.
+@Suppress("TooManyFunctions", "LongParameterList") // One small entry per thing the screen asks for, or reads.
 class PickedResultViewModel(
     private val scans: PickedScans,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -147,6 +166,10 @@ class PickedResultViewModel(
     private val held: HeldFiles = HeldFiles.ALWAYS,
     /** Wall clock (ms) for the age of the list that the batch was compared with. */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether the installed hash list came out whole. */
+    private val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
+    /** The installed stalkerware list and its sources. */
+    stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
@@ -164,6 +187,11 @@ class PickedResultViewModel(
                     log("picked: hash list sources unreadable", e)
                     emit(HashSources())
                 }.collect { known -> mutableState.update { it.copy(hashKnown = known) } }
+        }
+        scope.launch {
+            stalkerwareSources
+                .unknownWhileFailing(log, "stalkerware list")
+                .collect { s -> mutableState.update { it.copy(stalkerwareSources = s ?: HashSources()) } }
         }
     }
 
@@ -192,6 +220,7 @@ class PickedResultViewModel(
                         scanning = true,
                         total = total,
                         hashKnown = it.hashKnown,
+                        stalkerwareSources = it.stalkerwareSources,
                         saidLate =
                             it.said.entries
                                 .fold(it) { all, (uri, message) -> all.sayingLate(it.fileOf(uri), message) }
@@ -203,7 +232,8 @@ class PickedResultViewModel(
                 // Like the scan queue's list date, read before any hash is compared (M-4): the generation the batch's
                 // matches are made with, unless a list is installed meanwhile (then it differs, and no source shows).
                 val at = batchListAt()
-                updateBatch(mine) { it.copy(batchListAt = at) }
+                val whole = batchListWhole()
+                updateBatch(mine) { it.copy(batchListAt = at, batchListWhole = whole) }
                 val analysed =
                     try {
                         scans.scan(uris.filter(accept), mine)
@@ -216,7 +246,15 @@ class PickedResultViewModel(
                         0
                     }
                 val end = batchListAt()
-                updateBatch(mine) { it.copy(scanning = false, analysed = analysed, batchListEndAt = end) }
+                val same = end == at && batchListWhole() == whole
+                updateBatch(mine) {
+                    it.copy(
+                        scanning = false,
+                        analysed = analysed,
+                        batchListEndAt = end,
+                        batchListWhole = if (same) whole else ListWhole.NOT_KNOWN,
+                    )
+                }
             }
     }
 
@@ -294,6 +332,17 @@ class PickedResultViewModel(
             null
         }
 
+    @Suppress("TooGenericExceptionCaught") // Unread, it is not known.
+    private suspend fun batchListWhole(): ListWhole =
+        try {
+            hashListWhole.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("picked: whether the hash list is whole unreadable", e)
+            ListWhole.NOT_KNOWN
+        }
+
     fun dismissMessage(uri: Uri) {
         state.value.said[uri]?.let(::seen)
         mutableState.update { it.copy(said = it.said - uri) }
@@ -313,11 +362,20 @@ class PickedResultViewModel(
             scans: () -> PickedScans,
             hashSources: () -> Flow<HashSources>,
             held: () -> HeldFiles,
+            hashListWhole: () -> Flow<ListWhole>,
+            stalkerwareSources: () -> Flow<HashSources>,
             clock: () -> Long = System::currentTimeMillis,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
-                    PickedResultViewModel(scans(), hashSources = hashSources(), held = held(), clock = clock)
+                    PickedResultViewModel(
+                        scans(),
+                        hashSources = hashSources(),
+                        held = held(),
+                        clock = clock,
+                        hashListWhole = hashListWhole(),
+                        stalkerwareSources = stalkerwareSources(),
+                    )
                 }
             }
     }

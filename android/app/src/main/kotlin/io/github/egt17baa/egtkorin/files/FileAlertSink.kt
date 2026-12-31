@@ -21,18 +21,37 @@ enum class FileAlertKind {
 
     /** A risk (rules or an APK of high risk): never moved on its own. */
     RISK,
+
+    /** In the stalkerware list, whatever other risks it has: never moved on its own, and its alert does not say it. */
+    STALKERWARE_LIST,
     ;
+
+    /** Of a file that stays where it is: grouped, and only the first of a pass sounds. */
+    val isRisk: Boolean get() = this == RISK || this == STALKERWARE_LIST
+
+    /** What a posted alert carries of its kind, which others may read: never which list a file is in. */
+    val token: String get() = if (this == STALKERWARE_LIST) RISK.name else name
 
     companion object {
         /**
-         * What a file row merits: [NOT_MOVED] for a known match with a `moveFailure`, [RISK] for a risk, else null. A
+         * Whether the mark [told] stands for [merits] too: the same kind, or a risk left of a file already alerted for
+         * the list. Nobody is told again of a lesser thing of the same file.
+         */
+        fun told(
+            told: String?,
+            merits: FileAlertKind,
+        ): Boolean = told == merits.name || (merits == RISK && told == STALKERWARE_LIST.name)
+
+        /**
+         * What a file row merits: [NOT_MOVED] for a known match with a `moveFailure`, [RISK] or
+         * [STALKERWARE_LIST] for a risk, else null. A
          * known match without a `moveFailure` merits nothing yet: its move is pending (a pass moves it and the alert
          * goes with the quarantine row) or the user restored it (never alerted again).
          */
         fun of(row: FileScanResultEntity): FileAlertKind? =
             when (row.verdict) {
                 FileVerdict.KNOWN_MALWARE -> if (row.moveFailure != null) NOT_MOVED else null
-                FileVerdict.RISK -> RISK
+                FileVerdict.RISK -> if (row.findings.sayListed()) STALKERWARE_LIST else RISK
                 FileVerdict.NO_MATCH, FileVerdict.UNSCANNED -> null
             }
 

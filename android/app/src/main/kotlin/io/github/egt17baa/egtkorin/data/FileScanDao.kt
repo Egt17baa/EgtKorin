@@ -73,6 +73,31 @@ interface FileScanDao {
         at: Long,
     ) = compared.forEach { (path, sha256) -> setHashesListAt(path, sha256, at) }
 
+    /**
+     * The rows with a hash not compared with the stalkerware list of [at], or not wholly ([notComparedWith], of the
+     * other list).
+     */
+    @Query(
+        "SELECT * FROM file_scan_results WHERE sha256 IS NOT NULL " +
+            "AND (stalkerwareListAtUnix IS NULL OR stalkerwareListAtUnix != :at)",
+    )
+    suspend fun notComparedWithStalkerware(at: Long): List<FileScanResultEntity>
+
+    /** As [setHashesListAt], of the stalkerware list. */
+    @Query("UPDATE file_scan_results SET stalkerwareListAtUnix = :at WHERE path = :path AND sha256 = :sha256")
+    suspend fun setStalkerwareListAt(
+        path: String,
+        sha256: String,
+        at: Long,
+    )
+
+    /** [setStalkerwareListAt] for each path and hash of [compared], in one write to the disk. */
+    @Transaction
+    suspend fun setStalkerwareListAt(
+        compared: List<Pair<String, String>>,
+        at: Long,
+    ) = compared.forEach { (path, sha256) -> setStalkerwareListAt(path, sha256, at) }
+
     /** Inserts or replaces the row of [r]'s path. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(r: FileScanResultEntity)

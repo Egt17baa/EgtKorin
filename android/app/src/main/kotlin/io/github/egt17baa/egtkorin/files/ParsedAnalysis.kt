@@ -58,7 +58,6 @@ internal object FileReplyJson {
     private val FORMATS =
         setOf("zip", "apk", "officeopenxml", "pdf", "elf", "pe", "rar", "sevenzip", "gzip", "tar", "ole2", "other")
     private val SHA256_HEX = Regex("[0-9a-f]{64}")
-    private const val APP_FINDING = "apk_high_risk"
     private const val APK_FORMAT = "apk"
     private val UNKNOWN_LAUNCHER_ISSUES = setOf("launcher_unknown", "manifest")
 
@@ -82,7 +81,7 @@ internal object FileReplyJson {
     private fun finding(value: Any?): FileFinding {
         val map = obj(value, FINDING_KEYS, "finding")
         val code = map["code"] as? String ?: throw JsonException("finding code")
-        ensure(code in AnalyzerCodes.FINDINGS && code != APP_FINDING, "finding code")
+        ensure(code in AnalyzerCodes.FINDINGS && code !in AnalyzerCodes.APP_FINDINGS, "finding code")
         val path = map["path"] as? String ?: throw JsonException("finding path")
         return FileFinding(code, path.ifEmpty { null })
     }

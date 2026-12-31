@@ -3777,8 +3777,8 @@ es la copia en Rust de las filas cuyo origen es el analizador (`scan::file` y la
 orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_scan.rs`,
 `issue_codes_match_formats_table`) compara las dos. `AnalyzerCodes` (Kotlin, `core/AnalyzerCodes.kt`)
 es la copia de la app de **esta tabla entera** (`ISSUES`, todos los códigos en este orden; `APP_QUEUE`,
-los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk`,
-que añade la app); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
+los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk` y
+`stalkerware_list_match`, que añade la app: `APP_FINDINGS`); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
 de textos exige un texto por código. Los `probe_*` del gancho de prueba no están aquí: solo existen con
 `test-hooks`.
 
@@ -3817,7 +3817,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 #### Códigos de hallazgos
 
 `FINDING_CODES` (Rust) y `FindingCode::code` son la copia de las filas de origen `scan::file`, en este
-orden; `apk_high_risk` lo añade la app y nunca llega en una respuesta. `AnalyzerCodes.FINDINGS` (Kotlin)
+orden; `apk_high_risk` y `stalkerware_list_match` los añade la app: una respuesta que traiga uno no vale. `AnalyzerCodes.FINDINGS` (Kotlin)
 es la tabla entera.
 
 | Código | Origen | Significado |
@@ -3829,6 +3829,7 @@ es la tabla entera.
 | `double_extension` | `scan::file` | Un nombre de entrada con doble extensión engañosa. |
 | `misleading_name` | `scan::file` | Un nombre de entrada con caracteres de control de dirección. |
 | `apk_high_risk` | app (Tarea 14) | Un APK con riesgo alto según `RiskScorer.scoreApkFile`, que puntúa solo los datos conocidos: un `launcher` desconocido no cuenta ni como «oculta» ni como «no oculta» (`Risk.unknown`); su `launcher_unknown` deja el resultado parcial. |
+| `stalkerware_list_match` | app | El hash del archivo (ruta nula) o el de una entrada (su ruta) está en la lista `stalkerware`. Es un riesgo que se señala: nunca una coincidencia de malware, y por él no se mueve nada. |
 
 **Ganchos de prueba** (función de cargo `test-hooks`; solo la `.so` de la APK de depuración, como
 `heap-stats`; `release.yml` comprueba que el motor de release no la tiene y `core.yml` que nada más

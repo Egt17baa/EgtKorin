@@ -10,6 +10,12 @@ package io.github.egt17baa.egtkorin.core
  * reply ([KorinNativeApi.nativeParseAnalysis]); the app never invents another.
  */
 object AnalyzerCodes {
+    /** An APK of high risk, by the app's own scorer. */
+    const val APK_HIGH_RISK = "apk_high_risk"
+
+    /** The file, or one inside it, is in the stalkerware list: a risk pointed out, for which nothing is ever moved. */
+    const val STALKERWARE_LIST_MATCH = "stalkerware_list_match"
+
     /** Why a file's analysis is incomplete: the whole table, in its order. */
     val ISSUES: Set<String> =
         linkedSetOf(
@@ -53,8 +59,12 @@ object AnalyzerCodes {
             "pdf_javascript",
             "double_extension",
             "misleading_name",
-            "apk_high_risk",
+            APK_HIGH_RISK,
+            STALKERWARE_LIST_MATCH,
         )
+
+    /** The [FINDINGS] that only the app adds: a reply that brings one is refused. */
+    val APP_FINDINGS: Set<String> = setOf(APK_HIGH_RISK, STALKERWARE_LIST_MATCH)
 
     /** The [ISSUES] that never come in a reply: the hash step's (`nativeHashFd`) and the app queue's. */
     val APP_QUEUE: Set<String> =

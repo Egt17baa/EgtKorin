@@ -5,6 +5,9 @@ package io.github.egt17baa.egtkorin.files
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.apps.NativeScan
+import io.github.egt17baa.egtkorin.apps.ScanSession
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.core.ENGINE_ANALYZER_VERSION
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
@@ -218,6 +221,7 @@ class FileScanEngineTest {
         hashes: String? = "/lists/hashes.khs",
         trackers: Set<String> = setOf("ads"),
         cap: Long = 1024,
+        second: StalkerwareMatcher? = null,
     ): NativeFileScanEngine {
         val open =
             identityOverride?.let { override ->
@@ -233,6 +237,7 @@ class FileScanEngineTest {
             trackerIds = { trackers },
             opening = open,
             structureCap = cap,
+            stalkerware = second,
         )
     }
 
@@ -436,6 +441,101 @@ class FileScanEngineTest {
         assertEquals("invalid_reply", scanPath(engine(), file("a", "x".toByteArray())).analyzerFailure)
         answer = reply(findings = """[{"code":"apk_high_risk","path":""}]""")
         assertEquals("invalid_reply", scanPath(engine(), file("b", "x".toByteArray())).analyzerFailure)
+    }
+
+    @Test
+    fun a_reply_with_this_code_is_refused() {
+        answer = reply(findings = """[{"code":"stalkerware_list_match","path":""}]""")
+        val out = scanPath(engine(), file("a", "x".toByteArray()))
+        assertEquals("invalid_reply", out.analyzerFailure)
+        assertTrue(FileVerdicts.decide(out).findings.isEmpty())
+    }
+
+    // --- The stalkerware list ---
+
+    private val listed = mutableSetOf<String>()
+    private var secondFails = false
+
+    /** The app's one matcher, over a session of the test. */
+    private fun second() =
+        StalkerwareMatcher({
+            object : ScanSession {
+                override fun hash(
+                    paths: List<String>,
+                    budgetMs: Long,
+                ): NativeScan = error("not used")
+
+                override fun match(hashes: List<ByteArray>): BooleanArray {
+                    if (secondFails) throw IOException("no answer")
+                    return BooleanArray(hashes.size) { i -> hashes[i].joinToString("") { "%02x".format(it) } in listed }
+                }
+
+                override fun close() {
+                    secondCloses++
+                }
+            }
+        }) { 5L }
+
+    private var secondCloses = 0
+
+    @Test
+    fun the_file_and_its_entries_are_compared_with_the_second_list() {
+        val f = file("a.zip", "PK".toByteArray())
+        val inner = "cd".repeat(32)
+        answer = reply(format = "zip", entries = """[{"path":"x","sha256":"$inner"},{"path":"y","sha256":"$OTHER"}]""")
+        listed += listOf(sha("PK".toByteArray()), inner)
+        val out = scanPath(engine(second = second()), f)
+        assertEquals(StalkerwareFileAnswer(5, own = true, entries = listOf("x"), whole = true), out.stalkerware)
+        val d = FileVerdicts.decide(out)
+        assertEquals(FileVerdict.RISK, d.verdict)
+        assertEquals(FileStatus.COMPLETE, d.status)
+        assertEquals(listOf(null, "x").map { FileFinding("stalkerware_list_match", it) }, d.findings)
+
+        knownHashes += sha("PK".toByteArray())
+        assertEquals(FileVerdict.KNOWN_MALWARE, FileVerdicts.decide(scanPath(engine(second = second()), f)).verdict)
+    }
+
+    /** Whatever the analysis could not do, what is known of the hash is said; and only a whole one denies. */
+    @Test
+    fun an_analysis_cut_or_failed_still_compares_the_hash_and_is_not_whole() {
+        val f = file("a.zip", ByteArray(20) { 1 })
+        val cut = reply(format = "zip", issues = """["entries"]""")
+        val cases = listOf(cut to 1024L, AnalyzerOutcome.Died to 1024L, reply() to 10L)
+        for ((analyzed, cap) in cases) {
+            answer = analyzed
+            listed.clear()
+            val none = scanPath(engine(cap = cap, second = second()), f).stalkerware
+            assertEquals(StalkerwareFileAnswer(5, own = false, entries = emptyList(), whole = false), none)
+            assertNull("only a match says something", none?.stamp)
+            listed += sha(f.readBytes())
+            val out = scanPath(engine(cap = cap, second = second()), f)
+            assertEquals(5L, out.stalkerware?.stamp)
+            assertEquals(FileVerdict.RISK, FileVerdicts.decide(out).verdict)
+            assertEquals(FileStatus.PARTIAL, FileVerdicts.decide(out).status)
+        }
+    }
+
+    /** That there is no malware list, or that a format is only hashed, takes nothing from this comparison. */
+    @Test
+    fun a_missing_malware_list_does_not_stop_this_one() {
+        answer = reply(issues = """["hash_only_format"]""")
+        val out = scanPath(engine(hashes = null, second = second()), file("a.rar", "x".toByteArray()))
+        assertEquals(5L, out.stalkerware?.stamp)
+        secondFails = true
+        val failed = scanPath(engine(second = second()), file("b.rar", "x".toByteArray()))
+        assertNull("no answer: not compared", failed.stalkerware)
+        assertEquals(FileVerdict.NO_MATCH, FileVerdicts.decide(failed).verdict)
+        val empty = scanPath(engine(second = second().also { secondFails = false }), file("c", ByteArray(0)))
+        assertNull("nothing was read", empty.stalkerware)
+    }
+
+    @Test
+    fun the_context_of_the_second_list_goes_when_the_engine_is_let_go() {
+        val e = engine(second = second())
+        scanPath(e, file("a", "x".toByteArray()))
+        assertEquals(0, secondCloses)
+        e.releaseContext()
+        assertEquals(1, secondCloses)
     }
 
     @Test
@@ -686,5 +786,6 @@ class FileScanEngineTest {
     private companion object {
         /** The engine's display-name bound, in UTF-16 units (engine lane, item 20). */
         const val NAME_BOUND = 4_096
+        val OTHER = "ef".repeat(32)
     }
 }

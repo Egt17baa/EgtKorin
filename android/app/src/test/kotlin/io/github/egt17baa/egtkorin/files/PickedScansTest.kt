@@ -105,6 +105,11 @@ class PickedScansTest {
     // --- A fake engine: it only ever sees the private copy; known hashes and findings are set per test ---
 
     private val known = mutableSetOf<String>()
+
+    /** The stalkerware list, and how often it was let go. */
+    private val listed = mutableSetOf<String>()
+    private var secondListAt: Long? = null
+    private val released = AtomicInteger()
     private var findings = emptyList<FileFinding>()
     private val scanning = AtomicInteger()
     private val mostScanning = AtomicInteger()
@@ -140,7 +145,12 @@ class PickedScansTest {
                     null,
                     emptyList(),
                     null,
+                    secondListAt?.let { StalkerwareFileAnswer(it, hash.sha256 in listed, emptyList(), whole = true) },
                 )
+            }
+
+            override fun releaseStalkerware() {
+                released.incrementAndGet()
             }
 
             override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
@@ -225,6 +235,25 @@ class PickedScansTest {
             assertTrue("nothing deleted", calls.deletes.isEmpty())
             assertTrue("the private copy is gone", staging.listFiles().orEmpty().isEmpty())
             assertEquals("its room is free again", 0L, gate.inFlightBytes)
+            assertNothingStored()
+        }
+
+    @Test
+    fun picked_file_is_compared_too() =
+        runBlocking {
+            val match = document(1)
+            secondListAt = 5
+            listed += sha("content 1")
+            val scans = scans()
+            scans.scan(listOf(match, document(2)))
+
+            val (first, second) = scans.shown()
+            assertEquals(FileVerdict.RISK, first.decision?.verdict)
+            assertEquals(listOf(FileFinding("stalkerware_list_match", null)), first.decision?.findings)
+            assertEquals(5L, first.scan?.stalkerware?.stamp)
+            assertEquals(FileVerdict.NO_MATCH, second.decision?.verdict)
+            assertTrue("the document is still there", match in calls.documents)
+            assertEquals("its list goes with the batch", 1, released.get())
             assertNothingStored()
         }
 

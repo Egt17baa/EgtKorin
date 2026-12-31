@@ -20,8 +20,9 @@ enum class MoveFailure { SD_READ_ONLY, NO_PERMISSION, PROVIDER_REFUSED_DELETE, N
 
 /**
  * One rule finding. [code]: `office_macro`, `embedded_apk`, `embedded_executable`, `pdf_javascript`,
- * `double_extension`, `misleading_name` or `apk_high_risk`. [path]: the entry inside the file, or null for the file
- * itself. Stored as JSON (see [ScanConverters]).
+ * `double_extension`, `misleading_name`, `apk_high_risk` or `stalkerware_list_match`. [path]: the entry inside the
+ * file, or null for the file itself (or, of that last one, when the stored hashes do not say which). Stored as JSON
+ * (see [ScanConverters]).
  */
 data class FileFinding(
     val code: String,
@@ -81,7 +82,10 @@ data class FileScanResultEntity(
      * False: the next pass reads it again, whatever its identity.
      */
     @ColumnInfo(defaultValue = "0") val skippable: Boolean = false,
-    /** `generated_at` of the stalkerware list the file was compared with (version 7); null: not compared. */
+    /**
+     * `generated_at` of the stalkerware list the file was compared with (version 7): that of its match, or the one in
+     * which none of its hashes is; null: not compared, or not wholly.
+     */
     val stalkerwareListAtUnix: Long? = null,
 )
 

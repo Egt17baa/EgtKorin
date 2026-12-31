@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.PipeProvider
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.PickedResultRoute
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -72,6 +73,9 @@ class PickedAgeingTest {
 
     /** What the installed list is read from. */
     private var source: Flow<HashSources> = installed
+
+    /** Whether the installed list came out whole. */
+    private val whole = MutableStateFlow(ListWhole.WHOLE)
 
     /** Runs while a file is analysed: a list installed in the middle of the batch. */
     @Volatile private var meanwhile: () -> Unit = {}
@@ -129,7 +133,8 @@ class PickedAgeingTest {
     }
 
     private fun model(dispatcher: CoroutineDispatcher = Dispatchers.IO) =
-        PickedResultViewModel(scans(), dispatcher, hashSources = source, clock = { now }).also { closing += it::close }
+        PickedResultViewModel(scans(), dispatcher, hashSources = source, clock = { now }, hashListWhole = whole)
+            .also { closing += it::close }
 
     private fun PickedResultViewModel.pick(pump: () -> Unit = {}): PickedResultState {
         scan(listOf(Uri.parse("content://pipes/shared/1")))
@@ -159,7 +164,7 @@ class PickedAgeingTest {
 
     private fun shared(): Way {
         ShareActivity.overrides =
-            ShareActivity.Overrides({ scans() }, { it.authority == "pipes" }, { now }, { source })
+            ShareActivity.Overrides({ scans() }, { it.authority == "pipes" }, { now }, { source }, { whole })
         val send =
             Intent(context, ShareActivity::class.java)
                 .setAction(Intent.ACTION_SEND)
@@ -264,6 +269,80 @@ class PickedAgeingTest {
             assertEquals(0, count(R.string.check_lists_old))
             assertEquals(0, count(dated))
         }
+    }
+
+    // --- whether the list came out whole ---
+
+    private fun assertWholeness(
+        incomplete: Int,
+        notKnown: Int,
+    ) {
+        rule.waitForIdle()
+        assertEquals("incomplete", incomplete, count(R.string.hash_list_incomplete))
+        assertEquals("not known", notKnown, count(R.string.hash_list_not_known))
+    }
+
+    @Test
+    fun a_chosen_file_says_that_the_list_came_out_incomplete() = saysWholeness(0)
+
+    @Test
+    fun a_shared_file_says_that_the_list_came_out_incomplete() = saysWholeness(1)
+
+    private fun saysWholeness(n: Int) {
+        whole.value = ListWhole.INCOMPLETE
+        way(n) {
+            assertWholeness(incomplete = 1, notKnown = 0)
+            // Of the list it was compared with, whatever is installed later.
+            whole.value = ListWhole.WHOLE
+            installed.value = HashSources(LIST + DAY)
+            assertWholeness(incomplete = 1, notKnown = 0)
+        }
+    }
+
+    @Test
+    fun a_whole_list_says_nothing_of_it() = way(0) { assertWholeness(0, 0) }
+
+    @Test
+    fun a_list_not_known_to_be_whole_is_said() {
+        whole.value = ListWhole.NOT_KNOWN
+        way(1) { assertWholeness(incomplete = 0, notKnown = 1) }
+    }
+
+    @Test
+    fun a_list_installed_in_the_middle_leaves_it_not_known() {
+        meanwhile = { installed.value = HashSources(LIST + DAY) }
+        way(0) { assertWholeness(incomplete = 0, notKnown = 1) }
+    }
+
+    /** At once, not when the batch ends: files compared with either list are on the screen by then. */
+    @Test
+    fun another_list_while_the_batch_runs_leaves_it_not_known_already() {
+        val began =
+            PickedResultState(
+                scanning = true,
+                hashKnown = HashSources(LIST),
+                batchListAt = LIST,
+                batchListWhole = ListWhole.INCOMPLETE,
+            )
+        assertEquals(ListWhole.INCOMPLETE, began.listWhole)
+        val later = began.copy(hashKnown = HashSources(LIST + DAY))
+        assertEquals(ListWhole.NOT_KNOWN, later.listWhole)
+        assertEquals("over: it is of its own list", ListWhole.INCOMPLETE, later.copy(scanning = false).listWhole)
+    }
+
+    @Test
+    fun the_same_list_said_another_way_in_the_middle_is_not_known_either() {
+        meanwhile = { whole.value = ListWhole.INCOMPLETE }
+        way(1) { assertWholeness(incomplete = 0, notKnown = 1) }
+    }
+
+    @Test
+    fun a_file_not_compared_or_known_malware_does_not_speak_of_it() {
+        whole.value = ListWhole.INCOMPLETE
+        shape = { it.copy(hash = it.hash.copy(hashesLoaded = false)) }
+        way(0) { assertWholeness(0, 0) }
+        shape = { it.copy(hash = it.hash.copy(known = true)) }
+        way(1) { assertWholeness(0, 0) }
     }
 
     /** An APK keeps its level and its reasons: its rules saw it whole. */

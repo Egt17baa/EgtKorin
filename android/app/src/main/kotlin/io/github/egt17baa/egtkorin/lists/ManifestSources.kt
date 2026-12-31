@@ -210,6 +210,12 @@ fun knownMatchSentence(
     return res.getString(withSources, joinSourceNames(names, spanish))
 }
 
+/** [names] joined in the language of [res] ([joinSourceNames]), for a sentence of its own. */
+fun joinedSources(
+    res: Resources,
+    names: List<String>,
+): String = joinSourceNames(names, res.getString(R.string.check_list_sources).contains(SPANISH_MARK, ignoreCase = true))
+
 /**
  * The line that follows a «Peligro» or a block notice (Plan 5c Tasks 22 and 23c, opinion 2026-12-20 §5):
  * `check_list_sources`, the sources of the list [kind] joined ([joinSourceNames]) and that list's date, or, with no

@@ -206,7 +206,7 @@ class ShareActivityTest {
     fun share_screen_carries_the_installed_hash_sources() {
         val seams = checkNotNull(ShareActivity.overrides)
         val known = HashSources(GENERATED_AT, listOf("ESET"))
-        ShareActivity.overrides = ShareActivity.Overrides(seams.scans, seams.readable) { flowOf(known) }
+        ShareActivity.overrides = ShareActivity.Overrides(seams.scans, seams.readable, hashSources = { flowOf(known) })
 
         val (_, state) = share(send(content(1)))
 

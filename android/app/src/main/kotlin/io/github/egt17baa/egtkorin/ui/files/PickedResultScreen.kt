@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +29,8 @@ import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.files.sayListed
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -53,6 +56,12 @@ fun PickedResultScreen(
     state: PickedResultState,
     actions: PickedResultActions = PickedResultActions(),
 ) {
+    // Held here: the list's cards are not composed while out of sight.
+    var warned by rememberSaveable { mutableStateOf<String?>(null) }
+    val asked = state.results.firstOrNull { it.uri.toString() == warned }?.takeIf { it.canMove && state.moving == null }
+    if (asked != null) {
+        FileSafetyWarning(FileStep.MOVE, { warned = null }, actions.onContacts) { actions.onMove(asked.uri) }
+    }
     SubScreen(stringResource(R.string.files_action_analyze), actions.onBack) {
         lateMoves(state.late, actions.onDismissLate, actions.onSeen)
         item { NoticeCard(stringResource(R.string.files_picked_not_stored)) }
@@ -67,7 +76,7 @@ fun PickedResultScreen(
                 PickedMove(state.said[uri], moved, uri in state.rows, state.moving != null, actions.onSeen) {
                     actions.onDismiss(uri)
                 }
-            PickedCard(result, state, shown) { actions.onMove(uri) }
+            PickedCard(result, state, shown) { if (result.isListed) warned = uri.toString() else actions.onMove(uri) }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
@@ -111,8 +120,8 @@ private fun PickedCard(
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Verdict(result, verdict, status, state)
-        Details(result, move, onMove)
+        Verdict(result, verdict, status, state, move.moved)
+        Details(result, state.stalkerwareSources, move, onMove)
     }
 }
 
@@ -122,6 +131,7 @@ private fun Verdict(
     verdict: FileVerdict,
     status: FileStatus,
     state: PickedResultState,
+    moved: Boolean,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
@@ -135,12 +145,15 @@ private fun Verdict(
                 ?.isNotEmpty() == true
         // Compared with no list at all, it says so with its own issue: the line of old lists is not added to that.
         val compared = result.scan?.hash?.hashesLoaded == true
-        val said = FileTexts.verdictTexts(verdict, status, apkReasons, readEmpty, compared && state.listsOld)
+        val onlyListed = FileTexts.onlyListed(result.decision?.findings.orEmpty())
+        val listsOld = compared && state.listsOld
+        val said = FileTexts.verdictTexts(verdict, status, apkReasons, readEmpty, listsOld, onlyListed)
         VerdictTitle(stringResource(said.title), text)
         said.notes.forEach { note ->
             val shown = FileTexts.noteText(LocalContext.current.resources, note, state.hashSources)
             Text(shown, color = text, style = body)
         }
+        listNotes(result, verdict, state, moved).forEach { Text(stringResource(it), color = text, style = body) }
         result.scan?.hash?.let { hash ->
             hash.sha256?.let {
                 val size = Formatter.formatFileSize(LocalContext.current, hash.size)
@@ -154,10 +167,31 @@ private fun Verdict(
     }
 }
 
+/**
+ * What the lists leave to say of a file, under its verdict: whether the malware list that it was compared with came
+ * out whole (as the sheet of a stored file says it, never beside a known match), and what is known of the other one.
+ */
+private fun listNotes(
+    result: PickedResult,
+    verdict: FileVerdict,
+    state: PickedResultState,
+    moved: Boolean,
+): List<Int> {
+    val malware = verdict == FileVerdict.KNOWN_MALWARE
+    val rests = result.scan?.hash?.hashesLoaded == true && !malware
+    val spyApps = ListedFile.compared(result, state.stalkerwareSources, state.nowMs)
+    val apk = result.scan?.run { apkRisk != null || analysis?.apk != null } == true
+    return listOfNotNull(
+        FileTexts.wholenessText(state.listWhole).takeIf { rests },
+        ListedFile.note(spyApps, ListedFile.installsApps(result.name, apk), inPlace = !malware && !moved),
+    )
+}
+
 /** The reasons, what could not be seen, and what the user can do about a match or a risk. */
 @Composable
 private fun Details(
     result: PickedResult,
+    stalkerware: HashSources,
     move: PickedMove,
     onMove: () -> Unit,
 ) {
@@ -167,7 +201,7 @@ private fun Details(
     val risk = result.scan?.apkRisk
     val level = FileTexts.apkLevelTitle(risk?.level?.name, verdict, status)
     val apkReasons = risk?.reasons.orEmpty().map { apkReasonLine(it.name) }
-    val findings = decision?.findings.orEmpty().map { findingLine(it.code, it.path) }
+    val findings = findingLines(decision?.findings.orEmpty(), result.scan?.stalkerware?.stamp, stalkerware)
     val reasons = findings + apkReasons.takeIf { level == null }.orEmpty()
     if (reasons.isNotEmpty()) {
         val notes = FileTexts.reasonNotes(verdict, decision?.findings.orEmpty().map { it.code })
@@ -210,10 +244,17 @@ private fun WhatToDo(
             MoveButton(enabled = !move.moving, onMove = onMove)
             NoticeCard(stringResource(R.string.files_picked_restore_may_not_return))
         } else {
+            if (result.isListed) {
+                // Deleted elsewhere, no warning of ours comes before.
+                NoticeCard(stringResource(R.string.files_safety_notice))
+                NoticeCard(stringResource(R.string.files_safety_evidence))
+            }
             NoticeCard(stringResource(R.string.files_picked_delete_from_source))
         }
     }
 }
+
+private val PickedResult.isListed: Boolean get() = decision?.findings.orEmpty().sayListed()
 
 @Composable
 private fun movedNotice(result: PickedResult): String {

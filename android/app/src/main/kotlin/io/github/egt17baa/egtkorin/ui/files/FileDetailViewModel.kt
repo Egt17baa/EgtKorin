@@ -62,6 +62,8 @@ class FileDetailSources(
     val clock: () -> Long = System::currentTimeMillis,
     /** Whether the hash list installed now came out whole; a failure: not known. */
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
+    /** The stalkerware list installed now and its sources; a failure: none, and a file is then not compared. */
+    val stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
 )
 
 data class FileDetailState(
@@ -100,6 +102,8 @@ data class FileDetailState(
     val nowMs: Long = 0,
     /** Whether the list of [hashListAt] came out whole. */
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
+    /** The stalkerware list installed now: what the row's comparison with it is worth, and its sources. */
+    val stalkerwareSources: HashSources = HashSources(),
 ) {
     /**
      * The line of a result, not a known match, that rests on a hash list not known to have come out whole. Not
@@ -203,6 +207,8 @@ class FileDetailActions(
     val onDismiss: () -> Unit = {},
     val onDismissLate: (MoveMessage) -> Unit = {},
     val onBack: () -> Unit = {},
+    /** Who to call, from the warning before moving a file of the stalkerware list. */
+    val onContacts: () -> Unit = {},
 )
 
 /**
@@ -251,6 +257,11 @@ class FileDetailViewModel(
                     emit(HashSources())
                 }.collect { known -> mutableState.update { it.copy(hashSources = known) } }
         }
+        scope.launch {
+            sources.stalkerwareSources
+                .unknownWhileFailing(log, "stalkerware list")
+                .collect { s -> mutableState.update { it.copy(stalkerwareSources = s ?: HashSources()) } }
+        }
     }
 
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
@@ -274,6 +285,7 @@ class FileDetailViewModel(
                 hashListAt = it.hashListAt,
                 hashListWhole = it.hashListWhole,
                 hashSources = it.hashSources,
+                stalkerwareSources = it.stalkerwareSources,
                 moving = path in it.asked,
                 about = it.asked[path],
                 asked = it.asked,

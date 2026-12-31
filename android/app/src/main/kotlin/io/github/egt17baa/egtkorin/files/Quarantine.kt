@@ -1001,22 +1001,25 @@ class Quarantine(
         stamp: FileIdentity?,
     ): FileScanResultEntity {
         val match = row.reason == QuarantineReason.KNOWN_MALWARE
-        return FileScanResultEntity(
-            path = target.path,
-            size = stamp?.size ?: -1L,
-            mtimeMs = stamp?.mtimeMs ?: -1L,
-            sha256 = row.sha256,
-            verdict = if (match) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
-            status = FileStatus.HASHED,
-            findings = row.findings,
-            issues = emptyList(),
-            entries = 0,
-            analyzerVersion = FileScanRules.NO_ANALYZER,
-            hashesListAtUnix = null,
-            scannedAtMs = clock(),
-            moveFailure = null,
-            alertedKind = if (match) RESTORED_MATCH_MARK else RESTORED_RISK_MARK,
-        )
+        val back =
+            FileScanResultEntity(
+                path = target.path,
+                size = stamp?.size ?: -1L,
+                mtimeMs = stamp?.mtimeMs ?: -1L,
+                sha256 = row.sha256,
+                verdict = if (match) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
+                status = FileStatus.HASHED,
+                findings = row.findings,
+                issues = emptyList(),
+                entries = 0,
+                analyzerVersion = FileScanRules.NO_ANALYZER,
+                hashesListAtUnix = null,
+                scannedAtMs = clock(),
+                moveFailure = null,
+                alertedKind = RESTORED_MATCH_MARK,
+            )
+        // As already told of what it was: the person put it back.
+        return if (match) back else back.copy(alertedKind = FileAlertKind.of(back)?.name)
     }
 
     private suspend fun backToHeld(row: QuarantineEntity) {
@@ -1370,7 +1373,6 @@ class Quarantine(
 
         /** The `FileAlertKind` (Task 17) names a restored file's row is marked with, so it never alerts [S10]. */
         const val RESTORED_MATCH_MARK = "NOT_MOVED"
-        const val RESTORED_RISK_MARK = "RISK"
 
         /** What the user is told when a move fails; a failure EgtKorin cannot name names no cause (review I2). */
         fun moveFailureOf(f: FsFailure): MoveFailure =

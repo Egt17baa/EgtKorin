@@ -107,6 +107,7 @@ internal fun FileDetailRoute(
             onDismiss = vm::dismissMessage,
             onDismissLate = vm::dismissLate,
             onBack = back,
+            onContacts = { navigate(Screen(Route.Contacts)) },
         ),
     )
 }
@@ -120,6 +121,7 @@ internal fun FileDetailRoute(
 internal fun QuarantineRoute(
     vm: QuarantineViewModel,
     id: String?,
+    contacts: () -> Unit = {},
     back: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -142,6 +144,7 @@ internal fun QuarantineRoute(
                 if (!launched { saveAs.launch(name) }) saving = null
             },
             onCloseNotices = vm::closeNotices,
+            onContacts = contacts,
         )
     QuarantineScreen(state, actions)
 }
@@ -169,11 +172,13 @@ internal fun rememberPickFiles(
 @Composable
 internal fun PickedResultRoute(
     vm: PickedResultViewModel,
+    contacts: () -> Unit = {},
     back: () -> Unit,
 ) {
     FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
-    PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate, vm::seen))
+    val actions = PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate, vm::seen, contacts)
+    PickedResultScreen(state, actions)
 }
 
 /**

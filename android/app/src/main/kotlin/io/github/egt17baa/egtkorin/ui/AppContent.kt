@@ -128,11 +128,11 @@ fun AppContent(
                 }
 
                 Route.Quarantine -> {
-                    QuarantineRoute(models.quarantine(), screen.arg, back)
+                    QuarantineRoute(models.quarantine(), screen.arg, { navigate(Screen(Route.Contacts)) }, back)
                 }
 
                 Route.PickedResult -> {
-                    PickedResultRoute(models.picked(), back)
+                    PickedResultRoute(models.picked(), { navigate(Screen(Route.Contacts)) }, back)
                 }
 
                 Route.Check -> {

@@ -19,6 +19,7 @@ import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.LedgerEntry
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -326,6 +327,66 @@ class FileAlertsTest {
         }
     }
 
+    private fun listed(
+        path: String,
+        mark: String? = null,
+    ) = risk(path, mark).copy(findings = listOf("office_macro", "stalkerware_list_match").map { FileFinding(it, null) })
+
+    /** Whoever sees the phone, or reads its notifications, learns neither the file nor what was found. */
+    @Test
+    fun list_match_alert_is_neutral() {
+        val path = "$DOWNLOAD/Folder/holiday.apk"
+        assertEquals(Published.POSTED, alerts.publish(listed(path), null))
+        val n = pathAlert(path)!!
+        assertEquals("EgtKorin alert about a file", n.title())
+        assertEquals("Open EgtKorin to see the details.", n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(listOf("See details"), n.actionTitles())
+        assertNull(n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals("as the rest of risks", FileAlerts.GROUP_RISK, n.group)
+        // Everything another app that reads notifications gets, but what only EgtKorin can open.
+        val outside =
+            listOf(n, n.publicVersion)
+                .flatMap { x -> x.extras.keySet().map { "$it=${x.extras.get(it)}" } + x.texts() }
+                .plus(FileAlerts.pathTag(path))
+        for (word in listOf("holiday", "Folder", "stalker", "listed", "STALKERWARE", "spy", "office_macro")) {
+            assertFalse(word, outside.any { word in it })
+        }
+    }
+
+    /** One place for each file: what the list says replaces the alert of its other risk, and never adds one. */
+    @Test
+    fun a_file_has_one_alert_whatever_it_is_for() {
+        val path = "$DOWNLOAD/a.docm"
+        val macro = listed(path).copy(findings = listOf(FileFinding("office_macro", null)))
+        alerts.publish(macro, null)
+        alerts.publish(listed(path), null)
+        assertEquals("EgtKorin alert about a file", pathAlert(path)!!.title())
+        assertEquals(1, liveRisks())
+        // Told for the list: the risk that is left, once the list takes its word back, is not news.
+        store(macro.copy(alertedKind = "STALKERWARE_LIST"))
+        assertEquals(emptyList<LedgerEntry>(), runBlocking { ledger.pending() })
+        // Told as a risk only: the list is.
+        store(listed(path, mark = "RISK"))
+        assertEquals(1, runBlocking { ledger.pending() }.size)
+    }
+
+    @Test
+    fun an_older_alert_does_not_move_a_file_of_the_list() {
+        val row = listed("$DOWNLOAD/a.docm")
+        store(row)
+        val moved = mutableListOf<String>()
+        val action =
+            FileMoveAction(results) { asked, _ ->
+                moved += asked
+                MoveResult.NotMoved(MoveFailure.OTHER)
+            }
+        assertNull(runBlocking { action.handle(FileMoveRequest(row.path, row.sha256!!)) })
+        assertEquals(emptyList<String>(), moved)
+        store(row.copy(findings = emptyList()))
+        runBlocking { action.handle(FileMoveRequest(row.path, row.sha256!!)) }
+        assertEquals(listOf(row.path), moved)
+    }
+
     @Test
     fun public_version_is_generic() {
         alerts.publish(risk("$DOWNLOAD/r.pdf"), null)
@@ -367,7 +428,7 @@ class FileAlertsTest {
     fun restored_row_marks_are_file_alert_kind_names() {
         // Task 15 marks a restored file's row so nothing is posted for it [S10]: the marks are this enum's names.
         assertEquals(FileAlertKind.NOT_MOVED.name, Quarantine.RESTORED_MATCH_MARK)
-        assertEquals(FileAlertKind.RISK.name, Quarantine.RESTORED_RISK_MARK)
+        assertEquals("RISK", FileAlertKind.RISK.name)
     }
 
     // --- The ledger and the sweep (spec §5.2) ---

@@ -305,7 +305,7 @@
     <string name="apps_action_uninstall">Desinstalar</string>
     <string name="apps_uninstall_note">EgtKorin no desinstala nada por su cuenta: Android te pedirá que lo confirmes.</string>
     <string name="apps_action_app_settings">Abrir ajustes de la app</string>
-    <!-- The warning before a step that can be noticed, one paragraph per text, in this order. Counsel's words. -->
+    <!-- The warning before a step that can be noticed, one paragraph per text, in this order. -->
     <string name="apps_uninstall_safety_title">Antes de eliminar</string>
     <string name="apps_safety_title_settings">Antes de seguir</string>
     <string name="apps_safety_first_malware">Esta app coincide con la lista de malware conocido. Algunas apps de ese tipo sirven para vigilar a una persona sin que lo sepa.</string>
@@ -376,6 +376,20 @@
     <string name="files_finding_double_extension">El nombre acaba en dos extensiones, como «factura.pdf.apk»; puede hacer creer que es otro tipo de archivo</string>
     <string name="files_finding_misleading_name">El nombre incluye caracteres que cambian el orden en que se lee; pueden ocultar la extensión real</string>
     <string name="files_finding_apk_high_risk">EgtKorin estima riesgo alto para este APK según los permisos y componentes que declara; no indica que los use mal</string>
+    <string name="files_finding_stalkerware_list_match">Este archivo, o uno que lleva dentro, es idéntico a una muestra de una lista pública de apps espía (stalkerware).</string>
+    <!-- A file of the list of spy apps: what is said of it, in this order, and the warning before moving or deleting it. -->
+    <string name="files_listed_source">Fuente: %1$s.</string>
+    <string name="files_listed_date">Lista de EgtKorin del %1$s.</string>
+    <string name="files_listed_may_be_wrong">Lo dice la lista, que puede tener errores.</string>
+    <string name="files_listed_not_moved">EgtKorin no lo ha movido.</string>
+    <string name="files_not_compared_spy_apps">No comparado con la lista de apps espía</string>
+    <string name="files_safety_first">EgtKorin no sabe quién dejó este archivo ni para qué.</string>
+    <string name="files_safety_notice">Si crees que alguien lo dejó para vigilarte, esa persona puede notar que ya no está. Si temes por tu seguridad, pide ayuda antes, desde un móvil u ordenador que esa persona no haya podido tocar.</string>
+    <string name="files_safety_evidence">Moverlo o borrarlo puede cambiar o destruir pruebas. Si piensas denunciar, pide consejo antes sobre cómo guardarlas.</string>
+    <string name="files_safety_other_ways">Quitar este archivo no asegura que la vigilancia acabe: puede haber una app ya instalada u otras vías, como tus cuentas.</string>
+    <string name="files_safety_keep">Dejarlo donde está</string>
+    <string name="files_safety_move">Mover a cuarentena de todos modos</string>
+    <string name="files_safety_delete">Borrar de todos modos</string>
     <!-- Archivos: lo que no se pudo hacer. Un análisis que EgtKorin sabe incompleto nunca se muestra como «Sin coincidencias»; lo que no sabe, lo dice la nota de ese resultado. -->
     <string name="files_issue_structure_too_large">El archivo es demasiado grande para revisar su estructura; solo se ha comparado su hash</string>
     <string name="files_issue_hash_only_format">Este formato solo se compara por su hash</string>

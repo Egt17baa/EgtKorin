@@ -137,6 +137,23 @@ class FileScanDaoTest {
         }
 
     @Test
+    fun rows_not_compared_with_the_second_list_have_a_stamp_of_their_own() =
+        runBlocking {
+            val dao = db.fileScans()
+            val sha = "ab".repeat(32)
+            listOf("/a" to null, "/b" to 100L, "/c" to 200L).forEach { (path, at) ->
+                dao.upsert(fileRow(path).copy(sha256 = sha, stalkerwareListAtUnix = at))
+            }
+            dao.upsert(fileRow("/none").copy(sha256 = null))
+            val left = suspend { dao.notComparedWithStalkerware(200).map { it.path }.sorted() }
+            assertEquals(listOf("/a", "/b"), left())
+            val malwareAt = dao.get("/a")?.hashesListAtUnix
+            dao.setStalkerwareListAt(listOf("/a" to sha, "/b" to "cd".repeat(32)), 200)
+            assertEquals("another hash: not stamped", listOf("/b"), left())
+            assertEquals("the other list's stamp stays", malwareAt, dao.get("/a")?.hashesListAtUnix)
+        }
+
+    @Test
     fun `old_positives - a no-match of another version that would back a positive, failure rows apart`() =
         runBlocking {
             val dao = db.fileScans()

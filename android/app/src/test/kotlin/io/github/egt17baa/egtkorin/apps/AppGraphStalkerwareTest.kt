@@ -89,6 +89,21 @@ class AppGraphStalkerwareTest {
         assertEquals(emptyList<String>(), contexts.faults)
     }
 
+    /** The files ask the same matcher, for the same list, and their screens name that one. */
+    @Test
+    fun the_files_are_compared_with_the_installed_list() {
+        val engine = graph.fileScanEngine
+        assertEquals(NOW, engine.stalkerwareListAt())
+        val answer = runBlocking { engine.stalkerwareMatch(listOf(ScanContexts.KNOWN, "0a".repeat(32))) }
+        assertEquals(listOf(true, false), answer?.known)
+        assertEquals(listOf(second.file), namesOpened())
+        runBlocking { graph.stalkerwareMatcher.match(listOf(ScanContexts.KNOWN)) }
+        assertEquals("one context for apps and files", 1, contexts.opened.size)
+        engine.releaseContext()
+        assertEquals(0, contexts.alive)
+        assertEquals(NOW, runBlocking { graph.stalkerwareSources().first() }.listAt)
+    }
+
     /** What a file says of the malware list is that list's own mark, whatever is missing in another. */
     @Test
     fun whether_the_malware_list_is_whole_is_its_own_mark() {

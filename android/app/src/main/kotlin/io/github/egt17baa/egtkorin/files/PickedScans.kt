@@ -134,9 +134,13 @@ class PickedScans internal constructor(
         serial {
             val taken = uris.filter(::isContent).distinct().take(MAX_SHARED)
             mutableResults.value = PickedBatch(batch)
-            for (uri in taken) {
-                val result = gate.oneOfFew { scanOne(uri) }
-                mutableResults.update { it.copy(files = it.files + result) }
+            try {
+                for (uri in taken) {
+                    val result = gate.oneOfFew { scanOne(uri) }
+                    mutableResults.update { it.copy(files = it.files + result) }
+                }
+            } finally {
+                engine.releaseStalkerware()
             }
             taken.size
         }

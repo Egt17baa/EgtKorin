@@ -10,22 +10,27 @@ import android.os.Bundle
 import android.os.Process
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.check.CheckEntry
 import io.github.egt17baa.egtkorin.ui.check.CheckEntryRoute
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.keepOutOfRecentsThumbnail
+import io.github.egt17baa.egtkorin.ui.help.ContactsScreen
+import io.github.egt17baa.egtkorin.ui.help.contactWords
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,6 +135,9 @@ internal sealed interface ShareMode {
 
     data object Check : ShareMode
 
+    /** Who to call, from the warning on the file results. */
+    data object Contacts : ShareMode
+
     data class AskImage(
         val uri: Uri,
     ) : ShareMode
@@ -165,6 +173,8 @@ class ShareActivity : ComponentActivity() {
                 overrides?.let { HeldFiles.ALWAYS }
                     ?: HeldFiles.of((application as EgtKorinApplication).graph.db.quarantine())
             },
+            { overrides?.hashListWhole?.invoke() ?: (application as EgtKorinApplication).graph.hashListWhole() },
+            { overrides?.stalkerware?.invoke() ?: (application as EgtKorinApplication).graph.stalkerwareSources() },
             { overrides?.clock?.invoke() ?: System.currentTimeMillis() },
         )
     }
@@ -194,8 +204,20 @@ class ShareActivity : ComponentActivity() {
                         FollowVisible(model, model::visible)
                         val state by model.state.collectAsStateWithLifecycle()
                         val actions =
-                            PickedResultActions(model::move, model::dismissMessage, ::finish, onSeen = model::seen)
+                            PickedResultActions(
+                                model::move,
+                                model::dismissMessage,
+                                ::finish,
+                                onSeen = model::seen,
+                                onContacts = { show(ShareMode.Contacts) },
+                            )
                         PickedResultScreen(state, actions)
+                    }
+
+                    ShareMode.Contacts -> {
+                        val back = { show(ShareMode.Files) }
+                        BackHandler(onBack = back)
+                        ContactsScreen(contactWords(LocalContext.current.resources), back)
                     }
 
                     ShareMode.Check -> {
@@ -277,6 +299,8 @@ class ShareActivity : ComponentActivity() {
         val clock: () -> Long = System::currentTimeMillis,
         /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
         val hashSources: () -> Flow<HashSources> = { flowOf(HashSources()) },
+        val hashListWhole: () -> Flow<ListWhole> = { flowOf(ListWhole.NOT_KNOWN) },
+        val stalkerware: () -> Flow<HashSources> = { flowOf(HashSources()) },
     )
 
     internal companion object {

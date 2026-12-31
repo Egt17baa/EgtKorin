@@ -6,6 +6,10 @@ import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -14,8 +18,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.isListed
+import io.github.egt17baa.egtkorin.files.sayListed
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
@@ -39,9 +48,16 @@ fun FileDetailScreen(
     state: FileDetailState,
     actions: FileDetailActions = FileDetailActions(),
 ) {
+    val row = state.row
+    val listed = row?.findings.orEmpty().sayListed()
+    // Held here: the list's cards are not composed while out of sight.
+    var warned by rememberSaveable(row?.path, row?.sha256, listed) { mutableStateOf(false) }
+    val move = { if (listed) warned = true else actions.onMove() }
+    if (warned && (state.canMove || state.canRetry)) {
+        FileSafetyWarning(FileStep.MOVE, { warned = false }, actions.onContacts, actions.onMove)
+    }
     SubScreen(stringResource(R.string.files_detail_title), actions.onBack) {
         lateMoves(state.late, actions.onDismissLate)
-        val row = state.row
         when {
             state.unreadable -> {
                 item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
@@ -59,10 +75,10 @@ fun FileDetailScreen(
         }
         state.shownMessage?.let { said -> item { MessageCard(moveSentence(said), actions.onDismiss) } }
         if (row != null && state.canMove) {
-            item { MoveButton(!state.moving, actions.onMove) }
+            item { MoveButton(!state.moving, move) }
         }
         if (row != null && state.canRetry) {
-            item { MoveButton(!state.moving, actions.onMove, stringResource(R.string.files_action_retry_move)) }
+            item { MoveButton(!state.moving, move, stringResource(R.string.files_action_retry_move)) }
         }
         val moved = (state.shownOutcome as? FileMoveOutcome.Moved)?.id
         item { LinkCard(stringResource(R.string.files_action_view_quarantine)) { actions.onOpenQuarantine(moved) } }
@@ -99,7 +115,14 @@ private fun Details(
             // Last: compared with the installed list, which is old by the clock.
             val listsOld = ListsAge.isOldList(row.hashesListAtUnix, state.nowMs)
             val said =
-                FileTexts.verdictTexts(row.verdict, row.status, row.apkReasons.isNotEmpty(), readEmpty, listsOld)
+                FileTexts.verdictTexts(
+                    row.verdict,
+                    row.status,
+                    row.apkReasons.isNotEmpty(),
+                    readEmpty,
+                    listsOld,
+                    FileTexts.onlyListed(row.findings),
+                )
             VerdictTitle(stringResource(said.title), text)
             said.notes.forEach { note ->
                 val names = state.hashSources.forMatchAt(row.hashesListAtUnix)
@@ -108,12 +131,20 @@ private fun Details(
             }
         }
         state.wholenessText?.let { Text(stringResource(it), color = text, style = body) }
+        ListedFile
+            .note(
+                compared = ListedFile.compared(row, state.stalkerwareSources, state.nowMs),
+                installer = ListedFile.installsApps(row.path, row.apkRisk != null),
+                inPlace = row.verdict != FileVerdict.KNOWN_MALWARE,
+            )?.let { Text(stringResource(it), color = text, style = body) }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
     }
     val level = FileTexts.apkLevelTitle(row.apkRisk, row.verdict, row.status).takeUnless { pendingAgain }
     val apkReasons = row.apkReasons.map { apkReasonLine(it) }
-    val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
+    val reasons =
+        findingLines(row.findings, row.stalkerwareListAtUnix, state.stalkerwareSources) +
+            apkReasons.takeIf { level == null }.orEmpty()
     if (reasons.isNotEmpty()) {
         val notes = FileTexts.reasonNotes(row.verdict, row.findings.map { it.code })
         Section(stringResource(R.string.files_detail_reasons), reasons, notes.map { stringResource(it) })
@@ -143,8 +174,19 @@ private fun detailLines(row: FileScanResultEntity): List<String> {
     )
 }
 
+/** One line per finding of [findings]; what the stalkerware list says goes first, in one ([ListedFile.line]). */
 @Composable
-internal fun findingLine(
+internal fun findingLines(
+    findings: List<FileFinding>,
+    stamp: Long?,
+    stalkerware: HashSources,
+): List<String> {
+    val listed = ListedFile.line(LocalContext.current.resources, findings, stamp, stalkerware)
+    return listOfNotNull(listed) + findings.filterNot(::isListed).map { findingLine(it.code, it.path) }
+}
+
+@Composable
+private fun findingLine(
     code: String,
     inside: String?,
 ): String {

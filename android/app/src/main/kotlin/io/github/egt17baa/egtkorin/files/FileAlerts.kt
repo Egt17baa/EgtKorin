@@ -46,6 +46,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   `files_move_failed_other` for a cause EgtKorin does not know); «Ver detalles».
  * - [FileAlertKind.RISK]: group [GROUP_RISK]; inside one [batch] only the first sounds; from two a silent count-only
  *   summary ([SUMMARY_ID]); «Mover a cuarentena» (to [FileActionReceiver]) and «Ver detalles».
+ * - [FileAlertKind.STALKERWARE_LIST]: as a risk, but it only says to open EgtKorin, with «Ver detalles» alone: whoever
+ *   looks at the phone, or reads its notifications, learns neither the file nor what was found.
  * - The name is someone else's text: [DisplayText.clean], 40 characters, with its folder (its last segment, cleaned) as
  *   the sub text; never the whole path. Lock screen (CRY-009): private, public version «EgtKorin» and
  *   `files_alert_public`. Every action asks to unlock the phone.
@@ -256,7 +258,7 @@ class FileAlerts internal constructor(
         post: (silent: Boolean) -> String,
     ): Published {
         val waiting =
-            forget(tag)?.takeIf { it.token.startsWith(kind.name + TOKEN_SEPARATOR) && it.version == version }
+            forget(tag)?.takeIf { it.token.startsWith(kind.token + TOKEN_SEPARATOR) && it.version == version }
         val shown = waiting != null && (waiting.settled || isLive(tag, waiting.token))
         val quiet = waiting?.quiet == true
         val live =
@@ -358,7 +360,7 @@ class FileAlerts internal constructor(
     private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
 
     /** A fresh token for an alert of [kind]: its kind and a random id. */
-    private fun newToken(kind: FileAlertKind): String = kind.name + TOKEN_SEPARATOR + UUID.randomUUID()
+    private fun newToken(kind: FileAlertKind): String = kind.token + TOKEN_SEPARATOR + UUID.randomUUID()
 
     /** Marks [builder]'s alert of [tag] with [token], also in the intent its swipe sends ([seen]). */
     private fun stamp(
@@ -368,6 +370,39 @@ class FileAlerts internal constructor(
     ) {
         builder.addExtras(Bundle().apply { putString(EXTRA_POST, token) })
         builder.setDeleteIntent(FileIntents.seen(ctx, tag, token))
+    }
+
+    /** In the group of risks; it sounds if it is the first of its pass and not [muted]. */
+    private fun groupRisk(
+        builder: Notification.Builder,
+        muted: Boolean,
+    ) {
+        builder.setGroup(GROUP_RISK)
+        val sounded = passSounded.get()
+        if (muted || (sounded != null && !sounded.compareAndSet(false, true))) {
+            builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        }
+    }
+
+    /** A file of the stalkerware list: nothing outside the app says which one, where, or what was found. */
+    private fun neutral(builder: Notification.Builder) {
+        builder
+            .setContentTitle(ctx.getString(R.string.files_alert_public))
+            .body(ctx.getString(R.string.apps_alert_open))
+    }
+
+    private fun risk(
+        builder: Notification.Builder,
+        row: FileScanResultEntity,
+        name: String,
+        token: String,
+    ) {
+        builder
+            .setContentTitle(ctx.getString(R.string.files_alert_risk_title, name))
+            .body(ctx.getString(R.string.files_alert_risk_text))
+        row.sha256?.let { sha ->
+            builder.addAction(action(R.string.files_alert_quarantine, FileIntents.move(ctx, row.path, sha, token)))
+        }
     }
 
     /** Posts [row]'s alert of [kind], [silent] when it is posted again after a restart (M-7); returns its token. */
@@ -384,20 +419,11 @@ class FileAlerts internal constructor(
         val token = newToken(kind)
         val details = FileIntents.details(ctx, row.path, token)
         val builder = base(details).setAutoCancel(true)
-        folderOf(file.parent)?.let(builder::setSubText)
-        if (kind == FileAlertKind.RISK) {
-            builder
-                .setContentTitle(ctx.getString(R.string.files_alert_risk_title, name))
-                .body(ctx.getString(R.string.files_alert_risk_text))
-                .setGroup(GROUP_RISK)
-            val sounded = passSounded.get()
-            val muted = quiet || silent
-            if (muted || (sounded != null && !sounded.compareAndSet(false, true))) {
-                builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-            }
-            row.sha256?.let { sha ->
-                builder.addAction(action(R.string.files_alert_quarantine, FileIntents.move(ctx, row.path, sha, token)))
-            }
+        val listed = kind == FileAlertKind.STALKERWARE_LIST
+        if (!listed) folderOf(file.parent)?.let(builder::setSubText)
+        if (kind.isRisk) {
+            groupRisk(builder, muted = quiet || silent)
+            if (listed) neutral(builder) else risk(builder, row, name, token)
         } else {
             // NOT_MOVED: a known match whose move failed, with its reason; never grouped, never muted but when posted
             // again after a restart (M-7).
@@ -408,15 +434,15 @@ class FileAlerts internal constructor(
         }
         builder.addAction(action(R.string.files_alert_details, details))
         stamp(builder, tag, token)
-        if (kind == FileAlertKind.RISK) {
+        if (kind.isRisk) {
             contained("fold") { liveRisks(tag).let { foldOldest(it, it.size + 1 - MAX_LIVE_RISK) } }
         } else {
             contained("room") { makeRoom(tag) }
         }
-        posted(tag, kind == FileAlertKind.RISK)
+        posted(tag, kind.isRisk)
         port.notify(tag, ID, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
-        contained("summary") { updateSummary(tag, nowRisk = kind == FileAlertKind.RISK) }
+        contained("summary") { updateSummary(tag, nowRisk = kind.isRisk) }
         return token
     }
 
@@ -597,15 +623,20 @@ class FileAlerts internal constructor(
         private const val SEEN = "|seen"
         private const val VERSION_SEPARATOR = "|"
 
+        /** In the version of a file of the stalkerware list. Kept on the phone, never in the alert. */
+        private const val LISTED = "listed"
+
         /** The version of an entry kept before versions existed: never equal to [versionOf]'s. */
         private const val NO_VERSION = "?"
 
         /**
          * What a row's alert is about (review I-3, N4): its hash, size, date, five-field identity, and the reason its
-         * move failed (another reason is alerted again).
+         * move failed (another reason is alerted again), and
+         * whether it is in the stalkerware list.
          */
         internal fun versionOf(row: FileScanResultEntity): String =
             listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs, row.moveFailure)
+                .plus(listOfNotNull(LISTED.takeIf { row.findings.sayListed() }))
                 .joinToString(",")
 
         /** The content a «moved» alert is about: its quarantine entry and hash. */

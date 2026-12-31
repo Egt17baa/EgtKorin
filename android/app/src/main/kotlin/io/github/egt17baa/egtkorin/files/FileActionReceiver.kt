@@ -19,7 +19,7 @@ data class FileMoveRequest(
 /**
  * What the receiver does with a [FileMoveRequest] [S21]: nothing unless [path][FileMoveRequest.path] has a stored row
  * that is still a risk with that hash; then [moveByUser] (`FileScanQueue.moveByUser`), which hashes the file again
- * and moves it only if it still has it.
+ * and moves it only if it still has it. Never a file in the stalkerware list.
  */
 class FileMoveAction(
     private val results: FileScanDao,
@@ -28,7 +28,8 @@ class FileMoveAction(
     suspend fun handle(request: FileMoveRequest): MoveResult? {
         val row = results.get(request.path) ?: return null
         val same = row.verdict == FileVerdict.RISK && row.sha256.equals(request.sha256, ignoreCase = true)
-        return if (same) moveByUser(request.path, request.sha256) else null
+        // Alerted before it was in the stalkerware list: only its own screen moves it, after the warning.
+        return if (same && !row.findings.sayListed()) moveByUser(request.path, request.sha256) else null
     }
 }
 

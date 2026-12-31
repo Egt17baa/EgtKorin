@@ -659,6 +659,10 @@ class QuarantineTest {
             val risk = file("Download/doc.docm", "macro")
             val riskMove = movePath(risk, reason = QuarantineReason.RISK_BY_USER, findings = findings)
             val riskId = (riskMove as MoveResult.Moved).id
+            val listed = file("Download/listed.apk", "listed")
+            val said = listOf(FileFinding("stalkerware_list_match", null))
+            val listedMove = movePath(listed, reason = QuarantineReason.RISK_BY_USER, findings = said)
+            quarantine().restore((listedMove as MoveResult.Moved).id)
 
             val offers = mutableListOf<String>()
             quarantine(onRestored = { offers += it }).restore(matchId)
@@ -686,6 +690,7 @@ class QuarantineTest {
             assertEquals(findings, r.findings)
             assertEquals(FakeQuarantineFs.identityOf(risk)!!.size, r.size)
             assertEquals("RISK", r.alertedKind)
+            assertEquals("told already, as what it was", "STALKERWARE_LIST", results.get(listed.path)!!.alertedKind)
             assertEquals(FileStatus.HASHED, r.status)
             assertNull(r.hashesListAtUnix)
             assertTrue(FileScanRules.unread(r))

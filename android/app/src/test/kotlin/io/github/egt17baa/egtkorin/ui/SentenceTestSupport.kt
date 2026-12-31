@@ -8,9 +8,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -40,10 +40,12 @@ internal fun ComposeTestRule.assertWhole(text: String): SemanticsNodeInteraction
     val results = mutableListOf<TextLayoutResult>()
     node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
     val layout = results.single()
-    assertFalse("cut: $text", layout.didOverflowHeight || layout.didOverflowWidth)
+    // Line by line: a text of one line is as wide as its words, and less than what it was given to be laid out in.
+    val past = (0 until layout.lineCount).any { layout.getLineRight(it) > layout.size.width }
+    assertFalse("cut: $text", layout.didOverflowHeight || past)
     val drawn = node.fetchSemanticsNode()
     assertTrue("its node is shorter than its lines: $text", drawn.size.height >= layout.size.height)
-    val screen = onRoot().fetchSemanticsNode().size.width
+    val screen = onAllNodes(isRoot()).fetchSemanticsNodes().maxOf { it.size.width }
     val left = drawn.positionInRoot.x
     assertTrue("off the side: $text", left >= 0 && left + drawn.size.width <= screen)
     return node

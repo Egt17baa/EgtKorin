@@ -11,7 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.Risk
@@ -24,6 +26,10 @@ import io.github.egt17baa.egtkorin.files.FileDecision
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanOutcome
 import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.lists.Compared
+import io.github.egt17baa.egtkorin.lists.HashSources
+import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.LARGEST_LETTER
 import io.github.egt17baa.egtkorin.ui.SMALL_PHONE
 import io.github.egt17baa.egtkorin.ui.assertReadNext
@@ -32,6 +38,8 @@ import io.github.egt17baa.egtkorin.ui.assertWhole
 import io.github.egt17baa.egtkorin.ui.reach
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +63,16 @@ class FileSentences(
     val reasons: String,
     val pdfForms: String,
     val officeMacros: String,
+    /** Of the list of spy apps: with its source and date, and with neither. */
+    val listed: String,
+    val listedAlone: String,
+    val notMoved: String,
+    val notCompared: String,
+    /** The warning before moving or deleting such a file, in its order, and its buttons. */
+    val warning: List<String>,
+    val keep: String,
+    val move: String,
+    val delete: String,
 )
 
 private val SPANISH =
@@ -80,6 +98,28 @@ private val SPANISH =
         officeMacros =
             "Muchas plantillas y hojas de cálculo legítimas usan macros. Si no esperabas este archivo, no lo abras " +
                 "ni actives las macros.",
+        listed =
+            "Este archivo, o uno que lleva dentro, es idéntico a una muestra de una lista pública de apps espía " +
+                "(stalkerware). Fuente: Ejemplo. Lista de EgtKorin del %s. Lo dice la lista, que puede tener errores.",
+        listedAlone =
+            "Este archivo, o uno que lleva dentro, es idéntico a una muestra de una lista pública de apps espía " +
+                "(stalkerware). Lo dice la lista, que puede tener errores.",
+        notMoved = "EgtKorin no lo ha movido.",
+        notCompared = "No comparado con la lista de apps espía",
+        warning =
+            listOf(
+                "Antes de seguir",
+                "EgtKorin no sabe quién dejó este archivo ni para qué.",
+                "Si crees que alguien lo dejó para vigilarte, esa persona puede notar que ya no está. Si temes por " +
+                    "tu seguridad, pide ayuda antes, desde un móvil u ordenador que esa persona no haya podido tocar.",
+                "Moverlo o borrarlo puede cambiar o destruir pruebas. Si piensas denunciar, pide consejo antes sobre " +
+                    "cómo guardarlas.",
+                "Quitar este archivo no asegura que la vigilancia acabe: puede haber una app ya instalada u otras " +
+                    "vías, como tus cuentas.",
+            ),
+        keep = "Dejarlo donde está",
+        move = "Mover a cuarentena de todos modos",
+        delete = "Borrar de todos modos",
     )
 
 private val ENGLISH =
@@ -107,6 +147,29 @@ private val ENGLISH =
         officeMacros =
             "Many legitimate templates and spreadsheets use macros. If you were not expecting this file, do not " +
                 "open it or enable the macros.",
+        listed =
+            "This file, or one inside it, is identical to a sample in a public list of spy apps (stalkerware). " +
+                "Source: Ejemplo. EgtKorin list of %s. This is what the list says, and it may contain errors.",
+        listedAlone =
+            "This file, or one inside it, is identical to a sample in a public list of spy apps (stalkerware). " +
+                "This is what the list says, and it may contain errors.",
+        notMoved = "EgtKorin has not moved it.",
+        notCompared = "Not compared with the list of spy apps",
+        warning =
+            listOf(
+                "Before you continue",
+                "EgtKorin does not know who left this file or what for.",
+                "If you think someone left it to watch you, that person may notice that it is gone. If you fear for " +
+                    "your safety, ask for help first, from a phone or computer that person could not have had access " +
+                    "to.",
+                "Moving or deleting it may change or destroy evidence. If you are thinking of reporting it, first " +
+                    "ask for advice on how to keep the evidence.",
+                "Removing this file does not guarantee that the watching will stop: there may be an app already " +
+                    "installed or other ways, such as your accounts.",
+            ),
+        keep = "Leave it where it is",
+        move = "Move to quarantine anyway",
+        delete = "Delete anyway",
     )
 
 /**
@@ -270,6 +333,126 @@ abstract class FileSentencesTest(
             rule.assertReadNext(say.reasons, *lines.toTypedArray())
             rule.assertSaid(0, say.pdfForms)
             rule.assertSaid(0, say.officeMacros)
+        }
+    }
+
+    // --- The list of spy apps ---
+
+    private val listedAt = listAt - 3_600
+    private val spyApps = HashSources(listedAt, listOf("Ejemplo"))
+
+    /** The sheet and the picked card of [name], which that list ([sources]) said this of at [stamp]. */
+    @Suppress("LongParameterList") // One value per thing that changes what is said.
+    private fun spyCards(
+        name: String,
+        findings: List<FileFinding>,
+        stamp: Long?,
+        sources: HashSources = spyApps,
+        verdict: FileVerdict = if (findings.isEmpty()) FileVerdict.NO_MATCH else FileVerdict.RISK,
+        check: () -> Unit,
+    ) {
+        val now = listAt * 1000
+        val row =
+            storedRow("/sdcard/Download/$name", verdict, FileStatus.COMPLETE)
+                .copy(findings = findings, stalkerwareListAtUnix = stamp)
+        val sheet =
+            FileDetailState(
+                row.path,
+                true,
+                row,
+                hashListAt = listAt,
+                analyzerVersion = 1,
+                nowMs = now,
+                stalkerwareSources = sources,
+            )
+        val hash = FileHash(true, "ab".repeat(32), 1_024, null, true, 0, nameRuleRan = true)
+        val said = stamp?.let { StalkerwareFileAnswer(it, findings.isNotEmpty(), emptyList(), whole = true) }
+        val scan = FileScanOutcome(hash, null, null, emptyList(), null, said)
+        val decision = FileDecision(FileStatus.COMPLETE, verdict, findings, emptyList())
+        val result = PickedResult(Uri.parse("content://docs/1"), name, scan, decision, canMove = true)
+        val picked =
+            PickedResultState(
+                total = 1,
+                analysed = 1,
+                results = listOf(result),
+                stalkerwareSources = sources,
+                nowMs = now,
+            )
+        var second by mutableStateOf(false)
+        rule.setContent { AuroraTheme { if (second) PickedResultScreen(picked) else FileDetailScreen(sheet) } }
+        check()
+        second = true
+        rule.waitForIdle()
+        check()
+    }
+
+    private val match = listOf(FileFinding("stalkerware_list_match", null))
+
+    @Test
+    fun a_file_of_the_list_says_what_the_list_says_and_where_it_is() =
+        spyCards("a.apk", match, listedAt) {
+            rule.assertWhole(say.listed.format(Formats.date(listedAt)))
+            rule.assertWhole(say.notMoved)
+            rule.assertSaid(0, say.notCompared)
+            rule.assertSaid(0, resources.getString(R.string.files_risk_note))
+        }
+
+    /** Another list is installed now, or the date is not known: neither its sources nor a date are made up. */
+    @Test
+    fun without_a_known_source_or_date_the_sentence_stands_without_them() =
+        spyCards("a.apk", match, null) {
+            rule.assertWhole(say.listedAlone)
+        }
+
+    @Test
+    fun a_known_match_does_not_say_that_it_was_not_moved_for_this_list() =
+        spyCards("a.apk", match, listedAt, verdict = FileVerdict.KNOWN_MALWARE) {
+            rule.assertWhole(say.listed.format(Formats.date(listedAt)))
+            rule.assertSaid(0, say.notMoved)
+        }
+
+    @Test
+    fun an_installer_not_compared_says_so_under_no_matches() =
+        spyCards("a.XAPK", emptyList(), null) {
+            rule.assertWhole(say.notCompared)
+            rule.assertWhole(say.unknownFormat)
+        }
+
+    @Test
+    fun an_installer_compared_with_another_list_says_it_too() =
+        spyCards("a.apk", emptyList(), listedAt - 1) { rule.assertWhole(say.notCompared) }
+
+    @Test
+    fun a_compared_installer_and_any_other_file_say_nothing() {
+        spyCards("a.apk", emptyList(), listedAt) { rule.assertSaid(0, say.notCompared) }
+        val names = listOf("a.pdf", "a.apk", "a.APKS", "a.xapk", "a.apkm")
+        assertEquals(listOf(false, true, true, true, true), names.map { ListedFile.installsApps(it, false) })
+        assertTrue("read as one, whatever its name", ListedFile.installsApps("a", true))
+        assertNull(ListedFile.note(Compared.NOT_COMPARED, installer = false, inPlace = true))
+    }
+
+    @Test
+    fun the_warning_before_moving_or_deleting_says_it_all_in_order() {
+        var step by mutableStateOf(FileStep.MOVE)
+        rule.setContent { AuroraTheme { FileSafetyWarning(step, {}, {}) {} } }
+        for ((shown, button) in listOf(FileStep.MOVE to say.move, FileStep.DELETE to say.delete)) {
+            step = shown
+            rule.waitForIdle()
+            val common = { id: Int -> resources.getString(id) }
+            val (title, first, notice) = say.warning
+            val (evidence, otherWays) = say.warning.drop(3)
+            rule.assertReadNext(
+                title,
+                first,
+                common(R.string.apps_safety_emergency),
+                notice,
+                evidence,
+                common(R.string.apps_safety_passwords),
+                otherWays,
+                common(R.string.apps_safety_company),
+            )
+            say.warning.forEach { rule.assertWhole(it) }
+            for (label in listOf(say.keep, button)) rule.onNodeWithText(label).assertIsDisplayed()
         }
     }
 

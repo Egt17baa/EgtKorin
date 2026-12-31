@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
 import io.github.egt17baa.egtkorin.files.Told
+import io.github.egt17baa.egtkorin.files.sayListed
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.text.DisplayText
@@ -80,6 +81,8 @@ data class QuarantineItem(
     val saveName: String = name,
     /** The name as a message says it ([FileTexts.messageName]). */
     val messageName: String = name,
+    /** In the stalkerware list when it was moved: deleting it asks the warning too. */
+    val listed: Boolean = false,
 )
 
 /** What a restore or a delete did, of a file that it names. */
@@ -151,6 +154,7 @@ data class QuarantineScreenState(
     val isEmpty: Boolean get() = items.isEmpty() && !pending
 }
 
+@Suppress("LongParameterList") // One callback per thing the screen asks for.
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
     val onDelete: (String) -> Unit = {},
@@ -159,6 +163,8 @@ class QuarantineActions(
     /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
     val onSaveAs: (id: String, name: String) -> Unit = { _, _ -> },
     val onCloseNotices: (NoticeKind, Told) -> Unit = { _, _ -> },
+    /** Who to call, from the warning before deleting a file of the stalkerware list. */
+    val onContacts: () -> Unit = {},
 )
 
 /**
@@ -427,6 +433,7 @@ class QuarantineViewModel(
                 origin = row.origin,
                 addedMs = row.addedMs,
                 reason = row.reason,
+                listed = row.findings.sayListed(),
             )
 
         /** A file name's limit on common file systems; «Guardar como» shortens it further if it must. */

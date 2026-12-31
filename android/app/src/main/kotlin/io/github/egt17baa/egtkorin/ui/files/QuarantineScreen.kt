@@ -49,9 +49,9 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
  * «Restaurar» and «Borrar», both [ConfirmedButton]s (obscured touches refused, CRY-020; a confirmation every time:
  * `quarantine_confirm_restore_match` for a match, `quarantine_confirm_restore` otherwise, and
  * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
- * tap here [N15]: an alert only highlights its row and brings it into sight. The honest limit is always there, first in
- * the list. It says that it is empty only when there is no row at all: one left half way is not listed, and is counted
- * instead.
+ * tap here [N15], and a file of the stalkerware list is not deleted without the warning after it: an alert only
+ * highlights its row and brings it into sight. The honest limit is always there, first in the list. It says that it is
+ * empty only when there is no row at all: one left half way is not listed, and is counted instead.
  */
 @Composable
 fun QuarantineScreen(
@@ -63,6 +63,16 @@ fun QuarantineScreen(
     val list = rememberLazyListState()
     val leave = followAlert(list, state, if (row < 0) null else cards.size + row)
     val awaitAnswer = followAnswer(list, state)
+    val delete = { id: String ->
+        leave()
+        awaitAnswer(id)
+        actions.onDelete(id)
+    }
+    // Held here: a row out of sight is not composed.
+    var warned by rememberSaveable { mutableStateOf<String?>(null) }
+    state.items.firstOrNull { it.id == warned && !state.busy }?.let { item ->
+        FileSafetyWarning(FileStep.DELETE, { warned = null }, actions.onContacts) { delete(item.id) }
+    }
     val onRow =
         QuarantineActions(
             onRestore = { id ->
@@ -70,11 +80,7 @@ fun QuarantineScreen(
                 awaitAnswer(id)
                 actions.onRestore(id)
             },
-            onDelete = { id ->
-                leave()
-                awaitAnswer(id)
-                actions.onDelete(id)
-            },
+            onDelete = { id -> if (state.items.any { it.id == id && it.listed }) warned = id else delete(id) },
             onSaveAs = { id, name ->
                 leave()
                 awaitAnswer(id)

@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.apps.RiskLevel
+import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -10,7 +11,7 @@ import io.github.egt17baa.egtkorin.data.READ_EMPTY
 
 /**
  * What a file's scan decided: its [status], its [verdict], every finding ([findings]: the analyzer's, the name rule's
- * and `apk_high_risk`, a null path being the file itself) and every reason it is incomplete ([issues], codes of
+ * and the app's own, a null path being the file itself) and every reason it is incomplete ([issues], codes of
  * `AnalyzerCodes.ISSUES`; empty only for [FileStatus.COMPLETE]).
  */
 data class FileDecision(
@@ -25,7 +26,8 @@ data class FileDecision(
  * never gives one. In this order:
  *
  * 1. a known hash, of the file or of an entry ⇒ [FileVerdict.KNOWN_MALWARE];
- * 2. a rule finding, of the analysis or of the name, or an APK of high risk (`apk_high_risk`) ⇒ [FileVerdict.RISK];
+ * 2. a rule finding, of the analysis or of the name, an APK of high risk (`apk_high_risk`) or a match with the
+ *    stalkerware list (`stalkerware_list_match`), which never makes a known match ⇒ [FileVerdict.RISK];
  * 3. the analyzer died, hung, was unavailable, its reply did not validate or the engine failed ⇒
  *    [FileStatus.FAILED] / [FileVerdict.UNSCANNED];
  * 4. no hash and no analysis ⇒ [FileStatus.FAILED] / [FileVerdict.UNSCANNED]. Over 256 MiB «no analysis» is the
@@ -127,14 +129,15 @@ object FileVerdicts {
         return issues
     }
 
-    /** The analyzer's findings, then the file name's, then `apk_high_risk`; each once. */
+    /** The analyzer's findings, then the file name's, `apk_high_risk` and the stalkerware list's; each once. */
     private fun findingsOf(scan: FileScanOutcome): List<FileFinding> {
         val findings = linkedSetOf<FileFinding>()
         scan.analysis?.let { findings += it.findings }
         val flags = scan.hash.nameFlags
         if (flags and NAME_DOUBLE_EXTENSION != 0) findings += FileFinding("double_extension", null)
         if (flags and NAME_DIRECTION_CHARS != 0) findings += FileFinding("misleading_name", null)
-        if (scan.apkRisk?.level == RiskLevel.HIGH) findings += FileFinding("apk_high_risk", null)
+        if (scan.apkRisk?.level == RiskLevel.HIGH) findings += FileFinding(AnalyzerCodes.APK_HIGH_RISK, null)
+        scan.stalkerware?.let { findings += it.findings() }
         return findings.toList()
     }
 }

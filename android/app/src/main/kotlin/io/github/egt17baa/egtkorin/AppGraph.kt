@@ -117,6 +117,7 @@ import io.github.egt17baa.egtkorin.lists.hashesListAt
 import io.github.egt17baa.egtkorin.lists.stalkerwareFile
 import io.github.egt17baa.egtkorin.lists.stalkerwareList
 import io.github.egt17baa.egtkorin.lists.stalkerwareListAt
+import io.github.egt17baa.egtkorin.lists.stalkerwareSources
 import io.github.egt17baa.egtkorin.lists.wholeness
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -411,6 +412,7 @@ class AppGraph(
             analyzer = analyzer,
             trackerIds = { trackerIds },
             asking = stalkerwareMatcher::givingWay,
+            stalkerware = stalkerwareMatcher,
         )
     }
 
@@ -532,7 +534,10 @@ class AppGraph(
     /** What is known of the stalkerware list, read again after every lists switch. */
     fun stalkerwareList(): Flow<StalkerwareList> = listsUpdater.installs.map { stalkerwareList(listsStore.active()) }
 
-    /** Whether that list came out whole, read again after every lists switch. */
+    /** That list and the sources its signed manifest names, as [knownMatchSources]. Collect it off the main thread. */
+    fun stalkerwareSources(): Flow<HashSources> = listsUpdater.installs.map { stalkerwareSources(listsStore.active()) }
+
+    /** Whether the `hashes` list came out whole, read again after every lists switch. */
     fun hashListWhole(): Flow<ListWhole> = listsUpdater.installs.map { listsStore.active().wholeness(HASHES_KIND) }
 
     /**

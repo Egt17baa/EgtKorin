@@ -166,6 +166,7 @@ class MainActivity :
                 graph.knownMatchSources(),
                 HeldFiles.of(graph.db.quarantine()),
                 hashListWhole = graph.hashListWhole(),
+                stalkerwareSources = graph.stalkerwareSources(),
             )
         }
     }
@@ -175,11 +176,17 @@ class MainActivity :
 
     /** «Analizar archivo» (Plan 5b §5.8): one-off results, kept only by this view model. */
     private val picked by viewModels<PickedResultViewModel> {
-        PickedResultViewModel.factory({
-            PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
-                DocumentsContract.isDocumentUri(this, uri)
-            }
-        }, graph::knownMatchSources, { HeldFiles.of(graph.db.quarantine()) })
+        PickedResultViewModel.factory(
+            {
+                PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
+                    DocumentsContract.isDocumentUri(this, uri)
+                }
+            },
+            graph::knownMatchSources,
+            { HeldFiles.of(graph.db.quarantine()) },
+            graph::hashListWhole,
+            graph::stalkerwareSources,
+        )
     }
 
     /** The live camera scan (Plan 5c Task 21b): one implementation, started only by «Escanear QR». */

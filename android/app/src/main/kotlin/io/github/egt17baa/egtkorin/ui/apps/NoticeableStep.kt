@@ -253,10 +253,12 @@ internal fun OpenSafetyWarning(
             close()
             doors.contacts()
         }
-        SafetyDialog(open.step, first, close, contacts) { step ->
-            close()
-            doors.goesOn(step)
-            doors.launch(intentOf(step, target))
+        SafetyDialog(wordsOf(open.step, first), close, contacts) {
+            open.step?.let { step ->
+                close()
+                doors.goesOn(step)
+                doors.launch(intentOf(step, target))
+            }
         }
     }
 }
@@ -280,16 +282,43 @@ internal fun firstSentence(
 }
 
 /**
- * Counsel's text after its first sentence, one paragraph each, in this order. The numbers of 016 and 017 are with the
- * rest of the contacts, one tap away.
+ * What a [SafetyDialog] says: its [title], one paragraph for each of [text], and the labels of the button that closes
+ * it ([keep]) and of the one that goes on ([confirm]; null: it only informs).
  */
-private val COMMON_TEXT =
+internal class SafetyWords(
+    val title: Int,
+    val text: List<Int>,
+    val keep: Int,
+    val confirm: Int?,
+)
+
+private fun wordsOf(
+    step: NoticeableStep?,
+    first: Int,
+) = SafetyWords(
+    title = step?.title ?: R.string.apps_uninstall_safety_title,
+    text = safetyText(first),
+    keep = if (step == null) R.string.action_dismiss else R.string.apps_safety_keep,
+    confirm = step?.confirm,
+)
+
+/**
+ * The whole text, one paragraph each, in this order; what is not said the same of an app and of a file is given. The
+ * numbers of 016 and 017 are with the rest of the contacts, one tap away.
+ */
+internal fun safetyText(
+    first: Int,
+    notice: Int = R.string.apps_safety_notice,
+    evidence: Int = R.string.apps_safety_evidence,
+    otherWays: Int = R.string.apps_safety_other_ways,
+): List<Int> =
     listOf(
+        first,
         R.string.apps_safety_emergency,
-        R.string.apps_safety_notice,
-        R.string.apps_safety_evidence,
+        notice,
+        evidence,
         R.string.apps_safety_passwords,
-        R.string.apps_safety_other_ways,
+        otherWays,
         R.string.apps_safety_company,
         R.string.apps_safety_no_hurry,
         R.string.apps_safety_anar,
@@ -297,23 +326,20 @@ private val COMMON_TEXT =
     )
 
 /**
- * The whole text, which starts with the sentence [first], under its title, scrolled when it does not fit, and at its
+ * The whole text of [words] under its title, scrolled when it does not fit, and at its
  * end the button of who to call ([onContacts]). The other buttons are always in sight, and one leaves EgtKorin, since
  * this window covers the one of the screen below. The button that calls [goOn] looks like the one that closes, never
  * more prominent; it ignores obscured touches (CRY-020), and does nothing until the warning has been on screen for
- * [GO_ON_AFTER_MS]. With no [step] the dialog only informs.
+ * [GO_ON_AFTER_MS].
  */
 @Composable
-private fun SafetyDialog(
-    step: NoticeableStep?,
-    first: Int,
+internal fun SafetyDialog(
+    words: SafetyWords,
     onClose: () -> Unit,
     onContacts: () -> Unit,
-    goOn: (NoticeableStep) -> Unit,
+    goOn: () -> Unit,
 ) {
     val activity = LocalActivity.current
-    val title = step?.title ?: R.string.apps_uninstall_safety_title
-    val keepLabel = if (step == null) R.string.action_dismiss else R.string.apps_safety_keep
     var blocked by remember { mutableStateOf(false) }
     val answers = rememberShownFor(GO_ON_AFTER_MS)
     AlertDialog(
@@ -331,11 +357,11 @@ private fun SafetyDialog(
                     }
                 }
                 FlowRow(Modifier.align(Alignment.End), Arrangement.spacedBy(BUTTON_GAP, Alignment.End)) {
-                    DialogButton(keepLabel, onClick = onClose)
+                    DialogButton(words.keep, onClick = onClose)
                     DialogButton(R.string.action_leave_now) { activity?.finishAndRemoveTask() }
-                    if (step != null) {
-                        DialogButton(step.confirm, Modifier.rejectObscuredTouches { blocked = true }) {
-                            if (answers.value) goOn(step)
+                    if (words.confirm != null) {
+                        DialogButton(words.confirm, Modifier.rejectObscuredTouches { blocked = true }) {
+                            if (answers.value) goOn()
                         }
                     }
                 }
@@ -348,12 +374,12 @@ private fun SafetyDialog(
             Discreet {
                 Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(PARAGRAPH_GAP)) {
                     Text(
-                        stringResource(title),
+                        stringResource(words.title),
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.semantics { heading() },
                     )
-                    (listOf(first) + COMMON_TEXT).forEach { Text(stringResource(it)) }
+                    words.text.forEach { Text(stringResource(it)) }
                     DialogButton(R.string.contacts_see, onClick = onContacts)
                 }
             }

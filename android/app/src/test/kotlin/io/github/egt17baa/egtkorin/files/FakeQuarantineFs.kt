@@ -544,6 +544,20 @@ class FakeFileScanDao(
         stamped += compared.map { it.first }
     }
 
+    override suspend fun notComparedWithStalkerware(at: Long): List<FileScanResultEntity> =
+        rows.value.values.filter { it.sha256 != null && it.stalkerwareListAtUnix != at }
+
+    override suspend fun setStalkerwareListAt(
+        path: String,
+        sha256: String,
+        at: Long,
+    ) {
+        val row = rows.value[path]
+        if (row != null && row.sha256 == sha256) {
+            rows.value = rows.value + (path to row.copy(stalkerwareListAtUnix = at))
+        }
+    }
+
     override suspend fun upsert(r: FileScanResultEntity) {
         cutter.refuse("result upsert")
         rows.value = rows.value + (r.path to r)

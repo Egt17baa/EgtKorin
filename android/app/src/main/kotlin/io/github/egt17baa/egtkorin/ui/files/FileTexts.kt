@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.ui.files
 import android.content.res.Resources
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -13,6 +14,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.ApkFileFacts
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.files.isListed
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.text.DisplayText
@@ -167,17 +169,21 @@ object FileTexts {
      * hash list that the file was compared with is old now, or its date is not known ([ListsAge]). Then a complete
      * analysis with no match is «Análisis parcial», and `check_lists_old` stands where its note was; a risk and an
      * analysis already partial get that line under what they say. Every other verdict stays as it is: bad news is never
-     * lowered, and a file not analysed or read empty claims nothing.
+     * lowered, and a file not analysed or read empty claims nothing. [onlyListed]: the only risk is a match with the
+     * stalkerware list; nothing is then said of EgtKorin's rules, nor that it is an estimate.
      */
+    @Suppress("LongParameterList") // One fact per thing that changes what is said.
     fun verdictTexts(
         verdict: FileVerdict,
         status: FileStatus,
         apkReasons: Boolean,
         readEmpty: Boolean,
         listsOld: Boolean,
+        onlyListed: Boolean = false,
     ): VerdictTexts {
         val title = verdictTitle(verdict, status, readEmpty)
-        val notes = listOfNotNull(verdictNote(verdict, status, apkReasons, readEmpty))
+        val rules = verdictNote(verdict, status, apkReasons, readEmpty)
+        val notes = listOfNotNull(rules.takeUnless { onlyListed && verdict == FileVerdict.RISK })
         return when {
             !listsOld -> VerdictTexts(title, notes)
             title == R.string.files_verdict_no_match -> VerdictTexts(PARTIAL, listOf(LISTS_OLD))
@@ -201,6 +207,9 @@ object FileTexts {
             res.getString(note)
         }
 
+    /** Whether [findings] say that the file is in the stalkerware list, and nothing else. */
+    fun onlyListed(findings: List<FileFinding>): Boolean = findings.isNotEmpty() && findings.all(::isListed)
+
     /** `files_finding_<code>`; null for a code without a text (shown as the code, never dropped). */
     @Suppress("CyclomaticComplexMethod") // One branch per code of the table (docs/formats.md).
     fun findingText(code: String): Int? =
@@ -212,6 +221,7 @@ object FileTexts {
             "double_extension" -> R.string.files_finding_double_extension
             "misleading_name" -> R.string.files_finding_misleading_name
             "apk_high_risk" -> R.string.files_finding_apk_high_risk
+            "stalkerware_list_match" -> R.string.files_finding_stalkerware_list_match
             else -> null
         }
 

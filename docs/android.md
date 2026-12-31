@@ -2375,6 +2375,28 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Aviso de seguridad antes de desinstalar: su primera frase dice la coincidencia con la lista
     (`apps_safety_first_listed`). Sale siempre salvo que se sepa que la app no está en la lista instalada, o que la
     publicación nunca tuvo esa lista (`StalkerwareList.unpublished`; retirada, rechazada o sin saberlo no cuenta).
+- **Archivos y la lista de apps espía** (`StalkerwareFileAnswer`, `FileScanQueue.rematchListed`, `ListedFile`): el mismo
+  comparador que las apps (`AppGraph.stalkerwareMatcher`), nunca otro.
+  - Se buscan el hash del archivo y los de sus entradas al terminar de analizarlo, acabe como acabe, y sin el cerrojo del
+    motor de archivos en la mano. Una coincidencia es el hallazgo `stalkerware_list_match` y deja el archivo en «Riesgo»:
+    **nunca se mueve, se borra ni va a la cuarentena por ella**, y el malware conocido sigue su regla sin cambios.
+  - `stalkerwareListAtUnix`: la fecha de la lista de la coincidencia, o de una comparación entera sin ninguna. Entera es
+    con el hash propio y todas las entradas; si no, `null`, no comparado.
+  - Una lista nueva, o la primera, se compara con los hashes guardados (los propios y `file_entry_hashes`) sin leer
+    archivos, haya o no lista de malware. Solo se lee otra vez un comprimido cuyas entradas no están guardadas, o son de
+    otra versión del analizador: una vez por lista y proceso, con las mismas paradas que `readStale`. Una fila cuyo
+    análisis no llegó a todas las entradas se compara por su hash y sigue como no comparada.
+  - Si el comparador no contesta, o contesta con otra lista, no cambia nada y lo intenta la pasada siguiente. Una
+    coincidencia de los mismos bytes se conserva con su fecha hasta una comparación entera con una lista no anterior;
+    esta quita solo ese hallazgo (`FileScanRules.carried`, `withdraw`).
+  - Aviso (`FileAlertKind.STALKERWARE_LIST`): en el sitio y el grupo de un aviso de riesgo, uno por archivo, y solo dice
+    que se abra EgtKorin, con «Ver detalles»; ni el nombre, ni la carpeta, ni la clase. Si la lista retira la coincidencia
+    y quedan otros riesgos, no avisa otra vez.
+  - Pantallas: la frase del hallazgo con la fuente (si la lista instalada es la de la coincidencia) y la fecha, «EgtKorin
+    no lo ha movido.» y, en un instalador, «No comparado con la lista de apps espía» cuando `comparedWith` no puede decir
+    otra cosa. Moverlo o borrarlo pide antes el aviso de seguridad (`FileSafetyWarning`), cada vez.
+  - Un archivo elegido o compartido dice, como la ficha, si la lista de malware salió incompleta o no se sabe
+    (`PickedResultState.listWhole`); si la lista cambia durante la tanda, no se sabe.
 
 ### Antimalware de archivos (Plan 5b)
 
@@ -2842,6 +2864,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `MoveFailure.OTHER` ⇒ `files_move_failed_other`, que no nombra causa); «Ver detalles».
   - `RISK`: agrupado; en un mismo `batch` solo suena el primero; resumen silencioso desde dos (`<plurals>`
     `files_alert_risk_summary`); «Mover a cuarentena» y «Ver detalles».
+  - `STALKERWARE_LIST`: como `RISK`, pero neutro y solo con «Ver detalles» (ver «Archivos y la lista de apps espía»).
   - Nombre con `DisplayText.clean(…, 40)` (movido a `text/` en esta tarea: lo usan apps, archivos y la interfaz) y la
     carpeta (último segmento, limpio) como subtexto; nunca la ruta completa.
   - **Ningún intent hace una acción de cuarentena** [N15]: «Restaurar», «Borrar» y «Ver detalles» llevan a
