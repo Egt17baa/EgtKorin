@@ -18,6 +18,9 @@
 # io.github.egt17baa.e2ewriter, «la otra app» de RealtimeMatrixTest: un proveedor cuyos métodos call() escriben
 # archivos como lo hacen otras apps (directo, renombrado, MediaStore, DownloadManager, carpetas, ráfaga). Compilado
 # contra el android.jar fijado. Firmada con la misma clave efímera; solo se instala en el emulador.
+# Deja además e2e-watch.apk y e2e-watch-other.apk desde android/e2e-watch: paquetes io.github.egt17baa.e2ewatch
+# y io.github.egt17baa.e2ewatch.other, las apps de AppWatchEndToEndTest: servicios que Android deja encender o elegir
+# (accesibilidad, teclado, autorrelleno, lector de notificaciones, app de SMS) y que no hacen nada. Sin permisos.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -101,6 +104,22 @@ find "$tmp/writer-classes" -name '*.class' | sort > "$tmp/writer-class-files"
 "$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-writer/AndroidManifest.xml" -o "$tmp/unaligned-writer.apk"
 (cd "$tmp/writer-dex" && zip -q -X "$tmp/unaligned-writer.apk" classes.dex)
 sign "$tmp/unaligned-writer.apk" e2e-writer
+# Las apps de AppWatchEndToEndTest: el mismo código con dos manifiestos, y el recurso que Android pide a un teclado.
+mkdir "$tmp/watch-classes" "$tmp/watch-dex"
+find "$root/android/e2e-watch/src" -name '*.java' | sort > "$tmp/watch-sources"
+javac -nowarn --release 11 -classpath "$jar" -d "$tmp/watch-classes" @"$tmp/watch-sources"
+find "$tmp/watch-classes" -name '*.class' | sort > "$tmp/watch-class-files"
+"$bt/d8" --release --min-api 34 --lib "$jar" --output "$tmp/watch-dex" @"$tmp/watch-class-files"
+[ -f "$tmp/watch-dex/classes.dex" ] || { echo "d8 no produjo classes.dex (e2e-watch)" >&2; exit 1; }
+"$bt/aapt2" compile --dir "$root/android/e2e-watch/res" -o "$tmp/watch-res.zip"
+"$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-watch/AndroidManifest.xml" \
+  -o "$tmp/unaligned-watch.apk" "$tmp/watch-res.zip"
+"$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-watch/other/AndroidManifest.xml" \
+  -o "$tmp/unaligned-watch-other.apk"
+for name in watch watch-other; do
+  (cd "$tmp/watch-dex" && zip -q -X "$tmp/unaligned-$name.apk" classes.dex)
+  sign "$tmp/unaligned-$name.apk" "e2e-$name"
+done
 # El señuelo: solo el manifiesto (hasCode="false"), sin DEX ni recursos.
 "$bt/aapt2" link -I "$jar" --manifest "$root/android/e2e-decoy/AndroidManifest.xml" -o "$tmp/unaligned-decoy.apk"
 sign "$tmp/unaligned-decoy.apk" e2e-decoy
