@@ -2447,7 +2447,9 @@ class FalsePositiveForm(unittest.TestCase):
             self.assertNotIn("&lt;via-formal&gt;", text, path)
             rel = path.relative_to(ROOT).as_posix()
             if rel.startswith(".github/") or "/res/" in rel or rel in FORMAL_ROUTE_FILES:
-                self.assertEqual(set(EMAIL.findall(text)) - {route}, set(), path)
+                # The app's list of who to call gives the public service's own address, in its texts and nowhere else.
+                known = {route, "016-online@igualdad.gob.es"} if path.name == "strings.xml" else {route}
+                self.assertEqual(set(EMAIL.findall(text)) - known, set(), path)
         self.assertIn(route, FP_FORM.read_text(encoding="utf-8"))
 
 
