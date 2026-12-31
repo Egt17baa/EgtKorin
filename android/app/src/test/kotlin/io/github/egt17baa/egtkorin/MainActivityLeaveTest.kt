@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 
 /** «Salir ya» on the real activity: what was open is not there the next time, and the protection goes on. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "es")
+@Config(sdk = [35])
 class MainActivityLeaveTest {
     @get:Rule
     val rule = createEmptyComposeRule()
@@ -49,7 +49,10 @@ class MainActivityLeaveTest {
         ensureLoaded.invoke(loader.getDeclaredConstructor().newInstance())
     }
 
-    /** The screens ask WorkManager what is running; no worker of this test is a double. */
+    /**
+     * The screens ask WorkManager what is running; no worker of this test is a double. It is one for the whole run and
+     * keeps the language of the first class that starts it: hence no other language than the usual one in this class.
+     */
     @Before
     fun workManagerIsThere() = TestWorkManager.ensure(context, NoWorkers)
 
@@ -79,15 +82,15 @@ class MainActivityLeaveTest {
         val settings = runBlocking { graph.settings.settings.first() }
         shadowOf(context as EgtKorinApplication).clearStartedServices()
 
-        rule.onNodeWithText("Salir ya").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Leave now").assertIsDisplayed().performClick()
         assertTrue(first.get().isFinishing)
         first.pause().stop().destroy()
 
         val second = start()
         assertNotEquals(first.get(), second.get())
         assertEquals(0, shown(APP))
-        rule.onNodeWithText("Inicio").assertIsDisplayed()
-        assertEquals("the first tab, that leaves nothing to hide", 0, shown("Salir ya"))
+        rule.onNodeWithText("Home").assertIsDisplayed()
+        assertEquals("the first tab, that leaves nothing to hide", 0, shown("Leave now"))
         assertEquals("the protection as it was", settings, runBlocking { graph.settings.settings.first() })
         assertNull("nothing was stopped", shadowOf(context as EgtKorinApplication).nextStoppedService)
     }
