@@ -803,6 +803,7 @@ jobs:
           files_test="$pkg.files.FileScanEndToEndTest"
           death_test="$pkg.files.ProviderDeathEndToEndTest"
           sync_test="$pkg.data.DatabaseSyncEndToEndTest"
+          app_watch_test="$pkg.apps.AppWatchEndToEndTest"
           watch_test="$pkg.files.WatchEndToEndTest"
           # R15: the real-time proof matrix runs in its own step (scripts/realtime_matrix.sh: a fresh boot, a clean
           # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
@@ -1345,7 +1346,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$watch_test,$matrix_test,$checker_tests" \
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$watch_test,$matrix_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
@@ -1445,6 +1446,28 @@ jobs:
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "- $({ grep -oE 'database synchronous=[0-9]+ journal_mode=[a-z]+' <<<"$logged" || true; } | tail -n 1), API $sdk" \
             >> "$GITHUB_STEP_SUMMARY"
+          # What the app reads of the apps that a phone may hide, the comparison with the second list and the assistant.
+          # Its two apps (a keyboard, an autofill service, an SMS app...) are on the phone for this step only, so that
+          # the other tests see the same phone as without them. Every test runs on every version.
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-watch.apk" || fail_check "install of e2e-watch.apk"
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-watch-other.apk" || fail_check "install of e2e-watch-other.apk"
+          e2e_run "apps that a phone may hide" "$app_watch_test"
+          require_passed AppWatchEndToEndTest accessibility_service_on_and_not_bound_is_read_as_on \
+            marks_under_the_application_and_under_the_manifest_are_read \
+            chosen_keyboard_autofill_service_and_sms_app_are_read_with_the_apps_own_permissions \
+            four_contexts_with_apps_and_files_refuse_and_lose_nothing \
+            listed_file_stays_in_its_place_with_a_neutral_alert \
+            app_listed_by_its_certificate_gives_one_neutral_alert app_listed_by_its_file_gives_one_neutral_alert \
+            autofill_step_opens_the_settings_which_stay_and_says_what_changed \
+            screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay \
+            leaving_the_assistant_leaves_nothing_in_the_recents recents_image_of_the_assistant_shows_nothing_of_it
+          # Which screen of the settings each button opened, on every version, whatever it is.
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          while IFS= read -r line; do echo "- API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done \
+            < <({ grep -oE 'settings_screen what=[a-z_]+ sdk=[0-9]+ opened=[^ ]+ after_5s=[^ ]+' <<<"$logged" || true; })
+          for app in io.github.egt17baa.e2ewatch io.github.egt17baa.e2ewatch.other; do
+            adb uninstall "$app" || fail_check "uninstall of $app"
+          done
           # Task 27: killed with <id>.q written and the original still in place (mid-move-after-q), then killed with
           # a RISK row stored and its alert not posted (after-file-verdict-write); each phase b, in the next process,
           # finds one copy and nothing lost, or the alert posted by the start-up sweep.

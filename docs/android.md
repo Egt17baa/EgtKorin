@@ -1187,6 +1187,32 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 - **`DatabaseSyncEndToEndTest`** (`data/`). Lee `PRAGMA synchronous` en la conexión que escribe de la base de datos de
   la app y exige 2 (`FULL`), que pone la propia app al abrirla: con menos, un corte de corriente puede deshacer la fila
   de un archivo recién movido. El valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
+- **`AppWatchEndToEndTest`** (`apps/`). Lo que la app lee de las apps que un móvil puede esconder, la comparación con la
+  lista de la clase `stalkerware` y el asistente para quitar una app. Usa dos apps propias de `android/e2e-watch`,
+  `e2e-watch.apk` y `e2e-watch-other.apk` (las compila `scripts/build_e2e_target.sh`), que no piden permisos y cuyos
+  servicios no hacen nada. La CI las instala solo para esta clase y las quita después: `e2e-target` tiene que seguir sin
+  componentes, y las demás pruebas, ver el mismo móvil que sin ellas. El certificado y los hashes se leen del móvil. Lo
+  que una prueba cambia en los Ajustes lo devuelve al acabar, también si falla (`DeviceChoices`). Comprueba:
+  - `accessibility_service_on_and_not_bound_is_read_as_on`: con `UiAutomation` en uso, Android no enlaza otros servicios
+    de accesibilidad; uno encendido en los Ajustes se lee como encendido. La línea `accessibility on=… bound=…` dice
+    qué servicios enlazados daba Android.
+  - `marks_under_the_application_and_under_the_manifest_are_read`: un valor conocido de `isMonitoringTool` en cada sitio.
+  - `chosen_keyboard_autofill_service_and_sms_app_are_read_with_the_apps_own_permissions`: el teclado, el autorrelleno y
+    la app de SMS elegidos. En una imagen sin el papel de app de SMS exige que se lea «nadie», y su línea lo dice.
+  - `four_contexts_with_apps_and_files_refuse_and_lose_nothing`: los cuatro contextos que permite el motor, a la vez, y
+    veinte comparaciones; ninguno rechazado, ninguna perdida y ninguno abierto al final.
+  - `listed_file_stays_in_its_place_with_a_neutral_alert`, `app_listed_by_its_certificate_gives_one_neutral_alert` y
+    `app_listed_by_its_file_gives_one_neutral_alert`: un solo aviso, que no dice cuál es ni qué se encontró; el archivo
+    no se mueve.
+  - `autofill_step_opens_the_settings_which_stay_and_says_what_changed`: el paso abre la lista de servicios de los
+    Ajustes, que sigue delante a los cinco segundos; al volver, «Sigue activo» sin cambio y «Hecho» con otro servicio.
+  - `screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay`: qué pantalla abre cada uno. Las líneas
+    `settings_screen what=… opened=… after_5s=…` van al resumen del trabajo en cada versión.
+  - `leaving_the_assistant_leaves_nothing_in_the_recents` («Salir ya») y
+    `recents_image_of_the_assistant_shows_nothing_of_it`.
+
+  Todas corren en todas las versiones y el script exige la línea de las once. El asistente se pone directamente sobre
+  `MainActivity`, con las mismas piezas, porque ninguna pantalla lleva aún a él.
 - **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
