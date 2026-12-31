@@ -1461,10 +1461,12 @@ jobs:
             autofill_step_opens_the_settings_which_stay_and_says_what_changed \
             screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay \
             leaving_the_assistant_leaves_nothing_in_the_recents recents_image_of_the_assistant_shows_nothing_of_it
-          # Which screen of the settings each button opened, on every version, whatever it is.
+          # Which screen of the settings each button opened and whether it names the test's app, on every version,
+          # whatever they are: names of components and a yes or no, never the texts of the screen.
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           while IFS= read -r line; do echo "- API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done \
-            < <({ grep -oE 'settings_screen what=[a-z_]+ sdk=[0-9]+ opened=[^ ]+ after_5s=[^ ]+' <<<"$logged" || true; })
+            < <({ grep -oE 'settings_screen what=[a-z_]+ sdk=[0-9]+ opened=[^ ]+ after_5s=[^ ]+ names_the_app=(yes|no)' \
+              <<<"$logged" || true; })
           for app in io.github.egt17baa.e2ewatch io.github.egt17baa.e2ewatch.other; do
             adb uninstall "$app" || fail_check "uninstall of $app"
           done

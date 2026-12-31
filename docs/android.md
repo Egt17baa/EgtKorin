@@ -1198,16 +1198,18 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     qué servicios enlazados daba Android.
   - `marks_under_the_application_and_under_the_manifest_are_read`: un valor conocido de `isMonitoringTool` en cada sitio.
   - `chosen_keyboard_autofill_service_and_sms_app_are_read_with_the_apps_own_permissions`: el teclado, el autorrelleno y
-    la app de SMS elegidos. En una imagen sin el papel de app de SMS exige que se lea «nadie», y su línea lo dice.
+    la app de SMS elegidos. Exige que la imagen tenga el papel de app de SMS: todas son de teléfono.
   - `four_contexts_with_apps_and_files_refuse_and_lose_nothing`: los cuatro contextos que permite el motor, a la vez, y
-    veinte comparaciones; ninguno rechazado, ninguna perdida y ninguno abierto al final.
+    veinte comparaciones; ninguno rechazado, ninguna perdida y ninguno abierto al final. No prueba que la segunda lista
+    ceda el suyo cuando hace falta un quinto, ni cómo une las piezas la app: eso lo miran las pruebas sin móvil.
   - `listed_file_stays_in_its_place_with_a_neutral_alert`, `app_listed_by_its_certificate_gives_one_neutral_alert` y
     `app_listed_by_its_file_gives_one_neutral_alert`: un solo aviso, que no dice cuál es ni qué se encontró; el archivo
     no se mueve.
   - `autofill_step_opens_the_settings_which_stay_and_says_what_changed`: el paso abre la lista de servicios de los
     Ajustes, que sigue delante a los cinco segundos; al volver, «Sigue activo» sin cambio y «Hecho» con otro servicio.
   - `screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay`: qué pantalla abre cada uno. Las líneas
-    `settings_screen what=… opened=… after_5s=…` van al resumen del trabajo en cada versión.
+    `settings_screen what=… opened=… after_5s=… names_the_app=…` van al resumen del trabajo en cada versión; la última
+    parte dice, con sí o no, si la pantalla nombra la app de prueba.
   - `leaving_the_assistant_leaves_nothing_in_the_recents` («Salir ya») y
     `recents_image_of_the_assistant_shows_nothing_of_it`.
 

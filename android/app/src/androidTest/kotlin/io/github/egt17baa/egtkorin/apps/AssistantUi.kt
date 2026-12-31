@@ -3,9 +3,10 @@
 package io.github.egt17baa.egtkorin.apps
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,10 +51,6 @@ internal class AssistantUi(
     private val context = instrumentation.targetContext
     private val graph = (context.applicationContext as EgtKorinApplication).graph
     private val models = mutableListOf<RemovalViewModel>()
-
-    /** The package of Android's settings on this image. */
-    private val settings: String =
-        checkNotNull(Intent(Settings.ACTION_SETTINGS).resolveActivity(context.packageManager)).packageName
 
     init {
         // The assistant is only for services that are accessibility tools: what this one is explains an empty screen.
@@ -118,17 +115,35 @@ internal class AssistantUi(
     }
 
     /**
-     * The screen of Android's settings that has just opened is the one in front after [STAYS_MS] too, and nothing
-     * brought the app back. Logs which one it is, on which version, and what it says, as [what]; its texts.
+     * The screen that has just opened for [intent] is of the app that the app's own resolution gives for it, one of
+     * the system, and that app is still in front after [STAYS_MS]: nothing brought EgtKorin back. Logs which screen it
+     * is, on which version, whether it says [label] and what else it says, as [what]; its texts.
      */
-    fun assertSettingsStay(what: String): List<String> {
+    fun assertSettingsStay(
+        what: String,
+        intent: Intent,
+        label: String,
+    ): List<String> {
+        val resolved = checkNotNull(SystemIntents.resolve(context.packageManager, intent)?.component) { "no $intent" }
         val first = front()
         SystemClock.sleep(STAYS_MS)
         val then = front()
         val texts = if (then?.packageName == context.packageName) emptyList() else ui.texts()
-        E2e.log("settings_screen what=$what sdk=${Build.VERSION.SDK_INT} opened=$first after_5s=$then texts=$texts")
-        assertEquals("the settings of Android in front after $STAYS_MS ms ($first, $then)", settings, then?.packageName)
+        val names = if (texts.any { label in it }) "yes" else "no"
+        E2e.log(
+            "settings_screen what=$what sdk=${Build.VERSION.SDK_INT} opened=$first after_5s=$then " +
+                "names_the_app=$names texts=$texts",
+        )
+        val inFront = then?.packageName
+        assertEquals("in front after $STAYS_MS ms ($first, $then)", resolved.packageName, inFront)
+        assertTrue("not an app of the system: $then", isSystem(resolved.packageName))
         return texts
+    }
+
+    /** Asked of Android here, not taken from the resolution under test. */
+    private fun isSystem(name: String): Boolean {
+        val info = context.packageManager.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0))
+        return info.flags and ApplicationInfo.FLAG_SYSTEM != 0
     }
 
     /** Back from Android's screens to the app, one tap at a time. */

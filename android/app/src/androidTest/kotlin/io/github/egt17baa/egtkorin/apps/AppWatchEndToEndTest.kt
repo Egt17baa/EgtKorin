@@ -27,6 +27,7 @@ import io.github.egt17baa.egtkorin.check.RecentsThumbnail
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.FileAlerts
@@ -49,6 +50,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -187,27 +189,23 @@ class AppWatchEndToEndTest {
         E2e.waitUntil("the autofill service read", DeviceChoices.STEP_MS, diagnose = ::choicesRead) {
             watch().autofillSelected == true
         }
-        val sms = smsAppRead()
+        assertSmsAppRead()
         val others = facts(OTHER)
         assertEquals("another app is not the keyboard", false, others.keyboardSelected)
         assertEquals("another app is not the autofill service", false, others.autofillSelected)
         assertEquals("another app is not the SMS app", false, others.defaultSmsApp)
-        passed("keyboard and autofill read, $sms")
+        passed("keyboard, autofill and SMS app read")
     }
 
-    /** The SMS app is read; on an image with no such role, that nobody has it. What the pass line says of it. */
-    private fun smsAppRead(): String {
+    /** The images are phones, so each has the role of the SMS app: without it nothing would be shown here. */
+    private fun assertSmsAppRead() {
         val roles = checkNotNull(context.getSystemService(RoleManager::class.java))
-        if (!roles.isRoleAvailable(RoleManager.ROLE_SMS)) {
-            assertEquals("no SMS app on this image", Choice.NOBODY, apps.capabilities().smsApp)
-            return "SMS app: this image has no such role, and nobody is read"
-        }
+        assertTrue("a phone image without the role of the SMS app", roles.isRoleAvailable(RoleManager.ROLE_SMS))
         choices.chooseSmsApp(WATCH)
         val diagnose = { "${choicesRead()}\n${choices.roles()}" }
         E2e.waitUntil("the SMS app read", DeviceChoices.STEP_MS, diagnose = diagnose) {
             watch().defaultSmsApp == true
         }
-        return "SMS app read"
     }
 
     // ---- the list ----
@@ -215,6 +213,9 @@ class AppWatchEndToEndTest {
     /**
      * The four contexts that the engine allows, all in use: an app being hashed, a comparison with a malware list that
      * was replaced meanwhile, the list in its place, and the second list, which twenty comparisons ask for at once.
+     *
+     * Not shown here: that the second list gives way when a fifth context is needed, as none ever is, nor how
+     * `AppGraph` puts the parts together, as the test does it by itself. Both are for the tests without a phone.
      */
     @Test
     fun four_contexts_with_apps_and_files_refuse_and_lose_nothing() {
@@ -273,7 +274,8 @@ class AppWatchEndToEndTest {
         CountedScans.writeList(secondList, sha256Of(file))
         val malware = malwareList("one")
         val queue = fileQueue(matcher(), malware)
-        runBlocking { queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+        // Only this file: the rows that other tests left in the app's database are not for the lists of this one.
+        runBlocking { queue.scanPaths(listOf(file.path), ScanCause.WATCH, takeUpStored = false) }
 
         val row = checkNotNull(runBlocking { graph.db.fileScans().get(file.path) }) { "no row for ${file.path}" }
         assertEquals("$row", FileVerdict.RISK, row.verdict)
@@ -282,7 +284,7 @@ class AppWatchEndToEndTest {
         val alert = fileAlerts(file).single()
         assertNeutral(alert, R.string.files_alert_public, R.string.files_alert_details, NAMES_OF_A_FILE + file.path)
 
-        runBlocking { queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+        runBlocking { queue.scanPaths(listOf(file.path), ScanCause.WATCH, takeUpStored = false) }
         SystemClock.sleep(GRACE_MS)
         assertEquals("one alert, not posted again", listOf(alert.postTime), fileAlerts(file).map { it.postTime })
         assertTrue("in its place", file.exists())
@@ -313,6 +315,7 @@ class AppWatchEndToEndTest {
         assertEquals("rows", 1, runBlocking { scanner.scanPackages(listOf(WATCH), force = false) })
         val row = checkNotNull(runBlocking { db.appScans().get(WATCH) }) { "no row for $WATCH" }
         assertEquals("how it is in the list", kind, row.stalkerwareMatch)
+        assertNotEquals("a high risk alerts by itself: ${row.reasons}", AppVerdict.HIGH, row.verdict)
         E2e.waitUntil("the app's alert", ALERT_MS, diagnose = ::activeAlerts) { watchAlerts().isNotEmpty() }
         val alert = watchAlerts().single()
         assertTrue("a random tag: ${alert.tag}", AppAlertTags.isTag(alert.tag))
@@ -359,6 +362,7 @@ class AppWatchEndToEndTest {
     @Test
     fun autofill_step_opens_the_settings_which_stay_and_says_what_changed() {
         val screens = assistantUi()
+        val services = AppIntents.autofillServices(context.packageName)
         screens.ui.flow("the step of autofill") {
             choices.chooseAutofill(component(OTHER, "WatchAutofillService"))
             awaitAutofill(OTHER)
@@ -366,13 +370,13 @@ class AppWatchEndToEndTest {
             screens.assertSays(R.string.removal_step_autofill, R.string.removal_still_active, R.string.removal_done)
 
             screens.openAutofillStep()
-            val texts = screens.assertSettingsStay("autofill")
+            val texts = screens.assertSettingsStay("autofill", services, OTHER_LABEL)
             assertTrue("the list with «$OTHER_LABEL»: $texts", texts.any { OTHER_LABEL in it })
             screens.back()
             screens.assertSays(R.string.removal_still_active, R.string.removal_done)
 
             screens.openAutofillStep()
-            screens.assertSettingsStay("autofill_again")
+            screens.assertSettingsStay("autofill_again", services, OTHER_LABEL)
             choices.chooseAutofill(component(WATCH, "WatchAutofillService"))
             awaitAutofill(WATCH)
             screens.back()
@@ -390,19 +394,17 @@ class AppWatchEndToEndTest {
         E2e.waitUntil("the access to the notifications read", DeviceChoices.STEP_MS) {
             watch().notificationListenerEnabled == true
         }
-        val names =
-            mapOf("one_listener" to AppIntents.notificationAccess(listener), "keyboards" to AppIntents.inputMethods())
-                .map { (what, intent) ->
-                    val resolved = SystemIntents.resolve(context.packageManager, intent)
-                    E2e.log("settings_screen what=$what sdk=${Build.VERSION.SDK_INT} resolved=${resolved?.component}")
-                    assertNotNull("no system app opens $intent", resolved)
-                    screens.ui.flow(what) {
-                        screens.openFromApp(intent)
-                        val texts = screens.assertSettingsStay(what)
-                        "$what names_the_app=${texts.any { WATCH_LABEL in it }}"
-                    }
+        mapOf("one_listener" to AppIntents.notificationAccess(listener), "keyboards" to AppIntents.inputMethods())
+            .forEach { (what, intent) ->
+                val resolved = SystemIntents.resolve(context.packageManager, intent)
+                E2e.log("settings_screen what=$what sdk=${Build.VERSION.SDK_INT} resolved=${resolved?.component}")
+                assertNotNull("no system app opens $intent", resolved)
+                screens.ui.flow(what) {
+                    screens.openFromApp(intent)
+                    screens.assertSettingsStay(what, intent, WATCH_LABEL)
                 }
-        passed("$names${screens.ui.note()}")
+            }
+        passed("both opened and stayed${screens.ui.note()}")
     }
 
     /** «Salir ya» of the assistant takes the app out of the recents. */
@@ -411,7 +413,7 @@ class AppWatchEndToEndTest {
         val screens = assistantUi()
         val before =
             screens.ui.flow("leave the assistant") {
-                recentTasks().forEach { it.finishAndRemoveTask() }
+                recentTasks().forEach { task -> unlessGone { task.finishAndRemoveTask() } }
                 E2e.waitUntil("nothing in the recents before", DeviceChoices.STEP_MS, diagnose = { "${ownTasks()}" }) {
                     ownTasks().isEmpty()
                 }
@@ -429,13 +431,18 @@ class AppWatchEndToEndTest {
         passed("before $before, after none, in front $inFront${screens.ui.note()}")
     }
 
-    /** The image that Android keeps for the recents shows no text of the assistant; the other app's, its own. */
+    /**
+     * The image that Android keeps for the recents shows no text of the assistant; the other app's, its own. Only the
+     * opening of the two may run again after another app's dialog: what the assistant's image shows is judged once.
+     */
     @Test
     fun recents_image_of_the_assistant_shows_nothing_of_it() {
         val screens = assistantUi()
-        val control = ForeignApp.controlLook(screens.ui, "app_watch")
-        screens.openAssistant(OTHER)
-        screens.ui.find("the app to remove") { it.text?.contains(OTHER) == true }
+        val control = screens.ui.flow("the other app") { ForeignApp.controlLook(screens.ui, "app_watch") }
+        screens.ui.flow("the assistant open") {
+            screens.openAssistant(OTHER)
+            screens.ui.find("the app to remove") { it.text?.contains(OTHER) == true }
+        }
         val task = RecentsThumbnail.taskOf("MainActivity")
         val look = RecentsThumbnail.take(task, RecentsThumbnail.frame(screens.ui))
         RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, mapOf("assistant" to look)))
@@ -464,10 +471,19 @@ class AppWatchEndToEndTest {
     /** The app's tasks in the recents; one of an earlier test may still be there, with nothing open in it. */
     private fun ownTasks(): List<String> =
         recentTasks()
-            .mapNotNull { it.taskInfo }
+            .mapNotNull { task -> unlessGone { task.taskInfo } }
             .map { "${it.taskId} ${it.baseActivity?.shortClassName}" }
 
     private fun recentTasks() = checkNotNull(context.getSystemService(ActivityManager::class.java)).appTasks
+
+    /** [step] on a task, or null if the task is gone since it was listed: Android then says that it has no such id. */
+    private fun <T> unlessGone(step: () -> T): T? =
+        try {
+            step()
+        } catch (e: IllegalArgumentException) {
+            E2e.log("a task of the recents was gone when it was asked for: ${e.message}")
+            null
+        }
 
     private fun assistantUi() = AssistantUi(testName.methodName).also { assistant = it }
 
