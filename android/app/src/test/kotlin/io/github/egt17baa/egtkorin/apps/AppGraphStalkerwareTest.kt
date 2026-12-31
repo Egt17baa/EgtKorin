@@ -104,6 +104,20 @@ class AppGraphStalkerwareTest {
         assertEquals(NOW, runBlocking { graph.stalkerwareSources().first() }.listAt)
     }
 
+    /** The quarantine asks the same matcher, for the same list, and lets it go. */
+    @Test
+    fun the_held_files_are_compared_with_the_installed_list() {
+        val sources = graph.quarantineSources()
+        assertEquals(NOW, runBlocking { sources.stalkerware.first() }.listAt)
+        val answer = runBlocking { sources.stalkerwareMatch(listOf(ScanContexts.KNOWN, "0a".repeat(32))) }
+        assertEquals(listOf(true, false), answer?.known)
+        assertEquals(NOW, answer?.listAt)
+        runBlocking { graph.stalkerwareMatcher.match(listOf(ScanContexts.KNOWN)) }
+        assertEquals("never a second one", listOf(second.file), namesOpened())
+        sources.releaseStalkerware()
+        assertEquals(0, contexts.alive)
+    }
+
     /** What a file says of the malware list is that list's own mark, whatever is missing in another. */
     @Test
     fun whether_the_malware_list_is_whole_is_its_own_mark() {

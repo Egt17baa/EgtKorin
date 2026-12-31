@@ -466,6 +466,9 @@ class AppGraph(
             unfinished = quarantine::unfinished,
             notices = quarantineNotices::read,
             closeNotices = quarantineNotices::close,
+            stalkerware = stalkerwareSources(),
+            stalkerwareMatch = stalkerwareMatcher::match,
+            releaseStalkerware = stalkerwareMatcher::release,
         )
 
     private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)

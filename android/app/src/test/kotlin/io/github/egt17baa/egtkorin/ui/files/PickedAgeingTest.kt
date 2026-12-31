@@ -5,10 +5,13 @@ package io.github.egt17baa.egtkorin.ui.files
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -18,6 +21,7 @@ import io.github.egt17baa.egtkorin.apps.Risk
 import io.github.egt17baa.egtkorin.apps.RiskLevel
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.files.AndroidDocumentCalls
+import io.github.egt17baa.egtkorin.files.DocumentCalls
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanOutcome
@@ -27,6 +31,7 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.PipeProvider
 import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.ui.Formats
@@ -105,13 +110,27 @@ class PickedAgeingTest {
             override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
         }
 
+    /** Whether the provider says that the document can be deleted: then it can be moved. */
+    @Volatile private var deletable = false
+
+    /** The stalkerware list installed now. */
+    private val spyApps = MutableStateFlow(HashSources())
+
+    private val documents =
+        object : DocumentCalls by AndroidDocumentCalls(context.contentResolver) {
+            override fun deletes(
+                uri: Uri,
+                signal: CancellationSignal,
+            ) = deletable
+        }
+
     private fun scans() =
         PickedScans(
             engine = engine,
-            gate = ProviderGate(AndroidDocumentCalls(context.contentResolver), File(context.cacheDir, "picked")),
+            gate = ProviderGate(documents, File(context.cacheDir, "picked")),
             hold = { _, _, _, _, _ -> error("never moved here") },
             markTold = {},
-            isDocumentUri = { false },
+            isDocumentUri = { deletable },
         )
 
     @Before
@@ -133,8 +152,14 @@ class PickedAgeingTest {
     }
 
     private fun model(dispatcher: CoroutineDispatcher = Dispatchers.IO) =
-        PickedResultViewModel(scans(), dispatcher, hashSources = source, clock = { now }, hashListWhole = whole)
-            .also { closing += it::close }
+        PickedResultViewModel(
+            scans(),
+            dispatcher,
+            hashSources = source,
+            clock = { now },
+            hashListWhole = whole,
+            stalkerwareSources = spyApps,
+        ).also { closing += it::close }
 
     private fun PickedResultViewModel.pick(pump: () -> Unit = {}): PickedResultState {
         scan(listOf(Uri.parse("content://pipes/shared/1")))
@@ -150,6 +175,7 @@ class PickedAgeingTest {
     /** One of the two ways in, with its batch done: its model, and its screen left and back in front. */
     private class Way(
         val vm: PickedResultViewModel,
+        val screen: ActivityScenario<out ComponentActivity>,
         val to: (Lifecycle.State) -> Unit,
     )
 
@@ -159,12 +185,19 @@ class PickedAgeingTest {
         val screen = ActivityScenario.launch(ComponentActivity::class.java)
         closing += screen::close
         screen.onActivity { it.setContent { AuroraTheme { PickedResultRoute(vm) {} } } }
-        return Way(vm) { screen.moveToState(it) }
+        return Way(vm, screen) { screen.moveToState(it) }
     }
 
     private fun shared(): Way {
         ShareActivity.overrides =
-            ShareActivity.Overrides({ scans() }, { it.authority == "pipes" }, { now }, { source }, { whole })
+            ShareActivity.Overrides(
+                { scans() },
+                { it.authority == "pipes" },
+                { now },
+                { source },
+                { whole },
+                { spyApps },
+            )
         val send =
             Intent(context, ShareActivity::class.java)
                 .setAction(Intent.ACTION_SEND)
@@ -175,7 +208,7 @@ class PickedAgeingTest {
         lateinit var vm: PickedResultViewModel
         screen.onActivity { vm = ViewModelProvider(it)[PickedResultViewModel::class.java] }
         rule.waitUntil(WAIT_MS) { vm.state.value.analysed == 1 }
-        return Way(vm) { screen.moveToState(it) }
+        return Way(vm, screen) { screen.moveToState(it) }
     }
 
     private val ways = listOf(::chosen, ::shared)
@@ -358,6 +391,56 @@ class PickedAgeingTest {
         }
     }
 
+    // --- the stalkerware list ---
+
+    private fun listed() {
+        spyApps.value = HashSources(LIST, listOf("Uno"))
+        shape = { it.copy(stalkerware = StalkerwareFileAnswer(LIST, own = true, entries = emptyList(), whole = true)) }
+    }
+
+    @Test
+    fun a_chosen_file_names_the_sources_of_the_list_installed_now() = namesTheSources(0)
+
+    @Test
+    fun a_shared_file_names_the_sources_of_the_list_installed_now() = namesTheSources(1)
+
+    private fun namesTheSources(n: Int) {
+        listed()
+        val source = context.getString(R.string.files_listed_source, "Uno")
+        val named = { rule.onAllNodesWithText(source, substring = true).fetchSemanticsNodes().size }
+        way(n) {
+            // For real: the model reads the list on its own thread.
+            rule.waitUntil("named", WAIT_MS) { named() == 1 }
+            spyApps.value = HashSources(LIST + DAY, listOf("Uno"))
+            rule.waitUntil("of another list", WAIT_MS) { named() == 0 }
+        }
+    }
+
+    /** From the warning of a shared file, and back to its result by either way. */
+    @Test
+    fun a_shared_file_leads_to_who_to_call_and_back() {
+        listed()
+        deletable = true
+        val screen = shared().screen
+        val contacts = context.getString(R.string.contacts_title)
+        repeat(2) { time ->
+            rule.onNodeWithText(context.getString(R.string.files_alert_quarantine)).performClick()
+            rule.mainClock.advanceTimeBy(READ_MS)
+            rule.onNodeWithText(context.getString(R.string.contacts_see)).performClick()
+            rule.waitForIdle()
+            assertEquals(1, count(contacts))
+            assertEquals("the result is not under it", 0, count(R.string.files_alert_quarantine))
+            if (time == 0) {
+                rule.onNodeWithText("‹ Atrás").performClick()
+            } else {
+                screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            }
+            rule.waitForIdle()
+            assertEquals(0, count(contacts))
+            assertEquals("its result again", 1, count(R.string.files_alert_quarantine))
+        }
+    }
+
     // --- the model ----------------------------------------------------------------------------------------------
 
     @Test
@@ -442,6 +525,7 @@ class PickedAgeingTest {
     }
 
     private companion object {
+        const val READ_MS = 1_000L
         const val DAY = 24L * 60 * 60
 
         /** 2026-12-01T00:00:00Z. */

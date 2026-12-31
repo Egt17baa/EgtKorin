@@ -2232,15 +2232,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     tiene también «Salir ya», porque tapa el de la pantalla de debajo, y sus tres botones están siempre a la vista. Por
     ahora ningún botón de la app abre el asistente.
   - **Pantallas discretas y «Salir ya»** (`Discreet`, `Leavable`, `DiscreetScreen`): la lista de apps, la ficha, el
-    asistente, los contactos, «Lo que se sigue viendo» y la pestaña Apps no dejan imagen en las apps recientes y piden a
-    Android que reserve su contenido a las herramientas de accesibilidad. Cada diálogo es otra ventana y lleva el suyo: el
+    asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una lista, la ficha de
+    un archivo y el resultado de los elegidos no dejan imagen en las apps recientes y piden a Android que reserve su
+    contenido a las herramientas de accesibilidad. Cada diálogo es otra ventana y lleva el suyo: el
     aviso de seguridad, la confirmación de `ConfirmedButton` cuando la pantalla que la abre es discreta
     (`DiscreetAsBelow`) y el mensaje de una pantalla de Android que no se abrió. La imagen no vuelve al salir de la
     pantalla, sino en el siguiente arranque con otra (`RecentsImage`), igual que en el comprobador. Se pueden hacer
     capturas de pantalla: pueden hacer falta como prueba. «Salir ya», siempre a la vista, cierra la app y la quita de
     recientes; `MainActivity.finishAndRemoveTask` olvida además lo que un aviso hubiera pedido abrir, así que la próxima vez
     se abre Inicio. La protección sigue como estaba. «Lo que se sigue viendo» dice, desde cada una de estas pantallas menos
-    los contactos, qué no ocultan.
+    los contactos y las de archivos, qué no ocultan.
   - **Lista**: dos apartados. El principal tiene las apps de usuario y las del sistema con malware conocido o riesgo
     alto (marcadas «Sistema»); «Apps del sistema», al final, el resto. Orden: malware conocido, riesgo alto, sin
     analizar (y no se pudo analizar), medio, bajo, solo comparada; luego la etiqueta. Con el módulo desactivado se
@@ -2395,6 +2396,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Pantallas: la frase del hallazgo con la fuente (si la lista instalada es la de la coincidencia) y la fecha, «EgtKorin
     no lo ha movido.» y, en un instalador, «No comparado con la lista de apps espía» cuando `comparedWith` no puede decir
     otra cosa. Moverlo o borrarlo pide antes el aviso de seguridad (`FileSafetyWarning`), cada vez.
+  - Cuarentena (`HeldInList`): mientras su pantalla vive, los hashes de lo guardado se comparan con la lista instalada,
+    en una pregunta y sin guardar, mover ni avisar nada; otra vez si llega una lista. «Borrar» pide el aviso si la fila
+    trae el hallazgo o su hash está en la lista, y también mientras no hay respuesta (el aviso no dice que esté en ella).
+    La fila no guarda los hashes de sus entradas: de una coincidencia por una entrada solo se sabe si se movió con ella.
   - Un archivo elegido o compartido dice, como la ficha, si la lista de malware salió incompleta o no se sabe
     (`PickedResultState.listWhole`); si la lista cambia durante la tanda, no se sabe.
 

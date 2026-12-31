@@ -124,7 +124,7 @@ fun AppContent(
 
                 Route.FileDetail -> {
                     val path = screen.arg?.let(FileDetailArg::decode)
-                    path?.let { FileDetailRoute(models.fileDetail(), it, navigate, back) }
+                    path?.let { DiscreetScreen { FileDetailRoute(models.fileDetail(), it, navigate, back) } }
                 }
 
                 Route.Quarantine -> {
@@ -132,7 +132,9 @@ fun AppContent(
                 }
 
                 Route.PickedResult -> {
-                    PickedResultRoute(models.picked(), { navigate(Screen(Route.Contacts)) }, back)
+                    DiscreetScreen {
+                        PickedResultRoute(models.picked(), { navigate(Screen(Route.Contacts)) }, back)
+                    }
                 }
 
                 Route.Check -> {

@@ -13,8 +13,13 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.files.storedRow
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.MessageDigest
+import java.util.Collections
 
 /** The stored files against the stalkerware list: pointed out, never moved, and compared without reading them. */
 @RunWith(RobolectricTestRunner::class)
@@ -75,13 +81,19 @@ class FileStalkerwareTest {
         /** Set: a comparison gives no answer, or that of another list. */
         var answers: (StalkerwareMatcher.Answer) -> StalkerwareMatcher.Answer? = { it }
 
+        /** Set: the analyzer fails with this for every file. */
+        var failing: String? = null
+
+        /** Runs when a file is opened. */
+        var onOpen: (String) -> Unit = {}
+
         /** By file name: its entries, its rule findings and its issues. */
         val entries = mutableMapOf<String, List<String>>()
         val findings = mutableMapOf<String, List<FileFinding>>()
         val issues = mutableMapOf<String, List<String>>()
 
         /** The file names read, in order, and the hashes asked for in each comparison of stored ones. */
-        val reads = mutableListOf<String>()
+        val reads: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val asked = mutableListOf<List<String>>()
         private val open = mutableListOf<OpenedFile>()
         private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
@@ -89,6 +101,7 @@ class FileStalkerwareTest {
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
             reads += f.name
+            onOpen(f.name)
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
@@ -102,11 +115,13 @@ class FileStalkerwareTest {
             return FileHash(malwareAt != null, hex, f.length(), null, hex in malware, 0, nameRuleRan = true)
         }
 
+        @Suppress("ReturnCount") // No analyzer, no list: each its own answer.
         override suspend fun analyze(
             file: OpenedFile,
             hash: FileHash,
         ): FileScanOutcome {
             val name = file.displayName
+            failing?.let { return FileScanOutcome(hash, null, it, emptyList(), null) }
             val inside = entries[name].orEmpty().mapIndexed { i, hex -> "e$i" to hex }
             val analysis =
                 ParsedAnalysis("other", findings[name].orEmpty(), inside, null, issues[name].orEmpty())
@@ -159,7 +174,7 @@ class FileStalkerwareTest {
         }
 
     /** A process: another one remembers nothing of what this one tried. */
-    private fun process() =
+    private fun process(dispatcher: CoroutineDispatcher = Dispatchers.IO) =
         FileScanQueue(
             engine = engine,
             results = results,
@@ -187,6 +202,7 @@ class FileStalkerwareTest {
                     }
                 },
             settings = on,
+            dispatcher = dispatcher,
             access = StorageAccess { true },
             hashesListAt = { malwareAt },
             analyzerVersion = { version },
@@ -281,6 +297,14 @@ class FileStalkerwareTest {
             held.rows.value.values
                 .single()
                 .reason,
+        )
+        assertEquals(
+            "and what the other list said goes with it",
+            listOf(FileFinding(LISTED, null)),
+            held.rows.value.values
+                .single()
+                .findings
+                .filter(::isListed),
         )
     }
 
@@ -414,7 +438,6 @@ class FileStalkerwareTest {
 
     @Test
     fun withdrawn_match_leaves_the_other_findings() {
-        val macro = FileFinding("office_macro", null)
         val only = file("only.bin")
         val both = file("both.docm")
         engine.findings["both.docm"] = listOf(macro)
@@ -474,6 +497,136 @@ class FileStalkerwareTest {
         engine.answers = { it }
         newList()
         assertEquals(FileVerdict.RISK, row(f).verdict)
+    }
+
+    /** Compared by its own hash only, then analysed with no answer: it is asked for again, by its entries. */
+    @Test
+    fun a_file_analysed_after_its_own_hash_was_compared_is_asked_for_again() {
+        val f = file("a.zip")
+        engine.entries["a.zip"] = listOf(hex(1))
+        engine.failing = "analyzer_error"
+        scan(f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+        install(5, hex(1))
+        newList()
+        assertEquals("its own hash is not there", listOf(listOf(sha(f))), engine.asked)
+        engine.failing = null
+        engine.answers = { null }
+        version = 8
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f).status)
+        assertNull(row(f).stalkerwareListAtUnix)
+        engine.answers = { it }
+        newList()
+        assertEquals(FileVerdict.RISK, row(f).verdict)
+        assertEquals(5L, row(f).stalkerwareListAtUnix)
+        assertInPlace(f)
+    }
+
+    @Test
+    fun a_file_that_could_not_be_analysed_and_is_in_the_list_is_partial() {
+        val f = file("a.bin")
+        engine.failing = "analyzer_error"
+        scan(f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+        install(5, sha(f))
+        newList()
+        assertEquals(FileVerdict.RISK, row(f).verdict)
+        assertEquals(FileStatus.PARTIAL, row(f).status)
+    }
+
+    /** The row is of other bytes by the time that the list answers: what it said is not of them. */
+    @Test
+    fun an_answer_for_bytes_that_are_no_longer_there_is_dropped() {
+        val old = file("old.bin")
+        val listed = file("listed.bin")
+        install(5, sha(old))
+        scan(old)
+        engine.listAt = null
+        scan(listed)
+        install(6, sha(listed))
+        engine.answers = { answer ->
+            for (f in listOf(old, listed)) change(f) { it.copy(sha256 = hex(9)) }
+            answer
+        }
+        newList()
+        assertEquals("not a match of the new bytes", FileVerdict.NO_MATCH, row(listed).verdict)
+        assertEquals("nor withdrawn from them", FileVerdict.RISK, row(old).verdict)
+        assertEquals(listOf(null, 5L), listOf(listed, old).map { row(it).stalkerwareListAtUnix })
+        assertEquals(0, published.size)
+    }
+
+    /** Four archives whose entries are not stored, with a list that has never seen them. */
+    private fun archivesToRead(): List<File> {
+        val all = (1..4).map { file("a$it.zip") }
+        all.forEach { engine.entries[it.name] = listOf(hex(1)) }
+        all.forEach { scan(it) }
+        rows.lists.clear()
+        install(5)
+        return all
+    }
+
+    @Test
+    fun archives_are_not_read_on_after_three_deaths_of_the_analyzer() {
+        archivesToRead()
+        engine.failing = "analyzer_died"
+        newList()
+        assertEquals(3, engine.reads.size)
+    }
+
+    @Test
+    fun archives_are_not_read_while_the_analyzer_is_away() {
+        archivesToRead()
+        engine.failing = "analyzer_unavailable"
+        newList()
+        assertEquals(1, engine.reads.size)
+    }
+
+    @Test
+    fun a_new_download_goes_before_the_archives_that_are_left() {
+        val archives = archivesToRead()
+        engine.reads.clear()
+        val scheduler = TestCoroutineScheduler()
+        val drained = process(StandardTestDispatcher(scheduler))
+        val first = file("first.bin")
+        val later = file("later.bin")
+        engine.onOpen = { if (it == archives[0].name) assertTrue(drained.offer(later.path)) }
+        assertTrue(drained.offer(first.path))
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(first.name, archives[0].name, later.name), engine.reads)
+    }
+
+    // --- What an analysis keeps of the row before it ---
+
+    private val macro = FileFinding("office_macro", null)
+
+    /** A row about the same bytes as any other of these. */
+    private fun rowOf(
+        verdict: FileVerdict,
+        status: FileStatus,
+        listAt: Long?,
+        vararg findings: FileFinding,
+    ) = storedRow("/a.docm", verdict, status).copy(findings = findings.toList(), stalkerwareListAtUnix = listAt)
+
+    @Test
+    fun a_withdrawn_match_does_not_come_back_with_another_risk() {
+        val before = rowOf(FileVerdict.RISK, FileStatus.COMPLETE, 5, macro, FileFinding(LISTED, null))
+        val now = rowOf(FileVerdict.NO_MATCH, FileStatus.PARTIAL, 6)
+        val row = FileScanRules.carried(before, now)
+        assertEquals("the risk of its own stays", listOf(macro), row.findings)
+        assertEquals(FileVerdict.RISK, row.verdict)
+        assertEquals(6L, row.stalkerwareListAtUnix)
+    }
+
+    @Test
+    fun an_older_list_does_not_withdraw_the_match_of_a_newer_one() {
+        val before = rowOf(FileVerdict.RISK, FileStatus.COMPLETE, 5, FileFinding(LISTED, null))
+        for ((asked, kept) in listOf(4L to true, 5L to false, 6L to false)) {
+            val row = FileScanRules.carried(before, rowOf(FileVerdict.NO_MATCH, FileStatus.COMPLETE, asked))
+            assertEquals("$asked", if (kept) FileVerdict.RISK else FileVerdict.NO_MATCH, row.verdict)
+            assertEquals("$asked", kept, row.findings.any(::isListed))
+            assertEquals("$asked", if (kept) 5L else asked, row.stalkerwareListAtUnix)
+        }
     }
 
     private companion object {

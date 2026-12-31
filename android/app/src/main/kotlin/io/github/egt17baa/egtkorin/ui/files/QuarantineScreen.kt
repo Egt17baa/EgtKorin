@@ -80,7 +80,10 @@ fun QuarantineScreen(
                 awaitAnswer(id)
                 actions.onRestore(id)
             },
-            onDelete = { id -> if (state.items.any { it.id == id && it.listed }) warned = id else delete(id) },
+            onDelete = { id ->
+                val warns = state.items.any { it.id == id && it.warnsBeforeDelete }
+                if (warns) warned = id else delete(id)
+            },
             onSaveAs = { id, name ->
                 leave()
                 awaitAnswer(id)

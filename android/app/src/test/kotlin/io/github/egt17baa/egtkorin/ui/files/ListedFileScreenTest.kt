@@ -14,10 +14,17 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.FileDecision
+import io.github.egt17baa.egtkorin.files.FileHash
+import io.github.egt17baa.egtkorin.files.FileScanOutcome
 import io.github.egt17baa.egtkorin.files.PickedResult
+import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.lists.Compared
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -93,7 +100,19 @@ class ListedFileScreenTest {
         show { PickedResultScreen(state, actions) }
     }
 
-    private fun held(listed: Boolean) {
+    /** A known match whose move failed. */
+    private fun failedMatch(findings: List<FileFinding>) {
+        val row =
+            storedRow("/sdcard/Download/a.apk", FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.NO_SPACE)
+                .copy(findings = findings)
+        val actions = FileDetailActions(onMove = { done += "done" }, onContacts = { done += "contacts" })
+        show { FileDetailScreen(FileDetailState(row.path, true, row, analyzerVersion = 1), actions) }
+    }
+
+    private fun held(
+        listed: Boolean,
+        notCompared: Boolean = false,
+    ) {
         val item =
             QuarantineItem(
                 id = "1",
@@ -103,6 +122,7 @@ class ListedFileScreenTest {
                 addedMs = 1,
                 reason = QuarantineReason.RISK_BY_USER,
                 listed = listed,
+                notCompared = notCompared,
             )
         val actions = QuarantineActions(onDelete = { done += "done" }, onContacts = { done += "contacts" })
         show { QuarantineScreen(QuarantineScreenState(loaded = true, items = listOf(item)), actions) }
@@ -121,6 +141,20 @@ class ListedFileScreenTest {
     }
 
     @Test
+    fun a_known_match_of_the_list_is_moved_again_only_after_the_warning() {
+        failedMatch(listed)
+        warnedThenDone({ tap(R.string.files_action_retry_move) }, R.string.files_safety_move)
+    }
+
+    @Test
+    fun another_known_match_is_moved_again_as_always() {
+        failedMatch(emptyList())
+        tap(R.string.files_action_retry_move)
+        warnings(0)
+        assertEquals(listOf("done"), done)
+    }
+
+    @Test
     fun a_picked_file_is_moved_only_after_the_warning() {
         picked(listed)
         warnedThenDone({ tap(R.string.files_alert_quarantine) }, R.string.files_safety_move)
@@ -130,6 +164,29 @@ class ListedFileScreenTest {
     fun a_held_file_is_deleted_only_after_the_warning() {
         held(listed = true)
         warnedThenDone(::delete, R.string.files_safety_delete)
+    }
+
+    /** The same warning, which does not say that the file is in the list. */
+    @Test
+    fun a_held_file_that_the_list_has_not_answered_for_is_deleted_only_after_the_warning() {
+        held(listed = false, notCompared = true)
+        warnedThenDone(::delete, R.string.files_safety_delete)
+    }
+
+    /** A copy that nothing proves whole may lack what the list would know. */
+    @Test
+    fun a_picked_copy_not_known_to_be_whole_is_not_compared() {
+        val hash = FileHash(true, "ab".repeat(32), 1, null, false, 0, nameRuleRan = true)
+        val answer = StalkerwareFileAnswer(LIST_AT, own = false, entries = emptyList(), whole = true)
+        val scan = FileScanOutcome(hash, null, null, emptyList(), null, answer)
+
+        fun said(vararg issues: String): Compared {
+            val decision = FileDecision(FileStatus.COMPLETE, FileVerdict.NO_MATCH, emptyList(), issues.toList())
+            val result = PickedResult(Uri.parse("content://docs/1"), "a.apk", scan, decision, canMove = false)
+            return ListedFile.compared(result, HashSources(LIST_AT), LIST_AT * 1_000)
+        }
+        assertEquals(Compared.NONE, said())
+        assertEquals(Compared.NOT_COMPARED, said(ProviderGate.SIZE_UNCONFIRMED))
     }
 
     @Test
@@ -171,5 +228,6 @@ class ListedFileScreenTest {
 
     private companion object {
         const val READ_MS = 1_000L
+        const val LIST_AT = 1_700_000_000L
     }
 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
@@ -17,6 +18,7 @@ import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
 import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.files.sayListed
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.text.DisplayText
@@ -31,7 +33,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -63,6 +68,12 @@ class QuarantineSources(
     val notices: () -> Notices = { Notices() },
     /** `QuarantineNotices.close`: called only when the user closes the card that said it; may throw. */
     val closeNotices: (NoticeKind, Told) -> Unit = { _, _ -> },
+    /** The stalkerware list installed now, again after every lists switch; may throw. */
+    val stalkerware: Flow<HashSources> = flowOf(HashSources()),
+    /** `StalkerwareMatcher.match`: which of these hashes are in that list; null: not compared. */
+    val stalkerwareMatch: suspend (List<String>) -> StalkerwareMatcher.Answer? = { null },
+    /** `StalkerwareMatcher.release`: it may block. */
+    val releaseStalkerware: () -> Unit = {},
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -81,9 +92,17 @@ data class QuarantineItem(
     val saveName: String = name,
     /** The name as a message says it ([FileTexts.messageName]). */
     val messageName: String = name,
-    /** In the stalkerware list when it was moved: deleting it asks the warning too. */
+    /** In the stalkerware list, by its own hash or by what was found in it when it was moved. */
     val listed: Boolean = false,
-)
+    /** There is, or there may be, a list that has not said yet whether the file is in it. */
+    val notCompared: Boolean = false,
+) {
+    /**
+     * Deleting it asks the warning: also while the list has not answered, which the warning does not say. The usual
+     * confirmation alone is only for a file that is known not to be in the list, or with no list.
+     */
+    val warnsBeforeDelete: Boolean get() = listed || notCompared
+}
 
 /** What a restore or a delete did, of a file that it names. */
 sealed interface QuarantineMessage {
@@ -193,6 +212,11 @@ class QuarantineViewModel(
     private val counts = AtomicInteger()
     private var opened = false
 
+    /** The rows held now, the newest told; and the list's word on them. */
+    private val held = MutableStateFlow(emptyList<QuarantineEntity>())
+    private val inList = HeldInList(sources, log)
+    private val reopened = MutableStateFlow(0)
+
     /** One read or close of the notices at a time: an older read never takes the place of a newer one. */
     private val noticesLock = Mutex()
 
@@ -204,8 +228,9 @@ class QuarantineViewModel(
                     log("quarantine unreadable", e)
                     mutableState.update { it.copy(loaded = true, unreadable = true) }
                 }.collect { rows ->
-                    val items = rows.filter { it.state == QuarantineState.HELD }.map(::item)
+                    held.value = rows.filter { it.state == QuarantineState.HELD }
                     mutableState.update { s ->
+                        val items = items()
                         s.copy(
                             loaded = true,
                             items = items,
@@ -219,17 +244,31 @@ class QuarantineViewModel(
                     scope.launch { count() }
                 }
         }
+        scope.launch {
+            val hashes = held.map { rows -> rows.map { it.sha256 }.toSet() }.distinctUntilChanged()
+            inList.follow(hashes, reopened)
+        }
+        scope.launch { inList.word.collect { mutableState.update { it.copy(items = items()) } } }
+    }
+
+    /** The held rows as they are shown, with what the list says of them by now. */
+    private fun items(): List<QuarantineItem> {
+        val word = inList.word.value
+        return held.value.map { item(it, word.of(it.sha256)) }
     }
 
     /**
      * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. A
      * message, or the answer still to come of another held file, stays: it names its file. What was left half way is
-     * tried again, once each time.
+     * tried again, once each time, and so is a comparison with the stalkerware list that had no answer.
      */
     fun show(id: String?) {
         asked = id
         // The first opening made this model, and its recovery is running.
-        if (opened) scope.launch { recover() }
+        if (opened) {
+            scope.launch { recover() }
+            reopened.update { it + 1 }
+        }
         opened = true
         mutableState.update { it.copy(highlight = highlightIn(it.items)) }
     }
@@ -423,7 +462,11 @@ class QuarantineViewModel(
     override fun onCleared() = close()
 
     companion object {
-        fun item(row: QuarantineEntity): QuarantineItem =
+        /** [inList]: what the stalkerware list says of its hash; null: nothing yet. */
+        fun item(
+            row: QuarantineEntity,
+            inList: Boolean? = false,
+        ): QuarantineItem =
             QuarantineItem(
                 id = row.id,
                 name = FileTexts.shownName(row.originalName),
@@ -433,7 +476,8 @@ class QuarantineViewModel(
                 origin = row.origin,
                 addedMs = row.addedMs,
                 reason = row.reason,
-                listed = row.findings.sayListed(),
+                listed = inList == true || row.findings.sayListed(),
+                notCompared = inList == null,
             )
 
         /** A file name's limit on common file systems; «Guardar como» shortens it further if it must. */

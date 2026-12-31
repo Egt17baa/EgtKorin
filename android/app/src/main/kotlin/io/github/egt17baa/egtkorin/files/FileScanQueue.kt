@@ -1176,6 +1176,8 @@ class FileScanQueue(
         val clean = FileIdentities.skippable(file.identity, after, readStart)
         val row = FileScanRules.carried(previous, finalRow(hashed, outcome, clean))
         val sha = row.sha256
+        // Analysed again: what its own hash alone said before is not all that there is to compare now.
+        if (sha != null) tried -= path to sha
         // Route S: the entries of this analysis, stored with its row when the list is complete (FileRows.write).
         val entries = outcome.analysis?.entries?.map { it.second }
         if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {

@@ -13,12 +13,14 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -337,6 +339,33 @@ class FilesViewModelsTest {
             testScheduler.advanceUntilIdle()
             assertEquals(other, vm.state.value.row)
             assertEquals(LIST_AT + 1, vm.state.value.hashListAt)
+            vm.close()
+        }
+
+    /** The stalkerware list installed now, kept for the next file, and unknown while it cannot be read. */
+    @Test
+    fun the_details_read_the_stalkerware_list_installed_now() =
+        runTest {
+            val row = storedRow("/sdcard/z.txt")
+            val lists = MutableStateFlow<HashSources?>(HashSources(LIST_AT, listOf("Uno")))
+            val sources =
+                FileDetailSources(
+                    row = { path -> MutableStateFlow(row.copy(path = path)) },
+                    moveByUser = { _, _ -> null },
+                    stalkerwareSources = lists.map { it ?: throw IOException("unreadable") },
+                )
+            val vm = FileDetailViewModel(sources, StandardTestDispatcher(testScheduler), log)
+            vm.show(row.path)
+            testScheduler.runCurrent()
+            assertEquals(lists.value, vm.state.value.stalkerwareSources)
+            vm.show("/sdcard/y.txt")
+            assertEquals("carried at once", lists.value, vm.state.value.stalkerwareSources)
+            lists.value = null
+            testScheduler.runCurrent()
+            assertEquals(HashSources(), vm.state.value.stalkerwareSources)
+            lists.value = HashSources(LIST_AT + 1)
+            testScheduler.advanceUntilIdle()
+            assertEquals(HashSources(LIST_AT + 1), vm.state.value.stalkerwareSources)
             vm.close()
         }
 

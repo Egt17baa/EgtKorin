@@ -41,6 +41,13 @@ import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.files.FakeDocumentCalls
+import io.github.egt17baa.egtkorin.files.FileHash
+import io.github.egt17baa.egtkorin.files.FileScanEngine
+import io.github.egt17baa.egtkorin.files.FileSource
+import io.github.egt17baa.egtkorin.files.OpenedFile
+import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
@@ -56,6 +63,10 @@ import io.github.egt17baa.egtkorin.ui.apps.WATCHER
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.RecentsScreenshotShadow
+import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
+import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
+import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
+import io.github.egt17baa.egtkorin.ui.files.storedRow
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -72,6 +83,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -144,6 +156,26 @@ class AppContentTest {
     private var activity: Activity? = null
     private val scans = mutableListOf<Pair<List<String>, Boolean>>()
     private val removal = RemovalViewModel(FakeRemovalPhone().sources(), Dispatchers.Unconfined)
+    private val aFile = storedRow("/sdcard/Download/a.pdf")
+    private val fileDetail =
+        FileDetailViewModel(
+            FileDetailSources({ path -> flowOf(aFile.takeIf { it.path == path }) }, { _, _ -> null }),
+            Dispatchers.Unconfined,
+        )
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+    private val picked by lazy {
+        val scans =
+            PickedScans(
+                engine = NoFileEngine,
+                gate = ProviderGate(FakeDocumentCalls(), tmp.root),
+                hold = { _, _, _, _, _ -> error("never moved here") },
+                markTold = {},
+                isDocumentUri = { false },
+            )
+        PickedResultViewModel(scans, Dispatchers.Unconfined)
+    }
     private var launched = 0
     private val missing = MutableStateFlow(false)
     private var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
@@ -171,6 +203,8 @@ class AppContentTest {
                 check = { check },
                 liveQrScan = { ZxingLiveQrScan() },
                 removal = { removal },
+                fileDetail = { fileDetail },
+                picked = { picked },
             )
         rule.setContent {
             val saved = registry ?: return@setContent
@@ -202,6 +236,8 @@ class AppContentTest {
     @After
     fun tearDown() {
         removal.close()
+        fileDetail.close()
+        picked.close()
         home.close()
         detail.close()
         list.close()
@@ -338,6 +374,14 @@ class AppContentTest {
             "what is still seen" to listOf(Screen(Route.StillVisible)),
         )
 
+    /** Those of one file, whatever is said of it: being discreet only for some would say which. */
+    private val discreetFiles =
+        mapOf(
+            "a file" to Screen(Route.FileDetail, FileDetailArg.encode(aFile.path)),
+            "a file that is not there" to Screen(Route.FileDetail, FileDetailArg.encode("/sdcard/none.bin")),
+            "the picked files" to Screen(Route.PickedResult),
+        ).mapValues { listOf(it.value) }
+
     private fun openAt(screens: List<Screen>) = restoreAt(screens.fold(BackStack(), BackStack::push))
 
     private fun sensitive(): Boolean {
@@ -361,9 +405,14 @@ class AppContentTest {
     }
 
     @Test
-    fun every_screen_about_apps_is_discreet_and_can_be_left() {
+    fun every_screen_about_apps_is_discreet_and_can_be_left() = eachIsDiscreet(discreet)
+
+    @Test
+    fun the_screens_of_a_file_are_discreet_and_can_be_left() = eachIsDiscreet(discreetFiles)
+
+    private fun eachIsDiscreet(all: Map<String, List<Screen>>) {
         show()
-        for ((name, screens) in discreet) {
+        for ((name, screens) in all) {
             openAt(screens)
             assertDiscreet(name)
             rule.onNodeWithText("‹ Atrás").performClick()
@@ -526,4 +575,18 @@ class AppContentTest {
     private companion object {
         const val DAY = 24L * 60 * 60
     }
+}
+
+/** No file is read here. */
+private object NoFileEngine : FileScanEngine {
+    override suspend fun open(source: FileSource.Path): OpenedFile = error("not used")
+
+    override suspend fun hash(file: OpenedFile): FileHash = error("not used")
+
+    override suspend fun analyze(
+        file: OpenedFile,
+        hash: FileHash,
+    ) = error("not used")
+
+    override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? = null
 }
