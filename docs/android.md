@@ -2261,8 +2261,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     ahora ningún botón de la app abre el asistente.
   - **Pantallas discretas y «Salir ya»** (`Discreet`, `Leavable`, `DiscreetScreen`): la lista de apps, la ficha, el
     asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una lista, la ficha de
-    un archivo y el resultado de los elegidos no dejan imagen en las apps recientes y piden a Android que reserve su
-    contenido a las herramientas de accesibilidad. Cada diálogo es otra ventana y lleva el suyo: el
+    un archivo y el resultado de los elegidos o compartidos no dejan imagen en las apps recientes y piden a Android que reserve su
+    contenido a las herramientas de accesibilidad. El de los compartidos no lleva «Salir ya»: su pantalla vive en la tarea
+    de la app que comparte. Cada diálogo es otra ventana y lleva el suyo: el
     aviso de seguridad, la confirmación de `ConfirmedButton` cuando la pantalla que la abre es discreta
     (`DiscreetAsBelow`) y el mensaje de una pantalla de Android que no se abrió. La imagen no vuelve al salir de la
     pantalla, sino en el siguiente arranque con otra (`RecentsImage`), igual que en el comprobador. Se pueden hacer

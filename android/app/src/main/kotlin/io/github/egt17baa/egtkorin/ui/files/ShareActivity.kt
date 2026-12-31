@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.ui.Discreet
 import io.github.egt17baa.egtkorin.ui.FollowVisible
 import io.github.egt17baa.egtkorin.ui.check.CheckEntry
 import io.github.egt17baa.egtkorin.ui.check.CheckEntryRoute
@@ -162,7 +163,8 @@ internal class ShareModeViewModel : ViewModel() {
  * It never forwards the intent or starts anything, never takes a persistable permission (the temporary grant ends
  * with this screen), and changes no setting, list, result or protection state: nothing is stored, and a move to the
  * quarantine happens only on a tap here. The share sheet starts it in the sharing app's task, where
- * `excludeFromRecents` does nothing: `keepOutOfRecentsThumbnail` keeps the screen out of that task's thumbnail.
+ * `excludeFromRecents` does nothing: `keepOutOfRecentsThumbnail` keeps the screen out of that task's thumbnail. The
+ * result of the files, whatever it says, is also kept for accessibility tools ([Discreet]), as in the app.
  */
 class ShareActivity : ComponentActivity() {
     private val model by viewModels<PickedResultViewModel> {
@@ -211,7 +213,8 @@ class ShareActivity : ComponentActivity() {
                                 onSeen = model::seen,
                                 onContacts = { show(ShareMode.Contacts) },
                             )
-                        PickedResultScreen(state, actions)
+                        // Without the button that leaves: this screen lives in the task of the app that shares.
+                        Discreet { PickedResultScreen(state, actions) }
                     }
 
                     ShareMode.Contacts -> {

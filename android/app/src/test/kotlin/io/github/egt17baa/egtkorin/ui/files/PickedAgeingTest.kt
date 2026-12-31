@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -469,6 +470,37 @@ class PickedAgeingTest {
         }
         assertEquals(result, way.vm.state.value.results)
         assertEquals(1, analysed.get())
+    }
+
+    /** Whether the window that shows [id] is kept for the services that are accessibility tools. */
+    private fun forToolsOnly(id: Int): Boolean {
+        val node = rule.onNodeWithText(context.getString(id)).fetchSemanticsNode()
+        return (node.root as ViewRootForTest).view.isAccessibilityDataSensitive
+    }
+
+    /** It may say that a file is in the list of spy apps: as in the app, and over each way through it. */
+    @Test
+    fun a_shared_file_is_kept_for_accessibility_tools_with_its_warning_and_after_the_contacts() {
+        listed()
+        deletable = true
+        shared()
+        repeat(2) { time ->
+            assertTrue("the result, $time", forToolsOnly(R.string.files_alert_quarantine))
+            rule.onNodeWithText(context.getString(R.string.files_alert_quarantine)).performClick()
+            assertTrue("the warning, $time", forToolsOnly(R.string.files_safety_keep))
+            rule.mainClock.advanceTimeBy(READ_MS)
+            rule.onNodeWithText(context.getString(R.string.contacts_see)).performClick()
+            assertTrue("who to call, $time", forToolsOnly(R.string.contacts_title))
+            rule.onNodeWithText("‹ Atrás").performClick()
+        }
+        assertTrue("come back to", forToolsOnly(R.string.files_alert_quarantine))
+    }
+
+    /** Whatever is said of the file: being kept only for some would say which. */
+    @Test
+    fun a_shared_file_of_no_list_is_kept_for_accessibility_tools_too() {
+        shared()
+        assertTrue(forToolsOnly(R.string.files_verdict_no_match))
     }
 
     // --- the model ----------------------------------------------------------------------------------------------
