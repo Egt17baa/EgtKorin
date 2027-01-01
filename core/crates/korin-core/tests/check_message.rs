@@ -925,6 +925,19 @@ fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
             );
         }
     }
+
+    // Two that take longer, far from what the app waits for.
+    for piece in ["\u{F1}https:%25@", "%http%3A%40"] {
+        let all = piece.repeat(4_000 / piece.len());
+        let links = (10..26).map(|n| format!("https://a.test/{n}?u={all} "));
+        let text: String = links.collect();
+        assert!(text.len() <= limits.text_bytes);
+        let start = Instant::now();
+        let report = check(&text, &lists);
+        let took = start.elapsed();
+        assert!(!report.items.is_empty(), "{piece:?}");
+        assert!(took < Duration::from_millis(500), "{took:?} for {piece:?}");
+    }
 }
 
 /// The committed seeds of the `check_message` fuzz target (`core/fuzz/seeds/check_message`):
