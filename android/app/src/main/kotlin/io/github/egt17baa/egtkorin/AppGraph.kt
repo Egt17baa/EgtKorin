@@ -970,6 +970,7 @@ class AppGraph(
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
         background.launch { listsUpdater.installBundled() }
+        background.launch { listsUpdater.retryWhileNotReady() }
         background.launch { createAlertChannels() }
         // The block log's 7 days hold even if the filter is never turned on again (CRY-010).
         background.launch { db.blockEvents().purgeExpired(System.currentTimeMillis()) }

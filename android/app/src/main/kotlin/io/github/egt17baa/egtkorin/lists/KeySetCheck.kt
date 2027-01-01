@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.lists
 
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 import java.io.IOException
 
@@ -12,11 +13,13 @@ import java.io.IOException
  *
  * The pointer records the [ListsKeys.fingerprint] of the key set that verified the active generation.
  * If it is not the current one (a key was revoked, or the pointer predates the record), the generation's
- * own `manifest.json` and `manifest.sig` are verified again with [publicKeys]: if they still verify, the
- * pointer is rewritten with the current fingerprint; if not, the generation was signed with a key that is
- * no longer trusted and [ListsStore.reset] drops it, together with its anti-rollback floor (a floor set by
- * a revoked key must not block the manifest of the new key), once [onRevoked] was told. The next install starts
- * from the bundled snapshot. Nothing is dropped if the engine is not available (it cannot verify then).
+ * own `manifest.json` and `manifest.sig` are verified again with [publicKeys]: if they still verify, that is noted in
+ * memory ([ListsStore.vouched]) and the pointer is then rewritten with the current fingerprint (the signature decides,
+ * not the write: if it fails, the lists count all the same, and the next run checks and writes again); if not, the
+ * generation was signed with a key that is no longer trusted and [ListsStore.reset] drops it, together with its
+ * anti-rollback floor (a floor set by a revoked key must not block the manifest of the new key), once [onRevoked] was
+ * told. The next install starts from the bundled snapshot. Nothing is dropped if the engine is not available (it cannot
+ * verify then).
  *
  * FP-7 fix round 1, I-1: a copy kept for a withheld kind ([ActiveLists.kept]) is verified again too, against the
  * signed manifest kept with it ([keptCopyVerifies]). One that no longer verifies is dropped from the pointer (the
@@ -41,6 +44,7 @@ internal fun ListsStore.revalidate(
         if (stillVerifies(native, publicKeys, read)) {
             keepVerifiedCopies(native, publicKeys, current, read)
         } else {
+            vouched = null
             onRevoked.onListsRevoked(installed)
             reset()
         }
@@ -59,9 +63,10 @@ private fun ListsStore.learnIncomplete(
     current: String,
     read: (File, Int) -> ByteArray,
 ) {
-    val active = active()?.takeIf { it.incomplete == null && native.isEngineAvailable() }
+    // Only what counts: a kept copy that no longer verifies must not come back with the pointer.
+    val active = trusted(publicKeys)?.takeIf { it.incomplete == null && native.isEngineAvailable() }
     val lists = active?.let { it.files + it.kept }.orEmpty().values
-    val dir = lists.firstOrNull()?.parentFile
+    val dir = active?.directory()
     if (active == null || dir == null) return
     try {
         val manifestFile = File(dir, ListFileNames.MANIFEST)
@@ -82,8 +87,9 @@ private fun ListsStore.learnIncomplete(
 }
 
 /**
- * Records [current] for the active generation, dropping from its pointer each kept copy that no longer verifies
- * ([keptCopyVerifies]; FP-7 fix round 1, I-1): fail closed, its kind stays a fault.
+ * Notes in memory that the active generation verified with [current], and then records it, dropping from its pointer
+ * each kept copy that no longer verifies ([keptCopyVerifies]; FP-7 fix round 1, I-1): fail closed, its kind stays a
+ * fault. One that cannot be read now does not count either, and throws: nothing is written.
  */
 private fun ListsStore.keepVerifiedCopies(
     native: KorinNativeApi,
@@ -92,18 +98,29 @@ private fun ListsStore.keepVerifiedCopies(
     read: (File, Int) -> ByteArray,
 ) {
     val active = active()
-    val stale =
-        active
-            ?.kept
-            .orEmpty()
-            .filter { (kind, file) -> !keptCopyVerifies(native, publicKeys, kind, file, read) }
-    if (active == null || stale.isEmpty()) {
-        markVerified(current)
-    } else {
-        val dir = checkNotNull((active.files + active.kept).values.first().parentFile)
-        val lists = (active.files + active.kept - stale.keys).values.map { it.name }
-        val withheld = active.withheld.orEmpty()
-        repoint(dir, active.generatedAtUnix, lists, current, active.named, withheld, active.incomplete)
+    val dir = active?.directory() ?: return
+    var unread: IOException? = null
+    val kept =
+        active.kept.filter { (kind, file) ->
+            try {
+                keptCopyVerifies(native, publicKeys, kind, file, read)
+            } catch (e: IOException) {
+                unread = e
+                false
+            }
+        }
+    vouched = Vouched(dir, current, kept.keys)
+    unread?.let { throw it }
+    try {
+        if (kept.size == active.kept.size) {
+            markVerified(current)
+        } else {
+            val lists = (active.files + kept).values.map { it.name }
+            val withheld = active.withheld.orEmpty()
+            repoint(dir, active.generatedAtUnix, lists, current, active.named, withheld, active.incomplete)
+        }
+    } catch (e: IOException) {
+        safeLog("lists verified, but their pointer was not written", e)
     }
 }
 
@@ -112,8 +129,7 @@ private fun ListsStore.stillVerifies(
     publicKeys: List<String>,
     read: (File, Int) -> ByteArray,
 ): Boolean {
-    val first = active()?.let { it.files + it.kept }?.values?.firstOrNull()
-    val dir = first?.parentFile
+    val dir = active()?.directory()
     return dir != null && verifies(native, publicKeys, dir, read)
 }
 

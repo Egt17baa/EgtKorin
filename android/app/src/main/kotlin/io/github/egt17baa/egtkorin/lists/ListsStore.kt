@@ -87,6 +87,17 @@ fun interface OnListsChanged {
     fun onListsChanged(active: ActiveLists?)
 }
 
+/** [generation], whose signed manifest verified with the key set of fingerprint [keys], and its copies that did too. */
+data class Vouched(
+    val generation: File,
+    val keys: String,
+    /** The kinds of its [ActiveLists.kept] that verified: no other kept copy counts. */
+    val kept: Set<String>,
+)
+
+/** The directory of this generation; null if it has no file. */
+internal fun ActiveLists.directory(): File? = (files + kept).values.firstOrNull()?.parentFile
+
 /**
  * Generations of verified lists on disk. A generation is a directory that is never modified once
  * committed; a pointer file names the active one and is the only thing that changes when switching.
@@ -147,6 +158,12 @@ interface ListsStore {
      * [installedGeneratedAtUnix].
      */
     fun verifiedWithKeys(): String?
+
+    /**
+     * The generation that [revalidate] last saw verify with the keys of now in this process, in memory only: it counts
+     * ([trusted]) even if the pointer could not be written. Null: none.
+     */
+    var vouched: Vouched?
 
     /** Records that the active generation verified with [keys] again (same generation, same floor). */
     fun markVerified(keys: String)
@@ -247,6 +264,9 @@ class FileListsStore(
     private val root: File,
 ) : ListsStore {
     private val random = SecureRandom()
+
+    @Volatile
+    override var vouched: Vouched? = null
 
     override fun active(): ActiveLists? {
         val pointer = (readPointer() as? PointerRead.Ok)?.pointer ?: return null

@@ -15,8 +15,10 @@ fun interface OnListsRevoked {
 }
 
 /**
- * The active lists, if they were verified with exactly [publicKeys]; null if not, until [revalidate] settles it. So
- * lists of a key that is revoked count for no scan nor check from the start of the version that revokes it.
+ * The active lists, if they were verified with exactly [publicKeys]: their pointer says so, or [revalidate] saw it in
+ * this process and could not write it ([ListsStore.vouched]; then without a kept copy that did not verify). Null if
+ * not, until [revalidate] settles it. So lists of a key that is revoked count for no scan nor check from the start of
+ * the version that revokes it.
  */
 fun ListsStore.trusted(publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX): ActiveLists? {
     // The keys first: a switch between the two reads can only give lists of a later, verified generation.
@@ -26,5 +28,11 @@ fun ListsStore.trusted(publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX): Ac
         } catch (_: IOException) {
             null
         }
-    return if (keys == ListsKeys.fingerprint(publicKeys)) active() else null
+    val now = ListsKeys.fingerprint(publicKeys)
+    if (keys == now) return active()
+    val seen = vouched?.takeIf { it.keys == now }
+    return active()?.takeIf { seen != null && it.directory() == seen.generation }?.let { lists ->
+        val kept = seen?.kept.orEmpty()
+        lists.copy(kept = lists.kept.filterKeys { it in kept }, keptAt = lists.keptAt.filterKeys { it in kept })
+    }
 }

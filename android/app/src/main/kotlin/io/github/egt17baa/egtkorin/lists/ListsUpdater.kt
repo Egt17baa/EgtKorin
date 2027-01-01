@@ -8,9 +8,11 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,6 +23,7 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
+import kotlin.time.Duration.Companion.minutes
 
 /** Outcome of one update attempt. */
 sealed interface UpdateResult {
@@ -145,26 +148,61 @@ class ListsUpdater(
      */
     val installs: StateFlow<Long> = switches.asStateFlow()
 
+    private val notReady = MutableStateFlow(false)
+
+    /** What [installBundled] said in [lastResult] when it could do nothing, to take it back once it can. */
+    private var unsettled: Pair<Long, UpdateResult>? = null
+
     /** Set once an unreadable pointer was rebuilt or reset in this process (guarded by [mutex]). */
     private var pointerRecovered = false
 
-    /** Installs the bundled snapshot if it is newer than the active generation; null without [bundled]. */
+    /**
+     * Installs the bundled snapshot if it is newer than the active generation; null without [bundled]. If the store
+     * lets nothing be settled, [lastResult] says it until a later call can.
+     */
     suspend fun installBundled(): BundledInstall? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val before = inUse()
                 val ready = readiness()
-                screensReadAgain(before)
+                val told = tellVerified(before)
                 val outcome =
                     when (ready) {
                         Readiness.Ready -> bundled?.installInto(store, revoked)
                         is Readiness.Blocked -> bundledAtLeast(ready.floorUnix)
                         Readiness.NotReady -> null
                     }
-                notifyIfChanged(before)
+                saySettled(ready == Readiness.Ready || outcome is BundledInstall.Installed)
+                notifyIfChanged(told)
                 outcome
             }
         }
+
+    private fun saySettled(settled: Boolean) {
+        if (!settled) {
+            unsettled = clock() to UpdateResult.Failed(UpdateFailure.STORAGE)
+            last.value = unsettled
+        } else if (unsettled != null) {
+            last.compareAndSet(unsettled, null)
+            unsettled = null
+        }
+    }
+
+    /**
+     * While a storage failure leaves the lists without being verified, tries again in this process and with no network:
+     * after 1, 2, 4… minutes, and every 60 from then on. It never ends: it waits for the next failure.
+     */
+    suspend fun retryWhileNotReady(): Nothing {
+        while (true) {
+            notReady.first { it }
+            var minutes = 1L
+            while (notReady.value) {
+                delay(minutes.minutes)
+                if (notReady.value) installBundled()
+                minutes = minOf(minutes * 2, LAST_RETRY_MINUTES)
+            }
+        }
+    }
 
     /** One update attempt. Never throws (except for cancellation): a failure is [UpdateResult.Failed]. */
     suspend fun runOnce(): UpdateResult =
@@ -172,7 +210,7 @@ class ListsUpdater(
             mutex.withLock {
                 val before = inUse()
                 val ready = readiness()
-                screensReadAgain(before)
+                val told = tellVerified(before)
                 val result =
                     when (ready) {
                         Readiness.Ready -> {
@@ -189,7 +227,7 @@ class ListsUpdater(
                         }
                     }
                 last.value = clock() to result
-                notifyIfChanged(before)
+                notifyIfChanged(told)
                 result
             }
         }
@@ -221,13 +259,17 @@ class ListsUpdater(
      * unreadable pointer is rebuilt once per process ([recoverPointer], final review I7), never below the
      * anti-rollback floor (re-review N2).
      */
-    private fun readiness(): Readiness =
-        try {
-            store.revalidate(native, publicKeys, onRevoked = revoked)
-            Readiness.Ready
-        } catch (_: IOException) {
-            recover()
-        }
+    private fun readiness(): Readiness {
+        val ready =
+            try {
+                store.revalidate(native, publicKeys, onRevoked = revoked)
+                Readiness.Ready
+            } catch (_: IOException) {
+                recover()
+            }
+        notReady.value = ready == Readiness.NotReady
+        return ready
+    }
 
     private fun recover(): Readiness {
         if (pointerRecovered || !store.pointerUnreadable()) return Readiness.NotReady
@@ -295,11 +337,18 @@ class ListsUpdater(
 
     /**
      * What [readiness] learnt of the lists installed (which came out incomplete, once an update of the app looks at
-     * it) or took away is shown now, not after the snapshot or the download that follow, which may take long.
-     * [onListsChanged] is told once, at the end ([notifyIfChanged]).
+     * it) or took away is shown now, not after the snapshot or the download that follow, which may take long. Lists
+     * that count from now on, where there were none, are told to [onListsChanged] now too: the filter waits for them.
+     * Any other change is told once, at the end ([notifyIfChanged]). Returns what that one is to compare with.
      */
-    private fun screensReadAgain(before: InUse) {
-        if (inUse() != before) switches.value += 1
+    private fun tellVerified(before: InUse): InUse {
+        val now = inUse()
+        if (before.trusted == null && now.trusted != null) {
+            notifyIfChanged(before)
+            return now
+        }
+        if (now != before) switches.value += 1
+        return before
     }
 
     /**
@@ -452,6 +501,7 @@ class ListsUpdater(
         const val MILLIS = 1000L
         const val MAX_FUTURE_SECONDS = 48L * 60 * 60
         const val INVALID_JSON = "invalid manifest JSON"
+        const val LAST_RETRY_MINUTES = 60L
     }
 }
 

@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.Vouched
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -201,6 +202,8 @@ class ServiceLifecycleTest {
                 override fun installedGeneratedAtUnix(): Long? = null
 
                 override fun verifiedWithKeys(): String? = null
+
+                override var vouched: Vouched? = null
 
                 override fun markVerified(keys: String): Unit = error("not used")
 

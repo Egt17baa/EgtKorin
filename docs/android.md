@@ -433,7 +433,11 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   los formatos 1 a 3 se siguen leyendo) guarda también `keys=`, la huella (SHA-256) del conjunto de claves con el que se
   verificó la generación. Si no coincide con el de la app (una clave se retiró) o falta (puntero 1), la app
   vuelve a verificar el manifiesto guardado con las claves actuales antes de cualquier descarga o instalación
-  de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
+  de la instantánea (`revalidate`): si verifica, lo apunta en memoria (esa generación, con esas claves; `ListsStore.vouched`) y
+  después reescribe el puntero: decide la firma, no la escritura, y con el almacenamiento lleno las listas siguen
+  contando en ese proceso. Al filtro se le avisa en ese momento, antes de la instantánea y de la descarga. Si el
+  manifiesto no se pudo leer no cuentan, y se reintenta en el mismo proceso y sin red tras 1, 2, 4… minutos y luego
+  cada 60 (`retryWhileNotReady`); mientras, Ajustes dice que no se pudieron guardar. Si no verifica, `reset()` borra generaciones y suelo
   y se instala la instantánea de la APK (el suelo anti-retroceso es del conjunto de claves; `docs/claves.md` §1.9).
   Mientras no se sabe, esas listas no cuentan para nada (`ListsStore.trusted`): ni el filtro, ni los enlaces, ni los
   análisis, ni el informe las leen (`TrustedReadersTest`). Antes de borrarlas se olvida, en la base de datos, con qué lista se comparó cada resultado
