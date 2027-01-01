@@ -5,6 +5,8 @@ package io.github.egt17baa.egtkorin.files
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.apps.NativeScan
 import io.github.egt17baa.egtkorin.apps.ScanSession
@@ -255,6 +257,7 @@ class FileScanEngineTest {
         trackers: Set<String> = setOf("ads"),
         cap: Long = 1024,
         second: StalkerwareMatcher? = null,
+        deaths: AnalyzerDeaths = AnalyzerDeaths { AnalyzerDeath.OTHER },
     ): NativeFileScanEngine {
         val open =
             identityOverride?.let { override ->
@@ -271,6 +274,7 @@ class FileScanEngineTest {
             opening = open,
             structureCap = cap,
             stalkerware = second,
+            deaths = deaths,
         )
     }
 
@@ -757,6 +761,35 @@ class FileScanEngineTest {
             assertEquals(FileVerdict.RISK, FileVerdicts.decide(out).verdict)
             assertEquals(FileStatus.PARTIAL, FileVerdicts.decide(out).status)
         }
+    }
+
+    /** Who ended the analyzer is asked only when it died, from before the call; a page and a file alike. */
+    @Test
+    fun a_death_is_told_with_who_did_it() {
+        val asked = mutableListOf<Long>()
+        val deaths =
+            AnalyzerDeaths {
+                asked += it
+                AnalyzerDeath.KILLED
+            }
+        val f = file("a.zip", ByteArray(20) { 1 })
+        val before = System.currentTimeMillis()
+        answer = AnalyzerOutcome.Died
+        val out = scanPath(engine(deaths = deaths), f)
+        assertEquals("analyzer_died" to AnalyzerDeath.KILLED, out.analyzerFailure to out.death)
+        assertTrue(asked.single() in before..System.currentTimeMillis())
+        val page =
+            runBlocking {
+                val e = engine(deaths = deaths)
+                e.open(FileSource.Path(f)).use { e.page(it, e.hash(it), "", 1_000, 1_000) }
+            }
+        assertEquals("analyzer_died" to AnalyzerDeath.KILLED, page.scan.analyzerFailure to page.scan.death)
+        assertEquals(2, asked.size)
+        for (other in listOf(AnalyzerOutcome.TimedOut, AnalyzerOutcome.Unavailable, reply())) {
+            answer = other
+            assertNull(scanPath(engine(deaths = deaths), f).death)
+        }
+        assertEquals(2, asked.size)
     }
 
     /** That there is no malware list, or that a format is only hashed, takes nothing from this comparison. */

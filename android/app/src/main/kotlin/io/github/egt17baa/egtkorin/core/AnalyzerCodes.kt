@@ -52,6 +52,8 @@ object AnalyzerCodes {
             "large_not_compared",
             "large_media_hash_only",
             "changed",
+            "analyzer_killed_retry",
+            "analyzer_killed",
         )
 
     /** What the rules found: the analyzer's codes, then `apk_high_risk`, which the app adds from `RiskScorer`. */
@@ -86,5 +88,7 @@ object AnalyzerCodes {
             "large_not_compared",
             "large_media_hash_only",
             "changed",
+            "analyzer_killed_retry",
+            "analyzer_killed",
         )
 }

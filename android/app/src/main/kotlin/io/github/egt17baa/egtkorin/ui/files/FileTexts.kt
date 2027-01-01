@@ -283,6 +283,8 @@ object FileTexts {
             LARGE_NOT_COMPARED -> R.string.files_large_not_compared_yet
             LARGE_MEDIA_HASH_ONLY -> R.string.files_large_media_hash_only
             "changed" -> R.string.files_issue_changed
+            "analyzer_killed_retry" -> R.string.files_issue_analyzer_killed_retry
+            "analyzer_killed" -> R.string.files_issue_analyzer_killed
             else -> null
         }
 

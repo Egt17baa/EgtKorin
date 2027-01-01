@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
 import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
@@ -114,7 +115,7 @@ class LargeFileLane(
     ): String? =
         when {
             row.sha256 == null -> TOO_LARGE.takeIf { place.deaths >= LargeFileRules.HASH_STARTS }
-            place.deaths >= LargeFileRules.DEATHS -> ANALYZER_DIED
+            place.deaths >= LargeFileRules.DEATHS -> diedOf(place)
             place.spentMs >= LargeFileRules.FILE_BUDGET_MS -> TIME_LIMIT
             else -> null
         }
@@ -195,7 +196,7 @@ class LargeFileLane(
             }
 
             ANALYZER_DIED -> {
-                died(row, now)
+                died(row, now, page.scan.death)
             }
 
             ANALYZER_TIMEOUT, INVALID_REPLY -> {
@@ -243,11 +244,16 @@ class LargeFileLane(
     private suspend fun died(
         row: FileScanResultEntity,
         place: LargeFileProgressEntity,
+        death: AnalyzerDeath?,
     ): Step {
-        val dead = place.copy(deaths = place.deaths + 1)
-        if (rows.setProgress(place, dead) && dead.deaths >= LargeFileRules.DEATHS) end(row, dead, ANALYZER_DIED)
+        val killed = death == AnalyzerDeath.KILLED && (place.deaths == 0 || place.killed)
+        val dead = place.copy(deaths = place.deaths + 1, killed = killed)
+        if (rows.setProgress(place, dead) && dead.deaths >= LargeFileRules.DEATHS) end(row, dead, diedOf(dead))
         return Step.STOP
     }
+
+    /** Who ended the analyzer, if it was the same each time. */
+    private fun diedOf(place: LargeFileProgressEntity) = if (place.killed) FileScanRules.KILLED else ANALYZER_DIED
 
     /** What [page] says joins the row of now, with the next cursor; all in one write. */
     private suspend fun joined(

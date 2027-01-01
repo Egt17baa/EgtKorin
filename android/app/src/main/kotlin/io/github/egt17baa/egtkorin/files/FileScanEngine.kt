@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor.MODE_READ_ONLY
 import android.system.ErrnoException
 import android.system.Os
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.atLowPriority
 import io.github.egt17baa.egtkorin.apps.Risk
@@ -67,6 +69,8 @@ data class FileScanOutcome(
     val stalkerware: StalkerwareFileAnswer? = null,
     /** The page that a large file waits for (`""`: the first one, or its hash); null: it waits for none. */
     val waiting: String? = null,
+    /** With `analyzer_died`: who ended it; null: nobody said. */
+    val death: AnalyzerDeath? = null,
 )
 
 /**
@@ -211,6 +215,7 @@ class NativeFileScanEngine internal constructor(
     private val structureCap: Long,
     private val asking: (() -> Long) -> Long = { open -> open() },
     private val stalkerware: StalkerwareMatcher? = null,
+    private val deaths: AnalyzerDeaths = AnalyzerDeaths { AnalyzerDeath.OTHER },
 ) : FileScanEngine {
     constructor(
         native: KorinNativeApi,
@@ -220,6 +225,7 @@ class NativeFileScanEngine internal constructor(
         trackerIds: () -> Set<String>,
         asking: (() -> Long) -> Long = { open -> open() },
         stalkerware: StalkerwareMatcher? = null,
+        deaths: AnalyzerDeaths = AnalyzerDeaths { AnalyzerDeath.OTHER },
     ) : this(
         native,
         trackersJson,
@@ -230,6 +236,7 @@ class NativeFileScanEngine internal constructor(
         STRUCTURE_CAP,
         asking,
         stalkerware,
+        deaths,
     )
 
     // --- Opening ---
@@ -427,7 +434,7 @@ class NativeFileScanEngine internal constructor(
         val scan = page.scan
         val again = scan.analyzerFailure in LOOK_AGAIN || TIME_LIMIT in scan.analysis?.issues.orEmpty()
         return when {
-            again -> compared(FileScanOutcome(hash, null, scan.analyzerFailure, emptyList(), null, waiting = ""))
+            again -> compared(scan.copy(analysis = null, knownEntries = emptyList(), apkRisk = null, waiting = ""))
             scan.analysis == null -> compared(scan)
             else -> scan.copy(waiting = page.next)
         }
@@ -457,8 +464,10 @@ class NativeFileScanEngine internal constructor(
             val context = acquire() ?: return@withContext notAPage(hash, ENGINE_UNAVAILABLE)
             val page =
                 try {
+                    val start = System.currentTimeMillis()
                     val outcome = analyzer.analyzeFilePage(file.pfd, cursor, pageMs, budgetMs)
-                    pageWith(context, file, hash, cursor, outcome)
+                    val said = pageWith(context, file, hash, cursor, outcome)
+                    said.copy(scan = said.scan.copy(death = deathOf(outcome, start)))
                 } finally {
                     release(context)
                 }
@@ -535,14 +544,23 @@ class NativeFileScanEngine internal constructor(
         file: OpenedFile,
         hash: FileHash,
     ): FileScanOutcome {
+        val start = System.currentTimeMillis()
         val outcome = analyzer.analyzeFile(file.pfd, ANALYZE_BUDGET_MS)
-        val bytes = (outcome as? AnalyzerOutcome.Reply)?.bytes ?: return failed(hash, outcome.issue())
+        val bytes =
+            (outcome as? AnalyzerOutcome.Reply)?.bytes
+                ?: return failed(hash, outcome.issue()).copy(death = deathOf(outcome, start))
         val read = validated({ native.nativeParseAnalysis(bytes, REPLY_KIND) }, FileReplyJson::read) { it }
         return when (read) {
             is Validated.Valid -> scanned(context, file, hash, read.reply)
             is Validated.Refused -> failed(hash, read.issue)
         }
     }
+
+    /** Who ended the analyzer of a call that began at [start]; null: it did not die. */
+    private suspend fun deathOf(
+        outcome: AnalyzerOutcome,
+        start: Long,
+    ): AnalyzerDeath? = if (outcome == AnalyzerOutcome.Died) deaths.since(start) else null
 
     /** Why an outcome that is not a reply gave no analysis. */
     private fun AnalyzerOutcome.issue(): String =

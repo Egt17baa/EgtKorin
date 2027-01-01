@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.TestHooks
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.RiskLevel
@@ -140,6 +141,8 @@ class FileScanQueue(
     /** `KorinNativeApi.nativeAnalyzerVersion` [N8]. */
     private val analyzerVersion: () -> Int,
     private val clock: () -> Long,
+    /** Whether the phone is plugged in. False, the default and when it is not known, only means to wait. */
+    private val charging: () -> Boolean = { false },
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** EgtKorin's own folders: nothing under them is ever scanned. */
     private val privateDirs: () -> List<File> = { emptyList() },
@@ -831,7 +834,7 @@ class FileScanQueue(
         return (pendingMove(row) && (atOnce || old)) ||
             // A restored file not read yet, at once (its offer may have been lost).
             FileScanRules.unread(row) ||
-            (old && (FileScanRules.mustRetry(row, pass.listAt != null, now) || retryMove(row)))
+            (old && (FileScanRules.mustRetry(row, pass.listAt != null, now, charging()) || retryMove(row)))
     }
 
     /** Whether a watcher's path waits for the drain ([offer]). */
@@ -1344,7 +1347,7 @@ class FileScanQueue(
         if (sha != null) tried -= path to sha
         // Route S: the entries of this analysis, stored with its row when the list is complete (FileRows.write).
         val entries = outcome.analysis?.entries?.map { it.second }
-        val place = outcome.waiting?.let { placeOf(row, it, died = outcome.analyzerFailure == ANALYZER_DIED) }
+        val place = outcome.waiting?.let { placeOf(row, it, outcome) }
         if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {
             store(row, alert = true, newContent = newContent, entries = entries, progress = place)
             count(pass, row)
@@ -1452,27 +1455,30 @@ class FileScanQueue(
         clean: FileIdentity?,
     ): FileScanResultEntity {
         val decision = FileVerdicts.decide(outcome)
-        return hashed.copy(
-            skippable = clean != null,
-            verdict = decision.verdict,
-            status = decision.status,
-            findings = decision.findings,
-            issues = decision.issues,
-            stalkerwareListAtUnix = outcome.stalkerware?.stamp,
-            entries = outcome.analysis?.entries?.size ?: 0,
-            scannedAtMs = clock(),
-            apkRisk = outcome.apkRisk?.level?.name,
-            apkReasons =
-                outcome.apkRisk
-                    ?.reasons
-                    .orEmpty()
-                    .map { it.name },
-            apkTrackers =
-                outcome.analysis
-                    ?.apk
-                    ?.trackers
-                    .orEmpty(),
-        )
+        val row =
+            hashed.copy(
+                skippable = clean != null,
+                verdict = decision.verdict,
+                status = decision.status,
+                findings = decision.findings,
+                issues = decision.issues,
+                stalkerwareListAtUnix = outcome.stalkerware?.stamp,
+                entries = outcome.analysis?.entries?.size ?: 0,
+                scannedAtMs = clock(),
+                apkRisk = outcome.apkRisk?.level?.name,
+                apkReasons =
+                    outcome.apkRisk
+                        ?.reasons
+                        .orEmpty()
+                        .map { it.name },
+                apkTrackers =
+                    outcome.analysis
+                        ?.apk
+                        ?.trackers
+                        .orEmpty(),
+            )
+        // The first look at a large file is counted by its place in the lane.
+        return FileScanRules.withDeath(row, hashed, outcome.death.takeIf { outcome.waiting == null })
     }
 
     /**
@@ -1720,19 +1726,19 @@ class FileScanQueue(
         return given ?: (if (same) rows.progressOf(row.path) else null) ?: placeOf(row, "")
     }
 
-    /** The start of the lane for [row], at [cursor]; [died]: the analyzer did, on the first page. */
+    /** The start of the lane for [row], at [cursor]; [look]: how the first look ended, which may be one death. */
     private fun placeOf(
         row: FileScanResultEntity,
         cursor: String,
-        died: Boolean = false,
+        look: FileScanOutcome? = null,
     ) = LargeFileProgressEntity(
         path = row.path,
         analyzerVersion = row.analyzerVersion,
         cursor = cursor,
         pages = if (cursor.isEmpty()) 0 else 1,
         spentMs = 0,
-        deaths = if (died) 1 else 0,
-        killed = false,
+        deaths = if (look?.analyzerFailure == ANALYZER_DIED) 1 else 0,
+        killed = look?.death == AnalyzerDeath.KILLED,
         restarts = 0,
     )
 
@@ -1847,7 +1853,7 @@ class FileScanQueue(
         // Not compared with the list of now (its rematch did not run or could not): read again, never skipped (C1).
         val compared = pass.listAt == null || row.sha256 == null || row.hashesListAtUnix == pass.listAt
         if (!compared && !isKnownByNewer(row, pass.listAt)) return false
-        if (FileScanRules.mustRetry(row, listNow = pass.listAt != null, nowMs = clock())) return false
+        if (FileScanRules.mustRetry(row, pass.listAt != null, clock(), charging())) return false
         return !pendingMove(row) && !retryMove(row)
     }
 
@@ -2206,6 +2212,15 @@ internal object FileScanRules {
     const val NO_HASH_LIST = "no_hash_list"
     private const val UNREADABLE = "unreadable"
 
+    private const val ANALYZER_DIED = "analyzer_died"
+    private const val KILLED_RETRY = "analyzer_killed_retry"
+
+    /** The analyzer was ended by somebody else as many times as it is tried. */
+    const val KILLED = "analyzer_killed"
+
+    /** The issues whose rows are read again only so many times. */
+    private val COUNTED = setOf(UNREADABLE, ANALYZER_DIED, KILLED_RETRY)
+
     /** The issue of a file that is there and could not be read: the short-read class. */
     const val NOT_READ = UNREADABLE
 
@@ -2291,13 +2306,15 @@ internal object FileScanRules {
      * reader could not make sense of (an unknown verdict reads UNSCANNED, an unknown status FAILED: Task 4 M3, [N19];
      * a FAILED row always has a reason and is always unscanned), a failure that may pass, a missing list once there
      * is one ([listNow]), or a short read ([shortRead]) read fewer than [MAX_SHORT_READS] times whose wait
-     * ([shortReadWait]) is over at [nowMs] (a clock set back counts as over).
+     * ([shortReadWait]) is over at [nowMs] (a clock set back counts as over), or one whose analyzer was ended by
+     * somebody else ([deathDue]; [charging]: the phone is plugged in).
      */
     fun mustRetry(
         row: FileScanResultEntity,
         listNow: Boolean,
         nowMs: Long,
-    ): Boolean = mustRetryKind(row, listNow) || shortReadDue(row, nowMs)
+        charging: Boolean = false,
+    ): Boolean = mustRetryKind(row, listNow) || shortReadDue(row, nowMs) || deathDue(row, nowMs, charging)
 
     /** The part of [mustRetry] that only looks at what a [FileRowGroup] has: the same for every row of one. */
     private fun mustRetryKind(
@@ -2319,12 +2336,14 @@ internal object FileScanRules {
         listNow: Boolean,
     ): Boolean =
         sample.verdict == FileVerdict.KNOWN_MALWARE || unread(sample) ||
-            mustRetryKind(sample, listNow) || UNREADABLE in sample.issues
+            mustRetryKind(sample, listNow) || sample.issues.any { it in COUNTED }
 
     /**
-     * The count a file's step-1 row [hashed] carries in `shortReads` (one column, two counts that never meet: a short
-     * read has no hash, a known match always has one): for a short read, [shortReads]; for a known match, the failed
-     * moves of [previous] at the same content (kept across a retry and a death half way, so the bound holds); else 0.
+     * The count a file's step-1 row [hashed] carries in `shortReads` (one column, three counts that never meet: a short
+     * read has no hash, a known match always has one, and any other row with one counts deaths): for a short read,
+     * [shortReads]; for a known match, the failed moves of [previous] at the same content; for any other hash, the
+     * deaths of the analyzer on that content that were not its fault ([withDeath]), while the analyzer is the same.
+     * Kept across a retry and a death half way, so the bounds hold; else 0.
      * [previous] is null when another file is at the path (audit §4.3, [FileIdentities.anotherFile]): it starts again.
      */
     fun counted(
@@ -2342,9 +2361,55 @@ internal object FileScanRules {
             }
 
             else -> {
-                0
+                val same =
+                    previous?.takeIf {
+                        it.verdict != FileVerdict.KNOWN_MALWARE && hashed.sha256 != null &&
+                            it.sha256 == hashed.sha256 && it.analyzerVersion == hashed.analyzerVersion
+                    }
+                same?.shortReads ?: 0
             }
         }
+
+    /**
+     * [row], the analysis of the file of [hashed] (its step-1 row), with the deaths counted. One that Android or
+     * somebody else caused ([AnalyzerDeath.KILLED]) says so, and that it will be tried again, or not any more once
+     * there were [MAX_SHORT_READS]. One of which nothing is known is counted and says what it always said. Any other
+     * [death], or none, leaves no count: the file is not tried again for it. The failed moves of a known match are
+     * another count, which is not touched.
+     */
+    @Suppress("ReturnCount") // One exit per kind of count.
+    fun withDeath(
+        row: FileScanResultEntity,
+        hashed: FileScanResultEntity,
+        death: AnalyzerDeath?,
+    ): FileScanResultEntity {
+        if (hashed.sha256 == null || hashed.verdict == FileVerdict.KNOWN_MALWARE) return row
+        val counts = death == AnalyzerDeath.KILLED || death == AnalyzerDeath.UNKNOWN
+        if (!counts) return row.copy(shortReads = 0)
+        val reads = hashed.shortReads + 1
+        if (death == AnalyzerDeath.UNKNOWN) return row.copy(shortReads = reads)
+        val said = if (reads < MAX_SHORT_READS) KILLED_RETRY else KILLED
+        return row.copy(shortReads = reads, issues = row.issues.map { if (it == ANALYZER_DIED) said else it })
+    }
+
+    /**
+     * Whether a file whose analyzer was ended by somebody else is read again now: with the waits of a short read and as
+     * many times; if Android did not say who did it, once a day and only while [charging].
+     */
+    private fun deathDue(
+        row: FileScanResultEntity,
+        nowMs: Long,
+        charging: Boolean,
+    ): Boolean {
+        val counted = row.sha256 != null && row.verdict != FileVerdict.KNOWN_MALWARE
+        if (!counted || row.shortReads !in 1 until MAX_SHORT_READS) return false
+        val waited = nowMs - row.scannedAtMs
+        return when {
+            KILLED_RETRY in row.issues -> waited < 0 || waited >= shortReadWait(row.shortReads)
+            ANALYZER_DIED in row.issues -> charging && (waited < 0 || waited >= MAX_SHORT_READ_WAIT_MS)
+            else -> false
+        }
+    }
 
     /**
      * A known match whose move failed for a reason that may pass (not a provider that refused the delete: that is a

@@ -95,8 +95,8 @@ class FileRowGroupTest {
         for (seed in SEEDS) {
             fill(Random(seed))
             for (list in listOf(true, false)) {
-                left(list).forEach { assertFalse("$it", FileScanRules.mustRetry(it, list, Long.MAX_VALUE) || due(it)) }
-                due += runBlocking { dao.all() }.count { FileScanRules.mustRetry(it, list, Long.MAX_VALUE) }
+                left(list).forEach { assertFalse("$it", retried(it, list) || due(it)) }
+                due += runBlocking { dao.all() }.count { retried(it, list) }
             }
         }
         assertTrue("the rows made at random never ask for anything", due > 0)
@@ -167,6 +167,11 @@ class FileRowGroupTest {
             assertEquals("at most one a second: $seen", 4, seen.size)
             assertEquals(25, seen.last())
         }
+
+    private fun retried(
+        row: FileScanResultEntity,
+        list: Boolean,
+    ) = FileScanRules.mustRetry(row, list, Long.MAX_VALUE, charging = true)
 
     /** The rows of the groups that the queue does not look into. */
     private fun left(list: Boolean): List<FileScanResultEntity> =
@@ -357,6 +362,8 @@ class FileRowGroupTest {
                 "engine_unavailable",
                 "analyzer_unavailable",
                 "no_hash_list",
+                "analyzer_died",
+                "analyzer_killed_retry",
                 "from_a_later_version",
             )
     }

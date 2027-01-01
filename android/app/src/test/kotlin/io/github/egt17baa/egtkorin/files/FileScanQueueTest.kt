@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.app.NotificationManager
 import android.content.Context
 import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.Published
@@ -107,6 +108,7 @@ class FileScanQueueTest {
     /** Set: the analyzer's version cannot be read (the queue's source throws). */
     private var versionThrows = false
     private var now = NOW
+    private var charging = false
 
     /** The wall clock of the racy window: an hour ahead of real time, so a file written by a test is not racy. */
     private var wall = System.currentTimeMillis() + HOUR_MS
@@ -251,7 +253,7 @@ class FileScanQueueTest {
                 is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Finds -> FileScanOutcome(hash, analysis(answer.found()), null, emptyList(), null)
-                is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
+                is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null, death = answer.death)
                 is Answer.Apk -> FileScanOutcome(hash, apkAnalysis(answer.trackers), null, emptyList(), answer.risk)
             }
         }
@@ -309,6 +311,7 @@ class FileScanQueueTest {
 
         data class Fails(
             val issue: String,
+            val death: AnalyzerDeath? = null,
         ) : Answer
 
         /** A top-level APK, its trackers and its risk as `RiskScorer.scoreApkFile` gives it. */
@@ -406,6 +409,7 @@ class FileScanQueueTest {
             version
         },
         clock = { now },
+        charging = { charging },
         dispatcher = dispatcher,
         privateDirs = { listOf(privateDir) },
         sweeper = sweeper,
@@ -1269,6 +1273,135 @@ class FileScanQueueTest {
     }
 
     // --- The analyzer's deaths ---
+
+    private fun killed(death: AnalyzerDeath) = Answer.Fails("analyzer_died", death)
+
+    /** Android ended the analyzer, and not the file: read again with the waits of a short read, six times at most. */
+    @Test
+    fun a_file_whose_analyzer_was_killed_is_read_again_with_backoff_and_stops_after_the_cap() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(killed(AnalyzerDeath.KILLED))
+        scan(f)
+        assertEquals(FileVerdict.UNSCANNED to FileStatus.FAILED, row(f)?.verdict to row(f)?.status)
+        val waits = listOf(MINUTE_MS, 15 * MINUTE_MS, HOUR_MS, 4 * HOUR_MS, 16 * HOUR_MS)
+        for ((i, wait) in waits.withIndex()) {
+            assertEquals(listOf("analyzer_killed_retry"), row(f)?.issues)
+            assertEquals(i + 1, row(f)?.shortReads)
+            if (i > 0) {
+                now += wait - 1
+                scan()
+                scan(f)
+                assertEquals("read before its wait ($wait ms) was over", i + 1, engine.analyses.size)
+                now += 1
+            } else {
+                now += wait
+            }
+            scan()
+            assertEquals(i + 2, engine.analyses.size)
+        }
+        assertEquals(listOf("analyzer_killed"), row(f)?.issues)
+        assertEquals(FileScanRules.MAX_SHORT_READS, row(f)?.shortReads)
+        now += 30 * DAY_MS
+        charging = true
+        scan()
+        scan(f)
+        assertEquals(FileScanRules.MAX_SHORT_READS, engine.analyses.size)
+        assertEquals(FileVerdict.UNSCANNED to FileStatus.FAILED, row(f)?.verdict to row(f)?.status)
+
+        f.writeText("another content")
+        scan(f)
+        assertEquals("the count is of its content", 1, row(f)?.shortReads)
+    }
+
+    @Test
+    fun a_file_whose_analyzer_was_killed_ends_complete_once_it_is_not() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(killed(AnalyzerDeath.KILLED), Answer.Clean)
+        scan(f)
+        now += MINUTE_MS
+        scan()
+        assertEquals(FileVerdict.NO_MATCH to FileStatus.COMPLETE, row(f)?.verdict to row(f)?.status)
+        assertEquals(0, row(f)?.shortReads)
+    }
+
+    /** Android said nothing of that death: once for each day on the charger, and no more than as many. */
+    @Test
+    fun a_death_with_no_reason_known_is_tried_again_once_a_day_while_charging() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(killed(AnalyzerDeath.UNKNOWN))
+        scan(f)
+        now += 3 * DAY_MS
+        scan()
+        scan(f)
+        assertEquals("not on battery", 1, engine.analyses.size)
+        charging = true
+        for (i in 2..FileScanRules.MAX_SHORT_READS) {
+            scan()
+            scan()
+            assertEquals(i, engine.analyses.size)
+            assertEquals(listOf("analyzer_died"), row(f)?.issues)
+            now += DAY_MS - 1
+            scan()
+            scan(f)
+            assertEquals("less than a day", i, engine.analyses.size)
+            now += 1
+        }
+        now += DAY_MS
+        scan()
+        scan(f)
+        assertEquals(FileScanRules.MAX_SHORT_READS, engine.analyses.size)
+    }
+
+    /** The engine fell on it: never again, however many times it was killed before. */
+    @Test
+    fun a_file_that_made_the_analyzer_fall_is_not_read_again() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(killed(AnalyzerDeath.KILLED), killed(AnalyzerDeath.OTHER))
+        charging = true
+        scan(f)
+        now += MINUTE_MS
+        scan()
+        assertEquals(listOf("analyzer_died"), row(f)?.issues)
+        assertEquals(0, row(f)?.shortReads)
+        now += 30 * DAY_MS
+        scan()
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+    }
+
+    /** Those counts share a column with the failed moves of a known match, and never meet them. */
+    @Test
+    fun what_was_killed_before_is_not_a_failed_move() {
+        val f = file("Download/a.zip")
+        val died = killed(AnalyzerDeath.KILLED)
+        engine.script["a.zip"] = mutableListOf(died, died, Answer.ContainerOf(3))
+        scan(f)
+        now += MINUTE_MS
+        scan()
+        assertEquals(2, row(f)?.shortReads)
+        engine.known += entryHash(2)
+        fs.copyFailure = FsFailure.NO_SPACE
+        now += 15 * MINUTE_MS
+        scan()
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals("one failed move", 1, row(f)?.shortReads)
+    }
+
+    /** The app died too, with the file half read: what was counted stays counted. */
+    @Test
+    fun a_cut_scan_keeps_the_count_of_the_deaths() {
+        val f = file("Download/a.zip")
+        engine.script["a.zip"] = mutableListOf(killed(AnalyzerDeath.KILLED))
+        scan(f)
+        now += MINUTE_MS
+        scan()
+        var half: FileScanResultEntity? = null
+        engine.during["a.zip"] = { half = row(f) }
+        now += 15 * MINUTE_MS
+        scan()
+        assertEquals(FileStatus.HASHED to 2, half?.status to half?.shortReads)
+        assertEquals(3, row(f)?.shortReads)
+    }
 
     @Test
     fun analyzer_death_not_retried_until_changed() {

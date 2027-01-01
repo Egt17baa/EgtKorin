@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
+import io.github.egt17baa.egtkorin.analyzer.AndroidAnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.AndroidInstalledApps
@@ -425,6 +426,7 @@ class AppGraph(
                     ?.absolutePath
             },
             analyzer = analyzer,
+            deaths = AndroidAnalyzerDeaths(appContext),
             trackerIds = { trackerIds },
             asking = stalkerwareMatcher::givingWay,
             stalkerware = stalkerwareMatcher,
@@ -545,6 +547,7 @@ class AppGraph(
             // Re-review-2 I-1: read once the library is loaded; unknown is a failure of the read, never a version.
             analyzerVersion = { checkNotNull(analyzerVersions.read()) { "analyzer version unknown" } },
             clock = fileClock,
+            charging = LargeFilePower(appContext)::charging,
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
             emulated = ::onEmulatedVolume,

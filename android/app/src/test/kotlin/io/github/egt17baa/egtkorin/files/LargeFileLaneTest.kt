@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.data.EntryHashes
@@ -85,6 +86,7 @@ class LargeFileLaneTest {
         val findings: List<String> = emptyList(),
         val failure: String? = null,
         val changed: Boolean = false,
+        val death: AnalyzerDeath? = null,
         /** How long it takes. */
         val takesMs: Long = 1_000,
     )
@@ -206,7 +208,7 @@ class LargeFileLaneTest {
             val said = if (answers.size > 1) answers.removeAt(0) else answers[0]
             elapsed += said.takesMs
             if (said.failure != null || said.changed) {
-                val scan = FileScanOutcome(hash, null, said.failure, emptyList(), null)
+                val scan = FileScanOutcome(hash, null, said.failure, emptyList(), null, death = said.death)
                 return FilePage(scan, null, said.changed)
             }
             val analysis = analysis(said)
@@ -522,6 +524,31 @@ class LargeFileLaneTest {
         assertEquals(listOf("analyzer_died"), row(c)!!.issues)
         assertTrue(cursors("c.zip").isEmpty())
         assertEquals(FileStatus.COMPLETE, row(other)!!.status)
+    }
+
+    /** Both kinds of death count the same; the reason says that Android did it only if it did it both times. */
+    @Test
+    fun two_deaths_end_it_whoever_did_it() {
+        fun dead(death: AnalyzerDeath) = Said(failure = "analyzer_died", death = death)
+        val kinds =
+            mapOf(
+                listOf(AnalyzerDeath.KILLED, AnalyzerDeath.KILLED) to "analyzer_killed",
+                listOf(AnalyzerDeath.KILLED, AnalyzerDeath.OTHER) to "analyzer_died",
+                listOf(AnalyzerDeath.OTHER, AnalyzerDeath.KILLED) to "analyzer_died",
+                listOf(AnalyzerDeath.UNKNOWN, AnalyzerDeath.UNKNOWN) to "analyzer_died",
+            )
+        for ((i, kind) in kinds.entries.withIndex()) {
+            val f = zip("$i.zip")
+            engine.pages["$i.zip"] = mutableMapOf("" to kind.key.mapTo(mutableListOf(), ::dead))
+            turn()
+            turn()
+            assertEquals("${kind.key}", listOf(kind.value), row(f)!!.issues)
+            assertEquals(2, cursors("$i.zip").size)
+            now += 30 * 24 * HOUR_MS
+            offer(f)
+            turn()
+            assertEquals("never again", 2, cursors("$i.zip").size)
+        }
     }
 
     /** One death in each of two pages is not the same page twice. */

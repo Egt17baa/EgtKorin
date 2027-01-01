@@ -405,6 +405,22 @@ class FileStringsTest {
                         "El archivo ha cambiado mientras EgtKorin lo miraba; no se ha revisado entero" to
                             "The file changed while EgtKorin was examining it; not all of it was examined"
                     ),
+                "files_issue_analyzer_killed_retry" to
+                    (
+                        "Android ha cerrado el analizador al revisar este archivo, quizá por falta de memoria; " +
+                            "EgtKorin lo volverá a intentar" to
+                            "Android closed the analyser while it was examining this file, perhaps because memory " +
+                            "ran short; EgtKorin will try again"
+                    ),
+                "files_issue_analyzer_killed" to
+                    (
+                        "Android ha cerrado el analizador varias veces al revisar este archivo, quizá por falta de " +
+                            "memoria; EgtKorin no volverá a intentarlo por su cuenta mientras no cambien el archivo " +
+                            "ni el analizador" to
+                            "Android closed the analyser several times while it was examining this file, perhaps " +
+                            "because memory ran short; EgtKorin will not try again by itself unless the file or the " +
+                            "analyser changes"
+                    ),
                 "files_issue_too_large" to
                     (
                         "El archivo es muy grande y no ha dado tiempo a calcular su hash; no se ha comparado " +

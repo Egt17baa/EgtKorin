@@ -433,6 +433,8 @@
     <string name="files_issue_size_unconfirmed">No se pudo comprobar que el archivo llegó entero</string>
     <string name="files_issue_read_empty">EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de su contenido. Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o compartirlo.</string>
     <string name="files_issue_changed">El archivo ha cambiado mientras EgtKorin lo miraba; no se ha revisado entero</string>
+    <string name="files_issue_analyzer_killed_retry">Android ha cerrado el analizador al revisar este archivo, quizá por falta de memoria; EgtKorin lo volverá a intentar</string>
+    <string name="files_issue_analyzer_killed">Android ha cerrado el analizador varias veces al revisar este archivo, quizá por falta de memoria; EgtKorin no volverá a intentarlo por su cuenta mientras no cambien el archivo ni el analizador</string>
     <string name="files_large_waiting">Es un archivo grande. Su hash ya se ha comparado con la lista de malware conocido. Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas.</string>
     <string name="files_large_waiting_no_list">Es un archivo grande. Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas.</string>
     <string name="files_large_media_hash_only">EgtKorin ha reconocido este archivo como vídeo, foto, sonido o fuente. Con este tamaño solo compara su hash: no mira lo que lleva dentro.</string>

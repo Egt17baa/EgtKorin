@@ -69,11 +69,19 @@ class LargeFileTurns(
 class LargeFilePower(
     private val context: Context,
 ) {
-    @Suppress("TooGenericExceptionCaught") // Whatever fails, nothing is read.
     fun allows(): Boolean =
-        try {
+        known {
             val power = checkNotNull(context.getSystemService(PowerManager::class.java))
             plugged() && !power.isPowerSaveMode && power.currentThermalStatus < PowerManager.THERMAL_STATUS_MODERATE
+        }
+
+    /** Whether the phone is plugged in. */
+    fun charging(): Boolean = known(::plugged)
+
+    @Suppress("TooGenericExceptionCaught") // Whatever fails, it is not known.
+    private fun known(ask: () -> Boolean): Boolean =
+        try {
+            ask()
         } catch (e: Exception) {
             safeLog("large files: the state of the phone is not known", e)
             false

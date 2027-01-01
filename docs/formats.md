@@ -3920,6 +3920,8 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `large_not_compared` | cola de la app | Un archivo de más de 4 GiB que espera su turno incluso para calcular su hash: aún no se ha comparado con nada. Retiene el módulo como `large_waiting`. |
 | `large_media_hash_only` | cola de la app | `hash_only_format` de una foto, un vídeo, un sonido o una fuente de más de 256 MiB: el mismo límite declarado, con su propio texto. |
 | `changed` | cola de la app | Un archivo de más de 256 MiB cambió dos veces mientras se leía por páginas (su identidad, su tamaño, sus fechas o lo que dice la propia página) y sus bytes ya no eran los mismos. La primera vez se empieza de nuevo; la segunda acaba parcial con este código. |
+| `analyzer_killed_retry` | cola de la app | Android cerró el analizador por falta de memoria, o alguien lo mató con `SIGKILL`, mientras analizaba el archivo: no es culpa del archivo y se vuelve a intentar, con las esperas y el tope (6) de una lectura corta. |
+| `analyzer_killed` | cola de la app | Lo mismo, sin más intentos: seis veces con ese contenido y ese analizador, o dos en la misma página de un archivo grande. |
 
 #### Códigos de hallazgos
 

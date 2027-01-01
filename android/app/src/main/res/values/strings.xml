@@ -433,6 +433,8 @@
     <string name="files_issue_size_unconfirmed">It could not be confirmed that the whole file arrived</string>
     <string name="files_issue_read_empty">EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it and knows nothing about its content. If it should have content, restart the phone before you delete, upload or share it.</string>
     <string name="files_issue_changed">The file changed while EgtKorin was examining it; not all of it was examined</string>
+    <string name="files_issue_analyzer_killed_retry">Android closed the analyser while it was examining this file, perhaps because memory ran short; EgtKorin will try again</string>
+    <string name="files_issue_analyzer_killed">Android closed the analyser several times while it was examining this file, perhaps because memory ran short; EgtKorin will not try again by itself unless the file or the analyser changes</string>
     <string name="files_large_waiting">This is a large file. Its hash has already been compared with the known-malware list. What is inside has not been examined yet: EgtKorin will try when the phone is charging, ideally while you are not using it.</string>
     <string name="files_large_waiting_no_list">This is a large file. What is inside has not been examined yet: EgtKorin will try when the phone is charging, ideally while you are not using it.</string>
     <string name="files_large_media_hash_only">EgtKorin recognised this file as video, a photo, sound or a font. At this size it only compares its hash: it does not look at what is inside.</string>

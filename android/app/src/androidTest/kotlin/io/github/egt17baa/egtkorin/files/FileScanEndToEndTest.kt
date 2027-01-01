@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -29,8 +30,10 @@ import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerDeath
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerHangProbe
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.analyzer.AndroidAnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.core.KorinNative
@@ -404,6 +407,63 @@ class FileScanEndToEndTest {
         if (!result.passed) fail("[B1] unbinding did not end :analyzer in time on this image: ${result.line()}")
         passed("analyzer_hang_unbind_kills_isolated_process", result.line())
     }
+
+    /**
+     * Whether Android keeps how the isolated analyzer ended, and what the app makes of it: a `SIGKILL` from outside in
+     * the middle of a call, and then its own fall. Both lines are logged with every record kept. The kill is never
+     * taken for the analyzer's fall ([AnalyzerDeath.UNKNOWN]: Android said nothing, and the daily try stands), and its
+     * fall is never taken for a kill.
+     */
+    @Test
+    fun what_android_says_of_the_end_of_the_isolated_analyzer() {
+        graph.analyzer.release()
+        E2e.waitUntil("no analyzer process", STEP_TIMEOUT_MS) {
+            AnalyzerHangProbe.analyzerProcesses(context).isEmpty()
+        }
+        val hang = writePrivate("killed.bin", "EGTKORIN-TEST-HOOK:hang".toByteArray())
+        val killed =
+            endOfAnalyzer(hang) {
+                var pid: Int? = null
+                E2e.waitUntil("the analyzer's process", STEP_TIMEOUT_MS) {
+                    pid = AnalyzerHangProbe.analyzerProcesses(context).firstOrNull()?.pid
+                    pid != null
+                }
+                SystemClock.sleep(IN_THE_CALL_MS)
+                E2e.declareFault("analyzer", FaultKind.KILL, 1, "a kill from outside in the middle of a call")
+                E2e.log("$TEST kill said: ${E2e.shellWithErrors("su 0 kill -9 $pid").trim()}")
+            }
+        E2e.declareFault("analyzer", FaultKind.SIGNAL, 1, "the crash file's hook aborts the analyzer")
+        val crash = writePrivate("fallen.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
+        val fallen = endOfAnalyzer(crash) {}
+        E2e.log("$TEST isolated_exit_reason killed=$killed fallen=$fallen (API ${Build.VERSION.SDK_INT})")
+        assertNotEquals("a kill read as the analyzer's fall", AnalyzerDeath.OTHER, killed)
+        assertNotEquals("the analyzer's fall read as a kill", AnalyzerDeath.KILLED, fallen)
+        passed("what_android_says_of_the_end_of_the_isolated_analyzer", "killed=$killed fallen=$fallen")
+    }
+
+    /** One call over [file] that ends with the analyzer dead, [during] it; what the app makes of that death. */
+    private fun endOfAnalyzer(
+        file: File,
+        during: () -> Unit,
+    ): AnalyzerDeath =
+        runBlocking {
+            val start = System.currentTimeMillis()
+            val outcome =
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    val call = async(Dispatchers.IO) { client().analyzeFile(fd, ANALYZE_BUDGET_MS) }
+                    during()
+                    call.await()
+                }
+            assertEquals("the analyzer died", AnalyzerOutcome.Died, outcome)
+            val death = AndroidAnalyzerDeaths(context).since(start)
+            val kept =
+                checkNotNull(context.getSystemService(ActivityManager::class.java))
+                    .getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                    .filter { it.timestamp >= start }
+                    .map { "${it.processName} uid=${it.realUid} reason=${it.reason} status=${it.status}" }
+            E2e.log("$TEST ends kept since the call: $kept")
+            death
+        }
 
     /**
      * The isolated analyzer cannot list the app's files, its quarantine, nor open a socket: the debug engine's probe
@@ -1101,6 +1161,9 @@ class FileScanEndToEndTest {
         const val EICAR_SHA256 = E2eSamples.EICAR_SHA256
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
+
+        /** The call is on the file by then. */
+        const val IN_THE_CALL_MS = 1_000L
         const val STEP_TIMEOUT_MS = 60_000L
 
         /** How long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */

@@ -1235,6 +1235,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `analyzer_hang_unbind_kills_isolated_process` [N11]: `AnalyzerHangProbe` sobre `analyzeFile` con
     `EGTKORIN-TEST-HOOK:hang` y 5 s → `TimedOut`, nunca `Died`; registra `killed_by=` [B1] y, desde esta tarea (menor
     m4 de la tarea 7), las dos horas desde el inicio de la llamada (`goneAfterCallMs`, `watchdogAfterMs`);
+  - `what_android_says_of_the_end_of_the_isolated_analyzer`: un `kill -9` de fuera a mitad de una llamada y, después, una
+    caída del motor. Registra `isolated_exit_reason killed=… fallen=…` y cada motivo que guarda Android; es roja si la
+    muerte de fuera se toma por una caída, o al revés;
   - `isolated_process_cannot_read_files_quarantine_or_open_a_socket`: `EGTKORIN-TEST-HOOK:probe` → `probe_files_denied`,
     `probe_quarantine_denied` y `probe_net_denied`;
   - «Analizar archivo» y «Compartir» contra el proveedor de otra app, `TestDocumentsProvider`, que va **solo en la APK
@@ -2760,6 +2763,16 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (30 s tras el presupuesto), el proceso se mata a sí mismo (`Process.killProcess(myPid())`). Siempre después de que el
   cliente desenlace: desenlazar es la primera muerte, y la que hay que comprobar en el emulador; el vigilante es la
   última. Un cuelgue es `analyzer_timeout`, nunca `analyzer_died`. Comprueba los plazos cada segundo.
+- **Quién cerró el analizador** (`AnalyzerDeaths`, `AndroidAnalyzerDeaths`): si muere a mitad de un archivo se mira el
+  motivo que guarda Android (`getHistoricalProcessExitReasons`), 1 s como mucho.
+  - Falta de memoria, o un `SIGKILL` de fuera: no es culpa del archivo. Se vuelve a leer con las esperas y el tope de
+    una lectura corta (`analyzer_killed_retry`, cuenta `shortReads`) y a la sexta se para (`analyzer_killed`).
+  - Cualquier otra muerte, o un motivo que Android dice no saber: `analyzer_died`, y no se vuelve a leer.
+  - Android no guarda nada de esa muerte: `analyzer_died`, y se intenta una vez al día con el móvil enchufado, con el
+    mismo tope. Que Android guarde el motivo de un proceso **aislado** no está comprobado: lo dice la prueba de emulador
+    `what_android_says_of_the_end_of_the_isolated_analyzer`.
+  - En el carril de los archivos grandes las dos clases de muerte cuentan igual. El freno de tres muertes seguidas
+    tampoco las distingue. Los archivos que elige o comparte la persona y las apps siguen diciendo `analyzer_died`.
 - **`EgtKorinApplication`** también arranca en el proceso aislado; allí no hace nada (ni grafo, ni WorkManager, ni
   barrido), y el grafo no se puede construir (`IllegalStateException`). `isAnalyzerProcess()` usa `Process.isIsolated()`
   [N16]; la rama de 26 y 27 por uid (`uid % 100000`) ya no aplica (2026-12-11). WorkManager y los demás proveedores
@@ -3483,7 +3496,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
       su ausencia no dice nada hasta el final.
     - **Cómo acaba:** completo solo con la última página y sin ningún motivo en ninguna. Parcial con su motivo a los 15
       minutos por archivo (`time_limit`; el tiempo de una página se apunta antes de pedirla), con dos muertes del
-      analizador en la misma página (`analyzer_died`), con una página que no contesta o contesta mal, o con un hash de
+      analizador en la misma página (`analyzer_died`, o `analyzer_killed` si las dos las causó Android), con una página que no contesta o contesta mal, o con un hash de
       más de 4 GiB que no acaba (`too_large`). Un hash ya empezado no se puede cortar: al desenchufar puede seguir
       hasta 10 minutos.
   - **Manual:** `files-full` (`graph.scanFilesNow()`, `KEEP`; `graph.cancelFullFileScan()`), modo `MANUAL`, con
