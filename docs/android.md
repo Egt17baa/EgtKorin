@@ -376,9 +376,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
 - **Room** 2.8.5 (`androidx.room:room-runtime`, Apache-2.0): registro de bloqueos (se borra a los 7 días,
   `BLOCK_EVENT_RETENTION_MS`) y excepciones del usuario. El código de los DAO lo genera `room-compiler`
   (Apache-2.0) con **KSP** 2.3.15 (`com.google.devtools.ksp`, Apache-2.0); los dos son herramientas de
-  compilación y no entran en la APK. Sin esquema exportado (`exportSchema = false`) mientras la versión sea 1:
-  la primera migración (Plan 6 o posterior) aplicará el plugin de Gradle de Room con
-  `room { schemaDirectory("$projectDir/schemas") }` y confirmará el esquema JSON en `android/app/schemas`.
+  compilación y no entran en la APK. El esquema de cada versión, desde la 6, lo escribe Room en
+  `android/app/schemas/<AppDatabase>/<versión>.json` (`exportSchema = true`, `room.schemaLocation` de KSP, sin el plugin
+  de Gradle de Room) y va en el repositorio.
   Cada escritura se fuerza al disco antes de darse por hecha (`PRAGMA synchronous=FULL` en cada conexión que se abre,
   `AppDatabase.build`): al mover un archivo a la cuarentena, el original se borra cuando la fila que dice dónde está su
   copia ya está escrita, y un corte de corriente no puede deshacerla. Vale para toda la base de datos, también para el
@@ -1276,13 +1276,40 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     Límite conocido y deliberado de la app: un archivo compartido desde un proveedor exportado sin permiso y sin
     `forceUriPermissions` no se analiza («share: refused, no grant» en el registro); leerlo con los derechos de
     EgtKorin en nombre de quien lo comparte podría ser un diputado confundido.
-  Cuatro pruebas más, en dos fases dirigidas por el script (`-e e2eFilesPhase`): `kill_mid_move_phase_a`
+  Archivos de más de 256 MiB, leídos por páginas (`LargeZips` los hace sin ocupar lo que miden; `LargeFileRig` les da una
+  base de datos y una cola propias). Van en un paso suyo, menos la primera:
+  - `a_name_that_is_not_text_is_read_by_its_bytes`: un archivo cuyo nombre no es UTF-8 se abre por sus bytes y se compara;
+    donde Android no deja crear ese nombre, lo dice;
+  - `known_file_at_the_end_of_a_4_gib_zip_is_found_in_the_memory_of_a_small_one`: una coincidencia en la última entrada de un
+    ZIP de 4 GiB con 10 000 se encuentra, y la app no usa más memoria que con uno pequeño;
+  - `analyzer_killed_and_app_gone_in_each_page_of_a_large_zip_go_on_from_it`: el analizador muere en cada página, y la app
+    desaparece en las primeras; se sigue desde ahí, sin releer, con un intento más por página, y sale el mismo resultado;
+  - `new_list_over_a_partial_large_zip_opens_nothing`: una lista nueva se compara con lo guardado, sin abrir el archivo;
+  - `compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason`: queda «Análisis parcial» con su motivo;
+  - `analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes`: pico de memoria del analizador (`VmHWM`) de 144 MiB
+    como mucho en el caso corriente y 240 en el peor, ninguna muerte en las pasadas (3; en el job de 2 GB, 20) y el filtro
+    activo en todas. Las cifras van al resumen aunque pase;
+  - `look_now_starts_and_cancelled_says_so`: «Mirar ahora» empieza, se cancela con un toque y dice que se canceló.
+  Tarjeta de memoria: `memory_card_is_read_whole_and_its_file_moves_and_comes_back`. «Análisis completo» lee un archivo limpio
+  y otro de la lista, mueve este y restaurado vuelve entero. En todas las versiones, sobre el almacenamiento del móvil; en
+  Android 14, además, sobre una tarjeta virtual (`sm set-virtual-disk`, `-e e2eCard <nombre>`). Si la imagen no la hace, el
+  resumen dice que no se probó y no es roja.
+  Seis pruebas más, en dos fases dirigidas por el script (`-e e2eFilesPhase`): `kill_mid_move_phase_a`
   (`kill-move-a`, punto `mid-move-after-q` en `Quarantine.moveLocked`: `<id>.q` escrito, fila `MOVING`, original en su
   sitio) y `kill_mid_move_phase_b` (`kill-move-b`: tras la recuperación del arranque, un solo ejemplar —en su sitio o
   `HELD`— con los bytes de EICAR, ningún `.part`); `kill_between_file_write_and_alert_phase_a` (`kill-alert-a`, punto
   `after-file-verdict-write` en `FileScanQueue.store`, tras guardar una fila que avisa) y `_phase_b` (`kill-alert-b`: el
-  barrido del arranque publica el aviso de riesgo y escribe `alertedKind`). El script exige la línea
-  «FileScanEndToEndTest passed <prueba>» de las dieciocho.
+  barrido del arranque publica el aviso de riesgo y escribe `alertedKind`); y `kill_in_a_page_of_a_large_zip_phase_a`
+  (`kill-large-a`: la app se mata en la tercera página de un ZIP de 2 GiB; si sigue viva, es roja) y `_phase_b`
+  (`kill-large-b`: en el proceso siguiente se sigue desde la última página guardada, no se relee ninguna anterior, y nada
+  dice que está entero hasta que lo está). El script exige la línea «FileScanEndToEndTest passed <prueba>» de todas.
+- **`ListsKeyWithdrawnEndToEndTest`** (`lists/`). Una actualización de la app que retira una clave de las listas. La CI compila
+  una APK con otra clave desechable y listas firmadas con ella, la instala encima (`-e e2eListsPhase withdrawn-a`:
+  `app_with_the_key_compares_with_its_lists`) y después la de siempre (`withdrawn-b`):
+  `update_without_the_key_drops_its_lists_and_keeps_its_marks` (las listas de esa clave dejan de contar antes de descargar
+  nada, lo que marcaron sigue marcado y el filtro arranca con las de ahora) y
+  `lists_signed_with_the_withdrawn_key_are_rejected_and_those_of_now_go_in`. Esas listas se copian al emulador
+  (`-e e2eWithdrawnLists`, `-e e2eNewerLists`) y ninguna clave sale del job.
 - **`ProviderDeathEndToEndTest`** (`files/`). El proceso del proveedor de otra app muere mientras EgtKorin usa un
   documento suyo: `dies_while_a_document_is_copied_to_be_analysed` (sale «No se pudo analizar»),
   `dies_while_the_qr_of_an_image_is_read` (la imagen no se ha podido leer),
@@ -1626,8 +1653,7 @@ cubren las pruebas JVM de `FilterRunner`.
 
 #### Comprobaciones manuales pendientes
 
-Completa al cerrar el Plan 5b (2026-12-17, revisión final): ninguna fila tiene resultado (no hay móvil), y la lista
-incluye las nueve comprobaciones de archivos y de proceso aislado que pidió la tarea 29 (rutas reales de WhatsApp,
+La lista incluye las nueve comprobaciones de archivos y de proceso aislado que pidió la tarea 29 (rutas reales de WhatsApp,
 Telegram y Signal; tarjeta SD; arranque en varios fabricantes; batería de la vigilancia; CRY-017; CRY-020; proceso
 aislado en arm64; archivos por segundo; desenlazar mata `:analyzer`); un test de `scripts/` comprueba que las nueve
 siguen. Un defecto que salga de una fila va, con su prueba, al plan que la haga
@@ -1640,131 +1666,191 @@ coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente 
 `android-qa-libre` o para una persona con un móvil. Si alguna falla, su arreglo va en el plan que la haga suya (el
 Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse.
 
+Al final de cada fila está cómo se comprueba, hasta que tiene resultado: **Prueba**, la que lo demuestra en un emulador o en
+la JVM, que cuenta cuando la ejecución de la versión candidata sale verde; **Pendiente del móvil**, lo que se mira en un móvil
+real con Android 17; **Daño**, si sin mirarlo alguien podría salir perjudicado: ahí no vale un límite escrito si se puede
+probar.
+
 *Mediciones (solo con un móvil real):*
 
 - **Batería de la primera pasada:** activar el antivirus de apps por primera vez con muchas apps instaladas y dejar
   terminar la pasada `FULL` → en Ajustes → Batería, el consumo de EgtKorin se limita a la duración de la pasada y
   no sigue después.
+  **Pendiente del móvil.**
 - **CPU de la interfaz en segundo plano** (tarea 13, menor 6): durante una pasada `FULL`, salir de la app (también
   desde la ficha de una app) y medir la CPU del proceso (`adb shell top -p <pid>` o el perfilador) → el gasto es el
   del análisis; el hilo principal queda en reposo.
+  **Pendiente del móvil.**
 - **Abrir la app con el módulo apagado** (tarea 11, C6): con el antivirus de apps desactivado, abrir y cerrar la
   app varias veces → los trabajos que arranca cada apertura (`adb shell dumpsys jobscheduler`) terminan en el
   acto sin analizar nada (ninguna fila ni notificación de progreso) y no se notan en la batería.
+  **Prueba:** `module_off_install_and_5a_database_change_nothing`.
 - **Instalación durante la primera pasada**: instalar una app mientras corre la
   primera pasada `FULL` → la app nueva se analiza al terminar la pasada (no se pierde) y se anota cuánto esperó.
+  **Prueba:** `an_app_installed_during_the_first_pass_is_scanned_after_a_restart_in_the_pause`.
 - **Velocidad y batería del análisis completo de archivos** (Plan 5b, tarea 20, [S7]): con muchos archivos en el
   almacenamiento compartido (y una tarjeta SD, si la hay), lanzar «Análisis completo» y dejarlo terminar → anotar
   los archivos por segundo que registra el log (`full scan (MANUAL): … files/s`) y el consumo en Ajustes → Batería;
   después, con el móvil cargando y sin usar, comprobar que `files-weekly` corre y se para al desenchufar o encender
   la pantalla, y sigue después desde donde iba.
+  **Pendiente del móvil.**
 - **Desbordamiento de la cola de inotify sin ráfaga visible** (Plan 5b, revisión NR-2): con el tiempo real
   activo, crear miles de carpetas y archivos en `Download` mientras el hilo principal de la app está ocupado (o con
   `adb shell kill -STOP`/`-CONT` del proceso durante la creación) → anotar si `logcat` muestra el aviso de cola
   desbordada del núcleo y si la tarjeta deja de decir «Tiempo real» en los 30 min siguientes; ninguna carpeta nueva
   queda sin vigilar después del siguiente recorrido.
+  **Prueba:** `row08_burst_of_5000_files`. Lo forzado, **pendiente del móvil**.
 - **Vigilar y después listar** (Plan 5b, revisión NR-1): `adb shell mkdir -p /sdcard/Download/a/b/c` y, al momento,
   escribir un archivo en `c` → en `dumpsys`/log, `a`, `b` y `c` quedan vigiladas y el archivo se ofrece a la cola.
+  **Prueba:** `row05_mkdir_then_file_depth_1_and_2`.
 - **`BOOT_COUNT` ilegible:** en un móvil o imagen cuyo `adb shell settings get global boot_count` no dé un número →
   tras un reinicio, la siguiente ejecución periódica sigue funcionando (relee los datos de todas las apps, más
   lenta, pero sin errores ni avisos repetidos).
+  **Prueba:** `unreadable_boot_count_triggers_full_reconcile`. **Pendiente del móvil.**
 
 *En pantalla (emulador o móvil):*
 
 - **Arranque en frío con el módulo encendido** (tarea 13, menor 11): forzar la detención de la app y abrirla →
   anotar si se ve «Protección parcial · Antivirus de apps desactivado» (o «Desactivado») y durante cuánto; lo
   correcto es que no aparezca, o solo un instante antes del estado real.
+  **Pendiente del móvil.**
 - **«Pausar» y al momento «Reanudar»** durante la primera pasada → una sola notificación de progreso y la cuenta
   sigue desde donde iba, sin volver a cero.
+  **Prueba:** `resume_right_after_pause_starts_a_new_full_run`.
 - **«Analizar ahora» con una pasada en marcha** → no aparece una segunda notificación de progreso.
+  **Prueba:** `full_scan_replaced_while_running_keeps_the_foreground`.
 - **Fin de una pasada `FULL`** → la notificación de progreso desaparece.
+  **Prueba:** `full_scan_runs_as_foreground_work_to_the_end`.
 - **Filtro encendido** (Android 14+, siempre; revisión final R3 M2): primera pasada `FULL` hasta el final, y otra con «Pausar» y
   «Reanudar» → la app no se cierra y el filtro sigue «Activo»; instalar una app con el filtro encendido → su fila
   aparece sin esperar al periódico. La CI cubre la pasada hasta el final y la instalación en los emuladores
   (`AppScanWorkerEndToEndTest`), no «Pausar» y «Reanudar» ni un móvil real.
+  **Prueba:** `full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end`,
+  `install_while_the_filter_is_active_is_scanned_at_once`.
 - **Confiar en una app, o desinstalarla, justo cuando aparece su aviso** (decisión del proyecto sobre la causa de
   C0) → el aviso se va (puede verse un instante, nunca se queda).
+  **Prueba:** `trust_stays_with_an_update_and_goes_when_the_app_is_uninstalled`.
 - **Notificación de un trabajo parado** (tarea 11, re-revisión 2): pausar o desactivar el módulo con la pasada en
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
+  **Prueba:** `full_scan_runs_as_foreground_work_to_the_end`, `resume_right_after_pause_starts_a_new_full_run`.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
   rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
   ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)`, que corre
   la suite completa (también `AppScanEndToEndTest`), así que esa rama se ejecuta allí también.
+  **Prueba:** `notification_tap_reuses_the_open_activity`.
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
+  **Prueba:** `first_permission_read_posts_the_pending_alert`.
 - **«Ver detalles» de un aviso** → abre la ficha de esa app (el aviso ya no tiene «Desinstalar», Tarea 29). En la
   ficha de una app sin «Quiero quitarla», «Desinstalar» → «Antes de eliminar»; «Mantener por ahora» no hace nada y «Desinstalar de todos
   modos» abre el diálogo del sistema (con riesgo bajo, análisis completo e instalada por una tienda
   conocida, el diálogo del sistema sale ya); tras desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
   una versión anterior, con su «Desinstalar», solo abre la ficha.
+  **Prueba:** `uninstall_intent_resolves_to_system_dialog`.
 - **Aviso de B estando en la ficha de A:** tocar el aviso de otra app → se abre la ficha de B, sin una segunda
   `MainActivity` (Atrás no vuelve a otra copia de la app).
+  **Prueba:** `notification_tap_reuses_the_open_activity`.
 - **Girar el móvil durante «Volver a analizar»** → el análisis sigue y el resultado aparece en la ficha.
+  **Pendiente del móvil.**
 - **Botones desactivados** en tema claro y oscuro → se ven atenuados y no responden.
+  **Prueba:** `disabled_button_label_is_the_enabled_colour_at_material_disabled_alpha`. **Pendiente del móvil.**
 - **Tarjeta del antivirus durante una llamada en curso** (activar o desactivar) → no admite otro toque hasta que
   termina.
+  **Prueba:** `antivirus_tile_is_disabled_while_a_scan_call_is_in_flight`. **Pendiente del móvil.**
 - **Aviso de root** en una imagen rooteada → aparece «Tu móvil parece estar rooteado (…)»; al apagar el módulo,
   desaparece.
+  **Resultado (2027-01-01):** límite: no se ha visto en un móvil con root.
 - **Pasos para quitar una app** (asistente): con una app de prueba que tenga cada acceso, abrir cada paso en Android 14,
   15 y posteriores y en móviles de varios fabricantes → se abre la pantalla de ese acceso (la de notificaciones, ya en la
   app; la de autorrelleno, con la lista de servicios), y el nombre que da EgtKorin es el que se ve allí. Al volver, el paso
   dice «Hecho» solo si se hizo. Cancelar la desinstalación → a los pocos segundos, «No se ha podido quitar esta app».
+  **Daño.** **Prueba:** `steps_of_accessibility_and_notifications_say_done_only_without_their_access`,
+  `autofill_step_opens_the_settings_which_stay_and_says_what_changed`. Otras marcas, **pendiente del móvil**.
 - **Guardar un informe**: desde la ficha, el aviso antes de desinstalar y el asistente, en Descargas, en una memoria USB y
   en una nube → el archivo se abre entero en otro aparato y su SHA-256 es el de la pantalla. Elegir un archivo que ya
   tenía algo y aceptar sobrescribirlo → no se toca, y se dice. Salir de la pantalla, o pulsar «Salir ya»,
   mientras guarda y volver → está el resultado, también en una memoria USB y en una nube. Girar el móvil con el selector
   abierto → se guarda una vez.
+  **Daño.** **Prueba:** `report_is_saved_in_downloads_whole_and_with_its_fingerprint`,
+  `leaving_the_app_while_it_saves_leaves_the_report_whole`. En una nube, **pendiente del móvil**. No se ha probado con
+  una memoria USB.
 - **Compartir el informe**: la otra app recibe el archivo entero, también si se guardó en una nube y si se vuelve a abrir
   EgtKorin entre guardar y compartir. Mirar qué enseñan Recientes con el selector y con el menú de compartir delante: los
   pone Android, pueden enseñar el nombre del archivo y EgtKorin no los cubre.
+  **Prueba:** `recents_image_shows_nothing_of_the_report`. El menú de compartir es de Android y puede enseñar el nombre
+  del archivo.
 - **Recientes con las pantallas de apps**: desde la pestaña Apps, la lista, la ficha, el informe, el asistente y los
   contactos, con y sin un diálogo encima, ir a recientes → la tarjeta de EgtKorin no enseña lo que había. Volver a Inicio, salir y entrar →
   la tarjeta vuelve a tener imagen.
+  **Daño.** **Prueba:** `recents_image_is_off_on_these_screens_and_back_on_after`,
+  `recents_image_of_the_assistant_shows_nothing_of_it`. **Pendiente del móvil.**
 - **Inicio con algo que revisar**: con TalkBack leyendo Inicio, hacer que aparezca la frase → TalkBack sigue leyendo Inicio
   sin perder el sitio, y lee la frase y «Ver las apps». En recientes, la tarjeta no enseña Inicio. Si TalkBack no lo lee,
   esta protección de Inicio no puede quedarse.
+  **Daño.** **Prueba:** `home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents`. **Pendiente
+  del móvil.**
 - **«Salir ya»** en cada una de esas pantallas y en el aviso de seguridad, con el filtro encendido → la app se cierra y no
   queda en recientes, la VPN y su notificación siguen, y al abrirla otra vez sale Inicio.
+  **Daño.** **Prueba:** `leaving_the_assistant_leaves_nothing_in_the_recents`. **Pendiente del móvil.**
 - **TalkBack en esas pantallas** → lee «Salir ya» lo primero, lee todos los textos y diálogos, y anuncia el resultado de
   cada paso al volver. Con un servicio de accesibilidad que no se declara herramienta, el contenido no se lee.
+  **Daño.** **Prueba:** `service_that_is_not_a_tool_reads_none_of_the_discreet_screens_and_reads_another`. Con TalkBack,
+  **pendiente del móvil**.
 - **Varios avisos de apps a la vez** (tarea 12, menor 4): tras un análisis que avisa de dos o más, el resumen
   («Avisos de EgtKorin sobre apps: N») coincide con los avisos visibles, y vuelve a coincidir al descartar uno o al tocarlo.
+  **Prueba:** `the_summary_counts_the_active_alerts_of_every_kind`.
 - **Cambios de red con el filtro encendido** (15c, M5): pasar de Wi-Fi a datos y viceversa, y activar y
   desactivar el modo avión → sin cortes ni ANR, el filtro no se queda en «Iniciando» y el estado del DNS privado es
   el correcto justo después de cada cambio. Lo que hay hoy es `FilterEndToEndTest` y la prueba de estrés, en verde
   en las tres imágenes.
+  **Daño.** **Prueba:** `filter_survives_a_dns_flood_with_reloads_and_a_network_change`. **Pendiente del móvil.**
 
 *Comprobador de enlaces, mensajes y QR (Plan 5c; en el móvil del titular, con listas publicadas):*
 
 - **Tiempo de una comprobación** con las listas reales → el resultado sale en 5 s como mucho, y un dominio de prueba
   que está en la lista da «Peligro», no «No se pudo comprobar del todo».
+  **Prueba:** `open_and_one_check_with_big_lists_are_bounded`. Con las listas publicadas, **pendiente del móvil**.
 - **QR de enlace fabricado, leído con la cámara** → enseña el enlace leído y el resultado de su dominio.
+  **Pendiente del móvil.**
 - **QR de wifi fabricado, leído con la cámara** → dice que es una red wifi y no enseña la contraseña.
+  **Daño.** **Pendiente del móvil.**
 - **Negar el permiso de cámara** → sale la frase que lo explica y «Elegir imagen con QR».
+  **Prueba:** `camera_denied_falls_back_to_picker`, `camera_denied_for_good_falls_back_to_picker`.
 - **Recientes desde el comprobador de la app**: con un texto comprobado, abrir Recientes → la miniatura no enseña el texto
   ni el resultado.
+  **Prueba:** `recents_thumbnail_after_an_entry`.
 - **Recientes con la pregunta del permiso de cámara abierta**: con un texto comprobado, tocar «Escanear QR», no
   responder y abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde
   «Comprobar con EgtKorin» y desde la app; después, responder → la captura de pantalla del resultado vuelve a funcionar.
+  **Prueba:** `recents_thumbnail_with_something_over_an_entry`.
 - **Recientes nada más tocar «Escanear QR»**, con el permiso ya concedido: con un texto comprobado, tocar el botón e ir a
   Inicio enseguida, antes de ver la cámara; abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo
   desde «Compartir», desde «Comprobar con EgtKorin» y desde la app; después, volver, salir de la cámara con Atrás y hacer
   una captura de pantalla → funciona.
+  **Prueba:** `recents_thumbnail_right_after_the_scan_tap`.
 - **Recientes con el selector de fotos abierto**: con un texto comprobado, tocar «Elegir imagen con QR», no elegir nada y
   abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde «Comprobar con
   EgtKorin» y desde la app; después, volver, salir del selector con Atrás y hacer una captura de pantalla → funciona.
+  **Prueba:** `recents_thumbnail_with_something_over_an_entry`.
 - **Recientes con otra app abierta desde el texto seleccionado**: con un texto comprobado, seleccionar una parte en el
   campo, elegir en la barra otra app (un traductor) y, con ella encima, abrir Recientes → la miniatura no enseña el texto
   ni el resultado. Repetirlo desde las tres pantallas; después, cerrar la otra app y hacer una captura → funciona.
+  **Prueba:** `recents_thumbnail_with_something_over_an_entry`.
 - **Autorrelleno**: con un gestor de contraseñas activo, tocar el campo del comprobador en las tres pantallas → no ofrece
   nada, y la barra que sale con una pulsación larga no tiene «Autocompletar».
+  **Pendiente del móvil.**
 - **Pantalla de captura** → solo se ven textos de EgtKorin; al salir, se apaga el indicador de cámara.
+  **Prueba:** `camera_granted_reaches_the_capture_screen_in_scan`, `camera_is_released_when_capture_leaves_the_screen`.
 - **Foto real de un QR** (un cartel, un papel arrugado, poca luz), elegida como imagen → lo lee, o dice que no pudo;
   nunca un resultado bueno sin haberlo leído.
+  **Pendiente del móvil.**
 - **«Compartir»** un mensaje desde WhatsApp, Gmail y el navegador → se abre el comprobador con ese texto.
+  **Prueba:** `shared_text_from_another_app_is_checked`.
 - **«Comprobar con EgtKorin»** al seleccionar texto en Chrome y en Mensajes → igual.
+  **Prueba:** `process_text_from_a_text_field`.
 - **TalkBack** → lee el nivel, los motivos y el límite del resultado, en ese orden, y se llega a todos los botones.
+  **Prueba:** `screen_reads_in_order_with_named_controls`.
 
 *Origen, avisos y memoria (cierre del Plan 5a; con un móvil real):*
 
@@ -1772,6 +1858,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   Samsung, Huawei y Xiaomi), instalar una app desde ella y abrir su ficha → el origen se lee como conocido (no sale
   «EgtKorin no ha podido comprobar que la instalara una tienda que reconoce»). Anotar qué tiendas instalan mediante
   el diálogo del instalador del sistema (las que lo hagan pueden salir como desconocidas).
+  **Resultado (2027-01-01):** límite: el origen de las demás tiendas se ha comprobado con sus datos públicos, no
+  instalando desde cada una.
 - ~~**Móvil actualizado de Android 10 a 11 o posterior:** con apps instaladas antes de la actualización → anotar si su
   origen sale como desconocido hasta que se actualizan.~~ — ya no aplica (Android 14+, 2026-12-11).
 - **CRY-017, intents implícitos del sistema** (`ACTION_DELETE` y los ajustes que lanza la ficha): con una segunda
@@ -1779,6 +1867,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   anotar si el sistema muestra un selector o abre la app de prueba en vez de la pantalla del sistema.
   En el emulador lo comprueba `WatchEndToEndTest.system_intents_never_reach_the_decoy` (resolución, sin tocar); en un
   móvil real, tocar cada entrada con el señuelo instalado.
+  **Prueba:** `system_intents_never_reach_the_decoy`.
 - **Archivos en un móvil real** (tareas 19, 24 y 11; Plan 5b): (1) con el filtro apagado y el módulo encendido,
   reiniciar → `FileWatchService` arranca en la ventana del arranque (Android 14, 15 y 16+, `specialUse`); (2) un
   `startForeground` que falla (p. ej. sin permiso de notificaciones y con la app en segundo plano) seguido de
@@ -1793,39 +1882,70 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   proveedor real que no acepta `"rw"` al «Guardar como» → se escribe con `"w"` o `"wt"`; (7) una APK de más de 256 MiB → su
   hash se compara sin copia, y «Mirar ahora» la lee si la entrega un proveedor de archivos del móvil, sin cierre (tarea
   11, preocupación 2).
+  **Daño.** **Prueba:** `boot_starts_watch_service_on_this_sdk`, `sticky_restart_brings_the_watch_service_back`,
+  `share_accepts_a_granted_content_uri_and_rejects_file`,
+  `picked_delete_refused_by_security_exception_keeps_copy_and_says_so`, `picked_move_and_save_as_restore`. El reinicio y
+  la nube, **pendientes del móvil**.
 - **Rutas reales de WhatsApp, Telegram y Signal** (Plan 5b, tarea 29; `WatchedFolders.UNVERIFIED`): con cada app
   instalada y un documento recibido por ella (un PDF y una APK de prueba), anotar la carpeta donde queda
   (`adb shell ls` sobre las rutas de la sección «Qué se vigila») y lanzar «Análisis completo» → el documento sale en
   la lista de archivos revisados; las rutas que existan se anotan para decidir si se vigilan; las que no existan, se
   quedan como están.
+  **Daño.** **Pendiente del móvil.**
 - **Tarjeta SD real** (Plan 5b, tarea 29): con una tarjeta SD con un archivo de prueba (EICAR) y otro limpio, lanzar
   «Análisis completo» → ambos se leen y el de prueba sale como coincidencia; «Mover a cuarentena» del de prueba →
   se mueve, o dice «no se pudo mover» con el motivo (almacenamiento de solo lectura o sin espacio) y el archivo
   sigue donde estaba, con «Reintentar» disponible.
+  **Daño.** **Prueba:** `memory_card_is_read_whole_and_its_file_moves_and_comes_back`. (Android 14, con una tarjeta
+  virtual; si la imagen no la hace, el resumen de la ejecución lo dice y la fila pasa a límite.)
 - **Arranque tras reiniciar en varios fabricantes** (Plan 5b, tarea 29): en móviles de al menos tres fabricantes
   (p. ej. Samsung, Xiaomi y Google), con el módulo encendido, reiniciar sin abrir la app → en unos minutos la
   vigilancia vuelve a estar «Activa» (`adb shell dumpsys activity services` muestra `FileWatchService`) o la
   pantalla dice con claridad por qué no (ahorro de batería del fabricante, inicio automático denegado).
+  **Daño.** **Prueba:** `boot_starts_watch_service_on_this_sdk`. **Pendiente del móvil.**
 - **Batería de la vigilancia en un día normal** (Plan 5b, tarea 29): con la vigilancia encendida un día entero de
   uso normal (descargas incluidas) → en Ajustes → Batería EgtKorin queda por debajo de los consumos de las apps de
   uso diario y no mantiene el móvil despierto de noche (`adb shell dumpsys batterystats`); anotar el porcentaje.
+  **Daño.** **Pendiente del móvil.**
 - **Proceso aislado en un móvil arm64 real** (Plan 5b, tarea 29): en un móvil físico arm64 analizar una APK grande y
   un archivo comprimido → el análisis termina; `adb shell ps -A | grep :analyzer` muestra el proceso aislado
   mientras dura y ningún cierre ni `analyzer_died` en el registro.
+  **Daño.** **Pendiente del móvil.**
 - **Desenlazar mata el proceso aislado en un móvil real** (Plan 5b, tarea 29, [B1]): lanzar un análisis, y a mitad
   pulsar «Pausar» o salir de la cola → `adb shell ps -A | grep :analyzer` deja de mostrar el proceso en unos
   segundos, sin esperar al vigilante (cierre del enlace, no del tiempo); si sigue vivo pasados 30 s, anotar el
   fabricante y la versión de Android.
+  **Prueba:** `analyzer_hang_unbind_kills_isolated_process`.
 - **CRY-020, toque sobre «Confío en esta app»:** con una app de prueba (con superposición concedida) que envíe la
   acción `DETAILS` con su propio paquete y pinte una superposición parcial sobre el veredicto → anotar si el toque
   llega a «Confío» y si el toque trae `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
+  **Prueba:** `obscured_flags_detected`.
 - **Aviso de coincidencia con malware conocido**, plegado y desplegado, en español e inglés y en una pantalla
   estrecha → el título no se corta antes del nombre de la app y la línea «Paquete: …» se ve al desplegar.
+  **Pendiente del móvil.**
 - **Ajustes de notificaciones de la VPN:** con la app abierta, tocar la entrada de ajustes de notificaciones de la
   notificación del sistema de la VPN → se abre una sola actividad de ajustes.
+  **Pendiente del móvil.**
 - **Móvil con poca memoria y una APK grande** (Rust I1 y M3): analizar una app con una APK muy grande, y otra con un
   directorio central muy grande, en un móvil de poca RAM → la app termina con «No se pudo analizar» o «Análisis
   incompleto» y no se cierra ni se pierde el veredicto por hash.
+  **Daño.** **Prueba:** `analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes`. (en un emulador de 2 GB).
+
+*En el móvil, además:*
+
+- **VPN siempre activa y «Bloquear conexiones sin VPN»**: lo que dice la comprobación manual del filtro, antes de esta
+  lista → con internet y sin él, anotado; al reiniciar, vuelve sola.
+  **Daño.** **Pendiente del móvil.**
+- **Actualizar con datos dentro**: con la APK de prueba anterior usada un rato, instalar encima la nueva, de la misma
+  ejecución → los ajustes y las apps de confianza siguen, y ningún aviso se repite.
+  **Daño.** **Prueba:** `update_without_the_key_drops_its_lists_and_keeps_its_marks`. **Pendiente del móvil.**
+- **Falsas alarmas en un móvil corriente**: «Análisis completo» de apps y de archivos, dos veces, con las listas de la APK
+  y con las publicadas → cuántas apps y archivos corrientes marca, y cuáles.
+  **Daño.** **Pendiente del móvil.**
+- **Archivo grande, por la noche**: `prueba-4gb.zip` en Descargas, el móvil cargando y sin usar → por la mañana dice que lo
+  ha mirado entero, y el móvil no quema. Con «Mirar ahora», empieza y se puede cancelar.
+  **Daño.** **Prueba:** `known_file_at_the_end_of_a_4_gib_zip_is_found_in_the_memory_of_a_small_one`,
+  `look_now_starts_and_cancelled_says_so`. **Pendiente del móvil.**
 
 ### Antivirus de apps (Plan 5a)
 
@@ -4003,6 +4123,14 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
+- **analyzer memory on 2 GB (34)** (`small-memory`): las dos APK de **build**, comprobadas por su suma, en un emulador con
+  Android 14 y 2 GB de memoria. Corre solo la prueba de memoria del analizador, con 20 pasadas, y escribe las cifras en el
+  registro y en el resumen aunque pase. Es rojo si no corrieron las 20, si murió el analizador, si hay un fallo de la app o si
+  el emulador tenía más memoria. No es un check obligatorio.
+- **files to try on a phone** (`phone-files`): solo en una ejecución lanzada a mano. Hace y sube, 30 días, `prueba-4gb` y
+  `prueba-1gb` (carpetas de bytes al azar, que GitHub entrega como un ZIP cada una), `prueba-macro.docx` (la macro es solo
+  texto) y `hoja-qr.html` (un enlace y una red wifi, inventados). Las APK para instalar son las de **prueba APK signing** de
+  esa misma ejecución; con `update_from`, también la anterior.
 - **Lo que el emulador no puede juzgar** (`scripts/bench_known_causes.toml`, leído por `scripts/known_causes.py`): una
   fila de la matriz de tiempo real pasa de roja a «sin juzgar» solo si su línea es exactamente la de una causa conocida,
   en la versión de Android que dice la entrada y antes de su fecha de caducidad (60 días como mucho). Otro valor, otra
@@ -4019,8 +4147,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 - **prueba APK** («APK de prueba», arriba; no es un check obligatorio): mismo entorno que `build`; compila
   `:app:assemblePrueba` sin firmar y comprueba con `aapt2 dump badging` el paquete
   `io.github.egt17baa.egtkorin.prueba`, que no hay `application-debuggable` y que el nombre es «EgtKorin
-  (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias), y los permisos
-  y el manifiesto como en **build**. Sube la APK
+  (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias), y los permisos,
+  el manifiesto y lo que atribuye `NOTICE` como en **build**. Sube la APK
   sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK fijado y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
   - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main` y solo si `build`,
