@@ -47,6 +47,8 @@ COMMAND = ('python3 -I scripts/check_echap.py --sources data/sources.json --mani
            '--public-test-certificates data/certificados-publicos-de-prueba.txt')
 NOTICE = "- Lista de ejemplo -\n  https://github.com/AssoEchap/stalkerware-indicators - licensed under CC BY 4.0\n"
 
+CARD_OF_ROWS = object()  # a card that says the SHA-256 of the download
+
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
@@ -112,15 +114,20 @@ class Base(unittest.TestCase):
         self.dir = Path(tmp.name)
 
     def run_main(self, sources=(SPY, ESET, CERT), m=None, out=GOOD_OUT, notice=NOTICE, values=None, rows=ROWS,
-                 apps=APPS, packages=PACKAGES, certificates=TEST_CERTIFICATES):
-        """(exit code, printed lines) of the step over a build folder made of the arguments; None = no such file."""
+                 apps=APPS, packages=PACKAGES, certificates=TEST_CERTIFICATES, card=CARD_OF_ROWS):
+        """(exit code, printed lines) of the step over a build folder made of the arguments; None = no such file. Without
+        `card`, one that says the SHA-256 of the download."""
         d = Path(tempfile.mkdtemp(dir=self.dir))
         (d / "downloads").mkdir()
+        text = rows if rows is None or isinstance(rows, str) else csv_text(rows)
+        if card is CARD_OF_ROWS:
+            value = hashlib.sha256((text or "").encode("utf-8", "surrogateescape")).hexdigest()
+            card = "(SHA-256 del archivo: `%s`) (SHA-256 of the file: `%s`)" % (value, value)
         (d / "sources.json").write_text(json.dumps({"version": 1, "sources": list(sources)}), encoding="utf-8")
         m = manifest(*sources) if m is None else m
         (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
         for name, content in (("build.out", out), ("NOTICE", notice), ("certificados.txt", certificates),
-                              ("downloads/echap-stalkerware", rows if rows is None or isinstance(rows, str) else csv_text(rows)),
+                              ("downloads/echap-stalkerware", text), ("card.md", card),
                               ("downloads/echap-stalkerware.apps", apps),
                               ("downloads/echap-stalkerware.packages", packages)):
             if content is not None:
@@ -131,7 +138,8 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stdout):
             code = ce.main(["--sources", str(d / "sources.json"), "--manifest", str(d / "manifest.json"),
                             "--build-out", str(d / "build.out"), "--downloads", str(d / "downloads"),
-                            "--notice", str(d / "NOTICE"), "--public-test-certificates", str(d / "certificados.txt")])
+                            "--notice", str(d / "NOTICE"), "--public-test-certificates", str(d / "certificados.txt"),
+                            "--card", str(d / "card.md")])
         printed = stdout.getvalue()
         # Ids, kinds and counts only: never a value, a package, a certificate nor the name of an app.
         for word in [c for r in ROWS for c in (r[0], r[1], r[4]) if c] + [cert(n) for n in range(10)] + ["Nueva", "Traceback"]:
@@ -194,6 +202,41 @@ class CheckEchap(Base):
             self.fails("manifest", "no Echap source", sources=(ESET, CERT), m=manifest(at, ESET, CERT))
             # A manifest that names another copy than data/sources.json.
             self.fails("manifest", "only source", sources=(at, ESET, CERT), m=manifest(dict(at, url=url + "x"), ESET, CERT))
+
+    def test_echap_is_found_however_its_repository_is_written(self):
+        raw = "raw.githubusercontent.com"
+        for url in ("https://%s/assoechap/stalkerware-indicators/master/samples.csv" % raw,
+                    "https://RAW.GitHubUserContent.com/ASSOECHAP/Stalkerware-Indicators/c0/samples.csv",
+                    "https://%s:443//AssoEchap/stalkerware%%2Dindicators/master/samples.csv" % raw,
+                    "https://github.com/AssoEchap/stalkerware-indicators/raw/master/samples.csv",
+                    "https://github.com/assoechap/stalkerware-indicators/archive/refs/heads/master.zip",
+                    "https://www.github.com/AssoEchap/stalkerware-indicators.git/raw/master/samples.csv",
+                    "https://codeload.github.com/AssoEchap/stalkerware-indicators/zip/refs/heads/master",
+                    "https://api.github.com/repos/AssoEchap/stalkerware-indicators/contents/samples.csv"):
+            at = dict(SPY, url=url)
+            self.assertEqual(ce.echap_sources([ESET, at]), [at], url)
+            self.fails("kind hashes", "Echap", sources=(dict(at, kind="hashes"), ESET, CERT))
+            self.fails("manifest", "no Echap source", sources=(ESET, CERT), m=manifest(at, ESET, CERT))
+        for url in ("https://%s/AssoEchap/stalkerware-indicators-x/master/x" % raw, "https://[", "", None, 3,
+                    "https://%s/x-AssoEchap/stalkerware-indicators/master/x" % raw,
+                    "https://listas.example/AssoEchap/stalkerware-indicators/master/samples.csv",
+                    "https://notgithub.com/AssoEchap/stalkerware-indicators/master/samples.csv"):
+            self.assertEqual(ce.echap_sources([ESET, dict(SPY, url=url)]), [], url)
+
+    def test_the_download_is_the_copy_of_the_card(self):
+        line = "(SHA-256 del archivo:\n  `%s`) (SHA-256 of the file: `%s`)\n"
+        good, other = sha(csv_text(ROWS)), "0" * 64
+        self.passes(card=line % (good, good))
+        for card in (line % (other, other), line % (good, other), line % (other, good), "", None, line % (good[:63], good[:63]),
+                     line % (good, good) + line % (good, good)):
+            errors = self.fails("copy", "card", card=card)
+            self.assertEqual(len(errors), 1, errors)
+        # Nothing of it is published on the day it is held, nor without the source.
+        self.passes(m=manifest(ESET, CERT, withheld=["stalkerware"]), out=HELD_OUT, rows=None, card=None)
+        self.passes(sources=(ESET, CERT), card=None)
+        # Without the argument, as the workflows call it, the card is that of the repository.
+        self.assertEqual(ce.CARD, LEGAL)
+        self.assertRegex(ce.card_sha256(LEGAL.read_text(encoding="utf-8")), r"\A[0-9a-f]{64}\Z")
 
     def test_missing_from_the_manifest_or_not_cc_by_fails(self):
         for m in (manifest(ESET, CERT),
@@ -352,7 +395,7 @@ class CheckEchap(Base):
     def test_notes_without_cc_by_sentence_fail(self):
         sources, m = [SPY, ESET], manifest(SPY, ESET)
         for notes in (pl.release_body("o/r"), ""):
-            got = ce.check_echap(sources, m, GOOD_OUT, notes, NOTICE, lambda s, item: 0)
+            got = ce.check_echap(sources, m, GOOD_OUT, notes, NOTICE, lambda s, item: 0, lambda s: True)
             self.assertEqual(len(got), 1, got)
             self.assertIn("CC_BY_SENTENCE", got[0])
 

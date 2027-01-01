@@ -4,7 +4,8 @@
 """The «Echap source» step of lists.yml and lists-dry-run.yml: what is published of Echap stalkerware-indicators
 (CC-BY-4.0), as its card says (docs/legal/fuentes-de-datos.md, condition (c)).
 
-It is found by the prefix of its download URL, at any commit, never by its name (its credit may be removed on request, §4.3).
+It is found by the repository in its download URL, at any commit and however GitHub lets it be written, never by its name
+(its credit may be removed on request, §4.3).
 - No Echap source in data/sources.json: the manifest names none and has no list `stalkerware`. The rest is published.
 - One, of kind `stalkerware` (any other kind, or two sources, is an error), that the build did not hold: it is the only
   source of the list `stalkerware`, under CC-BY-4.0, and is in no other list; the build's line for it says entries > 0;
@@ -14,6 +15,7 @@ It is found by the prefix of its download URL, at any commit, never by its name 
   by line and with the limits of korin's, but in another code: the rows of an excluded app or package, or with the package
   of a row of an excluded app, by file hash and by pair; the rows of an app whose name nobody has reviewed, unless a row of
   a reviewed one gives the same value; and the pairs of the rows signed with a public test certificate.
+  Its download is the copy whose SHA-256 the card says.
 - One that the build held (`held <id>`, never why): the manifest names it nowhere and says that the list `stalkerware` is
   withheld. The rest is published.
 
@@ -27,6 +29,7 @@ import hashlib
 import re
 import struct
 import sys
+import urllib.parse
 from pathlib import Path
 
 # Run with `python3 -I`, which leaves the script's own folder off sys.path: put it back for the modules below.
@@ -37,6 +40,12 @@ import strict_json  # noqa: E402
 
 # Without a commit nor a branch: samples.csv is downloaded from a fixed commit, which changes with each review.
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/"
+# The same repository in any address: GitHub takes its name in any case, and gives its files from several hosts.
+HOSTS = re.compile(r"(?:.+\.)?(?:github|githubusercontent)\.com")
+REPOSITORY = re.compile(r"/assoechap/stalkerware-indicators(?:\.git)?(?:/|\Z)")
+# The card, and where it says the SHA-256 of the copy of samples.csv that the project has reviewed.
+CARD = Path(__file__).resolve().parent.parent / "docs" / "legal" / "fuentes-de-datos.md"
+CARD_SHA256 = re.compile(r"\(SHA-256\s+(del\s+archivo|of\s+the\s+file):\s+`([0-9a-f]{64})`\)")
 PAGE = re.compile(r"https://github\.com/AssoEchap/stalkerware-indicators(?![A-Za-z0-9._-])")
 KIND = "stalkerware"
 # ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12), and ` not_reviewed=<k>` one of kind
@@ -52,8 +61,29 @@ FIELD = re.compile(r'[%s]*+(?:"((?:[^"]|"")*)"[%s]*|([^",][^,]*)?)(?:,|\Z)' % (S
 BLANKS = re.compile(r"\A[%s]+|[%s]+\Z" % (SPACES, SPACES))
 
 
+def is_echap_url(url):
+    """Whether `url` is of a file of the Echap repository."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:
+        return False
+    path = re.sub("/+", "/", urllib.parse.unquote(parts.path)).lower()
+    return bool(HOSTS.fullmatch(host.rstrip(".")) and REPOSITORY.search(path))
+
+
 def echap_sources(sources):
-    return [s for s in sources if isinstance(s, dict) and isinstance(s.get("url"), str) and s["url"].startswith(PREFIX)]
+    return [s for s in sources if isinstance(s, dict) and is_echap_url(s.get("url"))]
+
+
+def card_sha256(text):
+    """The SHA-256 of the reviewed copy, which the card says once in Spanish and once in English; ValueError otherwise."""
+    found = CARD_SHA256.findall(text)
+    if [language.split()[0] for language, _ in found] != ["del", "of"] or found[0][1] != found[1][1]:
+        raise ValueError("no one SHA-256 in the card")
+    return found[0][1]
 
 
 def has_id(s):
@@ -164,10 +194,11 @@ def left_out_values(source, downloads, certificates):
     return (out | unused - used) - {None}
 
 
-def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
+def check_echap(sources, manifest, build_out, notes, notice, count_left_out, is_copy_of_card):
     """The errors (an empty list if none) for `sources` (the entries of data/sources.json), the parsed `manifest`, the
     text of the build report `build_out`, the release notes `notes` and the text of NOTICE. `count_left_out(source,
-    item)` says how many values that must be left out are in the list `item` of the manifest."""
+    item)` says how many values that must be left out are in the list `item` of the manifest, and `is_copy_of_card(source)`
+    whether its download is the copy that the card says."""
     errors = []
     lists = [item for item in manifest["lists"] if isinstance(item, dict)]
     own = [item for item in lists if item.get("kind") == KIND]
@@ -211,6 +242,13 @@ def check_echap(sources, manifest, build_out, notes, notice, count_left_out):
         else:
             if left:
                 errors.append("the list %s has excluded data: %d value(s)" % (KIND, left))
+    try:
+        same = is_copy_of_card(source)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        errors.append("cannot check that the download of %s is the copy that its card says (%s)" % (sid, type(e).__name__))
+    else:
+        if not same:
+            errors.append("the download of %s is not the copy that its card says: another SHA-256" % sid)
     line = source_lines(build_out, sid)
     if len(line) != 1 or int(line[0].group(2)) == 0:
         errors.append("korin lists build: no entries from %s" % sid)
@@ -247,6 +285,7 @@ def main(argv=None):
     ap.add_argument("--downloads", required=True, help="the folder fetch_sources.py wrote")
     ap.add_argument("--notice", required=True, help="the NOTICE of the release")
     ap.add_argument("--public-test-certificates", required=True, help="the file given to korin lists build")
+    ap.add_argument("--card", default=str(CARD), help="the document with the card of the source")
     args = ap.parse_args(argv)
     try:
         sources = strict_json.loads(Path(args.sources).read_bytes())["sources"]
@@ -275,12 +314,16 @@ def main(argv=None):
         return len(left_out_values(source, args.downloads, args.public_test_certificates)
                    & list_values(Path(args.manifest).parent / item["file"]))
 
+    def is_copy_of_card(source):
+        want = card_sha256(Path(args.card).read_text(encoding="utf-8"))
+        return hashlib.sha256((Path(args.downloads) / source["id"]).read_bytes()).hexdigest() == want
+
     for s in echap_sources(sources):
         for m in source_lines(build_out, s.get("id")):
             print(m.group(0))
     for w in echap_warnings(sources, build_out):
         print("::warning::" + w)
-    errors += check_echap(sources, manifest, build_out, notes, notice, count_left_out)
+    errors += check_echap(sources, manifest, build_out, notes, notice, count_left_out, is_copy_of_card)
     for e in errors:
         print("::error::" + e)
     return 1 if errors else 0

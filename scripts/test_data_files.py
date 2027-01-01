@@ -615,6 +615,7 @@ class SourcesJson(unittest.TestCase):
         for literal in ECHAP_COPY_DATE:
             self.assertEqual(card.count(literal), 1, literal[:20])
         datetime.date.fromisoformat(copy[1])
+        self.assertEqual(check_echap.card_sha256(text), copy[2])
         # Wherever the document gives the address of that file, it is that of the copy.
         urls = re.findall(re.escape(ECHAP_PREFIX) + r"\S*?samples\.csv", text)
         self.assertGreaterEqual(len(urls), 2)
@@ -1008,7 +1009,7 @@ class SourcesJson(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("## Fuentes de datos", readme)
         self.assertNotIn("generated/hosts", ECHAP_NOTICE)
-        if any(s["url"].startswith(ECHAP_PREFIX) for s in self.doc["sources"]):
+        if check_echap.echap_sources(self.doc["sources"]):
             self.assertEqual(notice.count("\n\n" + ECHAP_NOTICE), 1)
             self.assertEqual(notice.count(ECHAP_REPO), 1)
             self.assertIn(README_ECHAP, readme.split("## Fuentes de datos", 1)[1])
@@ -1272,6 +1273,9 @@ class EchapVictimSafetyGate(unittest.TestCase):
             echap = [{"id": "x", "kind": "stalkerware", "url": ECHAP_PREFIX + ref + "/samples.csv"}]
             self.assertIsNotNone(echap_gate(echap, True), ref)     # the red one: a source, and the condition still open
             self.assertIsNone(echap_gate(echap, False), ref)
+        other = [{"id": "x", "kind": "hashes", "url": "https://github.com/assoechap/stalkerware-indicators/raw/master/x"}]
+        self.assertIsNotNone(echap_gate(other, True))     # and however its address is written
+        self.assertIsNotNone(echap_source_error(other, ECHAP_FIXTURE_COMMIT))
         self.assertIsNone(echap_gate([], True))           # nothing of it is published: nothing to stop
         self.assertIsNone(echap_gate([], False))
 
