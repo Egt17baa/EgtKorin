@@ -22,6 +22,7 @@ NOT_IN_A_DRY_RUN = {
     "check unsigned out dir": "if: env.SIGN == 'true'",
     "upload manifest (for the sign job)": "if: env.SIGN == 'true'",
     "upload unsigned lists (for the publish job)": "if: env.PUBLISH == 'true'",
+    "sum of the manifest": "if: env.SIGN == 'true'",
     "keep the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     "upload the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     # Plan 5c Task 18: the licence watch's state is kept in the Actions cache by the daily build

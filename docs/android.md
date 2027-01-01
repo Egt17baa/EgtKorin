@@ -3730,7 +3730,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 
 - **Lo que pasa de un job a otro** para firmarse, ejecutarse o publicarse es el mismo archivo: el job que lo hace da su
   SHA-256 como salida, y el que lo recibe lo compara antes de nada, también antes de escribir la clave
-  (`scripts/artifact_sum.sh`; `scripts/test_artifacts_tied.py` recorre `release.yml` y `android.yml`).
+  (`scripts/artifact_sum.sh`; `scripts/test_artifacts_tied.py` recorre `release.yml`, `android.yml` y `lists.yml`).
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
 - **JDK fijado** (`scripts/jdk.sh`): todos los jobs de `release.yml`, `android.yml` y
   `verification-metadata.yml` que usan Java descargan el JDK exacto de `android/sdk-versions.properties`, comprueban su SHA-256 y solo entonces lo usan; un byte distinto para

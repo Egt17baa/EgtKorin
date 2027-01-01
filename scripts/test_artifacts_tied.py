@@ -20,12 +20,16 @@ TIED = {
     ("release.yml", "app-release-unsigned"): ("build", "unsigned_sha256", "app-release-unsigned.apk"),
     ("android.yml", "app-prueba-unsigned"): ("prueba", "unsigned_sha256", "app-prueba-unsigned.apk"),
     ("android.yml", "app-prueba-older-unsigned"): ("prueba", "older_sha256", "app-prueba-unsigned.apk"),
+    ("lists.yml", "lists-manifest"): ("build", "manifest_sha256", "manifest.json"),
     ("android.yml", "app-debug"): ("build", "app_sha256", "app-debug.apk"),
     ("android.yml", "app-debug-androidtest"): ("build", "tests_sha256", "app-debug-androidTest.apk"),
 }
 OWN_STEP = {("release.yml", "app-release-signed"): "the APK is the one that was signed",
             ("release.yml", "app-release-signed-dry-run"): "the APK is the one that was signed",
             ("release.yml", "release-source"): "the source is the one that was built"}
+# lists.yml, after the signature: the step of `publish` that looks at each one with the public key of the lists.
+SIGNED = {("lists.yml", "lists-unsigned"): "verify signature", ("lists.yml", "lists-signature"): "verify signature",
+          ("lists.yml", "lists-previous"): "verify the previous manifest"}
 
 
 def field(step, key):
@@ -49,7 +53,7 @@ def downloads(workflow):
 class Artifacts(unittest.TestCase):
     def test_every_artifact_is_tied_to_the_job_that_made_it(self):
         seen = set()
-        for workflow in sorted({w for w, _ in TIED}):
+        for workflow in sorted({w for w, _ in [*TIED, *SIGNED]}):
             for job, found, at, artifact in downloads(workflow):
                 where = (workflow, artifact)
                 seen.add(where)
@@ -59,6 +63,12 @@ class Artifacts(unittest.TestCase):
                 if where in OWN_STEP:
                     self.assertIn("- name: " + OWN_STEP[where], text, (job, artifact))
                     continue
+                if where in SIGNED:
+                    names = [field(s, "name") for s in found]
+                    check = names.index(SIGNED[where])
+                    self.assertTrue(at < check < names.index("publish"), (job, artifact))
+                    self.assertIn('"$KORIN" manifest verify --public data/keys/lists.pub --sig', "\n".join(found[check]))
+                    continue
                 maker, output, file = TIED[where]
                 env = re.search(r"^          ([A-Z]+): \$\{\{ needs\.%s\.outputs\.%s \}\}$" % (maker, output), text, re.M)
                 self.assertTrue(env, (workflow, job, artifact))
@@ -66,7 +76,7 @@ class Artifacts(unittest.TestCase):
                 self.assertEqual(condition(found[at]), condition(after), (job, "the same condition as the download"))
                 self.assertNotIn("continue-on-error", text)
                 self.assertIn(maker, needs(job_block(workflow, job)))
-        self.assertEqual(set(TIED) | set(OWN_STEP), seen)
+        self.assertEqual(set(TIED) | set(OWN_STEP) | set(SIGNED), seen)
 
     def test_the_sum_is_an_output_of_the_job_taken_right_before_the_upload(self):
         for (workflow, artifact), (maker, output, file) in TIED.items():
@@ -82,9 +92,9 @@ class Artifacts(unittest.TestCase):
 
     def test_no_key_is_there_before_the_file_is_the_right_one(self):
         for workflow, job, key in (("release.yml", "sign", "write keystore"), ("android.yml", "prueba-sign-main", "write keystore"),
-                                   ("release.yml", "sign-dry-run", "throwaway keystore")):
+                                   ("release.yml", "sign-dry-run", "throwaway keystore, sign, fingerprint gate"), ("lists.yml", "sign", "sign")):
             text = "\n".join(job_block(workflow, job))
-            self.assertLess(text.index("artifact_sum.sh"), text.index("- name: " + key), job)
+            self.assertLess(text.index("artifact_sum.sh"), text.index("- name: " + key + "\n"), job)
 
 
 class Sum(unittest.TestCase):
