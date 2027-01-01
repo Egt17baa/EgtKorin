@@ -527,7 +527,7 @@ class FileScanQueue(
         row: FileScanResultEntity,
         at: Long,
     ): Listed {
-        if (!StalkerwareFileAnswer.readWhole(row)) return Listed.OWN_ONLY
+        if (!StalkerwareFileAnswer.readWhole(row)) return ofPages(pass, row, at)
         val inside = if (row.entries > 0) storedEntries(pass, row) else emptyList()
         val known = inside?.let { if (it.isEmpty()) emptyList() else listedNow(it, at) }
         return when {
@@ -535,6 +535,22 @@ class FileScanQueue(
             known == null -> Listed.NO_ANSWER
             known.any { it } -> Listed.MATCH
             else -> Listed.NONE
+        }
+    }
+
+    /** [ofEntries] of a row read in part, by what it has read. None in the list says nothing. */
+    private suspend fun ofPages(
+        pass: Pass,
+        row: FileScanResultEntity,
+        at: Long,
+    ): Listed {
+        val large = EntryHashes.isLarge(row) && row.entries > 0
+        val inside = if (large) storedEntries(pass, row).orEmpty() else emptyList()
+        val known = if (inside.isEmpty()) emptyList() else listedNow(inside, at)
+        return when {
+            known == null -> Listed.NO_ANSWER
+            known.any { it } -> Listed.MATCH
+            else -> Listed.OWN_ONLY
         }
     }
 
@@ -689,7 +705,9 @@ class FileScanQueue(
             // A known match the list no longer knows is left as it is (not stamped): never a false claim.
             row.verdict == FileVerdict.KNOWN_MALWARE && !known -> Unit
 
-            row.entries == 0 || known -> pass.compared += row.path to sha
+            known -> pass.compared += row.path to sha
+
+            row.entries == 0 -> compared(pass, row, sha, at)
 
             else -> rematchEntries(pass, row, sha, at)
         }
@@ -715,8 +733,29 @@ class FileScanQueue(
         when {
             stored == null || known == null || known.size != stored.size -> pass.stale += row.path
             known.any { it } -> rescanKnown(pass, row, at)
-            else -> pass.compared += row.path to sha
+            else -> compared(pass, row, sha, at)
         }
+    }
+
+    /**
+     * Nothing of [row] is in the list of [at]: to be stamped. A large file whose row says that there was no list does
+     * not wait to be hashed again for that reason to go.
+     */
+    private suspend fun compared(
+        pass: Pass,
+        row: FileScanResultEntity,
+        sha: String,
+        at: Long,
+    ) {
+        val large = EntryHashes.isLarge(row) && row.status == FileStatus.PARTIAL
+        if (!large || FileScanRules.NO_HASH_LIST !in row.issues) {
+            pass.compared += row.path to sha
+            return
+        }
+        val now = same(row) ?: return
+        val issues = now.issues - FileScanRules.NO_HASH_LIST
+        val status = if (issues.isEmpty()) FileStatus.COMPLETE else now.status
+        store(now.copy(issues = issues, status = status, hashesListAtUnix = at), alert = false, entries = kept(now))
     }
 
     /**
@@ -2164,7 +2203,7 @@ internal object FileScanRules {
     private val ALWAYS_RETRIED = setOf(ENGINE_UNAVAILABLE, "analyzer_unavailable")
     private const val ENGINE_UNAVAILABLE = "engine_unavailable"
     private const val STRUCTURE_TOO_LARGE = "structure_too_large"
-    private const val NO_HASH_LIST = "no_hash_list"
+    const val NO_HASH_LIST = "no_hash_list"
     private const val UNREADABLE = "unreadable"
 
     /** The issue of a file that is there and could not be read: the short-read class. */

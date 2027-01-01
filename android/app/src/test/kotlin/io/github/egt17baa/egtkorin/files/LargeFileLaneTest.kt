@@ -118,11 +118,18 @@ class LargeFileLaneTest {
         var during: suspend (Asked) -> Unit = {}
         var releases = 0
 
+        /** The files it was asked to look at, as any other file. */
+        val looked = mutableListOf<String>()
+
+        /** Whether it can compare hashes that it is given. */
+        var answers = true
+
         /** Runs while a file of over 4 GiB is hashed. */
         var hashing: () -> Unit = {}
 
         /** The hashes in the stalkerware list. */
         val listed = mutableSetOf<String>()
+        var listedAt = LIST_AT
 
         private val paths = mutableMapOf<ParcelFileDescriptor, File>()
 
@@ -174,6 +181,7 @@ class LargeFileLaneTest {
             file: OpenedFile,
             hash: FileHash,
         ): FileScanOutcome {
+            looked += file.displayName
             val look = looks[file.displayName]?.takeIf { hash.sha256 != null }
             return when {
                 look != null -> look.copy(hash = hash)
@@ -207,15 +215,15 @@ class LargeFileLaneTest {
         }
 
         override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? {
-            if (listAt == null) return null
+            if (listAt == null || !answers) return null
             return sha256s.map { it in known }
         }
 
-        override fun stalkerwareListAt(): Long? = LIST_AT.takeIf { listed.isNotEmpty() }
+        override fun stalkerwareListAt(): Long? = listedAt.takeIf { listed.isNotEmpty() }
 
         override suspend fun stalkerwareMatch(sha256s: List<String>): StalkerwareMatcher.Answer =
             StalkerwareMatcher.Answer(
-                LIST_AT,
+                listedAt,
                 sha256s.map {
                     it in listed
                 },
@@ -778,6 +786,122 @@ class LargeFileLaneTest {
         assertEquals(2, engine.largeHashes.size)
         turn()
         assertEquals(2, engine.largeHashes.size)
+    }
+
+    // --- A new list ---
+
+    /** What was read is compared with the new list, and the file is not opened: neither half read nor at its end. */
+    @Test
+    fun a_new_list_is_compared_with_what_was_read_without_opening_the_file() {
+        val cut = zip("b.zip", "" to Said(4..5, issues = listOf("total")))
+        turn()
+        val half = zip("a.zip", "" to Said(1..2, next = "2"), "2" to Said(3..3))
+        only(1)
+        turn()
+        val at = place(half)
+        assertEquals("2", at?.cursor)
+        engine.opens.clear()
+
+        listAt = LIST_AT + 5
+        runBlocking { queue.rematchStored() }
+        assertEquals(emptyList<String>(), engine.opens)
+        for (f in listOf(half, cut)) {
+            assertEquals(LIST_AT + 5, row(f)!!.hashesListAtUnix)
+            assertEquals(FileVerdict.NO_MATCH to FileStatus.PARTIAL, row(f)!!.verdict to row(f)!!.status)
+        }
+        assertEquals(at, place(half))
+        assertEquals(listOf("total"), row(cut)!!.issues)
+    }
+
+    /** One of what was read is in the new list: the file is moved, without reading inside it again. */
+    @Test
+    fun what_was_read_and_is_in_the_new_list_moves_the_file() {
+        val f = zip("a.zip", "" to Said(1..2, next = "2"), "2" to Said(3..3))
+        only(1)
+        turn()
+        engine.looked.clear()
+        listAt = LIST_AT + 5
+        engine.known += entry(2)
+        runBlocking { queue.rematchStored() }
+        assertFalse(f.exists())
+        assertNull(row(f))
+        assertEquals(1, quarantined.rows.value.size)
+        assertEquals("not looked at again", emptyList<String>(), engine.looked)
+        assertEquals(listOf(""), cursors("a.zip"))
+    }
+
+    /** Read with no list at all: once there is one, that reason goes, and only that one. */
+    @Test
+    fun a_first_list_takes_away_only_the_want_of_a_list() {
+        listAt = null
+        val whole = zip("a.zip", "" to Said(1..2))
+        val cut = zip("b.zip", "" to Said(3..4, issues = listOf("total")))
+        turn()
+        val waits = zip("c.zip", "" to Said(5..5))
+        assertEquals(listOf("no_hash_list"), row(whole)!!.issues)
+        assertEquals(listOf("no_hash_list", "total"), row(cut)!!.issues)
+        assertEquals(listOf("no_hash_list", "large_waiting"), row(waits)!!.issues)
+        engine.opens.clear()
+
+        listAt = LIST_AT
+        now += HOUR_MS
+        runBlocking { queue.rematchStored() }
+        assertEquals(emptyList<String>(), row(whole)!!.issues)
+        assertEquals(FileStatus.COMPLETE, row(whole)!!.status)
+        assertEquals(setOf(entry(1), entry(2)), stored(whole))
+        assertEquals(listOf("total") to FileStatus.PARTIAL, row(cut)!!.issues to row(cut)!!.status)
+        assertEquals(listOf("large_waiting") to FileStatus.PARTIAL, row(waits)!!.issues to row(waits)!!.status)
+        assertNotNull(place(waits))
+        for (f in listOf(whole, cut, waits)) assertEquals(LIST_AT, row(f)!!.hashesListAtUnix)
+        offer(File(shared, "none"))
+        assertEquals(emptyList<String>(), engine.opens - "none")
+    }
+
+    /** The list does not answer: nothing says that the file was compared with it. */
+    @Test
+    fun a_list_that_does_not_answer_takes_nothing_away() {
+        listAt = null
+        val f = zip("a.zip", "" to Said(1..2))
+        turn()
+        listAt = LIST_AT
+        engine.answers = false
+        runBlocking { queue.rematchStored() }
+        assertEquals(listOf("no_hash_list"), row(f)!!.issues)
+        assertNull(row(f)!!.hashesListAtUnix)
+        offer(f)
+        assertEquals(listOf("no_hash_list"), row(f)!!.issues)
+        assertEquals(FileStatus.PARTIAL, row(f)!!.status)
+        assertNull(row(f)!!.hashesListAtUnix)
+    }
+
+    /** What is inside a file read in part counts for the list of spy apps too, but its absence says nothing. */
+    @Test
+    fun the_other_list_looks_at_what_was_read() {
+        val f = zip("a.zip", "" to Said(1..2, next = "2"), "2" to Said(3..3))
+        only(1)
+        turn()
+        engine.opens.clear()
+        engine.listed += entry(3)
+        runBlocking { queue.rematchStored() }
+        assertEquals(FileVerdict.NO_MATCH, row(f)!!.verdict)
+        assertNull("not compared whole", row(f)!!.stalkerwareListAtUnix)
+
+        engine.listed += entry(2)
+        engine.listedAt++
+        runBlocking { queue.rematchStored() }
+        assertEquals(FileVerdict.RISK, row(f)!!.verdict)
+        assertEquals(1, place(f)?.pages)
+        assertEquals(emptyList<String>(), engine.opens)
+    }
+
+    /** Stored before there were pages: it was not read inside, so it is looked at again. */
+    @Test
+    fun a_row_from_before_there_were_pages_is_looked_at_again() {
+        val f = zip("a.zip", "" to Said(1..1))
+        val old = row(f)!!.copy(issues = listOf("structure_too_large"), skippable = false)
+        runBlocking { rows.write(old, null) }
+        offer(f)
+        assertEquals(listOf("large_waiting"), row(f)!!.issues)
     }
 
     // --- With the rest of the app ---
