@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivity
@@ -37,6 +38,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
@@ -54,6 +56,7 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.report.ReportSaver
 import io.github.egt17baa.egtkorin.report.ReportSources
 import io.github.egt17baa.egtkorin.report.Saved
@@ -81,6 +84,10 @@ import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
+import io.github.egt17baa.egtkorin.ui.settings.LegalPage
+import io.github.egt17baa.egtkorin.ui.settings.ListsStatus
+import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import io.github.egt17baa.egtkorin.ui.settings.legalPageUrl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -209,6 +216,10 @@ class AppContentTest {
             CoroutineScope(Dispatchers.Unconfined),
         )
     private val missing = MutableStateFlow(false)
+    private val pages = mutableListOf<Intent>()
+    private val noBrowser = MutableStateFlow(false)
+    private val settings =
+        SettingsViewModel(MemorySettings(), NoLists, flowOf(false), { 0L }, Dispatchers.Unconfined)
     private var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
     private val owner = TestLifecycleOwner()
     private val gate =
@@ -226,7 +237,7 @@ class AppContentTest {
                 home = { home },
                 log = { error("not shown") },
                 allowList = { error("not shown") },
-                settings = { error("not shown") },
+                settings = { settings },
                 appScanSettings = { error("not shown") },
                 appList = { list },
                 appDetail = { detail },
@@ -244,7 +255,8 @@ class AppContentTest {
             systemBack = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalSaveableStateRegistry provides saved) {
                 val screens = SystemScreenUi({ launched++ }, missing)
-                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, screens)
+                val browser = SystemScreenUi({ pages += it }, refused = noBrowser)
+                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, screens, browser = browser)
             }
         }
         rule.waitForIdle()
@@ -627,6 +639,30 @@ class AppContentTest {
         }
     }
 
+    /** Each opens its page in the browser, and only when it is tapped; the screens of Android have no part in it. */
+    @Test
+    fun the_settings_lead_to_the_two_legal_pages_in_the_browser() {
+        show()
+        openAt(listOf(Screen(Route.Settings)))
+        assertEquals("nothing without a tap", 0, pages.size)
+        val labels = mapOf(LegalPage.NOTICE to "Aviso legal", LegalPage.PRIVACY to "Política de privacidad")
+        assertEquals(LegalPage.entries.toSet(), labels.keys)
+        for ((page, label) in labels) {
+            pages.clear()
+            val link = hasText("$label (en el navegador)", substring = true) and hasClickAction()
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(link)
+            rule.onNode(link).assertHeightIsAtLeast(48.dp).performClick()
+            rule.waitForIdle()
+            val opened = pages.single()
+            assertEquals(Intent.ACTION_VIEW, opened.action)
+            assertEquals(legalPageUrl(BuildConfig.VERSION_NAME, page), opened.dataString)
+        }
+        assertEquals(0, launched)
+        noBrowser.value = true
+        rule.waitForIdle()
+        rule.onNodeWithText("No se ha podido abrir el navegador", substring = true).assertExists()
+    }
+
     /** What Android could not open is said over any screen, so its window is as discreet as the one below may be. */
     @Test
     fun the_message_of_a_screen_not_found_is_kept_for_accessibility_tools() {
@@ -739,6 +775,15 @@ class AppContentTest {
         const val ON_ASSISTANT = "La app puede enterarse desde el primer paso."
         const val ON_REPORT = "Este archivo recoge lo que EgtKorin"
     }
+}
+
+private object NoLists : ListsStatus {
+    override val lastResult = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
+    override val installs = flowOf<Any?>(null)
+
+    override fun installedGeneratedAtUnix(): Long? = null
+
+    override fun updateNow() = Unit
 }
 
 /** Every file is in the list of spy apps. */

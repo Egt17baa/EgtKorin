@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.egt17baa.egtkorin.BuildConfig
 import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
@@ -55,6 +56,7 @@ import io.github.egt17baa.egtkorin.ui.settings.LicensesRoute
 import io.github.egt17baa.egtkorin.ui.settings.SettingsActions
 import io.github.egt17baa.egtkorin.ui.settings.SettingsScreen
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import io.github.egt17baa.egtkorin.ui.settings.legalPageUrl
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.launch
 
@@ -62,7 +64,7 @@ import kotlinx.coroutines.launch
  * The whole app UI: the Aurora theme around the screens and the navigation between them. [detailRequests] is the app
  * alerts' «Ver detalles» (decisions D7): each request opens that app's details and is consumed. [systemScreens] opens
  * a system screen (uninstall, settings) through `SystemScreens` (CRY-017) and, while one was not found, shows
- * `system_screen_not_found` until dismissed.
+ * `system_screen_not_found` until dismissed. [browser] opens a page that the person taps, and says when it could not.
  */
 @Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod") // The activity's inputs; one branch per route.
 @Composable
@@ -73,6 +75,7 @@ fun AppContent(
     detailRequests: AppDetailRequests,
     systemScreens: SystemScreenUi,
     fileRequests: FileScreenRequests = FileScreenRequests(),
+    browser: SystemScreenUi = SystemScreenUi({}),
 ) {
     val launch = systemScreens.open
     AuroraTheme {
@@ -80,6 +83,8 @@ fun AppContent(
         val refused by systemScreens.refused.collectAsStateWithLifecycle()
         if (missing) SystemScreenNotFound(systemScreens.dismiss)
         if (refused) SystemScreenRefused(systemScreens.dismiss)
+        val noBrowser by browser.refused.collectAsStateWithLifecycle()
+        if (noBrowser) BrowserNotOpened(browser.dismiss)
         AppNavigation(open = { ForgetReports(models.reports, it) }) { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
             FollowFileRequests(fileRequests, navigate)
@@ -99,7 +104,7 @@ fun AppContent(
                 }
 
                 Route.Settings -> {
-                    SettingsRoute(models.settings(), navigate, back)
+                    SettingsRoute(models.settings(), browser.open, navigate, back)
                 }
 
                 Route.Licenses -> {
@@ -337,6 +342,7 @@ private fun AllowListRoute(
 @Composable
 private fun SettingsRoute(
     vm: SettingsViewModel,
+    browse: (Intent) -> Unit,
     navigate: (Screen) -> Unit,
     back: () -> Unit,
 ) {
@@ -349,6 +355,7 @@ private fun SettingsRoute(
             onUpdateOnlyUnmetered = vm::setUpdateOnlyUnmetered,
             onUpdateNow = vm::updateNow,
             onLicenses = { navigate(Screen(Route.Licenses)) },
+            onLegalPage = { browse(browserIntent(legalPageUrl(BuildConfig.VERSION_NAME, it))) },
             onBack = back,
         )
     SettingsScreen(state, actions = actions)

@@ -120,6 +120,24 @@ class LegalTextsTest {
         }
     }
 
+    /** Of a release, its tag: the text of then. A build of no release has no tag, as with the source code. */
+    @Test
+    fun `legal_page_url_names_the_page_at_the_tag_the_commit_or_the_repository`() {
+        assertEquals(
+            listOf("docs/legal/aviso-legal.md", "docs/legal/privacidad.md"),
+            LegalPage.entries.map { it.path },
+        )
+        for (page in LegalPage.entries) {
+            assertTrue("${page.path} is there", File(root, page.path).isFile)
+            val blob = "https://github.com/Egt17baa/EgtKorin/blob"
+            assertEquals("$blob/v1.2.3/${page.path}", legalPageUrl("1.2.3", page))
+            assertEquals("$blob/0123456789ab/${page.path}", legalPageUrl("0.0.0-prueba.0123456789ab", page))
+            for (other in listOf("0.0.0-dev", "", "1.2", "1.2.3-rc1", "0.0.0-prueba.XYZ", "0.0.0-prueba.ab/../x")) {
+                assertEquals(other, SOURCE_REPOSITORY, legalPageUrl(other, page))
+            }
+        }
+    }
+
     @Test
     fun `paragraph_chunks_cut_long_texts_at_blank_lines_and_lose_nothing`() {
         assertEquals(listOf("short"), paragraphChunks("short"))

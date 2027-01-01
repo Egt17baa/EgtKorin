@@ -157,6 +157,19 @@ class SystemIntentsTest {
             assertEquals(said, log.entries.map { it.first })
         }
 
+    /** The page goes to a browser, whichever the person has chosen, never to an app that says it opens that address. */
+    @Test
+    fun a_page_is_asked_of_a_browser() {
+        val page = browserIntent("https://example.com/a")
+        assertEquals(Intent.ACTION_VIEW, page.action)
+        assertEquals("https://example.com/a", page.dataString)
+        assertEquals(null, page.component ?: page.`package` ?: page.extras)
+        val browser = checkNotNull(page.selector) { "any app that takes the address" }
+        assertEquals(Intent.ACTION_VIEW, browser.action)
+        assertEquals(setOf(Intent.CATEGORY_BROWSABLE), browser.categories)
+        assertEquals("http:", browser.dataString)
+    }
+
     // Task 21: a start Android refuses is shown to the user, not only logged; dismissing clears it.
     @Test
     fun refused_start_is_shown_until_dismissed() =

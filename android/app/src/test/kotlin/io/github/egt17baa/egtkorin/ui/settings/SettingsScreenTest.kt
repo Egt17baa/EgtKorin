@@ -64,6 +64,20 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `the two legal pages are two links, each of its own`() {
+        val opened = mutableListOf<LegalPage>()
+        rule.setContent {
+            AuroraTheme { SettingsScreen(SettingsState(), actions = SettingsActions(onLegalPage = { opened += it })) }
+        }
+        for (label in listOf("Aviso legal", "Política de privacidad")) {
+            val link = hasText(label, substring = true)
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(link)
+            rule.onNode(link).performClick()
+        }
+        assertEquals(listOf(LegalPage.NOTICE, LegalPage.PRIVACY), opened)
+    }
+
+    @Test
     fun `clock skew asks to check the date and time, operator stand-in is shown`() {
         val state =
             SettingsState(

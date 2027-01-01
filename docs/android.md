@@ -860,7 +860,12 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   resultado de la última actualización con un texto por cada `UpdateFailure`. Ese resultado solo vive en memoria:
   la pantalla dice que se borra cuando Android cierra EgtKorin (por ejemplo al reiniciar el móvil), no «al cerrar la
   app», porque el servicio del filtro la mantiene abierta aunque se cierren sus pantallas (revisión de la Tarea 12,
-  m3).
+  m3). Al final, las licencias y los enlaces al aviso legal y a la política de privacidad (`LegalPage`), que están en el
+  repositorio: abren la página de la versión instalada (`legalPageUrl`: la etiqueta `vX.Y.Z`, el *commit* en una
+  APK «prueba» y, si no, el repositorio, como el enlace al código fuente). Se abren solo al tocarlos, en el navegador que
+  la persona tenga elegido, sea o no del sistema (`browserIntent`), sin más dato que la dirección; si no se puede, la
+  pantalla lo dice. `PrivacyPolicyTest` exige que la política nombre, en los dos idiomas, cada permiso, cada tabla de la
+  base de datos y cada DNS de salida, y que diga de la cámara y del comprobador lo mismo que la app.
 - Ninguna lectura de disco, Room, DataStore o JNI en el hilo principal (todo en `Dispatchers.IO` dentro de los
   ViewModel); cada colector registra su error con `Log.w` y muestra un aviso, nunca se cae.
 

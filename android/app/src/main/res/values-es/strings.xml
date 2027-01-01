@@ -326,6 +326,9 @@
     <string name="apps_settings_safety_confirm">Abrir ajustes de todos modos</string>
     <string name="apps_safety_link">¿Te preocupa quién puso esta app?</string>
     <string name="licenses_open">Licencias</string>
+    <string name="legal_notice_open">Aviso legal (en el navegador)</string>
+    <string name="privacy_policy_open">Política de privacidad (en el navegador)</string>
+    <string name="browser_not_opened">No se ha podido abrir el navegador. No se ha abierto nada.</string>
     <string name="licenses_title">Licencias</string>
     <string name="licenses_intro">EgtKorin es software libre con la Licencia Pública General de GNU, versión 3 (GPL-3.0-only), y se ofrece sin ninguna garantía, en la medida en que lo permita la ley aplicable (secciones 15 y 16 de la licencia). Aquí están su aviso legal (NOTICE), el texto completo de la licencia y las licencias y avisos del código y de las fuentes de datos que usa. Puedes seleccionar y copiar el texto.</string>
     <string name="licenses_unreadable">No se pudo leer el aviso de licencias.</string>

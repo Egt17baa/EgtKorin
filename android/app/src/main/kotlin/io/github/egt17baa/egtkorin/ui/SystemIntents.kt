@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -162,6 +163,21 @@ class SystemScreenUi(
     val dismiss: () -> Unit = {},
     val refused: StateFlow<Boolean> = MutableStateFlow(false),
 )
+
+/**
+ * [url] for a browser: the selector asks for an app that opens any address, so neither another app that says it opens
+ * those of that site nor one of the system in particular is chosen ([SystemIntents] is for Android's own screens). It
+ * takes nothing but the address, and it is launched only when the person taps the link.
+ */
+fun browserIntent(url: String): Intent =
+    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        selector =
+            Intent(Intent.ACTION_VIEW, Uri.fromParts("http", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+    }
+
+/** The browser could not be opened; shown over any screen until dismissed. */
+@Composable
+fun BrowserNotOpened(onDismiss: () -> Unit) = SystemScreenMessage(R.string.browser_not_opened, onDismiss)
 
 /** `system_screen_not_found`, shown over any screen until dismissed. */
 @Composable

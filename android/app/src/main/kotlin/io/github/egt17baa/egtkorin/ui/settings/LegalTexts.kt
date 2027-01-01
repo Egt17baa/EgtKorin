@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.settings
 
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 
@@ -51,17 +52,36 @@ private val pruebaVersion = Regex("""0\.0\.0-prueba\.([0-9a-f]{7,64})""")
  * Where the Corresponding Source of this build is (GPLv3 section 6(d)): the tag `vX.Y.Z` of a release, the commit of a
  * "prueba" build (`0.0.0-prueba.<sha>`), and otherwise (local builds) the repository itself.
  */
-fun sourceUrl(versionName: String): String =
-    when {
-        releaseVersion.matches(versionName) -> {
-            "$SOURCE_REPOSITORY/tree/v$versionName"
-        }
+fun sourceUrl(versionName: String): String = atThisBuild(versionName, "tree")
 
-        else -> {
-            pruebaVersion.matchEntire(versionName)?.let { "$SOURCE_REPOSITORY/tree/${it.groupValues[1]}" }
-                ?: SOURCE_REPOSITORY
-        }
-    }
+/** [what] at the tag or the commit that a build was made from; a local one has neither: the repository. */
+private fun atThisBuild(
+    versionName: String,
+    what: String,
+    path: String = "",
+): String {
+    val prueba = pruebaVersion.matchEntire(versionName)?.groupValues?.get(1)
+    val revision = if (releaseVersion.matches(versionName)) "v$versionName" else prueba
+    return if (revision == null) SOURCE_REPOSITORY else "$SOURCE_REPOSITORY/$what/$revision$path"
+}
+
+/** The two documents about the app that are only in the repository, each in Spanish and in English. */
+enum class LegalPage(
+    val path: String,
+    val label: Int,
+) {
+    NOTICE("docs/legal/aviso-legal.md", R.string.legal_notice_open),
+    PRIVACY("docs/legal/privacidad.md", R.string.privacy_policy_open),
+}
+
+/**
+ * Where [page] is as it was for this build, at the same place as its source code ([sourceUrl]): what a later version
+ * says is not what this one does. Of a local build, the repository.
+ */
+fun legalPageUrl(
+    versionName: String,
+    page: LegalPage,
+): String = atThisBuild(versionName, "blob", "/${page.path}")
 
 /**
  * The release of this version, which attaches the source asset of each copyleft list bundled in its APK (fuentes de

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -37,7 +38,7 @@ import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
-/** Outgoing DNS and list updates (spec Plan 4 §6.5). */
+/** Outgoing DNS and list updates (spec Plan 4 §6.5), the licences and the legal pages. */
 @Composable
 fun SettingsScreen(
     state: SettingsState,
@@ -50,6 +51,7 @@ fun SettingsScreen(
         item { UpdatesCard(state, actions) }
         item { FilterLimits() }
         item { LinkCard(stringResource(R.string.licenses_open), onClick = actions.onLicenses) }
+        items(LegalPage.entries) { LinkCard(stringResource(it.label)) { actions.onLegalPage(it) } }
     }
 }
 

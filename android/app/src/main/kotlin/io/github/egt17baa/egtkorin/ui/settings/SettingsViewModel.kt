@@ -160,5 +160,6 @@ class SettingsActions(
     val onUpdateOnlyUnmetered: (Boolean) -> Unit = {},
     val onUpdateNow: () -> Unit = {},
     val onLicenses: () -> Unit = {},
+    val onLegalPage: (LegalPage) -> Unit = {},
     val onBack: () -> Unit = {},
 )

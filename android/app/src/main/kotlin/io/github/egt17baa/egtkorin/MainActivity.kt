@@ -212,6 +212,9 @@ class MainActivity :
             scope = lifecycleScope,
         )
     }
+
+    /** The pages that the person taps, in the browser of their choice: nothing of the system to look for. */
+    private val browser by lazy { SystemScreens(resolve = { it }, start = ::startActivity, scope = lifecycleScope) }
     private val alertRequests by lazy {
         AlertRequestHandler(showDetails = graph.appDetailRequests::request)
     }
@@ -282,6 +285,7 @@ class MainActivity :
                 graph.appDetailRequests,
                 systemScreens.ui,
                 graph.fileScreenRequests,
+                browser.ui,
             )
         }
         // A recreated activity already handled its intent.
