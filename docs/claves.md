@@ -109,6 +109,11 @@ fichero el flujo nunca publica. Guarde además una **copia independiente** de la
 en las notas de la release de la app y en una etiqueta de git firmada) para poder comprobar que
 nadie la ha cambiado en el repositorio (apartado 1.7).
 
+La clave en uso (`data/keys/lists.pub`):
+`a169380bc7bfcda3daca1d500740a70704141784c143222a83afd759193b2080`
+
+Está escrita igual en `README.md`. Una prueba exige que los dos textos digan las claves de `data/keys`, todas y ninguna más.
+
 ### 1.6 Primera publicación
 
 El flujo `lists.yml` solo se puede lanzar a mano desde la pestaña Actions cuando ya está en la rama
@@ -201,15 +206,15 @@ Orden obligatorio:
    `data/keys`, de 1 a 8) y espere a que los usuarios se actualicen.
 3. En **un solo commit**, mueva la clave pública antigua a `data/keys/lists-previous.pub`
    (`git mv data/keys/lists.pub data/keys/lists-previous.pub`) y ponga la nueva en
-   `data/keys/lists.pub`.
+   `data/keys/lists.pub`. En el mismo commit, escriba las dos en `README.md` y en el apartado 1.5, cada una con su
+   fichero (sin eso una prueba falla).
 4. En la misma sesión, actualice el secreto `LISTS_SIGNING_KEY` del entorno `lists` con la clave nueva.
 5. Ejecute el flujo (Actions → lists → Run workflow) y verifique el resultado (apartado 1.7).
    Entre el paso 3 y esa publicación, lo publicado sigue firmado con la clave antigua:
    `scripts/fetch_snapshot.py --public` admite por eso varias claves (de 1 a 8; la firma tiene que ser de una de ellas).
-   El trabajo `reproducible` le da todas las de `data/keys`. **Gradle le da hoy solo `lists.pub`**, así que en ese
-   intervalo una compilación normal de la app falla.
-6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub` en un
-   commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
+   El trabajo `reproducible` y Gradle le dan todas las de `data/keys`, así que en ese intervalo la app se compila igual.
+6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub`, también de los dos textos, en
+   un commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
    clave vieja.
 
 ### 1.9 Compromiso de la clave
