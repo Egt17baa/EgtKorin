@@ -80,3 +80,18 @@ PS21	scam	Si no ha sido usted, llame a seguridad de su banco: 806 516 171
 PS22	scam	Te han llamado del 806516171, devuelve la llamada
 PS23	scam	LLAMA YA AL 8 0 6 5 1 6 1 7 1
 PO58	ordinary	Mira https://tiendamar.test/llama 806123456
+PO59	ordinary	Tu pedido es el 806123456, llámanos si tienes dudas
+PO60	ordinary	Llame al 900 123 456 e indique que su expediente es el 806123456
+PO61	ordinary	Tu número de expediente es el 806 123 456; llame al 900 123 456 para consultarlo
+PO62	ordinary	Para recoger tu paquete, el 806123456, llama al 900 123 456
+PO63	ordinary	Llama al seguro, siniestro 806123456
+PO64	ordinary	Llame a su mutua, parte 806123456
+PO65	ordinary	Llama a la tienda con el RMA 806123456
+PO66	ordinary	Llame al hospital, historia clínica 806123456
+PO67	ordinary	Llame a la oficina, préstamo 806123456
+PO68	ordinary	Llama al transportista, guía 806123456
+PO69	ordinary	Llame a la gestoría, CIF 806123456
+PS24	scam	Contacte con el 807 516 171 para liberar su paquete
+PS25	scam	Si esperas un paquete marca el 806 516 171
+PS26	scam	Nuestro teléfono es el 806 516 171, llama ya
+PO70	ordinary	Tu pedido de la marca Solmar es el 806123456, gracias

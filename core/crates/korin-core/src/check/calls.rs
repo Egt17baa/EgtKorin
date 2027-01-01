@@ -133,6 +133,9 @@ static TO: Words = LazyLock::new(|| {
     ])
 });
 
+/// Those of [`TO`] that say other things too: `el 806…` may be an order.
+static MAY_BE_TO: Words = LazyLock::new(|| folded(&["del", "el"]));
+
 /// What may be between one of [`TO`] and the number.
 static NUMBER: Words = LazyLock::new(|| folded(&["n", "num", "numero"]));
 
@@ -153,6 +156,13 @@ static REFERENCES: Words = LazyLock::new(|| {
         "billete",
         "bono",
         "caso",
+        "cif",
+        "guia",
+        "historia",
+        "parte",
+        "prestamo",
+        "rma",
+        "siniestro",
         "ccc",
         "clave",
         "cliente",
@@ -312,18 +322,20 @@ impl Said {
         };
         let is_reference = |word: &str| REFERENCES.contains(word);
         let mut before = near(start..first).rev();
-        let is_to = match before.next() {
-            Some(word) if NUMBER.contains(word) => {
-                before.next().is_some_and(|word| TO.contains(word))
-            }
-            Some(word) => TO.contains(word),
-            None => false,
+        let to = match before.next() {
+            Some(word) if NUMBER.contains(word) => before.next(),
+            word => word,
         };
+        let is_sure = to.is_some_and(|word| TO.contains(word) && !MAY_BE_TO.contains(word));
+        // `su pedido es el 806…` says what it is, and not where to call.
+        let is_to = is_sure
+            || (to.is_some_and(|word| MAY_BE_TO.contains(word)) && before.next() != Some("es"));
+        let is_call = |word: &str| CALLS.contains(word) || (is_to && MAY_BE_CALLS.contains(word));
         let mut before = near(start..first).rev().take(NEAR_WORDS);
-        if !is_to
+        if !is_sure
             && before
                 .by_ref()
-                .take_while(|word| !CALLS.contains(*word))
+                .take_while(|word| !is_call(word))
                 .any(is_reference)
         {
             return false;
