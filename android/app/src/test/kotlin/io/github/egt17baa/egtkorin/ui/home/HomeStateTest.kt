@@ -14,6 +14,7 @@ import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.FilterCategory.ADS
 import io.github.egt17baa.egtkorin.settings.FilterCategory.MALWARE
@@ -25,6 +26,7 @@ import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
+import io.github.egt17baa.egtkorin.ui.apps.SpyStamp
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
 import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
@@ -848,5 +850,61 @@ class HomeStateTest {
         val unknown = ActiveLists(1, generation(withoutMalware).files)
         assertEquals(emptySet<FilterCategory>(), filterFor(unknown).noList)
         assertEquals(setOf(MALWARE), filterFor(unknown).missing)
+    }
+
+    private val toReview = PROTECTING.copy(toReview = true)
+
+    /** Every shield, by the state that gives it, with [apps] unless the state is one of them. */
+    private fun everyShield(apps: AppsModuleState): Map<String, HomeState> {
+        val noPhishing = state(FilterState.Active(setOf(PHISHING)), categories = all - PHISHING, apps = apps)
+        val noEngine = FilterState.Error(ENGINE_UNAVAILABLE_REASON)
+        return mapOf(
+            "protected" to state(filtering, apps = apps),
+            "checking" to state(filtering, apps = apps).copy(checking = true),
+            "unknown" to state(filtering, apps = apps).copy(filterFailed = true),
+            "malware in apps" to state(filtering, apps = apps.copy(knownMalware = 1)),
+            "malware in files" to state(filtering, apps = apps, files = FILES_PROTECTING.copy(threats = 1)),
+            "partial" to noPhishing,
+            "private dns" to state(filtering, bypass = StrictPrivateDns.YES, apps = apps),
+            "off" to state(FilterState.Off, apps = apps),
+            "starting" to state(FilterState.Starting, apps = apps),
+            "retrying" to state(FilterState.Retrying, apps = apps),
+            "paused" to state(FilterState.Paused(42), apps = apps),
+            "fallback" to state(FilterState.Fallback, apps = apps),
+            "error" to state(FilterState.Error("x"), apps = apps),
+            "error, no engine" to state(noEngine, apps = apps),
+            "unavailable" to state(filtering, apps = apps).copy(engine = EngineStatus.Unavailable),
+        )
+    }
+
+    /** The sentence is about the apps, not about the filter: it changes no shield but the one that says all is well. */
+    @Test
+    fun something_to_review_is_said_beside_every_shield_but_these() {
+        val butThese = setOf("protected", "checking", "unknown", "malware in apps", "malware in files")
+        val plain = everyShield(PROTECTING)
+        val kinds = Shield::class.java.declaredClasses.filter { Shield::class.java.isAssignableFrom(it) }
+        val seen = (plain.values + state(filtering, apps = toReview)).map { it.shield.javaClass }.toSet()
+        assertEquals("every shield is here", kinds.toSet(), seen)
+        for ((case, home) in everyShield(toReview)) {
+            assertEquals(case, case !in butThese, home.reviewBeside)
+            val expected = if (case == "protected") Shield.Review() else plain.getValue(case).shield
+            assertEquals(case, expected, home.shield)
+            assertEquals("$case: the cards do not change", plain.getValue(case).modules, home.modules)
+        }
+        for ((case, home) in plain) assertFalse("$case: nothing to review", home.reviewBeside)
+        for ((case, home) in everyShield(toReview.copy(enabled = false))) {
+            assertFalse("$case: module off", home.reviewBeside || home.shield is Shield.Review)
+        }
+        val noList = state(FilterState.Active(emptySet(), setOf(MALWARE)), apps = toReview)
+        assertEquals(Shield.Review(setOf(MALWARE)), noList.shield)
+    }
+
+    @Test
+    fun an_app_not_compared_with_the_second_list_does_not_change_home() {
+        val stamps = setOf(SpyStamp(null, null))
+        for (list in listOf(null, StalkerwareList(), StalkerwareList(LIST_AT, whole = ListWhole.INCOMPLETE))) {
+            val apps = PROTECTING.copy(spyStamps = stamps, spyList = list, declared = 3)
+            assertEquals("$list", Shield.Protected(), state(filtering, apps = apps).shield)
+        }
     }
 }

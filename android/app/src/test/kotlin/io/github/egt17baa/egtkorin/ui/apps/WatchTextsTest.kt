@@ -212,11 +212,66 @@ class WatchTextsTest {
         assertEquals(emptyList<String>(), accessNames(both[0], others.map { it.name } + names.map { "?" + it.first }))
     }
 
-    /** A level kept because its access could not be read again: nothing is named that was not read. */
+    /** A level kept because its access could not be read again: said as of before, and no access is named. */
     @Test
     fun no_access_read_is_no_sentence_about_them() {
-        for (row in listOf(capableRow(AppVerdict.HIGH), hiddenRow())) {
-            assertEquals(1, said(both[0], row.copy(reasons = listOf("?ACCESSIBILITY_ACTIVE"))).size)
+        fun unread(row: AppScanResultEntity) = row.copy(reasons = listOf("?ACCESSIBILITY_ACTIVE"))
+        assertSaid(
+            unread(capableRow(AppVerdict.HIGH)),
+            listOf(
+                "Tiene accesos que también permiten vigilar",
+                "En un análisis anterior, esta app tenía accesos que también permiten vigilar. Esta vez no se ha " +
+                    "podido leer todo: puede que algo haya cambiado. Muchas apps legítimas necesitan accesos así. " +
+                    "EgtKorin no sabe para qué los usa.",
+            ),
+            listOf(
+                "Has access that can also be used to monitor",
+                "In an earlier scan, this app had access that can also be used to monitor. This time not everything " +
+                    "could be read: something may have changed. Many legitimate apps need access like this. " +
+                    "EgtKorin does not know what it is used for.",
+            ),
+        )
+        assertSaid(
+            unread(hiddenRow()),
+            listOf(
+                "Sin icono, origen sin comprobar y con accesos delicados",
+                "En un análisis anterior, esta app no tenía icono en el menú de apps, EgtKorin no pudo comprobar que " +
+                    "viniera de una tienda conocida y la app tenía accesos delicados. Esta vez no se ha podido leer " +
+                    "todo: puede que algo haya cambiado. Algunas apps legítimas, como las de empresa, también son " +
+                    "así. Esto no demuestra que alguien te vigile.",
+            ),
+            listOf(
+                "No icon, unverified source and sensitive access",
+                "In an earlier scan, this app had no icon in the app menu, EgtKorin could not check that it came " +
+                    "from a known store, and the app had sensitive access. This time not everything could be read: " +
+                    "something may have changed. Some legitimate apps, such as company apps, are also like this. " +
+                    "This does not prove that anyone is watching you.",
+            ),
+        )
+    }
+
+    /** Whole, in both languages: «instalada» goes with the list, never with the apps. */
+    @Test
+    fun a_list_that_did_not_come_out_whole_has_counsels_text() {
+        val texts =
+            mapOf(
+                SpyListGap.LIST_INCOMPLETE to
+                    listOf(
+                        "La lista instalada de apps espía salió incompleta: puede no reconocer algo que otra versión " +
+                            "sí reconocería.",
+                        "The installed list of spy apps was published incomplete: it may miss something another " +
+                            "version would recognise.",
+                    ),
+                SpyListGap.LIST_NOT_KNOWN to
+                    listOf(
+                        "No se pudo comprobar si la lista instalada de apps espía salió incompleta.",
+                        "Could not check whether the installed list of spy apps was published incomplete.",
+                    ),
+            )
+        for ((gap, said) in texts) {
+            for (several in listOf(true, false)) {
+                assertEquals(said, both.map { it.getString(spyListGapText(gap, several)) })
+            }
         }
     }
 

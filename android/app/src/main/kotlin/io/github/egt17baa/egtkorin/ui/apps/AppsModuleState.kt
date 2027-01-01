@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.apps.notAnalysed
+import io.github.egt17baa.egtkorin.apps.shownLevel
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -86,11 +87,16 @@ data class AppsModuleState(
     val listed: Int = 0,
     /** Rows of apps that declare that they are for monitoring, whatever else they are. */
     val declared: Int = 0,
+    /** Some app should be looked at ([needsReview]). */
+    val toReview: Boolean = false,
     /** The comparisons of the rows with that list. */
     val spyStamps: Set<SpyStamp> = emptySet(),
     /** What is known of the one installed now; null: not read yet, and nothing is said of it. */
     val spyList: StalkerwareList? = null,
 ) {
+    /** Home says that there is something to look at, never what. */
+    val reviewNeeded: Boolean get() = enabled && toReview
+
     /** The gap of the rows with the list of apps used to watch somebody. It takes nothing away from [protects]. */
     fun spyListGap(nowMs: Long): SpyListGap? = spyListGap(spyStamps, spyList, nowMs)
 
@@ -271,10 +277,16 @@ private fun stored(
             rowListTimes = rowListTimes(rows),
             listed = rows.count(::isListed),
             declared = rows.count(::declares),
+            toReview = rows.any { r -> needsReview(r, trustBy[r.packageName]) },
             spyStamps = rows.map(::spyStamp).toSet(),
         )
     }
 }
+
+private fun needsReview(
+    row: AppScanResultEntity,
+    trust: TrustedAppEntity?,
+): Boolean = isListed(row) || (hiddenOrListed(shownLevel(row)) && !isTrusted(row, trust))
 
 /** The app of [row] says of itself that it is for monitoring; what could not be read is not counted. */
 private fun declares(row: AppScanResultEntity): Boolean =

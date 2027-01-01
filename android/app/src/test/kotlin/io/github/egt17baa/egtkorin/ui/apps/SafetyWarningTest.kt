@@ -137,7 +137,7 @@ class SafetyWarningTest {
     /** Only the app that is known not to be in the list of now; with none, only if there never was one. */
     @Test
     fun a_list_that_the_app_is_not_known_to_be_out_of_warns() {
-        val installed = StalkerwareList(LIST_AT)
+        val installed = StalkerwareList(LIST_AT, whole = ListWhole.WHOLE)
 
         fun compared(
             match: StalkerwareMatch?,
@@ -148,7 +148,11 @@ class SafetyWarningTest {
         assertWarns("not compared", true, compared(null, null))
         assertWarns("compared with another", true, compared(StalkerwareMatch.NONE, LIST_AT - 1))
         val old = LIST_AT - 8 * 24 * 3600
-        assertWarns("an old list", true, compared(StalkerwareMatch.NONE, old, StalkerwareList(old)))
+        assertWarns("an old list", true, compared(StalkerwareMatch.NONE, old, installed.copy(listAt = old)))
+        for (whole in listOf(ListWhole.INCOMPLETE, ListWhole.NOT_KNOWN)) {
+            val list = installed.copy(whole = whole)
+            assertWarns("$whole", true, compared(StalkerwareMatch.NONE, LIST_AT, list))
+        }
         for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
             for (list in listOf(installed, StalkerwareList(), StalkerwareList(unpublished = true))) {
                 assertWarns("$match $list", true, compared(match, LIST_AT, list))

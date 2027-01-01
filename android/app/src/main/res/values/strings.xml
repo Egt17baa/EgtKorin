@@ -6,6 +6,7 @@
 
     <string name="shield_checking">Checking protection…</string>
     <string name="shield_partial">Partial protection</string>
+    <string name="shield_review">There is something to review in your apps</string>
     <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
     <string name="shield_protected">Protection on</string>
     <string name="shield_unavailable">Protection unavailable</string>
@@ -849,8 +850,10 @@
     <string name="apps_watch_child_parent">If you put it here to look after a child, EgtKorin is only showing you what the app can do.</string>
     <string name="apps_watch_capable_title">Has access that can also be used to monitor</string>
     <string name="apps_watch_capable_text">This app has this access: %1$s. Many legitimate apps need it. EgtKorin does not know what it is used for.</string>
+    <string name="apps_watch_capable_earlier">In an earlier scan, this app had access that can also be used to monitor. This time not everything could be read: something may have changed. Many legitimate apps need access like this. EgtKorin does not know what it is used for.</string>
     <string name="apps_watch_hidden_title">No icon, unverified source and sensitive access</string>
     <string name="apps_watch_hidden_text">This app has no icon in the app menu, EgtKorin could not check that it comes from a known store, and it has this access: %1$s. Some legitimate apps, such as company apps, are also like this. This does not prove that anyone is watching you.</string>
+    <string name="apps_watch_hidden_earlier">In an earlier scan, this app had no icon in the app menu, EgtKorin could not check that it came from a known store, and the app had sensitive access. This time not everything could be read: something may have changed. Some legitimate apps, such as company apps, are also like this. This does not prove that anyone is watching you.</string>
     <string name="apps_watch_listed_title">Matches a public list of spy apps (stalkerware)</string>
     <string name="apps_watch_listed_file">One of the files of this app is identical to a sample in a public list of spy apps (stalkerware).</string>
     <string name="apps_watch_listed_pair">This app has the same package name and the same certificate as an app in a public list of spy apps (stalkerware). No identical file was found: it may be another version.</string>

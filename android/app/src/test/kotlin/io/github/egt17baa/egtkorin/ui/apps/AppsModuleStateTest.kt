@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
 import io.github.egt17baa.egtkorin.apps.isTrusted
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.StalkerwareList
@@ -564,5 +565,33 @@ class AppsModuleStateTest {
             runCurrent()
             assertEquals(SpyListGap.LIST_INCOMPLETE, seen.last().spyListGap(now))
             assertTrue("home has its own rules", seen.last().protects)
+        }
+
+    @Test
+    fun an_app_worth_a_look_needs_review() =
+        runTest {
+            val trusted = listOf(trustOf(WATCHED))
+            val none = emptyList<TrustedAppEntity>()
+            val cases =
+                listOf(
+                    Triple(listedRow(), none, true),
+                    Triple(listedRow(StalkerwareMatch.PAIR), trusted, true),
+                    Triple(malwareRow().listed(), none, true),
+                    Triple(hiddenRow(), none, true),
+                    Triple(hiddenRow(), listOf(trustOf(WATCHED).copy(signingDigest = "bb22")), true),
+                    Triple(hiddenRow(), trusted, false),
+                    Triple(capableRow(), none, false),
+                    Triple(declaredRow(), none, false),
+                    Triple(scanRow(WATCHED, AppVerdict.HIGH), none, false),
+                    Triple(scanRow(WATCHED).copy(stalkerwareMatch = null), none, false),
+                )
+            val seen = follow()
+            for ((row, trust, needed) in cases) {
+                fake.trust.value = trust
+                fake.rows.value = listOf(scanRow("com.example.other"), row)
+                runCurrent()
+                assertEquals("$row", needed, seen.last().reviewNeeded)
+                assertFalse("module off", seen.last().copy(enabled = false).reviewNeeded)
+            }
         }
 }

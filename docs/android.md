@@ -824,6 +824,11 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   el escudo afirma no depende de los ajustes (`missing` ya cuenta las categorías apagadas), solo el reparto de
   «Parcial» entre «Desactivado por ti» y «Aún no disponible» usa los últimos ajustes leídos, y los módulos no salen
   activos. Los ajustes se vuelven a leer con espera creciente (1 s hasta 60 s).
+  Si el análisis encuentra una app que conviene mirar (`AppsModuleState.reviewNeeded`: coincide con la lista de apps
+  espía, o no tiene icono, su origen no se ha podido comprobar y tiene accesos delicados), Inicio puede decir «Hay algo
+  que conviene revisar en tus apps» y ofrecer «Ver las apps». Lo dice en lugar de «Protección activa» (`Shield.Review`,
+  con el dibujo de «Protección parcial») o como una línea más junto a otros estados del escudo. No dice qué app,
+  cuántas ni por qué, y no lleva el borde ámbar ni el salvavidas: otra persona puede estar viendo la pantalla.
 - **Barra inferior**: va debajo del contenido desplazable, no encima; así nada que se desplace hasta el borde
   (pruebas, TalkBack, teclado) queda tapado por la barra.
 - **Interruptor**: primero el consentimiento de VPN (`VpnService.prepare` con la API ActivityResult; si se niega,
@@ -2368,7 +2373,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Cada nivel tiene su título y su texto, los mismos en la ficha y en la lista. Lo que la app declara se dice con
     cualquier nivel, y si se declara de control parental su texto habla aparte al menor, a la persona adulta y a quien la
     puso. Los accesos que se nombran son los concedidos o activos, más la función de VPN, que el nivel también cuenta
-    (`accessNames`); si esta vez no se pudo leer ninguno, no hay esa frase.
+    (`accessNames`); si esta vez no se pudo leer ninguno, el texto habla del análisis anterior y no nombra ninguno.
   - Con un nivel, el riesgo sale debajo solo si es medio, alto o sin determinar: nunca «Riesgo bajo». Sin nivel, si no
     se sabe que no lo tiene (`PENDING`, `UNKNOWN`), eso ocupa el sitio de «Riesgo bajo»; en los demás casos se añade.
   - `HIDDEN_ACCESS` y `LISTED` llevan un borde de 2 dp y un salvavidas de un color fijo (`AuroraColors.watch`), que no
@@ -2426,10 +2431,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     otra, es antigua o no la hay, lo dice («No comparada con la lista de apps espía»; en la pestaña y en la lista, una
     vez), y también si esa lista salió incompleta o no se sabe. Nunca se añade a una coincidencia. La pestaña Apps cuenta
     las que coinciden, aunque sean de confianza o estén también en la de malware, y las que se declaran de supervisión;
-    un cero de coincidencias solo sale si se compararon todas.
+    un cero de coincidencias solo sale si se compararon todas, con el primer análisis hecho. Lo mismo con el cero de
+    malware conocido, que pide además que esa lista esté entera y no sea antigua; los ceros de «Riesgo alto» y «No se
+    pudieron analizar» piden el primer análisis hecho. De uno en adelante, la cuenta sale siempre.
   - Aviso de seguridad antes de desinstalar: su primera frase dice la coincidencia con la lista
-    (`apps_safety_first_listed`). Sale siempre salvo que se sepa que la app no está en la lista instalada, o que la
-    publicación nunca tuvo esa lista (`StalkerwareList.unpublished`; retirada, rechazada o sin saberlo no cuenta).
+    (`apps_safety_first_listed`). Sale siempre salvo que se sepa que la app no está en la lista instalada, que salió
+    entera, o que la publicación nunca tuvo esa lista (`StalkerwareList.unpublished`; retirada, rechazada o sin saberlo
+    no cuenta).
 - **Archivos y la lista de apps espía** (`StalkerwareFileAnswer`, `FileScanQueue.rematchListed`, `ListedFile`): el mismo
   comparador que las apps (`AppGraph.stalkerwareMatcher`), nunca otro.
   - Se buscan el hash del archivo y los de sus entradas al terminar de analizarlo, acabe como acabe, y sin el cerrojo del

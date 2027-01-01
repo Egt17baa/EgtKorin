@@ -278,8 +278,8 @@ class AppListScreenTest {
                 return rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
             }
             val notCompared = "Apps no comparadas con la lista de apps espía"
-            val incomplete = "La lista de apps espía instalada salió incompleta"
-            val notWhole = "No se pudo comprobar si la lista de apps espía instalada salió incompleta"
+            val incomplete = "La lista instalada de apps espía salió incompleta"
+            val notWhole = "No se pudo comprobar si la lista instalada de apps espía salió incompleta"
             assertEquals(listOf(0, 0, 0), listOf(notCompared, incomplete, notWhole).map(::said))
 
             rows.value = compared.map { it.copy(stalkerwareListAtUnix = LIST_AT - 1) }

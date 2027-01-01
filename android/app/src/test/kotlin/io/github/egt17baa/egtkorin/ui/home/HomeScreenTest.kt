@@ -21,7 +21,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -47,6 +49,7 @@ import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.apps.SpyStamp
+import io.github.egt17baa.egtkorin.ui.assertSaid
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
 import io.github.egt17baa.egtkorin.ui.textsInOrder
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -685,10 +688,66 @@ class HomeScreenTest {
         assertEquals("not zero: not compared", listOf(0, 1), listOf(listed, notCompared).map(::said))
         apps = compared.copy(spyList = StalkerwareList(), listed = 1)
         assertEquals(listOf(1, 1), listOf("$listed: 1", notCompared).map(::said))
+        for (first in FIRST_SCANS) {
+            val some = compared.copy(initialDone = false, paused = first.paused, fullRunning = first.fullRunning)
+            apps = some
+            assertEquals("$first: most not looked at", 0, said(listed))
+            apps = some.copy(listed = 1)
+            assertEquals("$first", 1, said("$listed: 1"))
+        }
         apps = compared.copy(spyList = null)
         assertEquals("not read yet", listOf(0, 0), listOf(listed, notCompared).map(::said))
         apps = compared.copy(spyList = StalkerwareList(LIST_AT, whole = ListWhole.INCOMPLETE))
-        assertEquals(1, said("La lista de apps espía instalada salió incompleta"))
+        assertEquals(1, said("La lista instalada de apps espía salió incompleta"))
+    }
+
+    /** A zero reads as «nothing there»: only once every app was looked at, and malware with the whole list of now. */
+    @Test
+    fun a_zero_is_said_only_of_apps_that_were_all_looked_at() {
+        val malware = "Coincidencias con malware conocido"
+        val high = "Riesgo alto"
+        val failed = "No se pudieron analizar"
+        val week = 8L * 24 * 3600
+        val done = PROTECTING.copy(rowListTimes = setOf(LIST_AT))
+        val now = LIST_AT * 1000
+        var shown by mutableStateOf(state(apps = done).copy(nowMs = now))
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        rule.onNodeWithText("Apps").performClick()
+
+        fun show(apps: AppsModuleState): List<String> {
+            shown = state(apps = apps).copy(nowMs = now)
+            rule.waitForIdle()
+            return rule.textsInOrder()
+        }
+
+        fun List<String>.said(text: String) = count { it == text }
+        val zeros = show(done)
+        for (count in listOf(malware, high, failed)) assertEquals(1, zeros.said("$count: 0"))
+
+        val first = FIRST_SCANS.map { it.copy(rowListTimes = setOf(LIST_AT)) }
+        val notCompared =
+            listOf(
+                done.copy(rowListTimes = emptySet()),
+                done.copy(hashListAt = null),
+                done.copy(rowListTimes = setOf(LIST_AT, LIST_AT - 1)),
+                done.copy(hashListWhole = ListWhole.INCOMPLETE),
+                done.copy(hashListWhole = ListWhole.NOT_KNOWN),
+                done.copy(hashListAt = LIST_AT - week, rowListTimes = setOf(LIST_AT - week)),
+                done.copy(hashListAt = LIST_AT + week, rowListTimes = setOf(LIST_AT + week)),
+            )
+        for (apps in first + notCompared) {
+            assertEquals("$apps", 0, show(apps).said("$malware: 0"))
+            assertEquals("$apps", 1, show(apps.copy(knownMalware = 1)).said("$malware: 1"))
+        }
+        for (apps in first) {
+            val none = show(apps)
+            val one = show(apps.copy(high = 1, failed = 1))
+            for (count in listOf(high, failed)) {
+                assertEquals("$apps", listOf(0, 1), listOf(none.said("$count: 0"), one.said("$count: 1")))
+            }
+        }
+        val some = show(done.copy(failed = 3))
+        assertEquals("said beside it", listOf(1, 1), listOf(some.said("$malware: 0"), some.said("$failed: 3")))
     }
 
     @Test
@@ -851,7 +910,123 @@ class HomeScreenTest {
         show(state().copy(files = files, filesJustEnabled = true))
         rule.onNodeWithText("¿Quieres hacer ahora un análisis completo?", substring = true).performScrollTo()
     }
+
+    private val review = "Hay algo que conviene revisar en tus apps"
+
+    /** Who looks over the shoulder learns nothing: no name, count or reason, and the way to the apps. */
+    @Test
+    fun something_to_review_is_said_without_details() {
+        val opened = mutableListOf<Route>()
+        val apps = PROTECTING.copy(toReview = true, listed = 2, high = 1, declared = 1)
+        show(state(apps = apps), HomeActions(onOpen = { opened += it }))
+        rule.assertSaid(1, review)
+        val shield = rule.onNodeWithContentDescription(review, substring = true).fetchSemanticsNode()
+        val said = shield.config[SemanticsProperties.ContentDescription].single()
+        val expected = listOf("Estado de la protección: $review.", str(R.string.lists_phishing_scope))
+        assertTrue(said, said.startsWith(expected.joinToString(" ")))
+        for (word in listOf("espía", "vigil", "Riesgo", "Coincid", "supervis", "Protección activa")) {
+            assertTrue(word, rule.textsInOrder().none { word in it })
+        }
+        rule.onNodeWithText("Ver las apps").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf<Route>(Route.Apps), opened)
+    }
+
+    /** The states of the shield that say something else first, by the title of each. */
+    private fun besideAnother(apps: AppsModuleState): Map<Int, HomeState> =
+        mapOf(
+            R.string.shield_partial to
+                state(FilterState.Active(setOf(FilterCategory.PHISHING)), all - FilterCategory.PHISHING, apps = apps),
+            R.string.shield_private_dns to state(bypass = StrictPrivateDns.YES, apps = apps),
+            R.string.shield_paused to state(FilterState.Paused(Settings.PAUSED_UNTIL_REENABLED), apps = apps),
+            R.string.shield_starting to state(FilterState.Starting, apps = apps),
+            R.string.filter_retrying to state(FilterState.Retrying, apps = apps),
+            R.string.filter_fallback to state(FilterState.Fallback, apps = apps),
+            R.string.filter_error to state(FilterState.Error("x"), apps = apps),
+            R.string.shield_unavailable to state(apps = apps).copy(engine = EngineStatus.Unavailable),
+            R.string.shield_off to state(FilterState.Off, apps = apps),
+        )
+
+    private fun shieldSaid(): String {
+        val shield = rule.onNodeWithContentDescription("Estado de la protección", substring = true)
+        return shield.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+    }
+
+    /** The last line, next to the button: the title keeps being that of the state, and is not because of the apps. */
+    @Test
+    fun beside_another_state_it_is_one_line_and_the_way_to_the_apps() {
+        val opened = mutableListOf<Route>()
+        val apps = PROTECTING.copy(toReview = true, listed = 2, high = 1, declared = 1)
+        var shown by mutableStateOf(state())
+        rule.setContent { AuroraTheme { HomeScreen(shown, actions = HomeActions(onOpen = { opened += it })) } }
+        for ((title, home) in besideAnother(apps)) {
+            // With the lines that are added to any state, too.
+            shown = home.copy(settingsFailed = true, operatorFallback = true)
+            rule.waitForIdle()
+            val case = str(title)
+            rule.onNodeWithText(case).assertExists()
+            rule.assertSaid(1, review)
+            val said = shieldSaid().removeSuffix(" Motor 0.1.0")
+            assertTrue(said, said.startsWith("Estado de la protección: $case.") && said.endsWith(review))
+            for (word in listOf("espía", "vigil", "Riesgo", "Coincid", "supervis")) {
+                assertTrue("$case: $word", rule.textsInOrder().none { word in it })
+            }
+            for (tag in listOf("watch-amber", "watch-lifebuoy")) {
+                rule.onAllNodesWithTag(tag, useUnmergedTree = true).assertCountEquals(0)
+            }
+            opened.clear()
+            rule
+                .onNodeWithText("Ver las apps")
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            assertEquals(case, listOf<Route>(Route.Apps), opened)
+        }
+    }
+
+    @Test
+    fun the_other_states_keep_their_own_words_and_button() {
+        val apps = PROTECTING.copy(toReview = true)
+        val cases =
+            mapOf(
+                state(apps = apps).copy(checking = true) to 0,
+                state(apps = apps).copy(filterFailed = true) to 0,
+                state(apps = apps).copy(files = FILES_PROTECTING.copy(threats = 1)) to 0,
+                state(apps = apps.copy(enabled = false)) to 0,
+                state(FilterState.Off, apps = apps.copy(enabled = false)) to 0,
+                state(apps = apps.copy(knownMalware = 1)) to 1,
+            ) + besideAnother(PROTECTING).values.associateWith { 0 }
+        var shown by mutableStateOf(state())
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        for ((home, buttons) in cases) {
+            shown = home
+            rule.waitForIdle()
+            rule.assertSaid(0, review)
+            val found = rule.onAllNodesWithText("Ver las apps").fetchSemanticsNodes().size
+            assertEquals("${home.shield}", buttons, found)
+        }
+    }
+
+    /** The mark starts in the list of apps: on home it would tell what it is about. */
+    @Test
+    fun home_never_shows_the_amber_or_the_lifebuoy() {
+        val hidden = PROTECTING.copy(toReview = true)
+        val cases = listOf(hidden, hidden.copy(listed = 1), hidden.copy(listed = 1, knownMalware = 1))
+        var apps by mutableStateOf(cases.first())
+        rule.setContent { AuroraTheme { HomeScreen(state(apps = apps)) } }
+        for (case in cases) {
+            apps = case
+            rule.waitForIdle()
+            rule.assertSaid(if (case.knownMalware == 0) 1 else 0, review)
+            for (tag in listOf("watch-amber", "watch-lifebuoy")) {
+                rule.onAllNodesWithTag(tag, useUnmergedTree = true).assertCountEquals(0)
+            }
+        }
+    }
 }
+
+/** The first scan not begun, running and paused. */
+private val FIRST_SCANS =
+    PROTECTING.copy(initialDone = false).let { listOf(it, it.copy(fullRunning = true), it.copy(paused = true)) }
 
 private const val NOTIFICATIONS_HINT =
     "Las notificaciones no están permitidas. EgtKorin no puede avisarte al momento; " +

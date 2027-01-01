@@ -135,6 +135,14 @@ sealed interface Shield {
     ) : Shield
 
     /**
+     * All that [Protected] needs, but some app should be looked at ([AppsModuleState.reviewNeeded]): it says only that,
+     * since somebody else may be seeing the screen. [noList] as in [Protected].
+     */
+    data class Review(
+        val noList: Set<FilterCategory> = emptySet(),
+    ) : Shield
+
+    /**
      * Something on the phone matches the known-malware list: [apps] installed apps (counted only with the app scanner
      * on) and [files] files with a path still in place (counted only with the file module on; what is in the
      * quarantine is not). Shown whatever the filter does, below only [Checking] and [Unknown].
@@ -276,6 +284,21 @@ data class HomeState(
     private val pending: Boolean
         get() = files.settingPending || !listsRead || apps.listPending || files.listPending
 
+    /**
+     * The shield says something else first, and that some app should be looked at is one more line, with the way to the
+     * apps: it is about them, not about the filter. No `else`: a new shield is decided here.
+     */
+    val reviewBeside: Boolean
+        get() =
+            apps.reviewNeeded &&
+                when (shield) {
+                    is Shield.Partial, Shield.PrivateDns, is Shield.Paused, Shield.Starting, Shield.Retrying,
+                    Shield.Fallback, is Shield.Error, Shield.Unavailable, Shield.Off,
+                    -> true
+
+                    Shield.Checking, Shield.Unknown, is Shield.Threat, is Shield.Protected, is Shield.Review -> false
+                }
+
     val shield: Shield
         get() =
             when {
@@ -328,7 +351,7 @@ data class HomeState(
             }
 
             dangerous.isEmpty() && gap == null && filesGap == null && lists == null && whole -> {
-                Shield.Protected(noList)
+                if (apps.reviewNeeded) Shield.Review(noList) else Shield.Protected(noList)
             }
 
             else -> {

@@ -6,6 +6,7 @@
 
     <string name="shield_checking">Comprobando la protección…</string>
     <string name="shield_partial">Protección parcial</string>
+    <string name="shield_review">Hay algo que conviene revisar en tus apps</string>
     <!-- Only while the DNS filter runs with phishing and malware on and no private DNS bypass (Shield.Protected). -->
     <string name="shield_protected">Protección activa</string>
     <string name="shield_unavailable">Protección no disponible</string>
@@ -859,8 +860,10 @@
     <string name="apps_watch_child_parent">Si la pusiste tú para cuidar de un menor, EgtKorin solo te muestra lo que la app puede hacer.</string>
     <string name="apps_watch_capable_title">Tiene accesos que también permiten vigilar</string>
     <string name="apps_watch_capable_text">Esta app tiene estos accesos: %1$s. Muchas apps legítimas los necesitan. EgtKorin no sabe para qué los usa.</string>
+    <string name="apps_watch_capable_earlier">En un análisis anterior, esta app tenía accesos que también permiten vigilar. Esta vez no se ha podido leer todo: puede que algo haya cambiado. Muchas apps legítimas necesitan accesos así. EgtKorin no sabe para qué los usa.</string>
     <string name="apps_watch_hidden_title">Sin icono, origen sin comprobar y con accesos delicados</string>
     <string name="apps_watch_hidden_text">Esta app no tiene icono en el menú de apps, EgtKorin no ha podido comprobar que venga de una tienda conocida y tiene estos accesos: %1$s. Algunas apps legítimas, como las de empresa, también son así. Esto no demuestra que alguien te vigile.</string>
+    <string name="apps_watch_hidden_earlier">En un análisis anterior, esta app no tenía icono en el menú de apps, EgtKorin no pudo comprobar que viniera de una tienda conocida y la app tenía accesos delicados. Esta vez no se ha podido leer todo: puede que algo haya cambiado. Algunas apps legítimas, como las de empresa, también son así. Esto no demuestra que alguien te vigile.</string>
     <string name="apps_watch_listed_title">Coincide con una lista pública de apps espía</string>
     <string name="apps_watch_listed_file">Uno de los archivos de esta app es idéntico a una muestra de una lista pública de apps espía (stalkerware).</string>
     <string name="apps_watch_listed_pair">Esta app tiene el mismo nombre de paquete y el mismo certificado que una app de una lista pública de apps espía (stalkerware). No se ha encontrado un archivo idéntico: puede ser otra versión.</string>
@@ -881,8 +884,8 @@
     <string name="apps_watch_other_phone">Si crees que alguien te vigila, busca ayuda desde un móvil u ordenador que esa persona no haya podido tocar. Lo que hagas en este puede verse.</string>
     <string name="apps_watch_not_compared">No comparada con la lista de apps espía</string>
     <string name="apps_watch_some_not_compared">Apps no comparadas con la lista de apps espía</string>
-    <string name="apps_watch_list_incomplete">La lista de apps espía instalada salió incompleta: puede no reconocer algo que otra versión sí reconocería.</string>
-    <string name="apps_watch_list_not_known">No se pudo comprobar si la lista de apps espía instalada salió incompleta.</string>
+    <string name="apps_watch_list_incomplete">La lista instalada de apps espía salió incompleta: puede no reconocer algo que otra versión sí reconocería.</string>
+    <string name="apps_watch_list_not_known">No se pudo comprobar si la lista instalada de apps espía salió incompleta.</string>
     <string name="apps_count_listed">Apps que coinciden con una lista pública de apps espía: %1$d</string>
     <string name="apps_count_declared">Apps que se declaran de supervisión: %1$d</string>
     <string name="apps_trusted_since">Marcada como de confianza el %1$s</string>

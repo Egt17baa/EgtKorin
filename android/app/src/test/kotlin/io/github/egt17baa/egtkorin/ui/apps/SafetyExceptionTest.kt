@@ -321,7 +321,7 @@ class SafetyExceptionTest {
             mapOf(
                 "none, and nothing known of it" to flowOf(StalkerwareList()),
                 "unreadable" to flow<StalkerwareList> { throw IOException("lists") },
-                "installed, and the app not compared" to flowOf(StalkerwareList(LIST_AT)),
+                "installed, and the app not compared" to flowOf(StalkerwareList(LIST_AT, whole = ListWhole.WHOLE)),
             )
         for ((case, list) in cases) {
             stalkerware = list

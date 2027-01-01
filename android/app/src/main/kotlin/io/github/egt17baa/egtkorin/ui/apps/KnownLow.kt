@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.lists.Compared
+import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.comparedWith
 
 /**
@@ -69,8 +70,8 @@ private fun noLevel(row: AppScanResultEntity): Boolean =
     }
 
 /**
- * The app of [row] is known not to be in the stalkerware list: compared with the one installed, which is not old. Only
- * if no publication ever had one is there nothing to compare with.
+ * The app of [row] is known not to be in the stalkerware list: compared with the one installed, which came out
+ * whole and is not old. Only if no publication ever had one is there nothing to compare with.
  */
 private fun notListed(
     row: AppScanResultEntity,
@@ -81,7 +82,8 @@ private fun notListed(
     return if (list.listAt == null) {
         list.unpublished
     } else {
-        comparedWith(matched, row.stalkerwareListAtUnix, list.listAt, state.nowMs) == Compared.NONE
+        val compared = comparedWith(matched, row.stalkerwareListAtUnix, list.listAt, state.nowMs)
+        compared == Compared.NONE && list.whole == ListWhole.WHOLE
     }
 }
 

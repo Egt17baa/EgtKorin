@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
@@ -184,22 +185,33 @@ fun AppsModuleCard(
     }
 }
 
+/** The rows were compared with the malware list of now, whole and not old. */
+private fun malwareCompared(
+    apps: AppsModuleState,
+    nowMs: Long,
+): Boolean = apps.rowListTimes.isNotEmpty() && apps.listGap == null && !ListsAge.isOldList(apps.hashListAt, nowMs)
+
 @Composable
 private fun Counts(
     apps: AppsModuleState,
     nowMs: Long,
 ) {
     val gap = apps.spyListGap(nowMs)
-    // None found says something only of apps that were all compared; one found is always said.
-    val compared = apps.spyList != null && apps.spyStamps.isNotEmpty() && gap != SpyListGap.NOT_COMPARED
+    val done = apps.initialDone
+    val listed = done && apps.spyList != null && apps.spyStamps.isNotEmpty() && gap != SpyListGap.NOT_COMPARED
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val style = MaterialTheme.typography.bodyMedium
-    Text(stringResource(R.string.apps_count_known_malware, apps.knownMalware), color = text, style = style)
-    if (apps.listed > 0 || compared) {
-        Text(stringResource(R.string.apps_count_listed, apps.listed), color = text, style = style)
+    // None found says something only of apps that were all looked at; one found is always said.
+    val counts =
+        listOf(
+            Triple(R.string.apps_count_known_malware, apps.knownMalware, done && malwareCompared(apps, nowMs)),
+            Triple(R.string.apps_count_listed, apps.listed, listed),
+            Triple(R.string.apps_count_high, apps.high, done),
+            Triple(R.string.apps_count_failed, apps.failed, done),
+        )
+    for ((label, count, zeroSaid) in counts) {
+        if (count > 0 || zeroSaid) Text(stringResource(label, count), color = text, style = style)
     }
-    Text(stringResource(R.string.apps_count_high, apps.high), color = text, style = style)
-    Text(stringResource(R.string.apps_count_failed, apps.failed), color = text, style = style)
     if (apps.declared > 0) {
         Text(stringResource(R.string.apps_count_declared, apps.declared), color = text, style = style)
     }

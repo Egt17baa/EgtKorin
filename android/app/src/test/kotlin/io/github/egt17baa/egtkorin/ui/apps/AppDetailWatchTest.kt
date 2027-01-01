@@ -411,7 +411,7 @@ class AppDetailWatchTest {
                 "tocar. Lo que hagas en este puede verse."
         const val NOT_COMPARED = "No comparada con la lista de apps espía"
         const val OLD_LISTS = "7 días"
-        const val INCOMPLETE = "La lista de apps espía instalada salió incompleta"
-        const val NOT_WHOLE = "No se pudo comprobar si la lista de apps espía instalada salió incompleta"
+        const val INCOMPLETE = "La lista instalada de apps espía salió incompleta"
+        const val NOT_WHOLE = "No se pudo comprobar si la lista instalada de apps espía salió incompleta"
     }
 }

@@ -18,6 +18,7 @@ import io.github.egt17baa.egtkorin.ui.files.filesGapText
 import io.github.egt17baa.egtkorin.ui.files.fullIncompleteTexts
 
 /** The shield's title. */
+@Suppress("CyclomaticComplexMethod") // One flat line per state.
 internal fun shieldTitle(shield: Shield): Int =
     when (shield) {
         Shield.Checking -> R.string.shield_checking
@@ -26,6 +27,7 @@ internal fun shieldTitle(shield: Shield): Int =
         Shield.Off -> R.string.shield_off
         Shield.Starting -> R.string.shield_starting
         is Shield.Protected -> R.string.shield_protected
+        is Shield.Review -> R.string.shield_review
         is Shield.Threat -> threatTitle(shield)
         is Shield.Partial -> R.string.shield_partial
         Shield.PrivateDns -> R.string.shield_private_dns
@@ -36,10 +38,10 @@ internal fun shieldTitle(shield: Shield): Int =
     }
 
 /**
- * The reasons under the title: why the phone is (not) protected and what to do. On a filtering shield ([Shield.Protected]
- * or [Shield.Partial], and [Shield.Threat] while the filter is on: FP-7 fix round 1, m-1) it always adds, after them,
- * the line «Sin lista disponible: …» for each category the installed manifest names no list for (FP-7, Q4) and the
- * scope of the phishing list ([R.string.lists_phishing_scope]).
+ * The reasons under the title: why the phone is (not) protected and what to do. On a filtering shield
+ * ([Shield.Protected], [Shield.Review] or [Shield.Partial], and [Shield.Threat] while the filter is on: FP-7 fix
+ * round 1, m-1) it always adds, after them, the line «Sin lista disponible: …» for each category the installed
+ * manifest names no list for (FP-7, Q4) and the scope of the phishing list ([R.string.lists_phishing_scope]).
  */
 @Composable
 internal fun shieldDetails(state: HomeState): List<String> {
@@ -47,6 +49,11 @@ internal fun shieldDetails(state: HomeState): List<String> {
         when (val shield = state.shield) {
             is Shield.Protected -> {
                 listOf(stringResource(R.string.shield_detail_protected)) + scopeDetails(shield.noList)
+            }
+
+            // Nothing of why: the title says that there is something to look at, and the apps say the rest.
+            is Shield.Review -> {
+                scopeDetails(shield.noList)
             }
 
             is Shield.Partial -> {
@@ -73,7 +80,9 @@ internal fun shieldDetails(state: HomeState): List<String> {
     val operator = if (running && state.operatorFallback) stringResource(R.string.operator_fallback) else null
     val checking = state.shield == Shield.Checking
     val settings = if (state.settingsUnreadable && !checking) stringResource(R.string.settings_failed) else null
-    return main + listOfNotNull(operator, settings)
+    // The last one, next to its button: it is about the apps, never the reason of the shield.
+    val review = if (state.reviewBeside) stringResource(R.string.shield_review) else null
+    return main + listOfNotNull(operator, settings, review)
 }
 
 private fun simpleDetail(shield: Shield): Int =

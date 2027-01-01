@@ -37,8 +37,8 @@ fun watchText(
     val lines =
         when (level) {
             WatchLevel.DECLARED -> listOf(declares) + declaredEnd(row.monitoringMark).map(res::getString)
-            WatchLevel.CAPABLE -> listOf(withAccesses(res, R.string.apps_watch_capable_text, row), declares)
-            WatchLevel.HIDDEN_ACCESS -> listOf(withAccesses(res, R.string.apps_watch_hidden_text, row), declares)
+            WatchLevel.CAPABLE -> listOf(capableLine(res, row), declares)
+            WatchLevel.HIDDEN_ACCESS -> listOf(hiddenLine(res, row), declares)
             WatchLevel.LISTED -> listedLines(res, row, sources) + declares
         }
     return WatchText(title, lines.filterNotNull())
@@ -111,14 +111,28 @@ private fun declaredEnd(mark: MonitoringMark?): List<Int> =
         listOf(R.string.apps_watch_ask_advice)
     }
 
-/** [text] with the accesses of [row]; null when none could be read this time: the level stays, with no list. */
+private fun capableLine(
+    res: Resources,
+    row: AppScanResultEntity,
+): String = withAccesses(res, row, R.string.apps_watch_capable_text, R.string.apps_watch_capable_earlier)
+
+private fun hiddenLine(
+    res: Resources,
+    row: AppScanResultEntity,
+): String = withAccesses(res, row, R.string.apps_watch_hidden_text, R.string.apps_watch_hidden_earlier)
+
+/**
+ * [text] with the accesses of [row]. With none read this time the level is one kept from before: then [earlier], which
+ * says so and names none.
+ */
 private fun withAccesses(
     res: Resources,
-    text: Int,
     row: AppScanResultEntity,
-): String? {
+    text: Int,
+    earlier: Int,
+): String {
     val names = accessNames(res, row.reasons)
-    return if (names.isEmpty()) null else res.getString(text, joinedSources(res, names))
+    return if (names.isEmpty()) res.getString(earlier) else res.getString(text, joinedSources(res, names))
 }
 
 private fun listedLines(
