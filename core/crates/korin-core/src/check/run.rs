@@ -59,7 +59,7 @@
 //!   character boundary; at most [`CheckLimits::signals_per_item`] signals per item, the «Danger»
 //!   ones first. The level is decided before any cut.
 //! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
-//!   level of every item's signals, the QR's signals and every issue (the report's and the
+//!   level of every item's signals, the text's own ones, the QR's signals and every issue (the report's and the
 //!   items'). [`CheckReport::complete`] is «every address is written plainly»
 //!   (`check::gate`), «no listed name is in view that no card names» (`check::net`) and «no doubt was ever noted» (`check::doubts`): more items
 //!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
@@ -76,6 +76,7 @@ use std::time::Instant;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use super::calls::premium_calls;
 use super::clean::{CleanOutcome, clean_url};
 use super::clock::Clock;
 use super::doubts::Doubts;
@@ -88,7 +89,7 @@ use super::gate::{Complete, Gate};
 use super::inside::Inside;
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
-use super::message::{MessageContext, context_of, message_analyzers};
+use super::message::{MessageContext, context_of, mask, message_analyzers};
 use super::net::{Lists, Net, Texts};
 use super::qr::{Hidden, QrError, QrKind, classify_with};
 use super::signals::{
@@ -126,6 +127,9 @@ pub struct CheckReport {
     pub more: usize,
     /// The QR code's content, for [`check_qr`] only.
     pub qr: Option<QrReport>,
+    /// The signals of the text itself, not of an item, for [`check_text`] only: a premium-rate number that it asks to
+    /// call (`check::calls`). At most [`CheckLimits::signals_per_item`].
+    pub signals: Vec<Signal>,
     /// The items, in text order; then the other readings that say something, and the addresses written
     /// inside the links.
     pub items: Vec<ItemReport>,
@@ -192,7 +196,7 @@ pub fn check_text(
             Vec::new(),
             &[],
             0,
-            None,
+            Own::default(),
             read,
             Doubts::default(),
             lists.notes(),
@@ -208,6 +212,13 @@ pub fn check_text(
     };
     scan.look_inside(text, false, lists.psl(), limits, &mut clock);
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
+    // Past the deadline the report is not complete, and nothing more is read.
+    let signals = if clock.is_late() {
+        Vec::new()
+    } else {
+        premium_calls(&mask(text, &scan.spans), limits.signals_per_item)
+    };
+    let own = Own { signals, qr: None };
     let received = Received {
         texts: Texts {
             read: vec![text],
@@ -218,7 +229,7 @@ pub fn check_text(
         declared: Vec::new(),
         linked: Vec::new(),
     };
-    run(lists, received, scan, clock, limits, msg.as_ref(), None)
+    run(lists, received, scan, clock, limits, msg.as_ref(), own)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -265,7 +276,20 @@ pub fn check_qr(
         linked: linked_addresses(payload),
     };
     // No message analyzer runs.
-    Ok(run(lists, received, scan, clock, limits, None, Some(qr)))
+    let own = Own {
+        signals: Vec::new(),
+        qr: Some(qr),
+    };
+    Ok(run(lists, received, scan, clock, limits, None, own))
+}
+
+/// What the whole text or code says, and none of its items.
+#[derive(Default)]
+struct Own {
+    /// The signals of a text.
+    signals: Vec<Signal>,
+    /// The content of a QR code.
+    qr: Option<QrReport>,
 }
 
 /// What a check received.
@@ -283,7 +307,7 @@ struct Received<'a> {
 }
 
 /// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
-/// analyzers, and `qr` the content of a QR code.
+/// analyzers, and `own` what it says itself.
 fn run(
     lists: &CheckLists,
     received: Received,
@@ -291,7 +315,7 @@ fn run(
     mut clock: Clock,
     limits: &CheckLimits,
     msg: Option<&MessageContext>,
-    qr: Option<QrReport>,
+    own: Own,
 ) -> CheckReport {
     let mut doubts = scan.doubts;
     let (mut extracted, mut asked, mut unread) = (scan.extracted, scan.asked, scan.unread);
@@ -499,7 +523,7 @@ fn run(
         }
     }
     let (more, read) = (extracted.more, (&scan.gate, &net));
-    assemble(items, &signals, more, qr, read, doubts, lists.notes())
+    assemble(items, &signals, more, own, read, doubts, lists.notes())
 }
 
 /// Addresses inside one link that have a card, at most.
@@ -757,12 +781,12 @@ fn assemble(
     items: Vec<ItemReport>,
     signals: &[Signal],
     more: usize,
-    qr: Option<QrReport>,
+    Own { signals: own, qr }: Own,
     (gate, net): (&Gate, &Net),
     mut doubts: Doubts,
     notes: Vec<&'static str>,
 ) -> CheckReport {
-    let mut all_signals = signals.to_vec();
+    let mut all_signals = [signals, &own].concat();
     if let Some(qr) = &qr {
         all_signals.extend(qr.signals.iter().cloned());
     }
@@ -776,6 +800,7 @@ fn assemble(
         issues,
         more,
         qr,
+        signals: own,
         items,
         notes,
     }
@@ -935,6 +960,7 @@ struct ReportJson<'a> {
     issues: Vec<&'static str>,
     more: usize,
     qr: Option<QrJson<'a>>,
+    signals: Vec<SignalJson<'a>>,
     items: &'a [&'a ItemJson<'a>],
     notes: &'a [&'static str],
 }
@@ -1038,6 +1064,7 @@ struct Parts<'a> {
     issues: &'a [IssueCode],
     more: usize,
     qr: Option<&'a QrReport>,
+    signals: &'a [Signal],
     items: &'a [&'a ItemJson<'a>],
     notes: &'a [&'static str],
 }
@@ -1056,6 +1083,7 @@ impl Parts<'_> {
                 signals: signals_json(&q.signals),
                 redacted: q.redacted,
             }),
+            signals: signals_json(self.signals),
             items: self.items,
             notes: self.notes,
         };
@@ -1065,7 +1093,7 @@ impl Parts<'_> {
         serde_json::to_string(&report).unwrap_or_else(|_| {
             let notes = serde_json::to_string(self.notes).unwrap_or_else(|_| "[]".to_string());
             format!(
-                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"items":[],"notes":{notes}}}"#,
+                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"signals":[],"items":[],"notes":{notes}}}"#,
                 self.more.saturating_add(self.items.len())
             )
         })
@@ -1100,6 +1128,7 @@ impl CheckReport {
             issues: &self.issues,
             more: self.more,
             qr: self.qr.as_ref(),
+            signals: &self.signals,
             items: &all,
             notes: &self.notes,
         }
@@ -1126,6 +1155,7 @@ impl CheckReport {
                 issues: &issues,
                 more: self.more.saturating_add(items.len() - subset.len()),
                 qr: self.qr.as_ref(),
+                signals: &self.signals,
                 items: &subset,
                 notes: &self.notes,
             }

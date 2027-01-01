@@ -604,3 +604,46 @@ fn the_list_has_enough_shapes_and_only_made_up_names() {
         assert!(classes.get(class).is_some_and(|n| *n >= 3), "{class}");
     }
 }
+
+// --- messages that ask to call a premium-rate number -------------------------------------------------
+
+/// Made-up messages: `ordinary`, with orders, references, amounts, accounts and other telephones, and `scam`, which ask
+/// to call or to write to a premium-rate number.
+#[test]
+fn only_a_request_to_call_a_premium_number_is_a_signal() {
+    let lists = corpus_lists();
+    let rows = tsv("premium_calls.tsv", &["id", "class", "text"]);
+    let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    for row in &rows {
+        *classes.entry(row[1].as_str()).or_default() += 1;
+        let report = check(&row[2], &lists);
+        let says: Vec<&str> = report.signals.iter().map(|s| s.code.code()).collect();
+        let is_right = match row[1].as_str() {
+            "scam" => says == ["qr_premium_number"] && report.level == Level::Caution,
+            _ => says.is_empty() && report.level != Level::Caution,
+        };
+        if !is_right {
+            wrong.push(format!(
+                "{}\t{says:?} {:?}\t{}",
+                row[0], report.level, row[2]
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(classes.len(), 2, "{classes:?}");
+    assert!(
+        classes["ordinary"] >= 40 && classes["scam"] >= 15,
+        "{classes:?}"
+    );
+    // Nor is there any in the other messages.
+    let others = legit().into_iter().map(|row| row[2].clone());
+    for text in others.chain(nested().into_iter().map(|row| row[2].clone())) {
+        assert!(check(&text, &lists).signals.is_empty(), "{text}");
+    }
+}

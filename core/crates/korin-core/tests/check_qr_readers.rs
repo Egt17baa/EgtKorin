@@ -722,7 +722,7 @@ fn the_report_of_a_part_of_the_form() {
     let lists = lists();
     let json = |start: &str, kind: &str, fields: &str| {
         format!(
-            "{{\"version\":1,{start},\"more\":0,\"qr\":{{\"kind\":\"{kind}\",\"fields\":{{{fields}}},\"signals\":[],\"redacted\":false}},\"items\":[],\"notes\":[]}}"
+            "{{\"version\":1,{start},\"more\":0,\"qr\":{{\"kind\":\"{kind}\",\"fields\":{{{fields}}},\"signals\":[],\"redacted\":false}},\"signals\":[],\"items\":[],\"notes\":[]}}"
         )
     };
     let bad = "\"level\":\"unchecked\",\"complete\":false,\"issues\":[\"unparsable\"]";
@@ -868,7 +868,7 @@ fn the_report_of_a_part_of_an_address() {
         assert_eq!(
             qr(&lists, &text).to_json(),
             format!(
-                "{{\"version\":1,{start},\"more\":0,\"qr\":{{{code}}},\"items\":[{items}],\"notes\":[]}}"
+                "{{\"version\":1,{start},\"more\":0,\"qr\":{{{code}}},\"signals\":[],\"items\":[{items}],\"notes\":[]}}"
             ),
             "{text:?}"
         );

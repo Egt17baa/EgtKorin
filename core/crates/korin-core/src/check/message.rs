@@ -189,7 +189,7 @@ fn is_all_caps(s: &str) -> bool {
 /// combining accents; it ends after its last letter, digit or accent (an invisible character
 /// after it is not part of it), and at a hangul filler ([`is_hangul_filler`]), which shows as
 /// blank and separates words like a space.
-fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+pub(crate) fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || {
         let (first, mut end) = loop {
@@ -387,7 +387,7 @@ fn is_line_blank(c: char) -> bool {
 /// lowercase letter («Su envío\nestá retenido»; a blank line always ends). `i` is
 /// the byte index of `c` in `s`. The look around a line break stops at the next one, so the whole
 /// text is read a bounded number of times.
-fn ends_sentence(s: &str, i: usize, c: char) -> bool {
+pub(crate) fn ends_sentence(s: &str, i: usize, c: char) -> bool {
     match c {
         '.' => {
             let digit = |j: Option<usize>| {
@@ -841,7 +841,7 @@ fn official_sender(text: &str, official: &[Found]) -> Vec<usize> {
 }
 
 /// `text` with each span replaced by as many spaces (byte offsets kept).
-fn mask(text: &str, spans: &[ItemSpan]) -> String {
+pub(crate) fn mask(text: &str, spans: &[ItemSpan]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for span in spans {

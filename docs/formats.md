@@ -886,7 +886,7 @@ La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
 | `long_host` | `caution` | una dirección muy larga |
 | `qr_wifi_open` | `caution` | QR: una red wifi abierta (Tarea 9) |
 | `qr_wifi_weak` | `caution` | QR: una red wifi con WEP (Tarea 9) |
-| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9) |
+| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9); un texto que pide llamar o escribir a uno (§ Informe, `signals`) |
 | `brand_named_elsewhere` | `caution` | el mensaje nombra una marca y el enlace no va a su web oficial (Tarea 10b) |
 | `brand_in_path` | `caution` | la ruta de un acortador o alojamiento es el nombre de una marca o se escribe como él (Tarea 10b) |
 | `asks_action` | `caution` | el mensaje pide una de cuatro cosas (tarjeta sanitaria, paquete, cuenta, dinero) y el enlace no va a la web oficial de una marca que nombra (Tarea 10b) |
@@ -1328,7 +1328,7 @@ turno tiene la misma cota, aparte): una comprobación que la persona dejó a med
 
 ```json
 {"version":1,"level":"danger","complete":false,"issues":[],"more":0,"qr":null,
- "items":[{"text":"https://login.phish.test/x","source":"link","level":"danger",
+ "signals":[],"items":[{"text":"https://login.phish.test/x","source":"link","level":"danger",
    "host":"login.phish.test","host_unicode":"login.phish.test","registrable":"phish.test",
    "signals":[{"code":"list_phishing","severity":"danger","part":"login.phish.test"}],
    "issues":["list_missing:malware"],"allowed_by_user":false,
@@ -1340,11 +1340,12 @@ Siempre estas claves, en este orden, y ninguna más:
 | Clave | Valor |
 |---|---|
 | `version` | `1` |
-| `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
+| `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento, del propio texto y del QR, y todos los problemas |
 | `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, salvo que otra del texto ya sea `danger` por ese mismo nombre, por uno del que es subdominio o por un subdominio suyo (con la de `phish.test` no sale la de `otra.phish.test`: el nivel es el mismo y `more` lo cuenta); si no está, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
+| `signals` | las señales del propio texto, que no son de ningún elemento, con la forma de las de un elemento; `[]` si no hay ninguna, y siempre en un QR, que tiene las suyas en `qr`. Hoy solo `qr_premium_number`. A lo sumo 32 |
 | `items` | los elementos, en el orden del texto; tras ellos, y sin un orden fijo entre unos y otros, las otras lecturas que dicen algo, las direcciones escritas dentro de los enlaces y los nombres de una lista de peligro que pasan del límite, salvo los que dice `more` |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
 
@@ -1360,6 +1361,16 @@ Siempre estas claves, en este orden, y ninguna más:
   regla de la marca y no puede separarse de ella (revisión de la Tarea 22, C-1). La contraseña de un
   wifi nunca está en el informe. `version` sigue en `1` con esta clave obligatoria: el motor y la app se
   compilan juntos y la app no lee informes de otra compilación.
+- **`signals`** (`check::calls`): un `qr_premium_number` por cada número de tarificación adicional al que el texto pide
+  llamar o escribir, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
+  lleva (`+34806123456`). Con una, el nivel es como poco `caution`, también sin ningún elemento.
+  - **El número** tiene nueve cifras y empieza por 803, 806, 807 o 905, con `+34` o `0034` delante o sin él, y con
+    blancos, guiones, puntos o paréntesis entre sus cifras. No lo es pegado a una letra o a otro signo de una
+    referencia, ni como parte de un número más largo, de un importe o de un enlace.
+  - **En la misma frase** hay una palabra de llamar o de escribir, de una lista cerrada en español. Las que también dicen
+    otra cosa (`marca`, `envía`) solo cuentan si el número es el destino (`al 806…`).
+  - Un número que el texto da como pedido, cuenta, código u otra referencia no cuenta, salvo que sea el destino.
+  - La clave es obligatoria y `version` sigue en `1`, como con `qr.redacted`.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
   problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);

@@ -34,6 +34,7 @@
 //! - [`url`]: the bounded, WHATWG-style URL and host parser ([`parse_url`], [`parse_host`]).
 //! - [`verdict`]: the level aggregator ([`Level`], [`level_of`]).
 
+mod calls;
 pub mod clean;
 mod clock;
 pub mod confusables;

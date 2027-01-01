@@ -1731,7 +1731,7 @@ fn normalize_number(raw: &str) -> Option<String> {
 /// Whether a normalized number is a Spanish premium-rate one of [`PREMIUM_RANGES`]: with `+34`,
 /// `0034` or no international prefix, and the exact length of its range. A number with another
 /// international prefix is not Spanish.
-fn is_premium(number: &str) -> bool {
+pub(crate) fn is_premium(number: &str) -> bool {
     let national = if let Some(n) = number.strip_prefix("+34") {
         n
     } else if let Some(n) = number.strip_prefix("0034") {
