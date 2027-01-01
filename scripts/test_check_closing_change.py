@@ -53,10 +53,10 @@ class Closing(unittest.TestCase):
             code = ccc.main(["--repo", str(self.dir), "--base", base or self.base, "--head", "HEAD"])
         return code, out.getvalue()
 
-    def date(self, name, day="2027-02-01"):
+    def date(self, name, day="2027-02-01", languages=2):
         text = (self.dir / name).read_text(encoding="utf-8")
         for pattern, line in ((ccc.STATUS[0], "*Versión de %s. Se aplica desde la versión 1.0.0.*" % day),
-                              (ccc.STATUS[1], "*Version of %s. It applies from version 1.0.0.*" % day)):
+                              (ccc.STATUS[1], "*Version of %s. It applies from version 1.0.0.*" % day))[:languages]:
             text, n = pattern.subn(lambda _: line, text)
             self.assertEqual(n, 1, (name, line))
         (self.dir / name).write_text(text, encoding="utf-8")
@@ -98,8 +98,7 @@ class Closing(unittest.TestCase):
             "a condition opened again": (lambda: self.reopened(), GATE),
             "one closed without its evidence": (lambda: self.edit(GATE, ("closed = false", "closed = true")), GATE),
             "a legal text, beyond its date": (lambda: (self.date(POLICY), self.edit(POLICY, ("**1. En pocas palabras.**", "**1.**"))), POLICY),
-            "one language dated": (lambda: self.edit(POLICY, ("*Borrador. Todavía no está en vigor ni se aplica a ninguna versión publicada. "
-                                                              "Llevará su fecha y su versión cuando se publique.*", "*Versión de 2027-02-01. Ya.*")), POLICY),
+            "one language dated": (lambda: self.date(POLICY, languages=1), POLICY),
             "two dates": (lambda: (self.date(POLICY), self.edit(POLICY, ("*Version of 2027-02-01", "*Version of 2027-02-02"))), POLICY),
             "a date that is not one": (lambda: self.date(POLICY, "2027-02-31"), POLICY),
             "a comment of the snapshot's lock": (lambda: self.edit(LOCK, ("# Floor", "# No floor")), LOCK),
