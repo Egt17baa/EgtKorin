@@ -491,8 +491,9 @@ class AppWatchEndToEndTest {
 
     /**
      * Home with something to review: the first app has no icon, came from no store and has its accessibility service
-     * on. The tool of this test, which is one for accessibility, reads the sentence and its button takes it to the
-     * apps; the image that Android keeps for the recents shows nothing of it, and the other app's, its own.
+     * and its notification listener on. The tool of this test, which is one for accessibility, reads the sentence and
+     * its button takes it to the apps; the image that Android keeps for the recents shows nothing of it, and the other
+     * app's, its own.
      */
     @Test
     fun home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents() {
@@ -542,7 +543,7 @@ class AppWatchEndToEndTest {
         passed("home, apps, details, assistant and back to the details${ui.note()}")
     }
 
-    /** The first app, read by the app's own scanner with its accessibility service on: one to review. */
+    /** The first app, read by the app's own scanner with its service and its listener on: one to review. */
     private fun reviewNeeded() {
         val before = runBlocking { graph.settings.settings.first() }
         toRelease += {
@@ -552,7 +553,10 @@ class AppWatchEndToEndTest {
             }
         }
         choices.switchOnAccessibility(component(WATCH, "WatchAccessibilityService"))
-        E2e.waitUntil("the service read as on", DeviceChoices.STEP_MS) { watch().accessibilityEnabled == true }
+        choices.allowListener(component(WATCH, "WatchListenerService"))
+        E2e.waitUntil("the service and the listener read as on", DeviceChoices.STEP_MS) {
+            watch().run { accessibilityEnabled == true && notificationListenerEnabled == true }
+        }
         runBlocking {
             graph.settings.update { it.copy(appScanEnabled = true) }
             graph.appScanner.scanPackages(listOf(WATCH), force = true)
