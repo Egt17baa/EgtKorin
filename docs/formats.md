@@ -3726,8 +3726,9 @@ Por eso, antes de abrirlo se recorre una vez, sin guardar nada, y se cuenta lo q
 Si el lector puede pasar de un registro de fin a otro, ese directorio se cuenta como el peor de su tamaño (16 veces).
 De las cabeceras locales no queda nada. Topes:
 
-- **El de fuera**, 148 MiB, y 212 MiB con lo que solo ocupa al abrirlo. Vale también para el APK del paso de
-  rastreadores (`zip_limit`). Por debajo, sus primeras 10 000 entradas se leen siempre.
+- **El de fuera**, 148 MiB, y 64 más con lo que solo ocupa al abrirlo. Por debajo, sus primeras 10 000 entradas se
+  leen siempre.
+- **Un APK en el paso de rastreadores**, 120 MiB (`zip_limit`), y 64 más al abrirlo: ahí se tienen a la vez un DEX y sus nombres.
 - **Un ZIP de dentro**, 64 MiB entre el suyo y los de los que lo contienen.
 
 Si pasa, `directory`: resultado parcial, y su hash se compara igual. Montón medido (x86-64, de una lectura y por
@@ -3737,8 +3738,9 @@ páginas, lo mismo), que fija `tests/alloc_caps.rs`:
 |---|---|---|
 | Una cadena corriente: 64 MiB → un ZIP de 32 MiB → una entrada de 32 MiB | 128 MiB | 130 MiB |
 | La misma con los directorios tan grandes como caben | 191 MiB | 224 MiB |
-| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 189 MiB | 224 MiB |
+| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 200 MiB | 224 MiB |
 | Tres niveles de comentarios que no son ASCII (31, 20 y 10 MiB de directorio) | 154 MiB | 224 MiB |
+| Un APK con un DEX de 64 MiB y 65 535 nombres que no son UTF-8, y el directorio más grande que se abre | 213 MiB | 224 MiB |
 | 458 750 registros y el último roto | 129 MiB | 224 MiB |
 | 200 000 registros con los campos de las herramientas corrientes | 67 MiB | Se abre |
 | Un APK con 8 DEX de 64 MiB | 81 MiB | 224 MiB |

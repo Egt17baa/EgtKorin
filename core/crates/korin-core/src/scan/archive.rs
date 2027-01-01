@@ -127,9 +127,9 @@ const NESTED_SEARCHED_BYTES: u64 = 256 * 1024;
 const OPEN_DIRECTORIES_BYTES: u64 = 64 * 1024 * 1024;
 /// Most that the directory of the outermost archive may cost.
 const TOP_DIRECTORY_COST: u64 = 148 * 1024 * 1024;
-/// Most that it may cost with what is held only while it is opened: no entry
-/// is in memory yet, so the room of the largest one is free.
-const TOP_OPENING_COST: u64 = TOP_DIRECTORY_COST + 64 * 1024 * 1024;
+/// What a directory may cost above its limit while it is opened: no entry is
+/// in memory yet, so the room of the largest one is free.
+const OPENING_ROOM: u64 = 64 * 1024 * 1024;
 /// Heap that the ZIP reader needs for each record, besides its bytes.
 const RECORD_COST: u64 = 210;
 /// The same when it does not reserve the records beforehand: its tables
@@ -644,9 +644,9 @@ pub(crate) struct DirectoryCost {
 }
 
 impl DirectoryCost {
-    /// Whether the outermost archive may be opened.
-    pub(crate) fn fits_at_the_top(&self) -> bool {
-        self.held <= TOP_DIRECTORY_COST && self.opening <= TOP_OPENING_COST
+    /// Whether an archive that is in no other may be opened under this limit.
+    pub(crate) fn fits(&self, limit: u64) -> bool {
+        self.held <= limit && self.opening <= limit.saturating_add(OPENING_ROOM)
     }
 }
 
@@ -1271,7 +1271,7 @@ fn directory_cost<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Resu
         // The directories of the archives around it are still held.
         st.open_directories.saturating_add(cost.opening) <= OPEN_DIRECTORIES_BYTES
     } else {
-        cost.fits_at_the_top()
+        cost.fits(TOP_DIRECTORY_COST)
     };
     if !fits {
         return Err(WalkIssue::Directory);
@@ -2839,20 +2839,20 @@ mod tests {
                 held: TOP_DIRECTORY_COST + 1,
                 opening: 0
             }
-            .fits_at_the_top()
+            .fits(TOP_DIRECTORY_COST)
         );
         assert!(
             !DirectoryCost {
                 held: 0,
-                opening: TOP_OPENING_COST + 1
+                opening: TOP_DIRECTORY_COST + OPENING_ROOM + 1
             }
-            .fits_at_the_top()
+            .fits(TOP_DIRECTORY_COST)
         );
         let most = DirectoryCost {
             held: TOP_DIRECTORY_COST,
-            opening: TOP_OPENING_COST,
+            opening: TOP_DIRECTORY_COST + OPENING_ROOM,
         };
-        assert!(most.fits_at_the_top());
+        assert!(most.fits(TOP_DIRECTORY_COST));
     }
 
     /// T1-M4: the Unicode Path pass over the central directory checks the

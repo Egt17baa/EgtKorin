@@ -1298,6 +1298,58 @@ fn the_first_page_of_an_apk_holds_one_dex_at_a_time() {
     assert!(peak <= (224 * MIB) as usize, "{peak}");
 }
 
+/// The DEX that takes the most, its names not UTF-8 and so mended as they are
+/// read, in an APK with a large directory: one that the tracker step opens and
+/// one that it does not. As an installed app, as a file and in pages.
+#[test]
+fn a_dex_of_names_and_a_large_directory_have_a_limit() {
+    let _m = measuring();
+    let name = format!("korin-jni-alloc-names-{}.apk", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let names: Vec<String> = (0..65_535)
+        .map(|n| format!("Lcom/made/{n:05x}/{}#;", "x".repeat(230)))
+        .collect();
+    let mut dex = dex::build_dex(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    for at in 0..dex.len() - 3 {
+        if dex[at..].starts_with(b"x#;\0") {
+            dex[at + 1] = 0xFF;
+        }
+    }
+    let size = 64 * MIB as usize;
+    dex[0x20..0x24].copy_from_slice(&u32::try_from(size).expect("u32").to_le_bytes());
+    dex.resize(size, 0);
+    let mut wrong = Vec::new();
+    for (notes, refused) in [(0, false), (360, false), (470, true)] {
+        let mut zip = WideZip::default()
+            .stored("AndroidManifest.xml", &[0; 8])
+            .stored("classes.dex", &dex);
+        for n in 0..notes {
+            let name = format!("n{n:03}");
+            zip.record(0, 0, [0, 0], 0, [name.as_bytes(), b"", &[0xB0; 60_000]]);
+        }
+        let fields = field(0xCAFE, b"").repeat(16_000);
+        for n in 0..if notes == 0 { 0 } else { 46 } {
+            let name = format!("f{n:03}");
+            zip.record(0, 0, [0, 0], 0, [name.as_bytes(), &fields, b""]);
+        }
+        std::fs::write(&path, zip.done()).expect("write");
+        let (app, of_app) = peak_above_start(|| analyze(id, &[&path]));
+        let (file, at_once) = peak_above_start(|| analyze_file_json(id, &path));
+        let (_, paged) = peak_above_start(|| page_issues(id, &path));
+        println!("{notes} notes: app {of_app}, file {at_once}, pages {paged}, {app}");
+        let most = of_app.max(at_once).max(paged);
+        let said = app["issues"].to_string().contains("\"zip_limit\"");
+        let read = app["dex_bytes"] == size;
+        if most > (224 * MIB) as usize || said != refused || read == refused {
+            wrong.push(format!("{notes} notes: {most} {app} {}", file["issues"]));
+        }
+    }
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_file(&path);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The issues of all the pages of a file.
 fn page_issues(id: i64, path: &std::path::Path) -> Vec<String> {
     use korin_jni::api::analyze_file_page;
