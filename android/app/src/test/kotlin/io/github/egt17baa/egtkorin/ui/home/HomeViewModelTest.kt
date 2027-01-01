@@ -53,6 +53,10 @@ class HomeViewModelTest {
         installed,
         { now },
         listsIncomplete = incomplete,
+        acceptFilterNotice = {
+            check(!writeFails) { "datastore" }
+            settings.value = settings.value.copy(filterNoticeAccepted = true)
+        },
         appScan =
             AppScanAccess(
                 sources = apps.sources(),
@@ -117,6 +121,42 @@ class HomeViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(Shield.PrivateDns, vm.state.value.shield)
             assertTrue(vm.state.value.operatorFallback)
+            vm.close()
+        }
+
+    /** Nothing of the first start shows, not for a moment, to who accepted the notice: the settings are read first. */
+    @Test
+    fun `the first start is known once the settings are read, or cannot be`() =
+        runTest {
+            val fresh = viewModel()
+            val failing = viewModel(settingsFlow = flow { error("datastore") })
+            settings.value = Settings()
+            assertFalse(fresh.state.value.firstStart)
+            testScheduler.runCurrent()
+            assertTrue(fresh.state.value.firstStart)
+            assertTrue(failing.state.value.firstStart)
+            settings.value = Settings(filterNoticeAccepted = true)
+            testScheduler.runCurrent()
+            assertFalse(fresh.state.value.firstStart)
+            fresh.close()
+            failing.close()
+        }
+
+    @Test
+    fun `a notice that could not be stored is logged and asked again`() =
+        runTest {
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            vm.acceptFilterNotice()
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.state.value.settings.filterNoticeAccepted)
+
+            settings.value = Settings()
+            writeFails = true
+            vm.acceptFilterNotice()
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.settings.filterNoticeAccepted)
+            assertEquals(listOf("filter notice not stored"), log.entries.map { it.first })
             vm.close()
         }
 

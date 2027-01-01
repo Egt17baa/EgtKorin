@@ -53,6 +53,7 @@ import io.github.egt17baa.egtkorin.ui.files.FilesModuleCard
 import io.github.egt17baa.egtkorin.ui.files.FilesTabActions
 import io.github.egt17baa.egtkorin.ui.files.FilesTabState
 import io.github.egt17baa.egtkorin.ui.listsDateText
+import io.github.egt17baa.egtkorin.ui.settings.LegalPage
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 import io.github.egt17baa.egtkorin.ui.theme.glass
@@ -74,6 +75,8 @@ class HomeActions(
     val onToggle: (Boolean) -> Unit = {},
     /** The notice before the first start of the filter was accepted: called before [onToggle]. */
     val onFilterNoticeAccepted: () -> Unit = {},
+    /** A document about the app, in the browser: only when the person taps it. */
+    val onLegalPage: (LegalPage) -> Unit = {},
     /** A module card's switch: a filter category, or the app scanner for [ModuleKind.Antivirus]. */
     val onModule: (ModuleKind, Boolean) -> Unit = { _, _ -> },
     /** «Analizar ahora», «Pausar», «Reanudar» and the failure message of the app scanner. */
@@ -207,6 +210,10 @@ private fun HomeContent(
     notice: HomeNotice,
 ) {
     ShieldCard(state, actions = actions, notice = notice)
+    // From the first start, and not only in the settings, where they stay: until the filter's notice is accepted.
+    if (state.firstStart) {
+        for (page in LegalPage.entries) LinkCard(stringResource(page.label)) { actions.onLegalPage(page) }
+    }
     FilesFullScanOffer(filesTab(state), actions.files)
     ListsAgeCard(state)
     AppScanPanel(state.apps, state.appScanBusy, state.appScanFailed, actions.scan, level = GlassLevel.Subtle)
@@ -247,6 +254,7 @@ private fun withConsents(
     return HomeActions(
         onToggle = onToggle,
         onFilterNoticeAccepted = actions.onFilterNoticeAccepted,
+        onLegalPage = actions.onLegalPage,
         onModule = onModule,
         scan = actions.scan,
         onPause = actions.onPause,

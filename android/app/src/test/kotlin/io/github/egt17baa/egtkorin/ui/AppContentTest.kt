@@ -662,6 +662,16 @@ class AppContentTest {
             assertEquals(legalPageUrl(BuildConfig.VERSION_NAME, page), opened.dataString)
         }
         assertEquals(0, launched)
+
+        // And from home, on the first start.
+        openAt(listOf(Screen(Route.Home)))
+        for ((page, label) in labels) {
+            pages.clear()
+            val link = hasText("$label (en el navegador)", substring = true) and hasClickAction()
+            rule.onNode(link).performScrollTo().performClick()
+            rule.waitForIdle()
+            assertEquals(legalPageUrl(BuildConfig.VERSION_NAME, page), pages.single().dataString)
+        }
         noBrowser.value = true
         rule.waitForIdle()
         rule.onNodeWithText("No se ha podido abrir el navegador", substring = true).assertExists()

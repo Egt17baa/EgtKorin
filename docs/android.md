@@ -889,6 +889,8 @@ repite con la APK de la clave desechable (`run-signed-dry-run`).
   «Activar el filtro» guarda la aceptación y sigue (ahí Android pide la VPN); «Ahora no» no hace nada y se vuelve a
   preguntar la próxima vez. Con los ajustes ilegibles, o si la aceptación no se pudo guardar, se pregunta otra vez.
   Apagar es directo. Los dos botones ignoran un toque tapado por otra ventana.
+  Hasta esa aceptación, Inicio lleva también, bajo el escudo, al aviso legal y a la política de privacidad, en el
+  navegador y solo si se tocan; después siguen en Ajustes.
 - **Escudo**: «Protección activa» (hasta la Tarea 29, «Estás protegido»; dictamen de la revisión final, I1) solo con el filtro `Active` sin phishing ni malware en `missing` y sin DNS privado
   estricto. Si falta phishing o malware distingue «Desactivado por ti» (no está en los ajustes) de «Aún no
   disponible» (está activado pero sin lista instalada). Anuncios y rastreadores no cambian el escudo. `Fallback`,

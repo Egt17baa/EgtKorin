@@ -92,7 +92,7 @@ fun AppContent(
             when (screen.route) {
                 Route.Home -> {
                     val pick = rememberPickFiles(models.picked, navigate)
-                    HomeRoute(models.home(), protection, navigate, openNotificationSettings, launch, pick)
+                    HomeRoute(models.home(), protection, navigate, openNotificationSettings, launch, browser.open, pick)
                 }
 
                 Route.Log -> {
@@ -202,6 +202,7 @@ private fun HomeRoute(
     navigate: (Screen) -> Unit,
     openNotificationSettings: () -> Unit,
     launch: (Intent) -> Unit,
+    browse: (Intent) -> Unit,
     analyzeFile: () -> Unit,
 ) {
     val packageName = LocalContext.current.packageName
@@ -213,6 +214,7 @@ private fun HomeRoute(
         HomeActions(
             onToggle = protection::toggle,
             onFilterNoticeAccepted = vm::acceptFilterNotice,
+            onLegalPage = { browse(browserIntent(legalPageUrl(BuildConfig.VERSION_NAME, it))) },
             onModule = { kind, on -> vm.setModule(kind, on, ask) },
             scan = ScanPanelActions(vm::scanNow, vm::pauseScan, vm::dismissScanMessage),
             onPause = vm::pause,

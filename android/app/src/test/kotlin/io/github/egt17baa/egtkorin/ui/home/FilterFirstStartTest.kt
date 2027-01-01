@@ -10,8 +10,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.FilterState
@@ -27,6 +30,7 @@ import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.LARGEST_LETTER
 import io.github.egt17baa.egtkorin.ui.SMALL_PHONE
 import io.github.egt17baa.egtkorin.ui.assertWhole
+import io.github.egt17baa.egtkorin.ui.settings.LegalPage
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -73,6 +77,7 @@ abstract class FilterFirstStartTest(
     private val actions =
         HomeActions(
             onToggle = { done += "filter $it" },
+            onLegalPage = { done += "page $it" },
             onFilterNoticeAccepted = {
                 done += "accepted"
                 state = state.copy(settings = state.settings.copy(filterNoticeAccepted = true))
@@ -147,6 +152,27 @@ abstract class FilterFirstStartTest(
             inDialog(str(R.string.filter_first_start_confirm)).assertIsDisplayed()
             inDialog(str(R.string.filter_first_start_cancel)).assertIsDisplayed().performClick()
             rule.waitForIdle()
+        }
+    }
+
+    /** The two documents of the app, from the first start and not only in the settings. */
+    @Test
+    fun the_legal_documents_are_on_home_until_the_notice_is_accepted() {
+        show()
+        for (page in LegalPage.entries) {
+            val link = hasText(str(page.label), substring = true) and hasClickAction()
+            rule
+                .onNode(link)
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+        }
+        assertEquals(LegalPage.entries.map { "page $it" }, done)
+
+        state = state.copy(settings = state.settings.copy(filterNoticeAccepted = true))
+        rule.waitForIdle()
+        for (page in LegalPage.entries) {
+            rule.onAllNodes(hasText(str(page.label), substring = true)).assertCountEquals(0)
         }
     }
 

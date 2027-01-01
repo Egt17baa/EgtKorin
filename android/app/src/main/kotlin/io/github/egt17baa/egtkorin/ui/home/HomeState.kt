@@ -218,6 +218,8 @@ data class HomeState(
     val nowMs: Long = 0,
     /** Reading the settings failed (logged); retried with backoff, cleared by the next good read. */
     val settingsFailed: Boolean = false,
+    /** [settings] are the stored ones. False only until the view model's first read. */
+    val settingsRead: Boolean = true,
     /** Following the filter state failed (logged). */
     val filterFailed: Boolean = false,
     /** The app scanner (the Antivirus card, the Apps tab, the scan button). */
@@ -238,6 +240,12 @@ data class HomeState(
     /** The user switched the file module on in this session: the screen offers the first full scan at once. */
     val filesJustEnabled: Boolean = false,
 ) {
+    /**
+     * The filter's notice is not accepted yet: home keeps the legal documents at hand. Not said before the settings
+     * are read, or they would show for a moment at each opening to who accepted it long ago.
+     */
+    val firstStart: Boolean get() = (settingsRead || settingsFailed) && !settings.filterNoticeAccepted
+
     /** Part of the state is unknown: the module cards then claim nothing (fail-safe). */
     val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable || files.stateUnknown
 

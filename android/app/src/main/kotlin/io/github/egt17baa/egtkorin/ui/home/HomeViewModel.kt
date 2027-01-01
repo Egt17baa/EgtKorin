@@ -83,7 +83,9 @@ class HomeViewModel(
     // The file module's setting is not read yet: the shield waits for it (review I1).
     // The lists' date is not read yet either (review S-m2).
     private val mutableState =
-        MutableStateFlow(HomeState(listsRead = false, files = FilesModuleState(settingRead = false)))
+        MutableStateFlow(
+            HomeState(listsRead = false, settingsRead = false, files = FilesModuleState(settingRead = false)),
+        )
     private val refreshes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var ticker: Job? = null
     val state: StateFlow<HomeState> = mutableState.asStateFlow()
@@ -99,7 +101,9 @@ class HomeViewModel(
                 .retryWithBackoff { e ->
                     log("home screen settings failed", e)
                     mutableState.update { it.copy(settingsFailed = true) }
-                }.collect { s -> mutableState.update { it.copy(settings = s, settingsFailed = false) } }
+                }.collect { s ->
+                    mutableState.update { it.copy(settings = s, settingsRead = true, settingsFailed = false) }
+                }
         }
         scope.launch {
             // Read once at start, then after every update attempt and every refresh (the screen coming back).
