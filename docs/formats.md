@@ -1362,11 +1362,13 @@ Siempre estas claves, en este orden, y ninguna más:
   wifi nunca está en el informe. `version` sigue en `1` con esta clave obligatoria: el motor y la app se
   compilan juntos y la app no lee informes de otra compilación.
 - **`signals`** (`check::calls`): un `qr_premium_number` por cada número de tarificación adicional al que el texto pide
-  llamar o escribir, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
+  llamar o escribir, o que da como teléfono, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
   lleva (`+34806123456`). Con una, el nivel es como poco `caution`, también sin ningún elemento.
   - **El número** tiene nueve cifras y empieza por 803, 806, 807 o 905, con `+34` o `0034` delante o sin él, y con
     blancos, guiones, puntos o paréntesis entre sus cifras.
-  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Un pedido o una
+  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Sin
+    ella, el número cuenta también si el texto lo da como teléfono: una palabra como «tel.» justo antes, un trozo que
+    empieza por una como «teléfono» o «línea», o «en el» justo antes. Un pedido o una
     cuenta con esas cifras puede dar un aviso de más, y que no haya aviso no quiere decir que llamar sea seguro.
   - **Lo que hay junto al número** dice si es un teléfono o una referencia (un pedido, un expediente, una póliza).
   - **En un QR** de clase `text` se busca igual en su contenido, y la señal va en `qr.signals`. Si `redacted` es `true`,

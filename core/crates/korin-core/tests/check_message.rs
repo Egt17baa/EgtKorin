@@ -859,6 +859,9 @@ fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
         "806112233 min ",
         "numero 806112233, llame al ",
         "contacto 806112233, en ",
+        "pedidos en el 806112233 ",
+        "me llama en el telefono numero 806112233, ",
+        "telefono a b c d 806112233, ",
         "atencion ",
     ] {
         let text = piece.repeat(limits.text_bytes / piece.len());
