@@ -1,6 +1,6 @@
 # Política de privacidad de EgtKorin
 
-*Versión de [fecha]. Se aplica a EgtKorin desde la versión [vX.Y.Z].*
+*Borrador. Todavía no está en vigor ni se aplica a ninguna versión publicada. Llevará su fecha y su versión cuando se publique.*
 
 **1. En pocas palabras.** EgtKorin funciona en tu móvil. La app no envía a su titular ningún dato tuyo: no hay cuentas, analítica, informes de fallos ni publicidad. Por su cuenta, la app solo se conecta para dos cosas: descargar las listas de EgtKorin y, si activas el filtro de webs, reenviar, sin cifrar, las consultas DNS que no bloquea al DNS de salida que elijas.
 
@@ -11,18 +11,18 @@
 | Qué | Para qué | Cuánto tiempo |
 |---|---|---|
 | Tus ajustes | Funcionar como has elegido | Hasta que los cambies |
-| Registro de bloqueos: la web bloqueada, por qué lista, la hora y, si Android lo dice, qué app la pidió | Que veas qué se ha bloqueado y puedas permitirlo | 7 días; lo antiguo se borra una vez al día |
+| Registro de bloqueos: la web bloqueada, por qué lista, la hora y, si Android lo dice, qué app la pidió | Que veas qué se ha bloqueado y puedas permitirlo | 7 días. Lo que los pasa se borra en una limpieza diaria, que Android puede retrasar un poco |
 | Tus excepciones del filtro y su fecha | No bloquear lo que has permitido | Hasta que las quites |
 | Resultados del análisis de apps: las apps instaladas, su versión y fechas, dónde están sus archivos y el SHA-256 de estos, el certificado de quien las firma, los rastreadores encontrados, su nivel de riesgo y los motivos | Avisarte y mostrarte cada app | Mientras la app siga instalada. Si la desinstalas, se borra en un análisis posterior; con el antivirus de apps desactivado, no se borra hasta que lo actives |
 | Señales de vigilancia: si una app tiene accesos que permiten vigilar, si se declara de supervisión, si coincide con una lista pública de apps espía y los motivos | Mostrarte cada app y avisarte | Lo mismo que los resultados del análisis de apps |
-| Las apps que marcas como de confianza: su nombre de paquete, el certificado de quien las firma y la fecha | No repetirte avisos sobre ellas | Hasta que les quites la confianza en su ficha o desinstales la app; entonces se borra en un análisis posterior, y con el antivirus de apps desactivado no se borra hasta que lo actives. Si la app está archivada u oculta, se conserva |
-| Resultados del antimalware de archivos (si lo activas): ruta, tamaño, fechas y los números con que Android identifica el archivo, su SHA-256 y el resultado; y, si es un comprimido o una app, el SHA-256 de lo que lleva dentro | No volver a analizar lo que no ha cambiado y mostrarte el estado | Mientras el archivo exista; se borra en un análisis posterior |
+| Las apps que marcas como de confianza: su nombre de paquete, el certificado de quien las firma y la fecha | No repetirte avisos sobre ellas | Hasta que les quites la confianza en su ficha o desinstales la app; entonces se borra en un análisis posterior, y con el antivirus de apps desactivado no se borra hasta que lo actives. Si la app está archivada u oculta, o es de fábrica, se conserva |
+| Resultados del antimalware de archivos (si lo activas): ruta, tamaño, fechas y los números con que Android identifica el archivo, su SHA-256 y el resultado; y, si es un comprimido o una app, el SHA-256 de lo que lleva dentro | No volver a analizar lo que no ha cambiado y mostrarte el estado | Mientras el archivo exista; si ya no está, se borra en un análisis posterior. Con el antimalware de archivos desactivado o sin el acceso a los archivos, no se borra hasta que lo actives y le des ese acceso |
 | Cuarentena: la copia apartada de cada archivo, su nombre y carpeta originales, la fecha, el motivo, su tamaño y su SHA-256 | Poder restaurarlo o borrarlo | Hasta que lo restaures o lo borres |
-| Lo que restauras: su ruta, su SHA-256, la fecha y el motivo | No volver a apartar lo que has devuelto | Mientras el archivo exista; se borra en un análisis posterior |
-| Las listas descargadas | Comparar | Hasta la siguiente actualización |
-| Datos de funcionamiento: fechas del último análisis y de la última actualización, por dónde iba un análisis y qué avisos están pendientes o ya se han mostrado | Seguir donde lo dejó y no repetir avisos | Se van sustituyendo por los nuevos |
+| Lo que restauras: su ruta, su SHA-256, la fecha y el motivo | No volver a apartar lo que has devuelto | Mientras el archivo exista; si ya no está, se borra en un análisis posterior. Con el antimalware de archivos desactivado o sin el acceso a los archivos, no se borra hasta que lo actives y le des ese acceso |
+| Las listas descargadas | Comparar | Hasta que otras las sustituyan |
+| Datos de funcionamiento: fechas del último análisis y de la última actualización, por dónde iba un análisis y qué avisos están pendientes o ya se han mostrado. Los avisos sobre archivos llevan su nombre y dónde estaban | Seguir donde lo dejó, avisarte y no repetir avisos | Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres |
 
-Un archivo que eliges con «Analizar archivo» o compartes con EgtKorin se analiza una vez, con una copia temporal que se borra después. EgtKorin no guarda el archivo ni su resultado, salvo que acabe en la cuarentena. Nada de lo anterior entra en las copias de seguridad de Android ni en la transferencia a otro móvil. Todo se borra si desinstalas EgtKorin o borras sus datos en los ajustes de Android, **también los archivos que estén en la cuarentena**: restaura antes lo que quieras conservar.
+Un archivo que eliges con «Analizar archivo» o compartes con EgtKorin se analiza una vez, con una copia temporal que se borra después o, si la app se cierra a medias, la próxima vez que uses esa función. EgtKorin no guarda el archivo ni su resultado, salvo que acabe en la cuarentena. Si pides moverlo a ella y no se puede, guarda su nombre y dónde estaba hasta que veas o cierres el aviso. Nada de lo anterior entra en las copias de seguridad de Android ni en la transferencia a otro móvil. Todo se borra si desinstalas EgtKorin o borras sus datos en los ajustes de Android, **también los archivos que estén en la cuarentena**: restaura antes lo que quieras conservar.
 
 Saber que alguien mira esto ya es delicado: EgtKorin no anota si abres los contactos de ayuda ni si guardas un informe, y nada de esto sale del móvil.
 
@@ -78,7 +78,7 @@ Si crees que se tratan tus datos de forma contraria a la ley, puedes reclamar an
 
 # EgtKorin privacy policy
 
-*Version of [date]. It applies to EgtKorin from version [vX.Y.Z].*
+*Draft. Not yet in force; it does not apply to any published version. It will carry its date and version when it is published.*
 
 **1. In short.** EgtKorin works on your phone. The app sends its owner no data about you: there are no accounts, analytics, crash reports or advertising. By itself, the app connects for only two things: to download EgtKorin's lists and, if you turn on the site filter, to forward, unencrypted, the DNS queries it does not block to the outgoing DNS you choose.
 
@@ -89,18 +89,18 @@ Si crees que se tratan tus datos de forma contraria a la ley, puedes reclamar an
 | What | What for | How long |
 |---|---|---|
 | Your settings | To work as you chose | Until you change them |
-| Block log: the blocked site, which list, the time and, if Android tells, which app asked for it | So that you can see what was blocked and allow it | 7 days; what is older is deleted once a day |
+| Block log: the blocked site, which list, the time and, if Android tells, which app asked for it | So that you can see what was blocked and allow it | 7 days. What is older is deleted in a daily clean-up, which Android may delay a little |
 | Your filter exceptions and their date | Not to block what you allowed | Until you remove them |
 | App scan results: the installed apps, their version and dates, where their files are and the SHA-256 of these, the certificate of whoever signs them, the trackers found, their risk level and the reasons | To alert you and show you each app | While the app stays installed. If you uninstall it, they are deleted in a later analysis; with the app antivirus off, they are not deleted until you turn it on |
 | Signs of monitoring: whether an app has access that can be used to monitor, whether it declares itself a monitoring app, whether it matches a public list of spy apps, and the reasons | To show you each app and alert you | The same as the app scan results |
-| The apps you mark as trusted: their package name, the certificate of whoever signs them and the date | Not to repeat alerts about them | Until you withdraw your trust on the app's page or uninstall the app; it is then deleted in a later analysis, and with the app antivirus off it is not deleted until you turn it on. If the app is archived or hidden, it is kept |
-| File antimalware results (if you turn it on): path, size, dates and the numbers Android uses to identify the file, its SHA-256 and the result; and, if it is a compressed file or an app, the SHA-256 of what is inside | Not to analyse again what has not changed, and to show you the status | While the file exists; deleted in a later analysis |
+| The apps you mark as trusted: their package name, the certificate of whoever signs them and the date | Not to repeat alerts about them | Until you withdraw your trust on the app's page or uninstall the app; it is then deleted in a later analysis, and with the app antivirus off it is not deleted until you turn it on. If the app is archived or hidden, or came with the phone, it is kept |
+| File antimalware results (if you turn it on): path, size, dates and the numbers Android uses to identify the file, its SHA-256 and the result; and, if it is a compressed file or an app, the SHA-256 of what is inside | Not to analyse again what has not changed, and to show you the status | While the file exists; once it is gone, deleted in a later analysis. With the file antimalware off, or without access to the files, it is not deleted until you turn it on and give it that access |
 | Quarantine: the set-aside copy of each file, its original name and folder, the date, the reason, its size and its SHA-256 | So that you can restore or delete it | Until you restore or delete it |
-| What you restore: its path, its SHA-256, the date and the reason | Not to set aside again what you have put back | While the file exists; deleted in a later analysis |
-| The downloaded lists | To compare | Until the next update |
-| Operating data: dates of the last analysis and the last update, how far an analysis had got, and which alerts are pending or already shown | To carry on where it left off and not repeat alerts | Replaced by the new ones as they come |
+| What you restore: its path, its SHA-256, the date and the reason | Not to set aside again what you have put back | While the file exists; once it is gone, deleted in a later analysis. With the file antimalware off, or without access to the files, it is not deleted until you turn it on and give it that access |
+| The downloaded lists | To compare | Until others replace them |
+| Operating data: dates of the last analysis and the last update, how far an analysis had got, and which alerts are pending or already shown. Notices about files carry their name and where they were | To carry on where it left off, tell you and not repeat alerts | Replaced by the new ones as they come; notices about files, until you see or close them |
 
-A file you choose with “Analyse file” or share with EgtKorin is analysed once, using a temporary copy that is deleted afterwards. EgtKorin does not keep the file or its result, unless it ends up in the quarantine. None of the above goes into Android backups or into a transfer to another phone. Everything is deleted if you uninstall EgtKorin or clear its data in Android's settings, **including the files in the quarantine**: restore first anything you want to keep.
+A file you choose with “Analyse file” or share with EgtKorin is analysed once, using a temporary copy that is deleted afterwards or, if the app closes halfway, the next time you use that feature. EgtKorin does not keep the file or its result, unless it ends up in the quarantine. If you ask to move it there and that is not possible, it keeps its name and where it was until you see or close the notice. None of the above goes into Android backups or into a transfer to another phone. Everything is deleted if you uninstall EgtKorin or clear its data in Android's settings, **including the files in the quarantine**: restore first anything you want to keep.
 
 The fact that someone looks at this is already sensitive: EgtKorin does not record whether you open the help contacts or save a report, and none of this leaves the phone.
 

@@ -747,13 +747,109 @@ LEGAL_PAPERS = {
 }
 VERSION_LINES = (r"\*Versión de (.+?)\. Se aplica a EgtKorin desde la versión (.+?)\.\*",
                  r"\*Version of (.+?)\. It applies to EgtKorin from version (.+?)\.\*")
-GAPS = (("[fecha]", "[vX.Y.Z]"), ("[date]", "[vX.Y.Z]"))
+# Until the release gives them their date and version, both papers say that they are a draft.
+DRAFT_LINES = (
+    "*Borrador. Todavía no está en vigor ni se aplica a ninguna versión publicada. Llevará su fecha y su versión cuando se "
+    "publique.*",
+    "*Draft. Not yet in force; it does not apply to any published version. It will carry its date and version when it is "
+    "published.*")
+README_DRAFT = " (borrador, aún no en vigor)"
 MAILBOX = "seguridad.egt17baa@gmail.com"
+# What the policy says of each thing it keeps (up to the colon) and for how long, in Spanish and then in English.
+POLICY_TERMS = (
+    ("Tus ajustes",
+     "Hasta que los cambies"),
+    ("Registro de bloqueos",
+     "7 días. Lo que los pasa se borra en una limpieza diaria, que Android puede retrasar un poco"),
+    ("Tus excepciones del filtro y su fecha",
+     "Hasta que las quites"),
+    ("Resultados del análisis de apps",
+     "Mientras la app siga instalada. Si la desinstalas, se borra en un análisis posterior; con el antivirus de "
+     "apps desactivado, no se borra hasta que lo actives"),
+    ("Señales de vigilancia",
+     "Lo mismo que los resultados del análisis de apps"),
+    ("Las apps que marcas como de confianza",
+     "Hasta que les quites la confianza en su ficha o desinstales la app; entonces se borra en un análisis "
+     "posterior, y con el antivirus de apps desactivado no se borra hasta que lo actives. Si la app está "
+     "archivada u oculta, o es de fábrica, se conserva"),
+    ("Resultados del antimalware de archivos (si lo activas)",
+     "Mientras el archivo exista; si ya no está, se borra en un análisis posterior. Con el antimalware de "
+     "archivos desactivado o sin el acceso a los archivos, no se borra hasta que lo actives y le des ese acceso"),
+    ("Cuarentena",
+     "Hasta que lo restaures o lo borres"),
+    ("Lo que restauras",
+     "Mientras el archivo exista; si ya no está, se borra en un análisis posterior. Con el antimalware de "
+     "archivos desactivado o sin el acceso a los archivos, no se borra hasta que lo actives y le des ese acceso"),
+    ("Las listas descargadas",
+     "Hasta que otras las sustituyan"),
+    ("Datos de funcionamiento",
+     "Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres"),
+    ("Your settings",
+     "Until you change them"),
+    ("Block log",
+     "7 days. What is older is deleted in a daily clean-up, which Android may delay a little"),
+    ("Your filter exceptions and their date",
+     "Until you remove them"),
+    ("App scan results",
+     "While the app stays installed. If you uninstall it, they are deleted in a later analysis; with the app "
+     "antivirus off, they are not deleted until you turn it on"),
+    ("Signs of monitoring",
+     "The same as the app scan results"),
+    ("The apps you mark as trusted",
+     "Until you withdraw your trust on the app's page or uninstall the app; it is then deleted in a later "
+     "analysis, and with the app antivirus off it is not deleted until you turn it on. If the app is archived or "
+     "hidden, or came with the phone, it is kept"),
+    ("File antimalware results (if you turn it on)",
+     "While the file exists; once it is gone, deleted in a later analysis. With the file antimalware off, or "
+     "without access to the files, it is not deleted until you turn it on and give it that access"),
+    ("Quarantine",
+     "Until you restore or delete it"),
+    ("What you restore",
+     "While the file exists; once it is gone, deleted in a later analysis. With the file antimalware off, or "
+     "without access to the files, it is not deleted until you turn it on and give it that access"),
+    ("The downloaded lists",
+     "Until others replace them"),
+    ("Operating data",
+     "Replaced by the new ones as they come; notices about files, until you see or close them"),
+)
+# The rows of its table of permissions.
+POLICY_PERMISSIONS = (
+    "Internet y estado de la red",
+    "VPN (se pide al activar el filtro)",
+    "Notificaciones",
+    "Servicio en primer plano, mantener el móvil despierto y arranque",
+    "Ver todas las apps instaladas",
+    "Pedir la desinstalación de apps",
+    "Cámara (se pide al tocar «Escanear QR»)",
+    "Acceso a todos los archivos (solo si activas el antimalware de archivos)",
+    "Internet and network state",
+    "VPN (asked when you turn on the filter)",
+    "Notifications",
+    "Foreground service, keeping the phone awake and start at boot",
+    "See all installed apps",
+    "Request app uninstall",
+    "Camera (asked when you tap “Scan QR code”)",
+    "All files access (only if you turn on the file antimalware)",
+)
+
+
+def is_draft(text):
+    return any(line in text for line in DRAFT_LINES)
+
+
+def readme_link_problems(name, text, readme):
+    """README.md links the paper, and says after each link that it is a draft while it is one, and only then."""
+    after = [readme[m.end():m.end() + 60] for m in re.finditer(re.escape("](docs/legal/%s)" % name), readme)]
+    marked = [flat(x).startswith(README_DRAFT) for x in after]
+    if not after or any(m != is_draft(text) for m in marked):
+        return ["%s: not linked from the README as what it is" % name]
+    return []
 
 
 def paper_problems(name, text, closed):
-    """What is wrong in the shape of one of the papers. Its date and version are the two gaps to fill in at the release:
-    they may be open, both and in both languages, only while no item of the gate that closes it is `closed`."""
+    """What is wrong in the shape of one of the papers. Under each title it has either its date and version or the line that
+    says it is a draft, the same in both languages, and the draft only while no item of the gate that closes it is
+    `closed`. A gap to fill in is never right."""
     spanish_title, english_title, _ = LEGAL_PAPERS[name]
     halves = text.split("\n---\n")
     if len(halves) != 2 or not halves[0].startswith(spanish_title + "\n") \
@@ -767,14 +863,19 @@ def paper_problems(name, text, closed):
         out.append("%s: not the same rows in both languages" % name)
     if set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]*\w", text)) != {MAILBOX}:
         out.append("%s: another mailbox" % name)
+    if re.search(r"\[(?:fecha|date|vX\.Y\.Z)\]", text):
+        out.append("%s: a gap not filled in" % name)
+    if is_draft(text):
+        under = [half.lstrip("\n").split("\n")[2:3] == [line] for half, line in zip(halves, DRAFT_LINES)]
+        if under != [True, True] or any(re.search(p, text) for p in VERSION_LINES):
+            out.append("%s: a draft in one language only, or with a version" % name)
+        return out + (["%s: closed in the gate and still a draft" % name] if closed else [])
     lines = [re.findall(pattern, half) for pattern, half in zip(VERSION_LINES, halves)]
     if [len(x) for x in lines] != [1, 1]:
         return out + ["%s: no line with its date and version" % name]
     values = tuple(x[0] for x in lines)
-    if values == GAPS and text.count("[vX.Y.Z]") == 2:
-        return out + (["%s: closed in the gate with its date and version still open" % name] if closed else [])
     try:
-        if values[0] != values[1] or "[vX.Y.Z]" in text:
+        if values[0] != values[1]:
             raise ValueError("not the same in both languages")
         datetime.date.fromisoformat(values[0][0])
         release_version.parse_tag(values[0][1])
@@ -797,7 +898,7 @@ class LegalPapers(unittest.TestCase):
         for name, (_, _, items) in LEGAL_PAPERS.items():
             closed = any(gate_item(i)["closed"] for i in items)
             self.assertEqual(paper_problems(name, self.read(name), closed), [])
-            self.assertIn("](docs/legal/%s)" % name, readme)
+            self.assertEqual(readme_link_problems(name, self.read(name), readme), [])
 
     def test_every_link_of_theirs_goes_somewhere(self):
         for name in LEGAL_PAPERS:
@@ -827,7 +928,30 @@ class LegalPapers(unittest.TestCase):
             "con una fuente de malware conocido o con una lista pública de apps espía, y crees que es un error, sigue los "
             "pasos de «App marcada por error» en [`docs/legal/fuentes-de-datos.md`](fuentes-de-datos.md#4-",
             "with a source of known malware or with a public list of spy apps, and you think it is a mistake, follow the "
-            "steps in «App marcada por error»")
+            "steps in «App marcada por error»",
+            # Who publishes it, what it does not promise, and what the law does not let it exclude.
+            "**1. Quién lo publica.** EgtKorin lo publica Egt17baa, su titular, en "
+            "https://github.com/Egt17baa/EgtKorin.",
+            "**1. Who publishes it.** EgtKorin is published by Egt17baa, its owner, at "
+            "https://github.com/Egt17baa/EgtKorin.",
+            "Solo reconoce lo que figura en esas listas o lo que esas reglas señalan. **Ninguna protección lo "
+            "detecta todo:** una app, un archivo o una web pueden ser dañinos aunque EgtKorin no diga nada, y lo "
+            "que EgtKorin señala puede no serlo. Tampoco reconoce todas las apps que sirven para vigilar a "
+            "alguien: que no avise de ninguna no quiere decir que no la haya. «Protección activa» quiere decir "
+            "que sus módulos están funcionando, no que el móvil esté a salvo.",
+            "It only recognises what is in those lists or what those rules point out. **No protection detects "
+            "everything:** an app, a file or a site can be harmful even if EgtKorin says nothing, and what "
+            "EgtKorin points out may not be. Nor does it recognise every app that can be used to monitor someone:"
+            " the fact that it alerts about none does not mean there is none. “Protection on” means its modules "
+            "are working, not that the phone is safe.",
+            "**8. Sin garantía.** EgtKorin se ofrece «tal cual», sin garantía de ningún tipo, en los términos de "
+            "las secciones 15 a 17 de la GPL. **Esto no se aplica cuando la ley no permita excluir o limitar la "
+            "responsabilidad**, por ejemplo por dolo o culpa grave o por daños a las personas, **ni limita los "
+            "derechos que la ley te reconoce y que no se pueden excluir.**",
+            "**8. No warranty.** EgtKorin is provided “as is”, without warranty of any kind, under sections 15 to"
+            " 17 of the GPL. **This does not apply where the law does not allow liability to be excluded or "
+            "limited**, for example for wilful misconduct, gross negligence or personal injury, **and it does not"
+            " limit the rights the law gives you that cannot be excluded.**")
         # A notice that named a source nobody publishes would say something false. When there is one, whether to name it
         # is to be decided.
         if not any(s["kind"] == "stalkerware" for s in real_sources()):
@@ -850,7 +974,37 @@ class LegalPapers(unittest.TestCase):
             "| Las apps que marcas como de confianza:", "| The apps you mark as trusted:",
             "Hasta que les quites la confianza en su ficha o desinstales la app;",
             "Until you withdraw your trust on the app's page or uninstall the app;",
-            "**7. Si nos escribes.**", "**7. If you write to us.**")
+            "**7. Si nos escribes.**", "**7. If you write to us.**",
+            # What leaves unencrypted, who reads an email, and what stays of a file that is analysed once.
+            "reenviar, sin cifrar, las consultas DNS que no bloquea al DNS de salida que elijas.",
+            "to forward, unencrypted, the DNS queries it does not block to the outgoing DNS you choose.",
+            "reenvía las demás, **sin cifrar**, al DNS",
+            "forwards the rest, **unencrypted**, to the",
+            "Como las consultas van sin cifrar, también puede verlas quien controle la red que usas",
+            "As the queries are unencrypted, whoever controls the network you use",
+            "**Quién más lo ve.** Google, que presta el servicio de correo, y un servicio de asistente de "
+            "inteligencia artificial que el responsable usa para preparar la respuesta y que puede leerlo. Ambos "
+            "pueden tratar los datos fuera del Espacio Económico Europeo, con una decisión de adecuación o "
+            "cláusulas contractuales tipo de la Comisión Europea.",
+            "**Who else sees it.** Google, which provides the email service, and an artificial intelligence "
+            "assistant service that the controller uses to prepare the reply and that may read it. Both may "
+            "process the data outside the European Economic Area, under an adequacy decision or the European "
+            "Commission's standard contractual clauses.",
+            "Un archivo que eliges con «Analizar archivo» o compartes con EgtKorin se analiza una vez, con una "
+            "copia temporal que se borra después o, si la app se cierra a medias, la próxima vez que uses esa "
+            "función. EgtKorin no guarda el archivo ni su resultado, salvo que acabe en la cuarentena. Si pides "
+            "moverlo a ella y no se puede, guarda su nombre y dónde estaba hasta que veas o cierres el aviso.",
+            "A file you choose with “Analyse file” or share with EgtKorin is analysed once, using a temporary "
+            "copy that is deleted afterwards or, if the app closes halfway, the next time you use that feature. "
+            "EgtKorin does not keep the file or its result, unless it ends up in the quarantine. If you ask to "
+            "move it there and that is not possible, it keeps its name and where it was until you see or close "
+            "the notice.")
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in self.read("privacidad.md").split("\n")
+                if line.startswith("| ")]
+        kept = tuple((r[0].split(":")[0], r[2]) for r in rows if len(r) == 3 and r[0] not in ("Qué", "What"))
+        self.assertEqual(kept, POLICY_TERMS)
+        asked = tuple(r[0] for r in rows if len(r) == 2 and r[0] not in ("Permiso", "Permission"))
+        self.assertEqual(asked, POLICY_PERMISSIONS)
         # The camera and the checker are told in the README with the same words.
         readme = flat(README.read_text(encoding="utf-8"))
         for sentence in ("EgtKorin solo usa la cámara cuando tocas «Escanear QR» y mientras ves la pantalla de captura.",
@@ -865,12 +1019,22 @@ class LegalPapers(unittest.TestCase):
                 + MAILBOX + "\n\n**2. Dos.** b\n\n---\n\n# EgtKorin legal notice\n\n*Version of {2}. It applies to EgtKorin "
                 "from version {3}.*\n\n**1. One.** a\n\n**2. Two.** b\n")
         gaps = good.format("[fecha]", "[vX.Y.Z]", "[date]", "[vX.Y.Z]")
+        draft = re.sub(r"^\*Version of .*$", DRAFT_LINES[1], re.sub(r"^\*Versión de .*$", DRAFT_LINES[0], gaps, flags=re.M),
+                       flags=re.M)
         full = good.format("2027-01-31", "v1.2.3", "2027-01-31", "v1.2.3")
-        self.assertEqual(paper_problems(name, gaps, False), [])
+        self.assertEqual(paper_problems(name, draft, False), [])
         for closed in (False, True):
             self.assertEqual(paper_problems(name, full, closed), [])
-        self.assertEqual(len(paper_problems(name, gaps, True)), 1)
-        for text in (good.format("2027-01-31", "[vX.Y.Z]", "2027-01-31", "[vX.Y.Z]"),
+        self.assertEqual(len(paper_problems(name, draft, True)), 1)
+        link, mark = "[aviso](docs/legal/%s)" % name, "(borrador, aún no en vigor)"
+        self.assertEqual(readme_link_problems(name, draft, "%s\n%s. x %s %s" % (link, mark, link, mark)), [])
+        self.assertEqual(readme_link_problems(name, full, link + " x"), [])
+        for text, readme in ((draft, link), (draft, "%s %s y %s" % (link, mark, link)), (full, link + " " + mark), (full, "")):
+            self.assertNotEqual(readme_link_problems(name, text, readme), [], readme)
+        for text in (gaps, draft + "[fecha]\n", draft.replace(DRAFT_LINES[1], ""), draft.replace(DRAFT_LINES[0], ""),
+                     draft.replace(DRAFT_LINES[1], "*Version of 2027-01-31. It applies to EgtKorin from version v1.2.3.*"),
+                     full + DRAFT_LINES[0] + "\n",
+                     good.format("2027-01-31", "[vX.Y.Z]", "2027-01-31", "[vX.Y.Z]"),
                      good.format("2027-01-31", "v1.2.3", "[date]", "[vX.Y.Z]"),
                      good.format("2027-01-31", "v1.2.3", "2027-02-01", "v1.2.3"),
                      good.format("2027-01-31", "v1.2.3", "2027-01-31", "v1.2.4"),

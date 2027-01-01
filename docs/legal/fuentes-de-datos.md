@@ -1128,8 +1128,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   - Repositorio `https://github.com/AssoEchap/stalkerware-indicators`, rama por defecto `master`
     (`git ls-remote --symref`: `ref: refs/heads/master HEAD`), último *commit*
     `426156175adc84af7fbdd41486c046f9ecb40436`, 2026-10-20 («Updating generated indicator files
-    and README»). La rama de trabajo `research` tiene *commits* del 2026-11-02 («Add IOCs for
-    MoniMaster and Hoverwatch…»). Mantenida.
+    and README»). La rama de trabajo `research` tiene *commits* del 2026-11-02, que añaden
+    indicadores nuevos. Mantenida.
   - `README.md`, §«License»: «The content of this repository is licensed under
     [CC-BY](https://creativecommons.org/licenses/by/4.0/). If this license is a problem for you,
     please reach out (contact AT echap.eu.org), we are happy to figure something out.» El enlace
