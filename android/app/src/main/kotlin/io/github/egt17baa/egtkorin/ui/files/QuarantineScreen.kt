@@ -228,6 +228,7 @@ private fun QuarantineRow(
         Text(stringResource(R.string.quarantine_item_date, Formats.dateTime(item.addedMs)), color = text, style = body)
         Text(stringResource(FileTexts.quarantineReason(item.reason)), color = text, style = body)
         if (item.copyGone) Text(stringResource(R.string.quarantine_copy_gone), color = text, style = body)
+        if (item.damaged) Text(stringResource(R.string.quarantine_copy_damaged), color = text, style = body)
         if (enabled) Buttons(item, actions)
     }
 }
@@ -274,15 +275,15 @@ private fun StuckRow(
 
 /**
  * «Restaurar» (to its folder; a picked file, which has none, through «Guardar como»: the confirmation says the user
- * chooses where) and «Borrar»; only this one of a file whose copy is gone. While a call is in flight no button is
- * shown, so no second confirmation can be asked.
+ * chooses where) and «Borrar»; only this one of a file whose copy is gone or damaged. While a call is in flight no
+ * button is shown, so no second confirmation can be asked.
  */
 @Composable
 private fun Buttons(
     item: QuarantineItem,
     actions: QuarantineActions,
 ) {
-    if (!item.copyGone) RestoreButton(item, actions)
+    if (!item.copyGone && !item.damaged) RestoreButton(item, actions)
     DeleteButton(item, R.string.quarantine_confirm_delete_title, R.string.quarantine_confirm_delete, actions)
 }
 
@@ -385,6 +386,7 @@ private fun messageText(message: QuarantineMessage): String =
         is QuarantineMessage.DeleteUnknown -> stringResource(R.string.quarantine_delete_unknown_named, message.name)
         is QuarantineMessage.RestoreUnknown -> stringResource(R.string.quarantine_restore_unknown_named, message.name)
         is QuarantineMessage.CopyKept -> stringResource(R.string.quarantine_copy_kept, message.name)
+        is QuarantineMessage.DamagedCopyKept -> stringResource(R.string.quarantine_damaged_copy_kept, message.name)
         is QuarantineMessage.DeletedInPlace -> stringResource(R.string.quarantine_deleted_in_place, message.name)
         is QuarantineMessage.OnlyCopy -> stringResource(R.string.quarantine_only_copy, message.name)
         is QuarantineMessage.NotHeld -> stringResource(R.string.quarantine_not_held, message.name)
@@ -405,6 +407,7 @@ private fun messageTitle(message: QuarantineMessage): String? =
         is QuarantineMessage.DeleteUnknown,
         is QuarantineMessage.RestoreUnknown,
         is QuarantineMessage.CopyKept,
+        is QuarantineMessage.DamagedCopyKept,
         is QuarantineMessage.DeletedInPlace,
         is QuarantineMessage.OnlyCopy,
         is QuarantineMessage.NotHeld,

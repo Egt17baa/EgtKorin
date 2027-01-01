@@ -2980,7 +2980,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     dice que el original sigue ahí. Si otra app lo está escribiendo, ni se mira. Solo si entonces se sabe que ya no
     está, «Borrar» no borra: la copia puede ser la única, y se dice. Cuando el repaso
     termina un movimiento, se retiran el resultado de esa ruta con ese hash y su aviso de «no se pudo mover». Una fila
-    `HELD` cuya copia ya no está no ofrece «Restaurar», solo «Borrar», y lo dice. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
+    `HELD` cuya copia ya no está no ofrece «Restaurar», solo «Borrar», y lo dice. Lo mismo una cuya copia se ha
+    leído y no es el archivo que se iba a mover (cortada o dañada, `Quarantine.damaged`): se conserva, y se dice que así
+    no se puede restaurar. Cada copia se lee entera una vez por proceso, aparte; la que no se pudo leer no se llama
+    dañada. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
     borra, y se dice (aceptado, [S8]).
 - **«Analizar archivo» y «Compartir con EgtKorin»** (tarea 24; spec Plan 5b §5.8; `files/PickedScans`,
   `ui/files/ShareActivity`, `PickedResultScreen`): el selector del sistema (`ACTION_OPEN_DOCUMENT`, `*/*`, varios) y

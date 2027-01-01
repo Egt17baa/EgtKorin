@@ -601,6 +601,8 @@
     <string name="quarantine_deleted_in_place">EgtKorin has deleted its copy of «%1$s». When it checked, the original was still in its place: do not open it.</string>
     <string name="quarantine_not_held">«%1$s» is no longer in the quarantine.</string>
     <string name="quarantine_only_copy">The copy of «%1$s» has not been deleted: the original is no longer where it was, and this may be the only copy left. It is still in the quarantine; if you want, delete it from there.</string>
+    <string name="quarantine_damaged_copy_kept">The copy of «%1$s» stays in the quarantine, but it may be damaged or incomplete and EgtKorin cannot restore it like this. The original may still be where it was: if you find it, do not open it.</string>
+    <string name="quarantine_copy_damaged">This copy does not match the file that was going to be moved: it may be damaged or incomplete. EgtKorin keeps it, but cannot restore it like this.</string>
     <string name="quarantine_copy_gone">EgtKorin cannot find its copy of this file, so it cannot be restored. «Delete» only takes it off the list.</string>
     <string name="quarantine_unreadable">The quarantine could not be read; trying again.</string>
     <string name="quarantine_item_folder">From: %1$s</string>

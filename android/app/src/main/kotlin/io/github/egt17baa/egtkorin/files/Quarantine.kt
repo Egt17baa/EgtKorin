@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +36,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.FileAlreadyExistsException
+import java.util.concurrent.ConcurrentHashMap
 
 /** What [Quarantine.move] did. Only [Moved] means the file left its place; the other two leave it where it was. */
 sealed interface MoveResult {
@@ -95,6 +98,9 @@ sealed interface RestoreResult {
 enum class StuckEnd {
     /** Its copy is in the quarantine as any other file. */
     HELD,
+
+    /** The same, but that copy was read and is not the file that was going to be moved: it cannot be restored. */
+    HELD_DAMAGED,
 
     /** Its copy was deleted, as asked. */
     DELETED,
@@ -175,6 +181,10 @@ class Quarantine(
     private val onMoveEnded: () -> Unit = {},
 ) {
     private val lock = Mutex()
+
+    /** [damaged]: one call at a time, and the copies read whole and good in this process, as they were then. */
+    private val reading = Mutex()
+    private val good = ConcurrentHashMap<String, Pair<Long, Long>>()
 
     /** Picked rows being written into a «Guardar como» document by this process (`RESTORING`); guarded by [lock]. */
     private val savingAs = mutableSetOf<String>()
@@ -412,16 +422,21 @@ class Quarantine(
      */
     suspend fun keepStuck(id: String): StuckEnd =
         guardedOperation {
-            endStuck(id, { StuckEnd.HELD }) { row, _ ->
-                if (fs.missing(stored(row))) {
-                    val part = partOf(row)
-                    if (fs.hash(part) == null || isEmpty(part)) return@endStuck StuckEnd.WAITS
-                    fs.rename(part, stored(row))
-                }
-                if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
-                hold(row)
-                StuckEnd.HELD
+            val end = keepCopy(id)
+            val row = if (end == StuckEnd.HELD) dao.get(id) else null
+            if (row != null && isDamaged(row)) StuckEnd.HELD_DAMAGED else end
+        }
+
+    private suspend fun keepCopy(id: String): StuckEnd =
+        endStuck(id, { StuckEnd.HELD }) { row, _ ->
+            if (fs.missing(stored(row))) {
+                val part = partOf(row)
+                if (fs.hash(part) == null || isEmpty(part)) return@endStuck StuckEnd.WAITS
+                fs.rename(part, stored(row))
             }
+            if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
+            hold(row)
+            StuckEnd.HELD
         }
 
     /**
@@ -477,6 +492,31 @@ class Quarantine(
             val held = dao.inState(listOf(QuarantineState.HELD))
             held.filter { fs.missing(stored(it)) }.map { it.id }.toSet()
         }
+
+    /**
+     * The held rows whose copy was read and is not the file that was going to be moved: cut or damaged, and never
+     * restored. One that cannot be read is not among them. Each copy is read whole once per process, or again if it is
+     * damaged or changed; one call at a time, and no operation waits for it.
+     */
+    suspend fun damaged(): Set<String> =
+        withContext(dispatcher) {
+            reading.withLock {
+                dao
+                    .inState(listOf(QuarantineState.HELD))
+                    .filter { isDamaged(it) }
+                    .map { it.id }
+                    .toSet()
+            }
+        }
+
+    private suspend fun isDamaged(row: QuarantineEntity): Boolean {
+        currentCoroutineContext().ensureActive()
+        val q = stored(row)
+        val now = q.length() to q.lastModified()
+        val hash = if (good[row.id] == now) row.sha256 else fs.hash(q)
+        if (sameHash(hash, row.sha256)) good[row.id] = now
+        return hash != null && !sameHash(hash, row.sha256)
+    }
 
     /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
     suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }

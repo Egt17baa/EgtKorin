@@ -1504,7 +1504,7 @@ class QuarantineTest {
                         assertEquals(at, StuckEnd.DELETED_IN_PLACE, end)
                         assertNothingInQuarantine()
                     } else {
-                        assertEquals(at, StuckEnd.HELD, end)
+                        assertEquals(at, if (copy == "good") StuckEnd.HELD else StuckEnd.HELD_DAMAGED, end)
                         assertEquals(at, if (copy == "good") CONTENT else other, stored(rows().single()).readText())
                         assertEquals(at, QuarantineState.HELD, rows().single().state)
                     }
@@ -1592,6 +1592,42 @@ class QuarantineTest {
             results.upsert(FileScanQueueRows.match(path, sha(CONTENT)))
             q.keepStuck(row.id)
             assertEquals(setOf(path), results.rows.value.keys)
+        }
+
+    /** One that cannot be read is not called damaged; one that was read and matched is not read whole again. */
+    @Test
+    fun a_held_copy_that_was_read_and_does_not_match_is_known() =
+        runBlocking {
+            val ids = listOf("a", "b", "c").map { (movePath(file("Download/$it.apk")) as MoveResult.Moved).id }
+            val (good, cut, unreadable) = ids.map { dao.get(it)!! }
+            stored(cut).writeText(CONTENT.dropLast(1))
+            fs.blind = { it == stored(unreadable) }
+            val read = mutableListOf<File>()
+            fs.afterHash = { read += it }
+            val q = quarantine()
+            assertEquals(setOf(cut.id), q.damaged())
+            assertEquals(1, read.count { it == stored(good) })
+            assertEquals(setOf(cut.id), q.damaged())
+            assertEquals("only once", 1, read.count { it == stored(good) })
+            // Put right, or broken later: what it says is what there is.
+            stored(cut).writeText(CONTENT)
+            stored(good).writeText("x")
+            assertEquals(setOf(good.id), q.damaged())
+        }
+
+    /** Its part was all that was left: kept without a word, it would seem a file that can be restored. */
+    @Test
+    fun a_damaged_copy_kept_says_so_and_one_that_cannot_be_read_does_not() =
+        runBlocking {
+            for (readable in listOf(true, false)) {
+                val (q, row) = stuck { f -> fs.blind = { it == f } }
+                stored(row).writeText("x")
+                val before = fs.blind
+                if (!readable) fs.blind = { before(it) || it == stored(row) }
+                val end = q.keepStuck(row.id)
+                assertEquals(if (readable) StuckEnd.HELD_DAMAGED else StuckEnd.HELD, end)
+                assertEquals("x", stored(row).readText())
+            }
         }
 
     /** A delete that the storage did not confirm may have left a held row with no copy: nothing to restore. */

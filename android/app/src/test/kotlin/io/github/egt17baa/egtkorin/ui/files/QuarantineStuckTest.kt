@@ -49,6 +49,7 @@ class QuarantineStuckTest {
     private val name = FileTexts.messageName("stuck.apk")
     private val calls = mutableListOf<String>()
     private var gone = emptySet<String>()
+    private var damaged = emptySet<String>()
     private var inList = false
     private var ends: (String) -> StuckEnd = { StuckEnd.WAITS }
     private val closing = mutableListOf<() -> Unit>()
@@ -88,6 +89,7 @@ class QuarantineStuckTest {
                 keepStuck = { id -> ends(id).also { calls += "keepStuck:$id" } },
                 deleteStuck = { id -> ends(id).also { calls += "deleteStuck:$id" } },
                 withoutCopy = { gone },
+                damaged = { damaged },
                 stalkerware = flowOf(HashSources(if (inList) 1 else null)),
                 stalkerwareMatch = { StalkerwareMatcher.Answer(1, it.map { true }) },
             ),
@@ -208,6 +210,7 @@ class QuarantineStuckTest {
                     { end ->
                         when (end) {
                             StuckEnd.HELD -> QuarantineMessage.CopyKept(name)
+                            StuckEnd.HELD_DAMAGED -> QuarantineMessage.DamagedCopyKept(name)
                             StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
                             else -> QuarantineMessage.KeepUnknown(name)
                         }
@@ -220,7 +223,7 @@ class QuarantineStuckTest {
                             StuckEnd.DELETED_IN_PLACE -> QuarantineMessage.DeletedInPlace(name)
                             StuckEnd.ONLY_COPY -> QuarantineMessage.OnlyCopy(name)
                             StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
-                            StuckEnd.HELD, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
+                            StuckEnd.HELD, StuckEnd.HELD_DAMAGED, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
                         }
                     },
             )
@@ -242,6 +245,7 @@ class QuarantineStuckTest {
                 QuarantineMessage.DeletedInPlace(name),
                 QuarantineMessage.OnlyCopy(name),
                 QuarantineMessage.NotHeld(name),
+                QuarantineMessage.DamagedCopyKept(name),
             )
         assertEquals(emptyList<QuarantineMessage>(), otherwise.filter { it.isSuccess })
     }
@@ -258,6 +262,18 @@ class QuarantineStuckTest {
         tap("Borrar")
         confirm("Borrar")
         assertEquals(listOf("delete:held"), calls)
+    }
+
+    @Test
+    fun a_file_whose_copy_is_damaged_says_so_and_is_not_offered_to_be_restored() {
+        rows.value = listOf(row("held", QuarantineState.HELD))
+        damaged = setOf("held")
+        show(model())
+        reach("held.apk")
+        rule.waitForIdle()
+        assertTrue(drawn("no puede restaurarla así"))
+        rule.onNodeWithText("Restaurar").assertDoesNotExist()
+        rule.onNodeWithText("Borrar").assertExists()
     }
 
     @Test

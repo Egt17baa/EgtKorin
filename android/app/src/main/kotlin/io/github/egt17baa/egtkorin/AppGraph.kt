@@ -493,6 +493,7 @@ class AppGraph(
             keepStuck = quarantine::keepStuck,
             deleteStuck = quarantine::deleteStuck,
             withoutCopy = quarantine::withoutCopy,
+            damaged = quarantine::damaged,
             notices = quarantineNotices::read,
             closeNotices = quarantineNotices::close,
             stalkerware = stalkerwareSources(),

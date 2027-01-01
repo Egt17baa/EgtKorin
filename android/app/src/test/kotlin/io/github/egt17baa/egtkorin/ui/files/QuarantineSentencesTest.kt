@@ -44,6 +44,8 @@ class QuarantineSentences(
     val notHeld: String,
     val onlyCopy: String,
     val copyKept: String,
+    val damagedCopyKept: String,
+    val damaged: String,
 )
 
 private val SPANISH =
@@ -71,6 +73,12 @@ private val SPANISH =
         copyKept =
             "La copia de «a.apk» se queda en la cuarentena. Puede que el original siga donde estaba: si lo " +
                 "encuentras, no lo abras.",
+        damagedCopyKept =
+            "La copia de «a.apk» se queda en la cuarentena, pero puede estar dañada o incompleta y EgtKorin no puede " +
+                "restaurarla así. Puede que el original siga donde estaba: si lo encuentras, no lo abras.",
+        damaged =
+            "Esta copia no coincide con el archivo que se iba a mover: puede estar dañada o incompleta. EgtKorin la " +
+                "conserva, pero no puede restaurarla así.",
     )
 
 private val ENGLISH =
@@ -101,6 +109,12 @@ private val ENGLISH =
         copyKept =
             "The copy of «a.apk» stays in the quarantine. The original may still be where it was: if you find it, do " +
                 "not open it.",
+        damagedCopyKept =
+            "The copy of «a.apk» stays in the quarantine, but it may be damaged or incomplete and EgtKorin cannot " +
+                "restore it like this. The original may still be where it was: if you find it, do not open it.",
+        damaged =
+            "This copy does not match the file that was going to be moved: it may be damaged or incomplete. EgtKorin " +
+                "keeps it, but cannot restore it like this.",
     )
 
 /** Counsel's sentences of the quarantine, whole and in reach on a small phone with the largest letter. */
@@ -160,6 +174,7 @@ abstract class QuarantineSentencesTest(
                 QuarantineMessage.NotHeld("a.apk") to say.notHeld,
                 QuarantineMessage.OnlyCopy("a.apk") to say.onlyCopy,
                 QuarantineMessage.CopyKept("a.apk") to say.copyKept,
+                QuarantineMessage.DamagedCopyKept("a.apk") to say.damagedCopyKept,
             )
         for ((message, text) in ends) {
             state = QuarantineScreenState(loaded = true, said = listOf(Said("a", message)))
@@ -172,6 +187,12 @@ abstract class QuarantineSentencesTest(
     fun a_held_file_with_no_copy_says_so() {
         show(QuarantineScreenState(loaded = true, items = listOf(item.copy(copyGone = true))))
         rule.assertWhole(say.copyGone)
+    }
+
+    @Test
+    fun a_held_file_with_a_damaged_copy_says_so() {
+        show(QuarantineScreenState(loaded = true, items = listOf(item.copy(damaged = true))))
+        rule.assertWhole(say.damaged)
     }
 }
 

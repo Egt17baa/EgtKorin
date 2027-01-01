@@ -74,6 +74,8 @@ class QuarantineSources(
     val deleteStuck: suspend (String) -> StuckEnd = { StuckEnd.WAITS },
     /** `Quarantine.withoutCopy`: the held rows with nothing to restore; may throw. */
     val withoutCopy: suspend () -> Set<String> = { emptySet() },
+    /** `Quarantine.damaged`: the held rows whose copy is not the file that was moved; it reads them, and may throw. */
+    val damaged: suspend () -> Set<String> = { emptySet() },
     /** `QuarantineNotices.read`: what the user is to be told of operations that did not end, until they close it. */
     val notices: () -> Notices = { Notices() },
     /** `QuarantineNotices.close`: called only when the user closes the card that said it; may throw. */
@@ -108,6 +110,8 @@ data class QuarantineItem(
     val notCompared: Boolean = false,
     /** Its copy is not there: it cannot be restored, only taken off the list. */
     val copyGone: Boolean = false,
+    /** Its copy was read and is not the file that was going to be moved: it is kept, and cannot be restored. */
+    val damaged: Boolean = false,
 ) {
     /**
      * Deleting it asks the warning: also while the list has not answered, which the warning does not say. The usual
@@ -154,6 +158,11 @@ sealed interface QuarantineMessage {
 
     /** The copy of a move that did not end stays in the quarantine; the original may still be where it was. */
     data class CopyKept(
+        val name: String,
+    ) : QuarantineMessage
+
+    /** «Quedarme la copia», of one that was read and cannot be restored: it is not the file. */
+    data class DamagedCopyKept(
         val name: String,
     ) : QuarantineMessage
 
@@ -263,6 +272,10 @@ class QuarantineViewModel(
 
     @Volatile
     private var withoutCopy = emptySet<String>()
+
+    /** The held rows whose copy was read and does not match, as of the last [check]. */
+    @Volatile
+    private var damaged = emptySet<String>()
     private val reopened = MutableStateFlow(0)
 
     /** One read or close of the notices at a time: an older read never takes the place of a newer one. */
@@ -304,7 +317,7 @@ class QuarantineViewModel(
     /** The held rows as they are shown, with what the list says of them by now. */
     private fun items(): List<QuarantineItem> {
         val word = inList.word.value
-        return held.value.map { item(it, word.of(it.sha256), copyGone = it.id in withoutCopy) }
+        return held.value.map { item(it, word.of(it.sha256), it.id in withoutCopy, it.id in damaged) }
     }
 
     /** The moves that did not end; one that is held by now is among the [items], never in both. */
@@ -395,6 +408,8 @@ class QuarantineViewModel(
             when (sources.keepStuck(id)) {
                 StuckEnd.HELD -> QuarantineMessage.CopyKept(name)
 
+                StuckEnd.HELD_DAMAGED -> QuarantineMessage.DamagedCopyKept(name)
+
                 StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
 
                 // The last three are no answer to it.
@@ -411,7 +426,7 @@ class QuarantineViewModel(
                 StuckEnd.DELETED_IN_PLACE -> QuarantineMessage.DeletedInPlace(name)
                 StuckEnd.ONLY_COPY -> QuarantineMessage.OnlyCopy(name)
                 StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
-                StuckEnd.HELD, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
+                StuckEnd.HELD, StuckEnd.HELD_DAMAGED, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
             }
         }
 
@@ -474,10 +489,24 @@ class QuarantineViewModel(
             withoutCopy = gone
             mutableState.update { it.copy(unfinished = unfinished) }
             refresh()
+            // Apart: it reads whole files, and nothing else waits for it.
+            scope.launch { check() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log("quarantine: unfinished operations not counted", e)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Not known: what was said before stays.
+    private suspend fun check() {
+        try {
+            damaged = sources.damaged()
+            refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("quarantine: copies not checked", e)
         }
     }
 
@@ -559,6 +588,7 @@ class QuarantineViewModel(
             row: QuarantineEntity,
             inList: Boolean? = false,
             copyGone: Boolean = false,
+            damaged: Boolean = false,
         ): QuarantineItem =
             QuarantineItem(
                 id = row.id,
@@ -572,6 +602,7 @@ class QuarantineViewModel(
                 listed = inList == true || row.findings.sayListed(),
                 notCompared = inList == null,
                 copyGone = copyGone,
+                damaged = damaged,
             )
 
         /** A file name's limit on common file systems; «Guardar como» shortens it further if it must. */

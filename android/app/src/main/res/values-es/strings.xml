@@ -607,6 +607,8 @@
     <string name="quarantine_deleted_in_place">EgtKorin ha borrado su copia de «%1$s». Cuando lo comprobó, el original seguía en su sitio: no lo abras.</string>
     <string name="quarantine_not_held">«%1$s» ya no está en la cuarentena.</string>
     <string name="quarantine_only_copy">No se ha borrado la copia de «%1$s»: el original ya no está donde estaba y puede ser la única que queda. Sigue en la cuarentena; si quieres, bórrala desde ahí.</string>
+    <string name="quarantine_damaged_copy_kept">La copia de «%1$s» se queda en la cuarentena, pero puede estar dañada o incompleta y EgtKorin no puede restaurarla así. Puede que el original siga donde estaba: si lo encuentras, no lo abras.</string>
+    <string name="quarantine_copy_damaged">Esta copia no coincide con el archivo que se iba a mover: puede estar dañada o incompleta. EgtKorin la conserva, pero no puede restaurarla así.</string>
     <string name="quarantine_copy_gone">EgtKorin no encuentra su copia de este archivo, así que no se puede restaurar. «Borrar» solo lo quita de la lista.</string>
     <string name="quarantine_unreadable">No se pudo leer la cuarentena; se vuelve a intentar.</string>
     <string name="quarantine_item_folder">Desde: %1$s</string>
