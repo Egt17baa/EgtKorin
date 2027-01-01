@@ -31,7 +31,7 @@ import java.io.IOException
 internal fun ListsStore.revalidate(
     native: KorinNativeApi,
     publicKeys: List<String>,
-    onRevoked: OnListsRevoked = OnListsRevoked { },
+    onRevoked: OnListsRevoked,
     read: (File, Int) -> ByteArray = ::readFileBounded,
 ) {
     val current = ListsKeys.fingerprint(publicKeys)

@@ -447,6 +447,8 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   SHA-256 firmados de cada lista (por ruta, como en la actualización). El suelo es el `generated_at` más
   reciente de las generaciones cuyo manifiesto firmado verifica, aunque alguna de sus listas ya no. Entonces,
   exactamente:
+  - si alguna generación no verifica, se olvida también con qué se comparó cada resultado, aunque otra se recupere: no
+    se sabe cuál nombraba el puntero;
   - si alguna generación no se puede leer (error de almacenamiento: su fecha es desconocida), no se toca nada y
     la ejecución falla como `STORAGE` (se reintenta en la siguiente); lo mismo si el motor no termina la
     comprobación del manifiesto o de una lista por un error que no juzga el fichero (todo lo que no es `CONTENT`

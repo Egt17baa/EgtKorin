@@ -157,7 +157,7 @@ class ListsUpdater(
                 screensReadAgain(before)
                 val outcome =
                     when (ready) {
-                        Readiness.Ready -> bundled?.installInto(store)
+                        Readiness.Ready -> bundled?.installInto(store, revoked)
                         is Readiness.Blocked -> bundledAtLeast(ready.floorUnix)
                         Readiness.NotReady -> null
                     }
@@ -176,7 +176,7 @@ class ListsUpdater(
                 val result =
                     when (ready) {
                         Readiness.Ready -> {
-                            bundled?.installInto(store)
+                            bundled?.installInto(store, revoked)
                             attempt()
                         }
 

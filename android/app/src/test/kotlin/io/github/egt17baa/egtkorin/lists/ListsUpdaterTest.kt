@@ -1168,6 +1168,38 @@ class ListsUpdaterTest {
         assertEquals(0, generations())
     }
 
+    /**
+     * An older generation still verifies and is taken back, but the pointer may have named the one that does not: what
+     * that one sealed is forgotten, or a list of its very date would pass for compared.
+     */
+    @Test
+    fun a_generation_that_does_not_verify_is_told_though_another_one_is_taken_back() {
+        val both = oldKeys + newKeys
+        val newSigner = TestSigner()
+        val older = TestRelease("2026-12-04T00:00:00Z", listOf(testList("ads", "older")), newSigner)
+        publish(older)
+        runBlocking { updaterWith(FakeEngine(newSigner, both), both).runOnce() }
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, both), both).runOnce() }
+        assertEquals(2, generations())
+        File(root, "active").writeText("garbage")
+        server.files = emptyMap()
+
+        val u =
+            ListsUpdater(
+                store,
+                server.downloader(),
+                FakeEngine(newSigner, newKeys),
+                { now },
+                publicKeys = newKeys,
+                onRevoked = { revoked += it },
+            )
+        runBlocking { u.runOnce() }
+
+        assertEquals(older.generatedAtUnix, store.trusted(newKeys)?.generatedAtUnix)
+        assertEquals(listOf<Long?>(null), revoked)
+    }
+
     /** Lists installed with other keys count once they verify with those of now, and whoever waits is told then. */
     @Test
     fun lists_of_another_key_set_count_once_they_verify_again() {

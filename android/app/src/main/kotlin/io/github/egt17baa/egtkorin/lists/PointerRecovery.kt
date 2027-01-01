@@ -38,6 +38,8 @@ internal sealed interface PointerRecovery {
  * The floor is the newest `generated_at` among the generations whose signed manifest verifies, intact or
  * not. Then:
  * - a generation cannot be read (a storage error: its age is unknown): nothing is touched, [Inconclusive];
+ * - a generation does not verify with them: whatever comes of the others, [onRevoked] is told, since the pointer may
+ *   have named that one;
  * - no manifest verifies (nothing on disk is trusted with the current keys): [onRevoked] is told, the
  *   store is reset, [Reset], and the caller installs the bundled snapshot;
  * - the newest intact generation reaches the floor: the pointer is rewritten to it, atomically and with
@@ -47,21 +49,24 @@ internal sealed interface PointerRecovery {
 internal fun ListsStore.recoverPointer(
     native: KorinNativeApi,
     publicKeys: List<String>,
-    onRevoked: OnListsRevoked = OnListsRevoked { },
+    onRevoked: OnListsRevoked,
     read: (File, Int) -> ByteArray = ::readFileBounded,
 ): PointerRecovery {
     if (!native.isEngineAvailable()) return PointerRecovery.Inconclusive
     var unreadable = false
+    var refused = false
     val signed =
         generations().mapNotNull { dir ->
             try {
-                checkedGeneration(native, publicKeys, dir, read)
+                checkedGeneration(native, publicKeys, dir, read).also { if (it == null) refused = true }
             } catch (_: IOException) {
                 unreadable = true
                 null
             }
         }
     val floor = signed.maxOfOrNull { it.manifest.generatedAtUnix }
+    // Which generation the pointer named is not known: it may be the one refused, and results be stamped with its date.
+    if (!unreadable && (refused || floor == null)) onRevoked.onListsRevoked(null)
     val best = signed.filter { it.intact }.maxByOrNull { it.manifest.generatedAtUnix }
     return when {
         unreadable -> {
@@ -69,7 +74,6 @@ internal fun ListsStore.recoverPointer(
         }
 
         floor == null -> {
-            onRevoked.onListsRevoked(null)
             reset()
             PointerRecovery.Reset
         }

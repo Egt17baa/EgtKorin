@@ -51,15 +51,19 @@ class BundledLists(
      * Installs the snapshot as the active generation of [store] unless [store] already holds the same
      * or a newer one (anti-rollback: the larger of bundled and downloaded wins). Every list is size-
      * and hash-checked and then loaded once by the engine before [ListsStore.commit].
+     * [onRevoked] is told before lists of a key that is no longer trusted go.
      */
-    fun installInto(store: ListsStore): BundledInstall {
+    fun installInto(
+        store: ListsStore,
+        onRevoked: OnListsRevoked,
+    ): BundledInstall {
         var outcome: BundledInstall = BundledInstall.NotNewer
         val state =
             guarded {
                 val signed = verifySignature()
                 val generatedAt = signed.info.generatedAt.epochSecond
                 // Lists installed with a key that is no longer trusted go first, with their floor (CRY-007).
-                store.revalidate(native, publicKeys)
+                store.revalidate(native, publicKeys, onRevoked)
                 val installed = store.installedGeneratedAtUnix()
                 // Same generation again only if its files were lost; never below the floor in the pointer.
                 val lost = installed == generatedAt && store.active() == null

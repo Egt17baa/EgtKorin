@@ -106,16 +106,16 @@ class BundledListsTest {
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a"), testList("hashes", "h")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))
 
-        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store) { })
 
         val active = checkNotNull(store.active())
         assertEquals(release.generatedAtUnix, active.generatedAtUnix)
         assertEquals(setOf("ads", "hashes"), active.files.keys)
         for (l in release.lists) assertArrayEquals(l.bytes, active.files.getValue(l.kind).readBytes())
         // The anti-rollback floor is the snapshot: installing it again (or an older one) changes nothing.
-        assertEquals(BundledInstall.NotNewer, snapshot(release).installInto(store))
+        assertEquals(BundledInstall.NotNewer, snapshot(release).installInto(store) { })
         val older = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
-        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store))
+        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store) { })
         assertEquals(release.generatedAtUnix, store.installedGeneratedAtUnix())
     }
 
@@ -125,7 +125,7 @@ class BundledListsTest {
         val old = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a"), testList("phishing", "p")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))
 
-        assertEquals(BundledInstall.Installed(old.generatedAtUnix), snapshot(old).installInto(store))
+        assertEquals(BundledInstall.Installed(old.generatedAtUnix), snapshot(old).installInto(store) { })
         assertEquals(setOf("ads", "phishing"), checkNotNull(store.active()).files.keys)
 
         // One with them installs too, each list under its own name (`.kps` for the public suffixes), and one that
@@ -138,7 +138,7 @@ class BundledListsTest {
         val assets = FakeAssets((newer.files() + laterFile).toMutableMap())
         val engine = FakeEngine(signer, expectedKeys = listOf(KEY))
 
-        val installed = BundledLists(assets, engine, listOf(KEY)).installInto(store)
+        val installed = BundledLists(assets, engine, listOf(KEY)).installInto(store) { }
         assertEquals(BundledInstall.Installed(newer.generatedAtUnix), installed)
         val active = checkNotNull(store.active())
         assertEquals(setOf("ads", "phishing", "shorteners", "hosting", "psl"), active.files.keys)
@@ -158,7 +158,7 @@ class BundledListsTest {
     fun bundled_install_records_the_key_set_that_verified_it() {
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))
-        snapshot(release).installInto(store)
+        snapshot(release).installInto(store) { }
         assertEquals(ListsKeys.fingerprint(listOf(KEY)), store.verifiedWithKeys())
     }
 
@@ -167,14 +167,14 @@ class BundledListsTest {
         val store = FileListsStore(tmp.newFolder("lists"))
         // Installed with the old key set, dated far ahead (a stolen key's future manifest).
         val future = TestRelease("2026-12-30T00:00:00Z", listOf(testList("ads", "attacker")), signer)
-        snapshot(future).installInto(store)
+        snapshot(future).installInto(store) { }
         val newKey = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         val newSigner = TestSigner()
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "genuine")), newSigner)
         val assets = FakeAssets(release.files().toMutableMap())
         val rotated = BundledLists(assets, FakeEngine(newSigner, listOf(newKey)), listOf(newKey))
 
-        assertEquals(BundledInstall.Installed(release.generatedAtUnix), rotated.installInto(store))
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), rotated.installInto(store) { })
 
         assertArrayEquals(release.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
         assertEquals(release.generatedAtUnix, store.installedGeneratedAtUnix())
@@ -185,15 +185,15 @@ class BundledListsTest {
     fun bundled_snapshot_is_installed_again_if_its_files_were_lost() {
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))
-        snapshot(release).installInto(store)
+        snapshot(release).installInto(store) { }
         checkNotNull(store.active()).files.getValue("ads").delete()
 
-        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store) { })
         assertArrayEquals(release.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
         // Never below the floor, even with nothing intact on disk.
         checkNotNull(store.active()).files.getValue("ads").delete()
         val older = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
-        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store))
+        assertEquals(BundledInstall.NotNewer, snapshot(older).installInto(store) { })
         assertNull(store.active())
     }
 
@@ -201,9 +201,9 @@ class BundledListsTest {
     fun newer_bundled_snapshot_replaces_older_lists() {
         val store = FileListsStore(tmp.newFolder("lists"))
         val old = TestRelease("2026-12-01T00:00:00Z", listOf(testList("ads", "old")), signer)
-        snapshot(old).installInto(store)
+        snapshot(old).installInto(store) { }
         val newer = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "new")), signer)
-        assertEquals(BundledInstall.Installed(newer.generatedAtUnix), snapshot(newer).installInto(store))
+        assertEquals(BundledInstall.Installed(newer.generatedAtUnix), snapshot(newer).installInto(store) { })
         assertArrayEquals(newer.lists.single().bytes, checkNotNull(store.active()).files.getValue("ads").readBytes())
     }
 
@@ -212,9 +212,9 @@ class BundledListsTest {
         val store = FileListsStore(tmp.newFolder("lists"))
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
         release.sig = ByteArray(64)
-        assertTrue(snapshot(release).installInto(store) is BundledInstall.Failed)
+        assertTrue(snapshot(release).installInto(store) { } is BundledInstall.Failed)
         val unloadable = TestRelease("2026-12-05T00:00:00Z", listOf(TestList("ads", "junk".toByteArray())), signer)
-        assertTrue(snapshot(unloadable).installInto(store) is BundledInstall.Failed)
+        assertTrue(snapshot(unloadable).installInto(store) { } is BundledInstall.Failed)
         assertEquals(null, store.active())
         val listsDir = tmp.root.resolve("lists")
         val left = listsDir.list().orEmpty()
@@ -272,7 +272,7 @@ class BundledListsTest {
         val lists = listOf(testList("ads", "a"), testList("hashes", "h"))
         val release = TestRelease("2026-12-05T00:00:00Z", lists, signer, incomplete = listOf("hashes"))
         val store = FileListsStore(tmp.newFolder("lists"))
-        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store))
+        assertEquals(BundledInstall.Installed(release.generatedAtUnix), snapshot(release).installInto(store) { })
         assertEquals(setOf("hashes"), checkNotNull(store.active()).incomplete)
     }
 

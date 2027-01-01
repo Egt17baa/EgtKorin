@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
+import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import java.io.File
 import java.io.IOException
@@ -322,3 +323,17 @@ internal class FakeReleaseServer : AutoCloseable {
         const val DEFAULT_DEADLINE_MS = 5L * 60 * 1000
     }
 }
+
+/** With nobody to tell of lists that are dropped. */
+internal fun ListsStore.revalidate(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    read: (File, Int) -> ByteArray = ::readFileBounded,
+) = revalidate(native, publicKeys, { }, read)
+
+/** With nobody to tell of lists that are dropped. */
+internal fun ListsStore.recoverPointer(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    read: (File, Int) -> ByteArray = ::readFileBounded,
+) = recoverPointer(native, publicKeys, { }, read)
