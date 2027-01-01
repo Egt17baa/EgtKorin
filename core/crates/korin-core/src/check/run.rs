@@ -48,7 +48,7 @@
 //! - **Inside a link.** An address written in the path, the query or the fragment of a link
 //!   (`check::inside`) has its own card after those of the text, with its scheme and its host and every signal
 //!   but the one of `http`; or it is a doubt. It is looked at once everything else has been said, and takes
-//!   no doubt away.
+//!   no doubt away. Of each link the four worst ones are shown, and the level counts all of them.
 //! - **Deadline.** It is looked at while the text is searched and judged, in the context of the message, before
 //!   each item and each other reading, and at the end. Once it has passed, the search stops, every item left is
 //!   reported unchecked with [`IssueCode::TimeLimit`], and the report gets
@@ -510,10 +510,13 @@ fn run(
         if !is_whole {
             doubts.note(IssueCode::Unparsable);
         }
-        for (item, all) in cards {
+        // The ones that are not shown count for the level too.
+        for (at, (item, all)) in cards.into_iter().enumerate() {
             doubts.note_item(&item.issues);
             signals.extend(all);
-            items.push(item);
+            if at < MAX_INSIDE {
+                items.push(item);
+            }
         }
     }
     for (item, all) in past {
@@ -526,10 +529,11 @@ fn run(
     assemble(items, &signals, more, own, read, doubts, lists.notes())
 }
 
-/// Addresses inside one link that have a card, at most.
+/// Addresses inside one link that are shown, at most: the worst ones.
 const MAX_INSIDE: usize = 4;
 
-/// The cards of the addresses `inside` a link, and whether they are all it holds. None for the site of
+/// The cards of the addresses `inside` a link, and whether they are all it holds and no more than [`MAX_INSIDE`]. If
+/// not all fit, the ones to show come first: the worst, in the order of the link. None for the site of
 /// the link itself, nor for a host whose card, among `items`, says the same. The first `shown` of
 /// `items` are of the text: if none of them is of the link, nobody could read it, and nothing good is
 /// said of what is inside. Nor is it of an address that the end of the link cuts ([`Inside::cut`]).
@@ -547,6 +551,7 @@ fn cards_inside(
     let mut of_text = items.iter().take(shown);
     let is_read = own.is_some() && of_text.any(|item| item.host == own);
     let mut cards: Vec<(ItemReport, Vec<Signal>)> = Vec::new();
+    let mut is_whole = !inside.doubt;
     let found = inside.found.iter().map(|url| (url, is_read));
     // A piece of a host that the text cuts.
     let cut = inside.cut.iter().map(|url| (url, false));
@@ -559,9 +564,7 @@ fn cards_inside(
         if is_own_site {
             continue;
         }
-        if cards.len() == MAX_INSIDE {
-            return (cards, false);
-        }
+        is_whole &= cards.len() < MAX_INSIDE;
         let (item, all) = card_inside(url, lists, limits, msg);
         let is_said = |other: &ItemReport| {
             let has = |signal: &Signal| other.signals.iter().any(|own| own.code == signal.code);
@@ -575,7 +578,24 @@ fn cards_inside(
             cards.push((item, all));
         }
     }
-    (cards, !inside.doubt)
+    let mut order: Vec<usize> = (0..cards.len()).collect();
+    order.sort_by_key(|&at| cards.get(at).map(|(item, _)| rank(item.level)));
+    let shown: HashSet<usize> = order.into_iter().take(MAX_INSIDE).collect();
+    let mut at = 0..;
+    let is_shown = |_: &mut _| at.next().is_some_and(|at| shown.contains(&at));
+    let mut all: Vec<_> = cards.extract_if(.., is_shown).collect();
+    all.extend(cards);
+    (all, is_whole)
+}
+
+/// The place of a card of this level among the ones to show, the first ones if not all fit.
+fn rank(level: Level) -> u8 {
+    match level {
+        Level::Danger => 0,
+        Level::Caution => 1,
+        Level::Unchecked => 2,
+        Level::NoMatch | Level::Empty => 3,
+    }
 }
 
 /// The card of `url`, an address inside a link: its scheme and its host. Every signal but the one of
@@ -1164,12 +1184,6 @@ impl CheckReport {
         // Which items to keep, in priority order (review M1, N1): «Danger», then «Caution», then
         // «Unchecked», then the rest, so the item that decided the level is never the one
         // dropped; each group in text order.
-        let rank = |l: Level| match l {
-            Level::Danger => 0,
-            Level::Caution => 1,
-            Level::Unchecked => 2,
-            Level::NoMatch | Level::Empty => 3,
-        };
         let mut order: Vec<usize> = (0..self.items.len()).collect();
         order.sort_by_key(|&i| (rank(self.items[i].level), i));
         // The report with no item, counted with every item in `more` (the most digits it can

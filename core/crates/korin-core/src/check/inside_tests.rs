@@ -1348,6 +1348,57 @@ fn more_than_four_addresses_are_a_doubt() {
     assert!(!pasted(&clean, &own(MAX_VALUES + 1)).complete());
 }
 
+/// The worst ones are shown, and the level counts all of them.
+#[test]
+fn the_worst_four_addresses_are_shown_and_all_count() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let pairs = |value: &dyn Fn(usize) -> String, count: usize| {
+        let all = (0..count).map(|n| format!("a{n}={}&", value(n)));
+        all.collect::<String>()
+    };
+    let words = (0..4).map(|n| format!("%20https%3A%2F%2Fb{n}.test"));
+    let before = [
+        format!("t=Mira{}&", words.collect::<String>()),
+        pairs(
+            &|n| format!("https%3A%2F%2Fb{n}.test%F0%9F%91%9F.c{n}.test%21%20hola"),
+            2,
+        ),
+        pairs(
+            &|n| format!("https%3A%2F%2Fb{n}.test%F0%9F%91%9F.c{n}.test+"),
+            2,
+        ),
+        pairs(&|n| format!("https%3A%2F%2Fb{n}.test"), 4),
+        pairs(&|n| format!("https%3A%2F%2Fb{n}.test"), 7),
+    ];
+    for (last, card) in [
+        ("phish.test", ("https://phish.test", Level::Danger)),
+        ("1.2.3.4", ("https://1.2.3.4", Level::Caution)),
+    ] {
+        for before in &before {
+            let link = format!("https://a.test/r?{before}u=https%3A%2F%2F{last}%2Fx");
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                let shown = cards(&report);
+                let last = shown.last().map(|(text, level, _)| (*text, *level));
+                assert_eq!((last, shown.len()), (Some(card), 4), "{link:?}");
+                assert_eq!(report.level, card.1, "{link:?}");
+                assert_eq!(report.issues, [IssueCode::Unparsable], "{link:?}");
+            }
+        }
+    }
+    // Five of them, and the one that is not shown is a warning too.
+    let five = pairs(&|n| format!("https%3A%2F%2Fx{n}.phish.test"), 5);
+    for report in [
+        pasted(&lists, &format!("https://a.test/r?{five}")),
+        qr(&lists, &format!("https://a.test/r?{five}")),
+    ] {
+        let shown: Vec<_> = cards(&report).iter().map(|card| card.0).collect();
+        let first = (0..4).map(|n| format!("https://x{n}.phish.test"));
+        assert_eq!(shown, first.collect::<Vec<_>>());
+        assert_eq!(report.level, Level::Danger);
+        assert_eq!(report.issues, [IssueCode::Unparsable]);
+    }
+}
+
 /// A break inside the address of a code is not there for who opens it, and in a message it ends the
 /// link.
 #[test]
