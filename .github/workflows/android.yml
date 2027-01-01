@@ -804,6 +804,7 @@ jobs:
           death_test="$pkg.files.ProviderDeathEndToEndTest"
           sync_test="$pkg.data.DatabaseSyncEndToEndTest"
           app_watch_test="$pkg.apps.AppWatchEndToEndTest"
+          report_test="$pkg.report.ReportEndToEndTest"
           watch_test="$pkg.files.WatchEndToEndTest"
           # R15: the real-time proof matrix runs in its own step (scripts/realtime_matrix.sh: a fresh boot, a clean
           # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
@@ -1346,7 +1347,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$watch_test,$matrix_test,$checker_tests" \
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$report_test,$watch_test,$matrix_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
@@ -1467,6 +1468,11 @@ jobs:
           while IFS= read -r line; do echo "- API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done \
             < <({ grep -oE 'settings_screen what=[a-z_]+ sdk=[0-9]+ opened=[^ ]+ after_5s=[^ ]+ names_the_app=(yes|no)' \
               <<<"$logged" || true; })
+          # The report of an app, saved through Android's own picker, which is of each version. With the same apps, before
+          # they go: it is the report of one of them.
+          e2e_run "report of an app" "$report_test"
+          require_passed ReportEndToEndTest report_is_saved_in_downloads_whole_and_with_its_fingerprint \
+            picker_left_without_choosing_leaves_nothing recents_image_shows_nothing_of_the_report
           for app in io.github.egt17baa.e2ewatch io.github.egt17baa.e2ewatch.other; do
             adb uninstall "$app" || fail_check "uninstall of $app"
           done

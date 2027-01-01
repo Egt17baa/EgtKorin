@@ -1220,6 +1220,15 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
 
   Todas corren en todas las versiones y el script exige la línea de las once. El asistente se pone directamente sobre
   `MainActivity`, con las mismas piezas, porque ninguna pantalla lleva aún a él.
+- **`ReportEndToEndTest`** (`report/`). «Guardar un informe» como lo hace una persona: de la ficha de la app de prueba
+  (`e2e-watch.apk`) al selector de Android y a un archivo en Descargas. Corre con esas dos apps instaladas, en todas las
+  versiones, y el script exige la línea de las tres:
+  - `report_is_saved_in_downloads_whole_and_with_its_fingerprint`: el archivo está entero y su SHA-256 es el que dice la
+    pantalla.
+  - `picker_left_without_choosing_leaves_nothing`: al volver del selector sin elegir no hay archivo nuevo y la pantalla
+    no dice nada.
+  - `recents_image_shows_nothing_of_the_report`. Mide además la imagen que queda con el selector delante, que no es de
+    EgtKorin: la línea `report_picker_thumbnail` dice qué enseña, y no se exige nada.
 - **`WatchEndToEndTest`** (`files/`, Plan 5b tarea 28; spec §5.13 puntos 7 y 9–14, §5.4, §5.9, §6 CRY-017). «Otra
   app» escribe como el usuario `shell`: un guion que se pasa a `sh` por `UiAutomation.executeShellCommandRw`
   (`printf … > /sdcard/Download/<nombre>`). Banderas de depuración (`TestHooks.flag`, ver abajo):
@@ -1571,8 +1580,15 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   15 y posteriores y en móviles de varios fabricantes → se abre la pantalla de ese acceso (la de notificaciones, ya en la
   app; la de autorrelleno, con la lista de servicios), y el nombre que da EgtKorin es el que se ve allí. Al volver, el paso
   dice «Hecho» solo si se hizo. Cancelar la desinstalación → a los pocos segundos, «No se ha podido quitar esta app».
-- **Recientes con las pantallas de apps**: desde la pestaña Apps, la lista, la ficha, el asistente y los contactos, con y
-  sin un diálogo encima, ir a recientes → la tarjeta de EgtKorin no enseña lo que había. Volver a Inicio, salir y entrar →
+- **Guardar un informe**: desde la ficha, el aviso antes de desinstalar y el asistente, en Descargas, en una memoria USB y
+  en una nube → el archivo se abre entero en otro aparato y su SHA-256 es el de la pantalla. Elegir un archivo que ya
+  tenía algo y aceptar sobrescribirlo → no se toca, y se dice. Salir de la pantalla mientras guarda y volver → está el
+  resultado. Girar el móvil con el selector abierto → se guarda una vez.
+- **Compartir el informe**: la otra app recibe el archivo entero, también si se guardó en una nube y si se vuelve a abrir
+  EgtKorin entre guardar y compartir. Mirar qué enseñan Recientes con el selector y con el menú de compartir delante: los
+  pone Android, pueden enseñar el nombre del archivo y EgtKorin no los cubre.
+- **Recientes con las pantallas de apps**: desde la pestaña Apps, la lista, la ficha, el informe, el asistente y los
+  contactos, con y sin un diálogo encima, ir a recientes → la tarjeta de EgtKorin no enseña lo que había. Volver a Inicio, salir y entrar →
   la tarjeta vuelve a tener imagen.
 - **«Salir ya»** en cada una de esas pantallas y en el aviso de seguridad, con el filtro encendido → la app se cierra y no
   queda en recientes, la VPN y su notificación siguen, y al abrirla otra vez sale Inicio.
@@ -2264,11 +2280,27 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     están comparados enteros, línea a línea, con los comprobados (`ContactTextsTest`); los números no son enlaces. El aviso
     tiene también «Salir ya», porque tapa el de la pantalla de debajo, y sus tres botones están siempre a la vista. Por
     ahora ningún botón de la app abre el asistente.
+  - **Guardar un informe** (`Route.Report`, con el paquete; todo en el paquete `report`): lo ofrecen la ficha de cualquier
+    app analizada (con ayuda delante, entre «Mantener por ahora» y quitarla), el aviso antes de desinstalar, después de
+    «Ver a quién llamar», y el asistente, hasta que la app ya no está. La pantalla dice qué es el archivo antes de guardarlo;
+    el nombre propuesto es neutro (`datos-AAAA-MM-DD.txt`) y el sitio lo elige la persona en el selector de Android.
+    - `ReportSaver` es uno para toda la app, como su `ReportFile`: guarda un informe cada vez, sigue aunque la pantalla se
+      cierre y tiene el resultado, solo en memoria, hasta que alguien lo ha visto y sale. Si Android acaba con el proceso
+      mientras guarda, el resultado se pierde. No se guarda ni se registra que se hizo un informe, tampoco un fallo.
+    - Antes de leer nada se analiza la app otra vez, dos minutos como mucho si hay otro análisis delante. Solo si el
+      análisis es de ahora y de esa misma instalación (`sameVersion`) se escriben el nivel, los motivos y las listas, con
+      las frases de la ficha, también las de lo que quedó pendiente, sin comparar o con una lista incompleta o antigua
+      (`ReportLevel.kt`). Si no, una frase los sustituye a los tres, y otra dice si el último análisis encontró una
+      coincidencia.
+    - Cada lista en la que está la app sale con sus fuentes, la licencia de cada una y su fecha, del manifiesto firmado de
+      esa misma lista (`licensedSources`). De una que ya no es la instalada solo se da la fecha.
+    - Compartir solo se ofrece si se guardó, y avisa antes. Se comparte el mismo archivo, con permiso de lectura y nada más:
+      EgtKorin no hace otra copia. El selector y el menú de compartir son de Android: no son discretos ni llevan «Salir ya».
   - **Pantallas discretas y «Salir ya»** (`Discreet`, `Leavable`, `DiscreetScreen`): la lista de apps, la ficha, el
-    asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una lista, la ficha de
-    un archivo y el resultado de los elegidos o compartidos no dejan imagen en las apps recientes y piden a Android que
-    reserve su contenido a las herramientas de accesibilidad. El de los compartidos no lleva «Salir ya»: su pantalla
-    vive en la tarea de la app que comparte. Cada diálogo es otra ventana y lleva el suyo: el
+    informe, el asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una
+    lista, la ficha de un archivo y el resultado de los elegidos o compartidos no dejan imagen en las apps recientes y
+    piden a Android que reserve su contenido a las herramientas de accesibilidad. El de los compartidos no lleva
+    «Salir ya»: su pantalla vive en la tarea de la app que comparte. Cada diálogo es otra ventana y lleva el suyo: el
     aviso de seguridad, la confirmación de `ConfirmedButton` cuando la pantalla que la abre es discreta
     (`DiscreetAsBelow`) y el mensaje de una pantalla de Android que no se abrió. La imagen no vuelve al salir de la
     pantalla, sino en el siguiente arranque con otra (`RecentsImage`), igual que en el comprobador. Se pueden hacer

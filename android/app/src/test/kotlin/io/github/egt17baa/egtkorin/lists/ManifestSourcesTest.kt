@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.Formats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -119,6 +120,9 @@ class ManifestSourcesTest {
                 licensedSources(generation(one), HASHES_KIND),
             )
         }
+        val nameless = both.replaceFirst(""""name":"ESET"""", """"name":"  """")
+        assertNotEquals(both, nameless)
+        assertEquals("one without a name", emptyList<LicensedSource>(), licensedSources(generation(nameless), HASHES_KIND))
         assertEquals(emptyList<LicensedSource>(), licensedSources(generation(both), STALKERWARE_KIND))
         assertEquals(emptyList<LicensedSource>(), licensedSources(null, HASHES_KIND))
     }

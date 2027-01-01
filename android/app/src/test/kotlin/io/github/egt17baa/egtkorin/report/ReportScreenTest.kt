@@ -309,11 +309,17 @@ class ReportScreenTest {
 
     /** Closed behind the lock screen or by the system: it was on no screen, so it still has to be said. */
     @Test
-    fun a_result_that_nobody_saw_is_kept() {
+    fun a_result_that_nobody_saw_is_kept() = keptIn(Lifecycle.State.CREATED)
+
+    /** Behind another window, as that of Android to choose the place. */
+    @Test
+    fun a_result_behind_another_window_is_kept() = keptIn(Lifecycle.State.STARTED)
+
+    private fun keptIn(state: Lifecycle.State) {
         show()
         button(R.string.report_save).performClick()
         pick(document)
-        rule.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
+        rule.runOnIdle { owner.registry.currentState = state }
         end(Saved.Failed(leftBehind = true))
         shown = false
         rule.waitForIdle()
