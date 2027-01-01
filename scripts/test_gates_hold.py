@@ -37,6 +37,8 @@ RELEASE_YML = {
 ANDROID_JOBS = {
     "build": "${{ !cancelled() }}", "reproducible": "${{ !cancelled() }}", "emulator": "${{ !cancelled() }}",
     "prueba": "${{ !cancelled() }}", "overdue": "${{ !cancelled() && needs.build.result == 'success' }}",
+    "small-memory": "${{ !cancelled() && needs.build.result == 'success' }}",
+    "phone-files": "${{ github.event_name == 'workflow_dispatch' && !inputs.provider_death_at }}",
     "prueba-sign-main": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
     "prueba-sign-throwaway": "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
 }

@@ -641,10 +641,19 @@ jobs:
             --out "$RUNNER_TEMP/e2e-lists"
           python3 scripts/make_big_test_lists.py --korin "$korin" --secret "$RUNNER_TEMP/e2e-lists.key" \
             --entries 636906 --out "$RUNNER_TEMP/e2e-big-lists"
-          rm "$RUNNER_TEMP/e2e-lists.key"
+          # Of a second throwaway key, which the app below has and the one of every other test does not: an update that
+          # withdraws it. Its lists are newer than those that the app brings; then others of the first key, newer still.
+          "$korin" keygen --public "$RUNNER_TEMP/e2e-withdrawn.pub" --secret "$RUNNER_TEMP/e2e-withdrawn.key"
+          sleep 5
+          python3 scripts/make_test_lists.py --korin "$korin" --secret "$RUNNER_TEMP/e2e-withdrawn.key" \
+            --out "$RUNNER_TEMP/e2e-withdrawn-lists"
+          python3 scripts/make_test_lists.py --korin "$korin" --secret "$RUNNER_TEMP/e2e-lists.key" \
+            --out "$RUNNER_TEMP/e2e-newer-lists"
+          rm "$RUNNER_TEMP/e2e-lists.key" "$RUNNER_TEMP/e2e-withdrawn.key"
           cp "$RUNNER_TEMP/e2e-lists.pub" data/keys/lists.pub
       # First the debug APK made not debuggable (CheckJNI off, as in what ships),
-      # kept aside for the real-time matrix's non-UTF-8 name probe; then the debug APK and its test APK as always.
+      # kept aside for the real-time matrix's non-UTF-8 name probe; then the one that still has the key that an update
+      # withdraws, with its lists; then the debug APK and its test APK as always.
       - name: build debug APK and instrumented test APK
         id: apks
         run: |
@@ -654,6 +663,11 @@ jobs:
           ./gradlew --no-daemon --offline :app:assembleDebug -Pegtkorin.e2eNotDebuggable=true "${lists[@]}"
           mkdir -p "$RUNNER_TEMP/not-debuggable"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/not-debuggable/app-debug.apk"
+          cp "$RUNNER_TEMP/e2e-withdrawn.pub" ../data/keys/lists.pub
+          ./gradlew --no-daemon --offline :app:assembleDebug -PlistsSnapshotDir="$RUNNER_TEMP/e2e-withdrawn-lists"
+          mkdir -p "$RUNNER_TEMP/withdrawn-key"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/withdrawn-key/app-debug.apk"
+          cp "$RUNNER_TEMP/e2e-lists.pub" ../data/keys/lists.pub
           ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest "${lists[@]}"
       # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
       # on the emulator only; it never enters the app's APK.
@@ -750,6 +764,11 @@ jobs:
           worker_test="$pkg.apps.AppScanWorkerEndToEndTest"
           analyzer_test="$pkg.apps.AnalyzerEndToEndTest"
           files_test="$pkg.files.FileScanEndToEndTest"
+          # Those of the files of over 256 MiB: a run of their own, with its own time.
+          large_tests=(known_file_at_the_end_of_a_4_gib_zip_is_found_in_the_memory_of_a_small_one
+            analyzer_killed_and_app_gone_in_each_page_of_a_large_zip_go_on_from_it
+            new_list_over_a_partial_large_zip_opens_nothing compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason
+            analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes look_now_starts_and_cancelled_says_so)
           death_test="$pkg.files.ProviderDeathEndToEndTest"
           sync_test="$pkg.data.DatabaseSyncEndToEndTest"
           app_watch_test="$pkg.apps.AppWatchEndToEndTest"
@@ -766,6 +785,8 @@ jobs:
           check_cost_test="$pkg.check.CheckCostTest"
           filter_cost_test="$pkg.filter.FilterCostTest"
           live_scan_test="$pkg.check.LiveScanEndToEndTest"
+          # The update that withdraws a key of the lists: two apps, two runs.
+          key_test="$pkg.lists.ListsKeyWithdrawnEndToEndTest"
           # The memory of the table of results: its own run too, for a process with nothing else in it.
           memory_test="$pkg.files.FileTableMemoryTest"
           checker_tests="$check_test,$qr_test,$old_lists_test,$parity_test,$check_cost_test,$filter_cost_test,$live_scan_test"
@@ -1373,7 +1394,8 @@ jobs:
           # tap and its confirmation, an Office macro alerted and not moved, the isolated analyzer's crash (declared
           # signal of :analyzer), hang (unbind kills it; killed_by logged) and probe (nothing reachable), and another
           # app's documents (the test APK's provider): picked, moved, saved as, refused, stuck, and a real share.
-          e2e_run "file scan end to end (Plan 5b Task 27)" "$files_test" -e analyzerBudgetMs 5000
+          large_list="$(printf "$files_test#%s\n" "${large_tests[@]}" | paste -sd, -)"
+          e2e_run "file scan end to end (Plan 5b Task 27)" "$files_test" -e analyzerBudgetMs 5000 -e notClass "$large_list"
           require_passed FileScanEndToEndTest eicar_in_downloads_is_moved_and_alerts_with_sound \
             restore_with_taken_name_uses_restaurado_suffix \
             delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm \
@@ -1382,9 +1404,19 @@ jobs:
             test_documents_provider_is_registered_from_the_test_apk picked_match_not_moved_nor_counted \
             picked_move_and_save_as_restore picked_delete_refused_by_security_exception_keeps_copy_and_says_so \
             picked_move_is_deleted_by_the_systems_own_provider \
-            stuck_provider_read_is_abandoned_at_its_deadline share_accepts_a_granted_content_uri_and_rejects_file
+            stuck_provider_read_is_abandoned_at_its_deadline share_accepts_a_granted_content_uri_and_rejects_file \
+            what_android_says_of_the_end_of_the_isolated_analyzer a_name_that_is_not_text_is_read_by_its_bytes \
+            memory_card_is_read_whole_and_its_file_moves_and_comes_back
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "file analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
+          # The files of over 256 MiB, read by pages: 4 GiB in the memory of a small one, the analyzer killed and the app
+          # gone in each page, a new list, a bomb, the analyzer's memory and «Mirar ahora». The memory, in the summary.
+          e2e_run "files of over 256 MiB" "$large_list"
+          require_passed FileScanEndToEndTest "${large_tests[@]}"
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          { grep -oE '(large_zip|analyzer_peak|analyzer_passes) .*' <<<"$logged" || true; } | while read -r line; do
+            echo "- $line, API $sdk" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           # Another app's provider dies while its document is open (analysis, QR, «Guardar como») or inside a delete: the
           # app's process, with the DNS filter in it, goes on. The death is the test package's, so no fault is declared:
           # one of the app's here is red. On an app that dies with it: the manual input provider_death_at.
@@ -1447,6 +1479,13 @@ jobs:
             "$files_test#kill_between_file_write_and_alert_phase_b" -e e2eFilesPhase kill-alert-b
           require_passed FileScanEndToEndTest kill_between_file_write_and_alert_phase_a \
             kill_between_file_write_and_alert_phase_b
+          # A file of 2 GiB read by pages, and the app's process killed in the third; phase b, in the next process, goes on
+          # from the last page stored, and nothing half read is said to be complete.
+          killed_run "kill in a page of a large file, phase a" "phase_a armed kill-large-a" \
+            -e e2eFilesPhase kill-large-a -e class "$files_test#kill_in_a_page_of_a_large_zip_phase_a"
+          e2e_run "kill in a page of a large file, phase b" "$files_test#kill_in_a_page_of_a_large_zip_phase_b" \
+            -e e2eFilesPhase kill-large-b
+          require_passed FileScanEndToEndTest kill_in_a_page_of_a_large_zip_phase_a kill_in_a_page_of_a_large_zip_phase_b
           # Task 28: what each trigger sees of the shell's write (measured, logged), the version list checked against
           # it, the notifications of each owner, the periodic check without real time and CRY-017's decoy.
           e2e_run "file watch end to end (Plan 5b Task 28)" "$watch_test"
@@ -1995,6 +2034,62 @@ jobs:
             -e e2eProfileApk "$profile_on_device"
           require_passed WorkProfileTest what_is_seen_of_a_work_profile_is_measured
           checker_measure 'work_profile .*' 'unavailable|unknown|no_answer|failed'
+          # A memory card, on one API: a virtual disk of Android's own, made a public volume. An image that does not take
+          # the order says so and leaves it out (docs/android.md has the limit); once there is a card, the test is red or green.
+          if [ "$sdk" -eq 34 ]; then
+            adb shell am force-stop "$pkg"
+            adb shell sm set-virtual-disk true || true
+            disk="" card=""
+            for _ in $(seq 30); do
+              disk="$(adb shell sm list-disks adoptable 2>/dev/null | tr -d '\r' | grep -m1 '^disk:' || true)"
+              if [ -n "$disk" ]; then break; fi
+              sleep 2
+            done
+            if [ -n "$disk" ]; then adb shell sm partition "$disk" public || true; fi
+            for _ in $(seq 30); do
+              card="$(adb shell sm list-volumes public 2>/dev/null | tr -d '\r' | awk '$2 == "mounted" { print $3; exit }' || true)"
+              if [[ "$card" =~ ^[0-9A-F]{4}-[0-9A-F]{4}$ ]]; then break; fi
+              card=""
+              sleep 2
+            done
+            if [ -n "$card" ]; then
+              adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+              e2e_run "memory card" "$files_test#memory_card_is_read_whole_and_its_file_moves_and_comes_back" -e e2eCard "$card"
+              require_passed FileScanEndToEndTest memory_card_is_read_whole_and_its_file_moves_and_comes_back
+              echo "- memory card: tried, API $sdk" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::memory card NOT tried: this image made no virtual card (disk '${disk:-none}')"
+              echo "- memory card: NOT tried, this image made none, API $sdk" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+            adb shell am force-stop "$pkg"
+            adb shell sm set-virtual-disk false || true
+            for _ in $(seq 30); do
+              if adb shell ls -d /sdcard/Download >/dev/null 2>&1; then break; fi
+              sleep 2
+            done
+          fi
+          # An update of the app that withdraws a key of the lists, by adb over the same data: the app that still has it, and
+          # over it the one of every other test, whose lists are older (GAP1-M2). The two apps that it scans are put back.
+          withdrawn_on_device=/data/local/tmp/egtkorin-withdrawn-lists
+          newer_on_device=/data/local/tmp/egtkorin-newer-lists
+          adb shell rm -rf "$withdrawn_on_device" "$newer_on_device" || true
+          adb push "$RUNNER_TEMP/e2e-withdrawn-lists" "$withdrawn_on_device" || fail_check "push of the withdrawn key's lists"
+          adb push "$RUNNER_TEMP/e2e-newer-lists" "$newer_on_device" || fail_check "push of the newer lists"
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-target.apk" || fail_check "install of e2e-target.apk"
+          adb install -r "$RUNNER_TEMP/e2e-target/e2e-decoy.apk" || fail_check "install of e2e-decoy.apk"
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+          if adb install -r "$RUNNER_TEMP/withdrawn-key/app-debug.apk"; then
+            e2e_run "app with the key that the update withdraws" "$key_test#app_with_the_key_compares_with_its_lists" \
+              -e e2eListsPhase withdrawn-a
+            require_passed ListsKeyWithdrawnEndToEndTest app_with_the_key_compares_with_its_lists
+          else
+            fail_check "install of the app with the key that the update withdraws"
+          fi
+          adb install -r "$apks/debug/app-debug.apk" || fail_check "update to the app without the withdrawn key"
+          e2e_run "update that withdraws a key of the lists" "$key_test" -e e2eListsPhase withdrawn-b \
+            -e e2eWithdrawnLists "$withdrawn_on_device" -e e2eNewerLists "$newer_on_device"
+          require_passed ListsKeyWithdrawnEndToEndTest update_without_the_key_drops_its_lists_and_keeps_its_marks \
+            lists_signed_with_the_withdrawn_key_are_rejected_and_those_of_now_go_in
           # With everything on (the modules, the filter and the checker, turned on from the app's own screens), no
           # listening port with the app's uid in the kernel's tables; a port opened on purpose must be seen. Last of all:
           # it leaves the app with everything on. Its faults are read by the last check below.
@@ -2251,6 +2346,127 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # The isolated analyzer on a phone of 2 GB, the least that the app is made for: its memory with an ordinary file and with
+  # the worst one, and 20 passes of both with the filter on. That test alone, on API 34, with the debug APK and its test
+  # APK from the build job; the figures go to the log and to the summary also when it passes.
+  small-memory:
+    name: analyzer memory on 2 GB (34)
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: download debug APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-debug
+          path: android/app/build/outputs/apk/debug
+      - name: download debug test APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-debug-androidtest
+          path: android/app/build/outputs/apk/androidTest/debug
+      - name: the debug APKs are the ones that were built
+        env:
+          APP: ${{ needs.build.outputs.app_sha256 }}
+          TESTS: ${{ needs.build.outputs.tests_sha256 }}
+        run: |
+          set -euo pipefail
+          scripts/artifact_sum.sh "android/app/build/outputs/apk/debug/app-debug.apk" "$APP"
+          scripts/artifact_sum.sh "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "$TESTS"
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: analyzer memory script
+        run: |
+          cat > "$RUNNER_TEMP/small-memory.sh" <<'EOF'
+          set -euo pipefail
+          test=analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes
+          passes=20
+          pkg=io.github.egt17baa.egtkorin
+          apks=android/app/build/outputs/apk
+          stream="$RUNNER_TEMP/small-memory.log"
+          total="$(adb shell cat /proc/meminfo | tr -d '\r' | awk '/^MemTotal:/ { print $2 }')"
+          echo "MemTotal of the emulator: $total kB"
+          red=0
+          if ! [[ "$total" =~ ^[0-9]+$ ]] || [ "$total" -gt 2097152 ]; then
+            echo "::error::the emulator has more than 2 GB ($total kB): this is not the phone it has to be"
+            red=1
+          fi
+          for apk in debug/app-debug.apk androidTest/debug/app-debug-androidTest.apk; do
+            timeout 300 adb install -r "$apks/$apk"
+          done
+          adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          for b in main system crash events; do adb logcat -b "$b" -G 16M || true; done
+          adb logcat -c || true
+          adb logcat -b main -b system -b crash -b events > "$stream" 2>/dev/null &
+          reader=$!
+          trap 'kill "$reader" 2>/dev/null || true' EXIT
+          out="$(timeout 2700 adb shell am instrument -w -e e2ePasses "$passes" \
+            -e class "$pkg.files.FileScanEndToEndTest#$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 || true)"
+          printf '%s\n' "$out"
+          sleep 3
+          # The figures first, whatever the test said of them.
+          { grep -aoE '(analyzer_peak|analyzer_passes) .*' "$stream" || echo "no figure was written"; } | while read -r line; do
+            echo "- 2 GB, API 34: $line" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          passed=0
+          if grep -Eq '^OK \(1 test\)' <<<"$out"; then passed=1; fi
+          if [ "$passed" -eq 0 ] || ! grep -aqE "FileScanEndToEndTest passed $test: .*passes=$passes deaths=0 " "$stream"; then
+            echo "::error::$test did not pass with $passes passes on 2 GB"
+            red=1
+          fi
+          python3 -I scripts/e2e_faults.py classify --package "$pkg" --mode push --stream "$stream" --start 0 \
+            --end "$(stat -c %s "$stream")" --passed "$passed" --died 0 || { echo "::error::a fault of the app or :analyzer on 2 GB"; red=1; }
+          exit "$red"
+          EOF
+      - name: analyzer memory on 2 GB (API 34)
+        id: memory
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 2048M
+          disable-animations: true
+          script: date > ${{ runner.temp }}/started-memory && bash ${{ runner.temp }}/small-memory.sh
+      - name: start of the emulator (analyzer memory)
+        id: memory_start
+        if: ${{ !cancelled() && steps.memory.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-memory" "analyzer memory on 2 GB"
+      - name: analyzer memory on 2 GB, second try (API 34)
+        if: ${{ !cancelled() && steps.memory_start.outputs.again == 'true' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 2048M
+          disable-animations: true
+          script: bash ${{ runner.temp }}/small-memory.sh
+
   # "prueba" APK (docs/android.md, "APK de prueba"): the release build type
   # (R8, not debuggable) under its own application id and name, so it can
   # never replace the published app. This job builds it unsigned and checks its
@@ -2377,6 +2593,13 @@ jobs:
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
           python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin.prueba android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
+      # Same gate as the release APK in the build job.
+      - name: NOTICE covers the bundled lists snapshot (prueba APK)
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
+          unzip -p "$apk" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
+          python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
       # For the jobs that sign it: what an artifact says of itself is not enough.
       - name: sum of the unsigned prueba APK
         id: unsigned
@@ -2638,6 +2861,109 @@ jobs:
         with:
           # archive: false uploads the APK itself; the artifact is named after the file.
           path: ${{ runner.temp }}/signed/${{ steps.sign.outputs.older }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+  # What the owner needs on a phone that nothing else gives, only in a run started by hand: two folders of made-up files,
+  # which GitHub serves as one ZIP each (just under 4 GiB, and about 1 GB for a phone with less room); a document with a
+  # macro that is only text; and a sheet with two QR codes, of a made-up link and of a made-up wifi network. Nothing here is
+  # a program or belongs to anyone. The APKs to install are the ones of this same run (prueba-sign-throwaway).
+  phone-files:
+    name: files to try on a phone
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.provider_death_at }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: make the files
+        run: |
+          set -euo pipefail
+          df -h "$RUNNER_TEMP"
+          python3 -I - "$RUNNER_TEMP/phone" scripts <<'EOF'
+          import base64
+          import os
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          out = Path(sys.argv[1])
+          sys.path.insert(0, sys.argv[2])
+          import qr_image
+
+          # Random bytes, which do not shrink: what is downloaded is as large as this. Under 4 GiB with its directory.
+          for folder, files in (("prueba-4gb", 400), ("prueba-1gb", 100)):
+              (out / folder).mkdir(parents=True)
+              for n in range(1, files + 1):
+                  (out / folder / ("inventado-%03d.bin" % n)).write_bytes(os.urandom(10 * 1024 * 1024))
+
+          with zipfile.ZipFile(out / "prueba-macro.docx", "w", zipfile.ZIP_DEFLATED) as doc:
+              doc.writestr("[Content_Types].xml", "<Types/>")
+              doc.writestr("word/document.xml", "<w:document/>")
+              doc.writestr("word/vbaProject.bin", "EgtKorin: text, not a macro")
+
+          def image():
+              return base64.b64encode(qr_image.png()).decode()
+
+          link = image()
+          # WIFI:T:WPA;S:Red-inventada;P:clave-inventada-123;; (version 4, error correction M).
+          qr_image.SIZE = 33
+          qr_image.ROWS = [int(r, 16) for r in """
+            1fdacc27f 1054c6541 1751d3b5d 174575f5d 175f30d5d 104cb2e41 1fd55557f 7b4100 13f648097 eaafa7f0 1de2a1af7
+            193a97185 11f5ab76d 500c76af 1e5a2292c 11950b6 b5ff06db 9038f697 d746f639 72d603ad b7c54706 1b92412bb
+            11ed4ce77 152d2a725 1b43c17fb 192c312 1fd5ab75c 105c1d115 1757fa3f2 17545e9bb 1746aabd7 104f4545f 1fdbb83a0
+          """.split()]
+          page = (
+              "<!DOCTYPE html><html lang='es'><meta charset='utf-8'><title>EgtKorin: hoja de QR de prueba</title>"
+              "<style>body{font:18px sans-serif;background:#fff;color:#000}img{width:9cm;display:block;margin:1cm 0 3cm}</style>"
+              "<h1>QR de prueba de EgtKorin</h1><p>Todo es inventado. Escanéalos de uno en uno con EgtKorin.</p>"
+              "<h2>1. Enlace</h2><p>%s</p><img alt='QR del enlace' src='data:image/png;base64,%s'>"
+              "<h2>2. Red wifi</h2><p>Red «Red-inventada». EgtKorin no debe enseñar la contraseña.</p>"
+              "<img alt='QR de la red wifi' src='data:image/png;base64,%s'></html>" % (qr_image.LINK, link, image()))
+          (out / "hoja-qr.html").write_text(page, encoding="utf-8")
+          EOF
+          du -sh "$RUNNER_TEMP"/phone/*
+      - name: upload prueba-4gb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prueba-4gb
+          path: ${{ runner.temp }}/phone/prueba-4gb
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - name: upload prueba-1gb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prueba-1gb
+          path: ${{ runner.temp }}/phone/prueba-1gb
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+      - name: upload prueba-macro.docx
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # archive: false uploads the file itself; the artifact is named after it.
+          path: ${{ runner.temp }}/phone/prueba-macro.docx
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: upload hoja-qr.html
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # archive: false uploads the file itself; the artifact is named after it.
+          path: ${{ runner.temp }}/phone/hoja-qr.html
           archive: false
           if-no-files-found: error
           retention-days: 30

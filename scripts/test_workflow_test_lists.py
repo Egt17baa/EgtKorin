@@ -72,6 +72,33 @@ class ThrowawayKeyStays(unittest.TestCase):
         moved = TEXT.replace(build, build.replace(first, "      - run: %s\n%s" % (KEY_SWAP, first), 1))
         self.assertIn("build has the throwaway key", leaks(moved))
 
+    def test_the_app_of_the_withdrawn_key_is_kept_aside_and_the_key_put_back(self):
+        """The app with the other key is only for the update that withdraws it: the APKs of every other test have the
+        first one, and it is installed over that one, never the other way round."""
+        job = jobs(TEXT)["emulator"]
+        build = job[job.index("      - name: build debug APK"):job.index("      - name: build e2e target APK")]
+        last = build.rindex("./gradlew")
+        self.assertEqual(3, build.count("./gradlew"))
+        self.assertIn(":app:assembleDebugAndroidTest", build[last:])
+        swaps = re.findall(r'^ +cp "\$RUNNER_TEMP/([\w-]+\.pub)" \.\./data/keys/lists\.pub$', build, flags=re.M)
+        self.assertEqual(["e2e-withdrawn.pub", "e2e-lists.pub"], swaps)
+        self.assertLess(build.rindex("e2e-lists.pub"), last)
+        self.assertEqual(1, job.count('"$RUNNER_TEMP/withdrawn-key/app-debug.apk"; then'))
+        phases = [job.index(x) for x in ("withdrawn-key/app-debug.apk\"; then", "e2eListsPhase withdrawn-a",
+                                         '"update to the app without the withdrawn key"', "e2eListsPhase withdrawn-b",
+                                         "check_open_ports.py --package")]
+        self.assertEqual(sorted(phases), phases)
+
+    def test_the_lists_bundled_in_each_apk_that_ci_keeps_are_covered_by_notice(self):
+        for name, kind in (("build", "release"), ("prueba", "prueba")):
+            job = jobs(TEXT)[name]
+            apk = "apk=android/app/build/outputs/apk/%s/app-%s-unsigned.apk\n" % (kind, kind)
+            step = job[job.index("      - name: NOTICE covers the bundled lists snapshot"):]
+            step = step[:step.index("\n      - ", 1) if "\n      - " in step[1:] else None]
+            self.assertIn(apk, step)
+            self.assertIn('unzip -p "$apk" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"', step)
+            self.assertIn('check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE', step)
+
     def test_the_overdue_job_smokes_the_engine_and_neither_red_hides_the_other(self):
         line = re.search(r"^ +script: (rc=0; .*engine_smoke.*)$", jobs(TEXT)["overdue"], flags=re.M).group(1)
         line = line.replace("${{ runner.temp }}", "/t")
