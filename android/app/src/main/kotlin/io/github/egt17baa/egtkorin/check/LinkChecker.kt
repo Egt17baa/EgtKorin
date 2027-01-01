@@ -105,7 +105,7 @@ class ApkCheckerAssets(
 @Suppress("LongParameterList") // Each is one source of the check's moment, or a wait the tests shorten.
 class LinkChecker(
     private val native: KorinNativeApi,
-    /** The installed generation now (`ListsStore.active()`), or null. Read on [io] at every check. */
+    /** The installed generation now (`ListsStore.trusted()`), or null. Read on [io] at every check. */
     private val lists: () -> ActiveLists?,
     /** The user's exceptions now. */
     private val allowed: suspend () -> List<UserException>,

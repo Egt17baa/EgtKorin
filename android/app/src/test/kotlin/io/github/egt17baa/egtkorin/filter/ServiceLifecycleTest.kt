@@ -221,7 +221,7 @@ class ServiceLifecycleTest {
                 ): Unit = error("not used")
             }
 
-        val lists = watchLists(store) { listener = it }
+        val lists = watchLists(store::active) { listener = it }
 
         assertEquals(gen2, lists.value)
         listener?.onListsChanged(gen1)

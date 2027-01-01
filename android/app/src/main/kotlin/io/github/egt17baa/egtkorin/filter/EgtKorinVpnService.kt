@@ -175,7 +175,7 @@ class EgtKorinVpnService :
         holdPackageReceiver()
         hostFileWatch()
         val lists =
-            watchLists(graph.listsStore, { graph.listsStore.trusted() }) { listener ->
+            watchLists({ graph.listsStore.trusted() }) { listener ->
                 listsListener = listener
                 graph.listsListener = listener
             }

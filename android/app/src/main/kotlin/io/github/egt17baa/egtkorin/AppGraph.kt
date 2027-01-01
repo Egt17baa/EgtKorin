@@ -432,7 +432,7 @@ class AppGraph(
 
     /** The process's only one: it knows of every save of a report, and waits for the result when its screen is gone. */
     val reports: ReportSaver by lazy {
-        ReportSaver.of(appContext, installedApps, foreignProviders, appScanner, db.appScans(), listsStore)
+        ReportSaver.of(appContext, installedApps, foreignProviders, appScanner, db.appScans(), { listsStore.trusted() })
     }
 
     /**

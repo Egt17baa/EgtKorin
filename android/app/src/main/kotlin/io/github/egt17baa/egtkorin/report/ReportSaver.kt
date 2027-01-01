@@ -11,7 +11,6 @@ import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.files.ForeignProviders
 import io.github.egt17baa.egtkorin.lists.ActiveLists
-import io.github.egt17baa.egtkorin.lists.ListsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -186,7 +185,7 @@ class ReportSaver(
             providers: ForeignProviders,
             scanner: AppScanQueue,
             rows: AppScanDao,
-            lists: ListsStore,
+            lists: () -> ActiveLists?,
         ): ReportSaver {
             val permissions = AndroidGrantedPermissions(context.packageManager)
             val reader = ReportReader(apps, permissions, System::currentTimeMillis)
@@ -197,7 +196,7 @@ class ReportSaver(
                     scan = scanner::scanPackages,
                     row = rows::get,
                     read = reader::read,
-                    lists = lists::active,
+                    lists = lists,
                     write = file::save,
                     resources = context::getResources,
                     clock = System::currentTimeMillis,

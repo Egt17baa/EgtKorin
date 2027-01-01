@@ -436,7 +436,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   de la instantánea (`revalidate`): si verifica, reescribe el puntero; si no, `reset()` borra generaciones y suelo
   y se instala la instantánea de la APK (el suelo anti-retroceso es del conjunto de claves; `docs/claves.md` §1.9).
   Mientras no se sabe, esas listas no cuentan para nada (`ListsStore.trusted`): ni el filtro, ni los enlaces, ni los
-  análisis las leen. Antes de borrarlas se olvida, en la base de datos, con qué lista se comparó cada resultado
+  análisis, ni el informe las leen (`TrustedReadersTest`). Antes de borrarlas se olvida, en la base de datos, con qué lista se comparó cada resultado
   (`OnListsRevoked`, `ListStampsDao.forget`): ningún resultado bueno queda como comparado, aunque la lista siguiente
   lleve la misma fecha, y se compara otra vez. Un archivo que ya era malware conocido lo sigue siendo hasta que lo lea
   entero una lista no más antigua que la retirada (con fecha de hoy como mucho, para que una fecha en el futuro no lo

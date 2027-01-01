@@ -129,7 +129,7 @@ class CheckViewModel internal constructor(
     private val checkTextCall: suspend (String) -> CheckResult,
     private val checkQrCall: suspend (String) -> CheckResult,
     private val readQr: suspend (Uri) -> QrRead,
-    /** The installed generation now (`ListsStore.active()`): only to know if the check's is still installed. */
+    /** The installed generation now (`ListsStore.trusted()`): only to know if the check's is still installed. */
     private val installed: () -> ActiveLists? = { null },
     private val copy: (String) -> Unit = {},
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
