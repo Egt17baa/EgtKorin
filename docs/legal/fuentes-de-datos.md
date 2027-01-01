@@ -2459,8 +2459,9 @@ ninguna relación entre ella y EgtKorin.
 **Método (vale para todos):**
 
 1. **Cada entrada se comprueba en la web del propio titular o fabricante** (la marca, el servicio o el proveedor)
-   o, para un dominio de marca, en un registro público de infraestructura que controla el titular: página consultada
-   (URL) y fecha de consulta, por entrada o por grupo, en el propio fichero o en su registro, como en
+   o, para un dominio de marca, en un registro público de infraestructura que controla el titular o en un registro o
+   boletín oficial: página consultada (URL) y fecha de consulta, por entrada o por grupo, en el propio fichero o en su
+   registro, como en
    `docs/legal/firmas-de-rastreadores.md`; el registro por entrada es `docs/legal/datos-propios-comprobador.md`
    (Plan 5c). Sin esa comprobación, la entrada no entra. El dato final es del proyecto.
 2. **Wikidata P856 solo como pista**, con las condiciones (a)–(e) de la ficha `wikidata-p856` (abajo): consulta manual
