@@ -36,6 +36,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.JarURLConnection
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -123,16 +124,30 @@ class ReportFileTest {
 
     /**
      * What is run inside a call to a provider, whose failures are logged, has a name of this package: R8 keeps it, and
-     * the log leaves its lines out. A lambda without a class of its own would go to one of any name.
+     * the log leaves its lines out. A lambda without a class of its own would go to one of any name. So no class of
+     * the package that calls a provider, or is given the door to them, has one, nor those inside it: read as compiled.
      */
     @Test
     fun what_runs_inside_a_provider_call_keeps_a_name_of_the_report() {
-        val nameless =
-            ReportFile::class.java.declaredMethods
-                .map { it.name }
-                .filter { it.startsWith("saved\$lambda") }
-        assertEquals(emptyList<String>(), nameless)
+        val own = checkNotNull(ReportFile::class.java.getResource("ReportFile.class"))
+        val folder = ReportFile::class.java.packageName.replace('.', '/') + "/"
+        // The app's classes come to the unit tests in a jar.
+        val compiled =
+            (own.openConnection() as JarURLConnection).apply { useCaches = false }.jarFile.use { jar ->
+                val entries = jar.entries().toList().filter { it.name.startsWith(folder) && it.name.endsWith(".class") }
+                entries.associate { entry ->
+                    val name = entry.name.removePrefix(folder).removeSuffix(".class")
+                    name to jar.getInputStream(entry).readBytes().toString(Charsets.ISO_8859_1)
+                }
+            }
+        val calling = compiled.filterValues { code -> PROVIDER_CALLS.any { it in code } }
+        val callers = calling.keys.map(::outermost).toSet()
+        assertEquals(setOf("ReportFile", "KeptDocuments", "ReportSaver"), callers)
+        val theirs = compiled.filterKeys { outermost(it) in callers }
+        assertEquals(emptySet<String>(), theirs.filterValues { LAMBDA in it }.keys)
     }
+
+    private fun outermost(className: String) = className.substringBefore('$')
 
     @Test
     fun saved_file_is_read_back_and_its_fingerprint_matches() {
@@ -590,5 +605,11 @@ class ReportFileTest {
         const val NAME = "com.example.madeup.txt"
         val URI: Uri = Uri.parse("content://com.example.provider/document/$NAME")
         val OTHER: Uri = Uri.parse("content://com.example.provider/document/other")
+
+        /** What a compiled class names if it calls a provider or may. */
+        val PROVIDER_CALLS = listOf("egtkorin/files/ForeignProviders", "android/content/ContentResolver")
+
+        /** What a compiled class names if it has a lambda that is no class of its own. */
+        const val LAMBDA = "java/lang/invoke/LambdaMetafactory"
     }
 }

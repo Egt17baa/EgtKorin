@@ -104,6 +104,8 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
 - `assembleRelease` genera un APK **sin firmar** con R8; las reglas `-keep` de `app/proguard-rules.pro`
   protegen `KorinException` y `KorinNative`, que el código nativo busca por nombre. Las `-keepnames` conservan solo los
   nombres por los que `safeLog` quita líneas del registro (la lista `UNSAID` de `SafeLog.kt`; `SafeLogTest` las compara).
+  Una lambda que no es una clase propia acaba en una clase de R8 con cualquier nombre: `scripts/check_r8_names.py` mira
+  el `mapping.txt` de release (job **build**) y falla si pasa con alguna de las de su lista.
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
   (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.

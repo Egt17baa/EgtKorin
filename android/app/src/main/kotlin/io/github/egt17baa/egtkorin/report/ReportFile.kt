@@ -179,10 +179,15 @@ class ReportFile(
         uri: Uri,
         signal: CancellationSignal,
     ): Long? =
-        providers.look(uri, arrayOf(OpenableColumns.SIZE), signal) { c ->
-            val i = c.getColumnIndex(OpenableColumns.SIZE)
-            if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
-        }
+        providers.look(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            signal,
+            @JvmSerializableLambda { c ->
+                val i = c.getColumnIndex(OpenableColumns.SIZE)
+                if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
+            },
+        )
 
     /** The first bytes of the document, [max] at most. */
     private fun beginning(
@@ -201,14 +206,18 @@ class ReportFile(
         opened: AtomicBoolean,
         signal: CancellationSignal,
     ): Boolean {
-        providers.write(uri, signal) { document ->
-            opened.set(true)
-            // The open may have taken longer than anybody waits: the person was told already that it is not saved.
-            signal.throwIfCanceled()
-            // Not closed: it does not own the descriptor, and the door closes it.
-            FileOutputStream(document.fileDescriptor).write(bytes)
-            sync(document.fileDescriptor)
-        }
+        providers.write(
+            uri,
+            signal,
+            @JvmSerializableLambda { document ->
+                opened.set(true)
+                // The open may have taken longer than anybody waits: the person was told already that it is not saved.
+                signal.throwIfCanceled()
+                // Not closed: it does not own the descriptor, and the door closes it.
+                FileOutputStream(document.fileDescriptor).write(bytes)
+                sync(document.fileDescriptor)
+            },
+        )
         // One byte more than it should have: longer is not the same either.
         return beginning(uri, bytes.size + 1, signal).contentEquals(bytes)
     }
@@ -249,8 +258,8 @@ class ReportFile(
 
     /**
      * [work] on a thread of [calls]; null if it threw (a provider may throw anything) or did not answer in time. Each
-     * one is a class of this package ([JvmSerializableLambda]), never serialised: [ForeignProviders] logs failures with
-     * their stack, where only the names of this package are left out.
+     * one, and what it gives to [providers] to run, is a class of this package ([JvmSerializableLambda]), never
+     * serialised: failures are logged with their stack, where only the names of this package are left out.
      */
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything.
     private suspend fun <T> asked(work: (CancellationSignal) -> T?): T? =

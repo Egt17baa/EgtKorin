@@ -231,6 +231,9 @@ jobs:
       # assembleRelease is unsigned (signing happens outside Gradle) and runs R8.
       - name: build, unit tests, lint, licences
         run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee
+      # The names that proguard-rules.pro keeps are kept for the lambdas too: docs/android.md, «Compilar».
+      - name: names kept by R8 (release APK)
+        run: python3 -I scripts/check_r8_names.py android/app/build/outputs/mapping/release/mapping.txt
       # The APK ships the full licence text of every Android library in it: LICENSES/third-party-android.txt must be
       # what the licensee report of the release variant gives now, and a non-Apache library needs its upstream
       # licence file in android/third-party-notices/ (dictamen 2026-12-11-cambio-a-gpl-3.0-only, section 4.8).
