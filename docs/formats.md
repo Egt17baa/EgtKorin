@@ -1429,7 +1429,8 @@ Siempre estas claves, en este orden, y ninguna más:
     (`https://b!.test`, `https://b.test,x.c.test`), y si hay un nombre delante, solo si acaba en uno con punto
     (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
     que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un
-    navegador o como un texto; y un `%XX` que sigue en el host tras la tercera lectura. Uno que el estándar rechaza
+    navegador o como un texto; un `%XX` que sigue en el host tras la tercera lectura; y una dirección que solo aparece
+    leyendo los `%XX` más de tres veces, que no tiene tarjeta. Uno que el estándar rechaza
     por un signo que ningún host lleva no dice nada, ni uno cuya última etiqueta es un número en cifras ASCII: es una
     dirección o nada (`https://b.test+Mañana+12.09.2026`). Con otras cifras (`２０２６.１２.２５`) sí es una duda,
     aunque ningún navegador lo abra. Es una duda, en cambio, si lo que falla son sus letras y acaba como un

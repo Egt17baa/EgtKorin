@@ -15,6 +15,7 @@
 //!   looked at: the one that a browser opens, if it may be a site ([`is_site`]), and the one that ends
 //!   before the sign ([`up_to_a_sign`]). The address is read also up to its first blank ([`first_word`]), as who
 //!   makes links of a text does.
+//! - **Escaped more times** it is not read, and has no card: that there is one is a doubt ([`is_escaped_more`]).
 //! - **It is a doubt** if those two are not the same; if the host changes with the times that the value is
 //!   read (`https://b.example%2F@a.example`), since nobody knows how many times a site reads its own; if
 //!   nobody can read the host that a browser would open; and if it has an escape that is still there after
@@ -51,6 +52,8 @@ const MAX_VALUES: usize = 32;
 /// Bytes of a value that are looked at to know if it starts as an address: `https://` with every
 /// character escaped three times is 216.
 const START_BYTES: usize = 256;
+/// Bytes that are enough to see that a value is no address, all its `%XX` read.
+const DEEP_START_BYTES: usize = 32;
 
 /// The addresses inside one link, cut to their hosts.
 #[derive(Debug)]
@@ -143,7 +146,11 @@ pub(crate) fn inside(
             let value = without_blanks(value);
             let at = at - value.len();
             let start = cut(value, START_BYTES);
-            if last == Some(at) || !readings(start).any(|text| address_of(&text, base).is_some()) {
+            if last == Some(at) {
+                continue;
+            }
+            if !readings(start).any(|text| address_of(&text, base).is_some()) {
+                out.doubt |= !out.doubt && is_escaped_more(value, base, &reader);
                 continue;
             }
             last = Some(at);
@@ -438,6 +445,10 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
             continue;
         };
         if is_short && !has_a_known_name(scheme, authority, reader) {
+            // Somebody may go on reading it, and find the name.
+            let (more, _) = read_to_the_end(authority, START_BYTES);
+            let is_more = times == MAX_READ && more != authority;
+            sites.doubt |= is_more && has_a_known_name(scheme, &more, reader);
             continue;
         }
         // A host that is too long is no doubt there, and one that a browser makes short is.
@@ -769,6 +780,55 @@ fn readings(text: &str) -> impl Iterator<Item = String> {
     let read = |text: &String| text.contains('%').then(|| decoded_host(text));
     let all = std::iter::successors(Some(text.to_string()), read).take(MAX_READ + 1);
     all.map(|text| text.trim_start_matches(is_blank).to_string())
+}
+
+/// `value`, which is no address in the times that it is read ([`MAX_READ`]), is one if somebody goes on.
+fn is_escaped_more(value: &str, base: Option<&str>, reader: &Reader) -> bool {
+    let is_address = |len: usize| {
+        let (text, has_blanks) = read_to_the_end(value, len);
+        // One with its own scheme has its own place in the link, after the blanks.
+        let base = base.filter(|_| !has_blanks || text.starts_with(is_slash));
+        if has_blanks && base.is_none() {
+            return None;
+        }
+        address_of(&text, base).map(|address| {
+            let name = address.authority;
+            let is_one = !address.is_short || has_a_known_name(address.scheme, name, reader);
+            !name.is_empty() && is_one
+        })
+    };
+    // Most values are none from their first letters.
+    is_address(DEEP_START_BYTES).is_some() && is_address(START_BYTES) == Some(true)
+}
+
+/// The first `len` bytes, about, of `text` with its `%XX` read as many times as there are, without the blanks before
+/// them, and whether there is one. One pass: an escape may give the sign or a digit of another one.
+fn read_to_the_end(text: &str, len: usize) -> (String, bool) {
+    let mut has_blanks = false;
+    let mut out: Vec<u8> = Vec::new();
+    for byte in text.bytes() {
+        out.push(byte);
+        while let Some((rest, [b'%', high, low])) = out.split_last_chunk() {
+            let digit = |byte: u8| char::from(byte).to_digit(16);
+            let Some((high, low)) = digit(*high).zip(digit(*low)) else {
+                break;
+            };
+            let Ok(read) = u8::try_from(high * 16 + low) else {
+                break;
+            };
+            let rest = rest.len();
+            out.truncate(rest);
+            out.push(read);
+        }
+        if matches!(out.as_slice(), [first] if is_blank(char::from(*first))) {
+            out.clear();
+            has_blanks = true;
+        }
+        if out.len() >= len {
+            break;
+        }
+    }
+    (String::from_utf8_lossy(&out).into_owned(), has_blanks)
 }
 
 /// The start of an address.

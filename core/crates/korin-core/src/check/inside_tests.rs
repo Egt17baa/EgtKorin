@@ -161,7 +161,52 @@ fn an_address_is_read_up_to_three_times() {
         "https://a.test/r?u={}",
         escaped("https://b.test/x", MAX_READ + 1)
     );
-    assert_eq!(hosts(&link), (vec![], false));
+    assert_eq!(hosts(&link), (vec![], true));
+}
+
+/// An address that is escaped more times is not read, and is a doubt wherever it is. Nothing else is one.
+#[test]
+fn an_address_that_is_escaped_more_times_is_a_doubt() {
+    let again = |text: &str, times: usize| {
+        (0..times).fold(text.to_string(), |text, _| text.replace('%', "%25"))
+    };
+    let lists = lists(&[], MatchKind::Exact);
+    for (value, is_address) in [
+        ("https%3A%2F%2Fb.test", true),
+        ("http%3A%5C%5Cb.test%2Fx", true),
+        ("%68ttps%3A%2F%2Fb.test", true),
+        ("%20%0Ahttps%3A%2F%2Fb.test", true),
+        ("Mira%20https%3A%2F%2Fb.test", true),
+        ("https%3A%2Fb.test", true),
+        ("https%3Ab.zzz", false),
+        ("https%3A%2F%2F", false),
+        ("https", false),
+        ("b.test%2Fhttps", false),
+        ("ftp%3A%2F%2Fb.test", false),
+        ("100%25%20de%20descuento", false),
+        ("%2Fb.test", false),
+    ] {
+        for times in [MAX_READ, MAX_READ + 1, 12, 400] {
+            for place in ["r?u=", "r?x=1&", "r#", "", "r%2F"] {
+                let link = format!("https://a.test/{place}{}", again(value, times));
+                assert_eq!(hosts(&link), (vec![], is_address), "{link:?}");
+                let report = qr(&lists, &link);
+                assert_eq!(report.items.len(), 1, "{link:?}");
+                // A long run of digits is a doubt for another reason.
+                let is_long = times > 100 && !report.complete();
+                assert!(is_long || report.complete() != is_address, "{link:?}");
+            }
+        }
+    }
+    // The name after one slash may be what is escaped more times.
+    let name = again("https%3Atienda%40b.test", 2).replace("%252540", "%25252540");
+    assert_eq!(hosts(&format!("https://a.test/r?u={name}")), (vec![], true));
+    // Two slashes are an address right after a `=`, and only there.
+    let slashes = again("%2F%2Fb.test", 5);
+    assert!(hosts(&format!("https://a.test/r?u={slashes}")).1);
+    assert!(!hosts(&format!("https://a.test/r?{slashes}")).1);
+    let blanks = again("%20%2F%2Fb.test", 5);
+    assert!(hosts(&format!("https://a.test/r?u={blanks}")).1);
 }
 
 /// Who writes the link chooses what each reader sees: what is not the same for all is a doubt, and
@@ -1425,6 +1470,9 @@ fn a_link_full_of_addresses_takes_little_work() {
         "h",
         "%68",
         "%2568",
+        "%",
+        "%25",
+        "%2525252525",
         "https:",
         "https%3A%2F%2Fa.test%20",
     ] {

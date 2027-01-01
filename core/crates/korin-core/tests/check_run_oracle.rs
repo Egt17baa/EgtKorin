@@ -804,12 +804,12 @@ fn read_once(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// What `value` may say to the page that has it, read up to three times: each time a `+` is a sign, or a blank as
+/// What `value` may say to the page that has it, read up to six times: each time a `+` is a sign, or a blank as
 /// in a form. A page reads its query like that, and may read its fragment too.
 fn readings_of(value: &str) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     let mut last = vec![value.to_string()];
-    for _ in 0..3 {
+    for _ in 0..6 {
         let next = last
             .iter()
             .flat_map(|text| [text.clone(), text.replace('+', " ")]);
@@ -893,7 +893,7 @@ fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> 
 }
 
 /// `count` addresses inside a link, in its query, in its fragment and after a `/`, made of a scheme, a site, what may be between it and
-/// another host, that host, and blanks at the end, escaped one to three times. Gives the hosts that open and that a complete report hides.
+/// another host, that host, and blanks at the end, escaped one to six times. Gives the hosts that open and that a complete report hides.
 fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
     const SITES: [&str; 5] = ["", "b.test", "www.b.test", "1.2.3.5", "tienda"];
     const BETWEEN: [&str; 16] = [
@@ -984,7 +984,7 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         let place = PLACES[pick(PLACES.len())];
         let heads = if place.ends_with('=') { 5 } else { 4 };
         value = format!("{}{value}{}", HEADS[pick(heads)], ENDS[pick(ENDS.len())]);
-        for _ in 0..pick(3) {
+        for _ in 0..pick(6) {
             value = value.replace('%', "%25").replace('+', "%2B");
         }
         let link = format!("https://banco.test/{place}{value}");
