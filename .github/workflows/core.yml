@@ -319,6 +319,43 @@ jobs:
       # Apache-2.0 (dictamen 2026-12-11-cambio-a-gpl-3.0-only, section 5.2).
       - name: SPDX headers
         run: python3 scripts/check_spdx_headers.py
+  # The table of signatures is made again from that of a reviewed commit, and has to come out the same: a row written
+  # by hand does not pass. Nothing is asked when nothing changed since then; a server that refuses is red, and the run
+  # is repeated later. How SIGNATURES_BASE moves: docs/android.md, «Firmas de las dependencias».
+  signatures:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SIGNATURES_BASE: 39dbdb88c862e49418b883bd41675ddf9d7661da4829ec73c528f18561da0292
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$SIGNATURES_BASE"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # For a person: no program can say whether a new key or a new exception is right.
+      - name: new keys and exceptions since the reviewed commit
+        run: |
+          set -euo pipefail
+          git show "$SIGNATURES_BASE:android/gradle/dependency-keys.toml" > "$RUNNER_TEMP/keys.toml"
+          { echo "### Dependencies: new keys and exceptions since ${SIGNATURES_BASE:0:12}"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/check_dependency_signatures.py news --old-keys "$RUNNER_TEMP/keys.toml" > "$RUNNER_TEMP/news.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/news.md"
+      - name: the same rows, made again
+        run: |
+          set -euo pipefail
+          git show "$SIGNATURES_BASE:android/gradle/dependency-signatures.txt" > "$RUNNER_TEMP/rows.txt"
+          python3 scripts/check_dependency_signatures.py verify --write --rows "$RUNNER_TEMP/rows.txt"
+          cmp "$RUNNER_TEMP/rows.txt" android/gradle/dependency-signatures.txt
   fuzz-smoke:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest

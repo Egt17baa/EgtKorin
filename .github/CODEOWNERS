@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Who GitHub asks to look at a change of the keys of the lists, of the release certificate (the check that holds its
-# fingerprint and the file that publishes it) or of a workflow. It only warns: no rule asks for the owner's approval,
+# fingerprint and the file that publishes it), of a workflow, or of which dependencies are trusted. It only warns: no rule asks for the owner's approval,
 # which with a single maintainer would stop their own changes.
 /data/keys/ @Egt17baa
 /scripts/check_apk_cert.py @Egt17baa
 /README.md @Egt17baa
 /.github/ @Egt17baa
+/android/gradle/verification-metadata.xml @Egt17baa
+/android/gradle/dependency-keys.toml @Egt17baa
+/android/gradle/dependency-signatures.txt @Egt17baa
+/scripts/check_dependency_signatures.py @Egt17baa
+/scripts/release_gate.py @Egt17baa

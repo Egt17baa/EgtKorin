@@ -142,6 +142,28 @@ class TheRepository(unittest.TestCase):
                 given[n] = text
                 self.assertNotEqual([], ds.check(*given), text[:80])
 
+    def test_a_weak_signature_is_only_for_the_components_written_by_name(self):
+        name = next(iter(ds.read_keys(REAL[2])[2]))
+        self.red("is in the list of old signatures, and has no row", rows=self.sub(1, r"(?m)^%s .*\n" % re.escape(name), ""))
+        self.red("cannot be read", keys=REAL[2].replace("sha1 = [", "sha1 = [1, "))
+
+    def test_what_is_new_is_said(self):
+        self.assertEqual([], ds.news(REAL[2], REAL[2]))
+        new = REAL[2].replace("sha1 = [", 'sha1 = ["a:b:1", ') + "\n" + key("A" * 40, ["a"]) + exception("a:b:1", {"b.jar": "1" * 64})
+        said = "\n".join(ds.news(REAL[2], new))
+        self.assertEqual(3, len(ds.news(REAL[2], new)), said)
+        for part in ("A" * 40, "a:b:1", "b.jar", "no signature", "SHA-1"):
+            self.assertIn(part, said)
+        # A key for one more group, or that stops being revoked, and an exception with another sum are new too.
+        for more in (REAL[2].replace('"com.google.code.gson"', '"com.google.code.gson", "com.other"'),
+                     REAL[2].replace('state = "revoked"', 'state = "ok"'),
+                     self.sub(2, r'("interpolator-1.0.0.aar" = ")[0-9a-f]{64}', r"\g<1>" + "0" * 64)):
+            self.assertNotEqual(REAL[2], more)
+            self.assertEqual(1, len(ds.news(REAL[2], more)))
+        self.assertEqual(85 + 43 + 24, len(ds.news("key = []\nexception = []\n", REAL[2])))
+        for bad in ("x", ""):
+            self.assertRaises(ds.Bad, ds.news, bad, REAL[2])
+
     def test_the_command(self):
         with tempfile.TemporaryDirectory() as d:
             def run(*args):
@@ -153,6 +175,15 @@ class TheRepository(unittest.TestCase):
             code, said = run("verify")
             self.assertEqual(0, code, said)
             self.assertIn("to verify: 0 of", said)
+            old = Path(d) / "old"
+            old.write_text("key = []\nexception = []\n", encoding="utf-8")
+            code, said = run("news", "--old-keys", str(old))
+            self.assertEqual((0, True), (code, GSON_KEY in said))
+            self.assertEqual((0, True), (run("news", "--old-keys", str(ds.ROOT / ds.KEYS))[0], "nothing new" in run(
+                "news", "--old-keys", str(ds.ROOT / ds.KEYS))[1]))
+            old.write_text("x", encoding="utf-8")
+            self.assertEqual(1, run("news", "--old-keys", str(old))[0])
+            self.assertEqual(1, run("news")[0])
             self.assertEqual(1, run("check", "--rows", d + "/none")[0])
             (Path(d) / "bytes").write_bytes(b"\xff")
             self.assertEqual(1, run("check", "--keys", d + "/bytes")[0])
@@ -299,6 +330,36 @@ class Verify(unittest.TestCase):
                         "--quick-set-expire", self.fp["short"], "15d") or self.sign(b"code", "short", self.old + 12 * 86400)
         self.serve("lib-1.0.jar", b"code", late)
         self.red("after that key expired")
+
+    def resign(self, *options, at=None):
+        when = ("--faked-system-time", "%d!" % at) if at else ()
+        for name, data in self.files.items():
+            self.serve(name, data, self.gpg(*when, *options, "--passphrase", "", "--pinentry-mode", "loopback", "--local-user",
+                                            self.fp["good"], "--detach-sign", data=data))
+
+    def test_a_weak_digest_is_good_only_for_the_components_written_by_name(self):
+        self.resign("--digest-algo", "SHA1", "--allow-weak-digest-algos")
+        self.red("SHA-1")
+        self.exceptions = 'sha1 = ["%s"]\n' % LIB + self.exceptions
+        self.assertEqual([], self.verify())
+
+    def test_a_signature_of_text_or_from_the_future(self):
+        self.resign("--textmode")
+        self.red("not of the exact bytes")
+        self.resign(at=int(time.time()) + 3 * 86400)
+        self.red("in the future")
+
+    def test_a_row_of_the_base_that_is_no_longer_good_is_looked_at_again(self):
+        self.assertEqual([], self.verify())
+        good = self.texts[1]
+        for base in (good.replace(self.fp["good"], self.fp["other"]), good + "org.gone:a:1 %s %s\n" % (self.fp["good"], "1" * 64),
+                     good.replace(good.split()[-1], "1" * 64)):
+            self.assertEqual([], self.verify(rows=base))
+            self.assertEqual(good, self.texts[1])
+        # Now it is an exception: its row goes.
+        self.exceptions, self.keys = "key = []\n", exception(LIB, self.pins)
+        self.assertEqual([], self.verify(rows=good))
+        self.assertEqual(ds.HEADER, self.texts[1])
 
     def test_a_revoked_key(self):
         self.served[ds.KEY_SERVERS[1] + self.fp["good"]] = self.revocation

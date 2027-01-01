@@ -4,6 +4,7 @@
 """What stops a publication stops it: no job or step goes on after a red one but those written here, the file published is
 the one that was signed, and the Gradle cache belongs to one JDK."""
 import hashlib
+import os
 import re
 import subprocess
 import tempfile
@@ -82,6 +83,48 @@ class Gates(unittest.TestCase):
     def test_the_fixed_test_key_signs_only_what_runs(self):
         self.assertEqual({"prueba", "build", "emulator", "reproducible", "prueba-run"},
                          needs(job_block("android.yml", "prueba-sign-main")))
+
+
+class NothingSwallowed(unittest.TestCase):
+    """A check that fails stops its step: no `|| true` and the like after it."""
+
+    CHECKS = re.compile(r"(?:check_[a-z_]+|release_gate|artifact_sum)\.(?:py|sh)\b")
+    # Where a check has to fail: (workflow, what the command has).
+    ASKED = {("release.yml", "if python3 scripts/check_apk_cert.py")}
+
+    @staticmethod
+    def commands(text):
+        """The lines of a workflow without comments, each with its continuation lines."""
+        lines = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+        return re.sub(r"\\\n\s*", "", "\n".join(lines)).splitlines()
+
+    def problems(self, workflow, text):
+        bad = [c for c in self.commands(text) if workflow != "core.yml"
+               and re.search(r"\|\|\s*(true\b|:|exit 0|echo)|set \+e\b|set \+o", c)]
+        for c in self.commands(text):
+            m = self.CHECKS.search(c)
+            if not m or any(w == workflow and has in c for w, has in self.ASKED) or c.strip().startswith(("- ", "key:", "name:")):
+                continue
+            before, after = c[:m.start()], c[m.end():]
+            if re.search(r"\|\||;|&|(?<![<>])\|", re.sub(r'\$\{\{.*?\}\}|\$\([^()]*\)|"[^"]*"', "", after)) \
+                    or re.search(r"(^|\s)(if|!|while|until)\s", before):
+                bad.append(c)
+        return bad
+
+    def test_no_check_is_swallowed(self):
+        for workflow in ("release.yml", "verification-metadata.yml", "core.yml"):
+            text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+            self.assertEqual([], self.problems(workflow, text), workflow)
+            for m in {m[0] for c in self.commands(text) for m in [self.CHECKS.search(c)] if m}:
+                for tail in (" || true", " || :", "; true", " || echo red", " | cat", " &"):
+                    at = next(i for i, l in enumerate(text.splitlines()) if m in l and not l.lstrip().startswith("#")
+                              and "if python3" not in l and "$(" not in l and not l.lstrip().startswith(("- ", "key:")))
+                    lines = text.splitlines()
+                    lines[at] = lines[at].removesuffix(" \\") + tail
+                    self.assertNotEqual([], self.problems(workflow, "\n".join(lines)), (workflow, m, tail))
+
+    def test_set_plus_e_is_seen(self):
+        self.assertNotEqual([], self.problems("release.yml", "          set +e"))
 
 
 class SameFile(unittest.TestCase):
@@ -190,6 +233,40 @@ class Signatures(unittest.TestCase):
         step = next(s for s in steps(block) if "check_dependency_signatures.py check" in "\n".join(s))
         self.assertEqual("        run: python3 scripts/check_dependency_signatures.py check", step[1])
         self.assertEqual(2, len(step), "nothing lets it be skipped")
+
+    def base_job(self):
+        found = steps(job_block("core.yml", "signatures"))
+        return found, "\n".join(next(s for s in found if "verify --write" in "\n".join(s))).split("        run: |\n", 1)[1]
+
+    def test_every_run_makes_again_the_rows_since_a_reviewed_commit(self):
+        block = job_block("core.yml", "signatures")
+        self.assertEqual([], [c for c in conditions(block) if c != ("", "if", "github.event_name != 'schedule'")])
+        self.assertEqual(1, len([l for l in block if re.fullmatch(r"      SIGNATURES_BASE: [0-9a-f]{64}", l)]))
+        order = ["\n".join(s) for s in self.base_job()[0]]
+        self.assertLess(next(i for i, s in enumerate(order) if "check_dependency_signatures.py news" in s),
+                        next(i for i, s in enumerate(order) if "verify --write" in s), "what is new is said also when red")
+
+    def run_base(self, base, python=None):
+        """The step with a git that gives `base` as the table of the base commit."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "base").write_text(base, encoding="utf-8")
+            (Path(d) / "git").write_text('#!/bin/sh\n[ "$*" = "show B:android/gradle/dependency-signatures.txt" ] && cat "%s/base"\n' % d)
+            (Path(d) / "git").chmod(0o755)
+            if python:
+                (Path(d) / "python3").write_text("#!/bin/sh\n" + python)
+                (Path(d) / "python3").chmod(0o755)
+            return subprocess.run(["bash", "-e", "-c", self.base_job()[1]], capture_output=True, text=True, cwd=WORKFLOWS.parent.parent,
+                                  env={"PATH": "%s:%s" % (d, os.environ["PATH"]), "RUNNER_TEMP": d, "SIGNATURES_BASE": "B",
+                                       "https_proxy": "http://127.0.0.1:9"})
+
+    def test_the_rows_have_to_be_the_same(self):
+        table = (WORKFLOWS.parent.parent / "android/gradle/dependency-signatures.txt").read_text(encoding="utf-8")
+        done = self.run_base(table)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("to verify: 0 of", done.stdout)
+        # What verify found is another row than the one written here, or it failed.
+        self.assertNotEqual(0, self.run_base(table, 'echo "a:b:1 K D" >> "$RUNNER_TEMP/rows.txt"\n').returncode)
+        self.assertNotEqual(0, self.run_base(table, "exit 1\n").returncode)
 
     def test_new_metadata_is_given_out_only_with_its_signatures(self):
         found = steps(job_block("verification-metadata.yml", "regenerate"))

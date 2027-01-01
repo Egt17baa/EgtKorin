@@ -18,6 +18,12 @@ verify  Network, and only for the components that `check` has no good row for: n
         full fingerprint) made before the key expired, and that the key is not revoked. One request at a time; the first
         refusal ends the run. --write adds the rows. A new key or a new exception is written by a person, who looks for
         two sources of whose the key is. Components named in the command line are verified again.
+        A signature with SHA-1 is good only for the components that dependency-keys.toml names; one of text, or from the
+        future, never. Nothing tells a signature made later with an earlier date by who has an expired key.
+news    No network. The keys, groups and exceptions that were not in an older dependency-keys.toml (--old-keys): a person
+        decides on them.
+
+core.yml repeats `verify` from the table of a reviewed commit, so a row written by hand does not pass.
 
 Exit 0 when everything passes, 1 otherwise. Standard library, and gpg for verify.
 """
@@ -45,9 +51,11 @@ FINGERPRINT = re.compile(r"[0-9A-F]{40}|[0-9A-F]{64}")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
 MODULE_URL = re.compile(r"(?:\.\./%s/)?%s" % (NAME.pattern, NAME.pattern))
 COORDS = re.compile(r"%s:%s:%s" % ((NAME.pattern,) * 3))
-# ok; expired: what it signed before that is good; revoked and unproven (nothing says whose it is): no row may use it.
+# ok; expired: what it signed before that is good; revoked and unproven (no list or earlier version backs it): no row may use it.
 STATES = ("ok", "expired", "revoked", "unproven")
 NO_ROW = ("revoked", "unproven")
+# RFC 9580: MD5, SHA-1 and RIPEMD-160.
+WEAK = ("1", "2", "3")
 HEADER = """# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # Written by scripts/check_dependency_signatures.py verify --write; do not edit by hand.
@@ -134,11 +142,14 @@ def read_rows(text):
 
 
 def read_keys(text):
-    """({fingerprint: entry}, {component: exception})"""
+    """({fingerprint: entry}, {component: exception}, [component whose signatures are of SHA-1])"""
     try:
         data = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError) as e:
         raise Bad("%s is not TOML: %s" % (KEYS, e))
+    old = data.pop("sha1", [])
+    if old and not strings(old):
+        raise Bad("%s: sha1 cannot be read" % KEYS)
     if set(data) != {"key", "exception"} or not all(isinstance(data[k], list) and all(isinstance(e, dict) for e in data[k])
                                                     for k in data):
         raise Bad("%s: expected [[key]] and [[exception]]" % KEYS)
@@ -164,7 +175,7 @@ def read_keys(text):
                 or not all(isinstance(s, str) and SHA256.fullmatch(s) for s in files.values()):
             raise Bad("%s: an exception that is repeated or cannot be read: %s" % (KEYS, coords))
         exceptions[coords] = e
-    return keys, exceptions
+    return keys, exceptions, old
 
 
 def digest(files):
@@ -179,11 +190,12 @@ def signed_files(files, exception):
 
 
 def check(metadata, rows, keys, want_rows=True):
-    """Why the dependencies cannot be taken as checked, from the text of the three files: [] if they can."""
+    """Why the dependencies cannot be taken as checked, from the text of the three files: [] if they can. Without
+    want_rows, only what has to be right before any row is made."""
     try:
         components, problems = read_metadata(metadata)
         table = read_rows(rows)
-        known, exceptions = read_keys(keys)
+        known, exceptions, old = read_keys(keys)
     except Bad as e:
         return [str(e)]
     used = set()
@@ -203,13 +215,12 @@ def check(metadata, rows, keys, want_rows=True):
         key = known.get(row[0])
         used.add((row[0], group))
         if row[1] != digest(left):
-            if want_rows:
-                problems.append("%s: its files or their sums are not the ones that were checked" % coords)
+            problems.append("%s: its files or their sums are not the ones that were checked" % coords)
         if key is None or group not in key["groups"]:
             problems.append("%s: %s is not a key of %s" % (coords, row[0], group))
         elif key["state"] in NO_ROW:
             problems.append("%s: its key %s is %s" % (coords, row[0], key["state"]))
-    for coords in sorted(set(table) - set(components)) if want_rows else ():
+    for coords in sorted(set(table) - set(components)):
         problems.append("%s: a row of %s for nothing" % (coords, ROWS))
     for coords, e in exceptions.items():
         files = components.get(coords, {})
@@ -226,11 +237,29 @@ def check(metadata, rows, keys, want_rows=True):
             if not isinstance(target, str) or target == coords or target not in components:
                 problems.append("%s: the marker of a plugin must say which component it points to" % coords)
     if want_rows:
+        problems += ["%s: is in the list of old signatures, and has no row" % c for c in old if c not in table]
         for fp, key in known.items():
             for group in key["groups"]:
                 if (fp, group) not in used:
                     problems.append("%s: nothing of %s uses it" % (fp, group))
     return problems
+
+
+def news(before, after):
+    """What dependency-keys.toml trusts now and did not before, one line each."""
+    (keys, exceptions, old), (new_keys, new_exceptions, new_old) = read_keys(before), read_keys(after)
+    said = []
+    for fp, key in new_keys.items():
+        was = keys.get(fp, {"groups": [], "state": NO_ROW[0]})
+        groups = [g for g in key["groups"] if g not in was["groups"]]
+        if groups or key["state"] not in NO_ROW and was["state"] in NO_ROW:
+            said.append("key %s (%s, %s) for %s" % (fp, key["owner"], key["state"], ", ".join(groups or key["groups"])))
+    for coords, e in new_exceptions.items():
+        was = exceptions.get(coords, {"files": {}})["files"]
+        files = [n for n, sha in e["files"].items() if was.get(n) != sha]
+        if files:
+            said.append("exception %s: %s. %s" % (coords, ", ".join(files), e["why"]))
+    return said + ["old signature (SHA-1) taken for %s" % c for c in new_old if c not in old]
 
 
 # --- verify ---------------------------------------------------------------------------------------------------------
@@ -290,7 +319,7 @@ def expiries(home):
     return found
 
 
-def signer(home, allowed, signature, data):
+def signer(home, allowed, signature, data, old=False):
     """(the key of `allowed` that signed data, None) or (None, why not)."""
     with tempfile.TemporaryDirectory() as d:
         sig, file = Path(d) / "sig", Path(d) / "file"
@@ -307,6 +336,12 @@ def signer(home, allowed, signature, data):
             or not {"GOODSIG", "EXPKEYSIG"} & set(words):
         return None, "its signature is not good (%s)" % " ".join(w for w in words if w.endswith("SIG"))
     own, made, primary = valid[0][1], int(valid[0][3]), valid[0][10]
+    if valid[0][8] in WEAK and not old:
+        return None, "signed with SHA-1 or a weaker digest"
+    if valid[0][9] != "00":
+        return None, "its signature is not of the exact bytes (class %s)" % valid[0][9]
+    if made > time.time() + 86400:
+        return None, "its signature was made in the future"
     if primary not in allowed:
         return None, "signed by %s, which is not a key of its group" % primary
     ends = expiries(home)
@@ -331,7 +366,7 @@ def find(group, folder, name, sha, fetch):
     return data, None
 
 
-def verify_component(coords, files, keys, home, have, fetch):
+def verify_component(coords, files, keys, home, have, fetch, old=False):
     """(key, None) or (None, why not) of the files of a component, all signed by one key."""
     group, name, version = coords.split(":")
     allowed = {fp for fp, k in keys.items() if group in k["groups"] and k["state"] not in NO_ROW}
@@ -354,7 +389,7 @@ def verify_component(coords, files, keys, home, have, fetch):
             names.update(real_names(data))
         if signature is None:
             return None, "%s has no signature (SHA-256 %s)" % (file, files[file])
-        key, why = signer(home, allowed, signature, data)
+        key, why = signer(home, allowed, signature, data, old)
         if key is None:
             return None, "%s: %s" % (file, why)
         signers.add(key)
@@ -365,23 +400,28 @@ def verify_component(coords, files, keys, home, have, fetch):
 
 def verify(metadata, rows, keys, again=(), fetch=download, say=print):
     """(text of the table with the new rows, problems). The table only changes for what has a good signature."""
-    problems = check(metadata, rows, keys, want_rows=False)
+    try:
+        table = read_rows(rows)
+    except Bad as e:
+        return rows, [str(e)]
+    problems = check(metadata, "", keys, want_rows=False)
     if problems:
         return rows, problems
     components, _ = read_metadata(metadata)
-    table = {c: r for c, r in read_rows(rows).items() if c in components}
-    known, exceptions = read_keys(keys)
+    known, exceptions, old = read_keys(keys)
+    of_group = {(fp, group) for fp, k in known.items() for group in k["groups"]}
+    signed = {c: left for c, f in components.items() if (left := signed_files(f, exceptions.get(c)))}
+    table = {c: r for c, r in table.items() if c in signed and r[1] == digest(signed[c]) and (r[0], c.split(":")[0]) in of_group}
     for coords in again:
         if coords not in components:
             problems.append("%s is not a component of %s" % (coords, METADATA))
-    todo = {c: left for c, f in components.items() if (left := signed_files(f, exceptions.get(c)))
-            and (c in again or c not in table or table[c][1] != digest(left))}
+    todo = {c: left for c, left in signed.items() if c in again or c not in table}
     say("to verify: %d of %d components" % (len(todo), len(components)))
     with tempfile.TemporaryDirectory() as home:
         have = set()
         for coords, files in todo.items():
             try:
-                key, why = verify_component(coords, files, known, home, have, fetch)
+                key, why = verify_component(coords, files, known, home, have, fetch, coords in old)
             except Stop as e:
                 problems.append("%s; stopped at %s, nothing else was asked" % (e, coords))
                 break
@@ -398,18 +438,26 @@ def verify(metadata, rows, keys, again=(), fetch=download, say=print):
 
 def main(argv=None, fetch=download):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("check", "verify"))
+    parser.add_argument("action", choices=("check", "verify", "news"))
     parser.add_argument("component", nargs="*", help="verify: group:name:version to verify again")
     parser.add_argument("--write", action="store_true", help="verify: write the table if everything passed")
+    parser.add_argument("--old-keys", help="news: the older dependency-keys.toml")
     for name, path in (("metadata", METADATA), ("rows", ROWS), ("keys", KEYS)):
         parser.add_argument("--" + name, default=str(ROOT / path))
     args = parser.parse_args(argv)
     try:
         texts = [Path(p).read_text(encoding="utf-8") for p in (args.metadata, args.rows, args.keys)]
+        before = Path(args.old_keys or "").read_text(encoding="utf-8") if args.action == "news" else None
     except (OSError, UnicodeDecodeError) as e:
         problems = ["cannot read the files: %s" % e]
     else:
-        if args.action == "verify":
+        if args.action == "news":
+            try:
+                print("\n".join("- " + n.replace("\n", " ") for n in news(before, texts[2])) or "nothing new")
+                return 0
+            except Bad as e:
+                problems = [str(e)]
+        elif args.action == "verify":
             texts[1], problems = verify(*texts, again=args.component, fetch=fetch)
             # The result has to pass the check that runs everywhere.
             problems = problems or check(*texts)

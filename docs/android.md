@@ -216,8 +216,19 @@ fijado no puede cambiar sin cambiar su huella, así que volver a mirar su firma 
   que la acepten para ese grupo) y se escriben en `dependency-keys.toml`.
 - **Sin firma:** una excepción nueva, con la huella que da el guion y el motivo. Se quita la de la versión anterior.
 - **Un servidor se niega** (403, 429): el guion para ahí. Se espera; no se repite en bucle.
-- **Límite:** `check` compara ficheros del repositorio. Una fila escrita a mano pasaría, así que quien revisa un
-  cambio de versión repite `verify` con el nombre del componente: `verify grupo:nombre:versión`.
+- **SHA-1 y fechas:** una firma nueva con SHA-1, de texto o con fecha futura no vale. Las viejas con SHA-1, de 2019 o
+  antes, están por su nombre en `dependency-keys.toml` (`sha1`). Lo que ninguna firma dice es si quien tiene una clave
+  caducada le puso una fecha anterior.
+- **Filas escritas a mano:** `check` solo compara ficheros y no las distingue. El trabajo `signatures` de `core.yml` parte
+  de la tabla de un commit ya revisado (`SIGNATURES_BASE`), repite `verify` con lo que cambió desde entonces y exige la
+  misma tabla, byte a byte. La puerta pide `core.yml` en verde. Si nada cambió, no pide nada a la red; si un servidor se
+  niega, sale rojo con el motivo y se repite más tarde.
+- **Claves y excepciones nuevas:** ese trabajo las escribe en su resumen. Decidir si valen es de una persona.
+- **Cómo avanza `SIGNATURES_BASE`:** lo mueve el titular, a mano, en un commit que solo cambie esa línea. El nuevo valor es
+  el identificador completo de un commit de `main` con el trabajo `signatures` en verde y las claves y excepciones de su
+  resumen ya miradas. Conviene moverlo después de cada cambio de dependencias, para que no se vuelva a pedir lo mismo en
+  cada ejecución. El commit tiene que seguir existiendo en GitHub: la rama que lo trae se une con un *merge* que conserve
+  sus commits.
 
 #### Regeneración en CI y commits base (`verification-metadata.yml`)
 

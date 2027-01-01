@@ -7,7 +7,35 @@
 #   (`sources`: a page of the owner, or other projects that accept it for the same groups) or, in `note`, what there is
 #   instead. state: ok; expired (what it signed before that is good); revoked or unproven (it covers nothing).
 #   A new key needs two sources.
+# sha1: the components whose signatures use SHA-1, all from 2019 or before. Nothing newer is added here.
 # [[exception]]: a component, its files with their exact sums, and why. A new version needs a new one.
+
+sha1 = [
+    "com.almworks.sqlite4java:sqlite4java:1.0.392",
+    "com.google.auto:auto-parent:6",
+    "com.google.code.findbugs:jsr305:2.0.2",
+    "com.googlecode.juniversalchardet:juniversalchardet:1.0.3",
+    "com.intellij:annotations:12.0",
+    "com.squareup:javawriter:2.5.0",
+    "commons-logging:commons-logging:1.2",
+    "javax.annotation:javax.annotation-api:1.3.2",
+    "net.java:jvnet-parent:3",
+    "net.sf.jopt-simple:jopt-simple:4.9",
+    "org.apache.httpcomponents:httpcomponents-client:4.5.6",
+    "org.apache.httpcomponents:httpcomponents-parent:10",
+    "org.apache.httpcomponents:httpmime:4.5.6",
+    "org.apache:apache:13",
+    "org.apache:apache:18",
+    "org.checkerframework:checker-qual:2.5.8",
+    "org.eclipse.ee4j:project:1.0.2",
+    "org.eclipse.ee4j:project:1.0.5",
+    "org.hamcrest:hamcrest-core:1.3",
+    "org.hamcrest:hamcrest-library:1.3",
+    "org.hamcrest:hamcrest-parent:1.3",
+    "org.jetbrains:annotations:13.0",
+    "org.slf4j:slf4j-api:1.7.30",
+    "org.slf4j:slf4j-parent:1.7.30",
+]
 
 [[key]]
 fingerprint = "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"
@@ -434,7 +462,7 @@ fingerprint = "3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC"
 owner = "Norbert Fabritius"
 groups = ["org.conscrypt"]
 state = "unproven"
-note = "In no list, and the first version that it signs is 2.8.0 (2026-10-21)."
+note = "No public list names this key; it signs no version before 2.8.0 (2026-10-21)."
 
 [[key]]
 fingerprint = "2E92113263FC31C74CCBAAB20E91C2DE43B72BB1"
@@ -873,7 +901,7 @@ key = "3051D45031E13516A6E8FAFF280D66A55F5316C5"
 
 [[exception]]
 component = "org.conscrypt:conscrypt-openjdk-uber:2.8.0"
-why = "Nothing says whose the key is: it is in no list and signs no older version."
+why = "No public list names this key; it signs no earlier version."
 key = "3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC"
 [exception.files]
 "conscrypt-openjdk-uber-2.8.0.jar" = "4022024808c54211275c7d58ed81e4e13ed8ba170351588cba19f6b947478668"
