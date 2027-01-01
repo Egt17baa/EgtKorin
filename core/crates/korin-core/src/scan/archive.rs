@@ -123,10 +123,27 @@ const NESTED_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
 /// Search bound of a nested archive (and default of the top level).
 const NESTED_SEARCHED_BYTES: u64 = 256 * 1024;
 /// Most that the directories of all the archives open at once may cost in
-/// memory ([`DirectoryBound::cost`]) for one more, inside them, to be opened.
+/// memory ([`DirectoryCost`]) for one more, inside them, to be opened.
 const OPEN_DIRECTORIES_BYTES: u64 = 64 * 1024 * 1024;
+/// Most that the directory of the outermost archive may cost.
+const TOP_DIRECTORY_COST: u64 = 148 * 1024 * 1024;
+/// Most that it may cost with what is held only while it is opened: no entry
+/// is in memory yet, so the room of the largest one is free.
+const TOP_OPENING_COST: u64 = TOP_DIRECTORY_COST + 64 * 1024 * 1024;
 /// Heap that the ZIP reader needs for each record, besides its bytes.
 const RECORD_COST: u64 = 210;
+/// The same when it does not reserve the records beforehand: its tables
+/// double as they grow.
+const GROWING_RECORD_COST: u64 = 2 * RECORD_COST;
+/// Heap of an extra field, besides its bytes.
+const EXTRA_FIELD_COST: u64 = 48;
+/// What an allocation of its own takes, however small.
+const ALLOCATION_COST: u64 = 32;
+/// Most heap per byte of a directory: fields of one byte of data.
+const WORST_COST: u64 = 16;
+/// Heap of a place in the table where the reader notes the records that come
+/// before one it cannot read.
+const FAILED_RECORD_COST: u64 = 88;
 /// Uncompressed bytes read between two deadline checks inside an entry.
 const READ_BLOCK: u64 = 64 * 1024;
 
@@ -606,13 +623,82 @@ pub(crate) struct DirectoryBound {
     /// twice, which only overstates it. A directory that abuts its end
     /// record is found by one probe, not a search, and does not count.
     pub(crate) searched: u64,
+    /// Records of every end record it may try, one after another.
+    tried: u64,
+    /// Where the records of the end record it is sure to use start, and how
+    /// many it declares.
+    sure: Option<(u64, u64)>,
+    /// Bytes of the directories of the other end records it may try.
+    unsure: u64,
+    /// It may not reserve the records beforehand.
+    grows: bool,
+}
+
+/// What a directory takes in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DirectoryCost {
+    /// While its archive is open.
+    pub(crate) held: u64,
+    /// With what is held only while it is opened.
+    pub(crate) opening: u64,
+}
+
+impl DirectoryCost {
+    /// Whether the outermost archive may be opened.
+    pub(crate) fn fits_at_the_top(&self) -> bool {
+        self.held <= TOP_DIRECTORY_COST && self.opening <= TOP_OPENING_COST
+    }
 }
 
 impl DirectoryBound {
-    /// What it costs in memory while the archive is open.
-    fn cost(&self) -> u64 {
-        self.bytes
-            .saturating_add(self.entries.saturating_mul(RECORD_COST))
+    /// What it costs in memory. Reads the directory once and keeps nothing of
+    /// it; `deadline` is checked as it goes ([`io::ErrorKind::TimedOut`]).
+    pub(crate) fn cost<R: Read + Seek + ?Sized>(
+        &self,
+        r: &mut R,
+        deadline: &dyn Deadline,
+    ) -> io::Result<DirectoryCost> {
+        let parts = match self.sure {
+            Some((start, total)) => parts_cost(r, start, total, deadline)?,
+            None => 0,
+        };
+        let parts = parts.max(self.unsure.saturating_mul(WORST_COST));
+        let record = if self.grows {
+            GROWING_RECORD_COST
+        } else {
+            RECORD_COST
+        };
+        let held = self
+            .entries
+            .saturating_mul(record)
+            .saturating_add(self.bytes)
+            .saturating_add(parts);
+        // A hash table of a power of two of places, seven eighths of them in
+        // use, and the one before it while it grows.
+        let places = self.tried.saturating_mul(8) / 7 + 1;
+        let places = places
+            .checked_next_power_of_two()
+            .unwrap_or(u64::MAX / 1024);
+        let failed = places.saturating_mul(FAILED_RECORD_COST) / 2 * 3;
+        Ok(DirectoryCost {
+            held,
+            opening: held.saturating_add(failed),
+        })
+    }
+
+    /// Notes a candidate of `total` records from `start` on, with `size`
+    /// bytes of directory declared. `is_sure`: the crate tries no other after
+    /// it.
+    fn note(&mut self, total: u64, len: u64, start: u64, size: u64, is_sure: bool) {
+        let bytes = len.saturating_sub(start);
+        let most = bytes / CDFH_MIN_LEN;
+        self.tried = self.tried.saturating_add(total.min(most));
+        self.grows |= !is_sure || total > start || size / CDFH_MIN_LEN < total;
+        if is_sure {
+            self.sure = Some((start, total));
+        } else {
+            self.unsure = self.unsure.max(bytes);
+        }
     }
 
     /// Counts a candidate the crate may use: `entries` records read from at
@@ -638,6 +724,65 @@ impl DirectoryBound {
         self.entries = self.entries.max(entries);
         self.bytes = self.bytes.max(bytes);
     }
+}
+
+/// What the ZIP reader keeps of the extra fields and the comments of the
+/// `total` records from `start` on, besides their bytes: each field parsed,
+/// with its data apart; a name or a comment in Unicode twice; and a comment
+/// that is not ASCII as it is written and as text, up to three times as long.
+/// It ends where the reader does, at what is not a record.
+fn parts_cost<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    start: u64,
+    total: u64,
+    deadline: &dyn Deadline,
+) -> io::Result<u64> {
+    r.seek(SeekFrom::Start(start))?;
+    let mut r = io::BufReader::with_capacity(READ_BLOCK as usize, r);
+    let mut cost = 0u64;
+    let mut part = Vec::new();
+    for n in 0..total {
+        if n % 256 == 0 && deadline.expired() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let mut fixed = [0u8; CDFH_MIN_LEN as usize];
+        match r.read_exact(&mut fixed) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            read => read?,
+        }
+        if &fixed[..4] != CDFH_MAGIC {
+            break;
+        }
+        let mut read = |at: usize, part: &mut Vec<u8>| {
+            part.clear();
+            let len = u16::from_le_bytes([fixed[at], fixed[at + 1]]);
+            (&mut r).take(u64::from(len)).read_to_end(part)
+        };
+        read(28, &mut part)?;
+        read(30, &mut part)?;
+        let mut extra = &part[..];
+        while let (Some(id), Some(size)) = (le_u16(extra, 0), le_u16(extra, 2)) {
+            cost += EXTRA_FIELD_COST;
+            if size > 0 {
+                cost += ALLOCATION_COST;
+            }
+            if [UNICODE_PATH_ID, UNICODE_COMMENT_ID].contains(&(id as u16)) {
+                cost += size + ALLOCATION_COST;
+            }
+            extra = usize::try_from(size)
+                .ok()
+                .and_then(|size| extra.get(4 + size..))
+                .unwrap_or_default();
+        }
+        read(32, &mut part)?;
+        if !part.is_empty() {
+            cost += ALLOCATION_COST;
+        }
+        if !part.is_ascii() {
+            cost += 3 * part.len() as u64 + ALLOCATION_COST;
+        }
+    }
+    Ok(cost)
 }
 
 /// Upper bound on the central-directory records zip 9.9 parses for the
@@ -703,6 +848,10 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
         entries: 0,
         bytes: 0,
         searched: 0,
+        tried: 0,
+        sure: None,
+        unsure: 0,
+        grows: false,
     };
     for &at in candidates.iter().rev() {
         probe();
@@ -734,7 +883,9 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
                 // Found where the locator points: the archive offset is 0,
                 // and the records start at the declared offset.
                 max.widen(r.total, len, r.cd_offset, false);
-                if r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset) {
+                let is_sure = r.cd_offset.checked_add(r.cd_size) == Some(eocd64_offset);
+                max.note(r.total, len, r.cd_offset, r.cd_size, is_sure);
+                if is_sure {
                     return Ok(Some(max));
                 }
                 continue;
@@ -774,16 +925,20 @@ pub(crate) fn declared_directory_bound<R: Read + Seek + ?Sized>(
         {
             // The crate's first choice, and final: no search.
             max.widen(entries, len, s, false);
+            max.note(total, len, s, cd_size, true);
             return Ok(Some(max));
         }
         // The crate searches `cd_offset..at` for the first record.
         max.widen_until(entries, len, cd_offset, Some(at));
+        max.note(total, len, cd_offset, cd_size, false);
     }
     Ok(Some(max))
 }
 
 /// Info-ZIP Unicode Path extra field (APPNOTE 4.6.9).
 const UNICODE_PATH_ID: u16 = 0x7075;
+/// Info-ZIP Unicode Comment extra field (APPNOTE 4.6.8).
+const UNICODE_COMMENT_ID: u16 = 0x6375;
 /// Version byte and CRC-32 before a Unicode Path field's name.
 const UNICODE_PATH_HEADER: usize = 5;
 
@@ -1094,25 +1249,34 @@ fn directory_cost<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Resu
     if bound.bytes > max_bytes || bound.searched > max_searched {
         return Err(WalkIssue::Directory);
     }
-    // Parsing the central directory costs about 210 B of heap per record
+    // Parsing the central directory costs over 210 B of heap per record
     // before any entry is read. A nested archive is inflated data, so its
     // directory can be ~50x smaller in the input than in memory (N1: a
     // deflated 1 M-record directory is a 6.7 MB APK): refuse nested archives
     // whose directory may exceed what the walk can still record. A fake end
     // record can at worst skip that nested archive (which is itself recorded
-    // and hashed). The top level is bounded by its directory bytes, and its
-    // first `max_entries` entries are always walked.
+    // and hashed). Of the top level, the first `max_entries` entries are
+    // walked, whatever it has, if its directory fits in memory.
     if depth >= 2 {
         let budget = u64::from(st.limits.max_entries).saturating_sub(st.recorded);
         if bound.entries > budget {
             return Err(WalkIssue::Entries);
         }
-        // The directories of the archives around it are still held.
-        if st.open_directories.saturating_add(bound.cost()) > OPEN_DIRECTORIES_BYTES {
-            return Err(WalkIssue::Directory);
-        }
     }
-    Ok(bound.cost())
+    let cost = bound.cost(r, st.deadline).map_err(|e| match e.kind() {
+        io::ErrorKind::TimedOut => WalkIssue::TimeLimit,
+        _ => WalkIssue::Unreadable,
+    })?;
+    let fits = if depth >= 2 {
+        // The directories of the archives around it are still held.
+        st.open_directories.saturating_add(cost.opening) <= OPEN_DIRECTORIES_BYTES
+    } else {
+        cost.fits_at_the_top()
+    };
+    if !fits {
+        return Err(WalkIssue::Directory);
+    }
+    Ok(cost.held)
 }
 
 /// Positions `r` at `at`, relative to where it is, so that a buffered
@@ -1934,6 +2098,7 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         Ok(cost) => cost,
         Err(issue) => {
             st.walk.flag(issue);
+            st.stop |= issue == WalkIssue::TimeLimit;
             return;
         }
     };
@@ -2563,6 +2728,131 @@ mod tests {
         assert_eq!(r, None);
         let probes = probes();
         assert!(probes < 100 * 1024, "{probes} probes: no full pass");
+    }
+
+    /// What each part of a record costs, and that the pass stops at the
+    /// deadline and at what is not a record.
+    #[test]
+    fn the_parts_of_a_directory_are_counted() {
+        let record = |name: &[u8], extra: &[u8], comment: &[u8]| {
+            let mut r = CDFH_MAGIC.to_vec();
+            r.resize(CDFH_MIN_LEN as usize, 0);
+            for (at, part) in [(28, name), (30, extra), (32, comment)] {
+                r[at..at + 2].copy_from_slice(&(part.len() as u16).to_le_bytes());
+            }
+            [&r[..], name, extra, comment].concat()
+        };
+        let cost = |records: &[u8], total: u64| {
+            let src = [&b"before"[..], records].concat();
+            parts_cost(&mut Cursor::new(src), 6, total, &NoDeadline).unwrap()
+        };
+        let field = |id: u16, data: &[u8]| {
+            let size = (data.len() as u16).to_le_bytes();
+            [&id.to_le_bytes()[..], &size, data].concat()
+        };
+        let empty = field(0xCAFE, b"");
+        for (extra, comment, want) in [
+            (vec![], &b""[..], 0),
+            (empty.clone(), b"", 48),
+            (empty.repeat(3), b"", 3 * 48),
+            (field(0xCAFE, b"abc"), b"", 48 + 32),
+            (field(UNICODE_PATH_ID, b"12345name"), b"", 48 + 32 + 9 + 32),
+            (field(UNICODE_COMMENT_ID, b"12345"), b"", 48 + 32 + 5 + 32),
+            // The last one says more than there is.
+            ([&empty[..], &[1, 2, 9, 0]].concat(), b"", 48 + 48 + 32),
+            (vec![], b"ascii", 32),
+            (vec![], b"\xB0\xB0", 32 + 6 + 32),
+        ] {
+            let one = record(b"name", &extra, comment);
+            assert_eq!(cost(&one, 1), want, "{extra:?} {comment:?}");
+            assert_eq!(cost(&one.repeat(3), 3), 3 * want);
+            assert_eq!(cost(&one.repeat(3), 2), 2 * want);
+            let broken = [&one[..], &b"XXXX"[..], &one[4..], &one[..]].concat();
+            assert_eq!(cost(&broken, 3), want);
+            // Cut short.
+            assert_eq!(cost(&one, 9), want);
+        }
+        let many = record(b"name", &empty, b"").repeat(600);
+        for n in 0..3 {
+            let clock = Countdown(std::cell::Cell::new(n));
+            let e = parts_cost(&mut Cursor::new(&many), 0, 600, &clock).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{n}");
+        }
+        let clock = Countdown(std::cell::Cell::new(3));
+        assert!(parts_cost(&mut Cursor::new(&many), 0, 600, &clock).is_ok());
+    }
+
+    /// An end record that the reader may leave for another counts as the
+    /// worst directory of its size.
+    #[test]
+    fn a_directory_that_is_not_sure_counts_the_most() {
+        let bound = DirectoryBound {
+            entries: 10,
+            bytes: 1_000,
+            searched: 0,
+            tried: 0,
+            sure: None,
+            unsure: 0,
+            grows: false,
+        };
+        let cost = |bound: DirectoryBound| {
+            bound
+                .cost(&mut Cursor::new(Vec::new()), &NoDeadline)
+                .unwrap()
+        };
+        assert_eq!(cost(bound).held, 1_000 + 10 * 210);
+        let grows = DirectoryBound {
+            grows: true,
+            ..bound
+        };
+        assert_eq!(cost(grows).held, 1_000 + 10 * 420);
+        let unsure = DirectoryBound {
+            unsure: 900,
+            ..bound
+        };
+        assert_eq!(cost(unsure).held, 1_000 + 10 * 210 + 900 * 16);
+        let tried = DirectoryBound {
+            tried: 7 * 1_024,
+            ..bound
+        };
+        let c = cost(tried);
+        // 8 193 places are 16 384.
+        assert_eq!(c.opening - c.held, 16_384 * 88 / 2 * 3);
+        // What a real one says: sure, and with its records reserved.
+        let b = declared_directory_bound(&mut Cursor::new(stored_zip(&[("a", b"1"), ("b", b"2")])));
+        let b = b.unwrap().unwrap();
+        assert_eq!(
+            (b.sure, b.unsure, b.grows, b.tried),
+            (Some((64, 2)), 0, false, 2)
+        );
+        // Not where it says: the reader looks for it, and may try another.
+        let mut z = stored_zip(&[("a", b"1"), ("b", b"2")]);
+        let size = z.len() - 10;
+        z[size] = 7;
+        let b = declared_directory_bound(&mut Cursor::new(&z))
+            .unwrap()
+            .unwrap();
+        assert_eq!((b.sure, b.grows, b.tried), (None, true, 2));
+        assert_eq!(b.unsure, z.len() as u64 - 64);
+        assert!(
+            !DirectoryCost {
+                held: TOP_DIRECTORY_COST + 1,
+                opening: 0
+            }
+            .fits_at_the_top()
+        );
+        assert!(
+            !DirectoryCost {
+                held: 0,
+                opening: TOP_OPENING_COST + 1
+            }
+            .fits_at_the_top()
+        );
+        let most = DirectoryCost {
+            held: TOP_DIRECTORY_COST,
+            opening: TOP_OPENING_COST,
+        };
+        assert!(most.fits_at_the_top());
     }
 
     /// T1-M4: the Unicode Path pass over the central directory checks the

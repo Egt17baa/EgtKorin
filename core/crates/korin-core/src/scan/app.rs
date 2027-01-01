@@ -568,6 +568,16 @@ impl DexPhase<'_> {
         {
             return Err(ScanIssue::ZipLimit);
         }
+        let cost = bound.cost(&mut reader, self.clock).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut {
+                ScanIssue::TimeLimit
+            } else {
+                ScanIssue::Unreadable
+            }
+        })?;
+        if !cost.fits_at_the_top() {
+            return Err(ScanIssue::ZipLimit);
+        }
         let file_len = reader
             .seek(SeekFrom::End(0))
             .map_err(|_| ScanIssue::Unreadable)?;

@@ -901,13 +901,17 @@ impl WideZip {
     }
 
     /// Records up to `bytes` of directory, each with a comment of this size.
-    fn widened(mut self, bytes: usize, comment: usize) -> WideZip {
-        let comment = vec![b'c'; comment];
+    fn widened(self, bytes: usize, comment: usize) -> WideZip {
+        self.commented(bytes, &vec![b'c'; comment])
+    }
+
+    /// The same with this comment.
+    fn commented(mut self, bytes: usize, comment: &[u8]) -> WideZip {
         while self.directory.len() + 50 + comment.len() <= bytes {
             let n = u32::try_from(self.records).expect("u32");
             // Four bytes of a name of its own.
             let name = [0, 6, 12, 18].map(|by| b'0' + (n >> by & 0x3F) as u8);
-            self.record(0, 0, [0, 0], 0, [&name, b"", &comment]);
+            self.record(0, 0, [0, 0], 0, [&name, b"", comment]);
         }
         self
     }
@@ -976,28 +980,195 @@ fn deflated_zeros(n: usize) -> Vec<u8> {
     out
 }
 
-/// What a directory made of extra fields takes: the ZIP reader keeps each of
-/// them parsed, which no limit counts yet. It asks for what the other
-/// directories are held to, and is not met.
+/// One extra field.
+fn field(id: u16, data: &[u8]) -> Vec<u8> {
+    let size = u16::try_from(data.len()).expect("u16");
+    [&id.to_le_bytes()[..], &size.to_le_bytes(), data].concat()
+}
+
+/// A Unicode field that says `data` of a record whose own text is `of`.
+fn unicode_field(id: u16, of: &[u8], data: &[u8]) -> Vec<u8> {
+    let crc = !crc_update(!0, of.iter().copied());
+    field(id, &[&[1][..], &crc.to_le_bytes(), data].concat())
+}
+
+/// What the ZIP reader keeps of a record may be many times its bytes in the
+/// file. Each kind of it, with a directory of nearly 32 MiB and with smaller
+/// ones, and with an entry of 64 MiB: under the same limit as any other file,
+/// and what is not opened is said.
 #[test]
-#[ignore = "known: 380 MiB, over the 224 MiB it asks for"]
-fn a_directory_of_extra_fields_is_held_to_the_same() {
+fn a_directory_of_any_kind_has_a_limit() {
+    const M: usize = MIB as usize;
     let _m = measuring();
-    let mut wide = WideZip::default();
-    // Empty fields of a kind nobody knows.
-    let fields = [0xFE, 0xCA, 0, 0].repeat(16_000);
-    for n in 0..500 {
-        let name = format!("{n:04}");
-        wide.record(0, 0, [0, 0], 0, [name.as_bytes(), &fields, b""]);
-    }
-    let name = format!("korin-jni-alloc-extra-{}.zip", std::process::id());
+    let name = format!("korin-jni-alloc-kinds-{}.zip", std::process::id());
     let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, wide.done()).expect("write");
     let id = scan_open(&apk::trackers_json(), None).expect("open");
-    let (_, peak) = peak_above_start(|| analyze_file_json(id, &path));
+    let held = 64 * M - 4096;
+    let crc = !crc_update(!0, std::iter::repeat_n(0, held));
+    let zeros = deflated_zeros(held);
+    // The extra fields and the comment of a record of this name.
+    type Parts = fn(&[u8]) -> (Vec<u8>, Vec<u8>);
+    let kinds: [(&str, Parts); 11] = [
+        ("empty fields", |_| {
+            (field(0xCAFE, b"").repeat(16_000), vec![])
+        }),
+        ("fields of a byte", |_| {
+            (field(0xCAFE, b"x").repeat(12_800), vec![])
+        }),
+        ("times", |_| (field(0x5455, &[0]).repeat(12_800), vec![])),
+        ("zip64 fields", |_| (field(1, b"").repeat(16_000), vec![])),
+        ("alignments", |_| {
+            (field(0xD935, &[0, 0]).repeat(10_600), vec![])
+        }),
+        ("names", |n| {
+            (unicode_field(0x7075, n, n).repeat(5_000), vec![])
+        }),
+        ("a long name", |n| {
+            (unicode_field(0x7075, n, &n.repeat(15_000)), vec![])
+        }),
+        ("comments", |_| (vec![], vec![0xB0; 65_000])),
+        ("short comments", |_| (vec![], vec![0xB0])),
+        ("nothing", |_| (vec![], vec![])),
+        ("names not in UTF-8", |_| (vec![], vec![])),
+    ];
+    let mut wrong = Vec::new();
+    // Three archives, one inside another, of comments that are not ASCII.
+    let noted = |zip: WideZip, bytes: usize| zip.commented(bytes, &[0xB0; 65_000]);
+    let c = noted(WideZip::default(), 10 * M).done();
+    let b = noted(WideZip::default().stored("c.zip", &c), 20 * M).done();
+    let a = noted(WideZip::default().stored("b.zip", &b), 31 * M).done();
+    std::fs::write(&path, a).expect("write");
+    let (_, at_once) = peak_above_start(|| analyze_file_json(id, &path));
+    let (issues, paged) = peak_above_start(|| page_issues(id, &path));
+    println!("three levels of comments: {at_once} {paged} {issues:?}");
+    if at_once.max(paged) > 224 * M || !issues.iter().any(|i| i == "directory") {
+        wrong.push(format!("three levels: {at_once} {paged} {issues:?}"));
+    }
+    for (kind, parts) in kinds {
+        let mut read = 0;
+        for bytes in [4 * M, 8 * M, 10 * M, 21 * M, 32 * M - 900_000] {
+            let mut zip = WideZip::default().entry("held", 8, crc, held, &zeros);
+            loop {
+                let n = u32::try_from(zip.records).expect("u32");
+                let name = [0, 6, 12, 18].map(|by| b'0' + (n >> by & 0x3F) as u8);
+                let (extra, comment) = parts(&name);
+                let long = [&name[..], &[0xB0; 65_000]].concat();
+                let name = if kind == "names not in UTF-8" {
+                    &long
+                } else {
+                    &name[..]
+                };
+                let size = 46 + name.len() + extra.len() + comment.len();
+                if zip.directory.len() + size > bytes {
+                    break;
+                }
+                zip.record(0, 0, [0, 0], 0, [name, &extra, &comment]);
+            }
+            std::fs::write(&path, zip.done()).expect("write");
+            let (v, at_once) = peak_above_start(|| analyze_file_json(id, &path));
+            let (issues, paged) = peak_above_start(|| page_issues(id, &path));
+            let refused = v["issues"].to_string().contains("\"directory\"");
+            read += usize::from(!refused);
+            // The tracker step of an app opens it with the same limit.
+            let (app, of_app) = peak_above_start(|| analyze(id, &[&path]));
+            let app_refuses = app["issues"].to_string().contains("\"zip_limit\"");
+            if of_app > 224 * M || (refused && !app_refuses) {
+                wrong.push(format!("{kind}, {} MiB, app: {of_app} {app}", bytes / M));
+            }
+            let size = bytes / M;
+            println!("{kind}, {size} MiB: {at_once} {paged} refused: {refused}");
+            if at_once.max(paged) > 224 * M
+                || refused != issues.iter().any(|i| i == "directory")
+                || issues.is_empty()
+                || (!refused && at_once < held)
+            {
+                wrong.push(format!("{kind}, {size} MiB: {at_once} {paged} {issues:?}"));
+            }
+        }
+        // The limit is not under what fits.
+        if read < 2 {
+            wrong.push(format!("{kind}: {read} read"));
+        }
+    }
     scan_close(id).expect("close");
     let _ = std::fs::remove_file(&path);
-    assert!(peak <= (224 * MIB) as usize, "{peak}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A directory whose last record is broken: the reader notes all the ones
+/// before it. With the most records that are opened.
+#[test]
+fn a_broken_directory_has_the_same_limit() {
+    let _m = measuring();
+    let name = format!("korin-jni-alloc-broken-{}.zip", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    for (records, before, refused) in [
+        (229_377, 0, false),
+        (229_377, MIB as usize, false),
+        (458_750, MIB as usize, false),
+        (458_753, MIB as usize, true),
+    ] {
+        let mut zip = WideZip::default();
+        zip.body.resize(before, 0);
+        zip = zip.widened(50 * records, 0);
+        let last = zip.directory.len() - 50;
+        zip.directory[last..last + 4].copy_from_slice(b"XXXX");
+        std::fs::write(&path, zip.done()).expect("write");
+        let (v, peak) = peak_above_start(|| analyze_file_json(id, &path));
+        println!("{records} records, {before} before: {peak} {}", v["issues"]);
+        assert!(peak <= (224 * MIB) as usize, "{records}: {peak}");
+        let said = v["issues"].to_string().contains("\"directory\"");
+        assert_eq!(said, refused, "{records}");
+        assert_ne!(v["issues"], serde_json::json!([]), "{records}");
+    }
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// 200 000 records with the fields that the usual programs write: the first
+/// entries are read as they are of any other.
+#[test]
+fn an_ordinary_directory_of_200_000_records_is_read() {
+    let _m = measuring();
+    let name = format!("korin-jni-alloc-ordinary-{}.zip", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let owner = [1, 4, 0xE8, 3, 0, 0, 4, 0xE8, 3, 0, 0];
+    let ntfs = [&[0, 0, 0, 0, 1, 0, 24, 0][..], &[7; 24]].concat();
+    for (program, extra) in [
+        ("none", vec![]),
+        ("zipalign", field(0xD935, &[4, 0, 0, 0])),
+        ("Java", field(0x5455, &[1, 1, 2, 3, 4])),
+        ("Java, the first", field(0xCAFE, b"")),
+        (
+            "Info-ZIP",
+            [field(0x5455, &[3, 1, 2, 3, 4]), field(0x7875, &owner)].concat(),
+        ),
+        ("7-Zip and Windows", field(0x000A, &ntfs)),
+    ] {
+        let mut zip = WideZip::default();
+        for n in 0..10_001 {
+            zip = zip.stored(&format!("photos/2026/summer/IMG_{n:06}.txt"), b"");
+        }
+        zip.directory.clear();
+        zip.records = 0;
+        for n in 0..200_000 {
+            let name = format!("photos/2026/summer/IMG_{n:06}.txt");
+            // Every local part is the one of its name, as long as the others.
+            let at = n.min(10_000) * (30 + name.len());
+            zip.record(0, 0, [0, 0], at, [name.as_bytes(), &extra, b"a note"]);
+        }
+        std::fs::write(&path, zip.done()).expect("write");
+        let (v, peak) = peak_above_start(|| analyze_file_json(id, &path));
+        println!("{program}: {peak} {}", v["issues"]);
+        // Ten thousand entries do not fit in one reply.
+        let want = serde_json::json!(["entries", "result_limit"]);
+        assert_eq!(v["issues"], want, "{program}");
+        assert_eq!(page_issues(id, &path), ["entries"], "{program}");
+    }
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_file(&path);
 }
 
 /// The most that is held at once: archives one inside
@@ -1036,6 +1207,7 @@ fn the_directories_open_at_once_have_a_limit() {
         ("a chain of wide directories", vec![&full], ""),
         ("three in a row", vec![&alone; 3], ""),
         ("many records", vec![], "small"),
+        ("the most that fit, and the wide chain", vec![&full], "fit"),
         ("many records and the wide chain", vec![&full], "small"),
         (
             "many records, renamed, and the wide chain",
@@ -1051,6 +1223,7 @@ fn the_directories_open_at_once_have_a_limit() {
         outer = match records {
             "small" => outer.widened(bytes, 0),
             "renamed" => outer.renamed(bytes, 1),
+            "fit" => outer.widened(50 * 450_000, 0),
             _ => outer,
         };
         std::fs::write(&path, outer.done()).expect("write");
@@ -1079,7 +1252,7 @@ fn the_directories_open_at_once_have_a_limit() {
             "{case}: {at_once} {paged}"
         );
         // What is not opened is said.
-        let want = case.starts_with("many") && case.ends_with("chain");
+        let want = case.starts_with("many") || case.contains("fit");
         assert_eq!((refused, refused_in_pages), (want, want), "{case}");
     }
 }

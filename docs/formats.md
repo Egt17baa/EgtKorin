@@ -2934,7 +2934,7 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 | `Total` | `total` | Se agotó `max_total_uncompressed`; el recorrido para. |
 | `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada), o sin memoria para leerla. |
 | `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
-| `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
+| `Directory` | `directory` | Un directorio central por encima de su tope de bytes, de búsqueda o de memoria. |
 | `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
 | `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura; o la cabecera local de una entrada no coincide con su registro del directorio central, o hay entradas locales que el directorio no nombra (ver abajo). |
 | `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
@@ -3709,24 +3709,41 @@ no se ha mirado.
 
 **Memoria del analizador.** El análisis de un archivo tiene en memoria a la vez, como mucho, una
 entrada de primer nivel (64 MiB), la cadena de anidados abierta (32 MiB por nivel) y los directorios
-centrales de los niveles abiertos. Un directorio cuesta sus bytes y unos 210 más por registro, así que un
-ZIP de dentro solo se abre si el suyo y los de los que lo contienen no pasan juntos de **64 MiB**; si pasan,
-`directory`, y su hash se compara igual. Al de fuera no le afecta. Montón medido (x86-64, de una lectura y por
+centrales de los niveles abiertos. Un directorio puede ocupar en memoria muchas veces lo que ocupa en el archivo.
+Por eso, antes de abrirlo se recorre una vez, sin guardar nada, y se cuenta lo que el lector ZIP va a tener de él:
+
+| Qué guarda el lector | En el archivo | En memoria (x86-64) | Coste contado |
+|---|---|---|---|
+| Un registro, con su nombre | 46 bytes y el nombre | unos 200 bytes | sus bytes y 210; 420 si el lector no reserva la tabla de una vez |
+| Un campo extra vacío, o de un tipo que no tiene datos sueltos | desde 4 bytes | 48 | 48 |
+| Un campo extra con datos | desde 5 bytes | 48, los datos y su reserva | 48 y 32 |
+| Un nombre o un comentario Unicode | desde 9 bytes | el campo y otra copia | además, sus bytes y 32 |
+| Un comentario ASCII | sus bytes | sus bytes | 32 |
+| Un comentario con otros bytes | sus bytes | hasta 4 veces | además, 3 veces sus bytes y 32 |
+| Los registros anteriores a uno que no se puede leer, solo al abrir | 46 bytes | hasta 190 | 88 por hueco de una tabla de potencia de dos, y la mitad más |
+| El sector extensible de ZIP64 | sus bytes | sus bytes | sus bytes |
+
+Si el lector puede pasar de un registro de fin a otro, ese directorio se cuenta como el peor de su tamaño (16 veces).
+De las cabeceras locales no queda nada. Topes:
+
+- **El de fuera**, 148 MiB, y 212 MiB con lo que solo ocupa al abrirlo. Vale también para el APK del paso de
+  rastreadores (`zip_limit`). Por debajo, sus primeras 10 000 entradas se leen siempre.
+- **Un ZIP de dentro**, 64 MiB entre el suyo y los de los que lo contienen.
+
+Si pasa, `directory`: resultado parcial, y su hash se compara igual. Montón medido (x86-64, de una lectura y por
 páginas, lo mismo), que fija `tests/alloc_caps.rs`:
 
 | Archivo | Pico | Límite de la prueba |
 |---|---|---|
 | Una cadena corriente: 64 MiB → un ZIP de 32 MiB → una entrada de 32 MiB | 128 MiB | 130 MiB |
 | La misma con los directorios tan grandes como caben | 191 MiB | 224 MiB |
-| Además, 650 000 registros en el de fuera | 193 MiB | 224 MiB |
-| Lo mismo, con un nombre Unicode en cada registro | 204 MiB | 224 MiB |
+| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 189 MiB | 224 MiB |
+| Tres niveles de comentarios que no son ASCII (31, 20 y 10 MiB de directorio) | 154 MiB | 224 MiB |
+| 458 750 registros y el último roto | 129 MiB | 224 MiB |
+| 200 000 registros con los campos de las herramientas corrientes | 67 MiB | Se abre |
 | Un APK con 8 DEX de 64 MiB | 81 MiB | 224 MiB |
 | Entradas de 60 MiB, en archivos de 120 MiB, 1 GiB y 4 GiB | 60 MiB | El mismo en los tres (64 KiB) |
 | Una sola entrada de 1 GiB, leída en flujo | 0,2 MiB | 2 MiB |
-
-**Lo que este límite no cuenta.** El lector ZIP guarda además unos 40 bytes por cada campo extra de un
-registro. Un archivo hecho a propósito con millones de ellos pasa de esos límites: medido hasta 507 MiB, y el
-proceso aislado puede morir (`analyzer_died`, nunca un resultado bueno).
 
 El proceso aislado debe poder reservar **al menos 256 MiB** de montón nativo. Un DEX o una entrada sin sitio en
 la memoria es un motivo de parcial (`dex_too_large`, `entry_size`); si falla otra reserva, el proceso aislado
@@ -3779,7 +3796,7 @@ Dos versiones, cuya única copia está en Rust:
   MBR o GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS y HFS+) dejan el resultado parcial.
   El 6: las imágenes, el vídeo, el sonido y los tipos de letra tienen formato propio y solo se compara su hash; un
   archivo de más de 256 MiB se analiza por páginas; un GZIP con otro método que deflate no lo es; y un ZIP de dentro
-  solo se abre si su directorio cabe en memoria con los de los que lo contienen. Una prueba
+  solo se abre si su directorio cabe en memoria con los de los que lo contienen, y el de fuera, si cabe el suyo. Una prueba
   (`tests/analyzer_codes.rs`) guarda la huella de las reglas de esta versión (`tests/data/analyzer_rules.txt`) y falla si
   cambia una cosa sin la otra.
 
@@ -3965,7 +3982,7 @@ Los `probe_*` del gancho de prueba no están aquí: solo existen con
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
 | `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada), o sin memoria para leerla: el análisis sigue con las demás. |
 | `ratio` | `scan::file` | Una entrada que se expande más de 100 veces (un DEX también). |
-| `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda; en un ZIP de dentro, también si con los de los que lo contienen pasa de 64 MiB en memoria. |
+| `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda; o que pasa de 148 MiB en memoria o, en un ZIP de dentro, de 64 MiB con los de los que lo contienen. |
 | `zip64_locator` | `scan::file` | Un localizador ZIP64 que no apunta a su registro. |
 | `unicode_path` | `scan::file` | Los lectores no coinciden en el nombre de una entrada («Unicode Path» o cabecera local). |
 | `duplicate_names` | `scan::file` | Un comprimido repite un nombre de entrada. |

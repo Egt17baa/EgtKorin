@@ -65,8 +65,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 ///
 /// 6: pictures, video, sound and fonts have a format of their own, and only
 /// their hash is compared. A file over 256 MiB is analysed, in pages. A GZIP
-/// of another method than deflate is no GZIP. An archive inside others is
-/// opened only if its directory fits with theirs in memory.
+/// of another method than deflate is no GZIP. An archive is opened only if
+/// its directory fits in memory, with those of the ones around it.
 pub const ANALYZER_VERSION: u32 = 6;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
