@@ -4,6 +4,7 @@
 
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.content.res.Resources
 import android.os.Build
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileLimits
@@ -59,6 +60,9 @@ enum class FilesGap {
 
     /** Some file is only hashed (its analysis was cut) or could not be analysed. */
     SOME_UNANALYSED,
+
+    /** A file over 256 MiB waits to be read inside, or even to be hashed ([FileLimits.waits]). */
+    LARGE_PENDING,
 
     /**
      * Some file that would back a positive was analysed by another analyzer version (or the
@@ -135,6 +139,8 @@ data class FilesModuleState(
      * still listed and counted in [partial], a file read empty in [readEmpty], and neither is ever «Sin coincidencias».
      */
     val partialFailures: Int = 0,
+    /** The large files that wait to be read inside, or to be hashed: nothing failed, and the module waits for them. */
+    val largePending: Int = 0,
     /**
      * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty]), those of a
      * removable volume that is away included (re-review m-5). While there is one, the card's line of the
@@ -290,6 +296,7 @@ data class FilesModuleState(
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 || analyzerVersion == null -> FilesGap.ANALYZER_NOT_ANSWERING
                 hashed > 0 || unscanned > 0 || partialFailures > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
+                largePending > 0 -> FilesGap.LARGE_PENDING
                 positiveVersions.any { it != analyzerVersion } -> FilesGap.ANALYZER_UPDATED
                 else -> wholeGap
             }
@@ -384,7 +391,20 @@ fun watchStoppedText(reason: String?): Int =
 /** From this many files waiting, a running watch is shown as delayed (audit D-1). */
 const val FILES_DELAY_SHOWN = 100
 
-/** [S23]: the file module's gaps say `files_gap_*`. */
+/** The line of [gap], with how many large files wait ([largePending]) if it is about them. */
+fun filesGapLine(
+    res: Resources,
+    gap: FilesGap,
+    largePending: Int,
+): String =
+    if (gap == FilesGap.LARGE_PENDING) {
+        res.getQuantityString(filesGapText(gap), largePending, largePending)
+    } else {
+        res.getString(filesGapText(gap))
+    }
+
+/** [S23]: the file module's gaps say `files_gap_*`; the one of the large files is a plural ([filesGapLine]). */
+@Suppress("CyclomaticComplexMethod") // One text per gap.
 fun filesGapText(gap: FilesGap): Int =
     when (gap) {
         FilesGap.NO_ACCESS -> R.string.files_gap_no_access
@@ -393,6 +413,7 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.NOT_REMATCHED -> R.string.files_gap_not_rematched
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
+        FilesGap.LARGE_PENDING -> R.plurals.files_gap_large_pending
         FilesGap.ANALYZER_UPDATED -> R.string.files_gap_analyzer_updated
         FilesGap.LIST_INCOMPLETE -> R.string.hash_list_incomplete
         FilesGap.LIST_NOT_KNOWN -> R.string.hash_list_not_known
@@ -700,7 +721,10 @@ private fun stored(
             unanalysed = rows.here { r -> r.issues.any(UNANALYSED::contains) },
             partial = noMatch.here { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
             partialFailures =
-                noMatch.here { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
+                noMatch.here { r ->
+                    r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) && !FileLimits.waits(r)
+                },
+            largePending = rows.here(FileLimits::waits),
             // Re-review m-5: every stored one, a volume away too (the card's word, not the module's hold).
             readEmpty = all.everywhere(FileLimits::readEmpty),
             positiveVersions =

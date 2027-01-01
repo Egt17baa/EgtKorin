@@ -10,6 +10,10 @@ import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
+import io.github.egt17baa.egtkorin.data.LARGE_MEDIA_HASH_ONLY
+import io.github.egt17baa.egtkorin.data.LARGE_NOT_COMPARED
+import io.github.egt17baa.egtkorin.data.LARGE_WAITING
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.ApkFileFacts
@@ -275,15 +279,35 @@ object FileTexts {
             "engine_unavailable" -> R.string.files_issue_engine_unavailable
             "size_unconfirmed" -> R.string.files_issue_size_unconfirmed
             "read_empty" -> R.string.files_issue_read_empty
+            LARGE_WAITING -> R.string.files_large_waiting
+            LARGE_NOT_COMPARED -> R.string.files_large_not_compared_yet
+            LARGE_MEDIA_HASH_ONLY -> R.string.files_large_media_hash_only
             else -> null
         }
 
     /** The format is only compared by its hash (`files_hash_only_format`, spec §5.8). */
     fun hashOnly(issues: List<String>): Boolean = issues.any(::isHashOnly)
 
-    fun isHashOnly(code: String): Boolean = code == HASH_ONLY
+    fun isHashOnly(code: String): Boolean = code == HASH_ONLY_FORMAT
 
-    private const val HASH_ONLY = "hash_only_format"
+    /**
+     * What a large file waits for, said under its verdict and never among what could not be seen: nothing failed. None
+     * for a known match. [listAt]: the list installed now; only a file compared with it says that it was.
+     */
+    fun waitingNotes(
+        row: FileScanResultEntity,
+        listAt: Long?,
+    ): List<Int> =
+        when {
+            !FileLimits.waits(row) -> emptyList()
+            LARGE_NOT_COMPARED in row.issues -> listOf(R.string.files_large_not_compared_yet)
+            listAt == null -> listOf(R.string.files_detail_no_hash_list, R.string.files_large_waiting_no_list)
+            row.hashesListAtUnix != listAt -> listOf(R.string.files_large_waiting_no_list)
+            else -> listOf(R.string.files_large_waiting)
+        }
+
+    /** The codes of [issues] that are said one by one under «Lo que no se pudo ver». */
+    fun notSeen(issues: List<String>): List<String> = issues.filterNot { it in FileLimits.WAITING }
 
     /** Legal opinion C6: a failed move always says why. */
     fun moveFailureText(f: MoveFailure): Int =

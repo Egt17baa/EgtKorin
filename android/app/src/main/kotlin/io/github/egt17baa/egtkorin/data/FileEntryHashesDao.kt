@@ -69,11 +69,17 @@ abstract class FileEntryHashesDao {
         sha256: String,
     ): List<ByteArray>? = packed(path, sha256)?.let(EntryHashes::unpack)
 
-    /** Writes where the large file of [progress] is, and nothing else. False: it has no result row any more. */
+    /**
+     * Writes where a large file is, [now], and nothing else. False, and nothing written: it is not where it [was] any
+     * more (its row went, or was written again meanwhile).
+     */
     @Transaction
-    open suspend fun setProgress(progress: LargeFileProgressEntity): Boolean {
-        if (!hasRow(progress.path)) return false
-        insertProgress(progress)
+    open suspend fun setProgress(
+        was: LargeFileProgressEntity,
+        now: LargeFileProgressEntity,
+    ): Boolean {
+        if (now.path != was.path || progressOf(was.path) != was) return false
+        insertProgress(now)
         return true
     }
 
@@ -109,9 +115,6 @@ abstract class FileEntryHashesDao {
         path: String,
         sha256: String,
     ): FileScanResultEntity?
-
-    @Query("SELECT EXISTS(SELECT 1 FROM file_scan_results WHERE path = :path)")
-    protected abstract suspend fun hasRow(path: String): Boolean
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insertProgress(p: LargeFileProgressEntity)

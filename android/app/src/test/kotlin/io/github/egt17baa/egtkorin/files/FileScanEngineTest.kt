@@ -511,19 +511,99 @@ class FileScanEngineTest {
         assertEquals(listOf("no_hash_list"), d.issues)
     }
 
+    private val largeSize = 256L * 1024 * 1024 + 1
+
+    /** What is said of a file of [size], which stands for a large one (the file here is small). */
+    private fun large(
+        outcome: AnalyzerOutcome? = null,
+        size: Long = largeSize,
+        copy: Boolean = false,
+        second: StalkerwareMatcher? = null,
+    ): FileScanOutcome {
+        identityOverride = { FileIdentity(1, 1, size, 0) }
+        hashJson =
+            if (size > 4L shl 30) {
+                tooLargeHash
+            } else {
+                """{"hashes":true,"sha256":"${"ab".repeat(32)}","size":$size,"known":false,"issue":null}"""
+            }
+        outcome?.let { answer = it }
+        val engine = engine(cap = 256L * 1024 * 1024, second = second)
+        val f = file("big.bin", ByteArray(16))
+        return runBlocking {
+            engine.open(FileSource.Path(f)).use { opened ->
+                val asked = if (copy) OpenedFile(opened.pfd, opened.identity, opened.displayName, f) else opened
+                engine.analyze(asked, engine.hash(asked))
+            }
+        }
+    }
+
+    /** A picked or shared one is a private copy, which has no turn to wait for. */
     @Test
     fun structure_over_256mib_is_partial() {
-        val f = file("big.bin", ByteArray(16))
-        identityOverride = { FileIdentity(1, 1, 256L * 1024 * 1024 + 1, 0) }
-        // The hash read the whole opened size (the file here only stands for it).
-        hashJson = """{"hashes":true,"sha256":"${"ab".repeat(32)}","size":${256L * 1024 * 1024 + 1},""" +
-            """"known":false,"issue":null}"""
-        val out = scanPath(engine(cap = 256L * 1024 * 1024), f)
-        assertTrue(analyzed.isEmpty())
+        val out = large(copy = true)
+        assertTrue(analyzed.isEmpty() && askedPages.isEmpty())
         assertEquals(listOf("structure_too_large"), out.analysis?.issues)
+        assertNull(out.waiting)
         val d = FileVerdicts.decide(out)
         assertEquals(FileStatus.PARTIAL, d.status)
         assertEquals(FileVerdict.NO_MATCH, d.verdict)
+    }
+
+    /** A video ends at its first look: only its hash counts, and it waits for nothing. */
+    @Test
+    fun a_large_video_is_only_compared_by_its_hash() {
+        val out = large(pageReply(format = "video", issues = """["hash_only_format"]"""))
+        assertEquals("as short as a page can be", listOf(Triple("", 1L, 3_000L)), askedPages)
+        assertTrue("not as an ordinary file", analyzed.isEmpty())
+        assertNull(out.waiting)
+        val d = FileVerdicts.decide(out)
+        assertEquals(listOf("large_media_hash_only"), d.issues)
+        assertEquals(FileStatus.PARTIAL to FileVerdict.NO_MATCH, d.status to d.verdict)
+        val rar = large(pageReply(format = "rar", issues = """["hash_only_format"]"""))
+        assertEquals(listOf("hash_only_format"), FileVerdicts.decide(rar).issues)
+    }
+
+    /** Any other waits for the page after the one it was looked at with; that page counts already. */
+    @Test
+    fun a_large_archive_waits_for_its_next_page() {
+        val entry = """[{"path":"a","sha256":"${"cd".repeat(32)}"}]"""
+        val next = "1:256:0:1:0:${"0".repeat(64)}"
+        val out = large(pageReply(entries = entry, next = "\"$next\""))
+        assertEquals(next, out.waiting)
+        assertEquals(1, out.analysis?.entries?.size)
+        val d = FileVerdicts.decide(out)
+        assertEquals(listOf("large_waiting"), d.issues)
+        assertEquals(FileStatus.PARTIAL to FileVerdict.NO_MATCH, d.status to d.verdict)
+        // Nothing found in a part is nothing said of the file.
+        val part = large(pageReply(entries = entry, next = "\"$next\""), second = second()).stalkerware
+        assertEquals(StalkerwareFileAnswer(5, own = false, entries = emptyList(), whole = false), part)
+        val bad = large(pageReply(findings = """[{"code":"embedded_executable","path":"a"}]""", next = "\"$next\""))
+        assertEquals(FileVerdict.RISK, FileVerdicts.decide(bad).verdict)
+    }
+
+    /** A look that did not end says nothing of the file, and never that it was analysed. */
+    @Test
+    fun a_look_at_a_large_file_that_does_not_end_leaves_it_waiting_from_its_start() {
+        val cut = pageReply(issues = """["time_limit"]""")
+        val looks =
+            mapOf(
+                cut to null,
+                AnalyzerOutcome.Died to "analyzer_died",
+                AnalyzerOutcome.TimedOut to "analyzer_timeout",
+                AnalyzerOutcome.Unavailable to "analyzer_unavailable",
+            )
+        for ((outcome, failure) in looks) {
+            val out = large(outcome)
+            assertEquals("", out.waiting)
+            assertEquals(failure, out.analyzerFailure)
+            val d = FileVerdicts.decide(out)
+            assertEquals(listOf("large_waiting"), d.issues)
+            assertEquals(FileStatus.PARTIAL to FileVerdict.NO_MATCH, d.status to d.verdict)
+        }
+        val wrong = large(AnalyzerOutcome.Reply("{}".toByteArray()))
+        assertNull(wrong.waiting)
+        assertEquals(FileVerdict.UNSCANNED, FileVerdicts.decide(wrong).verdict)
     }
 
     @Test
@@ -664,7 +744,7 @@ class FileScanEngineTest {
     fun an_analysis_cut_or_failed_still_compares_the_hash_and_is_not_whole() {
         val f = file("a.zip", ByteArray(20) { 1 })
         val cut = reply(format = "zip", issues = """["entries"]""")
-        val cases = listOf(cut to 1024L, AnalyzerOutcome.Died to 1024L, reply() to 10L)
+        val cases = listOf(cut to 1024L, AnalyzerOutcome.Died to 1024L, AnalyzerOutcome.Died to 10L, reply() to 10L)
         for ((analyzed, cap) in cases) {
             answer = analyzed
             listed.clear()
@@ -916,7 +996,8 @@ class FileScanEngineTest {
         val d = FileVerdicts.decide(scanPath(engine(cap = 256L * 1024 * 1024), file("huge.iso", ByteArray(16))))
         assertEquals(FileStatus.PARTIAL, d.status)
         assertEquals(FileVerdict.NO_MATCH, d.verdict)
-        assertEquals(listOf("too_large", "structure_too_large"), d.issues)
+        assertEquals(listOf("large_not_compared"), d.issues)
+        assertTrue("not even looked at", analyzed.isEmpty() && askedPages.isEmpty())
     }
 
     @Test

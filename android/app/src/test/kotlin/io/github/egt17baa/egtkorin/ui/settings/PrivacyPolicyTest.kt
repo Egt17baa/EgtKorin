@@ -79,6 +79,11 @@ class PrivacyPolicyTest {
             val row = languages[i].lines().single { it.startsWith("| ${TABLES.getValue(FILES).words[i]}") }
             assertTrue("$words: $row", words in row)
         }
+        // And where the reading of a large one was left, in that of the scans.
+        for ((i, words) in listOf("por dónde iba un análisis", "how far an analysis had got").withIndex()) {
+            val row = languages[i].lines().single { it.startsWith("| ${TABLES.getValue(PROGRESS).words[i]}") }
+            assertTrue("$words: $row", words in row)
+        }
         assertEquals("no longer there", TABLES.keys + IN_A_ROW, tables)
         assertEquals("seen", listOf("new_table"), tablesNotSaid(tables + "new_table"))
     }
@@ -146,6 +151,7 @@ class PrivacyPolicyTest {
 
     private companion object {
         const val FILES = "file_scan_results"
+        const val PROGRESS = "large_file_progress"
 
         /** Kept in the row of another table. */
         val IN_A_ROW = setOf("file_entry_hashes")
@@ -179,6 +185,7 @@ class PrivacyPolicyTest {
                 FILES to Said("Resultados del antimalware de archivos", "File antimalware results"),
                 "quarantine" to Said("Cuarentena:", "Quarantine:"),
                 "restored_files" to Said("Lo que restauras:", "What you restore:"),
+                PROGRESS to Said("Datos de funcionamiento:", "Operating data:"),
             )
         val RESOLVERS =
             mapOf(

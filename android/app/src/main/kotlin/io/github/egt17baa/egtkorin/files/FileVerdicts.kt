@@ -7,6 +7,8 @@ import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.LARGE_NOT_COMPARED
+import io.github.egt17baa.egtkorin.data.LARGE_WAITING
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
 
 /**
@@ -42,6 +44,9 @@ data class FileDecision(
  *    one Android hands over empty cannot be told apart;
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
+ * A large file that waits to be read in pages ([FileScanOutcome.waiting]) is partial, by 5, until all of them were
+ * read: with `large_waiting`, or `large_not_compared` when it is not even hashed.
+ *
  * A known match or a risk with anything missing is [FileStatus.PARTIAL]. Nothing incomplete is ever «Sin
  * coincidencias» complete. [appIssues] are the app's own reasons, after the scan's (`size_unconfirmed`, CRY-021: a
  * picked or shared copy that nothing proves whole); a known hash of what was read still counts.
@@ -62,6 +67,7 @@ object FileVerdicts {
     private const val UNREADABLE = "unreadable"
     private const val RESULT_LIMIT = "result_limit"
 
+    @Suppress("CyclomaticComplexMethod") // The table above, in one place.
     fun decide(
         scan: FileScanOutcome,
         appIssues: List<String> = emptyList(),
@@ -70,9 +76,10 @@ object FileVerdicts {
         val findings = findingsOf(scan)
         val hash = scan.hash
         val known = (hash.known && hash.sha256 != null) || scan.knownEntries.isNotEmpty()
-        val failed = scan.analyzerFailure != null
-        val nothing = hash.sha256 == null && !readSomething(scan)
-        val incomplete = issues.isNotEmpty() || hash.sha256 == null || scan.analysis == null || failed
+        val waits = scan.waiting != null
+        val failed = scan.analyzerFailure != null && !waits
+        val nothing = hash.sha256 == null && !readSomething(scan) && !(waits && hash.nameRuleRan)
+        val incomplete = issues.isNotEmpty() || hash.sha256 == null || scan.analysis == null || failed || waits
         val partialOrComplete = if (incomplete) FileStatus.PARTIAL else FileStatus.COMPLETE
         return when {
             known -> FileDecision(partialOrComplete, FileVerdict.KNOWN_MALWARE, findings, issues)
@@ -102,6 +109,11 @@ object FileVerdicts {
     /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */
     private fun issuesOf(scan: FileScanOutcome): List<String> {
         val issues = hashIssuesOf(scan.hash)
+        // A large file that waits for its turn: what its first look could not do is not why it is incomplete.
+        if (scan.waiting != null) {
+            issues -= TOO_LARGE
+            issues += if (scan.hash.sha256 == null) LARGE_NOT_COMPARED else LARGE_WAITING
+        }
         scan.analysis?.let { analysis ->
             issues += analysis.issues
             // The validator already requires it; an unknown launcher must never leave a complete result.
@@ -111,7 +123,7 @@ object FileVerdicts {
         if (scan.apkRisk?.unknown?.isNotEmpty() == true && LAUNCHER_UNKNOWN !in issues && MANIFEST !in issues) {
             issues += LAUNCHER_UNKNOWN
         }
-        scan.analyzerFailure?.let(issues::add)
+        scan.analyzerFailure?.takeIf { scan.waiting == null }?.let(issues::add)
         return issues.toList()
     }
 

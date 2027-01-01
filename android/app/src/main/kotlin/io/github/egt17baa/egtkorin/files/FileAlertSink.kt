@@ -4,8 +4,11 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
+import io.github.egt17baa.egtkorin.data.LARGE_MEDIA_HASH_ONLY
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 
@@ -50,11 +53,11 @@ enum class FileAlertKind {
         private val COMMON = setOf("office_macro", "pdf_javascript")
 
         /**
-         * The reasons of a partial result that do not say that the analysis was cut short: there is no list, or an
-         * entry has a format that is only hashed (the macros of every Office document are in one). With any other, what
-         * was found may not be all there is.
+         * The reasons of a partial result that do not say that the analysis was cut short: there is no list, an entry
+         * has a format that is only hashed (the macros of every Office document are in one), or a large file waits for
+         * its turn, which will say what else there is. With any other, what was found may not be all there is.
          */
-        private val WHOLE = setOf("no_hash_list", "hash_only_format")
+        private val WHOLE = setOf("no_hash_list", HASH_ONLY_FORMAT, LARGE_MEDIA_HASH_ONLY) + FileLimits.WAITING
 
         /**
          * What a file row merits: [NOT_MOVED] for a known match with a `moveFailure`, [RISK] or

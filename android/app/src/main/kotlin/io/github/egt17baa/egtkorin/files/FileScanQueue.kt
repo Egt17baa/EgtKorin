@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
@@ -109,6 +110,9 @@ import java.nio.file.Paths
  *   move known it is the failure row ([readEmptyAfterModify]); else it never replaces a row that knows more
  *   ([emptyReadKeeps], Rule B), and where it may write it is the neutral row `read_empty` (Rule A, the floor,
  *   in [FileVerdicts.decide]): «Leído vacío», a declared limit, never «Sin coincidencias».
+ * - **A file over 256 MiB** is hashed and compared here, and only looked at inside: unless that is all there is to see
+ *   of it, its row says that it waits ([FileLimits.waits]) and [LargeFileLane] reads the rest, a page at a time and
+ *   never while this queue works ([largeTurn]). One over 4 GiB waits even for its hash.
  * - **Three analyzer deaths in a row**, on different files, stop the pass ([PassResult.stoppedForCrashes]) and set
  *   [analyzerUnstable] until the next pass; an answer of the analyzer sets the count back to 0.
  * - Alerts (spec §5.2 point 3): the row is stored, then [alerts] is told, then the mark is written; each of those runs
@@ -966,6 +970,27 @@ class FileScanQueue(
     }
 
     /**
+     * A file too large for this queue to hash ([read] says so) that the lane hashed before, and that is still the one
+     * of [previous]: its hash, so that what is known of it is not lost until the lane reads it again. Off an emulated
+     * volume that is not trusted for a good result, only for bad news. Null: it waits for the lane.
+     */
+    @Suppress("ReturnCount") // One exit per doubt about the content.
+    private suspend fun hashedBefore(
+        previous: FileScanResultEntity?,
+        file: OpenedFile,
+        read: FileHash,
+    ): FileHash? {
+        val sha = previous?.sha256 ?: return null
+        if (read.sha256 != null || read.hashIssue != TOO_LARGE) return null
+        val badNews = previous.verdict.badNews()
+        val same = FileIdentities.sameFile(if (badNews) previous.copy(skippable = true) else previous, file.identity)
+        if (!same || !(badNews || emulated(previous.path))) return null
+        // Without a list to ask, the match of an older one stays as it was ([FileScanRules.carried]).
+        val unasked = read.copy(hashesLoaded = false, sha256 = sha, size = previous.size, hashIssue = null)
+        return engine.hashKept(file, sha, previous.size) ?: unasked.takeIf { badNews }
+    }
+
+    /**
      * [path] scanned again from scratch, whatever is stored for it. [listKnows]: a new list matched its stored hash or
      * one of its stored entry hashes (for a file that cannot be opened now).
      */
@@ -1221,7 +1246,7 @@ class FileScanQueue(
         // during the hash leaves the row stamped with the older one, so that list's rematch compares it again.
         val readStart = wallMs()
         val listAt = readListAt()
-        val hash = kept ?: engine.hash(file)
+        val hash = kept ?: engine.hash(file).let { hashedBefore(previous, file, it) ?: it }
         // Case 2: asked before the gate is told of the read, which uses a close's mark up.
         val empty = hash.sha256?.takeIf { hash.size == 0L }?.let { EmptyRead(it, vouchedNew(path), retryChanged) }
         if (kept == null && hash.sha256 != null) tellGate(path, hash.size)
@@ -1276,8 +1301,9 @@ class FileScanQueue(
         if (sha != null) tried -= path to sha
         // Route S: the entries of this analysis, stored with its row when the list is complete (FileRows.write).
         val entries = outcome.analysis?.entries?.map { it.second }
+        val place = outcome.waiting?.let { placeOf(row, it, died = outcome.analyzerFailure == ANALYZER_DIED) }
         if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {
-            store(row, alert = true, newContent = newContent, entries = entries)
+            store(row, alert = true, newContent = newContent, entries = entries, progress = place)
             count(pass, row)
             return Outcome.WRITTEN
         }
@@ -1564,19 +1590,24 @@ class FileScanQueue(
      * (lane D step 0, concern 1). The row carries the stored mark of now (what is posted for its path), or none
      * when it is about [newContent] and merits an alert (posted again for the new content); the sink is told when what
      * the row merits is not that mark. To the end once started, alone with the sweeps.
+     *
+     * A large file that waits for its turn ([FileLimits.waits]) is written with where it is: [progress], or else where
+     * it was while its content is the same, or its start. Any other row has no place in the lane.
      */
     private suspend fun store(
         row: FileScanResultEntity,
         alert: Boolean,
         newContent: Boolean = false,
         entries: Collection<String>? = null,
+        progress: LargeFileProgressEntity? = null,
     ) = withContext(NonCancellable) {
         alone {
             val merited = FileAlertKind.of(row)
             val repost = alert && newContent && merited != null
+            val stored = results.get(row.path)
             // Of another content nothing was told yet.
-            val marked = row.copy(alertedKind = if (repost) null else results.get(row.path)?.alertedKind)
-            rows.write(marked, entries)
+            val marked = row.copy(alertedKind = if (repost) null else stored?.alertedKind)
+            rows.write(marked, entries, progressOf(row, stored, progress))
             // Emulator fault point (debug only): the verdict is stored and its alert not yet told; the startup
             // sweep must post it when the app comes back (Plan 5b Task 27).
             if (alert) TestHooks.point("after-file-verdict-write")
@@ -1590,6 +1621,83 @@ class FileScanQueue(
             }
         }
     }
+
+    /** The place in the lane that [row] is written with over [stored]: [given] first; null: it waits for none. */
+    private suspend fun progressOf(
+        row: FileScanResultEntity,
+        stored: FileScanResultEntity?,
+        given: LargeFileProgressEntity?,
+    ): LargeFileProgressEntity? {
+        if (!FileLimits.waits(row)) return null
+        val same = stored != null && stored.sha256 == row.sha256
+        return given ?: (if (same) rows.progressOf(row.path) else null) ?: placeOf(row, "")
+    }
+
+    /** The start of the lane for [row], at [cursor]; [died]: the analyzer did, on the first page. */
+    private fun placeOf(
+        row: FileScanResultEntity,
+        cursor: String,
+        died: Boolean = false,
+    ) = LargeFileProgressEntity(
+        path = row.path,
+        analyzerVersion = row.analyzerVersion,
+        cursor = cursor,
+        pages = if (cursor.isEmpty()) 0 else 1,
+        spentMs = 0,
+        deaths = if (died) 1 else 0,
+        killed = false,
+        restarts = 0,
+    )
+
+    // --- The lane of the large files ---
+
+    /**
+     * Runs [block] alone on the queue, for [LargeFileLane]: it waits for the pass that runs, and what was offered
+     * meanwhile goes before its next call. Null: the module is off, or without access.
+     */
+    internal suspend fun <T : Any> largeTurn(block: suspend LargeTurn.() -> T): T? =
+        serial<T?>(null) { alerts.batch { LargeTurn().block() } }
+
+    /** What [LargeFileLane] does with the queue while it has it. */
+    internal inner class LargeTurn {
+        /** [row] with the page that it was read to, [progress] (null: it was the last one), and its [entries]. */
+        suspend fun store(
+            row: FileScanResultEntity,
+            entries: Collection<String>?,
+            progress: LargeFileProgressEntity?,
+        ) = this@FileScanQueue.store(row, alert = true, entries = entries, progress = progress)
+
+        /** A page found a known match in [file]: as any other, moved unless the person restored it. */
+        suspend fun known(
+            file: OpenedFile,
+            row: FileScanResultEntity,
+            entries: List<String>?,
+        ) {
+            val sha = checkNotNull(row.sha256)
+            if (restoredAs(row.path, sha)) return store(row, entries, null)
+            val known = Known(sha, newContent = true, failedBefore = null, entries)
+            moveKnown(newPass(), file, row, known, retryChanged = true)
+        }
+
+        /** The file at [path], which is not what its row says any more, looked at again as any file. */
+        suspend fun again(path: String) {
+            if (mayLook(path)) scanOne(newPass(), path, full = true)
+        }
+
+        /** The large [file] at [path], with its [hash] just read by the lane, goes on as any file does. */
+        suspend fun hashed(
+            path: String,
+            file: OpenedFile,
+            hash: FileHash,
+        ) {
+            val sha = hash.sha256 ?: return
+            // Compared with the list of now: another may have come while it was read.
+            val now = engine.hashKept(file, sha, hash.size) ?: hash.takeUnless { it.hashesLoaded } ?: return
+            scanOpened(newPass(), path, file, results.get(path), retryChanged = false, kept = now)
+        }
+    }
+
+    private fun newPass() = Pass(readVersion(), readListAt(), ownDirs())
 
     /** Runs [block] alone with the alert sweeps (none: as it is). */
     private suspend fun <T> alone(block: suspend () -> T): T = sweeper?.exclusive(block) ?: block()
@@ -1786,6 +1894,9 @@ class FileScanQueue(
         private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
         private const val INVALID_REPLY = "invalid_reply"
         private const val STRUCTURE_TOO_LARGE = "structure_too_large"
+
+        /** A file of over 4 GiB, which only the lane hashes. */
+        private const val TOO_LARGE = "too_large"
 
         /** A pass [scanPaths] could not run (review I-1 of lane 2): never «ran, 0 files». */
         private val NOT_RUN = PassResult(0, 0, 0, stoppedForCrashes = false, ran = false)

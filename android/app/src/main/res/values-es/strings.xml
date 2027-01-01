@@ -407,7 +407,7 @@
     <string name="files_issue_hash_only_format">Este formato solo se compara por su hash</string>
     <string name="files_issue_depth">Tiene archivos comprimidos dentro de otros más allá del límite de 3 niveles; lo más profundo no se ha revisado</string>
     <string name="files_issue_entries">Tiene más de 10 000 archivos dentro; no se han revisado todos</string>
-    <string name="files_issue_total">Su contenido descomprimido supera el límite de 512 MiB; la revisión se ha detenido</string>
+    <string name="files_issue_total">Su contenido descomprimido supera el límite de EgtKorin; la revisión se ha detenido</string>
     <string name="files_issue_entry_size">Uno de los archivos de dentro es demasiado grande; no se ha revisado</string>
     <string name="files_issue_ratio">Uno de los archivos de dentro se descomprimiría a un tamaño desproporcionado (más de 100 veces); no se ha revisado</string>
     <string name="files_issue_directory">El índice del archivo comprimido es demasiado grande o no se pudo leer; no se ha revisado todo</string>
@@ -423,7 +423,7 @@
     <string name="files_issue_time_limit">La revisión ha tardado más del tiempo permitido y se ha interrumpido</string>
     <string name="files_issue_findings_cap">Hay tantos hallazgos que solo se muestran los primeros</string>
     <string name="files_issue_result_limit">El resultado no cabía entero: se ha resumido y puede que parte del contenido no se haya comprobado</string>
-    <string name="files_issue_too_large">El archivo supera los 4 GiB y no se ha podido calcular su hash</string>
+    <string name="files_issue_too_large">El archivo es muy grande y no ha dado tiempo a calcular su hash; no se ha comparado con ninguna lista</string>
     <string name="files_issue_analyzer_died">El analizador se detuvo de forma inesperada al revisar este archivo</string>
     <string name="files_issue_analyzer_timeout">El analizador no respondió a tiempo</string>
     <string name="files_issue_analyzer_unavailable">El analizador no está disponible ahora</string>
@@ -432,6 +432,10 @@
     <string name="files_issue_engine_unavailable">El motor de análisis no está disponible</string>
     <string name="files_issue_size_unconfirmed">No se pudo comprobar que el archivo llegó entero</string>
     <string name="files_issue_read_empty">EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de su contenido. Si debería tener contenido, reinicia el móvil antes de borrarlo, subirlo o compartirlo.</string>
+    <string name="files_large_waiting">Es un archivo grande. Su hash ya se ha comparado con la lista de malware conocido. Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas.</string>
+    <string name="files_large_waiting_no_list">Es un archivo grande. Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas.</string>
+    <string name="files_large_media_hash_only">EgtKorin ha reconocido este archivo como vídeo, foto, sonido o fuente. Con este tamaño solo compara su hash: no mira lo que lleva dentro.</string>
+    <string name="files_large_not_compared_yet">Este archivo supera los 4 GiB y todavía no se ha comparado con la lista de malware conocido. EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas.</string>
     <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
     <string name="files_alert_channel">Avisos de archivos</string>
     <string name="files_alert_moved_title">Coincidencia con malware conocido, movida a la cuarentena: %1$s</string>
@@ -466,7 +470,7 @@
     <string name="files_move_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha movido. Mira en la cuarentena; si no está ahí, puede que siga donde estaba.</string>
     <string name="files_late_move_title">Sobre un archivo que pediste mover antes</string>
     <!-- Archivos: límite honesto, acceso y tratamiento local (spec v1 §10.6). -->
-    <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. La vigilancia, en tiempo real o cada 15 minutos, solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de mensajería; Android puede retrasar la revisión cada 15 minutos. Incluso en tiempo real, en algunos casos poco frecuentes un archivo nuevo o cambiado espera hasta esa revisión; y si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar, aunque su notificación siga a la vista. El resto de tus archivos se revisa en el análisis completo: el semanal, que Android hace mientras el móvil se carga y no se usa, o el que pidas. EgtKorin no puede ver dentro de las carpetas privadas de otras apps. De algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) y de los archivos de más de 256 MB solo se comprueban el hash y el nombre; de los de más de 4 GB, solo el nombre. Tener archivos de esos formatos, o de uno que EgtKorin no conoce, no cambia por sí solo el estado: el escudo puede decir «Protección activa» sin que EgtKorin haya mirado lo que llevan dentro. Los archivos de más de 256 MB que elijas o compartas tú no se analizan. La vigilancia no mira los archivos con un nombre temporal de descarga (como .crdownload, .part, .partial, .download o .tmp) mientras lo conserven; el análisis completo puede saltárselos si han cambiado en las últimas 24 horas. Ninguno de los dos mira los que están en la papelera de Android.</string>
+    <string name="files_honest_limit">EgtKorin solo reconoce archivos que ya están en su lista de malware conocido y aplica unas reglas de riesgo. Un archivo nuevo puede ser peligroso aunque aquí no aparezca. La vigilancia, en tiempo real o cada 15 minutos, solo cubre la carpeta Descargas y, si existen en el móvil, unas pocas carpetas de documentos de mensajería; Android puede retrasar la revisión cada 15 minutos. Incluso en tiempo real, en algunos casos poco frecuentes un archivo nuevo o cambiado espera hasta esa revisión; y si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar, aunque su notificación siga a la vista. El resto de tus archivos se revisa en el análisis completo: el semanal, que Android hace mientras el móvil se carga y no se usa, o el que pidas. EgtKorin no puede ver dentro de las carpetas privadas de otras apps. De algunos formatos (RAR, 7z, tar, gzip y documentos de Office antiguos) solo se comprueban el hash y el nombre; también de los vídeos, fotos, sonidos y fuentes de más de 256 MB. Tener archivos de esos, o de un formato que EgtKorin no conoce, no cambia por sí solo el estado: el escudo puede decir «Protección activa» sin que EgtKorin haya mirado lo que llevan dentro. De los demás archivos de más de 256 MB, EgtKorin mira después lo que llevan dentro, casi siempre con el móvil cargando; hasta entonces su análisis está sin terminar. De los de más de 4 GB solo se comprueban el hash y el nombre, y el hash también puede tardar. Los archivos de más de 256 MB que elijas o compartas tú no se analizan. La vigilancia no mira los archivos con un nombre temporal de descarga (como .crdownload, .part, .partial, .download o .tmp) mientras lo conserven; el análisis completo puede saltárselos si han cambiado en las últimas 24 horas. Ninguno de los dos mira los que están en la papelera de Android.</string>
     <string name="files_pdf_limit">En un PDF, EgtKorin solo busca JavaScript fuera de las partes comprimidas del archivo.</string>
     <string name="files_shown_empty">Si un archivo que acabas de guardar con otra app se ve vacío, reinicia el móvil antes de borrarlo, subirlo o compartirlo: Android puede mostrar vacío un archivo que no lo está, y una app que revisa archivos, como EgtKorin, puede causarlo.</string>
     <string name="files_access_explainer">Para vigilar tus descargas y revisar tus archivos, Android pide el permiso «Acceso a todos los archivos». EgtKorin lo usa solo para leer los archivos; para mover a su cuarentena, por su cuenta, uno que coincida con la lista de malware conocido; para mover a ella un archivo con riesgo cuando tú se lo pides; y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. Puedes restaurar lo que se mueva. Nunca borra un archivo tuyo sin que lo confirmes. Todo ocurre en tu móvil: ningún archivo, nombre ni resultado sale de él. Puedes retirar el permiso cuando quieras en los ajustes de Android. Sin él solo puedes usar «Analizar archivo» y «Compartir con EgtKorin» con los archivos que elijas.</string>
@@ -521,6 +525,11 @@
     <string name="files_detail_not_rematched">Este archivo aún no se ha comparado con la lista de malware conocido instalada</string>
     <string name="files_gap_analyzer">El analizador de archivos no ha respondido en el último análisis</string>
     <string name="files_gap_some_unanalysed">Hay archivos que EgtKorin no ha podido analizar del todo</string>
+    <plurals name="files_gap_large_pending">
+        <item quantity="one">Queda %1$d archivo grande por revisar</item>
+        <item quantity="many">Quedan %1$d archivos grandes por revisar</item>
+        <item quantity="other">Quedan %1$d archivos grandes por revisar</item>
+    </plurals>
     <string name="files_gap_weekly_overdue">No consta que un análisis completo de archivos haya terminado en los últimos 8 días</string>
     <string name="files_gap_periodic_overdue">No consta la revisión de Descargas en los últimos 45 minutos</string>
     <string name="files_gap_notifications_off">Los avisos de archivos están desactivados: no se avisaría de un riesgo encontrado en un archivo</string>

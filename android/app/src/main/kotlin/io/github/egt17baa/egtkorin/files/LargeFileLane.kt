@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import io.github.egt17baa.egtkorin.data.EntryHashes
+import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileScanDao
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/**
+ * Reads inside the files over 256 MiB that wait for it ([FileLimits.waits]), in pages, while [mayRun] says that the
+ * phone can take it ([LargeFilePower]): one file at a time, the one begun first, from the page where it was.
+ *
+ * - **Never in the way.** A page lasts about 3 s and is asked for with no lock of [queue] held; what it says is written
+ *   in the queue's turn ([FileScanQueue.largeTurn]), after whatever waits for it, and then the analyzer is let go. So a
+ *   new file, or a QR, waits for one page at most; one huge entry may make that page longer.
+ * - **Nothing is lost.** Each page's findings, entry hashes and the next cursor are stored together. The time of a page
+ *   is counted before it is asked for, so a phone that is switched off half way has counted it too.
+ * - **It ends.** 15 minutes a file; a page whose analyzer dies twice, a file that cannot be hashed in 10 minutes, or
+ *   any page that says it cannot go on, leave it partial with that reason, and it waits no more. Only the last page,
+ *   with no reason against it in any, makes it complete ([LargeFileRules.joined]).
+ */
+@Suppress("TooManyFunctions", "LongParameterList") // Its steps, each named; its collaborators and two clocks.
+class LargeFileLane(
+    private val queue: FileScanQueue,
+    private val engine: FileScanEngine,
+    private val results: FileScanDao,
+    private val rows: FileRows,
+    private val mayRun: () -> Boolean,
+    private val hashesListAt: () -> Long?,
+    /** Null: not known, and then nothing is read. */
+    private val analyzerVersion: () -> Int?,
+    private val clock: () -> Long,
+    /** A clock that only goes forward. */
+    private val elapsedMs: () -> Long,
+) {
+    private val one = Mutex()
+
+    private enum class Step { ON, PASS, STOP }
+
+    /** Whether a file waits for the lane. */
+    suspend fun waits(): Boolean = rows.halfRead().isNotEmpty()
+
+    /** Reads what it can in [runMs], and stops between two pages. Nothing if it is running already. */
+    suspend fun run(runMs: Long = RUN_MS) {
+        if (!one.tryLock()) return
+        try {
+            work(elapsedMs() + runMs)
+        } finally {
+            one.unlock()
+        }
+    }
+
+    private suspend fun work(until: Long) {
+        val passed = HashSet<String>()
+        while (elapsedMs() < until && mayRun()) {
+            currentCoroutineContext().ensureActive()
+            val path = rows.halfRead().firstOrNull { it !in passed } ?: return
+            when (step(path)) {
+                Step.ON -> Unit
+                Step.PASS -> passed += path
+                Step.STOP -> return
+            }
+        }
+    }
+
+    /** One step of the file at [path]: its hash, a page, or its end. */
+    @Suppress("ReturnCount") // One exit per reason to do nothing.
+    private suspend fun step(path: String): Step {
+        // Behind whatever the queue is doing.
+        val at = queue.largeTurn { At(results.get(path), rows.progressOf(path)) } ?: return Step.STOP
+        val row = at.row?.takeIf(FileLimits::waits) ?: return Step.PASS
+        val place = at.place ?: return Step.PASS
+        val version = analyzerVersion() ?: return Step.STOP
+        if (place.analyzerVersion != version) {
+            queue.largeTurn { again(path) }
+            return Step.PASS
+        }
+        val ended = endOf(row, place)
+        if (ended != null) return end(row, place, ended)
+        val file = openOrNull(path) ?: return Step.PASS
+        return file.use { if (row.sha256 == null) hash(it, place) else page(it, row, place) }
+    }
+
+    private class At(
+        val row: FileScanResultEntity?,
+        val place: LargeFileProgressEntity?,
+    )
+
+    /** Why nothing more of the file at [place] is to be read; null: it goes on. */
+    private fun endOf(
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+    ): String? =
+        when {
+            row.sha256 == null -> TOO_LARGE.takeIf { place.deaths >= LargeFileRules.HASH_STARTS }
+            place.deaths >= LargeFileRules.DEATHS -> ANALYZER_DIED
+            place.spentMs >= LargeFileRules.FILE_BUDGET_MS -> TIME_LIMIT
+            else -> null
+        }
+
+    /**
+     * The hash of a file of over 4 GiB, which once begun runs to its end (10 minutes at most): each start is counted
+     * first. Then the queue goes on with it as with any other file.
+     */
+    private suspend fun hash(
+        file: OpenedFile,
+        place: LargeFileProgressEntity,
+    ): Step =
+        withContext(NonCancellable) {
+            val begun = place.copy(deaths = place.deaths + 1)
+            if (!rows.setProgress(place, begun)) return@withContext Step.PASS
+            val hash = engine.hashLarge(file)
+            when {
+                hash.sha256 != null -> {
+                    queue.largeTurn { if (isAt(begun)) hashed(place.path, file, hash) }
+                    Step.PASS
+                }
+
+                hash.hashIssue == TIME_LIMIT -> {
+                    val row = results.get(place.path) ?: return@withContext Step.PASS
+                    end(row, begun, TOO_LARGE)
+                }
+
+                hash.hashIssue == FileScanRules.NOT_READ && begun.deaths >= LargeFileRules.HASH_STARTS -> {
+                    val row = results.get(place.path) ?: return@withContext Step.PASS
+                    end(row, begun, FileScanRules.NOT_READ)
+                }
+
+                hash.hashIssue == FileScanRules.NOT_READ -> {
+                    Step.PASS
+                }
+
+                // The engine, and not the file: this start does not count.
+                else -> {
+                    rows.setProgress(begun, place)
+                    Step.STOP
+                }
+            }
+        }
+
+    @Suppress("ReturnCount") // One exit per way a page ends.
+    private suspend fun page(
+        file: OpenedFile,
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+    ): Step {
+        val left = LargeFileRules.FILE_BUDGET_MS - place.spentMs
+        val begun = place.copy(spentMs = place.spentMs + minOf(LargeFileRules.CHARGED_MS, left))
+        if (!rows.setProgress(place, begun)) return Step.PASS
+        // Read first: a list that comes meanwhile leaves the page stamped with the older one.
+        val listAt = hashesListAt()
+        val start = elapsedMs()
+
+        fun spent() = place.copy(spentMs = place.spentMs + (elapsedMs() - start).coerceIn(0, left))
+        val page =
+            try {
+                engine.page(file, hashOf(row), place.cursor, LargeFileRules.PAGE_MS, left)
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { rows.setProgress(begun, spent()) }
+                throw e
+            }
+        val now = spent()
+        if (!rows.setProgress(begun, now)) return Step.PASS
+        return when (val failure = page.scan.analyzerFailure) {
+            null -> if (page.changed) Step.STOP else joined(file, now, page, listAt)
+            ANALYZER_DIED -> died(row, now)
+            ANALYZER_TIMEOUT, INVALID_REPLY -> end(row, now, failure)
+            else -> Step.STOP
+        }
+    }
+
+    /** The next window tries the same page again, once. */
+    private suspend fun died(
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+    ): Step {
+        val dead = place.copy(deaths = place.deaths + 1)
+        if (rows.setProgress(place, dead) && dead.deaths >= LargeFileRules.DEATHS) end(row, dead, ANALYZER_DIED)
+        return Step.STOP
+    }
+
+    /** What [page] says joins the row of now, with the next cursor; all in one write. */
+    private suspend fun joined(
+        file: OpenedFile,
+        place: LargeFileProgressEntity,
+        page: FilePage,
+        listAt: Long?,
+    ): Step =
+        queue.largeTurn {
+            val row = results.get(place.path)?.takeIf { isAt(place) } ?: return@largeTurn Step.PASS
+            val next = page.next
+            val all = LargeFileRules.joined(row, page.scan, next, place.cursor.isEmpty(), listAt)
+            val grown = if (next == null) all.copy(scannedAtMs = clock()) else all
+            val entries =
+                kept(row) +
+                    page.scan.analysis
+                        ?.entries
+                        .orEmpty()
+                        .map { it.second }
+            if (grown.verdict == FileVerdict.KNOWN_MALWARE) {
+                known(file, grown, entries.toList())
+            } else {
+                val after =
+                    next?.let { place.copy(cursor = it, pages = place.pages + 1, deaths = 0, killed = false) }
+                store(grown, entries, after)
+            }
+            Step.ON
+        } ?: Step.STOP
+
+    /** The file waits no more, for [issue]; what was found in it stays. */
+    private suspend fun end(
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+        issue: String,
+    ): Step =
+        queue.largeTurn {
+            val now = results.get(row.path)?.takeIf { isAt(place) } ?: return@largeTurn Step.PASS
+            store(LargeFileRules.ended(now, issue).copy(scannedAtMs = clock()), kept(now), null)
+            Step.ON
+        } ?: Step.STOP
+
+    /** Nobody wrote the row meanwhile. */
+    private suspend fun isAt(place: LargeFileProgressEntity): Boolean = rows.progressOf(place.path) == place
+
+    private suspend fun kept(row: FileScanResultEntity): Set<String> =
+        row.sha256
+            ?.let { rows.entriesOf(row.path, it) }
+            .orEmpty()
+            .mapTo(LinkedHashSet(), EntryHashes::hex)
+
+    /** The hash that the row has, which was compared when it was read. */
+    private fun hashOf(row: FileScanResultEntity) =
+        FileHash(
+            hashesLoaded = true,
+            sha256 = row.sha256,
+            size = row.size,
+            hashIssue = null,
+            known = false,
+            nameFlags = 0,
+            nameRuleRan = true,
+        )
+
+    private suspend fun openOrNull(path: String): OpenedFile? =
+        try {
+            engine.open(FileSource.Path(File(path)))
+        } catch (e: IOException) {
+            safeLog("large files: a file could not be opened", e)
+            null
+        } catch (e: SecurityException) {
+            safeLog("large files: a file could not be opened", e)
+            null
+        }
+
+    private companion object {
+        /** Android stops a work after 10 minutes. */
+        const val RUN_MS = 9 * 60_000L
+        const val ANALYZER_DIED = "analyzer_died"
+        const val ANALYZER_TIMEOUT = "analyzer_timeout"
+        const val INVALID_REPLY = "invalid_reply"
+        const val TIME_LIMIT = "time_limit"
+        const val TOO_LARGE = "too_large"
+    }
+}

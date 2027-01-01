@@ -217,6 +217,27 @@ class FileScanWorkerTest {
         assertTrue("never in the foreground", FileWorkerDouble.foregrounds.isEmpty())
     }
 
+    /** The large files: with the phone charging and idle; charging alone is asked for apart, and decided later. */
+    @Test
+    fun the_large_files_wait_for_the_charger() {
+        FileScanScheduler.enableLarge(context)
+        val works = listOf(FileScanScheduler.LARGE_WORK to true, FileScanScheduler.LARGE_CHARGING_WORK to false)
+        for ((name, idle) in works) {
+            val info = work.getWorkInfosForUniqueWork(name).get().single()
+            assertTrue(name, info.constraints.requiresCharging())
+            assertEquals(name, idle, info.constraints.requiresDeviceIdle())
+            assertEquals(name, WorkInfo.State.ENQUEUED, info.state)
+        }
+        FileScanScheduler.disable(context)
+        for ((name, _) in works) {
+            val infos = work.getWorkInfosForUniqueWork(name).get()
+            assertTrue(name, infos.all { it.state == WorkInfo.State.CANCELLED })
+        }
+        assertEquals(WorkInfo.State.SUCCEEDED, runWorker(FileScanMode.LARGE.name))
+        assertEquals(WorkInfo.State.SUCCEEDED, runWorker(FileScanMode.LARGE_CHARGING.name))
+        assertTrue("never in the foreground", FileWorkerDouble.foregrounds.isEmpty())
+    }
+
     @Test
     fun weekly_without_findings_posts_nothing() {
         FileWorkerDouble.steps = listOf(1, 2, 3)

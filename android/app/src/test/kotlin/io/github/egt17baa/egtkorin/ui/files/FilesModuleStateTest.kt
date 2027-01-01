@@ -311,6 +311,37 @@ class FilesModuleStateTest {
         }
 
     /**
+     * A large file that waits for its turn holds the module with a line of its own, which counts them; once it ended in
+     * part it is counted with the others, and a video only hashed holds nothing.
+     */
+    @Test
+    fun large_files_that_wait_are_counted_apart() =
+        runTest {
+            val seen = follow()
+            val part = storedRow("/s/a.zip", status = FileStatus.PARTIAL)
+            val waits = part.copy(issues = listOf("large_waiting", "entry_size"))
+            val huge = part.copy(path = "/s/b.iso", sha256 = null, issues = listOf("large_not_compared"))
+            val risk = waits.copy(path = "/s/c.zip", verdict = FileVerdict.RISK)
+            val known = waits.copy(path = "/s/d.zip", verdict = FileVerdict.KNOWN_MALWARE)
+            rows.value = listOf(waits, huge, risk, known)
+            runCurrent()
+            assertEquals(3, seen.last().largePending)
+            assertEquals(0, seen.last().partialFailures)
+            assertEquals(FilesGap.LARGE_PENDING, seen.last().gap)
+            assertFalse(seen.last().protects)
+
+            rows.value = listOf(waits, part.copy(path = "/s/e", issues = listOf("total")))
+            runCurrent()
+            assertEquals(1, seen.last().largePending)
+            assertEquals(FilesGap.SOME_UNANALYSED, seen.last().gap)
+
+            rows.value = listOf(part.copy(issues = listOf("large_media_hash_only")))
+            runCurrent()
+            assertNull(seen.last().gap)
+            assertEquals(1, seen.last().partial)
+        }
+
+    /**
      * Rule A: a file read empty (`read_empty` alone, a declared limit) is listed and counted as
      * «Análisis parcial», never in «Sin coincidencias», backs no positive, and does not hold the module; mixed with a
      * failure it holds it.

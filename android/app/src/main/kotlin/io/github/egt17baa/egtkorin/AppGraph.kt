@@ -61,6 +61,7 @@ import io.github.egt17baa.egtkorin.files.CheckStampStore
 import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.DataStoreCheckStamps
 import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
+import io.github.egt17baa.egtkorin.files.DataStoreIdleWindows
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
 import io.github.egt17baa.egtkorin.files.FileIdentities
@@ -80,6 +81,9 @@ import io.github.egt17baa.egtkorin.files.FullScanRoots
 import io.github.egt17baa.egtkorin.files.FullScanRunner
 import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.InotifyProbe
+import io.github.egt17baa.egtkorin.files.LargeFileLane
+import io.github.egt17baa.egtkorin.files.LargeFilePower
+import io.github.egt17baa.egtkorin.files.LargeFileTurns
 import io.github.egt17baa.egtkorin.files.MediaStoreLook
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.NoticeKind
@@ -165,7 +169,7 @@ import io.github.egt17baa.egtkorin.lists.hashSources as installedHashSources
  * [EgtKorinApplication]: DataStore allows a single active store per file and process.
  * The database and the settings store are created on first use, off the startup path.
  */
-@Suppress("TooManyFunctions") // The graph is the process's one entry point: each public function is one wired action.
+@Suppress("TooManyFunctions", "LargeClass") // The process's one entry point: each public function is a wired action.
 class AppGraph(
     context: Context,
     /** The engine; only a test gives another one. */
@@ -608,6 +612,7 @@ class AppGraph(
                     override fun enable() {
                         FileScanScheduler.enablePeriodic(appContext)
                         FileScanScheduler.enableWeekly(appContext)
+                        FileScanScheduler.enableLarge(appContext)
                     }
 
                     override fun disable() = FileScanScheduler.disable(appContext)
@@ -768,6 +773,37 @@ class AppGraph(
 
     /** The full pass brought forward (`files-catch-up`). */
     suspend fun catchUpFileScan(): Boolean = catchUp.run()
+
+    /** The files over 256 MiB that wait to be read inside, when the phone can take it. */
+    private val largeFileTurns: LargeFileTurns by lazy {
+        LargeFileTurns(
+            lane =
+                LargeFileLane(
+                    queue = fileQueue,
+                    engine = fileScanEngine,
+                    results = db.fileScans(),
+                    rows = FileRows.of(db.fileEntryHashes()),
+                    mayRun = LargeFilePower(appContext)::allows,
+                    hashesListAt = ::hashesListAt,
+                    analyzerVersion = ::analyzerVersionOrNull,
+                    clock = fileClock,
+                    elapsedMs = SystemClock::elapsedRealtime,
+                ),
+            windows =
+                DataStoreIdleWindows(
+                    scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                        appContext.preferencesDataStoreFile(LARGE_FILES_FILE)
+                    },
+                ),
+            clock = fileClock,
+        )
+    }
+
+    /** A run of `files-large` ([idle]) or `files-large-charging`: always finished, the next one goes on. */
+    suspend fun largeFiles(idle: Boolean): Boolean {
+        if (filesOn()) largeFileTurns.run(idle)
+        return true
+    }
 
     private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
 
@@ -1126,6 +1162,7 @@ class AppGraph(
         const val SCAN_CURSOR_FILE = "app_scan"
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
         const val CHECK_STAMPS_FILE = "file_checks"
+        const val LARGE_FILES_FILE = "file_large"
         const val CLOCK_TICK_MS = 60_000L
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"

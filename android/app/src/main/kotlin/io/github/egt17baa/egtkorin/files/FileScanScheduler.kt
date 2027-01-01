@@ -18,9 +18,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Schedules [FileScanWorker] (spec Plan 5b §5.4, §5.5). Only the [WatchCoordinator] (through `AppGraph`) calls
- * [enablePeriodic], [enableWeekly] and [disable]: while the file module is on with access, `files-periodic` runs every
- * 15 minutes (Android's minimum, as `apps-periodic`) without constraints, whoever watches in real time (the safety
- * net), and `files-weekly` once a week, only while charging and idle. «Análisis completo» is [scanNow]; [cancelFull]
+ * [enablePeriodic], [enableWeekly], [enableLarge] and [disable]: while the file module is on with access,
+ * `files-periodic` runs every 15 minutes (Android's minimum, as `apps-periodic`) without constraints, whoever watches
+ * in real time (the safety net), and `files-weekly` once a week, only while charging and idle. «Análisis completo» is [scanNow]; [cancelFull]
  * cancels it.
  */
 @Suppress("TooManyFunctions") // One function per work and per way it changes, by name.
@@ -29,6 +29,9 @@ object FileScanScheduler {
     const val WEEKLY_WORK = "files-weekly"
     const val FULL_WORK = "files-full"
     const val CATCH_UP_WORK = "files-catch-up"
+    const val LARGE_WORK = "files-large"
+    const val LARGE_CHARGING_WORK = "files-large-charging"
+    private const val HOUR_MINUTES = 60L
     private const val PERIOD_MINUTES = 15L
     private const val WEEK_DAYS = 7L
 
@@ -76,13 +79,44 @@ object FileScanScheduler {
     }
 
     /**
-     * Both periodic works enqueued again with a new schedule ([ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE], audit
+     * The large files that wait to be read inside: `files-large`, every 15 minutes while charging and idle, and
+     * `files-large-charging`, every hour while charging, which only acts after three days without an idle window
+     * ([LargeFileTurns]). Android stops either when its conditions end; the file goes on from its page.
+     */
+    fun enableLarge(context: Context) = enqueueLarge(context, ExistingPeriodicWorkPolicy.KEEP)
+
+    private fun enqueueLarge(
+        context: Context,
+        policy: ExistingPeriodicWorkPolicy,
+    ) {
+        fun every(
+            minutes: Long,
+            mode: FileScanMode,
+            idle: Boolean,
+        ) = PeriodicWorkRequestBuilder<FileScanWorker>(minutes, TimeUnit.MINUTES)
+            .setConstraints(
+                Constraints
+                    .Builder()
+                    .setRequiresCharging(true)
+                    .setRequiresDeviceIdle(idle)
+                    .build(),
+            ).setInputData(input(mode))
+            .build()
+        val work = WorkManager.getInstance(context)
+        work.enqueueUniquePeriodicWork(LARGE_WORK, policy, every(PERIOD_MINUTES, FileScanMode.LARGE, idle = true))
+        val charging = every(HOUR_MINUTES, FileScanMode.LARGE_CHARGING, idle = false)
+        work.enqueueUniquePeriodicWork(LARGE_CHARGING_WORK, policy, charging)
+    }
+
+    /**
+     * The periodic works enqueued again with a new schedule ([ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE], audit
      * K-1): after the clock was set back, a schedule computed from the old wall clock may lie a year ahead. A weekly
      * pass that was running goes on from its cursor.
      */
     fun reschedule(context: Context) {
         enqueuePeriodic(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
         enqueueWeekly(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
+        enqueueLarge(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
     }
 
     /**
@@ -126,7 +160,8 @@ object FileScanScheduler {
     /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
     fun disable(context: Context) {
         val work = WorkManager.getInstance(context)
-        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK).forEach(work::cancelUniqueWork)
+        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK, LARGE_WORK, LARGE_CHARGING_WORK)
+            .forEach(work::cancelUniqueWork)
     }
 
     private fun input(mode: FileScanMode) = workDataOf(FileScanWorker.KEY_MODE to mode.name)

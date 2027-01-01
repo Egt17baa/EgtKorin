@@ -3125,8 +3125,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   y al final pide `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. Un error de
   `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. Si el documento
   pasa de 256 MiB, si no da los bytes que declaró su proveedor o si el proveedor falla, la copia falla y el archivo ni
-  se hashea ni se analiza: «No se pudo analizar» (`unreadable`). Solo un archivo del almacenamiento de más de 256 MiB,
-  que la app abre ella misma por su ruta, tiene hash sin análisis (`structure_too_large`). **Sin tamaño declarado (CRY-021, Tarea 29):** un
+  se hashea ni se analiza: «No se pudo analizar» (`unreadable`). Un archivo del almacenamiento de más de 256 MiB, que
+  la app abre ella misma por su ruta, se hashea entero y espera su turno para leerse por páginas («Archivos grandes»,
+  más abajo). **Sin tamaño declarado (CRY-021, Tarea 29):** un
   proveedor que entrega una tubería no fiable (sin `createReliablePipe`), no declara su tamaño
   (`OpenableColumns.SIZE`) y se corta antes de tiempo no se puede distinguir de un archivo completo. Por eso
   `ProviderGate.stage` solo da la copia por entera con un tamaño declarado (y entonces el corte se detecta y se
@@ -3457,8 +3458,26 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     bajo una carpeta excluida ni una escrita después de empezar el olvido.
   - **Semanal:** `files-weekly` (`FileScanScheduler.enableWeekly`, cada 7 días, `setRequiresCharging(true)` y
     `setRequiresDeviceIdle(true)`, política `KEEP`), en cola con `files-periodic` mientras el módulo esté encendido con
-    acceso; `disable` cancela los tres trabajos. Nunca en primer plano y sin notificación propia: solo avisa la cola
+    acceso; `disable` cancela todos los trabajos. Nunca en primer plano y sin notificación propia: solo avisa la cola
     de lo que encuentra. «Pantalla apagada» es para Android «dispositivo inactivo», y es Android quien decide cuándo.
+  - **Archivos grandes** (más de 256 MiB; `LargeFileLane`, `LargeFileTurns`, `LargeFilePower`): al verlos, la cola los
+    hashea enteros, los compara y les da un vistazo de 3 s como mucho. Un vídeo, una foto, un sonido, una fuente o un
+    formato que nunca se abre acaba ahí. Lo demás espera (`large_waiting`, «Análisis parcial» con su propia frase) y
+    retiene el módulo, contado aparte («Quedan … archivos grandes por revisar»). De más de 4 GiB no se hashea nada al
+    verlos (`large_not_compared`): el hash lo calcula el carril, en 10 minutos como mucho y tres comienzos.
+    - **Cuándo:** `files-large` (cada 15 min, cargando e inactivo) y `files-large-charging` (cada hora, solo cargando),
+      que no hace nada mientras se haya visto el móvil inactivo y cargando en los últimos tres días (DataStore
+      `file_large`; los días cuentan desde que hay un archivo esperando). Antes de cada página se mira que siga
+      enchufado, sin ahorro de batería y sin calor moderado (`THERMAL_STATUS_MODERATE`); si no se sabe, no se lee.
+    - **Cómo:** un archivo cada vez, primero el que ya va empezado, en páginas de unos 3 s. La página se pide sin
+      retener la cola y al acabar se suelta el analizador: un archivo nuevo o un QR espera como mucho una página. Una
+      sola entrada enorme puede alargarla. Hallazgos, hashes de las entradas y cursor se guardan juntos, así que una
+      muerte del proceso sigue donde iba; una versión nueva del analizador empieza de nuevo.
+    - **Cómo acaba:** completo solo con la última página y sin ningún motivo en ninguna. Parcial con su motivo a los 15
+      minutos por archivo (`time_limit`; el tiempo de una página se apunta antes de pedirla), con dos muertes del
+      analizador en la misma página (`analyzer_died`), con una página que no contesta o contesta mal, o con un hash de
+      más de 4 GiB que no acaba (`too_large`). Un hash ya empezado no se puede cortar: al desenchufar puede seguir
+      hasta 10 minutos.
   - **Manual:** `files-full` (`graph.scanFilesNow()`, `KEEP`; `graph.cancelFullFileScan()`), modo `MANUAL`, con
     `setForeground` (`specialUse`, el `SystemForegroundService` de WorkManager, cuyo subtipo pasa a «On-device scan of
     installed apps and stored files against a known-malware hash list»): id `0x230000`, canal `file_full_scan`
@@ -3617,7 +3636,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     «Análisis parcial» y deja la protección de archivos «parcial» mientras esté. Aceptado por el titular el 2026-12-19
     («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta:
     Plan 6, con el límite 19, antes del PR de V1; solo se perdonarán los formatos que EgtKorin nunca abre, no un
-    contenedor inflado por encima del tope.
+    contenedor inflado por encima del tope. **Cambiado en el Plan 6:** la estructura se lee por páginas con el móvil
+    cargando («Archivos grandes», más arriba) y la protección queda «parcial» solo hasta que se lee entera; los vídeos,
+    fotos, sonidos y fuentes se comparan por su hash y no la dejan «parcial».
 
 **Línea M-2 de la clase C** (auditoría «no hacer daño» M-2, DNH-M2; sin número propio): al volver a abrir un archivo
 que ya tenía apuntado, EgtKorin puede mirarlo en mal momento, con el riesgo del límite 2. Aceptada por el titular el

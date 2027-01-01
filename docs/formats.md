@@ -3916,6 +3916,9 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
 | `size_unconfirmed` | cola de la app (Tarea 29, CRY-021) | Un archivo elegido o compartido sin tamaño declarado llegó por un descriptor que no es un archivo normal (una tubería): nada confirma que la copia sea el archivo entero. Una coincidencia de hash sigue valiendo. |
 | `read_empty` | cola de la app | La lectura del archivo dio 0 bytes. A través del montaje EgtKorin no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, así que una lectura vacía nunca es «Sin coincidencias»: es una fila incompleta con este código, un límite declarado como `hash_only_format` (no retiene el módulo, no avisa) que además no respalda ningún positivo. Sola en una fila se muestra como «Leído vacío», contada aparte y la última, nunca entre los fallos ni como «Análisis parcial»; junto a otro código de fallo, la fila es ese fallo. Lo añade `FileVerdicts.decide` para todo el que decide (la cola y un archivo elegido o compartido). |
+| `large_waiting` | cola de la app | Un archivo de más de 256 MiB cuyo hash entero ya se ha comparado y que espera su turno para leerse por páginas (o para la siguiente). No dice que el análisis se cortara: sigue después. Retiene el módulo, contado aparte de los fallos. |
+| `large_not_compared` | cola de la app | Un archivo de más de 4 GiB que espera su turno incluso para calcular su hash: aún no se ha comparado con nada. Retiene el módulo como `large_waiting`. |
+| `large_media_hash_only` | cola de la app | `hash_only_format` de una foto, un vídeo, un sonido o una fuente de más de 256 MiB: el mismo límite declarado, con su propio texto. |
 
 #### Códigos de hallazgos
 

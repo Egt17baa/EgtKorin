@@ -87,6 +87,7 @@ fun FileDetailScreen(
     }
 }
 
+@Suppress("LongMethod") // The sheet, from its verdict down.
 @Composable
 private fun Details(
     row: FileScanResultEntity,
@@ -130,6 +131,7 @@ private fun Details(
                 Text(shown, color = text, style = body)
             }
         }
+        FileTexts.waitingNotes(row, state.hashListAt).forEach { Text(stringResource(it), color = text, style = body) }
         state.wholenessText?.let { Text(stringResource(it), color = text, style = body) }
         ListedFile
             .note(
@@ -150,11 +152,12 @@ private fun Details(
         Section(stringResource(R.string.files_detail_reasons), reasons, notes.map { stringResource(it) })
     }
     ApkSections(level, apkReasons, row.apkTrackers, state.trackers)
-    if (row.issues.isNotEmpty() && !readEmpty) {
+    val notSeen = FileTexts.notSeen(row.issues)
+    if (notSeen.isNotEmpty() && !readEmpty) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
-        val hashOnly = FileTexts.hashOnly(row.issues)
+        val hashOnly = FileTexts.hashOnly(notSeen)
         val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })
-        val others = row.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
+        val others = notSeen.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
         Section(stringResource(R.string.files_detail_not_seen), note + others)
     }
 }

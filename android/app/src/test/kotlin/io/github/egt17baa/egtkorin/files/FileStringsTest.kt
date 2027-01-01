@@ -5,11 +5,13 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.ui.files.FileTexts
+import io.github.egt17baa.egtkorin.ui.files.storedRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -115,7 +117,7 @@ class FileStringsTest {
     fun every_finding_issue_and_move_failure_has_a_text() {
         val expected =
             AnalyzerCodes.FINDINGS.map { "files_finding_$it" } +
-                AnalyzerCodes.ISSUES.map { "files_issue_$it" } +
+                AnalyzerCodes.ISSUES.map { NAMED_APART[it] ?: "files_issue_$it" } +
                 MoveFailure.entries.map { moveFailureText(it) } +
                 "files_reason_apk_no_store"
         for (dir in languages) {
@@ -355,6 +357,88 @@ class FileStringsTest {
         )
     }
 
+    /** Word for word: what a large file waits for, and how it ends. */
+    @Test
+    fun the_texts_of_the_large_files_are_these() {
+        val spanish = all("values-es")
+        val english = all("values")
+        val said =
+            mapOf(
+                "files_large_waiting" to
+                    (
+                        "Es un archivo grande. Su hash ya se ha comparado con la lista de malware conocido. " +
+                            "Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando el móvil esté " +
+                            "cargando, mejor si no lo usas." to
+                            "This is a large file. Its hash has already been compared with the known-malware " +
+                            "list. What is inside has not been examined yet: EgtKorin will try when the phone is " +
+                            "charging, ideally while you are not using it."
+                    ),
+                "files_large_waiting_no_list" to
+                    (
+                        "Es un archivo grande. Falta mirar lo que lleva dentro: EgtKorin lo intentará cuando " +
+                            "el móvil esté cargando, mejor si no lo usas." to
+                            "This is a large file. What is inside has not been examined yet: EgtKorin will try " +
+                            "when the phone is charging, ideally while you are not using it."
+                    ),
+                "files_large_not_compared_yet" to
+                    (
+                        "Este archivo supera los 4 GiB y todavía no se ha comparado con la lista de malware " +
+                            "conocido. EgtKorin lo intentará cuando el móvil esté cargando, mejor si no lo usas." to
+                            "This file is over 4 GiB and has not been compared with the known-malware list yet. " +
+                            "EgtKorin will try when the phone is charging, ideally while you are not using it."
+                    ),
+                "files_large_media_hash_only" to
+                    (
+                        "EgtKorin ha reconocido este archivo como vídeo, foto, sonido o fuente. Con este " +
+                            "tamaño solo compara su hash: no mira lo que lleva dentro." to
+                            "EgtKorin recognised this file as video, a photo, sound or a font. At this size it " +
+                            "only compares its hash: it does not look at what is inside."
+                    ),
+                "files_issue_total" to
+                    (
+                        "Su contenido descomprimido supera el límite de EgtKorin; la revisión se ha detenido" to
+                            "Its unpacked content exceeds EgtKorin's limit; the examination stopped"
+                    ),
+                "files_issue_too_large" to
+                    (
+                        "El archivo es muy grande y no ha dado tiempo a calcular su hash; no se ha comparado " +
+                            "con ninguna lista" to
+                            "The file is very large and there was not enough time to calculate its hash; it was " +
+                            "not compared with any list"
+                    ),
+            )
+        for ((key, texts) in said) {
+            assertEquals("values-es/$key", texts.first, spanish[key])
+            assertEquals("values/$key", texts.second, english[key])
+        }
+        assertEquals("Queda %1\$d archivo grande por revisar", spanish["files_gap_large_pending#one"])
+        assertEquals("Quedan %1\$d archivos grandes por revisar", spanish["files_gap_large_pending#many"])
+        assertEquals("Quedan %1\$d archivos grandes por revisar", spanish["files_gap_large_pending#other"])
+        assertEquals("%1\$d large file is still to be examined", english["files_gap_large_pending#one"])
+        assertEquals("%1\$d large files are still to be examined", english["files_gap_large_pending#other"])
+    }
+
+    /** Only a file compared with the list of now says so; one known as malware waits for nothing. */
+    @Test
+    fun what_a_large_file_waits_for_is_said_apart_from_what_was_not_seen() {
+        val row = storedRow("/s/a.zip", status = FileStatus.PARTIAL).copy(issues = listOf("large_waiting", "depth"))
+        val at = checkNotNull(row.hashesListAtUnix)
+
+        fun notes(
+            row: FileScanResultEntity,
+            listAt: Long? = at,
+        ) = FileTexts.waitingNotes(row, listAt)
+        assertEquals(listOf(R.string.files_large_waiting), notes(row))
+        val withoutList = listOf(R.string.files_detail_no_hash_list, R.string.files_large_waiting_no_list)
+        assertEquals(withoutList, notes(row, listAt = null))
+        assertEquals(listOf(R.string.files_large_waiting_no_list), notes(row, listAt = at + 1))
+        val huge = row.copy(sha256 = null, issues = listOf("large_not_compared"))
+        assertEquals(listOf(R.string.files_large_not_compared_yet), notes(huge))
+        assertEquals(emptyList<Int>(), notes(row.copy(verdict = FileVerdict.KNOWN_MALWARE)))
+        assertEquals(emptyList<Int>(), notes(row.copy(issues = listOf("depth"))))
+        assertEquals(listOf("depth"), FileTexts.notSeen(row.issues))
+    }
+
     /** Word for word: what an access is asked for and what there is without it, and one file spoken of as one. */
     @Test
     fun the_reviewed_texts_are_these() {
@@ -414,6 +498,7 @@ class FileStringsTest {
         )
     }
 
+    @Suppress("LongMethod") // One list of names.
     @Test
     fun every_s23_text_exists() {
         val names =
@@ -445,6 +530,11 @@ class FileStringsTest {
                 "files_verdict_partial",
                 "files_verdict_unscanned",
                 "files_hash_only_format",
+                "files_large_waiting",
+                "files_large_waiting_no_list",
+                "files_large_not_compared_yet",
+                "files_large_media_hash_only",
+                "files_issue_too_large",
                 "files_alert_moved_title",
                 "files_alert_not_moved_title",
                 "files_alert_risk_summary",
@@ -475,6 +565,7 @@ class FileStringsTest {
     }
 
     /** Legal opinion 2026-12-11, §4: the sentence and the verdict are fixed, in both languages. */
+    @Suppress("LongMethod") // Fixed texts, one after another.
     @Test
     fun verdict_sentence_and_limits_are_the_opinions_text() {
         val english = all("values")
@@ -516,8 +607,14 @@ class FileStringsTest {
         val limit = spanish.getValue("files_honest_limit")
         assertTrue("Un archivo nuevo puede ser peligroso aunque aquí no aparezca." in limit)
         // What only the hash and the name are looked at for, and what is not analysed at all.
-        assertTrue("los archivos de más de 256 MB solo se comprueban el hash y el nombre" in limit)
-        assertTrue("de los de más de 4 GB, solo el nombre" in limit)
+        assertTrue("también de los vídeos, fotos, sonidos y fuentes de más de 256 MB." in limit)
+        assertTrue("casi siempre con el móvil cargando; hasta entonces su análisis está sin terminar." in limit)
+        assertTrue("De los de más de 4 GB solo se comprueban el hash y el nombre, y el hash también" in limit)
+        assertTrue(
+            "almost always while the phone is charging; until then their analysis is not finished. For files larger " +
+                "than 4 GB, only the hash and the name are checked, and the hash may also take a while." in
+                english.getValue("files_honest_limit"),
+        )
         assertTrue("Los archivos de más de 256 MB que elijas o compartas tú no se analizan." in limit)
         // What the queue skips by its name (`FileScanRules.temporary`), but not what the person chooses.
         for (text in listOf(limit, english.getValue("files_honest_limit"))) {
@@ -679,8 +776,19 @@ class FileStringsTest {
                     ),
             )
 
+        /** The codes of the large files whose text is not named after them: it is not one of what could not be seen. */
+        val NAMED_APART =
+            mapOf(
+                "large_waiting" to "files_large_waiting",
+                "large_not_compared" to "files_large_not_compared_yet",
+                "large_media_hash_only" to "files_large_media_hash_only",
+            )
+
         val MAY_SAY_MALWARE =
             setOf(
+                // They name the list that a large file was compared with, or not yet; never the file.
+                "files_large_waiting",
+                "files_large_not_compared_yet",
                 "files_verdict_known_match",
                 "files_known_match_sentence",
                 "files_known_match_sentence_no_sources",

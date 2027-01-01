@@ -36,9 +36,12 @@ class FakeFileRows(
 
     override suspend fun progressOf(path: String) = places[path]?.takeIf { path in results.rows.value }
 
-    override suspend fun setProgress(progress: LargeFileProgressEntity): Boolean {
-        if (progress.path !in results.rows.value) return false
-        places[progress.path] = progress
+    override suspend fun setProgress(
+        was: LargeFileProgressEntity,
+        now: LargeFileProgressEntity,
+    ): Boolean {
+        if (progressOf(was.path) != was) return false
+        places[now.path] = now
         return true
     }
 

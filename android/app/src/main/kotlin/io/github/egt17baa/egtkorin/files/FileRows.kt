@@ -33,8 +33,11 @@ interface FileRows {
     /** Where the large file [path] is; null: it waits for no page. */
     suspend fun progressOf(path: String): LargeFileProgressEntity? = null
 
-    /** Writes only where a large file is; false: its row is gone. */
-    suspend fun setProgress(progress: LargeFileProgressEntity): Boolean = false
+    /** Writes only where a large file is [now]; false, and nothing written: it is not where it [was] any more. */
+    suspend fun setProgress(
+        was: LargeFileProgressEntity,
+        now: LargeFileProgressEntity,
+    ): Boolean = false
 
     /** The large files that wait for a page, the ones already begun first. */
     suspend fun halfRead(): List<String> = emptyList()
@@ -53,7 +56,10 @@ interface FileRows {
 
                 override suspend fun progressOf(path: String) = entryHashes.progressOf(path)
 
-                override suspend fun setProgress(progress: LargeFileProgressEntity) = entryHashes.setProgress(progress)
+                override suspend fun setProgress(
+                    was: LargeFileProgressEntity,
+                    now: LargeFileProgressEntity,
+                ) = entryHashes.setProgress(was, now)
 
                 override suspend fun halfRead() = entryHashes.halfRead()
 

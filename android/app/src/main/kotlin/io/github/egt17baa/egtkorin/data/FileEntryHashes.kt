@@ -62,25 +62,46 @@ const val HASH_ONLY_FORMAT = "hash_only_format"
  */
 const val READ_EMPTY = "read_empty"
 
-/** The two classes of «not fully read» of a stored row. */
+/** [HASH_ONLY_FORMAT] of a photo, a video, sound or a font too large to be read at once: the same declared limit. */
+const val LARGE_MEDIA_HASH_ONLY = "large_media_hash_only"
+
+/** A large file whose own hash was compared, and that waits for its turn to be read inside, in pages. */
+const val LARGE_WAITING = "large_waiting"
+
+/** A file of over 4 GiB that waits for its turn even to be hashed: it was compared with nothing yet. */
+const val LARGE_NOT_COMPARED = "large_not_compared"
+
+/** The classes of «not fully read» of a stored row. */
 object FileLimits {
+    private val HASH_ONLY = setOf(HASH_ONLY_FORMAT, LARGE_MEDIA_HASH_ONLY)
+
     /** The declared limits: every other code, a code this app does not know included, is a failure. */
-    private val DECLARED = setOf(HASH_ONLY_FORMAT, READ_EMPTY)
+    private val DECLARED = HASH_ONLY + READ_EMPTY
+
+    /** What a large file waits for. */
+    val WAITING = setOf(LARGE_WAITING, LARGE_NOT_COMPARED)
 
     /**
-     * Whether [issues] is declared limits and nothing else: not empty, and every code is [HASH_ONLY_FORMAT] or
-     * [READ_EMPTY]. Such a row does not hold the module (a format only hashed is listed as «Análisis parcial», a
-     * read of 0 bytes as «Leído vacío»: [readEmpty]). Any other code, a code this app does not know included, is a
-     * failure.
+     * Whether the file of [row] waits for its turn to be read in pages: its analysis goes on later. One already known
+     * as malware waits for nothing.
+     */
+    fun waits(row: FileScanResultEntity): Boolean =
+        row.verdict != FileVerdict.KNOWN_MALWARE && row.status == FileStatus.PARTIAL && row.issues.any { it in WAITING }
+
+    /**
+     * Whether [issues] is declared limits and nothing else: not empty, and every code is [HASH_ONLY_FORMAT],
+     * [LARGE_MEDIA_HASH_ONLY] or [READ_EMPTY]. Such a row does not hold the module (a format only hashed is listed as
+     * «Análisis parcial», a read of 0 bytes as «Leído vacío»: [readEmpty]). Any other code, a code this app does not
+     * know included, is a failure.
      */
     fun declaredOnly(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it in DECLARED }
 
     /**
      * Whether [issues] says the file's whole content was hashed and compared and only its format was not opened: not
-     * empty, and every code is [HASH_ONLY_FORMAT]. Narrower than [declaredOnly]: a read of 0 bytes ([READ_EMPTY]) is
+     * empty, and every code is one of [HASH_ONLY]. Narrower than [declaredOnly]: a read of 0 bytes ([READ_EMPTY]) is
      * a declared limit, but it says nothing about the file.
      */
-    fun comparedWhole(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
+    fun comparedWhole(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it in HASH_ONLY }
 
     /**
      * Whether [row] is a read of 0 bytes and nothing else: no match, not complete, and

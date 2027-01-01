@@ -409,7 +409,14 @@ class FileAlertsTest {
     /** What an analysis that was cut short did not see is not known: no finding of it is the only one. */
     @Test
     fun a_risk_of_an_analysis_cut_short_always_asks_for_its_alert() {
-        val limits = setOf("no_hash_list", "hash_only_format")
+        val limits =
+            setOf(
+                "no_hash_list",
+                "hash_only_format",
+                "large_media_hash_only",
+                "large_waiting",
+                "large_not_compared",
+            )
         for (code in listOf("office_macro", "pdf_javascript")) {
             val row = risk("$DOWNLOAD/a.pdf").copy(findings = listOf(FileFinding(code, null)))
             for (issue in AnalyzerCodes.ISSUES + "later") {

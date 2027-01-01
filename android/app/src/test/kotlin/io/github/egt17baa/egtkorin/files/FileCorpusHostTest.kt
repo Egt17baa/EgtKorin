@@ -128,6 +128,22 @@ class FileCorpusHostTest {
             }
         }
 
+    /** With the real engine: what waits for its turn over 256 MiB has an end, in pages. */
+    @Test
+    fun a_file_over_the_structure_cap_is_read_to_its_end_in_pages() =
+        runBlocking {
+            engine.open(FileSource.Path(corpus.overStructureCap())).use { file ->
+                val hash = engine.hash(file)
+                var cursor = engine.analyze(file, hash).waiting
+                assertTrue("it waits for its second page", !cursor.isNullOrEmpty())
+                while (cursor != null) {
+                    val page = engine.page(file, hash, cursor, LargeFileRules.PAGE_MS, 900_000)
+                    assertEquals(emptyList<String>(), page.scan.analysis?.issues)
+                    cursor = page.next
+                }
+            }
+        }
+
     private fun corpusFiles(): List<Pair<String, () -> File>> =
         listOf(
             "APK with native libraries" to corpus::apkWithNativeLibs,
@@ -158,8 +174,8 @@ class FileCorpusHostTest {
                 ".docx" to complete,
                 ".jpg" to complete,
                 ".mp4" to complete,
-                // Over 256 MiB the structure is not read (`structure_too_large`, not a declared limit): it holds.
-                "file over the structure cap (256 MiB, sparse)" to partial("structure_too_large", holds = true),
+                // Over 256 MiB it is only looked at, and waits for its turn: until then it holds.
+                "file over the structure cap (256 MiB, sparse)" to partial("large_waiting", holds = true),
                 ".tar.gz" to partial("hash_only_format", holds = false),
                 "RAR header" to partial("hash_only_format", holds = false),
                 // A reply holds about 2 900 entry hashes (256 KiB); past that the result is cut, and the cut

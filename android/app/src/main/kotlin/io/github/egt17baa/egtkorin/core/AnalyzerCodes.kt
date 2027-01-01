@@ -48,6 +48,9 @@ object AnalyzerCodes {
             "engine_unavailable",
             "size_unconfirmed",
             "read_empty",
+            "large_waiting",
+            "large_not_compared",
+            "large_media_hash_only",
         )
 
     /** What the rules found: the analyzer's codes, then `apk_high_risk`, which the app adds from `RiskScorer`. */
@@ -78,5 +81,8 @@ object AnalyzerCodes {
             "engine_unavailable",
             "size_unconfirmed",
             "read_empty",
+            "large_waiting",
+            "large_not_compared",
+            "large_media_hash_only",
         )
 }

@@ -311,14 +311,21 @@ class FileEntryHashesDaoTest {
         runBlocking {
             val dao = db.fileEntryHashes()
             val begun = LargeFileProgressEntity(path, 5, "", 0, 0, 0, false, 0)
-            assertFalse(dao.setProgress(begun))
+            val later = begun.copy(spentMs = 60_000)
+            assertFalse(dao.setProgress(begun, later))
             assertTrue(dao.writeRow(large(), listOf(hex(1)), begun))
-            assertTrue(dao.setProgress(begun.copy(spentMs = 60_000)))
-            assertEquals(60_000L, dao.progressOf(path)?.spentMs)
+            assertTrue(dao.setProgress(begun, later))
+            assertFalse("it is not there any more", dao.setProgress(begun, begun.copy(pages = 9)))
+            assertEquals(later, dao.progressOf(path))
             assertEquals(1, dao.hashesOf(path, sha)?.size)
             assertEquals(large(), db.fileScans().get(path))
 
+            dao.writeRow(large(), listOf(hex(1)), null)
+            assertFalse("it waits for nothing", dao.setProgress(later, begun))
+            assertNull(dao.progressOf(path))
+
             // The one that was begun goes first.
+            dao.writeRow(large(), null, later)
             dao.writeRow(large().copy(path = "/a"), null, begun.copy(path = "/a"))
             assertEquals(listOf(path, "/a"), dao.halfRead())
         }

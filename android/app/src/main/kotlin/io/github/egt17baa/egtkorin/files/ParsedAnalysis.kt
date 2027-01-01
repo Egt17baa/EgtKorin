@@ -73,7 +73,7 @@ internal object FileReplyJson {
     private val PAGE_KEYS = ROOT_KEYS + "next"
 
     /** Known by their first bytes alone, so they never come without [HASH_ONLY_FORMAT]. */
-    private val MEDIA_FORMATS = setOf("image", "video", "sound", "font")
+    val MEDIA_FORMATS = setOf("image", "video", "sound", "font")
     private val FORMATS =
         setOf("zip", "apk", "officeopenxml", "pdf", "elf", "pe", "rar", "sevenzip", "gzip", "tar", "ole2", "other") +
             MEDIA_FORMATS

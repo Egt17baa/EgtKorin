@@ -54,8 +54,8 @@ class FileSentences(
     /** Under every «Sin coincidencias» of a file. */
     val unknownFormat: String,
     val noMatchInWhatWasAnalysed: String,
-    val fourGb: String,
-    /** Right behind [fourGb], in the honest limit. */
+    val media: String,
+    /** Right behind [media], in the honest limit. */
     val shield: String,
     val pdfLimit: String,
     val shownEmpty: String,
@@ -82,9 +82,9 @@ private val SPANISH =
         noMatch = "Sin coincidencias",
         unknownFormat = "Si guarda otros archivos dentro en un formato que EgtKorin no conoce, no los ha mirado.",
         noMatchInWhatWasAnalysed = "Sin coincidencias en lo analizado",
-        fourGb = "de los de más de 4 GB, solo el nombre. ",
+        media = "también de los vídeos, fotos, sonidos y fuentes de más de 256 MB. ",
         shield =
-            "Tener archivos de esos formatos, o de uno que EgtKorin no conoce, no cambia por sí solo el estado: el " +
+            "Tener archivos de esos, o de un formato que EgtKorin no conoce, no cambia por sí solo el estado: el " +
                 "escudo puede decir «Protección activa» sin que EgtKorin haya mirado lo que llevan dentro.",
         pdfLimit = "En un PDF, EgtKorin solo busca JavaScript",
         shownEmpty =
@@ -134,9 +134,9 @@ private val ENGLISH =
         unknownFormat =
             "If it holds other files inside in a format EgtKorin does not know, it has not looked at them.",
         noMatchInWhatWasAnalysed = "No matches in what was analysed",
-        fourGb = "for files larger than 4 GB, only the name. ",
+        media = "the same goes for videos, photos, sound and fonts larger than 256 MB. ",
         shield =
-            "Having files in those formats, or in one EgtKorin does not know, does not by itself change the status: " +
+            "Having files like those, or in a format EgtKorin does not know, does not by itself change the status: " +
                 "the shield may say “Protection on” although EgtKorin has not looked at what is inside them.",
         pdfLimit = "In a PDF, EgtKorin only looks for JavaScript",
         shownEmpty =
@@ -303,7 +303,7 @@ abstract class FileSentencesTest(
     @Test
     fun the_honest_limit_says_what_the_shield_does_not_count() {
         showTab(FilesModuleState())
-        rule.assertWhole(say.fourGb + say.shield)
+        rule.assertWhole(say.media + say.shield)
     }
 
     @Test

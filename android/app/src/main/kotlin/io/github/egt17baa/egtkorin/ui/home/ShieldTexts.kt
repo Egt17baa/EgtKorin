@@ -5,6 +5,7 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.FilterState
@@ -14,7 +15,7 @@ import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.categoryText
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
 import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
-import io.github.egt17baa.egtkorin.ui.files.filesGapText
+import io.github.egt17baa.egtkorin.ui.files.filesGapLine
 import io.github.egt17baa.egtkorin.ui.files.fullIncompleteTexts
 
 /** The shield's title. */
@@ -145,7 +146,7 @@ private fun partialDetails(
             .takeIf { it.isNotEmpty() }
             ?.let { stringResource(R.string.shield_lists_not_known, names(it)) },
         shield.apps?.let { stringResource(appsGapText(it)) },
-        shield.filesGap?.let { stringResource(filesGapText(it)) },
+        shield.filesGap?.let { filesGapLine(LocalContext.current.resources, it, files.largePending) },
         shield.lists?.let {
             stringResource(
                 when (it) {

@@ -43,6 +43,12 @@ enum class FileScanMode {
      */
     CATCH_UP,
 
+    /** The large files that wait to be read inside ([LargeFileLane]): charging and idle. */
+    LARGE,
+
+    /** The same while only charging: it does something after three days without an idle window ([LargeFileTurns]). */
+    LARGE_CHARGING,
+
     /** «Análisis completo» (spec §5.5): the user's full scan, in the foreground with its progress, cancellable. */
     MANUAL,
 }
@@ -207,6 +213,8 @@ class FileScanWorker internal constructor(
                 FileScanMode.WEEKLY -> FileScanRun({ graph.fullFileScan(FullScanKind.WEEKLY) }, graph.fullScan.examined)
                 FileScanMode.MANUAL -> FileScanRun({ graph.fullFileScan(FullScanKind.MANUAL) }, graph.fullScan.examined)
                 FileScanMode.CATCH_UP -> FileScanRun({ graph.catchUpFileScan() }, graph.fullScan.examined)
+                FileScanMode.LARGE -> FileScanRun({ graph.largeFiles(idle = true) })
+                FileScanMode.LARGE_CHARGING -> FileScanRun({ graph.largeFiles(idle = false) })
             }
         }
     }

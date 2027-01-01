@@ -17,6 +17,8 @@ import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
+import io.github.egt17baa.egtkorin.data.LARGE_MEDIA_HASH_ONLY
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
@@ -63,6 +65,8 @@ data class FileScanOutcome(
     val apkRisk: Risk?,
     /** The comparison with the stalkerware list, in the app's process too; null: not compared. */
     val stalkerware: StalkerwareFileAnswer? = null,
+    /** The page that a large file waits for (`""`: the first one, or its hash); null: it waits for none. */
+    val waiting: String? = null,
 )
 
 /**
@@ -191,8 +195,9 @@ internal class AndroidFileOpening : FileOpening {
  * - [analyze]: every file of at most 256 MiB goes to `analyzer.analyzeFile(pfd, 60 s)` [S7], whatever it looks like:
  *   the app reads no structure outside the isolated process. The reply is validated by `nativeParseAnalysis(…,
  *   "file")` and read strictly; a tracker id the app's signatures do not have is `invalid_reply`; the entries' hashes
- *   are matched with `nativeMatchHashes` on the same context (not without a list). Over 256 MiB the analyzer is not
- *   called: `structure_too_large`, as the analyzer itself would answer. However it ends, the hashes it has are then
+ *   are matched with `nativeMatchHashes` on the same context (not without a list). A larger file is only looked at, for
+ *   3 s at most, and waits to be read in pages ([LargeFileLane]); a private copy of one is not
+ *   read: `structure_too_large`, as the analyzer itself would answer. However it ends, the hashes it has are then
  *   compared with the stalkerware list by the process's one [stalkerware] matcher, never with this engine's lock held.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // The steps, each named; the plan's collaborators and two seams.
@@ -385,15 +390,54 @@ class NativeFileScanEngine internal constructor(
     override suspend fun analyze(
         file: OpenedFile,
         hash: FileHash,
-    ): FileScanOutcome = withContext(Dispatchers.IO) { compared(analyzed(file, hash)) }
+    ): FileScanOutcome =
+        withContext(Dispatchers.IO) {
+            val size = file.identity?.size ?: hash.sha256?.let { hash.size }
+            when {
+                size == null || size <= structureCap -> {
+                    compared(analyzed(file, hash))
+                }
 
-    @Suppress("ReturnCount") // Too large, no context, or analysed.
+                // A private copy of a picked or shared file has no turn to wait for.
+                file.temp != null || (hash.sha256 == null && hash.hashIssue != HASH_TOO_LARGE) -> {
+                    compared(FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null))
+                }
+
+                hash.sha256 == null -> {
+                    FileScanOutcome(hash, null, null, emptyList(), null, waiting = "")
+                }
+
+                else -> {
+                    firstLook(file, hash)
+                }
+            }
+        }
+
+    /**
+     * A file over 256 MiB, already hashed, when it is first seen: only its first page, as short as it can be, and at
+     * most [LOOK_BUDGET_MS]. Enough for one that ends there (a video, a format that is not opened):
+     * that is its result. Any other waits for the rest ([FileScanOutcome.waiting]), from the
+     * page after, or from the first if this one was not read.
+     */
+    private suspend fun firstLook(
+        file: OpenedFile,
+        hash: FileHash,
+    ): FileScanOutcome {
+        val page = page(file, hash, "", LOOK_PAGE_MS, LOOK_BUDGET_MS)
+        val scan = page.scan
+        val again = scan.analyzerFailure in LOOK_AGAIN || TIME_LIMIT in scan.analysis?.issues.orEmpty()
+        return when {
+            again -> compared(FileScanOutcome(hash, null, scan.analyzerFailure, emptyList(), null, waiting = ""))
+            scan.analysis == null -> compared(scan)
+            else -> scan.copy(waiting = page.next)
+        }
+    }
+
+    @Suppress("ReturnCount") // No context, or analysed.
     private suspend fun analyzed(
         file: OpenedFile,
         hash: FileHash,
     ): FileScanOutcome {
-        val size = file.identity?.size ?: hash.sha256?.let { hash.size }
-        if (size != null && size > structureCap) return FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null)
         val context = acquire() ?: return failed(hash, ENGINE_UNAVAILABLE)
         return try {
             analyzeWith(context, file, hash)
@@ -418,7 +462,9 @@ class NativeFileScanEngine internal constructor(
                 } finally {
                     release(context)
                 }
-            if (page.scan.analysis == null) page else page.copy(scan = compared(page.scan))
+            // «Not in the list» is an answer only of a file that is whole in one page.
+            val whole = cursor.isEmpty() && page.next == null
+            if (page.scan.analysis == null) page else page.copy(scan = compared(page.scan, whole))
         }
 
     private fun notAPage(
@@ -443,18 +489,32 @@ class NativeFileScanEngine internal constructor(
                 is Validated.Refused -> return notAPage(hash, read.issue)
             }
         if (page.changed) return FilePage(FileScanOutcome(hash, null, null, emptyList(), null), null, changed = true)
-        return FilePage(scanned(context, file, hash, page.analysis), page.next, changed = false)
+        return FilePage(scanned(context, file, hash, page.analysis.ofLarge()), page.next, changed = false)
     }
 
-    /** [scan] with what the stalkerware list says of its hashes; a read of 0 bytes has nothing to compare. */
-    private suspend fun compared(scan: FileScanOutcome): FileScanOutcome {
+    /** A large photo, video, sound or font says so, and not only that its format is not opened. */
+    private fun ParsedAnalysis.ofLarge(): ParsedAnalysis =
+        if (format in FileReplyJson.MEDIA_FORMATS) {
+            copy(issues = issues.map { if (it == HASH_ONLY_FORMAT) LARGE_MEDIA_HASH_ONLY else it })
+        } else {
+            this
+        }
+
+    /**
+     * [scan] with what the stalkerware list says of its hashes; a read of 0 bytes has nothing to compare. [all]: the
+     * analysis is the file's, not a part of it.
+     */
+    private suspend fun compared(
+        scan: FileScanOutcome,
+        all: Boolean = true,
+    ): FileScanOutcome {
         val own = scan.hash.sha256?.takeIf { scan.hash.size > 0 }
         val entries = scan.analysis?.entries.orEmpty()
         val hashes = listOfNotNull(own) + entries.map { it.second }
         val answer = stalkerware?.match(hashes) ?: return scan
         val inside = answer.known.takeLast(entries.size)
         val listed = entries.filterIndexed { i, _ -> inside[i] }.map { it.first }
-        val whole = own != null && StalkerwareFileAnswer.readWhole(scan)
+        val whole = all && own != null && StalkerwareFileAnswer.readWhole(scan)
         val said = StalkerwareFileAnswer(answer.listAt, own != null && answer.known.first(), listed, whole)
         return scan.copy(stalkerware = said)
     }
@@ -754,6 +814,17 @@ class NativeFileScanEngine internal constructor(
             ParsedAnalysis("other", emptyList(), emptyList(), null, listOf(STRUCTURE_TOO_LARGE))
 
         private const val STRUCTURE_TOO_LARGE = "structure_too_large"
+
+        /** A hash step that read nothing of a file of over 4 GiB. */
+        private const val HASH_TOO_LARGE = "too_large"
+        private const val TIME_LIMIT = "time_limit"
+
+        /** The first look at a large file: a page that ends with its first entry, in 3 s. */
+        private const val LOOK_PAGE_MS = 1L
+        private const val LOOK_BUDGET_MS = 3_000L
+
+        /** A first look that says nothing of the file: its turn will. */
+        private val LOOK_AGAIN = setOf(ANALYZER_DIED, ANALYZER_TIMEOUT, ANALYZER_UNAVAILABLE)
 
         /** No hash, for [issue]; [hashesLoaded]: the context had its list (a failed read says nothing against it). */
         private fun noHash(
