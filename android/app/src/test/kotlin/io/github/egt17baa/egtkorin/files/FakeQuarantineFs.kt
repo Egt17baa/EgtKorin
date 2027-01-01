@@ -200,7 +200,7 @@ class FakeQuarantineFs(
     /** What a list of names gives, once the folder was read; null: it was not read whole. */
     var listed: (File, List<String>) -> List<String>? = { _, names -> names }
 
-    /** The `errno` with which the sync of a folder fails, if it does: after a delete in it, and after its list. */
+    /** The `errno` with which the sync of a folder fails, if it does: after a delete in it, a rename in it, and its list. */
     var folderSync: (File) -> Int? = { null }
 
     /** Runs before [delete] looks for the file: its card can go out here. */
@@ -279,6 +279,7 @@ class FakeQuarantineFs(
         to: File,
     ) {
         if (!from.renameTo(to)) throw QuarantineFsException(FsFailure.OTHER, "rename failed")
+        to.parentFile?.let(::unanswered)?.let { throw QuarantineFsException(FsFailure.OTHER, "rename not synced", it) }
         cutter.step("rename")
     }
 

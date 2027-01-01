@@ -590,6 +590,14 @@
         <item quantity="one">There is %1$d unfinished quarantine operation. Its file may not appear in the list. EgtKorin will try to settle it when you open this screen again.</item>
         <item quantity="other">There are %1$d unfinished quarantine operations. Their files may not appear in the list. EgtKorin will try to settle them when you open this screen again.</item>
     </plurals>
+    <string name="quarantine_stuck">Unfinished operation: EgtKorin could not find out whether the original is still where it was.</string>
+    <string name="quarantine_action_keep_copy">Keep the copy</string>
+    <string name="quarantine_confirm_keep_copy_title">Keep the copy?</string>
+    <string name="quarantine_confirm_keep_copy">The copy will stay in the quarantine, where you can restore it or delete it later. EgtKorin does not touch the original, and does not know whether it is still where it was: if you find it, do not open it.</string>
+    <string name="quarantine_confirm_delete_stuck">The copy that EgtKorin keeps will be deleted, and this cannot be undone. EgtKorin does not touch the original, and does not know whether it is still where it was: if it is gone, this copy is the only one left and you will not be able to recover the file.</string>
+    <string name="quarantine_copy_kept">The copy of «%1$s» stays in the quarantine. The original may still be where it was: if you find it, do not open it.</string>
+    <string name="quarantine_keep_unknown">EgtKorin could not confirm whether the copy of «%1$s» stayed in the quarantine. If the operation is still unfinished, try again.</string>
+    <string name="quarantine_copy_gone">EgtKorin cannot find its copy of this file, so it cannot be restored. «Delete» takes it off the list.</string>
     <string name="quarantine_unreadable">The quarantine could not be read; trying again.</string>
     <string name="quarantine_item_folder">From: %1$s</string>
     <string name="quarantine_item_picked">Chosen or shared file, with no folder.</string>

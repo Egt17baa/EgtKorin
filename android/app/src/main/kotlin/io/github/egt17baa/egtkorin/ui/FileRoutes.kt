@@ -137,6 +137,8 @@ internal fun QuarantineRoute(
         QuarantineActions(
             onRestore = vm::restore,
             onDelete = vm::delete,
+            onKeepStuck = vm::keepStuck,
+            onDeleteStuck = vm::deleteStuck,
             onDismiss = vm::dismissMessage,
             onBack = back,
             onSaveAs = { held, name ->

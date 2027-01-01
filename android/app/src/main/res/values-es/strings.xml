@@ -596,6 +596,14 @@
         <item quantity="many">Hay %1$d operaciones de la cuarentena sin terminar. Puede que sus archivos no aparezcan en la lista. EgtKorin intentará resolverlas cuando vuelvas a abrir esta pantalla.</item>
         <item quantity="other">Hay %1$d operaciones de la cuarentena sin terminar. Puede que sus archivos no aparezcan en la lista. EgtKorin intentará resolverlas cuando vuelvas a abrir esta pantalla.</item>
     </plurals>
+    <string name="quarantine_stuck">Operación sin terminar: EgtKorin no ha podido saber si el original sigue donde estaba.</string>
+    <string name="quarantine_action_keep_copy">Quedarme la copia</string>
+    <string name="quarantine_confirm_keep_copy_title">¿Quedarte la copia?</string>
+    <string name="quarantine_confirm_keep_copy">La copia se quedará en la cuarentena, donde después podrás restaurarla o borrarla. EgtKorin no toca el original, y no sabe si sigue donde estaba: si lo encuentras, no lo abras.</string>
+    <string name="quarantine_confirm_delete_stuck">Se borrará la copia que guarda EgtKorin, y no se puede deshacer. EgtKorin no toca el original, y no sabe si sigue donde estaba: si ya no está, esta copia es la única que queda y no podrás recuperar el archivo.</string>
+    <string name="quarantine_copy_kept">La copia de «%1$s» se queda en la cuarentena. Puede que el original siga donde estaba: si lo encuentras, no lo abras.</string>
+    <string name="quarantine_keep_unknown">EgtKorin no ha podido confirmar si la copia de «%1$s» se ha quedado en la cuarentena. Si la operación sigue sin terminar, inténtalo de nuevo.</string>
+    <string name="quarantine_copy_gone">EgtKorin no encuentra su copia de este archivo, así que no se puede restaurar. «Borrar» lo quita de la lista.</string>
     <string name="quarantine_unreadable">No se pudo leer la cuarentena; se vuelve a intentar.</string>
     <string name="quarantine_item_folder">Desde: %1$s</string>
     <string name="quarantine_item_picked">Archivo elegido o compartido, sin carpeta.</string>

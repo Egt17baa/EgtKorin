@@ -91,6 +91,21 @@ sealed interface RestoreResult {
     }
 }
 
+/** How a move that could not end by itself ended, asked by the person ([Quarantine.keepStuck], `deleteStuck`). */
+enum class StuckEnd {
+    /** Its copy is in the quarantine as any other file. */
+    HELD,
+
+    /** Its copy was deleted, as asked. */
+    DELETED,
+
+    /** It has no row any more: the original was seen in its place ([NoticeKind.STILL_IN_PLACE]), or it ended before. */
+    GONE,
+
+    /** As it was: it could not be done now. */
+    WAITS,
+}
+
 /** How many files the quarantine holds and their bytes (spec Plan 5b §5.6, «la pantalla muestra cuánto»). */
 data class QuarantineUsage(
     val count: Int,
@@ -148,6 +163,8 @@ class Quarantine(
     private val saveBudgetMs: Long = SAVE_BUDGET_MS,
     /** Told the path of each committed restore: the file scan queue reads it once. */
     private val onRestored: (String) -> Unit = {},
+    /** Told when a recovery ended a move whose file had a result that said it was still there: its alert can go. */
+    private val onMoveEnded: () -> Unit = {},
 ) {
     private val lock = Mutex()
 
@@ -373,6 +390,75 @@ class Quarantine(
      * and does not count a «Guardar como» still writing its document.
      */
     suspend fun unfinished(): Int = guardedOperation { dao.inState(PENDING).count { it.id !in savingAs } }
+
+    /**
+     * The moves that did not end, with no operation in flight: after a [recover], those that it cannot end by itself,
+     * since nobody knows whether the original is still in its place (a card that is out, a file that cannot be read,
+     * something else with its name). The person may end each one with [keepStuck] or [deleteStuck].
+     */
+    suspend fun stuck(): List<QuarantineEntity> = guardedOperation { dao.inState(listOf(QuarantineState.MOVING)) }
+
+    /**
+     * Ends the move [id] with its copy held, as the person asked: the original is not touched, and may still be where
+     * it was (its result stays). One that can be settled by now is settled as [recover] does.
+     */
+    suspend fun keepStuck(id: String): StuckEnd =
+        guardedOperation {
+            endStuck(id) { row ->
+                if (fs.missing(stored(row))) return@endStuck StuckEnd.WAITS
+                hold(row)
+                StuckEnd.HELD
+            }
+        }
+
+    /**
+     * Ends the move [id] by deleting its copy: call only after the user confirmed, warned that the original may still
+     * be where it was and that, if it is not, the copy is the only one. The original is not touched. One that can be
+     * settled by now is settled as [recover] does and nothing is deleted: of a copy known to be the only one the
+     * person was not told.
+     */
+    suspend fun deleteStuck(id: String): StuckEnd =
+        guardedOperation {
+            endStuck(id) { row ->
+                dao.upsert(row.copy(state = QuarantineState.DELETING))
+                try {
+                    fs.delete(File(dir, row.id + PART))
+                    fs.delete(stored(row))
+                    dao.delete(row.id)
+                    StuckEnd.DELETED
+                } catch (e: IOException) {
+                    safeLog("quarantine: copy of a stuck move not deleted", e)
+                    dao.upsert(row)
+                    StuckEnd.WAITS
+                }
+            }
+        }
+
+    /** Settles the move [id] if it can be by now; else [end], of a row that still waits. */
+    private suspend fun endStuck(
+        id: String,
+        end: suspend (QuarantineEntity) -> StuckEnd,
+    ): StuckEnd {
+        dao.get(id)?.takeIf { it.state == QuarantineState.MOVING }?.let { row ->
+            contained("move") { recoverMove(row, answered = false) }
+        }
+        val row = dao.get(id) ?: return StuckEnd.GONE
+        return when (row.state) {
+            QuarantineState.MOVING -> end(row)
+            QuarantineState.HELD -> StuckEnd.HELD
+            else -> StuckEnd.WAITS
+        }
+    }
+
+    /**
+     * The held rows whose copy is not there (a delete that the storage did not confirm took it): there is nothing to
+     * restore, and a delete takes the row off the list.
+     */
+    suspend fun withoutCopy(): Set<String> =
+        guardedOperation {
+            val held = dao.inState(listOf(QuarantineState.HELD))
+            held.filter { fs.missing(stored(it)) }.map { it.id }.toSet()
+        }
 
     /** The row of [id], or null: for the alert of a file the queue just moved (Task 16). */
     suspend fun row(id: String): QuarantineEntity? = withContext(dispatcher) { dao.get(id) }
@@ -1189,7 +1275,7 @@ class Quarantine(
 
             original == null || original.left -> {
                 if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
-                hold(row)
+                holdEnded(row)
             }
 
             sameHash(copyHash, row.sha256) -> {
@@ -1204,6 +1290,20 @@ class Quarantine(
 
     private suspend fun hold(row: QuarantineEntity): Boolean {
         dao.upsert(row.copy(state = QuarantineState.HELD))
+        return true
+    }
+
+    /**
+     * [hold] of a move whose original is known to have gone: what its path's result said of those bytes (that they
+     * could not be moved, perhaps) is over, and with it goes its alert ([onMoveEnded]).
+     */
+    private suspend fun holdEnded(row: QuarantineEntity): Boolean {
+        hold(row)
+        val path = row.originalDir?.let { File(it, row.originalName).path } ?: return true
+        if (sameHash(results.get(path)?.sha256, row.sha256)) {
+            results.delete(listOf(path))
+            onMoveEnded()
+        }
         return true
     }
 
@@ -1252,7 +1352,8 @@ class Quarantine(
 
     /**
      * Step 3 after a restart: the original goes, then `HELD`. One written since it was seen, before its hash was read,
-     * is not the analysed file any more: it stays. If the delete does not say that it deleted, the path is looked at
+     * is not the analysed file any more: it stays. So does one whose copy the app's own storage does not confirm: the
+     * row waits. If the delete does not say that it deleted, the path is looked at
      * again: the bytes are there ⇒ the move is undone, as it would be live; they are known not to be ⇒ `HELD`; not
      * known, or the file could not be seen right before its delete ⇒ false, and the row waits.
      */
@@ -1261,11 +1362,13 @@ class Quarantine(
         original: Original,
         answered: Boolean,
     ): Boolean {
+        // The process may have died before the copy's name was on the disk.
+        if (fs.names(dir) == null) return false
         val now = fs.identity(original.file)
-        if (now == original.seen && deleted(original.file)) return hold(row)
+        if (now == original.seen && deleted(original.file)) return holdEnded(row)
         val after = originalOf(row)
         return when {
-            after == null || after.left -> hold(row)
+            after == null || after.left -> holdEnded(row)
             now != null && after.inPlace -> undoMove(row, answered)
             else -> false
         }

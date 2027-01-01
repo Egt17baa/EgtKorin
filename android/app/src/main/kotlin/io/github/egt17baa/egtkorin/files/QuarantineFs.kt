@@ -93,7 +93,10 @@ interface QuarantineFs {
     /** Forces [f]'s bytes to the disk. */
     fun sync(f: File)
 
-    /** Renames [from] to [to] atomically, in the same folder, and forces the folder's entry to the disk. */
+    /**
+     * Renames [from] to [to] atomically, in the same folder, and forces the folder's entry to the disk. It throws if
+     * the storage does not answer then, though the name may have changed: nothing may be deleted on its word.
+     */
     fun rename(
         from: File,
         to: File,
@@ -273,8 +276,8 @@ class AndroidQuarantineFs(
         to: File,
     ) = guarded<Unit>("rename") {
         Os.rename(from.path, to.path)
-        // Best effort: a folder that cannot be synced still has the rename, which a crash may only undo.
-        to.parentFile?.let { notAnswering { syncFolder(it) } }
+        // A file system that does not sync folders still has the rename; a storage that fails may lose the file.
+        to.parentFile?.let { notAnswering { syncFolder(it) } }?.let { throw it }
     }
 
     override fun delete(f: File): Boolean =

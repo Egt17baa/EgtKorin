@@ -20,7 +20,7 @@ internal fun sweepsOnPermissionRead(
 ): Boolean = now && before != true
 
 /** Why a sweep runs (spec Plan 5b §5.2 point 4). */
-enum class SweepReason { APP_START, PASS_START, PERMISSION_GRANTED }
+enum class SweepReason { APP_START, PASS_START, PERMISSION_GRANTED, MOVE_ENDED }
 
 /**
  * The alert sweep (spec Plan 5b §5.2 points 4–6, §5.12): a verdict reaches the user even if the process died between

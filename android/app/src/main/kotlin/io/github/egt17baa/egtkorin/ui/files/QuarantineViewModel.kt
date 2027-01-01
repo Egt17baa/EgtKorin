@@ -16,12 +16,15 @@ import io.github.egt17baa.egtkorin.files.NoticeKind
 import io.github.egt17baa.egtkorin.files.Notices
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.files.StuckEnd
 import io.github.egt17baa.egtkorin.files.Told
 import io.github.egt17baa.egtkorin.files.sayListed
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.text.DisplayText
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOf
@@ -41,8 +45,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Where the quarantine screen reads from and what it may do (the app graph's `Quarantine`; tests pass their own). */
 @Suppress("LongParameterList") // One function per thing that it may do.
@@ -64,6 +66,14 @@ class QuarantineSources(
     val recover: suspend () -> Unit = {},
     /** `Quarantine.unfinished`: how many rows are still half way, with no operation in flight. */
     val unfinished: suspend () -> Int = { 0 },
+    /** `Quarantine.stuck`: the moves that did not end, with no operation in flight; may throw. */
+    val stuck: suspend () -> List<QuarantineEntity> = { emptyList() },
+    /** `Quarantine.keepStuck`: called only after the user confirmed on this screen [N15]. */
+    val keepStuck: suspend (String) -> StuckEnd = { StuckEnd.WAITS },
+    /** `Quarantine.deleteStuck`: called only after the user confirmed on this screen [N15]. */
+    val deleteStuck: suspend (String) -> StuckEnd = { StuckEnd.WAITS },
+    /** `Quarantine.withoutCopy`: the held rows with nothing to restore; may throw. */
+    val withoutCopy: suspend () -> Set<String> = { emptySet() },
     /** `QuarantineNotices.read`: what the user is to be told of operations that did not end, until they close it. */
     val notices: () -> Notices = { Notices() },
     /** `QuarantineNotices.close`: called only when the user closes the card that said it; may throw. */
@@ -96,6 +106,8 @@ data class QuarantineItem(
     val listed: Boolean = false,
     /** There is, or there may be, a list that has not said yet whether the file is in it. */
     val notCompared: Boolean = false,
+    /** Its copy is not there: it cannot be restored, only taken off the list. */
+    val copyGone: Boolean = false,
 ) {
     /**
      * Deleting it asks the warning: also while the list has not answered, which the warning does not say. The usual
@@ -107,10 +119,10 @@ data class QuarantineItem(
 /** What a restore or a delete did, of a file that it names. */
 sealed interface QuarantineMessage {
     /** Done as asked: only the latest one is kept. Anything else is shown until dismissed. */
-    val isSuccess: Boolean get() = this is Restored || this is Deleted
+    val isSuccess: Boolean get() = this is Restored || this is Deleted || this is CopyKept
 
     /** It threw: something may be left half way. */
-    val isUnknown: Boolean get() = this is DeleteUnknown || this is RestoreUnknown
+    val isUnknown: Boolean get() = this is DeleteUnknown || this is RestoreUnknown || this is KeepUnknown
 
     data class Restored(
         val name: String,
@@ -140,6 +152,16 @@ sealed interface QuarantineMessage {
         val name: String,
     ) : QuarantineMessage
 
+    /** The copy of a move that did not end stays in the quarantine; the original may still be where it was. */
+    data class CopyKept(
+        val name: String,
+    ) : QuarantineMessage
+
+    /** It may not be held as any other file: the move may still be half way, or the original may be in its place. */
+    data class KeepUnknown(
+        val name: String,
+    ) : QuarantineMessage
+
     /** A picked file is saved where the user chooses («Guardar como», Task 24); [name] is the card's title. */
     data class NeedsSaveAs(
         val name: String,
@@ -153,6 +175,8 @@ data class QuarantineScreenState(
     val pending: Boolean = false,
     /** How many of them are half way, after the recovery and with no operation in flight. */
     val unfinished: Int = 0,
+    /** Of those, the moves that the person can end: their copy is kept or deleted. */
+    val stuck: List<QuarantineItem> = emptyList(),
     /** The held file an alert asked for: highlighted, nothing else ([N15]); null if none or not held. */
     val highlight: String? = null,
     /** A restore or delete is in flight: every button is disabled. */
@@ -177,6 +201,9 @@ data class QuarantineScreenState(
 class QuarantineActions(
     val onRestore: (String) -> Unit = {},
     val onDelete: (String) -> Unit = {},
+    /** «Quedarme la copia» and «Borrar» of a move that did not end ([QuarantineScreenState.stuck]), confirmed. */
+    val onKeepStuck: (String) -> Unit = {},
+    val onDeleteStuck: (String) -> Unit = {},
     val onDismiss: (QuarantineMessage) -> Unit = {},
     val onBack: () -> Unit = {},
     /** «Restaurar» of a picked file, confirmed: opens «Guardar como» with the id and the suggested name. */
@@ -215,6 +242,12 @@ class QuarantineViewModel(
     /** The rows held now, the newest told; and the list's word on them. */
     private val held = MutableStateFlow(emptyList<QuarantineEntity>())
     private val inList = HeldInList(sources, log)
+
+    /** The moves that did not end, and the held rows with no copy, as of the last [count]. */
+    private val stuck = MutableStateFlow(emptyList<QuarantineEntity>())
+
+    @Volatile
+    private var withoutCopy = emptySet<String>()
     private val reopened = MutableStateFlow(0)
 
     /** One read or close of the notices at a time: an older read never takes the place of a newer one. */
@@ -236,6 +269,7 @@ class QuarantineViewModel(
                             items = items,
                             pending = items.size < rows.size,
                             unfinished = if (items.size < rows.size) s.unfinished else 0,
+                            stuck = stuckItems(),
                             unreadable = false,
                             highlight = highlightIn(items),
                         )
@@ -245,17 +279,27 @@ class QuarantineViewModel(
                 }
         }
         scope.launch {
-            val hashes = held.map { rows -> rows.map { it.sha256 }.toSet() }.distinctUntilChanged()
+            val all = combine(held, stuck) { rows, left -> rows + left }
+            val hashes = all.map { rows -> rows.map { it.sha256 }.toSet() }.distinctUntilChanged()
             inList.follow(hashes, reopened)
         }
-        scope.launch { inList.word.collect { mutableState.update { it.copy(items = items()) } } }
+        scope.launch { inList.word.collect { refresh() } }
     }
 
     /** The held rows as they are shown, with what the list says of them by now. */
     private fun items(): List<QuarantineItem> {
         val word = inList.word.value
-        return held.value.map { item(it, word.of(it.sha256)) }
+        return held.value.map { item(it, word.of(it.sha256), copyGone = it.id in withoutCopy) }
     }
+
+    /** The moves that did not end; one that is held by now is among the [items], never in both. */
+    private fun stuckItems(): List<QuarantineItem> {
+        val word = inList.word.value
+        val rows = held.value.map { it.id }.toSet()
+        return stuck.value.filter { it.id !in rows }.map { item(it, word.of(it.sha256)) }
+    }
+
+    private fun refresh() = mutableState.update { it.copy(items = items(), stuck = stuckItems()) }
 
     /**
      * The screen opens on [id] (an alert's request) or on the list (null). Nothing is restored or deleted. A
@@ -330,6 +374,25 @@ class QuarantineViewModel(
             if (sources.delete(id)) QuarantineMessage.Deleted(name) else QuarantineMessage.DeleteFailed(name)
         }
 
+    /** «Quedarme la copia» of a move that did not end, confirmed on this screen. */
+    fun keepStuck(id: String) =
+        call("keep", id) { name ->
+            if (sources.keepStuck(id) == StuckEnd.HELD) {
+                QuarantineMessage.CopyKept(name)
+            } else {
+                QuarantineMessage.KeepUnknown(name)
+            }
+        }
+
+    /** «Borrar» of a move that did not end, confirmed on this screen: held or waiting, its copy was not deleted. */
+    fun deleteStuck(id: String) =
+        call("delete", id) { name ->
+            when (sources.deleteStuck(id)) {
+                StuckEnd.DELETED, StuckEnd.GONE -> QuarantineMessage.Deleted(name)
+                StuckEnd.HELD, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
+            }
+        }
+
     /** The user closed the card of [kind] that said [told]: only that goes, for good. */
     @Suppress("TooGenericExceptionCaught") // Not stored: the card is gone now, and is said again the next time.
     fun closeNotices(
@@ -374,14 +437,21 @@ class QuarantineViewModel(
         readNotices()
     }
 
-    /** Asks how many rows are half way; an answer that another question has overtaken is dropped. */
+    /** Asks how many rows are half way, and which; an answer that another question has overtaken is dropped. */
     @Suppress("TooGenericExceptionCaught") // Not known: the number said before stays, and «empty» is not said.
     private suspend fun count() {
         val mine = counts.incrementAndGet()
         if (!recovered) return
         try {
-            val unfinished = if (state.value.pending) sources.unfinished() else 0
-            mutableState.update { if (counts.get() == mine) it.copy(unfinished = unfinished) else it }
+            val pending = state.value.pending
+            val unfinished = if (pending) sources.unfinished() else 0
+            val left = if (pending) sources.stuck() else emptyList()
+            val gone = sources.withoutCopy()
+            if (counts.get() != mine) return
+            stuck.value = left
+            withoutCopy = gone
+            mutableState.update { it.copy(unfinished = unfinished) }
+            refresh()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -432,7 +502,7 @@ class QuarantineViewModel(
     ) {
         val now = state.value
         if (now.busy) return
-        val listed = now.items.firstOrNull { it.id == id }?.messageName
+        val listed = (now.items + now.stuck).firstOrNull { it.id == id }?.messageName
         mutableState.update { it.copy(busy = true) }
         scope.launch {
             val name = listed ?: storedName(id)
@@ -443,10 +513,10 @@ class QuarantineViewModel(
                     throw e
                 } catch (e: Exception) {
                     log("quarantine: $what failed", e)
-                    if (what == "delete") {
-                        QuarantineMessage.DeleteUnknown(name)
-                    } else {
-                        QuarantineMessage.RestoreUnknown(name)
+                    when (what) {
+                        "delete" -> QuarantineMessage.DeleteUnknown(name)
+                        "keep" -> QuarantineMessage.KeepUnknown(name)
+                        else -> QuarantineMessage.RestoreUnknown(name)
                     }
                 }
             readNotices()
@@ -466,6 +536,7 @@ class QuarantineViewModel(
         fun item(
             row: QuarantineEntity,
             inList: Boolean? = false,
+            copyGone: Boolean = false,
         ): QuarantineItem =
             QuarantineItem(
                 id = row.id,
@@ -478,6 +549,7 @@ class QuarantineViewModel(
                 reason = row.reason,
                 listed = inList == true || row.findings.sayListed(),
                 notCompared = inList == null,
+                copyGone = copyGone,
             )
 
         /** A file name's limit on common file systems; «Guardar como» shortens it further if it must. */

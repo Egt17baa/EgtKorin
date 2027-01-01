@@ -457,6 +457,8 @@ class AppGraph(
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
             // Every restored file is read once; the row alone carries the need if this is lost.
             onRestored = { fileQueue.offer(it) },
+            // In the background: it waits for the lock of the alerts, which a move may hold.
+            onMoveEnded = { sweepAlerts(SweepReason.MOVE_ENDED) },
         )
     }
 
@@ -475,6 +477,10 @@ class AppGraph(
             settle = saveAsRestore::settle,
             recover = { quarantine.recover() },
             unfinished = quarantine::unfinished,
+            stuck = quarantine::stuck,
+            keepStuck = quarantine::keepStuck,
+            deleteStuck = quarantine::deleteStuck,
+            withoutCopy = quarantine::withoutCopy,
             notices = quarantineNotices::read,
             closeNotices = quarantineNotices::close,
             stalkerware = stalkerwareSources(),

@@ -9,6 +9,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
@@ -90,6 +91,7 @@ class QuarantineTest {
     private fun quarantine(
         files: QuarantineFs = fs,
         onRestored: (String) -> Unit = {},
+        onMoveEnded: () -> Unit = {},
     ) = Quarantine(
         dir = qdir,
         dao = dao,
@@ -104,6 +106,7 @@ class QuarantineTest {
         ids = { "id${++nextId}" },
         restoredSuffix = { "restaurado" },
         onRestored = onRestored,
+        onMoveEnded = onMoveEnded,
     )
 
     private fun file(
@@ -1341,16 +1344,177 @@ class QuarantineTest {
             val thrown = runCatching { failing(errno).delete(made()) }.exceptionOrNull()
             assertTrue("$errno: $thrown", thrown is QuarantineFsException)
             assertNull("$errno", failing(errno).names(folder))
+            val renamed = runCatching { failing(errno).rename(made(), File(folder, "b")) }.exceptionOrNull()
+            assertTrue("$errno: $renamed", renamed is QuarantineFsException)
         }
         for (errno in listOf(null, OsConstants.EINVAL, OsConstants.EACCES, OsConstants.ENOSYS)) {
             assertTrue("$errno", failing(errno).delete(made()))
-            made()
+            failing(errno).rename(made(), File(folder, "b"))
             assertEquals("$errno", listOf("a"), failing(errno).names(folder))
         }
         assertEquals(setOf(folder), asked.toSet())
         assertNull("cut half way", failing(null).names(CutFolder("a")))
         assertNull("not there", failing(null).names(File(folder, "none")))
     }
+
+    // --- The copy is on the disk before the original goes ---
+
+    /** The app's own storage does not confirm the copy: the move stops there, and the original stays. */
+    @Test
+    fun a_copy_that_the_storage_does_not_confirm_never_costs_the_original() =
+        runBlocking {
+            for (errno in NOT_ANSWERING) {
+                fresh()
+                val f = file("Download/evil.apk")
+                fs.folderSync = { d -> errno.takeIf { d == qdir } }
+                assertEquals("errno $errno", MoveResult.NotMoved(MoveFailure.OTHER), movePath(f))
+                assertEquals("errno $errno", CONTENT, f.readText())
+                mend()
+                assertNothingInQuarantine()
+            }
+        }
+
+    /** Nor does a recovery delete it while that storage does not answer: the row waits. */
+    @Test
+    fun a_recovery_keeps_the_original_while_the_copy_is_not_confirmed() =
+        runBlocking {
+            for (errno in NOT_ANSWERING) {
+                fresh()
+                val f = diedBeforeTheDelete()
+                fs.folderSync = { d -> errno.takeIf { d == qdir } }
+                val q = quarantine()
+                q.recover()
+                assertEquals("errno $errno", CONTENT, f.readText())
+                assertWaits("errno $errno", q)
+                mend()
+                q.recover()
+                assertFalse(f.exists())
+                assertHeldOnce("errno $errno")
+            }
+        }
+
+    // --- A move that cannot end by itself has a way out ---
+
+    /** What keeps a move from ending, whatever the recovery does: nobody knows whether the original is there. */
+    private val stuckWays: Map<String, (File) -> Unit> =
+        mapOf(
+            "the card does not come back" to { _ -> cardOut() },
+            "the original cannot be read" to { f -> fs.blind = { it == f } },
+            "a folder has its name" to { f ->
+                assertTrue(f.delete())
+                assertTrue(f.mkdir())
+            },
+        )
+
+    private suspend fun stuck(way: (File) -> Unit): Pair<Quarantine, QuarantineEntity> {
+        fresh()
+        way(diedBeforeTheDelete())
+        val q = quarantine()
+        q.recover()
+        return q to q.stuck().single()
+    }
+
+    @Test
+    fun a_stuck_move_can_end_with_its_copy_kept() =
+        runBlocking {
+            for ((what, way) in stuckWays) {
+                val (q, row) = stuck(way)
+                assertEquals(what, StuckEnd.HELD, q.keepStuck(row.id))
+                assertHeldOnce(what)
+                assertEquals(what, 0, q.unfinished())
+                assertTrue(what, q.stuck().isEmpty())
+            }
+        }
+
+    @Test
+    fun a_stuck_move_can_end_with_its_copy_deleted_and_nothing_else() =
+        runBlocking {
+            for ((what, way) in stuckWays) {
+                val (q, row) = stuck(way)
+                val outside = shared.walk().count()
+                assertEquals(what, StuckEnd.DELETED, q.deleteStuck(row.id))
+                assertNothingInQuarantine()
+                assertEquals("$what: nothing outside is touched", outside, shared.walk().count())
+            }
+        }
+
+    /** The original can be seen by then: it is settled as the recovery does, and no only copy is deleted. */
+    @Test
+    fun a_stuck_move_that_can_be_settled_by_then_is_settled() =
+        runBlocking {
+            for (delete in listOf(true, false)) {
+                // The original went meanwhile: what is left is the only copy, and the warning did not say so.
+                val (q, row) = stuck { f -> fs.blind = { it == f } }
+                mend()
+                assertTrue(File(row.originalDir!!, row.originalName).delete())
+                assertEquals(StuckEnd.HELD, if (delete) q.deleteStuck(row.id) else q.keepStuck(row.id))
+                assertHeldOnce("settled, delete $delete")
+                // No longer stuck: neither takes a row that is held, nor one that is gone.
+                assertEquals(StuckEnd.HELD, q.deleteStuck(row.id))
+                assertEquals(1, copiesInQuarantine())
+                assertEquals(StuckEnd.GONE, q.deleteStuck("none"))
+                assertEquals(StuckEnd.GONE, q.keepStuck("none"))
+            }
+        }
+
+    /** A copy that is not there is never kept, and one that cannot be deleted waits as it was. */
+    @Test
+    fun a_stuck_move_whose_end_fails_waits() =
+        runBlocking {
+            val (q, row) = stuck { f -> fs.blind = { it == f } }
+            fs.deleteFailures[stored(row).path] = FsFailure.OTHER
+            assertEquals(StuckEnd.WAITS, q.deleteStuck(row.id))
+            fs.deleteFailures.clear()
+            assertWaits("the copy is not deleted", q)
+            fs.absent = { it == stored(row) }
+            fs.folderSync = { d -> OsConstants.EIO.takeIf { d == qdir } }
+            assertEquals(StuckEnd.WAITS, q.keepStuck(row.id))
+            assertEquals(QuarantineState.MOVING, dao.get(row.id)!!.state)
+        }
+
+    /** What the move that did not end left as the file's result goes once the recovery ends it: it moved. */
+    @Test
+    fun a_move_that_the_recovery_ends_is_not_said_to_have_failed() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            val failed = FileScanQueueRows.match(f.path, sha(CONTENT)).copy(moveFailure = MoveFailure.OTHER)
+            val other = failed.copy(path = f.path + ".other")
+            results.upsert(failed)
+            results.upsert(other)
+            var ended = 0
+            quarantine(onMoveEnded = { ended++ }).recover()
+            assertHeldOnce("ended")
+            assertEquals(setOf(other.path), results.rows.value.keys)
+            assertEquals("its alert is looked at again", 1, ended)
+        }
+
+    /** Kept by the person, the original may still be there: its bad news stays. */
+    @Test
+    fun a_copy_kept_by_the_person_keeps_the_result_of_the_original() =
+        runBlocking {
+            val (q, row) = stuck { f -> fs.blind = { it == f } }
+            val path = File(row.originalDir!!, row.originalName).path
+            results.upsert(FileScanQueueRows.match(path, sha(CONTENT)))
+            q.keepStuck(row.id)
+            assertEquals(setOf(path), results.rows.value.keys)
+        }
+
+    /** A delete that the storage did not confirm may have left a held row with no copy: nothing to restore. */
+    @Test
+    fun a_held_row_whose_copy_is_gone_is_known() =
+        runBlocking {
+            val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+            val other = (movePath(file("Download/other.apk")) as MoveResult.Moved).id
+            fs.folderSync = { d -> OsConstants.EIO.takeIf { d == qdir } }
+            val q = quarantine()
+            assertFalse(q.delete(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+            assertEquals(setOf(id), q.withoutCopy())
+            mend()
+            assertTrue("it can still be taken off the list", q.delete(id))
+            assertEquals(emptySet<String>(), q.withoutCopy())
+            assertEquals(QuarantineState.HELD, dao.get(other)!!.state)
+        }
 
     /** Only «does not exist» says it: a look that answers does not, nor one that fails for any other cause. */
     @Test
@@ -1781,4 +1945,27 @@ class QuarantineTest {
                 .digest(s.toByteArray())
                 .joinToString("") { "%02x".format(it) }
     }
+}
+
+/** Rows of the file table for the tests of the quarantine. */
+internal object FileScanQueueRows {
+    fun match(
+        path: String,
+        sha256: String,
+    ) = FileScanResultEntity(
+        path = path,
+        size = 1,
+        mtimeMs = 1,
+        sha256 = sha256,
+        verdict = FileVerdict.KNOWN_MALWARE,
+        status = FileStatus.COMPLETE,
+        findings = emptyList(),
+        issues = emptyList(),
+        entries = 0,
+        analyzerVersion = 1,
+        hashesListAtUnix = 1,
+        scannedAtMs = 1,
+        moveFailure = null,
+        alertedKind = "NOT_MOVED",
+    )
 }

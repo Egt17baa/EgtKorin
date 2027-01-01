@@ -2789,7 +2789,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
   - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
-    desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q` ⇒ ruta:
+    desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q`, con
+    `fsync` de la carpeta: si el almacenamiento no contesta, el movimiento se deshace y el original se queda ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
     borra el original. Solo se dice «movido» (`HELD`) si el borrado dijo que borró, si se sabe que el original ya no
     está o si en su ruta se han leído otros bytes. Si el borrado da un error y el archivo sigue ahí, no se movió. Si no
@@ -2922,7 +2923,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     cuenta, lo dice la app con sus palabras cuando es lo que falta para leer la superposición de otra app.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
-    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado; `.q` y se
+    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado (si
+    la carpeta de la cuarentena contesta al sincronizar; si no, la fila espera); `.q` y se
     sabe que el original no está, o en su ruta se han leído otros bytes ⇒ `HELD`; si no se sabe, la fila espera con su
     copia y no se dice que se movió. «No está» pide todo esto a la vez: su ruta es de un volumen montado ahora; el
     acceso a todos los archivos está dado, antes y después de mirar; al mirarlo, Android contesta que no existe (un
@@ -2951,7 +2953,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     que no se puede leer ahora espera a la vez siguiente. Nunca toca una operación en curso: todas tienen el cerrojo, y
     un «Guardar como» que escribe sin él está apuntado (`savingAs`). Mientras una fila no listada siga ahí, la pantalla
     nunca dice que la cuarentena está vacía; si quedó a medias, dice cuántas (`quarantine_unfinished`), y no lo dice de
-    una operación en curso. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
+    una operación en curso. Un movimiento que el repaso no puede terminar, porque no se sabe si el original sigue en su
+    sitio, sale debajo con su nombre y dos botones, cada uno con su confirmación: «Quedarme la copia» (`keepStuck`: la
+    fila pasa a `HELD`) y «Borrar» (`deleteStuck`: se borra la copia, con el aviso de que puede ser la única; un archivo
+    de la lista de stalkerware pide además el aviso de siempre). Antes se prueba el repaso otra vez: si entonces se
+    sabe que el original ya no está, la copia se guarda y no se borra. Ninguno toca el original. Cuando el repaso
+    termina un movimiento, se retiran el resultado de esa ruta con ese hash y su aviso de «no se pudo mover». Una fila
+    `HELD` cuya copia ya no está no ofrece «Restaurar», solo «Borrar», y lo dice. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
     borra, y se dice (aceptado, [S8]).
 - **«Analizar archivo» y «Compartir con EgtKorin»** (tarea 24; spec Plan 5b §5.8; `files/PickedScans`,
   `ui/files/ShareActivity`, `PickedResultScreen`): el selector del sistema (`ACTION_OPEN_DOCUMENT`, `*/*`, varios) y

@@ -5,6 +5,7 @@
 package io.github.egt17baa.egtkorin.ui.files
 
 import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,14 +52,19 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
  * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
  * tap here [N15], and a file of the stalkerware list is not deleted without the warning after it: an alert only
  * highlights its row and brings it into sight. The honest limit is always there, first in the list. It says that it is
- * empty only when there is no row at all: one left half way is not listed, and is counted instead.
+ * empty only when there is no row at all: one left half way is not listed, and is counted instead; a move that cannot end by
+ * itself is shown under that count, with what the person can do with its copy ([StuckRow]).
  */
 @Composable
 fun QuarantineScreen(
     state: QuarantineScreenState,
     actions: QuarantineActions = QuarantineActions(),
 ) {
-    val cards = cardsAbove(state, actions)
+    // Held here: a row out of sight is not composed.
+    var warned by rememberSaveable { mutableStateOf<String?>(null) }
+    // Set below, before any card is drawn: it needs to know how many there are.
+    lateinit var onRow: QuarantineActions
+    val cards = cardsAbove(state, actions) { onRow }
     val row = state.items.indexOfFirst { it.id == state.highlight }
     val list = rememberLazyListState()
     val leave = followAlert(list, state, if (row < 0) null else cards.size + row)
@@ -66,14 +72,12 @@ fun QuarantineScreen(
     val delete = { id: String ->
         leave()
         awaitAnswer(id)
-        actions.onDelete(id)
+        if (state.stuck.any { it.id == id }) actions.onDeleteStuck(id) else actions.onDelete(id)
     }
-    // Held here: a row out of sight is not composed.
-    var warned by rememberSaveable { mutableStateOf<String?>(null) }
-    state.items.firstOrNull { it.id == warned && !state.busy }?.let { item ->
+    (state.items + state.stuck).firstOrNull { it.id == warned && !state.busy }?.let { item ->
         FileSafetyWarning(FileStep.DELETE, { warned = null }, actions.onContacts) { delete(item.id) }
     }
-    val onRow =
+    onRow =
         QuarantineActions(
             onRestore = { id ->
                 leave()
@@ -81,13 +85,18 @@ fun QuarantineScreen(
                 actions.onRestore(id)
             },
             onDelete = { id ->
-                val warns = state.items.any { it.id == id && it.warnsBeforeDelete }
+                val warns = (state.items + state.stuck).any { it.id == id && it.warnsBeforeDelete }
                 if (warns) warned = id else delete(id)
             },
             onSaveAs = { id, name ->
                 leave()
                 awaitAnswer(id)
                 actions.onSaveAs(id, name)
+            },
+            onKeepStuck = { id ->
+                leave()
+                awaitAnswer(id)
+                actions.onKeepStuck(id)
             },
         )
     SubScreen(stringResource(R.string.files_action_quarantine_open), actions.onBack, listState = list) {
@@ -105,6 +114,7 @@ fun QuarantineScreen(
 private fun cardsAbove(
     state: QuarantineScreenState,
     actions: QuarantineActions,
+    onStuck: () -> QuarantineActions,
 ): List<@Composable () -> Unit> =
     buildList {
         add { NoticeCard(stringResource(R.string.quarantine_honest_limit)) }
@@ -118,6 +128,7 @@ private fun cardsAbove(
         }
         if (state.unreadable) add { NoticeCard(stringResource(R.string.quarantine_unreadable)) }
         if (state.unfinished > 0) add { NoticeCard(unfinishedText(state.unfinished)) }
+        state.stuck.forEach { item -> add { StuckRow(item, enabled = !state.busy, onStuck()) } }
         if (state.loaded && !state.unreadable && state.isEmpty) {
             add { NoticeCard(stringResource(R.string.quarantine_empty)) }
         }
@@ -216,16 +227,61 @@ private fun QuarantineRow(
         Text(folder, color = text, style = body)
         Text(stringResource(R.string.quarantine_item_date, Formats.dateTime(item.addedMs)), color = text, style = body)
         Text(stringResource(FileTexts.quarantineReason(item.reason)), color = text, style = body)
+        if (item.copyGone) Text(stringResource(R.string.quarantine_copy_gone), color = text, style = body)
         if (enabled) Buttons(item, actions)
     }
 }
 
 /**
+ * A move that did not end and that EgtKorin cannot end by itself: nobody knows whether the original is still where it
+ * was. The person keeps the copy, which is then held as any other, or deletes it; each asks first, and says so.
+ */
+@Composable
+private fun StuckRow(
+    item: QuarantineItem,
+    enabled: Boolean,
+    actions: QuarantineActions,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val body = MaterialTheme.typography.bodyMedium
+    Column(
+        Modifier.fillMaxWidth().glass(GlassLevel.Medium).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(item.name, color = text, style = MaterialTheme.typography.titleMedium)
+        item.folder?.let {
+            Text(stringResource(R.string.quarantine_item_folder, it), color = text, style = body)
+        }
+        Text(stringResource(R.string.quarantine_stuck), color = text, style = body)
+        if (enabled) {
+            val keep = stringResource(R.string.quarantine_action_keep_copy)
+            ConfirmedButton(
+                label = keep,
+                title = stringResource(R.string.quarantine_confirm_keep_copy_title),
+                text = naming(item, stringResource(R.string.quarantine_confirm_keep_copy)),
+                confirmLabel = keep,
+                onConfirm = { actions.onKeepStuck(item.id) },
+            )
+            DeleteButton(item, R.string.quarantine_confirm_delete_stuck, actions)
+        }
+    }
+}
+
+/**
  * «Restaurar» (to its folder; a picked file, which has none, through «Guardar como»: the confirmation says the user
- * chooses where) and «Borrar». While a call is in flight no button is shown, so no second confirmation can be asked.
+ * chooses where) and «Borrar»; only this one of a file whose copy is gone. While a call is in flight no button is shown, so no second confirmation can be asked.
  */
 @Composable
 private fun Buttons(
+    item: QuarantineItem,
+    actions: QuarantineActions,
+) {
+    if (!item.copyGone) RestoreButton(item, actions)
+    DeleteButton(item, R.string.quarantine_confirm_delete, actions)
+}
+
+@Composable
+private fun RestoreButton(
     item: QuarantineItem,
     actions: QuarantineActions,
 ) {
@@ -243,11 +299,19 @@ private fun Buttons(
             }
         },
     )
+}
+
+@Composable
+private fun DeleteButton(
+    item: QuarantineItem,
+    @StringRes confirmation: Int,
+    actions: QuarantineActions,
+) {
     val delete = stringResource(R.string.quarantine_action_delete)
     ConfirmedButton(
         label = delete,
         title = stringResource(R.string.quarantine_confirm_delete_title),
-        text = naming(item, stringResource(R.string.quarantine_confirm_delete)),
+        text = naming(item, stringResource(confirmation)),
         confirmLabel = delete,
         onConfirm = { actions.onDelete(item.id) },
     )
@@ -313,6 +377,8 @@ private fun messageText(message: QuarantineMessage): String =
         is QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed_named, message.name)
         is QuarantineMessage.DeleteUnknown -> stringResource(R.string.quarantine_delete_unknown_named, message.name)
         is QuarantineMessage.RestoreUnknown -> stringResource(R.string.quarantine_restore_unknown_named, message.name)
+        is QuarantineMessage.CopyKept -> stringResource(R.string.quarantine_copy_kept, message.name)
+        is QuarantineMessage.KeepUnknown -> stringResource(R.string.quarantine_keep_unknown, message.name)
         is QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
     }
 
@@ -328,5 +394,7 @@ private fun messageTitle(message: QuarantineMessage): String? =
         is QuarantineMessage.DeleteFailed,
         is QuarantineMessage.DeleteUnknown,
         is QuarantineMessage.RestoreUnknown,
+        is QuarantineMessage.CopyKept,
+        is QuarantineMessage.KeepUnknown,
         -> null
     }
