@@ -380,6 +380,21 @@ class HomeScreenTest {
         assertEquals(true, toggled)
     }
 
+    /** Which DNS the notice names, and whether it was accepted, is in the settings. */
+    @Test
+    fun `the protection switch waits for the settings`() {
+        val home = state(FilterState.Off)
+        var shown by mutableStateOf(home.copy(settingsRead = false))
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        rule.onNodeWithText("Protección").assertIsNotEnabled()
+        for (read in listOf(home, home.copy(settingsRead = false, settingsFailed = true))) {
+            shown = read
+            rule.onNodeWithText("Protección").assertIsEnabled()
+            shown = home.copy(settingsRead = false)
+            rule.onNodeWithText("Protección").assertIsNotEnabled()
+        }
+    }
+
     @Test
     fun `module_card_toggles_category - the tile is the switch`() {
         var changed: Pair<FilterCategory?, Boolean>? = null
