@@ -4,7 +4,8 @@
 """Checks on lists kept in the docs: the manual-check list of `docs/android.md` has its nine Plan 5b lines, and the
 pendientes file of Plan 5b holds every parked row of the final review's three triage tables; and the legal register
 keeps out what the round-3 texts and an earlier decision keep out (unpublished opinions, a human promise in §4.7); and
-the runbook of the false-positive channel (Plan 5c Task FP-5d) carries counsel's texts word for word."""
+the runbook of the false-positive channel (Plan 5c Task FP-5d) carries counsel's texts word for word; and the legal notice
+and the privacy policy are there in both languages, say what they must, and have no gap left once the gate closes them."""
 import datetime
 import re
 import sys
@@ -12,7 +13,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_data_files import echap_open_conditions, flat, legal_section  # noqa: E402  (functions only: no test class)
+import release_version  # noqa: E402
+from test_data_files import echap_open_conditions, flat, legal_section, real_sources  # noqa: E402  (functions only: no test class)
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "docs" / "android.md"
@@ -410,6 +412,26 @@ class LegalRegister(unittest.TestCase):
             "seguridad.egt17baa@gmail.com with the package name, the version and what you believe is wrong. If it is an "
             "error, it will be corrected in a later version.", item)
 
+    def test_who_flagged_an_app_and_when_it_stops_matching(self):
+        # Counsel's literals. A fixed copy does not change by itself, so the next publication is not the term for it.
+        item = wrong_app_item(legal_section("## 4. "))
+        for literal in (
+                "muestra como coincidencia con una fuente de malware conocido o con una lista pública de apps espía y crees "
+                "que es un error, pide la corrección a la fuente que nombra la coincidencia",
+                "Cuando la fuente lo retira, deja de coincidir: con ESET y Cisco Talos, desde la publicación siguiente; con "
+                "Echap, cuando el proyecto revisa los cambios de esa fuente, una vez al mes y en cada versión de la app. Si es "
+                "urgente o la fuente no responde, escribe a seguridad.egt17baa@gmail.com y el proyecto lo mirará sin esperar "
+                "a esa revisión.",
+                "shows as a match with a source of known malware or with a public list of spy apps, and you think it is a "
+                "mistake, ask the source named in the match for the correction (ESET `malware-ioc`, Cisco Talos IOCs or Echap "
+                "`stalkerware-indicators`).",
+                "Once the source removes it, it stops matching: with ESET and Cisco Talos, from the next publication; with "
+                "Echap, when the project reviews the changes of that source, once a month and with each version of the app. If "
+                "it is urgent or the source does not answer, write to seguridad.egt17baa@gmail.com and the project will look "
+                "at it without waiting for that review."):
+            self.assertEqual(item.count(literal), 1, literal[:40])
+        self.assertNotIn("cuando la fuente lo retira, deja de coincidir desde la publicación siguiente", item)
+
     def test_hash_section_self_test(self):
         text = "\n7. **App marcada por error** x\n   > Si se confirma, su hash se añade a `data/hashes-allow.txt`.\n"
         self.assertEqual(["si se confirma", "hashes-allow.txt"], human_promises(wrong_app_item(text)))
@@ -714,6 +736,151 @@ class ReleaseGateV1(unittest.TestCase):
     def test_gate_item_self_test(self):
         with self.assertRaises(AssertionError):
             gate_item("FP6-NO-SUCH-ITEM")
+
+
+# The two papers of the app, each in one file, Spanish first: file -> (title in each language, items of the gate that close
+# it).
+LEGAL_PAPERS = {
+    "aviso-legal.md": ("# Aviso legal de EgtKorin", "# EgtKorin legal notice", ("P6-LEGAL-NOTICE",)),
+    "privacidad.md": ("# Política de privacidad de EgtKorin", "# EgtKorin privacy policy",
+                      ("PLAN3-PRIVACY", "P6-PRIVACY-CHECKER")),
+}
+VERSION_LINES = (r"\*Versión de (.+?)\. Se aplica a EgtKorin desde la versión (.+?)\.\*",
+                 r"\*Version of (.+?)\. It applies to EgtKorin from version (.+?)\.\*")
+GAPS = (("[fecha]", "[vX.Y.Z]"), ("[date]", "[vX.Y.Z]"))
+MAILBOX = "seguridad.egt17baa@gmail.com"
+
+
+def paper_problems(name, text, closed):
+    """What is wrong in the shape of one of the papers. Its date and version are the two gaps to fill in at the release:
+    they may be open, both and in both languages, only while no item of the gate that closes it is `closed`."""
+    spanish_title, english_title, _ = LEGAL_PAPERS[name]
+    halves = text.split("\n---\n")
+    if len(halves) != 2 or not halves[0].startswith(spanish_title + "\n") \
+            or not halves[1].lstrip("\n").startswith(english_title + "\n"):
+        return ["%s: not one part in Spanish and one in English" % name]
+    points = [re.findall(r"^\*\*(\d+)\. ", half, re.M) for half in halves]
+    out = []
+    if points[0] != points[1] or points[0] != [str(n + 1) for n in range(len(points[0]))] or not points[0]:
+        out.append("%s: not the same points in both languages" % name)
+    if [half.count("\n|") for half in halves[:1]] != [half.count("\n|") for half in halves[1:]]:
+        out.append("%s: not the same rows in both languages" % name)
+    if set(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]*\w", text)) != {MAILBOX}:
+        out.append("%s: another mailbox" % name)
+    lines = [re.findall(pattern, half) for pattern, half in zip(VERSION_LINES, halves)]
+    if [len(x) for x in lines] != [1, 1]:
+        return out + ["%s: no line with its date and version" % name]
+    values = tuple(x[0] for x in lines)
+    if values == GAPS and text.count("[vX.Y.Z]") == 2:
+        return out + (["%s: closed in the gate with its date and version still open" % name] if closed else [])
+    try:
+        if values[0] != values[1] or "[vX.Y.Z]" in text:
+            raise ValueError("not the same in both languages")
+        datetime.date.fromisoformat(values[0][0])
+        release_version.parse_tag(values[0][1])
+    except ValueError as e:
+        out.append("%s: %s" % (name, e))
+    return out
+
+
+class LegalPapers(unittest.TestCase):
+    def read(self, name):
+        return (ROOT / "docs" / "legal" / name).read_text(encoding="utf-8")
+
+    def says(self, name, *literals):
+        text = flat(self.read(name))
+        for literal in literals:
+            self.assertIn(literal, text, name)
+
+    def test_both_are_whole_and_linked_from_the_readme(self):
+        readme = README.read_text(encoding="utf-8")
+        for name, (_, _, items) in LEGAL_PAPERS.items():
+            closed = any(gate_item(i)["closed"] for i in items)
+            self.assertEqual(paper_problems(name, self.read(name), closed), [])
+            self.assertIn("](docs/legal/%s)" % name, readme)
+
+    def test_every_link_of_theirs_goes_somewhere(self):
+        for name in LEGAL_PAPERS:
+            links = re.findall(r"\]\(([^)#]+)(?:#([^)]*))?\)", self.read(name))
+            self.assertGreater(len(links), 1, name)
+            for path, anchor in links:
+                target = ROOT / "docs" / "legal" / path
+                self.assertTrue(target.is_file(), path)
+                headings = re.findall(r"^#+ (.*)$", target.read_text(encoding="utf-8"), re.M)
+                slugs = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
+                self.assertIn(anchor or "", slugs | {""}, path)
+
+    def test_neither_says_what_is_not_so(self):
+        for name in LEGAL_PAPERS:
+            text = flat(self.read(name))
+            self.assertNotRegex(text, r"\bPIN\b", name)
+            for bad in ("decides mantener", "No se borra al desinstalar la app", "It is not deleted when you uninstall the app"):
+                self.assertNotIn(bad, text, name)
+
+    def test_the_notice_says_what_it_must(self):
+        self.says(
+            "aviso-legal.md",
+            "**Los datos de terceros incluidos en las listas se rigen por sus propias licencias, indicadas en `NOTICE`; nada "
+            "de este aviso limita los derechos que esas licencias conceden.**",
+            "**The third-party data included in the lists is governed by its own licences, listed in `NOTICE`; nothing in this "
+            "notice limits the rights those licences grant.**",
+            "con una fuente de malware conocido o con una lista pública de apps espía, y crees que es un error, sigue los "
+            "pasos de «App marcada por error» en [`docs/legal/fuentes-de-datos.md`](fuentes-de-datos.md#4-",
+            "with a source of known malware or with a public list of spy apps, and you think it is a mistake, follow the "
+            "steps in «App marcada por error»")
+        # A notice that named a source nobody publishes would say something false. When there is one, whether to name it
+        # is to be decided.
+        if not any(s["kind"] == "stalkerware" for s in real_sources()):
+            self.assertNotRegex(self.read("aviso-legal.md"), r"(?i)echap")
+
+    def test_the_policy_says_what_is_kept_and_what_leaves(self):
+        self.says(
+            "privacidad.md",
+            "| Señales de vigilancia:", "| Signs of monitoring:", "**Informes.**", "**Reports.**",
+            "**Comparación con la lista de apps espía.**", "**Comparison with the list of spy apps.**",
+            "| Cámara (se pide al tocar «Escanear QR») |", "| Camera (asked when you tap “Scan QR code”) |",
+            "El comprobador de enlaces, mensajes y QR trabaja en el móvil: no abre el enlace ni lo consulta en internet, y no "
+            "guarda ni envía lo que compruebas.",
+            "The checker for links, messages and QR codes works on the phone: it does not open the link or look it up on the "
+            "internet, and it does not store or send what you check.",
+            "Si esa red no ofrece uno que se pueda usar, EgtKorin usa Quad9 y lo dice en Ajustes.",
+            "If that network offers none that can be used, EgtKorin uses Quad9 and says so in Settings.",
+            "los números con que Android identifica el archivo", "the numbers Android uses to identify the file",
+            "el SHA-256 de lo que lleva dentro", "the SHA-256 of what is inside",
+            "| Las apps que marcas como de confianza:", "| The apps you mark as trusted:",
+            "Hasta que les quites la confianza en su ficha o desinstales la app;",
+            "Until you withdraw your trust on the app's page or uninstall the app;",
+            "**7. Si nos escribes.**", "**7. If you write to us.**")
+        # The camera and the checker are told in the README with the same words.
+        readme = flat(README.read_text(encoding="utf-8"))
+        for sentence in ("EgtKorin solo usa la cámara cuando tocas «Escanear QR» y mientras ves la pantalla de captura.",
+                         "Lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía.",
+                         "no abre el enlace ni lo consulta en internet, y no guarda ni envía lo que compruebas."):
+            self.assertIn(sentence, readme)
+            self.says("privacidad.md", sentence)
+
+    def test_paper_self_test(self):
+        name = "aviso-legal.md"
+        good = ("# Aviso legal de EgtKorin\n\n*Versión de {0}. Se aplica a EgtKorin desde la versión {1}.*\n\n**1. Uno.** a "
+                + MAILBOX + "\n\n**2. Dos.** b\n\n---\n\n# EgtKorin legal notice\n\n*Version of {2}. It applies to EgtKorin "
+                "from version {3}.*\n\n**1. One.** a\n\n**2. Two.** b\n")
+        gaps = good.format("[fecha]", "[vX.Y.Z]", "[date]", "[vX.Y.Z]")
+        full = good.format("2027-01-31", "v1.2.3", "2027-01-31", "v1.2.3")
+        self.assertEqual(paper_problems(name, gaps, False), [])
+        for closed in (False, True):
+            self.assertEqual(paper_problems(name, full, closed), [])
+        self.assertEqual(len(paper_problems(name, gaps, True)), 1)
+        for text in (good.format("2027-01-31", "[vX.Y.Z]", "2027-01-31", "[vX.Y.Z]"),
+                     good.format("2027-01-31", "v1.2.3", "[date]", "[vX.Y.Z]"),
+                     good.format("2027-01-31", "v1.2.3", "2027-02-01", "v1.2.3"),
+                     good.format("2027-01-31", "v1.2.3", "2027-01-31", "v1.2.4"),
+                     good.format("2027-02-31", "v1.2.3", "2027-02-31", "v1.2.3"),
+                     good.format("2027-01-31", "1.2.3", "2027-01-31", "1.2.3"),
+                     full.replace("**2. Two.** b", ""), full.replace("**2. ", "**3. "), full.replace("\n---\n", "\n"),
+                     full.replace("# EgtKorin legal notice", "# Otro"), full + "| a | b |\n", full + "otro@example.com\n",
+                     full.replace(MAILBOX, ""), full.replace("*Version of", "Version of"), full + "[vX.Y.Z]\n"):
+            for closed in (False, True):
+                self.assertNotEqual(paper_problems(name, text, closed), [], text)
 
 
 FP_SECTION_NEEDLES = (

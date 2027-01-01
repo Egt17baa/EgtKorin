@@ -655,16 +655,28 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    una lista pública de apps espía (el §4.2 cubre los dominios; `README.md` enlaza este apartado):
 
    > **App marcada por error.** Si desarrollas o distribuyes una app o un archivo que EgtKorin muestra como
-   > coincidencia con una fuente de malware conocido y crees que es un error, pide la corrección a la fuente que nombra
-   > la coincidencia (ESET `malware-ioc`, Cisco Talos IOCs o Echap `stalkerware-indicators`): cuando la fuente lo
-   > retira, deja de coincidir desde la publicación siguiente. El canal automático de avisos cubre solo dominios: un
-   > aviso sobre una app no recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses.
-   > Una reclamación formal va por seguridad.egt17baa@gmail.com.
+   > coincidencia con una fuente de malware conocido o con una lista pública de apps espía y crees que es un error,
+   > pide la corrección a la fuente que nombra la coincidencia (ESET `malware-ioc`, Cisco Talos IOCs o Echap
+   > `stalkerware-indicators`). Cuando la fuente lo retira, deja de coincidir: con ESET y Cisco Talos, desde la
+   > publicación siguiente; con Echap, cuando el proyecto revisa los cambios de esa fuente, una vez al mes y en cada
+   > versión de la app. Si es urgente o la fuente no responde, escribe a seguridad.egt17baa@gmail.com y el proyecto lo
+   > mirará sin esperar a esa revisión. El canal automático de avisos cubre solo dominios: un aviso sobre una app no
+   > recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses. Una reclamación formal
+   > va por seguridad.egt17baa@gmail.com.
    >
    > Si lo que crees erróneo es el nivel de riesgo, un acceso o que la app aparezca como app de control parental o de
    > supervisión, eso no viene de una lista: lo calcula o lo lee EgtKorin. Escribe a seguridad.egt17baa@gmail.com con
    > el nombre de paquete, la versión y lo que crees que está mal. Si es un error, se corregirá en una versión
    > posterior.
+   >
+   > **App flagged by mistake.** If you develop or distribute an app or a file that EgtKorin shows as a match with a
+   > source of known malware or with a public list of spy apps, and you think it is a mistake, ask the source named in
+   > the match for the correction (ESET `malware-ioc`, Cisco Talos IOCs or Echap `stalkerware-indicators`). Once the
+   > source removes it, it stops matching: with ESET and Cisco Talos, from the next publication; with Echap, when the
+   > project reviews the changes of that source, once a month and with each version of the app. If it is urgent or the
+   > source does not answer, write to seguridad.egt17baa@gmail.com and the project will look at it without waiting for
+   > that review. The automatic channel covers only domains: a report about an app gets no automatic reply. The
+   > project reviews its *hash* sources every six months. A formal complaint goes to seguridad.egt17baa@gmail.com.
    >
    > If what you believe is wrong is the risk level, an access, or the app being shown as a parental control or
    > monitoring app, that does not come from a list: EgtKorin calculates it or reads it. Write to
