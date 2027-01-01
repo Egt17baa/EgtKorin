@@ -273,6 +273,8 @@ class CheckStringsTest {
             QrRead.Unavailable -> "check_qr_unavailable"
 
             QrRead.Busy -> "check_qr_busy"
+
+            QrRead.BusyLarge -> "check_qr_busy_large"
         }
 
     private companion object {
@@ -285,12 +287,12 @@ class CheckStringsTest {
          * The two SHA-256 of the checker's strings as counsel read them (`name\tvalue\n`, sorted by name), with
          * `check_issue_list_kept` as counsel's opinion on lot 5c, point 9 (b), writes it, and
          * `check_issue_list_incomplete` and `check_issue_lists_not_known`, which Annex A adds with its note of
-         * 2026-12-31.
+         * 2026-12-31, and `check_qr_busy_large`, with its note of 2027-01-01.
          */
         val COUNSEL_READ =
             mapOf(
-                "values" to "312749e7a75cfc013b37d0dc15ff9a280f90dd9c111fab76ac526d4aed339fa0",
-                "values-es" to "2f64b2b59bba141d89169c3fbada002a40dbeddf694e6f95d647572fcfd32ecf",
+                "values" to "ca2fc694cc10736e50b1bc68be2a6f1cef71bd7020a5ddf9bbb67c97199df19a",
+                "values-es" to "ecf6c1fa44475d04ed6b19308c4e1b9044bcc94e3a83356c75601050e70b75cc",
             )
 
         /** docs/formats.md § Niveles: the code and the key of its heading. */
@@ -367,6 +369,7 @@ class CheckStringsTest {
                 QrRead.TimedOut,
                 QrRead.Unavailable,
                 QrRead.Busy,
+                QrRead.BusyLarge,
             )
 
         /** The seven camera keys of amendment 71. */

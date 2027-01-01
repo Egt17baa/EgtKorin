@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -796,6 +797,31 @@ class AnalyzerClientTest {
                     assertTrue("the file analysis goes on", file.isActive)
                     hang.countDown()
                     assertTrue(file.await() is AnalyzerOutcome.Reply)
+                }
+            } finally {
+                hang.countDown()
+            }
+        }
+
+    /** A page may hold it for minutes: said apart, and only while it is one. */
+    @Test
+    fun a_page_of_a_large_file_is_told_from_any_other_analysis() =
+        runBlocking {
+            val hang = CountDownLatch(1)
+            val answer = {
+                hang.await()
+                byteArrayOf(9)
+            }
+            val binder = FakeBinder { FakeService(fileAnswer = answer, pageAnswer = answer) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            try {
+                withContext(Dispatchers.Default) {
+                    val page = async { client.analyzeFilePage(pfd(), "", 1_000, 60_000) }
+                    while (binder.services.isEmpty()) delay(5)
+                    assertSame(QrCall.BusyLarge, client.decodeQr(pfd(), 10_000, A_WHOLE_READ, queueWaitMs = 50))
+                    val file = async { client.analyzeFile(pfd(), 60_000) }
+                    hang.countDown()
+                    assertTrue(page.await() is AnalyzerOutcome.Reply && file.await() is AnalyzerOutcome.Reply)
                 }
             } finally {
                 hang.countDown()

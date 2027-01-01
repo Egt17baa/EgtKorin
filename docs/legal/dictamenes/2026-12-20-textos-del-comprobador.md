@@ -55,6 +55,12 @@
 >
 > Las conclusiones del dictamen no cambian.
 
+> **Nota de cambio (2027-01-01).** El abogado añade un texto al Anexo A:
+> - `check_qr_busy_large`: cuando no se ha podido leer un QR porque EgtKorin está mirando dentro de un archivo grande.
+>   `check_qr_busy` no cambia.
+>
+> Las conclusiones del dictamen no cambian.
+
 ## 1. Conclusión
 
 1. **Los textos del Anexo A pueden publicarse tal como están**, con las condiciones del §9. Describen lo que hace
@@ -591,6 +597,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `check_qr_timed_out` | Leer el QR tardó demasiado y se detuvo. Prueba con otra imagen o recórtala. | Reading the QR code took too long and was stopped. Try another image or crop it. |
 | `check_qr_unavailable` | Ahora no se puede leer el QR. Inténtalo en un momento. | The QR code cannot be read right now. Try again in a moment. |
 | `check_qr_busy` | No se ha podido leer el QR ahora porque EgtKorin está analizando un archivo. Inténtalo en un momento. | The QR code could not be read now because EgtKorin is analysing a file. Try again in a moment. |
+| `check_qr_busy_large` | No se ha podido leer el QR ahora porque EgtKorin está mirando dentro de un archivo grande. Puede tardar unos minutos. Inténtalo más tarde. | The QR code could not be read now because EgtKorin is looking inside a large file. It may take a few minutes. Try again later. |
 | `check_qr_photo_tips` | Para que se lea mejor: usa una captura de pantalla si puedes; si es una foto, que el código salga entero, recto, enfocado y con buena luz, sin reflejos. | To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections. |
 
 ### A.10 Cámara

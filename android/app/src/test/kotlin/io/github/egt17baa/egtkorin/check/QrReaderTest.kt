@@ -123,6 +123,8 @@ class QrReaderTest {
             val reader = reader(analyzer)
 
             assertSame(QrRead.Busy, reader.read(imageUri))
+            analyzer.answer = QrCall.BusyLarge
+            assertSame(QrRead.BusyLarge, reader.read(imageUri))
             analyzer.answer = QrCall.Done(AnalyzerOutcome.TimedOut)
             assertSame(QrRead.TimedOut, reader.read(imageUri))
             analyzer.answer = QrCall.Done(AnalyzerOutcome.Died)

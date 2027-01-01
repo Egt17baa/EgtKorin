@@ -90,6 +90,10 @@ class AnalyzerClient(
     @Volatile
     private var releaseRequested = false
 
+    /** Whether the last call of a file or an app to hold [mutex] is of a page of a large file. */
+    @Volatile
+    private var inLarge = false
+
     /** Completed by [release] to stop the call in progress; null between calls. */
     @Volatile
     private var stopCurrent: CompletableDeferred<Unit>? = null
@@ -112,7 +116,7 @@ class AnalyzerClient(
     ): AnalyzerOutcome {
         val valid = withContext(Dispatchers.IO) { pageArgumentsValid(fd, cursor, pageMs, budgetMs, isReadOnly) }
         if (!valid) return AnalyzerOutcome.Unavailable
-        return call({ budgetMs }) { service, ms -> service.analyzeFilePage(fd, cursor, pageMs, ms) }
+        return call({ budgetMs }, large = true) { service, ms -> service.analyzeFilePage(fd, cursor, pageMs, ms) }
     }
 
     override suspend fun analyzeAppFiles(
@@ -153,8 +157,8 @@ class AnalyzerClient(
      * without a call.
      *
      * It waits at most [queueWaitMs] (and never past the deadline) for the call lock (a file or app analysis in
-     * progress holds it); still held ⇒ [QrCall.Busy], without binding. Then one call as any other, with these
-     * differences:
+     * progress holds it); still held ⇒ [QrCall.Busy], or [QrCall.BusyLarge] if it is a page of a large file, without
+     * binding. Then one call as any other, with these differences:
      *
      * - **C1:** no outcome of a QR read changes the [UNAVAILABLE_STREAK] count or the pause, in either direction (a
      *   hostile image read three times must not stop file analysis for ten minutes). During a pause it is
@@ -185,7 +189,11 @@ class AnalyzerClient(
                 mutex.lock()
                 locked = true
             }
-            if (locked) QrCall.Done(decodeQrHoldingLock(fd, callBudget)) else QrCall.Busy
+            when {
+                locked -> QrCall.Done(decodeQrHoldingLock(fd, callBudget))
+                inLarge -> QrCall.BusyLarge
+                else -> QrCall.Busy
+            }
         } finally {
             if (locked) mutex.unlock()
             drainRelease()
@@ -240,10 +248,14 @@ class AnalyzerClient(
     /** One call; [remainingMs] is its budget, read once bound (see [callLocked]); [op] gets that budget. */
     private suspend fun call(
         remainingMs: () -> Long,
+        large: Boolean = false,
         op: (IFileAnalyzer, Long) -> ByteArray,
     ): AnalyzerOutcome =
         try {
-            mutex.withLock { callHoldingLock(remainingMs, counted = true, op) }
+            mutex.withLock {
+                inLarge = large
+                callHoldingLock(remainingMs, counted = true, op)
+            }
         } finally {
             drainRelease()
         }
@@ -409,7 +421,10 @@ class AnalyzerClient(
 /** How long a QR read waits for the call lock (a file analysis in progress) before it is [QrCall.Busy]. */
 const val QR_QUEUE_WAIT_MS = 5_000L
 
-/** How a QR read through the analyzer ended: [Done] with the call's outcome, or [Busy] (never bound, nothing read). */
+/**
+ * How a QR read through the analyzer ended: [Done] with the call's outcome, or [Busy] or [BusyLarge] (never bound,
+ * nothing read).
+ */
 sealed interface QrCall {
     data class Done(
         val outcome: AnalyzerOutcome,
@@ -417,6 +432,9 @@ sealed interface QrCall {
 
     /** The call lock stayed held by another analysis for the whole queue wait. */
     data object Busy : QrCall
+
+    /** [Busy] with a page of a large file, which a single huge file inside it can make last for minutes. */
+    data object BusyLarge : QrCall
 }
 
 /**

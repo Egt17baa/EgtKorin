@@ -859,6 +859,7 @@
     <string name="check_qr_timed_out">Reading the QR code took too long and was stopped. Try another image or crop it.</string>
     <string name="check_qr_unavailable">The QR code cannot be read right now. Try again in a moment.</string>
     <string name="check_qr_busy">The QR code could not be read now because EgtKorin is analysing a file. Try again in a moment.</string>
+    <string name="check_qr_busy_large">The QR code could not be read now because EgtKorin is looking inside a large file. It may take a few minutes. Try again later.</string>
     <string name="check_qr_photo_tips">To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections.</string>
     <!-- Plan 5c Tasks FP-7 and 22 (amendment 66; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">No list available: %1$s</string>

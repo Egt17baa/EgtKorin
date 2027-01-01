@@ -53,6 +53,9 @@ sealed interface QrRead {
 
     /** Waited [io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS] behind a file analysis. */
     data object Busy : QrRead
+
+    /** The same, and it is looking inside a large file: it may take minutes. */
+    data object BusyLarge : QrRead
 }
 
 /** The budget of one QR read in `:analyzer` (C3: both passes inside it). */
@@ -111,6 +114,10 @@ class QrReader internal constructor(
         return when (call) {
             QrCall.Busy -> {
                 QrRead.Busy
+            }
+
+            QrCall.BusyLarge -> {
+                QrRead.BusyLarge
             }
 
             is QrCall.Done -> {

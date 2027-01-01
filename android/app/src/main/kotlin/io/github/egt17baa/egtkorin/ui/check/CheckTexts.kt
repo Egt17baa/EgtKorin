@@ -286,6 +286,8 @@ object CheckTexts {
             QrRead.Unavailable -> R.string.check_qr_unavailable
 
             QrRead.Busy -> R.string.check_qr_busy
+
+            QrRead.BusyLarge -> R.string.check_qr_busy_large
         }
 
     /** Whether the photo tips follow an image that was not read: the code was not found or not decoded. */

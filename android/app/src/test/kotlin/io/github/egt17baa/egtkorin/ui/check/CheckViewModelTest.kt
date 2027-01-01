@@ -103,7 +103,7 @@ class CheckViewModelTest {
 
     @Test
     fun image_that_is_not_read_says_so_never_a_result() {
-        for (read in listOf(QrRead.NoCode, QrRead.Several(2), QrRead.Unreadable, QrRead.TooLarge, QrRead.Busy)) {
+        for (read in listOf(QrRead.NoCode, QrRead.Several(2), QrRead.Unreadable, QrRead.TooLarge, QrRead.BusyLarge)) {
             fakes.read = read
             val vm = fakes.vm()
 

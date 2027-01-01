@@ -2742,7 +2742,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `check_qr_wifi_password_hidden` (no se muestra entero el contenido, porque puede llevar la contraseña). Sin `qr`
     (el motor no dijo qué es) no se enseña nada del contenido (revisión de la tarea 22, C-1 e I-1).
   - **En el cliente**: espera la cerradura de llamadas como mucho 5 s (`QR_QUEUE_WAIT_MS`); si sigue ocupada por un
-    análisis de archivo o de app ⇒ `Busy`, sin enlazar. Ningún resultado de un QR cuenta para la pausa de 10 minutos
+    análisis de archivo o de app ⇒ `Busy`, sin enlazar (`BusyLarge`, con su propio texto, si es una página de un
+    archivo grande: una sola entrada enorme puede alargarla minutos). Ningún resultado de un QR cuenta para la pausa de 10 minutos
     ni la reinicia (C1: una imagen hostil leída tres veces no para el análisis de archivos), y durante la pausa es
     `Unavailable` al momento. Al terminar, sea cual sea el resultado, desenlaza salvo que otra llamada espere la
     cerradura (C2: `:analyzer` no queda vivo tras una lectura); tras una respuesta 5 desenlaza siempre, porque el hilo
