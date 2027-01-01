@@ -75,7 +75,7 @@ su commit, y lo que queda tiene un plan en `docs/superpowers/plans/2026-12-09-pe
   abogado digital; titular Egt17baa). Limitación ya documentada en la spec v1 (§8.3: DoT/DoH en una versión posterior). Plan 6.
 - **DEP-12-02 = DEP-001 (Plan 3)** — `android/gradle/verification-metadata.xml` con `verify-signatures=false` (sha256 TOFU):
   activar la verificación de firmas PGP con `trusted-keys` curadas o contrastar cada diff con una segunda fuente.
-  **Obligatorio antes de la primera `v*`.** Plan 6.
+  **Obligatorio antes de la primera `v*`.** Plan 6. Decidido el 2027-01-01: ver DEP-001.
 - Resto de la lista heredada del Plan 3 (`docs/superpowers/plans/2026-12-04-pendientes-plan-3.md`, «Para el Plan 4+») sigue vigente.
 
 ## Cerrados o decididos sin cambio de código

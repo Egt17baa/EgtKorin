@@ -6,7 +6,7 @@
 #
 # Before `sign`, the `gate` job (scripts/release_gate.py, audit I5) refuses a tag whose commit is not on main,
 # whose android.yml/core.yml runs did not conclude success, while any item of docs/release-gate.toml is open,
-# or while Gradle's verify-signatures is false.
+# or while a dependency has neither a checked signature nor a written exception.
 #
 # Modes (decided by the `build` job, output `mode`):
 # - release: a pushed tag v*, or a manual run with dry_run=false started on a v* tag. Only then do
@@ -205,8 +205,8 @@ jobs:
 
   # Release gate (audit I5), before anything is signed: the tagged commit must be reachable from main,
   # android.yml and core.yml must have concluded success on this exact SHA, every «obligatorio antes de la
-  # primera v*» item of docs/release-gate.toml must be closed with evidence, and verify-signatures must be
-  # true (Final M6). Any API error fails (scripts/release_gate.py). In dry-run mode it runs too, so the script
+  # primera v*» item of docs/release-gate.toml must be closed with evidence, and every dependency must have
+  # a checked signature or a written exception (Final M6). Any API error fails (scripts/release_gate.py). In dry-run mode it runs too, so the script
   # is exercised, but its result does not stop the dry run. Read-only token, no secret.
   gate:
     needs: build

@@ -38,13 +38,10 @@ def all_closed():
 NS = "https://schema.gradle.org/dependency-verification"
 
 
-def metadata(signatures="<verify-signatures>true</verify-signatures>", extra=""):
-    return ('<?xml version="1.0" encoding="UTF-8"?>\n<verification-metadata xmlns="%s">\n   <configuration>\n'
-            '      <verify-metadata>true</verify-metadata>\n      %s\n   </configuration>\n%s'
-            '   <components/>\n</verification-metadata>\n' % (NS, signatures, extra))
-
-
-GOOD_METADATA = metadata()
+ONE_FILE = ('<?xml version="1.0" encoding="UTF-8"?>\n<verification-metadata xmlns="%s">\n   <configuration>\n'
+            '      <verify-metadata>true</verify-metadata>\n      <verify-signatures>false</verify-signatures>\n'
+            '   </configuration>\n   <components><component group="g" name="n" version="1"><artifact name="a">'
+            '<sha256 value="%s"/></artifact></component></components>\n</verification-metadata>\n' % (NS, "1" * 64))
 
 
 def run(conclusion="success", status="completed", event="push", branch="main", head_repo=REPO):
@@ -128,36 +125,6 @@ class GateFileTest(unittest.TestCase):
     def test_required_ids_cover_the_audit_and_pendientes(self):
         for required in ("DEP-001", "CRY-002", "FINAL3-M6", "PLAN4-I6"):
             self.assertIn(required, rg.REQUIRED_IDS)
-
-
-class MetadataTest(unittest.TestCase):
-    def test_true_passes(self):
-        self.assertEqual(rg.check_verification_metadata(GOOD_METADATA), [])
-
-    def test_false_fails(self):
-        self.assertTrue(rg.check_verification_metadata(metadata("<verify-signatures>false</verify-signatures>")))
-
-    def test_absent_or_twice_fails(self):
-        self.assertTrue(rg.check_verification_metadata(metadata("")))
-        self.assertTrue(rg.check_verification_metadata(
-            metadata("<verify-signatures>true</verify-signatures><verify-signatures>false</verify-signatures>")))
-
-    def test_comment_or_misplaced_element_does_not_count(self):
-        # Review m2: only configuration/verify-signatures of the parsed document counts.
-        self.assertTrue(rg.check_verification_metadata(metadata("<!-- <verify-signatures>true</verify-signatures> -->")))
-        self.assertTrue(rg.check_verification_metadata(
-            metadata("", extra="   <components><verify-signatures>true</verify-signatures></components>\n")))
-
-    def test_malformed_or_foreign_xml_fails(self):
-        for text in ("<configuration><verify-signatures>true</verify-signatures>", "not xml", "",
-                     "<other><configuration><verify-signatures>true</verify-signatures></configuration></other>"):
-            self.assertTrue(rg.check_verification_metadata(text), text)
-
-    def test_repository_metadata_is_checked(self):
-        # Today verify-signatures is false (DEP-001): the gate must say so.
-        text = (ROOT / rg.DEFAULT_METADATA).read_text(encoding="utf-8")
-        if "<verify-signatures>false</verify-signatures>" in text:
-            self.assertTrue(rg.check_verification_metadata(text))
 
 
 class AncestryTest(unittest.TestCase):
@@ -285,9 +252,7 @@ class MainTest(unittest.TestCase):
         self.gate = d / "gate.toml"
         self.gate.write_text(gate_text(all_closed()), encoding="utf-8")
         self.meta = d / "meta.xml"
-        self.meta.write_text(metadata().replace(
-            "<components/>", '<components><component group="g" name="n" version="1"><artifact name="a"><sha256 value="%s"/>'
-            "</artifact></component></components>" % ("1" * 64)), encoding="utf-8")
+        self.meta.write_text(ONE_FILE, encoding="utf-8")
         self.rows = d / "signatures.txt"
         self.rows.write_text("", encoding="utf-8")
         self.keys = d / "keys.toml"
@@ -309,16 +274,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_any_failure_exits_1_and_reports_all(self):
-        self.meta.write_text("<verify-signatures>false</verify-signatures>", encoding="utf-8")
+        self.meta.write_text("<verify-metadata>true</verify-metadata>", encoding="utf-8")
         code, out = self.main(self.args(), api=FakeApi(compare="ahead"))
         self.assertEqual(code, 1)
-        self.assertIn("verify-signatures", out)
+        self.assertIn("dependency signatures", out)
         self.assertIn("main", out)
 
     def test_a_dependency_whose_signature_was_not_checked_exits_1(self):
         good = self.keys.read_text(encoding="utf-8")
-        for path, text in ((self.keys, good.replace("1" * 64, "2" * 64)), (self.keys, "x"), (self.rows, "x"), (self.rows, None)):
+        trusted = ONE_FILE.replace("</configuration>", "<trusted-artifacts/></configuration>")
+        unpinned = ONE_FILE.replace("<sha256", "<sha1")
+        off = ONE_FILE.replace("<verify-metadata>true", "<verify-metadata>false")
+        for path, text in ((self.keys, good.replace("1" * 64, "2" * 64)), (self.keys, "x"), (self.meta, trusted), (self.meta, off),
+                           (self.meta, unpinned), (self.meta, "x"), (self.rows, "x"), (self.rows, None)):
             self.keys.write_text(good, encoding="utf-8")
+            self.meta.write_text(ONE_FILE, encoding="utf-8")
             path.write_text(text, encoding="utf-8") if text is not None else path.unlink()
             code, out = self.main(self.args(), api=FakeApi())
             self.assertEqual(1, code)

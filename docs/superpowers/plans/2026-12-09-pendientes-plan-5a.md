@@ -108,6 +108,8 @@ Los informes que se citan son papeles de trabajo y no están en el árbol.
   6:** si quiere activar esta verificación de firmas (más protección, más mantenimiento; esta entrada ya la daba por
   obligatoria antes de la primera `v*`). La otra: el analizador YAML y la revisión obligatoria de `.github/`, abajo.
   **Respondida el 2026-12-10: sí, se activa en el Plan 6**, antes de la primera `v*`.
+  **Precisado el 2027-01-01:** la firma se comprueba al añadir o cambiar una dependencia, no en cada compilación (ver
+  DEP-001).
 - **DEP-5a-06: `EmbarkStudios/cargo-deny-action` descarga `cargo-deny` sin comprobar ningún hash** (y hace `apk add`
   sin fijar versiones). Arreglo opcional: instalar con `cargo install --locked --version`, como ya se hace con
   cargo-fuzz. Informe: `dependencias.md`. Coste abierto: un asset de release sustituido ejecutaría código en el job

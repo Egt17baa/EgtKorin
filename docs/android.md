@@ -208,6 +208,10 @@ dependencia, con los metadatos ya regenerados:
 python3 scripts/check_dependency_signatures.py verify --write
 ```
 
+Las firmas se comprueban al cambiar una dependencia, no en cada compilación (decidido el 2027-01-01): un archivo ya
+fijado no puede cambiar sin cambiar su huella, así que volver a mirar su firma no diría nada nuevo. Por eso
+`verify-signatures` se queda en `false`.
+
 - **Clave que no es del grupo:** no se añade sin más. Se busca en dos fuentes de quién es (su página, u otros proyectos
   que la acepten para ese grupo) y se escriben en `dependency-keys.toml`.
 - **Sin firma:** una excepción nueva, con la huella que da el guion y el motivo. Se quita la de la versión anterior.
@@ -3595,8 +3599,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   `main` de este repositorio (una de `pull_request`, de un *fork* o de otra rama no es evidencia), ninguna sin
   terminar y ninguna en rojo (`cancelled`/`skipped` no cuentan; revisión I-1), que todas las entradas de
   [`docs/release-gate.toml`](release-gate.toml) (los «obligatorio antes de la primera `v*`» de los pendientes)
-  estén cerradas con evidencia, que `verify-signatures` sea `true` (Final M6) y que cada dependencia
-  tenga su firma comprobada o una excepción escrita (`check_dependency_signatures.py check`). Cualquier error de la API falla.
+  estén cerradas con evidencia, y que cada dependencia tenga su firma comprobada o una
+  excepción escrita (Final M6; `check_dependency_signatures.py check`). Cualquier error de la API falla.
   `sign` y `publish` dependen de él, y `publish` vuelve a ejecutar la misma comprobación justo antes de crear la
   release (así no se reutiliza un resultado viejo al relanzar solo ese job). En modo ensayo se ejecuta pero su
   resultado no detiene el ensayo. Un `push` de una etiqueta `v*` ya no lanza `android.yml` ni `core.yml` (solo

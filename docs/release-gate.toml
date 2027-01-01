@@ -7,11 +7,12 @@
 # (commit, prueba o documento que lo demuestra). Quitar una entrada no sirve: los ids obligatorios están también en
 # `REQUIRED_IDS` del script. Para cerrar una, cámbiela aquí en un commit revisado, con la prueba en `evidence`.
 # Además el script exige que el commit esté en `main`, que `android.yml` y `core.yml` hayan terminado en verde sobre
-# ese mismo commit y que `verify-signatures` sea `true`.
+# ese mismo commit y que cada dependencia tenga su firma comprobada o una excepción escrita
+# (`scripts/check_dependency_signatures.py check`).
 
 [[item]]
 id = "DEP-001"
-what = "Verificación de firmas PGP de Gradle: android/gradle/verification-metadata.xml con verify-signatures=true y trusted-keys curadas (= DEP-12-02, DEP-5a-04, auditoría general A-M8)"
+what = "Firmas PGP de las dependencias: cada archivo está fijado por su SHA-256 y, al añadir o cambiar uno, se comprueba su firma con una clave conocida de su grupo, o queda en la lista de excepciones con su motivo (decidido el 2027-01-01: al cambiar, no en cada compilación; = DEP-12-02, DEP-5a-04, auditoría general A-M8)"
 source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (DEP-001); 2026-12-08-pendientes-plan-4.md (DEP-12-02); 2026-12-09-pendientes-plan-5a.md (DEP-5a-04)"
 closed = false
 evidence = ""
@@ -25,10 +26,10 @@ evidence = ""
 
 [[item]]
 id = "FINAL3-M6"
-what = "release.yml falla en modo release si verify-signatures es false"
+what = "release.yml falla en modo release si una dependencia no tiene ni firma comprobada ni excepción escrita (hasta el 2027-01-01 pedía verify-signatures=true)"
 source = "docs/superpowers/plans/2026-12-04-pendientes-plan-3.md (Final M6)"
 closed = true
-evidence = "scripts/release_gate.py check_verification_metadata, job gate de release.yml (auditoría general I5); scripts/test_release_gate.py MetadataTest"
+evidence = "scripts/release_gate.py (d), con scripts/check_dependency_signatures.py check, job gate de release.yml (auditoría general I5); scripts/test_release_gate.py MainTest y scripts/test_check_dependency_signatures.py"
 
 [[item]]
 id = "FINAL3-M4"

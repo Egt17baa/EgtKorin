@@ -12,9 +12,9 @@ A tagged commit may be signed and published only if ALL of these hold; anything 
     any conclusion other than success, cancelled or skipped (a failed run is never outweighed by a green one);
 (c) the gate file (docs/release-gate.toml) lists every id of REQUIRED_IDS (the «obligatorio antes de la primera
     v*» items of the parked lists), every item has `closed = true` and a non-empty `evidence`, and no id repeats;
-(d) android/gradle/verification-metadata.xml, parsed as XML, has exactly one configuration/verify-signatures and
-    it says true (Final M6 of Plan 3, DEP-001); and every file it pins has a checked signature or a written
-    exception (scripts/check_dependency_signatures.py check).
+(d) every dependency is pinned by its SHA-256 in android/gradle/verification-metadata.xml, and was checked when it
+    was added or changed: a good signature by a known key of its group, or a written exception for that exact file
+    (Final M6 of Plan 3, DEP-001; scripts/check_dependency_signatures.py check, which needs no network).
 Any API error, non-200 status, malformed or truncated answer is a failure. Reads GITHUB_TOKEN from the
 environment; the token is never printed. Exit 0 when every check passes, 1 otherwise (every problem is
 printed as an ::error:: line). Standard library only.
@@ -28,7 +28,6 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,9 +48,9 @@ IGNORED_CONCLUSIONS = frozenset({"cancelled", "skipped"})
 # The «obligatorio antes de la primera v*» items. Removing one from the gate file fails the gate; a new one is
 # added both here and in the gate file.
 REQUIRED_IDS = (
-    "DEP-001",      # verify-signatures=false (= DEP-12-02, DEP-5a-04, general audit A-M8)
+    "DEP-001",      # signatures of the dependencies (= DEP-12-02, DEP-5a-04, general audit A-M8)
     "CRY-002",      # tag ancestor of main; required reviewer in `release` when there is more than one person
-    "FINAL3-M6",    # release fails while verify-signatures is false
+    "FINAL3-M6",    # release fails while a dependency has no checked signature or exception
     "FINAL3-M4",    # aapt2 permission and manifest checks on the release APK
     "CRY-004",      # bundled snapshot anchored and named in the release notes
     "PLAN3-NOTICES",  # third-party notices in the app
@@ -154,30 +153,6 @@ def check_gate(items):
     return errors
 
 
-def _local(tag):
-    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else None
-
-
-def check_verification_metadata(text):
-    """configuration/verify-signatures of the parsed Gradle file must be exactly one element saying `true`.
-
-    Parsed with xml.etree (a commented-out element or one elsewhere in the tree does not count; review m2). The file
-    is the repository's own, read from the tagged commit."""
-    problem = "%s: verify-signatures must be true exactly once under configuration (Final M6 / DEP-001)" % DEFAULT_METADATA
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as e:
-        return ["%s: not valid XML (%s)" % (DEFAULT_METADATA, e)]
-    if _local(root.tag) != "verification-metadata":
-        return [problem + "; the root is not verification-metadata"]
-    configs = [c for c in root if _local(c.tag) == "configuration"]
-    values = [v for c in configs for v in c if _local(v.tag) == "verify-signatures"]
-    if len(configs) != 1 or len(values) != 1 or (values[0].text or "").strip() != "true":
-        found = [(v.text or "").strip() for v in values]
-        return [problem + " (found %s)" % (found or "nothing")]
-    return []
-
-
 def check_ancestry(api, sha):
     """`api.get(path)` answers GET /repos/<repo><path>. main is resolved to a commit SHA first (refs/heads/main), so a
     tag or other ref called `main` cannot stand in for the branch, then compare <main SHA>...<sha>."""
@@ -265,10 +240,6 @@ def main(argv=None, api=None, environ=None):
         errors += check_gate(parse_gate(Path(args.gate).read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, GateError) as e:
         errors.append("cannot read the gate file %s: %s" % (args.gate, e))
-    try:
-        errors += check_verification_metadata(Path(args.metadata).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as e:
-        errors.append("cannot read %s: %s" % (args.metadata, e))
     try:
         errors += ["dependency signatures: " + p for p in check_dependency_signatures.check(
             *(Path(p).read_text(encoding="utf-8") for p in (args.metadata, args.signatures, args.signing_keys)))]
