@@ -3638,11 +3638,11 @@ motor, con la lista `hashes` **opcional**: sin ella el hash se calcula igual, `k
 parcial con `no_hash_list`). El JSON se lee con campos y tipos exactos y con los invariantes de arriba; un JSON que
 no casa o una `KorinException` dan «sin hash» con `engine_unavailable` (`unreadable` si el tipo es `IO`), nunca un
 hash. Un documento que la persona elige o comparte, venga como venga, se copia antes a un fichero privado de
-`cacheDir/picked` (`files/ProviderGate`, como mucho 256 MiB), y solo se hashea y analiza esa copia. Si pasa de
-256 MiB, si no da los bytes que declaró su proveedor (`OpenableColumns.SIZE`) o si el proveedor falla
-(`checkError()`), la copia falla y el archivo **ni se hashea ni se analiza**: «No se pudo analizar» (`unreadable`).
-Solo un archivo del almacenamiento de más de 256 MiB, que la app abre ella misma por su ruta, tiene hash sin
-análisis (`structure_too_large`, lo mismo que contestaría el analizador).
+`cacheDir/picked` (`files/ProviderGate`, como mucho 256 MiB), y solo se hashea y analiza esa copia. Uno de
+más de 256 MiB no se copia: la app calcula su hash mientras lo lee y lo compara con `nativeMatchHashes`; solo si es un
+archivo normal del móvil se puede mirar por dentro, por páginas, y si no, lleva `structure_too_large`. Si no da los
+bytes que declaró su proveedor (`OpenableColumns.SIZE`) o si el proveedor falla (`checkError()`), el archivo **ni se
+compara ni se analiza**: «No se pudo analizar» (`unreadable`).
 Todo archivo de como mucho 256 MiB va a `analyzeFile(pfd, 60 000)`, sea del formato que sea.
 
 `nativeAnalyzeFileFd(scan, fd, budgetMs)` es el **paso 2 de un archivo**, que la app solo llama en el
