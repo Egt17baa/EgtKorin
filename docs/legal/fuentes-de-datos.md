@@ -1160,6 +1160,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `watchware.yaml` se lee de la rama `master`: lo que la fuente pasa a ese archivo deja de publicarse en la compilación
   siguiente.
 - **Fecha.** La fecha de la lista en la app es la de su publicación, no la de esta revisión.
+- **Nombres.** Solo entran las apps cuyo nombre ha revisado el proyecto (`reviewed_names`). Las de `names_also` quedan
+  fuera, también sus archivos y paquetes cuando aparecen bajo otro nombre.
 - **Fixed copy.** `samples.csv` is always downloaded from commit `426156175adc84af7fbdd41486c046f9ecb40436`, reviewed by the
   project on `2027-01-01` (SHA-256 of the file: `15012b7c5746d90d3bcf49638569dc01eba5faff00ec64c7c803cbc79a54352f`).
   Nothing the source adds or removes afterwards enters the list until the project reviews it and changes the commit. The
@@ -1167,6 +1169,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `watchware.yaml` is read from the `master` branch: what the source moves to that file is no longer published from the
   next build.
 - **Date.** The date of the list in the app is that of its publication, not of this review.
+- **Names.** Only apps whose name the project has reviewed are included (`reviewed_names`). Those in `names_also` are
+  left out, along with their files and packages when they appear under another name.
 - **Licencia:** `CC-BY-4.0`. Encaja en la viñeta del §5. El licenciante está en la UE (Francia):
   puede tener derecho *sui generis*, y la 4.0 lo licencia de forma expresa (§4.2.3 del dictamen de
   ampliación). La atribución es obligatoria porque el canal redistribuye la base entera.
@@ -1248,9 +1252,10 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
 - **Entrada para `data/sources.json`** (hoy no está; entra cuando se cierre la condición de las víctimas):
   `id: "echap-stalkerware-hashes"`, `kind: "stalkerware"`, `format: "hashes-csv"`, `column: "SHA256"`,
   `pair_columns: {"package": "Package Name", "certificate": "Certificate"}`, `url` la de `samples.csv` (con el *commit* de la copia fija),
-  `archive: null`, `auth: null`, `license: "CC-BY-4.0"`, `growth_alarm` con su límite medido, y `exclude_apps` con
-  `column: "App"`, `names_from` la de `watchware.yaml` y `names_also: ["Traccar", "Bark", "Findmykids"]`,
-  `min_names` y `min_packages` (dos tercios de los nombres y los paquetes de la última copia revisada);
+  `archive: null`, `auth: null`, `license: "CC-BY-4.0"`, `growth_alarm` con su límite medido, `reviewed_names`, y
+  `exclude_apps` con `column: "App"`, `names_from` la de `watchware.yaml`, `names_also`, `min_names` y `min_packages`
+  (dos tercios de los nombres y los paquetes de la última copia revisada). `reviewed_names` y `names_also` llevan el
+  SHA-256 de cada nombre, nunca el nombre;
   `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`. Con ella vuelven sus huellas de licencia a
   `docs/legal/huellas-de-licencias.json`. `scripts/test_data_files.py` (`echap_source_error`) no admite otra.
 - Seguridad de las víctimas: abierta

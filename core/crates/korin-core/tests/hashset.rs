@@ -943,12 +943,18 @@ fn a_rejected_row_that_names_an_excluded_app_is_an_error() {
             "no hash, by its package",
             "x,com.example.watch,,1,Other".to_owned(),
         ),
+        // A name that is whole only once the quotes are read: the line does not have it as it is.
+        (
+            "no hash, a name with a comma and quotes",
+            "x,com.example.a,,1,\"One, \"\"Two\"\"\"".to_owned(),
+        ),
     ] {
         for rows in [
             format!("{good}{named}{line}\n"),
             format!("{line}\n{named}{good}"),
         ] {
-            let r = try_stalkerware(&rows, &["watch", "vigía"], &["com.example.watch"], &[]);
+            let apps = ["watch", "vigía", "one, \"two\""];
+            let r = try_stalkerware(&rows, &apps, &["com.example.watch"], &[]);
             assert_eq!(r, Err(CsvHashError::ExcludedRowRejected), "{what}");
         }
         // With nothing of it taken out, it is one more row skipped.

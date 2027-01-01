@@ -583,7 +583,7 @@ class SourcesJson(unittest.TestCase):
                    {"format": "hashes"}, {"column": "Certificate"}, {"pair_columns": None}, {"growth_alarm": None},
                    {"pair_columns": {"package": "Certificate", "certificate": "Package Name"}}, {"exclude_apps": None},
                    {"exclude_apps": dict(exclude, names_also=exclude["names_also"][1:])},
-                   {"exclude_apps": dict(exclude, names_also=list(ECHAP_LEFT_OUT))},
+                   {"exclude_apps": dict(exclude, names_also=["Una app", "Otra app", "Otra más"])},
                    {"reviewed_names": None}, {"reviewed_names": []},
                    {"exclude_apps": dict(exclude, names_also=[])}, {"exclude_apps": dict(exclude, column="Version")},
                    {"exclude_apps": dict(exclude, names_from=ECHAP_PREFIX + "master/otro.yaml")}):
@@ -619,6 +619,19 @@ class SourcesJson(unittest.TestCase):
         urls = re.findall(re.escape(ECHAP_PREFIX) + r"\S*?samples\.csv", text)
         self.assertGreaterEqual(len(urls), 2)
         self.assertEqual(set(urls), {ECHAP_PREFIX + copy[0] + "/samples.csv"})
+
+    def test_echap_card_says_which_names_enter_and_none_of_those_left_out(self):
+        text = LEGAL.read_text(encoding="utf-8")
+        card = flat(echap_card(text))
+        for literal in ECHAP_NAMES:
+            self.assertEqual(card.count(literal), 1, literal[:20])
+        # The entry says the two lists are values, never a name; only condition (c) names its three apps.
+        entry = card[card.index("**Entrada para `data/sources.json`**"):card.index("- Seguridad de las víctimas:")]
+        for field in ("`names_also`", "`reviewed_names`"):
+            self.assertIn(field, entry)
+        self.assertNotRegex(text, r'"?names_also"?: *\[ *"')
+        left = [w for w in re.findall(r"\w+", text) if fetch_sources.app_name_hash(w) in ECHAP_LEFT_OUT]
+        self.assertEqual(len(left), 3)
 
     def test_echap_card_copy_self_test(self):
         good = "%s\n- %s\n- %s\n"
@@ -1037,8 +1050,9 @@ class SourcesJson(unittest.TestCase):
 
     def test_echap_card_conditions_are_counsels_literals(self):
         card = flat(legal_section("### echap-stalkerware-hashes"))
-        for literal in (ECHAP_CONDITION_C, ECHAP_CONDITION_D):
-            self.assertEqual(card.count(literal), 1, literal[:20])
+        names = re.findall("([^,{}]+)".join(map(re.escape, ECHAP_CONDITION_C.split("{}"))), card)
+        self.assertEqual([tuple(map(fetch_sources.app_name_hash, n)) for n in names], [ECHAP_LEFT_OUT])
+        self.assertEqual(card.count(ECHAP_CONDITION_D), 1)
         self.assertNotIn("ni los certificados (el motor no los admite", card)
 
     def test_counsels_two_sentences_on_the_public_report_and_the_controls(self):
@@ -1136,15 +1150,19 @@ ECHAP_CONDITION_C = (
     "(c) De `samples.csv` se usan las columnas `SHA256`, `Package Name` y `Certificate`; `App` se lee solo para excluir. "
     "Paquete y certificado se usan solo juntos y de la misma fila, nunca uno sin el otro. Van en una lista propia de apps "
     "espía, nunca en `hashes` ni en ningún tipo de peligro. Antes de compilar se quitan, tanto de las huellas como de las "
-    "parejas, las apps que `watchware.yaml` también lista, Traccar, Bark y Findmykids. De una fila firmada con una clave "
+    "parejas, las apps que `watchware.yaml` también lista, {}, {} y {}. De una fila firmada con una clave "
     "pública de prueba se usa solo la huella del archivo, nunca la pareja. Si `watchware.yaml` no puede leerse, la lista no "
     "se publica. No se usan `hosts`, `hosts_full` ni `websites`.")
 ECHAP_CONDITION_D = (
     "(d) La app dice que coincide con «una lista pública de apps espía (*stalkerware*)», distingue el archivo idéntico de la "
     "pareja de paquete y certificado, y toma la fuente y la fecha del manifiesto firmado. Nunca afirma que la app sea espía "
     "o malware, ni atribuye una conducta a nadie. Textos: dictamen del 2026-12-27.")
-# The apps that condition (c) names. data/sources.json has the value of their names, never the names.
-ECHAP_LEFT_OUT = ("Traccar", "Bark", "Findmykids")
+# The value of each name that condition (c) has where the literal has {}, in its order; the names are only there.
+ECHAP_LEFT_OUT = (
+    "62c7380b9cefc521a36cd57698d16e985d27e39ad3905df781fe3aa98b5dafc5",
+    "3ebaec6ba84c8234aa2587b17103ad39726d124cf811ecefe39c754f04e87a0a",
+    "db9bb600e03ccafb94fde91d472cde708b7b82ab2acd2a3e51a24beab1cde70b",
+)
 # Counsel's literals for the fixed copy of samples.csv (commit, date of the review, SHA-256 of the file), and for the
 # date the app shows.
 ECHAP_COPY_ES = (
@@ -1162,6 +1180,13 @@ ECHAP_COPY_EN = (
 ECHAP_COPY_DATE = (
     "**Fecha.** La fecha de la lista en la app es la de su publicación, no la de esta revisión.",
     "**Date.** The date of the list in the app is that of its publication, not of this review.")
+
+# And for the names of the apps.
+ECHAP_NAMES = (
+    "**Nombres.** Solo entran las apps cuyo nombre ha revisado el proyecto (`reviewed_names`). Las de `names_also` quedan "
+    "fuera, también sus archivos y paquetes cuando aparecen bajo otro nombre.",
+    "**Names.** Only apps whose name the project has reviewed are included (`reviewed_names`). Those in `names_also` are "
+    "left out, along with their files and packages when they appear under another name.")
 
 
 def echap_card_copy(text):
@@ -1183,7 +1208,7 @@ ECHAP_FIXTURE = {
     "url": ECHAP_COPY + "samples.csv", "license": "CC-BY-4.0",
     "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
     "exclude_apps": {"column": "App", "names_from": ECHAP_PREFIX + "master/watchware.yaml",
-                     "names_also": sorted(map(fetch_sources.app_name_hash, ECHAP_LEFT_OUT)), "min_names": 2, "min_packages": 2},
+                     "names_also": sorted(ECHAP_LEFT_OUT), "min_names": 2, "min_packages": 2},
     "reviewed_names": [fetch_sources.app_name_hash("Una app")],
     "growth_alarm": {"group": "echap", "max_entries": 10, "max_growth": 0.5},
 }
