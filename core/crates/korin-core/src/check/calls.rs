@@ -3,13 +3,10 @@
 //! A message that asks to call or to write to a Spanish premium-rate number, with no link needed: a number of nine
 //! digits of the `803`, `806`, `807` or `905` ranges and, in the same sentence, a word of calling or writing.
 //!
-//! - **The number** may have `+34` or `0034` before, and blanks, `-`, `.` and brackets between its digits. Glued to
-//!   a letter or to a sign of a reference, as a part of a longer number, or as an amount of money it is none. Nor is
-//!   one inside a link.
-//! - **The word** is one of a closed list in Spanish, folded as the other words of a message. Some of them say other
-//!   things too (`marca`, `envía`), and count only if the number is where to (`al 806…`).
-//! - **A reference** (`llame e indique su pedido 806…`) is no telephone: the word before the number, or after its
-//!   `es`, says so.
+//! - **The number** may have `+34` or `0034` before, and blanks, `-`, `.` and brackets between its digits.
+//! - **The word** is one of a closed list in Spanish, folded as the other words of a message.
+//! - The list is closed and the words around the number are read without their meaning: a text with no signal is not
+//!   a text that is safe to answer.
 
 use std::collections::HashSet;
 use std::ops::Range;

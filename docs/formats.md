@@ -1365,11 +1365,9 @@ Siempre estas claves, en este orden, y ninguna más:
   llamar o escribir, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
   lleva (`+34806123456`). Con una, el nivel es como poco `caution`, también sin ningún elemento.
   - **El número** tiene nueve cifras y empieza por 803, 806, 807 o 905, con `+34` o `0034` delante o sin él, y con
-    blancos, guiones, puntos o paréntesis entre sus cifras. No lo es pegado a una letra o a otro signo de una
-    referencia, ni como parte de un número más largo, de un importe o de un enlace.
-  - **En la misma frase** hay una palabra de llamar o de escribir, de una lista cerrada en español. Las que también dicen
-    otra cosa (`marca`, `envía`) solo cuentan si el número es el destino (`al 806…`).
-  - Un número que el texto da como pedido, cuenta, código u otra referencia no cuenta, salvo que sea el destino.
+    blancos, guiones, puntos o paréntesis entre sus cifras.
+  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Un pedido o una
+    cuenta con esas cifras puede dar un aviso de más, y que no haya aviso no quiere decir que llamar sea seguro.
   - La clave es obligatoria y `version` sigue en `1`, como con `qr.redacted`.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
