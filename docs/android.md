@@ -3578,7 +3578,7 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   ejecución roja de la evidencia: si el fallo es real, corríjalo en `main` y etiquete el commit nuevo.
 - **sign** (`contents: read`, `actions: read`, `environment: release`; el **único** job con los secretos `APK_*`, y
   solo en modo publicación): antes de escribir el keystore vuelve a ejecutar `scripts/release_gate.py` sobre el commit
-  etiquetado (relanzar solo este job nunca firma con un resultado viejo de `gate`); no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
+  etiquetado (relanzar solo este job nunca firma con un resultado viejo de `gate`); no instala el NDK; usa el JDK fijado y solo el zip de build-tools (`apksigner`, `zipalign`)
   que descarga `scripts/build-tools.sh`, comprobado con `buildToolsSha256` de `android/sdk-versions.properties`.
   Escribe el keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner sign` (v2 y v3; v1
   desactivado, innecesario con minSdk 34) pasando las contraseñas por variables de entorno (`--ks-pass env:...`),
@@ -3731,12 +3731,25 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
+- **Lo que el emulador no puede juzgar** (`scripts/bench_known_causes.toml`, leído por `scripts/known_causes.py`): una
+  fila de la matriz de tiempo real pasa de roja a «sin juzgar» solo si su línea es exactamente la de una causa conocida,
+  en la versión de Android que dice la entrada y antes de su fecha de caducidad (60 días como mucho). Otro valor, otra
+  fila, otra versión, un campo de más o de menos, o una entrada caducada: roja. Las filas que dependen del control
+  positivo `8c` solo cuentan si `8c` da en esa misma ronda su propia línea conocida. En las filas `stuck-*` se lee campo a
+  campo, porque su ruta cambia en cada ronda. Nada deja de ejecutarse: el resumen empieza por las filas sin juzgar, dice
+  cuántas corrieron y avisa de la entrada que ya sobra porque su fila pasó.
+- **Las pruebas que han corrido, contadas** (`scripts/check_tests_ran.py`): al final del paso de humo compara las pruebas
+  instrumentadas de `android/app/src/androidTest` con las que el registro del emulador dice que empezaron y no se
+  omitieron. Una de menos es roja y se nombra. Las que corren en otro paso o solo en algunas versiones están en el
+  guion, con su motivo.
+- **Arranque del emulador** (`scripts/emulator_boot.sh`): si el emulador no llega a arrancar, se intenta una segunda vez, y
+  se dice en un aviso y en el resumen. Lo que falla en un emulador ya arrancado es rojo y no se repite.
 - **prueba APK** («APK de prueba», arriba; no es un check obligatorio): mismo entorno que `build`; compila
   `:app:assemblePrueba` sin firmar y comprueba con `aapt2 dump badging` el paquete
   `io.github.egt17baa.egtkorin.prueba`, que no hay `application-debuggable` y que el nombre es «EgtKorin
   (prueba)» en todas las etiquetas (`application-label` y `application-label-es` obligatorias), y los permisos
   y el manifiesto como en **build**. Sube la APK
-  sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK del runner y el zip de
+  sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK fijado y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
   - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main` y solo si `build`,
     todos los `emulator` y `reproducible` terminaron bien en ese mismo push (auditoría general M3), con

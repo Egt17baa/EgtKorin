@@ -1570,7 +1570,9 @@ class OverdueJobTest(unittest.TestCase):
         self.assertIn(f'JOB_LIMIT_MIN: "{limit_min}"', job)
         # Nowhere else: the matrix no longer runs it, so nothing there can skip it.
         self.assertNotIn("LookOracleTest#overdue", (root / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8"))
-        self.assertEqual(1, wf.count("bash scripts/look_overdue.sh"))
+        # Once, and once in the second try of an emulator that did not start (test_emulator_boot.py).
+        self.assertEqual(2, wf.count("bash scripts/look_overdue.sh"))
+        self.assertEqual(1, wf.count("script: date > ${{ runner.temp }}/started-overdue && rc=0; "))
         test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
                 ).read_text(encoding="utf-8")
 

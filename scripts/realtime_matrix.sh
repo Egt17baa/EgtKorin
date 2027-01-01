@@ -1373,6 +1373,15 @@ complete_empty
 # Review I-2: every look case as a row (scripts/look_rows.py reads look.txt as data).
 python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 
+# What the emulator could not judge: the rows whose line is the one of a known cause of this version, in date
+# (scripts/known_causes.py, scripts/bench_known_causes.toml). The version is the matrix's (BENCH_API: the device says 37
+# for 37.0 and for 37.2); one that is not the device's excuses nothing, and neither does a file of causes in error.
+known_file="$out/known-causes.txt"
+bench_api="${BENCH_API:-}"
+[ "${bench_api%%.*}" = "$sdk" ] || bench_api=none
+python3 -I "$here/known_causes.py" --rows "$rows_file" --api "$bench_api" \
+  --today "${BENCH_TODAY:-$(date -u +%F)}" > "$known_file" || : > "$known_file"
+
 # The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
@@ -1460,16 +1469,31 @@ not_judged=()
 # `red=product-detection` (a missed write) is a product red, named as such and named below for review; the column
 # is red.
 product=()
+# The known causes of this round (above): a row excused is not judged, and its own line stays in the table. An entry out of
+# date leaves its row red; one whose row passed is not needed.
+declare -A known=()
+expired=()
+superfluous=()
+if [ -s "${known_file:-}" ]; then
+  while IFS=$'\t' read -r what row id cause; do
+    case "$what" in
+      not_judged) known[$row]="$cause ($id)" ;;
+      expired) expired+=("$row ($id)") ;;
+      superfluous) superfluous+=("$row ($id)") ;;
+    esac
+  done < "$known_file"
+fi
+ran=0
+causes=()
+body="$out/realtime-matrix-rows.md"
 {
-  echo "### Real-time proof matrix, API $sdk (Android $release) — R15"
-  echo
   echo "| Row | Arrival | Result | Red | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
   echo "|---|---|---|---|---|---|---|---|---|---|"
   for n in "${rows[@]}"; do
     line="$({ grep -E "row=$n result=(pass|fail|owed|fact|not_judged) .*triggers=both" "$rows_file" || true; } \
       | tail -n 1)"
     result="$(field result "$line")"
-    [ -n "$result" ] || result="not run"
+    if [ -n "$result" ]; then ran=$((ran + 1)); else result="not run"; fi
     red=""
     if [ "$result" = "fact" ]; then
       red="fact"
@@ -1477,6 +1501,11 @@ product=()
     elif [ "$result" = "not_judged" ]; then
       red="not judged"
       not_judged+=("$n")
+      causes+=("$n: $(sed -n 's/.* reason=\(not judged: \)\{0,1\}//p' <<<"$line")")
+    elif [ "$result" = "fail" ] && [ -n "${known[$n]:-}" ]; then
+      red="not judged: known cause"
+      not_judged+=("$n")
+      causes+=("$n: ${known[$n]}")
     elif [ "$result" != "pass" ]; then
       green=0
       if [ "$(field red "$line")" = product-harm ]; then
@@ -1509,6 +1538,29 @@ product=()
     echo "| $n | ${names[$n]} | $shown | $red | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
       "$(field claims "$line") | ${pending[$n]:-} |"
   done
+} > "$body"
+{
+  echo "### Real-time proof matrix, API $sdk (Android $release) — R15"
+  echo
+  echo "**Not judged: ${#not_judged[@]} of ${#rows[@]} rows**"
+  if [ "${#causes[@]}" -gt 0 ]; then
+    echo
+    echo "Not judged, for review: ${not_judged[*]}."
+    echo
+    printf -- '- %s\n' "${causes[@]}"
+  fi
+  echo
+  echo "$ran of ${#rows[@]} rows ran."
+  echo
+  if [ "${#expired[@]}" -gt 0 ]; then
+    echo "Known causes out of date, their rows are red: ${expired[*]}."
+    echo
+  fi
+  if [ "${#superfluous[@]}" -gt 0 ]; then
+    echo "Could be judged and passed, so the entry is not needed in bench_known_causes.toml: ${superfluous[*]}."
+    echo
+  fi
+  cat "$body"
   echo
   if [ -s "$junit_file" ]; then
     green=0
@@ -1525,10 +1577,6 @@ product=()
   fi
   if [ "${#facts[@]}" -gt 0 ]; then
     echo "Facts for review: ${facts[*]}."
-    echo
-  fi
-  if [ "${#not_judged[@]}" -gt 0 ]; then
-    echo "Not judged, for review: ${not_judged[*]}."
     echo
   fi
   if [ "$green" -eq 1 ] && [ "${#not_judged[@]}" -gt 0 ]; then

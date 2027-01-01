@@ -1976,6 +1976,12 @@ jobs:
           adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
           timeout 1200 python3 scripts/check_open_ports.py --package "$pkg" \
             || fail_check "no open port with everything on"
+          # Every instrumented test of the sources has run on this row, and one that was skipped has not.
+          sync_stream || echo "::warning::the streamed log lags before the tests that ran are counted"
+          tests_ran="$(python3 -I scripts/check_tests_ran.py --stream "$stream" --sdk "$sdk" --camera "$MATRIX_CAMERA")" \
+            || fail_check "instrumented tests that ran"
+          printf '%s\n' "$tests_ran"
+          echo "- $(sed -n 's/^instrumented tests: //p' <<<"$tests_ran") instrumented tests" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"
@@ -2029,6 +2035,9 @@ jobs:
                         + chunk(b"IEND", b""))
           EOF
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
+        id: smoke
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
         env:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
           MATRIX_CAMERA: ${{ matrix.camera }}
@@ -2051,6 +2060,32 @@ jobs:
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
             -camera-back ${{ matrix.camera }} -camera-front none
             ${{ matrix.camera == 'virtualscene' && format('-virtualscene-poster wall={0}/qr-poster.png', runner.temp) || '' }}
+          script: date > ${{ runner.temp }}/started-smoke && bash ${{ runner.temp }}/smoke.sh
+      - name: start of the emulator (engine smoke test)
+        id: smoke_start
+        if: ${{ !cancelled() && steps.smoke.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-smoke" "engine smoke test"
+      - name: engine smoke test, second try (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
+        if: ${{ !cancelled() && steps.smoke_start.outputs.again == 'true' }}
+        env:
+          EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
+          MATRIX_CAMERA: ${{ matrix.camera }}
+          FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
+          FOREGROUND_STRESS_RUNS: ${{ inputs.foreground_stress_runs != null && format('{0}', inputs.foreground_stress_runs) || '50' }}
+          PROVIDER_DEATH_AT: ${{ inputs.provider_death_at }}
+          FOREGROUND_REPLACE_RUNS: ${{ inputs.foreground_replace_runs != null && format('{0}', inputs.foreground_replace_runs) || '10' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            -camera-back ${{ matrix.camera }} -camera-front none
+            ${{ matrix.camera == 'virtualscene' && format('-virtualscene-poster wall={0}/qr-poster.png', runner.temp) || '' }}
           script: bash ${{ runner.temp }}/smoke.sh
       # Close item R15 (owner: «Has todo lo posible para que esté protegido "en tiempo
       # real"»): the real-time proof matrix, twelve ways a file arrives, each written by another app (e2e-writer.apk),
@@ -2063,11 +2098,33 @@ jobs:
       # watch lane's round 3 and is red until it merges.
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
         if: ${{ !cancelled() && !inputs.provider_death_at && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
         # The script ends by itself before the job's limit (its start, JOB_START_EPOCH, plus
         # this limit, less a margin), so the table is written and uploaded whatever happened before.
         env:
           JOB_LIMIT_MIN: ${{ inputs.foreground_stress && 300 || 240 }}
+          # The exact version, for the known causes of the bench: a device of 37.2 says only 37.
+          BENCH_API: ${{ matrix.api-level }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: date > ${{ runner.temp }}/started-realtime_matrix && bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix ${{ runner.temp }}/not-debuggable/app-debug.apk
+      - name: start of the emulator (real-time proof matrix)
+        id: realtime_matrix_start
+        if: ${{ !cancelled() && steps.realtime_matrix.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-realtime_matrix" "real-time proof matrix"
+      - name: real-time proof matrix, second try (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
+        if: ${{ !cancelled() && steps.realtime_matrix_start.outputs.again == 'true' }}
+        env:
+          JOB_LIMIT_MIN: ${{ inputs.foreground_stress && 300 || 240 }}
+          BENCH_API: ${{ matrix.api-level }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
@@ -2141,6 +2198,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: overdue observation (API ${{ matrix.api-level }}, ${{ matrix.target }})
         id: overdue
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
         env:
           JOB_LIMIT_MIN: "120"
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -2153,6 +2212,23 @@ jobs:
           disable-animations: true
           # Plan 5c Task 24: first EngineSmokeTest, on the only APK of CI's emulators with the project's
           # key and the published lists. One line: the action runs each line in a shell of its own, and either red is red.
+          script: date > ${{ runner.temp }}/started-overdue && rc=0; bash scripts/engine_smoke.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; exit $rc
+      - name: start of the emulator (overdue observation)
+        id: overdue_start
+        if: ${{ !cancelled() && steps.overdue.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-overdue" "overdue observation"
+      - name: overdue observation, second try (API ${{ matrix.api-level }}, ${{ matrix.target }})
+        if: ${{ !cancelled() && steps.overdue_start.outputs.again == 'true' }}
+        env:
+          JOB_LIMIT_MIN: "120"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
           script: rc=0; bash scripts/engine_smoke.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; exit $rc
       - name: upload overdue observation
         if: ${{ always() && steps.overdue.outcome != 'skipped' }}

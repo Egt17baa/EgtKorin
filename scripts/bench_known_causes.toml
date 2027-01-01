@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# Rows of the real-time proof matrix that the emulator cannot judge, with the cause (scripts/known_causes.py).
+# A row is «not judged» only if its line is the one written here, on the versions written here and before `expires`
+# (at most 60 days after `since`). Any other value, row or version is red, and so is an entry out of date. Nothing is
+# skipped: the row runs every time, and one that could be judged and passed says that its entry is not needed.
+#   line     the whole line after `row=<row> `
+#   reason + fields   a reason with fields: each one there, once, with that value, and no other; `path` is the one
+#                     field that changes in each run, by its shape
+#   needs    the entry that must hold in the same run
+
+[[cause]]
+id = "self-look-untested"
+rows = ["self-look"]
+api = ["34", "35", "36", "37.0", "37.2"]
+line = "result=fail ms=- bound=- triggers=both red=predicted reason=T-evade untested: no file stuck by its own writer's look (tries=2000)"
+cause = "the emulator never leaves the writer's own file stuck, so there is nothing to judge"
+since = 2027-01-01
+expires = 2027-03-02
+
+[[cause]]
+id = "no-stuck-file"
+rows = ["8c"]
+api = ["37.2"]
+line = "result=fail ms=- bound=- triggers=both red=not_predicted reason=files=5500 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=red control=positive oracle=unproven frozen=0 two_compared=500 stuck_two=0"
+cause = "the positive control makes no stuck file on this image, so the oracle is not proven"
+since = 2027-01-01
+expires = 2027-03-02
+
+[[cause]]
+id = "oracle-not-proven"
+rows = ["8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download"]
+api = ["37.2"]
+line = "result=fail ms=- bound=- triggers=both red=not_predicted reason=oracle unproven on this version: the positive control (8c) did not pass"
+needs = "no-stuck-file"
+cause = "the row passed, but by an oracle that 8c did not prove"
+since = 2027-01-01
+expires = 2027-03-02
+
+[[cause]]
+id = "nothing-stuck-while-watched"
+rows = ["stuck-watched", "stuck-restart"]
+api = ["37.2"]
+line = "result=fail ms=- bound=- triggers=both red=not_predicted"
+reason = ["", ""]
+fields = { files = "7050", stuck = "0", stuck_judged = "0", stuck_complete = "0", stuck_no_row = "0", missing = "0", stuck_apart = "0", apart_complete = "0", apart_no_row = "0", apart_verdict = "none", verdict = "red", proven = "no" }
+path = "control_path"
+needs = "no-stuck-file"
+cause = "no stuck file to follow on this image, as in 8c"
+since = 2027-01-01
+expires = 2027-03-02
+
+[[cause]]
+id = "nothing-stuck-in-the-renamed-folder"
+rows = ["stuck-renamed"]
+api = ["37.2"]
+line = "result=fail ms=- bound=- triggers=both red=not_predicted"
+reason = ["not proven: no stuck file under renamed/ (", ")"]
+fields = { files = "7050", stuck = "0", stuck_judged = "0", stuck_complete = "0", stuck_no_row = "0", missing = "0", stuck_apart = "0", apart_complete = "0", apart_no_row = "0", apart_verdict = "none", verdict = "red", proven = "no" }
+path = "control_path"
+needs = "no-stuck-file"
+cause = "no stuck file to follow on this image, as in 8c"
+since = 2027-01-01
+expires = 2027-03-02
