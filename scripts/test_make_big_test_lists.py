@@ -69,9 +69,9 @@ class SmallLists(Folder):
         rc, out, err = run_main(small.main, "--korin", KORIN, "--secret", self.secret, "--out", self.dir / "lists")
         self.assertEqual(0, rc, err)
         self.assert_dated_now(self.dir / "lists")
-        # As android/app/build.gradle.kts asks for the snapshot, the lock's floor and the copyleft rule included.
+        # As android/app/build.gradle.kts asks for the snapshot, the lock's floor included.
         argv = ["--korin", str(KORIN), "--from", str(self.dir / "lists"), "--out", str(self.dir / "assets"),
-                "--lock", str(ROOT / "android" / "lists-snapshot.lock"), "--refuse-copyleft",
+                "--lock", str(ROOT / "android" / "lists-snapshot.lock"),
                 "--legal-out", str(self.dir / "legal")]
         rc, _, err = run_main(fetch_snapshot.main, "--public", self.public, *argv)
         self.assertEqual(0, rc, err)

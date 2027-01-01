@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carry_lists as cl  # noqa: E402
 import fetch_sources as fs  # noqa: E402
 import publish_lists as pl  # noqa: E402
 
@@ -66,6 +67,7 @@ class Channel:
         self.root = Path(root)
         self.sources, self.day, self.published = [], 0, None
         self.counts = self.root / "source-counts.json"
+        self.clean = True  # whether a danger list has none of the day's reference names
         (self.root / "downloads").mkdir()
         (self.root / "own").mkdir()
         for name, text in FILES.items():
@@ -89,6 +91,7 @@ class Channel:
     def build(self, *holds):
         """One day's `korin lists build`, as lists.yml calls it; returns the process."""
         self.day += 1
+        self.holds = holds
         r, self.out = self.root, self.root / ("day%d" % self.day)
         (r / "sources.json").write_text(json.dumps({"version": 1, "sources": self.sources}), encoding="utf-8")
         args = [str(korin()), "lists", "build", "--sources", r / "sources.json", "--downloads", r / "downloads",
@@ -111,8 +114,16 @@ class Channel:
 
     def publish(self):
         """What lists.yml keeps of the build for the next day, with the scripts that keep it."""
-        r, out = self.root, self.out
-        (r / "build.out").write_text(self.res.stdout, encoding="utf-8")
+        r, out, was = self.root, self.out, self.published
+        digest = hashlib.sha256("".join((r / f).read_text(encoding="utf-8") for f in [*FILES, "sources.json"]).encode())
+        report = cl.apply(out, self.res.stdout, cl.Before(was) if was else None, self.sources,
+                          cl.read_holds("\n".join(self.holds)), digest.hexdigest(),
+                          {s["id"] for s in self.sources if s["kind"] in pl.DANGER_KINDS},
+                          lambda name: (was / name).read_bytes() if (was / name).is_file() else None,
+                          lambda kind, data: self.clean)
+        bad = cl.problems(self.manifest(), json.loads((was / "manifest.json").read_bytes()) if was else None, report)
+        assert not bad, bad
+        (r / "build.out").write_text(report, encoding="utf-8")
         for args in (["stamp", "--report", r / "build.out", "--manifest", out / "manifest.json", "--out",
                       out / "build.out"],
                      ["sources", "--build-out", out / "build.out", "--manifest", out / "manifest.json", "--out",
@@ -525,6 +536,144 @@ class DeadAddress(Days):
         self.dead = set()
         self.assertTrue(self.today(11))
         self.assertEqual(self.ch.entries("hashes"), 100)
+
+
+class KeptList(DeadAddress):
+    """With the switch on: the kind of a source that is down keeps the list people have, with its date."""
+
+    def setUp(self):
+        super().setUp()
+        on = mock.patch.object(cl, "WRITE_CARRIED", True)
+        on.start()
+        self.addCleanup(on.stop)
+        self.ch.source("anuncios", "ads", "domains", names("anuncio", 30))
+        self.ch.source("otros-anuncios", "ads", "domains", names("otro", 30))
+
+    # The days of the class above are those of the switch off.
+    test_one_dead_address_from_the_first_day_to_its_return = None
+
+    def entry(self, kind, m=None):
+        return next((l for l in (m or self.m)["lists"] if l["kind"] == kind), None)
+
+    def date(self, day):
+        return "2026-01-%02dT04:00:00Z" % day
+
+    def test_the_others_go_out_and_this_one_keeps_its_date_for_seven_days(self):
+        self.assertTrue(self.today(1))
+        whole, first = self.entry("ads"), self.m
+        self.dead = {"anuncios"}
+        for day in range(2, 9):
+            # Another list of every day, to see that they are not the old ones.
+            self.ch.given["pesca"] = names("estafa", 20 + day)
+            self.assertTrue(self.today(day), self.log.getvalue())
+            self.assertEqual(self.m["generated_at"], self.date(day))
+            self.assertEqual(self.m["carried"], [{"kind": "ads", "generated_at": self.date(1)}], day)
+            self.assertEqual(self.entry("ads"), whole)
+            self.assertEqual((self.ch.out / whole["file"]).read_bytes(),
+                             (self.ch.root / "day1" / whole["file"]).read_bytes())
+            self.assertNotEqual(self.entry("phishing"), self.entry("phishing", first))
+            self.assertNotIn("withheld", self.m)
+            self.assertNotIn("incomplete", self.m)
+            check = subprocess.run([str(korin()), "manifest", "check", str(self.ch.out / "manifest.json"),
+                                    "--max-future-hours", "48"], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stderr)
+        # The eighth day after: what is held is held as always, and nothing old is left.
+        self.assertTrue(self.today(9))
+        self.assertNotIn("carried", self.m)
+        self.assertEqual(self.ch.entries("ads"), 30)
+        self.assertNotEqual(self.entry("ads"), whole)
+
+    def test_back_it_is_of_today(self):
+        self.assertTrue(self.today(1))
+        self.dead = {"anuncios"}
+        self.assertTrue(self.today(2))
+        self.dead = set()
+        self.ch.given["anuncios"] = names("anuncio", 31)
+        self.assertTrue(self.today(3))
+        self.assertNotIn("carried", self.m)
+        self.assertEqual(self.ch.entries("ads"), 61)
+        # And one that comes back short, when people have it whole, is not taken as if it had been out.
+        self.dead = {"anuncios"}
+        self.assertTrue(self.today(4))
+        self.assertEqual(self.m["carried"], [{"kind": "ads", "generated_at": self.date(3)}])
+        self.dead, self.ch.given["anuncios"] = set(), names("anuncio", 3)
+        with self.assertRaises(AssertionError) as e:
+            self.today(5)
+        self.assertIn("anuncios", str(e.exception))
+
+    def test_a_list_with_its_only_source_down_is_kept_too(self):
+        self.assertTrue(self.today(1))
+        self.dead = {"pesca", "grande"}
+        self.assertTrue(self.today(2), self.log.getvalue())
+        self.assertEqual([c["kind"] for c in self.m["carried"]], ["phishing", "hashes"])
+        self.assertEqual([l["kind"] for l in self.m["lists"]], ["ads", "phishing", "hashes", "psl"])
+
+    def withheld_after(self, change, *dead, kind="ads"):
+        self.assertTrue(self.today(1))
+        self.dead = set(dead or ["anuncios"])
+        self.assertTrue(self.today(2))
+        self.assertIn(kind, [c["kind"] for c in self.m["carried"]])
+        name = self.entry(kind)["file"]
+        change()
+        if kind == "phishing":  # the day of the class above asks for it
+            self.ok = lambda *holds: (self.ch.build(*holds), self.ch.publish(), self.ch.manifest())[2]
+        self.assertTrue(self.today(3))
+        self.assertNotIn(kind, [c["kind"] for c in self.m.get("carried", [])])
+        self.assertIn(kind, self.m["withheld"])
+        self.assertIsNone(self.entry(kind))
+        self.assertFalse((self.ch.out / name).exists())
+        self.assertEqual(self.ch.res.returncode, 0)
+
+    def test_a_change_in_the_own_data_withholds_it(self):
+        for file, text in (("never-block.txt", "protegido.test\nanuncio3.test\n"), ("excepciones.txt", "# otra\n"),
+                           ("hashes-allow.txt", "%s\n" % ("0" * 64))):
+            with self.subTest(file):
+                self.setUp()
+                self.withheld_after(lambda: (self.ch.root / file).write_text(text, encoding="utf-8"))
+
+    def test_a_change_of_licence_withholds_it(self):
+        self.withheld_after(lambda: self.ch.source("anuncios", "ads", "domains", "", license="Apache-2.0"))
+
+    def test_another_source_of_the_list_held_for_something_else_withholds_it(self):
+        self.assertTrue(self.today(1))
+        self.dead = {"anuncios"}
+        build = self.ch.build
+        self.ch.build = lambda *holds: build(*holds, "otros-anuncios:licence")
+        self.assertTrue(self.today(2))
+        self.assertEqual((self.m["withheld"], self.m.get("carried")), (["ads"], None))
+
+    def test_a_danger_list_with_a_name_of_today_s_references_is_withheld(self):
+        self.withheld_after(lambda: setattr(self.ch, "clean", False), "pesca", kind="phishing")
+
+    def test_what_all_the_others_need_still_stops_everything(self):
+        self.assertTrue(self.today(1))
+        for sid in ("psl",):
+            self.dead = {sid}
+            self.assertFalse(self.today(2))
+        self.ch.source("resta", "exclude", "domains", names("nada", 3))
+        self.ch.source("anuncios", "ads", "domains", names("anuncio", 30), exclude=["resta"])
+        self.ch.given["resta"] = names("nada", 3)
+        self.dead = {"resta"}
+        self.assertFalse(self.today(2))
+
+    def test_nor_is_a_list_kept_whose_source_another_one_subtracts(self):
+        self.ch.source("rastreo", "trackers", "domains", names("rastro", 30), exclude=["anuncios"])
+        self.assertTrue(self.today(1))
+        self.dead = {"anuncios"}
+        self.assertFalse(self.today(2))
+
+    def test_the_second_run_of_a_day_builds_what_was_kept(self):
+        self.assertTrue(self.today(1))
+        self.dead = {"anuncios"}
+        self.assertTrue(self.today(2))
+        self.assertFalse(cl.is_whole_today(self.m, (self.ch.out / "build.out").read_text(), datetime.datetime(
+            2026, 1, 2, 16, tzinfo=datetime.timezone.utc)))
+        self.dead = set()
+        self.assertTrue(self.today(3))
+        report = (self.ch.out / "build.out").read_text()
+        for hour, day, whole in ((16, 3, True), (4, 4, False)):
+            now = datetime.datetime(2026, 1, day, hour, tzinfo=datetime.timezone.utc)
+            self.assertEqual(cl.is_whole_today(self.m, report, now), whole)
 
 
 class Ranges(Days):

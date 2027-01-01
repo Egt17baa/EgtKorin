@@ -44,6 +44,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carry_lists  # noqa: E402
 import strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -580,13 +581,22 @@ def manifest_kinds(raw):
     return set(published), set(withheld)
 
 
-def dump_problems(dump_dir, published):
+def carried_kinds(raw):
+    """The kinds of the built manifest.json whose list is that of an earlier publication."""
+    try:
+        return set(carry_lists.carried_dates(strict_json.load_manifest(raw)))
+    except (ValueError, AttributeError) as e:
+        raise GateError("manifest: carried") from e
+
+
+def dump_problems(dump_dir, published, carried=frozenset()):
     """[(kind, why)]: a dumped kind the manifest publishes with no dump («missing»), and a dump of a kind it does not
-    publish, or a file that is not a dump of a dumped kind («unexpected»). A withheld kind has no dump: no fault."""
+    publish, or a file that is not a dump of a dumped kind («unexpected»). A withheld kind has no dump: no fault.
+    Nor has one of `carried` to have it: carry_lists.py looked at it with the day's names."""
     out = []
     present = sorted(p.name for p in Path(dump_dir).iterdir())
     for kind in DUMPED_KINDS:
-        if kind in published and "%s.txt" % kind not in present:
+        if kind in published - carried and "%s.txt" % kind not in present:
             out.append((kind, "missing"))
     for name in present:
         kind = name[:-4] if name.endswith(".txt") else None
@@ -721,14 +731,15 @@ def gate_main(a, out):
     hosting_path = dump / "hosting.txt"
     hosting = {n for n, s in read_dump(hosting_path) if s} if hosting_path.exists() else set()
     ctx = _context(a, hosting)
-    published, _ = manifest_kinds(Path(a.manifest).read_bytes())
+    raw = Path(a.manifest).read_bytes()
+    published, _ = manifest_kinds(raw)
     popularity = None
     if not a.popularity_pending:
         if not a.popularity or not a.popularity_top:
             raise GateError("--popularity and --popularity-top, or --popularity-pending")
         popularity = [h for h, _ in read_crux(_read(a.popularity), int(a.popularity_top))]
     failed = 0
-    for kind, why in dump_problems(dump, published):
+    for kind, why in dump_problems(dump, published, carried_kinds(raw)):
         out("gate-dump %s %s" % (why, kind))
         failed += 1
     for kind, name, rule in output_gate(dump, popularity=popularity, **ctx):

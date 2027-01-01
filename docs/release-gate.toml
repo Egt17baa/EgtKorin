@@ -110,7 +110,7 @@ evidence = ""
 
 [[item]]
 id = "P6-06"
-what = "La lista manual de docs/android.md («Comprobaciones manuales pendientes») ejecutada en móviles reales, incluidas «siempre activa» y el bloqueo sin VPN"
+what = "Cada fila de la lista manual de docs/android.md («Comprobaciones manuales pendientes») tiene su resultado, con fecha: vista en un móvil real con Android 17, demostrada por la prueba de emulador que nombra, o límite escrito. Las que llevan «daño» no admiten límite si se pueden probar. Incluye «siempre activa» y el bloqueo sin VPN en el móvil"
 source = "docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md (P6-06); 2026-12-08-pendientes-plan-4.md (M10)"
 closed = false
 evidence = ""
@@ -142,7 +142,7 @@ evidence = ""
 
 [[item]]
 id = "FP6-FORK-APPROVAL"
-what = "Antes de activar lists.yml, se lee por la API de GitHub el ajuste del repositorio que exige aprobación para los flujos de forks. Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto. Cualquier otro valor, o no poder leerlo, impide activar lists.yml. La evidencia es la respuesta de la API, con su fecha"
+what = "Antes de activar lists.yml, el titular lee en los ajustes del repositorio (Actions, General) el que exige aprobación para los flujos de forks. Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto. Cualquier otro valor, o no poder leerlo, impide activar lists.yml. La evidencia es la lectura del titular en Ajustes, con la frase y la fecha"
 source = "decisión del proyecto (puerta de la V1, elemento nuevo)"
 closed = false
 evidence = ""
@@ -191,21 +191,21 @@ evidence = ""
 
 [[item]]
 id = "FP6-SHRINK-FLOOR"
-what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de merma y de suelo contra la última publicación (la prueba en seco compila sin --previous: el manifiesto publicado no tiene un build.out utilizable), así que la primera publicación real tras la V1 es su primera ejecución. Sigue en la lista hasta que el proyecto la cierre"
+what = "Las comprobaciones de merma y de suelo se ejercitan contra lo publicado: justo tras la primera publicación real se lanza lists.yml con dry_run, que compila con --previous contra ella, por lista y por fuente, y no publica. La evidencia es su registro, con una línea por fuente"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-47)"
 closed = false
 evidence = ""
 
 [[item]]
 id = "P5C-SNAPSHOT-KINDS"
-what = "La instantánea de listas del APK contiene los tipos shorteners, hosting y psl, además de los anteriores (abierto hasta la primera publicación desde main)"
+what = "La instantánea de listas del APK contiene los tipos shorteners, hosting, psl y stalkerware, además de los anteriores (abierto hasta la primera publicación desde main)"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-01)"
 closed = false
 evidence = ""
 
 [[item]]
 id = "P5C-SOURCE-OFFER"
-what = "La release del APK adjunta el list-licences.json y los paquetes de fuente (source-<kind>-<16 hex>.tar.gz) de las listas copyleft de su instantánea"
+what = "La release del APK adjunta el list-licences.json y los paquetes de fuente (source-<kind>-<16 hex>.tar.gz) de las listas copyleft de su instantánea (release.yml los adjunta y los comprueba con scripts/check_list_sources.py; falta la ejecución que lo demuestre)"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-02)"
 closed = false
 evidence = ""
@@ -219,7 +219,7 @@ evidence = ""
 
 [[item]]
 id = "P5C-LISTS-AGE"
-what = "Las listas de la instantánea se publicaron como mucho 6 días antes de compilar la release (hoy la compilación no pone edad máxima)"
+what = "Las listas de la instantánea se publicaron como mucho 6 días antes de compilar la release (release.yml lo comprueba sobre la APK con scripts/check_snapshot_age.py; falta la ejecución que lo demuestre)"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-04)"
 closed = false
 evidence = ""
@@ -228,5 +228,12 @@ evidence = ""
 id = "P6-LEGAL-NOTICE"
 what = "Aviso legal publicado (docs/legal/aviso-legal.md), en español y en inglés, enlazado desde el README y desde la app"
 source = "docs/legal/dictamenes/2026-12-19-lote-legal-final.md (§2, B-3; §6.1)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "ECHAP-LIST"
+what = "La lista stalkerware se ha publicado desde main con la fuente y los recuentos de su ficha (check_echap.py --publish, con el aviso legal y la política de privacidad ya fechados), la APK de prueba la ha recibido al actualizar, y la instantánea de listas de la APK la contiene sin ningún tipo retenido"
+source = "decisión del proyecto"
 closed = false
 evidence = ""

@@ -34,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carry_lists  # noqa: E402
 import strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,7 +112,7 @@ CAUTION_NAMES = {"shorteners": ("acortadores de enlaces", "link shorteners"),
                  "hosting": ("alojamientos gratuitos", "free hosting")}
 READ_KINDS = tuple(LIST_NAMES) + CAUTION_KINDS
 MANIFEST_KEYS = {"format", "generated_at", "lists"}
-MANIFEST_OPTIONAL = {"withheld", "incomplete"}
+MANIFEST_OPTIONAL = {"withheld", "incomplete", "carried"}
 LIST_KEYS = {"id", "kind", "file", "sha256", "size", "sources"}
 FILE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]{1,128}$")
 MARK = re.compile(r"^<!-- egtkorin-fp (\{[^<>]*\}) -->")
@@ -161,6 +162,7 @@ class Release:
     counts: object  # {"retirada_relisted", "retirada_lines", "retirada_relisted_since"} or None (unreadable)
     withheld: tuple = ()  # kinds this publication does not bring (amendment 67): a fault, not a scope
     incomplete: tuple = ()  # kinds published without an important part of their list
+    carried: tuple = ()  # kinds whose list is that of an earlier publication, with its own date
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,6 +456,12 @@ def read_release(release_dir, now=None):
     if not isinstance(incomplete, list) or not all(isinstance(k, str) and k in published for k in incomplete) \
             or len(set(incomplete)) != len(incomplete):
         return Unreadable("incomplete")
+    try:
+        carried = tuple(carry_lists.carried_dates(manifest))
+    except ValueError:
+        return Unreadable("carried")
+    if not set(carried) <= set(published):
+        return Unreadable("carried")
     lists = {}
     for item in manifest["lists"]:
         if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
@@ -484,7 +492,7 @@ def read_release(release_dir, now=None):
             return Unreadable("list is not KFL2")
         lists[kind] = (parsed, tuple(named))
     return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"),
-                   withheld=tuple(withheld), incomplete=tuple(incomplete))
+                   withheld=tuple(withheld), incomplete=tuple(incomplete), carried=carried)
 
 
 def via_for(url, attribution_url=None):
@@ -513,7 +521,9 @@ def lookup(release, name, vias):
     names, a name in both
     «Precaución» lists or in one of a publication without every blocking kind, a danger kind with several sources
     (which of them lists the name is not known), a kind whose one source is the project's own list (never
-    named as a source)."""
+    named as a source), and any name while a list of names is of an earlier publication: the answers give one date."""
+    if set(release.carried) & set(READ_KINDS):
+        return UNKNOWN
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:

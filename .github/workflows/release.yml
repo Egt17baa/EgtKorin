@@ -60,6 +60,7 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       unsigned_sha256: ${{ steps.unsigned.outputs.unsigned_sha256 }}
       source_sha256: ${{ steps.source.outputs.source_sha256 }}
+      lists_legal_sha256: ${{ steps.lists.outputs.lists_legal_sha256 }}
       version_name: ${{ steps.plan.outputs.version_name }}
       version_code: ${{ steps.plan.outputs.version_code }}
     steps:
@@ -146,6 +147,10 @@ jobs:
           fi
           cd android && ./gradlew --no-daemon :app:assembleRelease "${version[@]}"
           sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+      # The snapshot of lists in the APK: 6 days old at most, and no date to come. A rehearsal says it and goes on.
+      - name: age of the bundled lists (release APK)
+        continue-on-error: ${{ steps.plan.outputs.mode != 'release' }}
+        run: python3 -I scripts/check_snapshot_age.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       # CRY-012: the engine in the release APK is the plain cargo-ndk build, never the heap-stats variant (a
       # counting global allocator for the debug APK, built into another directory of the same Gradle run), and
       # no test-only cargo feature reaches the engine. Sections (code and constants), not whole files: the
@@ -175,6 +180,25 @@ jobs:
         with:
           name: app-release-unsigned
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+      # list-licences.json and the source of each copyleft list of the snapshot in the APK, which the build leaves beside
+      # it. A rehearsal takes them too; if they are not there it says so and goes on, and a release stops here.
+      - name: licences and sources of the bundled lists
+        id: lists
+        continue-on-error: ${{ steps.plan.outputs.mode != 'release' }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/check_list_sources.py --apk android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            --dir android/app/build/lists-legal/
+          sum="$(scripts/artifact_sum.sh android/app/build/lists-legal/)"
+          echo "lists_legal_sha256=$sum" >> "$GITHUB_OUTPUT"
+      - name: upload the licences and sources of the bundled lists
+        if: steps.lists.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-lists-legal
+          path: android/app/build/lists-legal/
           if-no-files-found: error
           retention-days: 7
       # GPLv3 section 6(d): every release offers its Corresponding Source next to the APK. The archive is
@@ -396,6 +420,11 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] && [[ "$SIGNED" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one signed APK and its sum"; exit 1; }
           echo "$SIGNED  EgtKorin-$VERSION_NAME.apk" | sha256sum -c -
           sha256sum -c "EgtKorin-$VERSION_NAME.apk.sha256"
+      # R8 could change a name that one of them asks the other for, and only the phone would say it.
+      - name: the app and its native library find each other (signed APK)
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: python3 -I scripts/check_apk_jni.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
       - name: 16 KB alignment and ABIs (signed APK)
         run: |
           set -euo pipefail
@@ -578,6 +607,11 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] && [[ "$SIGNED" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one signed APK and its sum"; exit 1; }
           echo "$SIGNED  EgtKorin-$VERSION_NAME.apk" | sha256sum -c -
           sha256sum -c "EgtKorin-$VERSION_NAME.apk.sha256"
+      # R8 could change a name that one of them asks the other for, and only the phone would say it.
+      - name: the app and its native library find each other (signed APK)
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: python3 -I scripts/check_apk_jni.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
       - name: 16 KB alignment and ABIs (signed APK)
         run: |
           set -euo pipefail
@@ -839,6 +873,20 @@ jobs:
           echo "$SOURCE  $src" | cmp - "$src.sha256"
           cmp LICENSE.txt "$GITHUB_WORKSPACE/LICENSE"
           cmp NOTICE.txt "$GITHUB_WORKSPACE/NOTICE"
+      - name: download the licences and sources of the lists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-lists-legal
+          path: ${{ runner.temp }}/lists-legal
+      # Those that were built, and those of the lists in the APK that was signed.
+      - name: licences and sources of the lists of the signed APK
+        env:
+          LISTS: ${{ needs.build.outputs.lists_legal_sha256 }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          scripts/artifact_sum.sh "$RUNNER_TEMP/lists-legal" "$LISTS"
+          python3 -I scripts/check_list_sources.py --apk "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk" --dir "$RUNNER_TEMP/lists-legal"
       # Resolves refs/tags/$TAG through the REST API, peeling annotated tags, and requires the commit
       # to be the one this run built: a tag moved during the run aborts the publish.
       - name: tag still points at the built commit
@@ -890,4 +938,4 @@ jobs:
             "$REPO" "$TAG" "$SRC" "$(cut -d' ' -f1 "$RUNNER_TEMP/source/$SRC.sha256")")"
           gh release create "$TAG" --repo "$REPO" --verify-tag --title "EgtKorin $VERSION_NAME" \
             --notes "$notes" "$APK" "$APK.sha256" "$RUNNER_TEMP/source/$SRC" "$RUNNER_TEMP/source/$SRC.sha256" \
-            "$RUNNER_TEMP/source/LICENSE.txt" "$RUNNER_TEMP/source/NOTICE.txt"
+            "$RUNNER_TEMP/source/LICENSE.txt" "$RUNNER_TEMP/source/NOTICE.txt" "$RUNNER_TEMP/lists-legal"/*

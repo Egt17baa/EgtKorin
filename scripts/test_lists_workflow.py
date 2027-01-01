@@ -7,7 +7,10 @@ working branch while lists.yml stays disabled, with no secret, no publish and no
 Read as text (no YAML parser, no new dependency, like test_workflow_needs.py). lists.yml is not changed: the dry
 run copies its build steps and test_dry_run_workflow_builds_like_lists_yml fails as soon as the two diverge.
 """
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -25,6 +28,8 @@ NOT_IN_A_DRY_RUN = {
     "sum of the manifest": "if: env.SIGN == 'true'",
     "keep the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     "upload the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
+    "sum of the unsigned lists": "if: env.PUBLISH == 'true'",
+    "sum of the previous manifest": "if: env.PUBLISH == 'true'",
     # Plan 5c Task 18: the licence watch's state is kept in the Actions cache by the daily build
     # and the weekly watch only; a dry run uses no action and nothing leaves it, so its state is always missing
     # (every source never checked, test_licence_watch.test_lost_state_and_failed_check_holds_today).
@@ -131,6 +136,12 @@ FILE_READERS = [
      'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"'),
     ('live release check',
      'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000'),
+    # The names of the release files it may need, into a variable; and the report and the manifest of what is published.
+    # Neither prints anything but the kind of error.
+    ('files of the lists that may be kept',
+     'names=$(python3 -I scripts/carry_lists.py names --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" --release "$RUNNER_TEMP/rel.json" "${before[@]}")'),
+    ('build lists',
+     'python3 -I scripts/carry_lists.py apply --root . --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" --out "$out" --dump "$RUNNER_TEMP/fp-dump" --report "$RUNNER_TEMP/build.out" --upstream "$RUNNER_TEMP/upstream.json" --kept "$RUNNER_TEMP/kept" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --popularity "$POPULARITY" --popularity-top 1000000 "${before[@]}"'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
     # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds and counts on
@@ -146,6 +157,9 @@ FILE_READERS = [
      'python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" --out "$out/build.out"'),
     ('build lists',
      'ls -l "$out"'),
+    # Kinds and sizes of the lists published and built.
+    ('against the last publication',
+     'python3 -I scripts/plan_publish.py compare --last "$LAST_MANIFEST" --manifest "$RUNNER_TEMP/out/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"'),
     # Plan 5c Task FP-4: the exit gate reads the dumps of korin (outside out/) and prints only kind, rule and truncated
     # SHA-256 per problem, a missing must-have shortener by name, the kind of a missing or unexpected dump (it reads
     # the kinds of out/manifest.json, review of FP-4 I-2), and its totals; the notes step prints a count.
@@ -156,7 +170,7 @@ FILE_READERS = [
     # It also reads the source's download, its filter and the built list, to look for an excluded app in it; it prints
     # ids and counts, never a value nor a name.
     ('Echap source',
-     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt'),
+     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt --publish "$PUBLISH"'),
     ('NOTICE covers the built lists',
      'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
     # Plan 5c Task 13: prints the name, entry count and file count of each source asset; never an entry.
@@ -164,8 +178,9 @@ FILE_READERS = [
      'python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"'),
     ('publish (dry run)',
      'python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"'),
+    # Three lines: how many lists are of today, kept (with their date) and withheld; kinds only, never why.
     ('summary',
-     'n=$(python3 -I -c \'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))\' "$RUNNER_TEMP/out/manifest.json")'),
+     'python3 -I scripts/carry_lists.py count --manifest "$RUNNER_TEMP/out/manifest.json"'),
     ('summary',
      'grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed \'s/^/- Publish (dry run): /\' || true'),
     ('summary',
@@ -203,6 +218,9 @@ DRY_CONCURRENCY = [
 ]
 # Jobs of lists.yml with no counterpart: they hold the signing key or the write token.
 JOBS_NOT_IN_A_DRY_RUN = ("sign", "publish")
+# The job before the build: the second run of a day looks at whether there is anything left to do.
+AGAIN = "again"
+ONLY_IN_LISTS = {"needs": ["    needs: again"], "if": ["    if: needs.again.outputs.whole != 'true'"]}
 # Settings of lists.yml's build job not compared: `outputs` only feeds the sign and publish jobs; `steps` is compared
 # step by step. Every other setting (runs-on, permissions, env, if, timeout-minutes, defaults, container, services,
 # strategy, ...) must be the same block in both build jobs, or absent from both.
@@ -502,13 +520,65 @@ class DryRunWorkflow(unittest.TestCase):
             self.assertIn(k, dry_top)
         self.assertEqual(lists_top["concurrency"], LISTS_CONCURRENCY)
         self.assertEqual(dry_top["concurrency"], DRY_CONCURRENCY)
-        self.assertEqual(top_jobs(LISTS), ["build"] + list(JOBS_NOT_IN_A_DRY_RUN))
+        self.assertEqual(top_jobs(LISTS), [AGAIN, "build"] + list(JOBS_NOT_IN_A_DRY_RUN))
         self.assertEqual(top_jobs(DRY), ["build"])
         lists_job, dry_job = job_settings(LISTS), job_settings(DRY)
+        self.assertEqual({k: lists_job.pop(k, None) for k in ONLY_IN_LISTS}, ONLY_IN_LISTS)
         self.assertEqual(compared(dry_job, JOB_SETTINGS_NOT_COMPARED), compared(lists_job, JOB_SETTINGS_NOT_COMPARED))
         self.assertIn("outputs", lists_job)
         self.assertNotIn("outputs", dry_job)
         self.assertIn("      KORIN: ${{ github.workspace }}/core/target/release/korin", dry_job["env"])
+
+    def test_the_second_run_of_a_day_builds_only_if_something_is_missing(self):
+        on = "\n".join(top_level(LISTS)["on"])
+        self.assertEqual(re.findall(r"cron: '([^']+)'", on), ["41 4 * * *", "41 16 * * *"])
+        settings = job_settings(LISTS, AGAIN)
+        self.assertEqual(settings["permissions"], ["    permissions:", "      contents: read"])
+        # The job always runs, or the build would be skipped with it; only its steps are of the second run.
+        self.assertFalse({"if", "needs", "environment", "env"} & set(settings))
+        for name, ls in steps(LISTS, AGAIN):
+            self.assertEqual(step_if(ls), "if: github.event.schedule == '41 16 * * *'", name)
+        look = "\n".join(dict(steps(LISTS, AGAIN))["look at the lists of today"])
+        self.assertIn("whole=whole=false", look)
+        self.assertLess(look.index("manifest verify --public data/keys/lists.pub"), look.index("carry_lists.py whole"))
+        for job in (AGAIN,):
+            self.assertNotIn("secrets.", "\n".join(job_block(LISTS, job)))
+
+    def test_without_the_signing_key_this_repository_fails_and_a_copy_says_so(self):
+        # The step itself, with the key missing or blank: a day without publishing must not look like a good one.
+        script = [l.strip() for l in dict(steps(LISTS, "sign"))["sign"]]
+        script = "\n".join(script[script.index("run: |") + 1:])
+        for repository, code, kind in (("Egt17baa/EgtKorin", 1, "error"), ("otra/EgtKorin", 0, "warning")):
+            for key in ("", " \n\t"):
+                with tempfile.TemporaryDirectory() as d:
+                    out = Path(d) / "output"
+                    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+                        "PATH": os.environ["PATH"], "GITHUB_REPOSITORY": repository, "LISTS_SIGNING_KEY": key,
+                        "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": d, "KORIN": "false"})
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn("::%s::LISTS_SIGNING_KEY is missing" % kind, done.stdout)
+                    self.assertEqual(out.read_text(encoding="utf-8"), "signed=false\n")
+                    self.assertFalse((Path(d) / "lists.key").exists())
+
+    def test_what_is_kept_goes_before_every_check(self):
+        build = "\n".join(dict(steps(LISTS))["build lists"])
+        order = ['"$KORIN" lists build', "carry_lists.py apply", 'cat "$RUNNER_TEMP/build.out"', "plan_publish.py stamp"]
+        self.assertEqual(sorted(order, key=build.index), order)
+        self.assertIn('if [ "$rc" -eq 0 ]; then\n            before=()', build)
+
+    def test_the_build_takes_out_the_hashes_of_good_files(self):
+        # The list of data/hashes-allow.txt (what it does is tested with korin: core/crates/korin-cli/tests/cli.rs). Without
+        # the option the build would be as green, and a good file would be called malware.
+        for workflow in (LISTS, DRY):
+            korin = [c for n, c in run_commands(workflow) if n == "build lists" and c.startswith('"$KORIN" lists build ')]
+            self.assertEqual(len(korin), 1, workflow)
+            args = korin[0].split()
+            self.assertEqual(args.count("--hashes-allow"), 1, workflow)
+            file = args[args.index("--hashes-allow") + 1]
+            self.assertEqual(file, "data/hashes-allow.txt")
+            self.assertTrue((WORKFLOWS.parent.parent / file).is_file())
+            # Nothing else gives it, or takes its place.
+            self.assertEqual(sum("hashes-allow" in c for _, c in run_commands(workflow)), 1, workflow)
 
     def test_dry_run_workflow_expressions_are_allowlisted(self):
         # Review M2: no pusher-controlled value (branch name, commit message, github.event.*) in a script.

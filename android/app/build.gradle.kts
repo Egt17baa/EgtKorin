@@ -55,18 +55,22 @@ val generatedJniLibs: Provider<Directory> = layout.buildDirectory.dir("generated
 // check it).
 val generatedJniLibsHeapStats: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibsHeapStats")
 
-/**
- * The Ed25519 keys that may sign the lists manifest: every `.pub` file in `data/keys`, sorted by file name, 1 to 8 (the
- * limit of nativeVerifyManifest), 64 lowercase hex characters each, no duplicates. They reach the app as the
- * BuildConfig constant read by `ListsKeys`, so they are never copied by hand (CRY-005).
- */
-val listsPublicKeysHex: List<String> =
+/** The public keys of the lists: what the app accepts ([listsPublicKeysHex]) and what the build accepts are the same. */
+val listsPublicKeyFiles: List<File> =
     rootDir
         .resolve("../data/keys")
         .canonicalFile
         .listFiles { f -> f.isFile && f.name.endsWith(".pub") }
         .orEmpty()
         .sortedBy { it.name }
+
+/**
+ * The Ed25519 keys that may sign the lists manifest: every `.pub` file in `data/keys`, sorted by file name, 1 to 8 (the
+ * limit of nativeVerifyManifest), 64 lowercase hex characters each, no duplicates. They reach the app as the
+ * BuildConfig constant read by `ListsKeys`, so they are never copied by hand (CRY-005).
+ */
+val listsPublicKeysHex: List<String> =
+    listsPublicKeyFiles
         .map { file ->
             val hex = file.readText().trim()
             check(Regex("[0-9a-f]{64}").matches(hex)) { "data/keys/${file.name} is not 64 lowercase hex characters" }
@@ -324,12 +328,11 @@ tasks.withType<Test>().configureEach {
 
 // --- Bundled lists snapshot ----------------------------------------------------------------------
 // The APK ships a snapshot of the threat lists: the real `lists-current` release, verified by the korin
-// CLI (signature against data/keys/lists.pub, then size and sha256 of every list) before it is packaged.
+// CLI (signature against the keys of data/keys, then size and sha256 of every list) before it is packaged.
 // There is no way to skip that verification. Offline builds point -PlistsSnapshotDir=<dir> at a local
 // folder, which goes through the very same checks (fetch_snapshot.py --from).
 
 val listsRepo = "Egt17baa/EgtKorin"
-val listsPublicKey: File = rootDir.resolve("../data/keys/lists.pub").canonicalFile
 val listsSnapshotLock: File = rootDir.resolve("lists-snapshot.lock")
 val fetchSnapshotScript: File = rootDir.resolve("../scripts/fetch_snapshot.py").canonicalFile
 val strictJsonScript: File = rootDir.resolve("../scripts/strict_json.py").canonicalFile
@@ -355,9 +358,10 @@ abstract class FetchListsSnapshot : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val localDir: DirectoryProperty
 
-    @get:InputFile
+    /** The manifest must be signed with one of them: in a rotation the published one still has the old key's signature. */
+    @get:InputFiles
     @get:PathSensitive(PathSensitivity.NONE)
-    abstract val publicKey: RegularFileProperty
+    abstract val publicKeys: ConfigurableFileCollection
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -376,6 +380,10 @@ abstract class FetchListsSnapshot : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val planPublish: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val carryLists: RegularFileProperty
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -425,7 +433,8 @@ abstract class FetchListsSnapshot : DefaultTask() {
                     add("python3")
                     add(script.get().asFile.path)
                     addAll(listOf("--repo", repo.get()))
-                    addAll(listOf("--public", publicKey.get().asFile.path))
+                    add("--public")
+                    addAll(publicKeys.files.map { it.path }.sorted())
                     addAll(listOf("--korin", korin.get().asFile.path))
                     addAll(listOf("--lock", lock.get().asFile.path))
                     addAll(
@@ -439,9 +448,8 @@ abstract class FetchListsSnapshot : DefaultTask() {
                         ),
                     )
                     addAll(listOf("--legal-out", legalDir.get().asFile.path))
-                    // Until the APK release attaches the source assets (Plan 5c Task 25 Step 4), a copyleft list
-                    // fails the build: «su fuente se adjunta» on the Licencias screen is never false.
-                    add("--refuse-copyleft")
+                    // release.yml attaches the sources of the copyleft lists, as the Licencias screen says. If it ever
+                    // stops doing it, `--refuse-copyleft` goes here (scripts/test_check_list_sources.py).
                     if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))
                 },
             )
@@ -468,11 +476,12 @@ val fetchListsSnapshot =
         description = "Downloads (or, with -PlistsSnapshotDir, reads) the lists snapshot and verifies it."
         repo.set(listsRepo)
         lock.set(listsSnapshotLock)
-        publicKey.set(listsPublicKey)
+        publicKeys.from(listsPublicKeyFiles)
         script.set(fetchSnapshotScript)
         strictJson.set(strictJsonScript)
         publishLists.set(fetchSnapshotScript.resolveSibling("publish_lists.py"))
         planPublish.set(fetchSnapshotScript.resolveSibling("plan_publish.py"))
+        carryLists.set(fetchSnapshotScript.resolveSibling("carry_lists.py"))
         korin.set(layout.file(buildKorinCli.map { korinCli }))
         dependsOn(buildKorinCli)
         outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))

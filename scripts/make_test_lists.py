@@ -11,7 +11,7 @@ Lists: `ads` and `trackers` are the project's own (`data/lists`, whose names the
 the made-up `phishing-ejemplo.test`, `shorteners` the made-up `corto.test`, `hosting` and `hashes` made-up entries, and
 `stalkerware` made-up files and the pairs of MADE_UP_PAIRS (package_certificate.py). No
 `malware`, as in the published release (the manifest does not name it). `psl` is left out: Public Suffix List data is
-always copyleft for the build (`--refuse-copyleft`), so the test adds its own made-up one on the device
+always copyleft, and these lists come with no source to attach, so the test adds its own made-up one on the device
 (E2eCheckLists.kt).
 
 Usage: make_test_lists.py --korin <cli> --secret <key> --out <dir>. Prints kinds, counts and sizes, never a domain.

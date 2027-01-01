@@ -1868,7 +1868,9 @@ el JSON.
   el de un tipo conocido lleva esos dos campos y ninguno más, y el de uno desconocido se descarta entero y se cuenta
   aparte (`Manifest::carried_ignored`); `korin manifest check` lo rechaza antes de firmar. Solo se escribe si no está
   vacío: un manifiesto sin él dice lo mismo que hasta ahora, que todas sus listas son de su fecha. Como `incomplete`,
-  es un campo de primer nivel y el lector tiene que estar en la primera versión. Hoy `korin lists build` no lo escribe.
+  es un campo de primer nivel y el lector tiene que estar en la primera versión. `korin lists build` no lo escribe: lo
+  haría `scripts/carry_lists.py`, que lo tiene **apagado** («Una lista que se conserva»). `publish_lists.py` rechaza un
+  manifiesto que lo lleve sin que su lista, su fecha y sus 7 días salgan del manifiesto anterior verificado.
 
 ### Claves
 
@@ -1998,6 +2000,28 @@ mismo fichero que recibe la compilación). Sin ellas no se retiene ninguna fuent
 conocen, que es un error del propio proyecto. La lista de sufijos públicos, la de popularidad y una fuente que otra
 resta (`exclude`) nunca se retienen: un día sin red no publica nada. La fuente retenida vuelve sola el día que se
 descarga, comparada con el recuento que conserva.
+
+**Una lista que se conserva** (`scripts/carry_lists.py`; **apagado**: `WRITE_CARRIED = False`, hasta que esté publicada
+la app que lee `carried`). Encendido, una fuente que no se descarga no frena a las demás ni un solo día: si estaba en la
+publicación anterior, se retiene desde el primero y su tipo **entero** se vuelve a publicar tal como está, con la fecha
+del manifiesto que lo estrenó en `carried`. Nunca se compila una descarga vieja como si fuera de hoy.
+
+- Como mucho 7 días desde esa fecha. Después queda lo de arriba: la lista sin esa fuente, o ninguna.
+- Solo si nada ha podido tener que salir de la lista desde entonces. Si no, el tipo va en `withheld`. Se retiene si ha
+  cambiado cualquier fichero de `data/` (retiradas, no bloquear, excepciones, fuentes con su licencia, claves) o de las
+  huellas de licencias: `build.out` lleva la línea `inputs sha256=<hex>` con el resumen de todos ellos; si otra fuente de
+  la lista está retenida por otra cosa; si una lista de `phishing` o `malware` tiene un nombre de las referencias del
+  día; y si el fichero, o la fuente adjunta de una lista copyleft, no está o no es el del manifiesto.
+- Nunca se conservan `psl`, la popularidad ni lo que otra fuente resta (sin ellos no hay publicación), ni
+  `stalkerware`, cuya lista de exclusión sale de su propia fuente.
+- `build.out` lleva una línea `kept <tipo> generated_at=<fecha>` por cada una, y de sus fuentes, los recuentos del día en
+  que se compiló. `publish_lists.py` exige que esas líneas y `carried` digan lo mismo, y que la fecha sea la que la lista
+  tenía en el manifiesto anterior. Las notas dan el tipo y la fecha, sin motivo.
+- `fp_triage.py` no responde por nombre mientras haya una lista de nombres conservada: sus respuestas dan una sola fecha.
+
+**Dos ejecuciones al día** (04:41 y 16:41 UTC). La segunda no hace nada si lo publicado es de ese día (UTC), lleva una
+firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, y sin fuentes retenidas. Si la primera falló o le
+faltó algo, la segunda compila y publica como cualquier otra.
 
 ## Compilación de listas
 
@@ -2612,9 +2636,12 @@ entradas y de ficheros, nunca una entrada.
 ninguna otra, cada una con su fichero y con la licencia de salida que implican las licencias de sus fuentes
 (`output_licence`); cada lista copyleft nombra la fuente adjunta de su fichero, y esta casa con su SHA-256. Si la
 release no lo tiene, solo se acepta cuando ninguna lista de la instantánea es copyleft. Con `--refuse-copyleft`,
-que pasa la compilación del APK, una lista copyleft en la instantánea es un error mientras la release del APK no
-adjunte las fuentes (Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella, para
-que la release del APK adjunte las fuentes. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
+una lista copyleft en la instantánea es un error: la compilación del APK lo pasaría si `release.yml` dejara de adjuntar
+las fuentes, y una prueba ata las dos cosas. Deja ambos en `<dir>`, junto a la instantánea y fuera de ella. `release.yml`
+los adjunta a la release del APK, `list-licences.json` siempre: `scripts/check_list_sources.py` exige que sean los de la
+instantánea de esa APK, al compilarla y otra vez antes de publicar, y sin ellos no hay release (un ensayo lo dice y
+sigue). En `lists-current`, la fuente adjunta de una lista que lleva la APK de alguna release no se borra al cambiar la
+lista; si no se puede leer qué llevan, no se borra ninguna. Un tipo retenido sí retira la suya. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
 fuente se adjunta a la publicación de esa versión, con su enlace; en una compilación que no es una versión publicada,
 que se adjuntó a la publicación de las listas (`lists-current`), con el suyo. La app solo acepta las licencias que el proyecto
 puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta
@@ -3728,8 +3755,9 @@ Por eso, antes de abrirlo se recorre una vez, sin guardar nada, y se cuenta lo q
 Si el lector puede pasar de un registro de fin a otro, ese directorio se cuenta como el peor de su tamaño (16 veces).
 De las cabeceras locales no queda nada. Topes:
 
-- **El de fuera**, 148 MiB, y 212 MiB con lo que solo ocupa al abrirlo. Vale también para el APK del paso de
-  rastreadores (`zip_limit`). Por debajo, sus primeras 10 000 entradas se leen siempre.
+- **El de fuera**, 148 MiB, y 64 más con lo que solo ocupa al abrirlo. Por debajo, sus primeras 10 000 entradas se
+  leen siempre.
+- **Un APK en el paso de rastreadores**, 120 MiB (`zip_limit`), y 64 más al abrirlo: ahí se tienen a la vez un DEX y sus nombres.
 - **Un ZIP de dentro**, 64 MiB entre el suyo y los de los que lo contienen.
 
 Si pasa, `directory`: resultado parcial, y su hash se compara igual. Montón medido (x86-64, de una lectura y por
@@ -3739,8 +3767,9 @@ páginas, lo mismo), que fija `tests/alloc_caps.rs`:
 |---|---|---|
 | Una cadena corriente: 64 MiB → un ZIP de 32 MiB → una entrada de 32 MiB | 128 MiB | 130 MiB |
 | La misma con los directorios tan grandes como caben | 191 MiB | 224 MiB |
-| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 189 MiB | 224 MiB |
+| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 200 MiB | 224 MiB |
 | Tres niveles de comentarios que no son ASCII (31, 20 y 10 MiB de directorio) | 154 MiB | 224 MiB |
+| Un APK con un DEX de 64 MiB y 65 535 nombres que no son UTF-8, y el directorio más grande que se abre | 213 MiB | 224 MiB |
 | 458 750 registros y el último roto | 129 MiB | 224 MiB |
 | 200 000 registros con los campos de las herramientas corrientes | 67 MiB | Se abre |
 | Un APK con 8 DEX de 64 MiB | 81 MiB | 224 MiB |

@@ -27,6 +27,9 @@ in a kind that stands apart, when it was already out of the previous publication
 (--previous-manifest, --previous-sources) is MAX_SILENT_DAYS days old or more. Never the public suffix list nor the
 popularity list, which check all the others: a day without network publishes nothing.
 
+With carry_lists.WRITE_CARRIED on, one that was in a list of the last publication is a hold from its first day too: its
+whole kind keeps the list already published, with its date, for 7 days at most (may_be_kept(), carry_lists.py).
+
 With --holds-out every hold of this run is written there, one "<id>:<reason>" per line (the workflow passes each
 to `korin lists build --hold`), and the run goes on; without it a held source makes this run exit 1.
 
@@ -63,6 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import carry_lists  # noqa: E402
 import package_certificate  # noqa: E402
 import strict_json  # noqa: E402
 
@@ -724,8 +728,9 @@ def api_fetcher(opener, token=None):
 
 @dataclass(frozen=True)
 class Previous:
-    """The previous publication: when it was made, the sources its build knew, and those of them in its lists."""
-    generated_at: datetime.datetime
+    """The previous publication: the date of the data of each of its lists (`carried`: older than the manifest), the
+    sources its build knew, and those of them in its lists."""
+    dates: dict
     known: frozenset
     published: frozenset
 
@@ -736,15 +741,15 @@ def read_previous(manifest_path, sources_path, entries):
     read."""
     try:
         doc = strict_json.load_manifest(Path(manifest_path).read_bytes())
-        at = datetime.datetime.strptime(doc["generated_at"], "%Y-%m-%dT%H:%M:%SZ")
-        kinds = {l["kind"] for l in doc["lists"]}
+        carry_lists.parse_time(doc["generated_at"])
+        kinds = {l["kind"]: carry_lists.parse_time(carry_lists.date_of(doc, l["kind"])) for l in doc["lists"]}
         lines = Path(sources_path).read_text(encoding="utf-8").splitlines()
     except (OSError, ValueError, KeyError, TypeError):
         raise FetchError("the previous publication cannot be read")
     built = {l.split(" ")[1] for l in lines if l.startswith("source ")}
     held = {l.split(" ")[1] for l in lines if l.startswith("held ")}
     listed = {e["id"] for e in entries if e["kind"] in kinds}
-    return Previous(at.replace(tzinfo=datetime.timezone.utc), frozenset(built | held),
+    return Previous(kinds, frozenset(built | held),
                     frozenset((built - held) & listed))
 
 
@@ -761,7 +766,16 @@ def may_be_held(entry, entries, previous, now):
     if previous is None or sid not in previous.known:
         return False
     return (sid not in previous.published
-            or now - previous.generated_at >= datetime.timedelta(days=MAX_SILENT_DAYS))
+            or now - previous.dates[kind] >= datetime.timedelta(days=MAX_SILENT_DAYS))
+
+
+def may_be_kept(entry, entries, previous):
+    """Whether the kind of a source that cannot be downloaded today may keep the list already published
+    (carry_lists.apply decides, with its age and what changed since)."""
+    sid, kind = entry["id"], entry["kind"]
+    return (carry_lists.WRITE_CARRIED and kind in carry_lists.KEPT_KINDS
+            and not any(sid in e.get("exclude", []) for e in entries)
+            and previous is not None and sid in previous.published)
 
 
 def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=False, unreachable=()):
@@ -1012,7 +1026,8 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE, now=None):
                 try:
                     p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
                 except FetchError:
-                    if not (args.holds_out and may_be_held(by_id[s.id], by_id.values(), previous, now)):
+                    down = by_id[s.id], by_id.values(), previous
+                    if not (args.holds_out and (may_be_held(*down, now) or may_be_kept(*down))):
                         raise
                     held[s.id] = "unreachable"
                     continue

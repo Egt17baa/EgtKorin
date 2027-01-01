@@ -189,6 +189,8 @@ jobs:
             echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md §1.11 «Recuperación» (delete both assets from lists-current by hand and re-run)."
             exit 1
           fi
+          # What is published, for the step «against the last publication», if its counts below cannot be used.
+          echo "LAST_MANIFEST=$prev/manifest.json" >> "$GITHUB_ENV"
           # Per-source counts of the published build (build.out, stamped with this manifest's sha256), for
           # korin's per-source shrink check (--previous-sources). Missing or not matching this manifest: state
           # "nosources", which, like no baseline at all, never publishes without the manual bootstrap. Only
@@ -290,6 +292,21 @@ jobs:
       # state): the state is always missing, so every source counts as never checked and a failed check holds it.
       - name: licence watch
         run: python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"
+      # A list with a source that cannot be downloaded today (held as `unreachable`) may keep the file of the last
+      # publication, with its own date in `carried` (scripts/carry_lists.py; its switch is off: no name is printed and
+      # nothing is fetched). Only the files of the release that it would need: the list and its source asset.
+      - name: files of the lists that may be kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/kept"
+          before=()
+          if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+          names=$(python3 -I scripts/carry_lists.py names --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+            --release "$RUNNER_TEMP/rel.json" "${before[@]}")
+          for n in $names; do gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/kept" -p "$n"; done
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -344,6 +361,16 @@ jobs:
             --public-test-certificates data/certificados-publicos-de-prueba.txt \
             "${holds[@]}" \
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
+          # The report and the manifest of what is published: the lists kept from before, and the day's own data.
+          if [ "$rc" -eq 0 ]; then
+            before=()
+            if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+            python3 -I scripts/carry_lists.py apply --root . --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+              --out "$out" --dump "$RUNNER_TEMP/fp-dump" --report "$RUNNER_TEMP/build.out" --upstream "$RUNNER_TEMP/upstream.json" \
+              --kept "$RUNNER_TEMP/kept" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt \
+              --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt \
+              --popularity "$POPULARITY" --popularity-top 1000000 "${before[@]}"
+          fi
           cat "$RUNNER_TEMP/build.out"
           # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
           # kinds and counts, never a name nor why a source is held (counsel's T-HOLD, condition (a)): each
@@ -381,12 +408,21 @@ jobs:
       # build holds it, the manifest names it nowhere and says that its list is withheld. Skipped rows of its CSV, and
       # files that are in the malware hashes too, are only a warning: that number must be 0 only in the dry run done
       # before the source comes in. Prints ids and counts, never a value nor a name.
+      # A run that publishes also stops here while the legal notice or the privacy policy is a draft, or a date is not
+      # filled in; any other run says it.
       - name: Echap source
-        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt
+        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt --publish "$PUBLISH"
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists
         run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
+      # Without --previous (a rehearsal over a publication whose counts cannot be used, or a bootstrap) korin has not
+      # compared anything: this does, list by list, and says it. Kinds and sizes only.
+      - name: against the last publication
+        if: env.PREVIOUS == '' && env.LAST_MANIFEST != ''
+        run: |
+          set -euo pipefail
+          python3 -I scripts/plan_publish.py compare --last "$LAST_MANIFEST" --manifest "$RUNNER_TEMP/out/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
       # Plan 5c Task 13: each list whose output licence is copyleft gets its source asset in out/,
       # source-<kind>-<16 hex>.tar.gz (its entries text, checked against every value of the built list; the downloads
       # of its copyleft sources; BUILD.json with the korin version and this commit), published in the same release.
@@ -424,8 +460,8 @@ jobs:
           {
             echo "### Lists pipeline: build"
             if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
-              n=$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))' "$RUNNER_TEMP/out/manifest.json")
-              echo "- Lists built: $n"
+              # How many lists are of today, kept from before (with their date) and withheld.
+              python3 -I scripts/carry_lists.py count --manifest "$RUNNER_TEMP/out/manifest.json"
             else
               echo "- Lists built: none (the build did not complete)"
             fi

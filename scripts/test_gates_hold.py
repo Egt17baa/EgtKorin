@@ -23,7 +23,9 @@ RUN = [("start of the emulator (signed APK runs)", "if", FAILED), ("signed APK r
        ("signed APK runs, second try (API 34)", "if", AGAIN)]
 # Every `if:` and `continue-on-error:` of release.yml: (job or step, key, value).
 RELEASE_YML = {
-    "build": [],
+    "build": [("age of the bundled lists (release APK)", "continue-on-error", "${{ steps.plan.outputs.mode != 'release' }}"),
+              ("licences and sources of the bundled lists", "continue-on-error", "${{ steps.plan.outputs.mode != 'release' }}"),
+              ("upload the licences and sources of the bundled lists", "if", "steps.lists.outcome == 'success'")],
     "gate": [("release gate", "continue-on-error", "${{ needs.build.outputs.mode != 'release' }}")],
     "sign": [("", "if", RELEASE), ("delete keystore", "if", "always()")],
     "verify-signed": [("", "if", RELEASE)],
@@ -42,6 +44,7 @@ ANDROID_JOBS = {
     "prueba-sign-main": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
     "prueba-sign-throwaway": "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
 }
+OLD, NEW = "1" * 64, "2" * 64
 KEY = re.compile(r"^(?:    |      - |        )(if|continue-on-error):\s*(.*)$")
 
 
@@ -238,7 +241,7 @@ class Signatures(unittest.TestCase):
 
     def base_job(self):
         found = steps(job_block("core.yml", "signatures"))
-        return found, "\n".join(next(s for s in found if "verify --write" in "\n".join(s))).split("        run: |\n", 1)[1]
+        return found, "\n".join(next(s for s in found if "name: the same rows, made again" in "\n".join(s))).split("        run: |\n", 1)[1]
 
     def test_every_run_makes_again_the_rows_since_a_reviewed_commit(self):
         block = job_block("core.yml", "signatures")
@@ -269,6 +272,67 @@ class Signatures(unittest.TestCase):
         # What verify found is another row than the one written here, or it failed.
         self.assertNotEqual(0, self.run_base(table, 'echo "a:b:1 K D" >> "$RUNNER_TEMP/rows.txt"\n').returncode)
         self.assertNotEqual(0, self.run_base(table, "exit 1\n").returncode)
+
+    def test_the_rows_start_from_the_table_of_the_reviewed_commit(self):
+        # `verify` that adds nothing leaves the table it was given: that of the base, and it is not the one of the tree.
+        table = (WORKFLOWS.parent.parent / "android/gradle/dependency-signatures.txt").read_text(encoding="utf-8")
+        self.assertNotEqual(0, self.run_base(table + "a:b:1 K D\n", "exit 0\n").returncode)
+        self.assertNotEqual(0, self.run_base("", "exit 0\n").returncode)
+        self.assertEqual(0, self.run_base(table, "exit 0\n").returncode)
+
+    def moved_step(self):
+        order = ["\n".join(s) for s in self.base_job()[0]]
+        at = [i for i, s in enumerate(order) if "name: the reviewed commit is the one of main, or its table is made again" in s]
+        self.assertEqual(1, len(at))
+        self.assertLess(at[0], next(i for i, s in enumerate(order) if "name: the same rows, made again" in s))
+        self.assertNotIn("        if:", order[at[0]])
+        return order[at[0]].split("        run: |\n", 1)[1]
+
+    def run_moved(self, was, verify="exit 0\n", old="old rows\n", new="old rows\n"):
+        """(exit code, summary, calls of python3) of the step: main had the base `was`, and this tree has N."""
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            shown = {"refs/reviewed/before:.github/workflows/core.yml": was,
+                     "%s:android/gradle/dependency-signatures.txt" % OLD: old,
+                     "%s:android/gradle/dependency-signatures.txt" % NEW: new,
+                     "%s:android/gradle/dependency-keys.toml" % NEW: "keys of the new base\n",
+                     "%s:android/gradle/verification-metadata.xml" % NEW: "metadata of the new base\n"}
+            for i, (name, text) in enumerate(shown.items()):
+                (repo / str(i)).write_text(text, encoding="utf-8")
+            (repo / "git").write_text("#!/bin/sh\ncase \"$*\" in\n" + "".join(
+                '"show %s") cat "%s/%d";;\n' % (name, d, i) for i, name in enumerate(shown)) + "*) exit 9;;\nesac\n")
+            (repo / "python3").write_text('#!/bin/sh\necho "$*" >> "%s/calls"\n%s' % (d, verify))
+            for name in ("git", "python3"):
+                (repo / name).chmod(0o755)
+            done = subprocess.run(["bash", "-e", "-c", self.moved_step()], capture_output=True, text=True, cwd=d,
+                                  env={"PATH": "%s:/usr/bin:/bin" % d, "RUNNER_TEMP": d, "SIGNATURES_BASE": NEW,
+                                       "GITHUB_STEP_SUMMARY": str(repo / "summary")})
+            read = lambda n: (repo / n).read_text() if (repo / n).exists() else ""
+            return done.returncode, read("summary"), read("calls")
+
+    def test_a_reviewed_commit_that_moves_is_said_and_its_table_is_made_again(self):
+        line = "      SIGNATURES_BASE: %s\n"
+        self.assertEqual((0, "", ""), self.run_moved(line % NEW), "nothing to say while it does not move")
+        code, said, calls = self.run_moved(line % OLD)
+        self.assertEqual(0, code)
+        self.assertIn(OLD, said)
+        self.assertIn(NEW, said)
+        self.assertRegex(calls, r"^scripts/check_dependency_signatures\.py verify --write --rows \S+ --metadata \S+ --keys \S+\n$")
+        # A table of the new commit that is not the one that comes out, or that could not be made.
+        self.assertNotEqual(0, self.run_moved(line % OLD, new="old rows\na row by hand\n")[0])
+        self.assertNotEqual(0, self.run_moved(line % OLD, verify="exit 1\n")[0])
+
+    def test_the_first_reviewed_commit_is_said(self):
+        for was in ("name: core\n", "      SIGNATURES_BASE: main\n"):
+            code, said, calls = self.run_moved(was)
+            self.assertEqual((0, ""), (code, calls))
+            self.assertIn(NEW, said)
+
+    def test_what_main_had_is_fetched(self):
+        block = job_block("core.yml", "signatures")
+        self.assertIn("          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'refs/heads/main' }}", block)
+        checkout = "\n".join(self.base_job()[0][0])
+        self.assertIn('fetch -q --depth=1 origin "+$BEFORE:refs/reviewed/before"', checkout)
 
     def test_new_metadata_is_given_out_only_with_its_signatures(self):
         found = steps(job_block("verification-metadata.yml", "regenerate"))

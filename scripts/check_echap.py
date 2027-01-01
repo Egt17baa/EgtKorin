@@ -19,12 +19,17 @@ It is found by the repository in its download URL, at any commit and however Git
 - One that the build held (`held <id>`, never why): the manifest names it nowhere and says that the list `stalkerware` is
   withheld. The rest is published.
 
+With `--publish true`, with the source or without it, it is an error that the legal notice or the privacy policy is a draft
+or has not the same real date in both languages, or that the card has a date not filled in: nothing is published before
+the texts that go with it. In a run that does not publish it is a warning.
+
 Skipped rows of its CSV, and files that are in the malware hashes too, are only a warning, with their number: another
 source may add one of those files any day. That number must be 0 only in the dry run done before the source comes in, and
 whoever does it looks at it there. Prints ids, kinds and counts, never a value of a list, a package, a
 certificate nor the name of an app. Exit 0 if every check passes, 1 otherwise. Standard library only.
 """
 import argparse
+import datetime
 import hashlib
 import re
 import struct
@@ -46,6 +51,12 @@ REPOSITORY = re.compile(r"/assoechap/stalkerware-indicators(?:\.git)?(?:/|\Z)")
 # The card, and where it says the SHA-256 of the copy of samples.csv that the project has reviewed.
 CARD = Path(__file__).resolve().parent.parent / "docs" / "legal" / "fuentes-de-datos.md"
 CARD_SHA256 = re.compile(r"\(SHA-256\s+(del\s+archivo|of\s+the\s+file):\s+`([0-9a-f]{64})`\)")
+# What is published before the lists, each with its date in both languages; and a date not filled in, which is neither the
+# form of a line (<AAAA-MM-DD>, `AAAA-MM-DD`) nor the text that the build dates («published on AAAA-MM-DD»).
+TEXTS = ("aviso-legal.md", "privacidad.md")
+DATED_LINES = (r"^\*Versión de (\d{4}-\d\d-\d\d)\. ", r"^\*Version of (\d{4}-\d\d-\d\d)\. ")
+DRAFT = re.compile(r"\b(?:Borrador|Draft)\b|[AY]{4}-MM-DD")
+GAP = re.compile(r"(?<![<`])(?<!\bon )AAAA-MM-DD(?![>`])")
 PAGE = re.compile(r"https://github\.com/AssoEchap/stalkerware-indicators(?![A-Za-z0-9._-])")
 KIND = "stalkerware"
 # ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12), and ` not_reviewed=<k>` one of kind
@@ -277,6 +288,28 @@ def echap_warnings(sources, build_out):
     return out
 
 
+def text_problems(folder, card):
+    """Why the legal texts of `folder` and the `card` are not ready to be published, one line for each file."""
+    def ready(file):
+        text = (Path(folder) / file).read_text(encoding="utf-8")
+        dates = [re.findall(line, text, re.M) for line in DATED_LINES]
+        datetime.date.fromisoformat(dates[0][0])
+        return dates[0] == dates[1] and len(dates[0]) == 1 and not DRAFT.search(text)
+
+    def whole(file):
+        return not GAP.search(Path(file).read_text(encoding="utf-8"))
+
+    out = []
+    for file, check in [(f, ready) for f in TEXTS] + [(card, whole)]:
+        try:
+            good = check(file)
+        except (OSError, ValueError, IndexError):
+            good = False
+        if not good:
+            out.append("%s: a draft, or without its date; nothing is published" % Path(file).name)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--sources", required=True, help="data/sources.json")
@@ -286,6 +319,8 @@ def main(argv=None):
     ap.add_argument("--notice", required=True, help="the NOTICE of the release")
     ap.add_argument("--public-test-certificates", required=True, help="the file given to korin lists build")
     ap.add_argument("--card", default=str(CARD), help="the document with the card of the source")
+    ap.add_argument("--texts", default=str(CARD.parent), help="the folder of the legal texts")
+    ap.add_argument("--publish", required=True, choices=("true", "false"), help="whether this run publishes")
     args = ap.parse_args(argv)
     try:
         sources = strict_json.loads(Path(args.sources).read_bytes())["sources"]
@@ -324,6 +359,12 @@ def main(argv=None):
     for w in echap_warnings(sources, build_out):
         print("::warning::" + w)
     errors += check_echap(sources, manifest, build_out, notes, notice, count_left_out, is_copy_of_card)
+    texts = text_problems(args.texts, args.card)
+    if args.publish == "true":
+        errors += texts
+    else:
+        for t in texts:
+            print("::warning::" + t)
     for e in errors:
         print("::error::" + e)
     return 1 if errors else 0

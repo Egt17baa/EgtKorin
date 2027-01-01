@@ -141,6 +141,9 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
   publicación diaria nueva de `lists-current` no rompe la compilación. El script imprime el SHA-256 y el
   `generated_at` del manifiesto que empaqueta, y `release.yml` los lee de la APK firmada y los escribe en las
   notas de la versión.
+- Edad: `release.yml` no sigue si las listas de la APK que acaba de compilar tienen más de 6 días o una fecha futura
+  (`scripts/check_snapshot_age.py`; un ensayo lo dice y sigue). Cuenta la más antigua: la de un tipo que va en `carried`
+  es la suya. La app las da por atrasadas a los 7, y nadie debe instalarla ya así. En una compilación normal no hay tope.
 - El lock es además la entrada de caché de la tarea: mientras no cambie, la tarea sigue al día sin ninguna
   petición de red; una compilación limpia (la de la CI) es la que toma la instantánea publicada más reciente.
 - Subir el suelo es un commit normal en la rama de trabajo (nunca un flujo que escriba en `main`):
@@ -227,8 +230,9 @@ fijado no puede cambiar sin cambiar su huella, así que volver a mirar su firma 
 - **Cómo avanza `SIGNATURES_BASE`:** lo mueve el titular, a mano, en un commit que solo cambie esa línea. El nuevo valor es
   el identificador completo de un commit de `main` con el trabajo `signatures` en verde y las claves y excepciones de su
   resumen ya miradas. Conviene moverlo después de cada cambio de dependencias, para que no se vuelva a pedir lo mismo en
-  cada ejecución. El commit tiene que seguir existiendo en GitHub: la rama que lo trae se une con un *merge* que conserve
-  sus commits.
+  cada ejecución. Cuando no es el que tenía `main`, el trabajo lo dice en su resumen, rehace la tabla del commit nuevo
+  desde la del anterior y exige la misma. El commit tiene que seguir existiendo en GitHub: la rama que lo trae se une con
+  un *merge* que conserve sus commits.
 
 #### Regeneración en CI y commits base (`verification-metadata.yml`)
 
@@ -1664,7 +1668,9 @@ solo llegan `am instrument` y el script del job, y una cifra de batería o de CP
 móvil. Ninguna de estas comprobaciones se hizo en el Plan 5a y ninguna lo bloquea; el código sigue como está, con el
 coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente `tester-android` del complemento
 `android-qa-libre` o para una persona con un móvil. Si alguna falla, su arreglo va en el plan que la haga suya (el
-Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse.
+Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse. El resultado va
+al final de su fila: `**Resultado (AAAA-MM-DD):** móvil: qué se vio`, `emulador, «prueba»: qué demuestra` (el nombre de
+la prueba, entre acentos graves) o `límite: qué no se ha comprobado`. La puerta `P6-06` no se cierra con una fila sin él.
 
 Al final de cada fila está cómo se comprueba, hasta que tiene resultado: **Prueba**, la que lo demuestra en un emulador o en
 la JVM, que cuenta cuando la ejecución de la versión candidata sale verde; **Pendiente del móvil**, lo que se mira en un móvil
@@ -3938,6 +3944,10 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
 
 - **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
+- **Cambio de cierre** (el último antes de la etiqueta, después de la revisión final): solo lleva la instantánea de las
+  listas (`lists-snapshot.lock`), las evidencias de la puerta y la fecha y la versión de los dos textos legales.
+  `python3 scripts/check_closing_change.py --base origin/main` rechaza cualquier otra cosa. Se ejecuta a mano sobre la
+  rama, antes de fusionarla: ningún flujo sabe cuál es ese cambio.
 - **gate** (`contents: read`, `actions: read`; auditoría general I5): antes de firmar, `scripts/release_gate.py`
   exige que el commit de la etiqueta esté en `main` (`refs/heads/main` resuelta a un SHA M y comparación `M...SHA` = `behind` o `identical`), que
   `android.yml` y `core.yml` tengan sobre **ese mismo SHA** una ejecución terminada en verde de un `push` a la rama
@@ -3976,7 +3986,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   en la APK es la que va a las notas de la release. El SHA-256 de la APK firmada sale además como salida del job:
   `verify-signed`, `run-signed` y `publish` comparan con ese valor el archivo que reciben, no solo con la suma que viaja con él.
 - **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
-  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la
+  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la de que cada
+  función nativa tiene su pareja en la biblioteca de cada arquitectura y `KorinException` conserva su nombre y su
+  constructor (`scripts/check_apk_jni.py`: R8 podría cambiarlos), la
   puerta de permisos y manifiesto de la CI (`scripts/check_apk_manifest.py` con `android/expected-permissions.txt`) y
   comprueba que las `.so` son byte a byte las de la APK sin firmar (`scripts/check_apk_engine.py --same-libs-as`).
   Comprueba también con `scripts/check_apk_contents.py`, el mismo guion que `android.yml`, que `NOTICE`, `LICENSE` y
@@ -4183,7 +4195,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `-PlistsSnapshotDir`; `data/keys/lists.pub` se sustituye solo en la copia de trabajo de ese job. Ninguna prueba depende
   así de una publicación ni de los días pasados, y la app no tiene reloj falso. Lo que afirma «Sin coincidencias» llama
   antes a `assertTestListsCurrent()` (`E2eCheckLists.kt`), que exige la clave de prueba (`-e e2eListsKey <hex>`) y listas
-  al día. La lista de sufijos de prueba se añade en el dispositivo: la compilación rechaza datos copyleft.
+  al día. La lista de sufijos de prueba se añade en el dispositivo: las de prueba no llevan fuente que adjuntar, y esos datos son copyleft.
 - **Listas grandes.** `scripts/make_big_test_lists.py --entries 636906` (1,5 × la mayor lista real) escribe listas
   sintéticas que se copian al emulador (`-e e2eBigLists <carpeta>`) para `CheckCostTest` y `FilterCostTest`. Una cota
   superada no se afloja: va a revisión, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).

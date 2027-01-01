@@ -84,6 +84,9 @@ temporal de `$RUNNER_TEMP` con `umask 077` (permisos `0600`), firma, y borra el 
 (paso `remove signing key`, aunque falle algo antes). El secreto se le pasa únicamente al paso `sign`
 del trabajo `sign` (que solo se ejecuta en `main` y nunca en `push`) y no se imprime en ningún registro.
 
+Si falta el secreto, el paso `sign` falla en este repositorio: un día sin publicar no puede parecer correcto. En una
+copia del repositorio solo avisa, y no firma ni publica nada.
+
 ### 1.4 Copias de respaldo y borrado
 
 1. Haga **dos copias cifradas** de `lists.key` en medios distintos fuera de línea (véanse las reglas
@@ -106,6 +109,11 @@ fichero el flujo nunca publica. Guarde además una **copia independiente** de la
 en las notas de la release de la app y en una etiqueta de git firmada) para poder comprobar que
 nadie la ha cambiado en el repositorio (apartado 1.7).
 
+La clave en uso (`data/keys/lists.pub`):
+`a169380bc7bfcda3daca1d500740a70704141784c143222a83afd759193b2080`
+
+Está escrita igual en `README.md`. Una prueba exige que los dos textos digan las claves de `data/keys`, todas y ninguna más.
+
 ### 1.6 Primera publicación
 
 El flujo `lists.yml` solo se puede lanzar a mano desde la pestaña Actions cuando ya está en la rama
@@ -115,8 +123,11 @@ principal (`main`). Por tanto:
 2. **Actions → lists → Run workflow** (sin marcar `dry_run` y **marcando `bootstrap`**). Sin
    manifiesto publicado no hay con qué comparar (`--previous`), y el flujo solo publica en ese estado
    si se lo pide a mano con `bootstrap`; revise el resultado (apartado 1.7).
+   Antes, el aviso legal y la política de privacidad tienen que llevar su fecha: mientras uno diga «Borrador», le falte la
+   fecha o quede una sin poner en la ficha de una fuente, el paso `Echap source` no deja publicar
+   (`scripts/check_echap.py --publish`). Una prueba lo dice como aviso y sigue.
 3. Las ejecuciones por `push` en cualquier rama son **siempre de prueba** (usan una clave desechable
-   que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC)
+   que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC, y otra a las 16:41 si a la primera le faltó algo)
    publica cuando existen el secreto y la clave pública **y** la release `lists-current` tiene un
    manifiesto firmado que verifica **y** un `build.out` de ese mismo manifiesto; si le falta algo de
    eso, falla sin publicar nada (apartado 1.11).
@@ -195,15 +206,15 @@ Orden obligatorio:
    `data/keys`, de 1 a 8) y espere a que los usuarios se actualicen.
 3. En **un solo commit**, mueva la clave pública antigua a `data/keys/lists-previous.pub`
    (`git mv data/keys/lists.pub data/keys/lists-previous.pub`) y ponga la nueva en
-   `data/keys/lists.pub`.
+   `data/keys/lists.pub`. En el mismo commit, escriba las dos en `README.md` y en el apartado 1.5, cada una con su
+   fichero (sin eso una prueba falla).
 4. En la misma sesión, actualice el secreto `LISTS_SIGNING_KEY` del entorno `lists` con la clave nueva.
 5. Ejecute el flujo (Actions → lists → Run workflow) y verifique el resultado (apartado 1.7).
    Entre el paso 3 y esa publicación, lo publicado sigue firmado con la clave antigua:
    `scripts/fetch_snapshot.py --public` admite por eso varias claves (de 1 a 8; la firma tiene que ser de una de ellas).
-   El trabajo `reproducible` le da todas las de `data/keys`. **Gradle le da hoy solo `lists.pub`**, así que en ese
-   intervalo una compilación normal de la app falla.
-6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub` en un
-   commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
+   El trabajo `reproducible` y Gradle le dan todas las de `data/keys`, así que en ese intervalo la app se compila igual.
+6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub`, también de los dos textos, en
+   un commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
    clave vieja.
 
 ### 1.9 Compromiso de la clave

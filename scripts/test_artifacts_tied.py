@@ -20,16 +20,18 @@ TIED = {
     ("release.yml", "app-release-unsigned"): ("build", "unsigned_sha256", "app-release-unsigned.apk"),
     ("android.yml", "app-prueba-unsigned"): ("prueba", "unsigned_sha256", "app-prueba-unsigned.apk"),
     ("android.yml", "app-prueba-older-unsigned"): ("prueba", "older_sha256", "app-prueba-unsigned.apk"),
+    ("release.yml", "release-lists-legal"): ("build", "lists_legal_sha256", "lists-legal"),
     ("lists.yml", "lists-manifest"): ("build", "manifest_sha256", "manifest.json"),
+    ("lists.yml", "lists-unsigned"): ("build", "unsigned_sha256", "out"),
+    ("lists.yml", "lists-previous"): ("build", "previous_sha256", "previous"),
     ("android.yml", "app-debug"): ("build", "app_sha256", "app-debug.apk"),
     ("android.yml", "app-debug-androidtest"): ("build", "tests_sha256", "app-debug-androidTest.apk"),
 }
 OWN_STEP = {("release.yml", "app-release-signed"): "the APK is the one that was signed",
             ("release.yml", "app-release-signed-dry-run"): "the APK is the one that was signed",
             ("release.yml", "release-source"): "the source is the one that was built"}
-# lists.yml, after the signature: the step of `publish` that looks at each one with the public key of the lists.
-SIGNED = {("lists.yml", "lists-unsigned"): "verify signature", ("lists.yml", "lists-signature"): "verify signature",
-          ("lists.yml", "lists-previous"): "verify the previous manifest"}
+# lists.yml, after the signature: the step of `publish` that looks at it with the public key of the lists.
+SIGNED = {("lists.yml", "lists-signature"): "verify signature"}
 
 
 def field(step, key):
@@ -113,6 +115,26 @@ class Sum(unittest.TestCase):
                 self.assertNotEqual(0, self.run_it(file, bad)[0], bad)
             link = Path(d) / "link"
             link.symlink_to(file)
+            # A folder has the sum of its names and files, whatever the order; nothing but files may be in it.
+            self.assertNotEqual(0, self.run_it(d)[0])
+            folder = Path(d) / "folder"
+            folder.mkdir()
+            self.assertEqual((1, ""), self.run_it(folder))
+            (folder / "b").write_bytes(b"1")
+            (folder / ".a").write_bytes(b"2")
+            listing = "".join("%s  %s\n" % (hashlib.sha256(data).hexdigest(), name) for name, data in ((".a", b"2"), ("b", b"1")))
+            whole = hashlib.sha256(listing.encode()).hexdigest()
+            self.assertEqual((0, whole), self.run_it(folder))
+            self.assertEqual(0, self.run_it(str(folder) + "/", whole)[0])
+            for change in (lambda: (folder / "b").write_bytes(b"3"), lambda: (folder / "b").rename(folder / "c"),
+                           lambda: (folder / "d").write_bytes(b""), (folder / ".a").unlink):
+                change()
+                self.assertNotEqual(0, self.run_it(folder, whole)[0])
+            (folder / "in").mkdir()
+            self.assertEqual((1, ""), self.run_it(folder))
+            (folder / "in").rmdir()
+            (folder / "bad\nname").write_bytes(b"")
+            self.assertEqual((1, ""), self.run_it(folder))
             for none in (link, Path(d) / "none", d):
                 self.assertEqual((1, ""), self.run_it(none), none)
                 self.assertNotEqual(0, self.run_it(none, good)[0])

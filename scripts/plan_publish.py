@@ -20,12 +20,20 @@ built). `sources`: checks the published build.out against the verified previous 
 its `source` lines and those of the held sources and of each list's last whole day for --previous-sources (exit 0; korin checks the header against the sha256 of --previous), or prints why it is unusable (exit 3: the run treats it as "nosources";
 a missing or mismatched build.out never silently drops the per-source shrink check). Only the literal "true" is
 true. Standard library only.
+
+`compare`: when the build had no --previous although a verified manifest is published, its lists against those built, as
+the build would have: none gone, none under half its size. It says so (kinds and sizes) and stops nothing: such a run
+does not publish, or was asked to by hand without that check. The least a source or a list may have is checked by every
+build.
 """
 import argparse
 import hashlib
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
 
 STATES_WITHOUT_BASELINE = ("none", "first", "incomplete", "nosources")
 # build.out: the `korin lists build` report of the published build (its `source <id> entries=<n> skipped=<m>` lines
@@ -40,6 +48,7 @@ SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(
 KEPT_LINE = re.compile(r"held [a-z0-9-]{1,32}|held-baseline [a-z0-9-]{1,32} entries=[0-9]+"
                        r"|whole [a-z]{1,16} entries=[1-9][0-9]*(?:(?: only=[a-z0-9-]{1,32}:[0-9]+(?:,[a-z0-9-]{1,32}:[0-9]+)*"
                        r"| from=[a-z0-9-]{1,32}(?:,[a-z0-9-]{1,32})*)(?: joined=[a-z0-9-]{1,32}(?:,[a-z0-9-]{1,32})*)?)?")
+MIN_RATIO = 0.5  # as lists.yml gives korin: --min-ratio
 LAST_LINE = re.compile(r"publishable (?:true|false)")
 HEADER = "manifest-sha256 "
 
@@ -137,6 +146,27 @@ def build_exit_message(rc):
     return "korin lists build ended with exit %s; nothing is published" % rc
 
 
+def compare(last, new):
+    """(lines, problems) of the lists of a build against the last publication, both parsed manifests (korin's
+    check_previous)."""
+    built = {l["kind"]: l["size"] for l in new["lists"]}
+    lines, problems = [], []
+    if last["generated_at"] >= new["generated_at"]:
+        problems.append("the last publication is not older than this one")
+    for old in last["lists"]:
+        kind, size = old["kind"], old["size"]
+        if kind in built:
+            lines.append("list %s: %d -> %d bytes" % (kind, size, built[kind]))
+            if built[kind] < MIN_RATIO * size:
+                problems.append("list %s shrank to less than half" % kind)
+        elif kind in new.get("withheld", []):
+            lines.append("list %s: %d bytes -> withheld" % (kind, size))
+        else:
+            lines.append("list %s: %d bytes -> not built" % (kind, size))
+            problems.append("list %s was published and is not built" % kind)
+    return lines, problems
+
+
 def _bool(value):
     return value == "true"
 
@@ -159,6 +189,9 @@ def main(argv=None):
     c.add_argument("--out", required=True)
     x = sub.add_parser("build-exit")
     x.add_argument("--rc", required=True, type=int)
+    m = sub.add_parser("compare")
+    m.add_argument("--last", required=True)
+    m.add_argument("--manifest", required=True)
     b = sub.add_parser("baseline")
     b.add_argument("--state", required=True)
     b.add_argument("--event", required=True)
@@ -177,6 +210,17 @@ def main(argv=None):
         return 0
     if args.cmd == "build-exit":
         print(build_exit_message(args.rc) or "korin lists build: ok")
+        return 0
+    if args.cmd == "compare":
+        try:
+            lines, problems = compare(*(strict_json.load_manifest(Path(p).read_bytes()) for p in (args.last, args.manifest)))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print("::error::cannot compare with the last publication (%s)" % type(e).__name__, file=sys.stderr)
+            return 1
+        for line in lines:
+            print("- Against the last publication: " + line)
+        for problem in problems:
+            print("::warning::against the last publication: " + problem)
         return 0
     if args.cmd == "stamp":
         try:

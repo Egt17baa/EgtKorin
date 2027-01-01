@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -89,6 +90,7 @@ class FakeApi:
         self.fail_upload = fail_upload
         self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
         self.keep_on_delete = set(keep_on_delete)
+        self.apk_sources = set()  # the source assets of the releases with an APK; None: they cannot be read
         self.next_id = 100
         self.assets = []
         for n, d in list(dict(store or {}).items()) + list(extra):
@@ -123,6 +125,11 @@ class FakeApi:
     def download_asset(self, aid):
         self.calls.append(("download", aid))
         return next(a["data"] for a in self.assets if a["id"] == aid)
+
+    def sources_of_apks(self):
+        if self.apk_sources is None:
+            raise pl.ApiError("boom")
+        return self.apk_sources
 
     def upload_asset(self, rid, name, data):
         if name == self.fail_upload:
@@ -1658,6 +1665,15 @@ class PublishSourcesTests(unittest.TestCase):
         self.assertIn("trackers-eeeeeeeeeeeeeeee.kfl", deleted)
         self.assertNotIn("source-trackers-dddddddddddddddd.tar.gz", deleted)  # its list is the previous one
         self.assertIn(self.bundle_name, api.store)
+        # The source of a list that a published APK carries stays; and if that cannot be read, all of them.
+        for known, gone in (({"source-trackers-eeeeeeeeeeeeeeee.tar.gz"}, ["source-other-ffffffffffffffff.tar.gz"]), (None, [])):
+            api = FakeApi(old, body="old")
+            api.apk_sources = known
+            code, out, _ = self.go(api, "--previous-manifest", str(prev))
+            self.assertEqual(code, 0)
+            self.assertEqual([n for op, n in api.ops() if op == "delete" and n in old and n.startswith("source-")], gone)
+            self.assertNotIn("trackers-eeeeeeeeeeeeeeee.kfl", api.store)
+            self.assertEqual("old source assets kept" in out, known is None)
         # Without a verified previous manifest nothing old is deleted, source assets included.
         api = FakeApi(old, body="old")
         self.assertEqual(self.go(api)[0], 0)
@@ -1789,6 +1805,25 @@ class HttpTests(unittest.TestCase):
                           "manifest.json", "list-licences.json", "source-counts.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
+
+    def test_the_sources_of_the_releases_with_an_apk(self):
+        name = "source-trackers-%016x.tar.gz"
+        asset = lambda n: {"name": n, "state": "uploaded"}  # noqa: E731
+        apk = lambda i: {"tag_name": "v%d" % i, "assets": [asset("EgtKorin.apk"), asset("x"), asset(name % i)]}  # noqa: E731
+        pages = [[apk(i) for i in range(100)], [apk(100), {"tag_name": "x", "assets": [asset(name % 101)]}]]
+        api, asked = pl.GitHubApi("o/r", TOKEN, sleep=lambda s: None), []
+
+        def request(method, url, **_):
+            asked.append(url)
+            return 200, json.dumps(pages[int(url.rsplit("=", 1)[1]) - 1]).encode()
+        with mock.patch.object(api, "_request", request):
+            self.assertEqual(api.sources_of_apks(), {name % i for i in range(101)})
+            self.assertEqual(len(asked), 2)
+            for bad in ({}, [3], [{"assets": None}], [{"assets": [3]}], [apk(1)] * 100):
+                pages[:] = [bad] * pl.MAX_RELEASE_PAGES
+                with self.assertRaises(pl.ApiError):
+                    api.sources_of_apks()
+            self.assertLessEqual(len(asked), 7 + pl.MAX_RELEASE_PAGES)
 
     def test_failure_never_prints_token(self):
         s = self.serve("fail")

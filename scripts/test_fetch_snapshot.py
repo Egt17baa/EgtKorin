@@ -458,13 +458,13 @@ class ListLicencesTests(Base):
         self.assertEqual(code, 1, err)
         self.assertNothingWritten()
 
-    def test_refuse_copyleft_fails_the_build_while_the_apk_release_does_not_attach_sources(self):
-        # Review 13 m-r1-1: until the APK release attaches the source assets (Task 25 Step 4), a copyleft list
-        # in the APK would make «su fuente se adjunta» false; the Gradle build passes --refuse-copyleft.
+    def test_refuse_copyleft_fails_the_build_of_an_apk_whose_release_would_not_attach_sources(self):
+        # Review 13 m-r1-1: there, a copyleft list in the APK would make «su fuente se adjunta» false. Which builds ask for
+        # it: test_check_list_sources.py.
         make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE})
         code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal), "--refuse-copyleft")
         self.assertEqual(code, 1)
-        self.assertIn("does not attach their source assets yet", err)
+        self.assertIn("--refuse-copyleft", err)
         self.assertIn("trackers", err)
         self.assertNothingWritten()
         self.assertFalse(self.legal.exists())
