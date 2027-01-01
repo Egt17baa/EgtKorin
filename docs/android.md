@@ -3769,6 +3769,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
     un paso `if: always()`.
   - **prueba APK signing (throwaway key)** (`prueba-sign-throwaway`): en todo lo demás (ramas, PR); clave EC
     P-256 creada con `keytool` y borrada dentro de `scripts/sign_throwaway.sh`; no referencia ningún secreto.
+    Para probar una actualización con datos en un móvil hacen falta dos APK con la misma clave, y cada ejecución usa una
+    distinta. La entrada manual `update_from` (el id completo de un commit anterior) hace que esa ejecución compile
+    también la APK de prueba de ese commit, con el `versionCode` justo anterior, y firme las dos con la misma clave;
+    `scripts/check_update_pair.py` exige que una se pueda instalar sobre la otra. Se instala primero la antigua, se usa, y
+    después la nueva encima, sin desinstalar.
   - **prueba APK on an emulator** (`prueba-run`): siempre; la firma con otra clave desechable y la arranca en un emulador
     (`scripts/check_release_runs.py`).
 
