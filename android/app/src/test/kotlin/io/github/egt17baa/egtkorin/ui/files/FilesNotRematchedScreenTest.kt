@@ -181,8 +181,8 @@ class FilesNotRematchedScreenTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val noMatch = context.getString(R.string.files_verdict_no_match)
         val notInList = "EgtKorin no ha encontrado este archivo en su lista de malware conocido"
-        val notRematched = context.getString(R.string.files_gap_not_rematched)
-        val noList = context.getString(R.string.files_gap_no_hash_list)
+        val notRematched = context.getString(R.string.files_detail_not_rematched)
+        val noList = context.getString(R.string.files_detail_no_hash_list)
         val screen = context.getString(R.string.files_detail_title)
         for (row in listOf(plain, apk)) {
             shown = row

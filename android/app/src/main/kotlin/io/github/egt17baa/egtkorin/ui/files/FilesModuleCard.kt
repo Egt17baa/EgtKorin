@@ -188,7 +188,8 @@ private fun AccessAndWatch(
         Text(stringResource(R.string.files_folders_watched, names), color = text, style = style)
     }
     if (watching && files.overflowFolders > 0) {
-        Text(stringResource(R.string.files_folders_overflow, files.overflowFolders), color = text, style = style)
+        val more = pluralStringResource(R.plurals.files_folders_overflow, files.overflowFolders, files.overflowFolders)
+        Text(more, color = text, style = style)
     }
 }
 
@@ -307,7 +308,7 @@ private fun fullScanLines(
         when {
             files.fullRunning -> {
                 add(stringResource(R.string.files_full_progress_title))
-                add(stringResource(R.string.files_full_progress_text, files.fullExamined))
+                add(pluralStringResource(R.plurals.files_full_progress_text, files.fullExamined, files.fullExamined))
             }
 
             files.fullPassPending -> {
@@ -316,10 +317,10 @@ private fun fullScanLines(
 
             files.lastFullDoneMs != null -> {
                 val date = Formats.dateTime(files.lastFullDoneMs)
-                add(stringResource(R.string.files_full_last, date, files.fullExamined))
+                add(pluralStringResource(R.plurals.files_full_last, files.fullExamined, date, files.fullExamined))
                 val found = files.lastFullFound ?: 0
                 when {
-                    found > 0 -> add(stringResource(R.string.files_full_last_found, found))
+                    found > 0 -> add(pluralStringResource(R.plurals.files_full_last_found, found, found))
                     files.fullNoMatchShown && listsOld -> add(stringResource(R.string.check_lists_old))
                     files.fullNoMatchBare -> add(stringResource(R.string.files_full_no_match))
                     files.fullNoMatchShown -> add(noMatchWithReadEmpty(files.readEmpty))
@@ -381,7 +382,8 @@ private fun quarantineLabel(files: FilesModuleState): String {
     val title = stringResource(R.string.files_action_quarantine_open)
     if (files.unreadable) return title
     val size = Formatter.formatShortFileSize(LocalContext.current, files.quarantine.bytes)
-    return title + " · " + stringResource(R.string.files_quarantine_usage, files.quarantine.count, size)
+    val count = files.quarantine.count
+    return title + " · " + pluralStringResource(R.plurals.files_quarantine_usage, count, count, size)
 }
 
 /** Spec §5.7: alerts cannot be shown; what is found meanwhile is shown only here. */

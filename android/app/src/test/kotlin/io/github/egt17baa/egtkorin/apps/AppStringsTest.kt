@@ -202,6 +202,25 @@ class AppStringsTest {
         )
     }
 
+    /** Said before it is done, as what would follow; what undoes it is the button's own label. */
+    @Test
+    fun the_question_before_trusting_says_what_follows_and_how_to_undo_it() {
+        val spanish = appsStrings("values-es")
+        val english = appsStrings("values")
+        assertEquals(
+            "Si confías en esta app, EgtKorin dejará de avisarte de su riesgo. Si coincide con malware conocido, te " +
+                "lo seguirá indicando. Si la app pasa a estar firmada con otro certificado, la confianza dejará de " +
+                "contar. Puedes quitarla cuando quieras con «${spanish["apps_action_untrust"]}».",
+            spanish["apps_trust_confirm"],
+        )
+        assertEquals(
+            "If you trust this app, EgtKorin will stop alerting you about its risk. If it matches known malware, " +
+                "EgtKorin will still tell you. If the app gets signed with another certificate, the trust will no " +
+                "longer count. You can remove it at any time with “${english["apps_action_untrust"]}”.",
+            english["apps_trust_confirm"],
+        )
+    }
+
     /** Legal opinion 2026-12-09 (I1, M1, M4, M5, M6), the project's own M9: what EgtKorin observed, never a verdict. */
     @Test
     fun verdict_and_reason_texts_are_worded_as_what_egtkorin_observed() {
@@ -442,6 +461,7 @@ class AppStringsTest {
                 "apps_verdict_not_rated",
                 // Binding text (decisions E): a trusted app is still alerted on an exact known-malware match.
                 "apps_trusted_note",
+                "apps_trust_confirm",
                 // The warning before removing a known match says what the match is, attributed to the list.
                 "apps_safety_first_malware",
                 // Review S-I2: they name the list itself (none installed, or not compared yet), never an app.

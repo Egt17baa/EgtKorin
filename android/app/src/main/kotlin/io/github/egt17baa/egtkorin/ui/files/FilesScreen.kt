@@ -83,7 +83,8 @@ private fun LazyListScope.wholeness(state: FilesListState) {
 /** The files with no match, only counted. An old list is said once, beside the count, which stays as it is. */
 private fun LazyListScope.noMatchCount(state: FilesListState) {
     if (state.listsOld) item { NoticeCard(stringResource(R.string.check_lists_old)) }
-    item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
+    val n = state.noMatch
+    item { NoticeCard(pluralStringResource(R.plurals.files_results_no_match_count, n, n)) }
 }
 
 /**

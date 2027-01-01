@@ -378,7 +378,8 @@ private fun ActionsCard(
         if (state.canTrust) {
             // CRY-020: an overlay must not be able to make the user trust an app; a confirmation says what it means.
             val trust = stringResource(R.string.apps_action_trust)
-            ConfirmedButton(trust, null, stringResource(R.string.apps_trusted_note), trust, onConfirm = actions.onTrust)
+            val question = stringResource(R.string.apps_trust_confirm)
+            ConfirmedButton(trust, null, question, trust, onConfirm = actions.onTrust)
         }
         if (state.noSigner) Body(stringResource(R.string.apps_detail_no_signer))
         if (state.canUntrust) DetailButton(stringResource(R.string.apps_action_untrust), onClick = actions.onUntrust)

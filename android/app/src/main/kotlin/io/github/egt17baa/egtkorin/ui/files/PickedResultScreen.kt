@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -70,7 +71,10 @@ fun PickedResultScreen(
         item { NoticeCard(stringResource(R.string.files_picked_not_stored)) }
         if (state.scanning) item { Scanning() }
         if (!state.scanning && state.total > state.analysed) {
-            item { NoticeCard(stringResource(R.string.files_picked_count, state.analysed, state.total)) }
+            item {
+                val (done, all) = state.analysed to state.total
+                NoticeCard(pluralStringResource(R.plurals.files_picked_count, all, done, all))
+            }
         }
         items(state.results, key = { it.uri.toString() }) { result ->
             val uri = result.uri

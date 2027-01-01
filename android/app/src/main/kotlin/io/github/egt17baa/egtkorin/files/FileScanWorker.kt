@@ -166,12 +166,13 @@ class FileScanWorker internal constructor(
         val name = context.getString(R.string.files_full_channel_name)
         manager?.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
         val cancel = WorkManager.getInstance(context).createCancelPendingIntent(id)
+        val done = context.resources.getQuantityString(R.plurals.files_full_progress_text, examined, examined)
         val notification =
             Notification
                 .Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.files_full_progress_title))
-                .setContentText(context.getString(R.string.files_full_progress_text, examined))
+                .setContentText(done)
                 .setProgress(0, 0, true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setOnlyAlertOnce(true)

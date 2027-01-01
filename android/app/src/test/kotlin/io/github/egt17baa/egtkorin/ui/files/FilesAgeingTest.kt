@@ -174,7 +174,7 @@ class FilesAgeingTest {
 
         // A new list: first the row is not compared with it (that text alone), then it is.
         installed.value = LIST + 7 * DAY
-        assertEquals(1, count(R.string.files_gap_not_rematched))
+        assertEquals(1, count(R.string.files_detail_not_rematched))
         assertEquals(0, count(R.string.files_verdict_partial))
         assertEquals(0, count(R.string.check_lists_old))
         row.value = row.value.copy(hashesListAtUnix = LIST + 7 * DAY)
@@ -252,7 +252,7 @@ class FilesAgeingTest {
         val risk = row.value.copy(path = "/sdcard/Download/b.pdf", verdict = FileVerdict.RISK)
         val vm = list(row.value, risk)
         show { FilesRoute(vm, {}, {}) }
-        val counted = context.getString(R.string.files_results_no_match_count, 1)
+        val counted = context.resources.getQuantityString(R.plurals.files_results_no_match_count, 1, 1)
         assertEquals(0, count(R.string.check_lists_old))
         val before = vm.state.value
 

@@ -97,7 +97,7 @@ private fun Details(
     // [FileTexts.notRematched] (GAP-2): not «Sin coincidencias» nor its note; the existing text that files have
     // not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
     val notRematched = FileTexts.notRematched(row, state.hashListAt)
-    // No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2).
+    // No list installed (or none readable): its own text says so, never «the installed list» (m2).
     val noHashList = state.hashListAt == null
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
@@ -109,7 +109,7 @@ private fun Details(
         if (pendingAgain) {
             VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
         } else if (notRematched) {
-            val gap = if (noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
+            val gap = if (noHashList) R.string.files_detail_no_hash_list else R.string.files_detail_not_rematched
             VerdictTitle(stringResource(gap), text)
         } else {
             // Last: compared with the installed list, which is old by the clock.

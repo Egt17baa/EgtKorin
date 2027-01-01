@@ -238,6 +238,17 @@ class RecoveryScanTest {
         assertTrue(sealed.path !in offered)
     }
 
+    /** The folders past what is watched in real time: the 15-minute check walks them as the watched ones. */
+    @Test
+    fun the_check_reaches_the_folders_past_the_real_time_limit() {
+        val dirs = (1..WatchedFolders.MAX_DIRS + 6).map { "d%02d".format(it) }
+        val late = dirs.map { file("$it/new.pdf").path }
+
+        run()
+
+        assertEquals(late.sorted(), offered.sorted())
+    }
+
     @Test
     fun recovery_deletes_rows_of_files_gone_or_renamed() {
         // Review point 2: a file deleted, one renamed, one moved away, and a folder deleted with its file.

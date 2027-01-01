@@ -278,7 +278,11 @@ class FileScanWorkerTest {
 
     private fun ForegroundInfo.text() = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
 
-    private fun FileWorkerDouble.progressShown(count: Int) = foregrounds.any { it.text() == "$count files examined" }
+    private fun FileWorkerDouble.progressShown(count: Int) =
+        foregrounds.any {
+            it.text() ==
+                "$count ${if (count == 1) "file" else "files"} examined"
+        }
 
     /** Waits until [done] holds for `files-full`'s latest request (the main looper runs `startWork`). */
     private fun awaitFull(done: (WorkInfo) -> Boolean) {

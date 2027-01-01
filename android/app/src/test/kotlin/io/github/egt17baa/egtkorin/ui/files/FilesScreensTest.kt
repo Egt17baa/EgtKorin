@@ -187,7 +187,7 @@ class FilesScreensTest {
     fun no_access_says_only_analyze_file_works() {
         showTab(FilesTabState(FILES_PROTECTING.copy(access = false)))
 
-        text("Sin acceso a todos los archivos solo funciona «Analizar archivo»", substring = true)
+        text("solo puedes analizar los archivos que elijas con «Analizar archivo»", substring = true)
         // Task 21's button: the explainer first (legal opinion C3), the system screen only after «Conceder».
         text("Conceder acceso a todos los archivos").assertHeightIsAtLeast(48.dp).performClick()
         assertTrue(calls.isEmpty())

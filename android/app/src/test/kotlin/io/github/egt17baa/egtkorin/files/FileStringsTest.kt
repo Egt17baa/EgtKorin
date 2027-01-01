@@ -355,6 +355,56 @@ class FileStringsTest {
         )
     }
 
+    /** Word for word: what an access is asked for and what there is without it, and one file spoken of as one. */
+    @Test
+    fun the_reviewed_texts_are_these() {
+        val spanish = all("values-es")
+        val english = all("values")
+        val said =
+            mapOf(
+                "files_detail_not_rematched" to
+                    (
+                        "Este archivo aún no se ha comparado con la lista de malware conocido instalada" to
+                            "This file has not yet been compared with the installed known-malware list"
+                    ),
+                "files_detail_no_hash_list" to
+                    (
+                        "No hay instalada una lista verificada de malware conocido con la que comparar este archivo" to
+                            "No verified known-malware list is installed to compare this file with"
+                    ),
+                "files_issue_manifest" to
+                    (
+                        "No se pudo leer entero o de forma fiable el manifiesto del APK (donde declara sus permisos " +
+                            "y componentes)" to
+                            "The APK's manifest (where it declares its permissions and components) could not be read " +
+                            "in full or reliably"
+                    ),
+                "files_detail_list" to ("Lista de hashes del %1\$s" to "Hash list of %1\$s"),
+                "quarantine_restored" to ("Restaurado como «%1\$s»." to "Restored as “%1\$s”."),
+                "files_no_access_only_analyze" to
+                    (
+                        "Sin el permiso «Acceso a todos los archivos» solo puedes analizar los archivos que elijas " +
+                            "con «Analizar archivo» o que compartas con EgtKorin: no se vigila nada ni se hace el " +
+                            "análisis completo." to
+                            "Without the “All files access” permission you can only analyse the files you choose " +
+                            "with “Analyse file” or share with EgtKorin: nothing is watched and no full scan runs."
+                    ),
+            )
+        for ((name, texts) in said) {
+            assertEquals(texts.first, spanish[name])
+            assertEquals(texts.second, english[name])
+        }
+        assertTrue(english.getValue("files_analyzer_unstable").startsWith("The file analyser stopped several times"))
+        assertTrue(
+            "; y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. Puedes restaurar" in
+                spanish.getValue("files_access_explainer"),
+        )
+        assertTrue(
+            "; and to put back in its folder what you restore of what it moved from your folders. You can restore" in
+                english.getValue("files_access_explainer"),
+        )
+    }
+
     @Test
     fun every_s23_text_exists() {
         val names =
@@ -642,6 +692,8 @@ class FileStringsTest {
                 "quarantine_confirm_restore_match_picked",
                 // Item 15: names the list itself (none installed), never a file.
                 "files_gap_no_hash_list",
+                "files_detail_not_rematched",
+                "files_detail_no_hash_list",
                 "files_gap_not_rematched",
             )
     }
