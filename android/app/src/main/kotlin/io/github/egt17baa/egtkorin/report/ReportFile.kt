@@ -97,7 +97,9 @@ class ReportFile(
                 notWritten(uri)
             }
 
-            asked(@JvmSerializableLambda { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } }) == true -> {
+            asked(
+                @JvmSerializableLambda { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } },
+            ) == true -> {
                 Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
             }
 

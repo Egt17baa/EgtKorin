@@ -84,7 +84,8 @@ class ReportEndToEndTest {
     private fun openPicker() {
         // The title of the screen says the same.
         ui.click("the button that saves") { node ->
-            node.text == ui.string(R.string.report_save) && generateSequence(node.info) { it.parent }.any { it.isClickable }
+            node.text == ui.string(R.string.report_save) &&
+                generateSequence(node.info) { it.parent }.any { it.isClickable }
         }
         ui.find("the name in the picker", PICKER_MS) { it.info.isEditable && it.text == report.name }
         val inFront = screens.front()

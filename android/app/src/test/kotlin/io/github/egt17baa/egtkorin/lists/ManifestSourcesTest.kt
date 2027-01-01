@@ -122,7 +122,8 @@ class ManifestSourcesTest {
         }
         val nameless = both.replaceFirst(""""name":"ESET"""", """"name":"  """")
         assertNotEquals(both, nameless)
-        assertEquals("one without a name", emptyList<LicensedSource>(), licensedSources(generation(nameless), HASHES_KIND))
+        val none = licensedSources(generation(nameless), HASHES_KIND)
+        assertEquals("one without a name", emptyList<LicensedSource>(), none)
         assertEquals(emptyList<LicensedSource>(), licensedSources(generation(both), STALKERWARE_KIND))
         assertEquals(emptyList<LicensedSource>(), licensedSources(null, HASHES_KIND))
     }
