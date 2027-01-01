@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Fails if the app has a listening port with everything on, read from the kernel's tables on a booted emulator.
+
+check_no_listeners.py looks for the ways of writing it in the code; this looks at the result, whatever the code is.
+The app, already installed, is opened and its modules, its filter and its checker (the camera too, where there is one)
+are turned on from its own screens. Then /proc/net/{tcp,tcp6,udp,udp6} are read every second: red is a TCP socket in
+LISTEN, or a UDP one without a peer that stays from one reading to the next, of the app's uid or of an isolated process
+(the analyzer's uids, which may have no network at all). Last, a port is opened on purpose with the app's uid: if this
+check does not see it, it is blind, and red. So is a table that cannot be read, or a filter that is not active to the
+end. Standard library only.
+Usage: check_open_ports.py --package PACKAGE [--seconds N]
+"""
+import argparse
+import contextlib
+import re
+import subprocess
+import sys
+
+from device_ui import Device, DeviceError, strings
+
+TABLES = ("tcp", "tcp6", "udp", "udp6")
+LISTEN, UNCONNECTED = "0A", "07"
+ISOLATED = range(90000, 100000)
+CONTROL_PORT = 47391
+READ = "for t in %s; do echo \"== $t\"; cat /proc/net/$t; done" % " ".join(TABLES)
+ROW = re.compile(r"\s*\d+: [0-9A-F]+:([0-9A-F]{4}) [0-9A-F]+:[0-9A-F]{4} ([0-9A-F]{2}) \S+ \S+ \S+\s+(\d+)\s+\d+ (\d+)\b")
+LABELS = ("module_antivirus", "files_tab", "files_consent_confirm", "check_title", "check_qr_scan")
+
+
+def parse(said):
+    """{(table, port, uid, inode)} of the sockets of [said] that a stranger could send to."""
+    found, seen, table, headed = set(), [], None, False
+    for line in said.splitlines():
+        if line.startswith("== "):
+            if table is not None and not headed:
+                break
+            table, headed = line[3:], False
+            seen.append(table)
+        elif not line.strip():
+            continue
+        elif not headed:
+            if "local_address" not in line:
+                break
+            headed = True
+        else:
+            match = ROW.match(line)
+            if match is None:
+                raise DeviceError("/proc/net/%s has a row that cannot be read" % table)
+            port, state, uid, inode = match.groups()
+            if state == (LISTEN if table.startswith("tcp") else UNCONNECTED):
+                found.add((table, int(port, 16), int(uid), int(inode)))
+    if tuple(seen) != TABLES or not headed:
+        raise DeviceError("the tables of /proc/net cannot be read: %s" % " ".join(said.split())[:200])
+    return found
+
+
+def open_ports(readings, uid):
+    """[(table, port, uid)] open for the app in [readings]: a UDP one only if two readings in a row have it."""
+    found = set()
+    for before, now in zip([set()] + readings, readings):
+        for socket in now:
+            if (socket[2] == uid or socket[2] in ISOLATED) and (socket[0].startswith("tcp") or socket in before):
+                found.add(socket[:3])
+    return sorted(found)
+
+
+def read(device):
+    """One reading, as root where the image lets the shell be it, else as the shell."""
+    try:
+        return parse(device.shell("su 0 sh -c '%s'" % READ, check=False))
+    except DeviceError:
+        return parse(device.shell(READ, check=False))
+
+
+@contextlib.contextmanager
+def port_on_purpose(device, uid, port):
+    """A listening port with the app's uid while the block runs, from a command of Android's own shell."""
+    listen = "timeout 60 toybox nc -l -p %d" % port
+    package = device.package
+    command = "if run-as %s true; then run-as %s %s; else su %d %s; fi" % (package, package, listen, uid, listen)
+    opened = subprocess.Popen(device.adb + ["shell", command], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+    try:
+        yield
+    finally:
+        opened.kill()
+        opened.wait()
+        opened.stdin.close()
+        device.shell("su 0 toybox pkill -f 'nc -l -p %d'" % port, check=False)
+
+
+def everything_on(device):
+    """The app's modules, its filter and its checker on, from its own screens, as a person turns them on."""
+    texts = strings()
+    device.open_app()
+    device.turn_on(texts["module_antivirus"])
+    device.turn_on(texts["files_tab"], also=(texts["files_consent_confirm"],))
+    device.turn_filter_on()
+    device.tap_text(texts["check_title"])
+    device.tap_text(texts["check_qr_scan"])
+
+
+def judge(device, seconds, still_on, control):
+    errors = []
+    try:
+        uid, readings = device.uid(), []
+        for _ in range(seconds):
+            readings.append(read(device))
+            device.sleep(1)
+        errors += ["port %d of %s is open (uid %d)" % (port, table, who) for table, port, who in open_ports(readings, uid)]
+        if not still_on():
+            errors.append("the filter was not active to the end: this did not look at everything on")
+        with control(uid, CONTROL_PORT):
+            for _ in range(15):
+                device.sleep(1)
+                if ("tcp", CONTROL_PORT, uid) in open_ports([read(device)], uid) \
+                        or ("tcp6", CONTROL_PORT, uid) in open_ports([read(device)], uid):
+                    break
+            else:
+                errors.append("a port opened on purpose with the app's uid was not seen: this check is blind")
+    except DeviceError as e:
+        errors.append(str(e))
+    for error in errors:
+        print("::error::open ports: %s" % error)
+    if not errors:
+        print("ok: no open port of the app in %d readings with everything on; the one opened on purpose was seen" % seconds)
+    return 1 if errors else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--package", required=True)
+    parser.add_argument("--seconds", type=int, default=30)
+    args = parser.parse_args(argv)
+    if args.seconds < 2:
+        parser.error("--seconds must be at least 2")
+    device, texts = Device(args.package), strings()
+    try:
+        everything_on(device)
+    except DeviceError as e:
+        print("::error::open ports: not everything could be turned on: %s" % e)
+        return 1
+    return judge(device, args.seconds, lambda: device.filter_active((texts["filter_active"],)),
+                 lambda uid, port: port_on_purpose(device, uid, port))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

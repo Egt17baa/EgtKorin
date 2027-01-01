@@ -793,6 +793,10 @@ esté en `android/expected-exported.txt`, o si cambia una de sus acciones, categ
 un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o servidores en escucha, un
 `UdpSocket::bind` sin `connect` y un `registerReceiver` sin `RECEIVER_NOT_EXPORTED` (excepción revisada:
 `// no-listener-ok: <motivo>`, con motivo).
+Ese guion lee el código; el resultado se mira aparte, al final del paso de pruebas de cada emulador:
+`scripts/check_open_ports.py` enciende los módulos, el filtro y el comprobador desde las pantallas de la app y lee
+`/proc/net/{tcp,tcp6,udp,udp6}` durante 30 s. Es rojo un puerto a la escucha con el uid de la app o de un proceso aislado,
+no poder leer las tablas, que el filtro no siga activo y no ver un puerto abierto a propósito con ese mismo uid.
 
 ### Interfaz y pruebas de interfaz
 

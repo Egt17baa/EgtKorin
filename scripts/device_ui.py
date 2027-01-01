@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""The app driven from outside on a booted emulator: adb, and its screens read with uiautomator and tapped as a person
+does. No instrumentation, so it works on a release build too (R8, not debuggable). The labels are read from the app's
+own strings.xml (English, the emulators' language). Every adb command has a limit; whatever is not reached within its
+time raises DeviceError. Standard library only.
+"""
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STRINGS = ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "strings.xml"
+DUMP = "/data/local/tmp/egtkorin-ui.xml"
+VPN_OK = "android:id/button1"
+ALLOW = "permission_allow_button"
+
+
+class DeviceError(Exception):
+    """What was expected of the device did not happen."""
+
+
+def strings(path=STRINGS):
+    """{name: text} of the app's strings, with Android's escapes undone."""
+    found = {}
+    for node in ET.parse(path).getroot().iter("string"):
+        text = "".join(node.itertext())
+        found[node.get("name")] = re.sub(r"\\(['\"@?\\])", r"\1", text).replace("\\n", "\n")
+    return found
+
+
+class Node:
+    """One node of a screen: what uiautomator says of it, its parent and its children."""
+
+    def __init__(self, element, parent=None):
+        self.parent = parent
+        self.text = element.get("text") or ""
+        self.desc = element.get("content-desc") or ""
+        self.id = element.get("resource-id") or ""
+        self.package = element.get("package") or ""
+        self.checkable = element.get("checkable") == "true"
+        self.checked = element.get("checked") == "true"
+        self.enabled = element.get("enabled") != "false"
+        numbers = [int(n) for n in re.findall(r"-?\d+", element.get("bounds") or "")]
+        self.bounds = tuple(numbers) if len(numbers) == 4 else (0, 0, 0, 0)
+        self.children = [Node(child, self) for child in element.findall("node")]
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    def says(self, label):
+        """True when its text is [label], or its description is [label] alone or as «label: status»."""
+        return label in (self.text, self.desc) or self.desc.startswith(label + ": ")
+
+
+def parse(xml):
+    """The nodes of a uiautomator dump, top first; [] when it is none."""
+    start, end = xml.find("<hierarchy"), xml.rfind("</hierarchy>")
+    if start < 0 or end < 0:
+        return []
+    try:
+        root = ET.fromstring(xml[start:end + len("</hierarchy>")])
+    except ET.ParseError:
+        return []
+    return [node for top in root.findall("node") for node in Node(top).walk()]
+
+
+def switch(nodes, label):
+    """The checkable node that says [label], itself or in something inside it; None without one."""
+    return next((n for n in nodes if n.checkable and any(c.says(label) for c in n.walk())), None)
+
+
+class Device:
+    def __init__(self, package, adb=("adb",), clock=time.monotonic, sleep=time.sleep):
+        self.package, self.adb, self.clock, self.sleep = package, list(adb), clock, sleep
+
+    def run(self, *args, timeout=60, check=True):
+        """What `adb ARGS` printed (stdout and stderr)."""
+        try:
+            done = subprocess.run(self.adb + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            raise DeviceError("adb %s: %s" % (args[0], type(e).__name__)) from None
+        said = done.stdout.decode("utf-8", "replace").replace("\r", "")
+        if check and done.returncode != 0:
+            raise DeviceError("adb %s ended with %d: %s" % (" ".join(args)[:80], done.returncode, said.strip()[-300:]))
+        return said
+
+    def shell(self, command, **kw):
+        return self.run("shell", command, **kw)
+
+    def wait(self, what, ready, limit=60, every=1):
+        """The first true answer of [ready], asked until [limit] seconds have passed."""
+        end = self.clock() + limit
+        while True:
+            answer = ready()
+            if answer:
+                return answer
+            if self.clock() >= end:
+                raise DeviceError("not within %d s: %s" % (limit, what))
+            self.sleep(every)
+
+    def uid(self):
+        said = self.shell("cmd package list packages -U " + self.package)
+        found = re.findall(r"^package:%s uid:(\d+)" % re.escape(self.package), said, re.M)
+        if len(found) != 1:
+            raise DeviceError("no single uid of the app: %s" % said.strip()[:200])
+        return int(found[0])
+
+    def nodes(self):
+        """The screen now; [] when uiautomator could not read it (it moves, or a window is opening)."""
+        self.shell("rm -f %s; uiautomator dump %s" % (DUMP, DUMP), check=False)
+        return parse(self.shell("cat " + DUMP, check=False))
+
+    def tap(self, node):
+        left, top, right, bottom = node.bounds
+        if right <= left or bottom <= top:
+            raise DeviceError("nothing to tap: «%s» has no size" % (node.text or node.desc or node.id))
+        self.shell("input tap %d %d" % ((left + right) // 2, (top + bottom) // 2))
+
+    def find(self, what, pick, limit=60, scroll=True):
+        """The first thing [pick] takes of a screen's nodes, scrolling down and then back up while it is not there."""
+        state = {"last": None, "up": False}
+
+        def look():
+            nodes = self.nodes()
+            found = pick(nodes)
+            if found is None and scroll and nodes:
+                seen = [(n.text, n.desc, n.bounds) for n in nodes]
+                if seen == state["last"]:
+                    state["up"] = not state["up"]
+                state["last"] = seen
+                _, _, width, height = nodes[0].bounds
+                ends = (height * 3 // 4, height * 2 // 5)
+                start, end = reversed(ends) if state["up"] else ends
+                self.shell("input swipe %d %d %d %d 400" % (width // 2, start, width // 2, end))
+            return found
+        return self.wait(what, look, limit)
+
+    def tap_text(self, label, limit=60):
+        self.tap(self.find(label, lambda nodes: next((n for n in nodes if n.says(label) and n.enabled), None), limit))
+
+    def open_app(self):
+        self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        self.shell("am start -W -n %s/io.github.egt17baa.egtkorin.MainActivity" % self.package)
+
+    def turn_on(self, label, also=(), limit=90):
+        """The switch [label] on, with what Android or the app asks on the way ([also]: labels of its own buttons)."""
+        def asked(node):
+            return (node.id == VPN_OK and node.package == "com.android.vpndialogs" or node.id.endswith(ALLOW)
+                    or node.text in also)
+        tapped = []
+
+        def on():
+            nodes = self.nodes()
+            question = next((n for n in nodes if asked(n) and n.enabled), None)
+            if question is not None:
+                self.tap(question)
+                return False
+            there = switch(nodes, label)
+            if there is None:
+                return self.find(label, lambda n: switch(n, label) or next((x for x in n if asked(x)), None)) is None
+            if there.checked:
+                return True
+            if there.enabled and len(tapped) < 3:
+                tapped.append(there)
+                self.tap(there)
+            return False
+        self.wait("the switch «%s» on" % label, on, limit)
+
+    def foreground(self, service):
+        """True when [service] of the app runs in the foreground."""
+        inside = False
+        for line in self.shell("dumpsys activity services " + self.package).splitlines():
+            if "* ServiceRecord{" in line:
+                inside = service in line
+            elif inside and "isForeground=true" in line:
+                return True
+        return False
+
+    def tunnel(self):
+        """True when the device has a tunnel up: the filter's (it is the only VPN there)."""
+        return re.search(r"^\s*tun\d+:", self.shell("cat /proc/net/dev"), re.M) is not None
+
+    def filter_active(self, words):
+        """The filter's own notification says it filters, its service is in the foreground and its tunnel is up."""
+        said = self.shell("dumpsys notification --noredact")
+        texts = re.findall(r"android\.text=\w+ \((.*)\)\s*$", said, re.M)
+        return any(t.startswith(tuple(words)) for t in texts) and self.foreground("EgtKorinVpnService") and self.tunnel()
+
+    def turn_filter_on(self, limit=120):
+        """Protection on from the home screen, the VPN accepted, and the filter active."""
+        texts = strings()
+        self.open_app()
+        self.turn_on(texts["protection_switch"], limit=limit)
+        words = (texts["filter_active"], texts["filter_active_partial"])
+        self.wait("the filter active", lambda: self.filter_active(words), limit)

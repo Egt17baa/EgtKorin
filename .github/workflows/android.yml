@@ -1982,6 +1982,12 @@ jobs:
             -e e2eProfileApk "$profile_on_device"
           require_passed WorkProfileTest what_is_seen_of_a_work_profile_is_measured
           checker_measure 'work_profile .*' 'unavailable|unknown|no_answer|failed'
+          # With everything on (the modules, the filter and the checker, turned on from the app's own screens), no
+          # listening port with the app's uid in the kernel's tables; a port opened on purpose must be seen. Last of all:
+          # it leaves the app with everything on. Its faults are read by the last check below.
+          adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+          timeout 1200 python3 scripts/check_open_ports.py --package "$pkg" \
+            || fail_check "no open port with everything on"
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
           cost_max_steps="$check_cost_max"

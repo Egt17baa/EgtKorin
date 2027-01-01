@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests for device_ui.py: the protection switch turned on through the VPN question, on a stand-in for the phone."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import device_ui  # noqa: E402
+
+SCREEN = '<hierarchy><node bounds="[0,0][1000,2000]">%s</node></hierarchy>'
+SWITCH = ('<node checkable="true" checked="%s" enabled="true" bounds="[0,500][1000,600]">'
+          '<node text="Protection" bounds="[0,500][500,600]"/></node>')
+QUESTION = '<node package="com.android.vpndialogs" resource-id="android:id/button1" text="OK" bounds="[600,1500][800,1600]"/>'
+FILLER = '<node text="above" bounds="[0,0][1000,100]"/>'
+
+
+class Phone(device_ui.Device):
+    """Home with the switch below the fold; a tap on it asks for the VPN; OK turns the filter on."""
+
+    def __init__(self, filter_works=True, asks=True):
+        super().__init__("com.example.app", clock=self.time, sleep=self.pass_time)
+        self.now, self.scrolled, self.question, self.on, self.calls = 0, False, False, False, []
+        self.filter_works, self.asks = filter_works, asks
+
+    def time(self):
+        return self.now
+
+    def pass_time(self, seconds):
+        self.now += seconds
+
+    def run(self, *args, timeout=60, check=True):
+        command = args[1]
+        self.calls.append(command)
+        self.now += 1
+        if command.startswith("cat " + device_ui.DUMP):
+            if self.question:
+                return SCREEN % QUESTION
+            return SCREEN % (SWITCH % ("true" if self.on else "false") if self.scrolled else FILLER)
+        if command.startswith("input swipe"):
+            self.scrolled = True
+        tap = re.fullmatch(r"input tap (\d+) (\d+)", command)
+        if tap and self.question:
+            self.question, self.on = False, (int(tap[1]), int(tap[2])) == (700, 1550)
+        elif tap and self.scrolled and tap[2] == "550":
+            self.question, self.on = self.asks, not self.asks
+        up = self.on and self.filter_works
+        if command.startswith("dumpsys notification"):
+            return "   android.text=String (%s)\n" % ("DNS filter on. More" if up else "Starting the DNS filter…")
+        if command.startswith("dumpsys activity"):
+            return "  * ServiceRecord{1 u0 x/.filter.EgtKorinVpnService}\n    isForeground=true\n" if self.on else ""
+        if command == "cat /proc/net/dev":
+            return "  lo: 1\n  tun0: 1\n" if up else "  lo: 1\n"
+        return ""
+
+
+class FilterOn(unittest.TestCase):
+    def test_the_filter_is_turned_on_through_the_question(self):
+        for asks in (True, False):
+            phone = Phone(asks=asks)
+            phone.turn_filter_on()
+            self.assertTrue(phone.on)
+
+    def test_a_filter_that_never_works_is_an_error(self):
+        with self.assertRaises(device_ui.DeviceError):
+            Phone(filter_works=False).turn_filter_on()
+
+    def test_each_sign_is_needed(self):
+        words = ("DNS filter on",)
+        for command, other in (("dumpsys notification --noredact", "android.text=String (DNS filter on soon) x"),
+                               ("dumpsys activity services com.example.app", "  * ServiceRecord{1 x/.Other}\n isForeground=true"),
+                               ("cat /proc/net/dev", "  eth0: 1")):
+            phone = Phone(asks=False)
+            phone.on = True
+            self.assertTrue(phone.filter_active(words))
+            real = phone.run
+            phone.run = lambda *a, c=command, o=other, r=real, **kw: o if a[1] == c else r(*a, **kw)
+            self.assertFalse(phone.filter_active(words), command)
+
+    def test_a_command_that_fails_or_never_ends_is_an_error(self):
+        for adb in (["false"], ["/nowhere/adb"], ["sleep"]):
+            with self.assertRaises(device_ui.DeviceError):
+                device_ui.Device("x", adb=adb).run("5", timeout=0.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests for check_open_ports.py and for the emulator step that runs it, with a stand-in for the device. The tables
+of sockets are the kernel's own where the test can open a port itself (/proc/net of this machine)."""
+import contextlib
+import io
+import os
+import socket
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_open_ports as cp  # noqa: E402
+import device_ui  # noqa: E402
+from test_smoke_foreign_anr import smoke  # noqa: E402
+
+UID = 10234
+HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
+
+
+def row(port, state="0A", uid=UID, remote="00000000:0000", inode=777, address="0100007F"):
+    return ("   0: %s:%04X %s %s 00000000:00000000 00:00000000 00000000 %5d        0 %d 1 0000000000000000 100 0 0 10 0"
+            % (address, port, remote, state, uid, inode))
+
+
+def dump(**rows):
+    return "".join("== %s\n%s\n%s" % (t, HEAD, "".join(r + "\n" for r in rows.get(t, ()))) for t in cp.TABLES)
+
+
+class Tables(unittest.TestCase):
+    def test_a_listening_port_of_the_app_is_found_in_either_table(self):
+        for table in ("tcp", "tcp6"):
+            found = cp.open_ports([cp.parse(dump(**{table: [row(8080)]}))], UID)
+            self.assertEqual([(table, 8080, UID)], found)
+
+    def test_what_is_not_a_port_of_the_app_is_not(self):
+        calm = dump(tcp=[row(53, uid=0), row(40000, state="01", remote="0A0B0C0D:0035")],
+                    udp=[row(40001, state="01", remote="0A0B0C0D:0035"), row(5353, state="07", uid=1020)])
+        self.assertEqual([], cp.open_ports([cp.parse(calm)] * 3, UID))
+
+    def test_a_port_of_an_isolated_process_is_found(self):
+        self.assertEqual([("tcp", 99, 99012)], cp.open_ports([cp.parse(dump(tcp=[row(99, uid=99012)]))], UID))
+
+    def test_an_unconnected_udp_port_that_stays_is_found_and_a_passing_one_is_not(self):
+        bound = cp.parse(dump(udp=[row(5000, state="07")]))
+        other = cp.parse(dump(udp=[row(5000, state="07", inode=778)]))
+        calm = cp.parse(dump())
+        self.assertEqual([("udp", 5000, UID)], cp.open_ports([calm, bound, bound], UID))
+        self.assertEqual([], cp.open_ports([bound, calm, bound, other], UID))
+
+    def test_a_table_that_cannot_be_read_is_an_error(self):
+        good = dump(tcp=[row(1)])
+        for bad in ("", "cat: /proc/net/tcp: Permission denied", good.replace("== udp6\n" + HEAD, "== udp6\n"),
+                    good.replace("== tcp6", "== x"), dump(tcp=["garbage"]), dump(udp=[row(1).replace(":0001", ":zz")])):
+            with self.assertRaises(device_ui.DeviceError):
+                cp.parse(bad)
+
+    def test_the_tables_of_a_real_kernel(self):
+        # A machine without IPv6 has no tables of it: then they are empty here.
+        def read():
+            return cp.parse("".join("== %s\n%s" % (t, Path("/proc/net", t).read_text()
+                                                   if Path("/proc/net", t).exists() else HEAD + "\n") for t in cp.TABLES))
+        with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            tcp.bind(("127.0.0.1", 0))
+            udp.bind(("127.0.0.1", 0))
+            ports = {("tcp", tcp.getsockname()[1], os.getuid()), ("udp", udp.getsockname()[1], os.getuid())}
+            self.assertEqual({p for p in ports if p[0] == "udp"}, ports & set(cp.open_ports([read(), read()], os.getuid())))
+            tcp.listen()
+            self.assertTrue(ports <= set(cp.open_ports([read(), read()], os.getuid())))
+        self.assertFalse(ports & set(cp.open_ports([read(), read()], os.getuid())))
+
+
+class FakeDevice:
+    """The phone: its tables, and a port that opens when the check opens one on purpose."""
+
+    def __init__(self, tables, control=True, on=True):
+        self.tables, self.control, self.on, self.opened = tables, control, on, False
+
+    def uid(self):
+        return UID
+
+    def shell(self, command, **kw):
+        assert "/proc/net" in command, command
+        text = self.tables
+        if self.opened and self.control:
+            text = text.replace("== tcp6", row(cp.CONTROL_PORT) + "\n== tcp6")
+        return text
+
+    def sleep(self, seconds):
+        pass
+
+    def still_on(self):
+        return self.on
+
+    @contextlib.contextmanager
+    def port_on_purpose(self, uid, port):
+        self.opened = True
+        yield
+        self.opened = False
+
+
+def judge(device):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        rc = cp.judge(device, seconds=3, still_on=device.still_on, control=device.port_on_purpose)
+    return rc, out.getvalue()
+
+
+class Judge(unittest.TestCase):
+    def test_no_port_and_the_one_opened_on_purpose_seen_is_green(self):
+        self.assertEqual(0, judge(FakeDevice(dump()))[0])
+
+    def test_a_port_is_red_and_named(self):
+        rc, said = judge(FakeDevice(dump(tcp=[row(8080)])))
+        self.assertEqual(1, rc)
+        self.assertIn("8080", said)
+
+    def test_a_port_on_purpose_that_is_not_seen_is_red(self):
+        rc, said = judge(FakeDevice(dump(), control=False))
+        self.assertEqual(1, rc)
+        self.assertIn("blind", said)
+
+    def test_something_off_while_looking_is_red(self):
+        self.assertEqual(1, judge(FakeDevice(dump(), on=False))[0])
+
+    def test_tables_that_cannot_be_read_are_red(self):
+        self.assertEqual(1, judge(FakeDevice("Permission denied"))[0])
+
+
+class Step(unittest.TestCase):
+    def test_every_emulator_runs_it_last_and_its_red_is_a_failed_check(self):
+        script = smoke()
+        at = script.index("scripts/check_open_ports.py")
+        self.assertEqual(1, script.count("scripts/check_open_ports.py"))
+        self.assertIn('|| fail_check "no open port with everything on"', script[at:at + 200])
+        self.assertLess(script.index('require_passed WorkProfileTest'), at)
+        # The last window of faults is read after it: a crash with everything on is red too.
+        self.assertIn('faults_verdict "$step_before" "" push', script[at:])
+
+
+class Screens(unittest.TestCase):
+    XML = ("UI hierchary dumped to: x\n<?xml version='1.0'?><hierarchy rotation=\"0\"><node text=\"\" bounds=\"[0,0][1080,2400]\">"
+           "<node text=\"\" checkable=\"true\" checked=\"false\" enabled=\"true\" bounds=\"[10,20][30,60]\">"
+           "<node text=\"Protection\" bounds=\"[10,20][20,60]\"/></node>"
+           "<node text=\"\" content-desc=\"Files: Off\" checkable=\"true\" checked=\"true\" bounds=\"[0,0][4,4]\"/>"
+           "<node text=\"\" content-desc=\"Protection status: on\" bounds=\"[0,0][4,4]\"/></node></hierarchy>")
+
+    def test_a_switch_is_found_by_its_label(self):
+        nodes = device_ui.parse(self.XML)
+        self.assertEqual((10, 20, 30, 60), device_ui.switch(nodes, "Protection").bounds)
+        self.assertTrue(device_ui.switch(nodes, "Files").checked)
+        self.assertIsNone(device_ui.switch(nodes, "Apps"))
+
+    def test_a_dump_that_is_none_has_no_nodes(self):
+        for bad in ("", "ERROR: could not get idle state.", "<hierarchy><node", self.XML.replace("</node></hierarchy>", "</hierarchy>")):
+            self.assertEqual([], device_ui.parse(bad))
+
+    def test_the_labels_it_taps_are_in_the_app(self):
+        texts = device_ui.strings()
+        for name in cp.LABELS + ("protection_switch", "filter_active", "filter_active_partial"):
+            self.assertTrue(texts.get(name), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
