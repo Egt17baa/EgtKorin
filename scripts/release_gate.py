@@ -77,10 +77,11 @@ REQUIRED_IDS = (
     "P6-PRIVACY-CHECKER",   # the privacy policy carries the camera row and the link checker's paragraph
     "P6-LEGAL-NOTICE",      # the legal notice is published and linked from the README and the app
     # Plan 5c Task 25 Step 4.
-    "P5C-SNAPSHOT-KINDS",   # the APK's snapshot holds shorteners, hosting and psl
+    "P5C-SNAPSHOT-KINDS",   # the APK's snapshot holds shorteners, hosting, psl and stalkerware
     "P5C-SOURCE-OFFER",     # the release attaches the source packages of its copyleft lists
     "P5C-QR-LIBS-OSV",      # the QR libraries looked up again in OSV at the V1 head
     "P5C-LISTS-AGE",        # lists published at most 6 days before the release is built
+    "ECHAP-LIST",           # the list `stalkerware` is published and is in the snapshot of the APK
 )
 
 

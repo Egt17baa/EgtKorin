@@ -118,6 +118,9 @@ principal (`main`). Por tanto:
 2. **Actions → lists → Run workflow** (sin marcar `dry_run` y **marcando `bootstrap`**). Sin
    manifiesto publicado no hay con qué comparar (`--previous`), y el flujo solo publica en ese estado
    si se lo pide a mano con `bootstrap`; revise el resultado (apartado 1.7).
+   Antes, el aviso legal y la política de privacidad tienen que llevar su fecha: mientras uno diga «Borrador», le falte la
+   fecha o quede una sin poner en la ficha de una fuente, el paso `Echap source` no deja publicar
+   (`scripts/check_echap.py --publish`). Una prueba lo dice como aviso y sigue.
 3. Las ejecuciones por `push` en cualquier rama son **siempre de prueba** (usan una clave desechable
    que solo existe durante esa ejecución) y nunca publican. La ejecución programada diaria (04:41 UTC, y otra a las 16:41 si a la primera le faltó algo)
    publica cuando existen el secreto y la clave pública **y** la release `lists-current` tiene un

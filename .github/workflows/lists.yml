@@ -489,8 +489,10 @@ jobs:
       # build holds it, the manifest names it nowhere and says that its list is withheld. Skipped rows of its CSV, and
       # files that are in the malware hashes too, are only a warning: that number must be 0 only in the dry run done
       # before the source comes in. Prints ids and counts, never a value nor a name.
+      # A run that publishes also stops here while the legal notice or the privacy policy is a draft, or a date is not
+      # filled in; any other run says it.
       - name: Echap source
-        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt
+        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt --publish "$PUBLISH"
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists

@@ -44,7 +44,7 @@ CERT = {"id": "cert-polska", "kind": "phishing", "format": "domains",
 STEP = "Echap source"
 COMMAND = ('python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" '
            '--build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE '
-           '--public-test-certificates data/certificados-publicos-de-prueba.txt')
+           '--public-test-certificates data/certificados-publicos-de-prueba.txt --publish "$PUBLISH"')
 NOTICE = "- Lista de ejemplo -\n  https://github.com/AssoEchap/stalkerware-indicators - licensed under CC BY 4.0\n"
 
 CARD_OF_ROWS = object()  # a card that says the SHA-256 of the download
@@ -107,6 +107,11 @@ HELD_OUT = report("list hashes entries=73", "source eset-malware-ioc entries=73 
                   "kind_withheld stalkerware held=echap-stalkerware entries=0 floor=1")
 
 
+# One of the two legal texts, with its date and version in both languages.
+DATED = ("# Aviso\n\n*Versión de 2027-01-02. Se aplica a EgtKorin desde la versión v1.0.0.*\n\n---\n\n# Notice\n\n"
+         "*Version of 2027-01-02. It applies to EgtKorin from version v1.0.0.*\n")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -114,7 +119,8 @@ class Base(unittest.TestCase):
         self.dir = Path(tmp.name)
 
     def run_main(self, sources=(SPY, ESET, CERT), m=None, out=GOOD_OUT, notice=NOTICE, values=None, rows=ROWS,
-                 apps=APPS, packages=PACKAGES, certificates=TEST_CERTIFICATES, card=CARD_OF_ROWS):
+                 apps=APPS, packages=PACKAGES, certificates=TEST_CERTIFICATES, card=CARD_OF_ROWS, publish="true",
+                 notice_text=DATED, policy=DATED):
         """(exit code, printed lines) of the step over a build folder made of the arguments; None = no such file. Without
         `card`, one that says the SHA-256 of the download."""
         d = Path(tempfile.mkdtemp(dir=self.dir))
@@ -128,6 +134,7 @@ class Base(unittest.TestCase):
         (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
         for name, content in (("build.out", out), ("NOTICE", notice), ("certificados.txt", certificates),
                               ("downloads/echap-stalkerware", text), ("card.md", card),
+                              ("aviso-legal.md", notice_text), ("privacidad.md", policy),
                               ("downloads/echap-stalkerware.apps", apps),
                               ("downloads/echap-stalkerware.packages", packages)):
             if content is not None:
@@ -139,7 +146,7 @@ class Base(unittest.TestCase):
             code = ce.main(["--sources", str(d / "sources.json"), "--manifest", str(d / "manifest.json"),
                             "--build-out", str(d / "build.out"), "--downloads", str(d / "downloads"),
                             "--notice", str(d / "NOTICE"), "--public-test-certificates", str(d / "certificados.txt"),
-                            "--card", str(d / "card.md")])
+                            "--card", str(d / "card.md"), "--texts", str(d), "--publish", publish])
         printed = stdout.getvalue()
         # Ids, kinds and counts only: never a value, a package, a certificate nor the name of an app.
         for word in [c for r in ROWS for c in (r[0], r[1], r[4]) if c] + [cert(n) for n in range(10)] + ["Nueva", "Traceback"]:
@@ -157,6 +164,51 @@ class Base(unittest.TestCase):
         code, printed = self.run_main(**kw)
         self.assertEqual(code, 0, printed)
         return printed
+
+
+class LegalTexts(Base):
+    """Nothing is published while a text that goes with the lists is a draft or has a date not filled in."""
+    DRAFT = DATED.replace(DATED.split("\n")[2], "*Borrador. Todavía no está en vigor.*")
+
+    def refused(self, file, **kw):
+        errors = self.fails(file, "nothing is published", **kw)
+        self.assertEqual(len(errors), 1, errors)
+        # A rehearsal says the same, and goes on.
+        code, printed = self.run_main(publish="false", **kw)
+        self.assertEqual(code, 0, printed)
+        self.assertIn(errors[0].replace("::error::", "::warning::"), printed)
+
+    def test_a_draft(self):
+        self.refused("aviso-legal.md", notice_text=self.DRAFT)
+        self.refused("privacidad.md", policy=self.DRAFT)
+        self.refused("privacidad.md", policy=DATED.replace("*Version of 2027-01-02. It applies", "*Draft. It applies"))
+
+    def test_without_the_source_too(self):
+        alone = dict(sources=(ESET, CERT), notice="", rows=None, apps=None, packages=None,
+                     out=report("source eset-malware-ioc entries=73 skipped=0"))
+        self.passes(**alone)
+        self.refused("aviso-legal.md", notice_text=self.DRAFT, **alone)
+
+    def test_a_date_that_is_not_there(self):
+        for bad in ("AAAA-MM-DD", "YYYY-MM-DD", "2027-13-02", "pronto"):
+            self.refused("aviso-legal.md", notice_text=DATED.replace("2027-01-02", bad))
+        self.refused("aviso-legal.md", notice_text=DATED.replace("de 2027-01-02", "de 2027-01-03"))
+        self.refused("aviso-legal.md", notice_text=DATED + "Cambió el AAAA-MM-DD.\n")
+        self.refused("aviso-legal.md", notice_text=DATED.split("---")[0])
+        self.refused("aviso-legal.md", notice_text=None)
+
+    def test_a_gap_in_the_card(self):
+        good = "(SHA-256 del archivo: `%s`) (SHA-256 of the file: `%s`)" % ((sha(csv_text(ROWS)),) * 2)
+        # Forms of a line and texts that the build fills in are no gaps.
+        forms = " `retirada:<AAAA-MM-DD>-<n>` `AAAA-MM-DD` es la fecha; published on AAAA-MM-DD; see NOTICE"
+        self.passes(card=good + forms)
+        self.refused("card.md", card=good + forms + " volvió el\n  AAAA-MM-DD en su lista")
+
+    def test_the_real_ones(self):
+        # Drafts today: whoever dates them sees this pass.
+        problems = ce.text_problems(ROOT / "docs" / "legal", ce.CARD)
+        drafts = [f for f in ce.TEXTS if "*Borrador." in (ROOT / "docs" / "legal" / f).read_text(encoding="utf-8")]
+        self.assertEqual([p.split(":")[0] for p in problems], drafts)
 
 
 class CheckEchap(Base):
@@ -230,10 +282,10 @@ class CheckEchap(Base):
         for card in (line % (other, other), line % (good, other), line % (other, good), "", None, line % (good[:63], good[:63]),
                      line % (good, good) + line % (good, good)):
             errors = self.fails("copy", "card", card=card)
-            self.assertEqual(len(errors), 1, errors)
+            self.assertEqual(len([e for e in errors if "nothing is published" not in e]), 1, errors)
         # Nothing of it is published on the day it is held, nor without the source.
-        self.passes(m=manifest(ESET, CERT, withheld=["stalkerware"]), out=HELD_OUT, rows=None, card=None)
-        self.passes(sources=(ESET, CERT), card=None)
+        self.passes(m=manifest(ESET, CERT, withheld=["stalkerware"]), out=HELD_OUT, rows=None, card="")
+        self.passes(sources=(ESET, CERT), card="")
         # Without the argument, as the workflows call it, the card is that of the repository.
         self.assertEqual(ce.CARD, LEGAL)
         self.assertRegex(ce.card_sha256(LEGAL.read_text(encoding="utf-8")), r"\A[0-9a-f]{64}\Z")

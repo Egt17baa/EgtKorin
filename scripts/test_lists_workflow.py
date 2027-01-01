@@ -165,7 +165,7 @@ FILE_READERS = [
     # It also reads the source's download, its filter and the built list, to look for an excluded app in it; it prints
     # ids and counts, never a value nor a name.
     ('Echap source',
-     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt'),
+     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out" --downloads "$RUNNER_TEMP/downloads" --notice NOTICE --public-test-certificates data/certificados-publicos-de-prueba.txt --publish "$PUBLISH"'),
     ('NOTICE covers the built lists',
      'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
     # Plan 5c Task 13: prints the name, entry count and file count of each source asset; never an entry.

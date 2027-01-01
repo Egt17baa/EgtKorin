@@ -123,8 +123,13 @@ class GateFileTest(unittest.TestCase):
             self.assertTrue(it.get("what"), it["id"])
 
     def test_required_ids_cover_the_audit_and_pendientes(self):
-        for required in ("DEP-001", "CRY-002", "FINAL3-M6", "PLAN4-I6"):
+        for required in ("DEP-001", "CRY-002", "FINAL3-M6", "PLAN4-I6", "ECHAP-LIST"):
             self.assertIn(required, rg.REQUIRED_IDS)
+
+    def test_the_release_waits_for_the_list_of_spy_apps(self):
+        rest = [dict(item, closed=item["id"] != "ECHAP-LIST") for item in all_closed()]
+        self.assertEqual(["ECHAP-LIST" in e for e in rg.check_gate(rest)], [True])
+        self.assertEqual(rg.check_gate(all_closed()), [])
 
 
 class AncestryTest(unittest.TestCase):

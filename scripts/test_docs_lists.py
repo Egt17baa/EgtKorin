@@ -162,6 +162,7 @@ def problems(text, expected=EXPECTED_IDS, conditions=()):
     out = ["missing id " + i for i in expected if i not in found]
     out += ["id %s has no home (last column: %r)" % (i, h) for i, h in found.items()
             if not h.startswith(HOMES)]
+    out += ["id %s has a date not filled in" % i for i, h in found.items() if "AAAA-MM-DD" in h]
     flat_text = flat(text)
     out += ["missing Echap condition: " + c[:50] for c in conditions if flat(c)[:60] not in flat_text]
     return out
@@ -292,6 +293,8 @@ class PendientesPlan5b(unittest.TestCase):
         self.assertEqual([], problems(good))
         self.assertEqual(["missing id CI-P01"], problems(good.replace("| CI-P01 |", "| CI-PXX |")))
         self.assertEqual(1, len(problems(good.replace("| AND-N1 | x | y | Plan 6 |", "| AND-N1 | x | y | luego |"))))
+        self.assertEqual(["id CI-P01 has a date not filled in"], problems(
+            good.replace("| CI-P01 | x | y | Plan 6 |", "| CI-P01 | x | y | Cerrado (AAAA-MM-DD: hecho) |")))
         self.assertEqual(1, len(problems(good, conditions=["(z) una condición que no está"])))
         with self.assertRaises(AssertionError):
             problems(good + "| CI-P01 | x | y | Plan 6 |\n")
@@ -680,7 +683,7 @@ class ReleaseGateV1(unittest.TestCase):
                   "ese cambio llega primero a main")
 
     def test_release_gate_has_plan_5c_release_items(self):
-        self.item("P5C-SNAPSHOT-KINDS", "shorteners, hosting y psl")
+        self.item("P5C-SNAPSHOT-KINDS", "shorteners, hosting, psl y stalkerware")
         self.item("P5C-SOURCE-OFFER", "list-licences.json", "listas copyleft de su instantánea")
         self.item("P5C-LISTS-AGE", "como mucho 6 días antes de compilar la release")
 

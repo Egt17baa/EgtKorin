@@ -198,7 +198,7 @@ evidence = ""
 
 [[item]]
 id = "P5C-SNAPSHOT-KINDS"
-what = "La instantánea de listas del APK contiene los tipos shorteners, hosting y psl, además de los anteriores (abierto hasta la primera publicación desde main)"
+what = "La instantánea de listas del APK contiene los tipos shorteners, hosting, psl y stalkerware, además de los anteriores (abierto hasta la primera publicación desde main)"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-01)"
 closed = false
 evidence = ""
@@ -228,5 +228,12 @@ evidence = ""
 id = "P6-LEGAL-NOTICE"
 what = "Aviso legal publicado (docs/legal/aviso-legal.md), en español y en inglés, enlazado desde el README y desde la app"
 source = "docs/legal/dictamenes/2026-12-19-lote-legal-final.md (§2, B-3; §6.1)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "ECHAP-LIST"
+what = "La lista stalkerware se ha publicado desde main con la fuente y los recuentos de su ficha (check_echap.py --publish, con el aviso legal y la política de privacidad ya fechados), la APK de prueba la ha recibido al actualizar, y la instantánea de listas de la APK la contiene sin ningún tipo retenido"
+source = "decisión del proyecto"
 closed = false
 evidence = ""
