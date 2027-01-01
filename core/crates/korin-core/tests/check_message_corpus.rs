@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use korin_core::check::limits::MIN_LOOKALIKE_TOKEN_CHARS;
 use korin_core::check::{
-    CheckLimits, CheckLists, CheckListsInput, CheckReport, Level, ListInput, SignalCode, check_qr,
-    check_text, parse_brands,
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, Level, ListInput, QrKind, SignalCode,
+    check_qr, check_text, parse_brands,
 };
 use korin_core::filter::{DomainSet, MatchKind};
 
@@ -603,4 +603,87 @@ fn the_list_has_enough_shapes_and_only_made_up_names() {
     ] {
         assert!(classes.get(class).is_some_and(|n| *n >= 3), "{class}");
     }
+}
+
+// --- messages that ask to call a premium-rate number -------------------------------------------------
+
+fn code(text: &str, lists: &CheckLists) -> CheckReport {
+    let until = Instant::now() + Duration::from_secs(60);
+    check_qr(lists, text, until, &CheckLimits::default()).expect("a short code")
+}
+
+/// Made-up messages: `ordinary`, with orders, references, amounts, accounts and other telephones, and `scam`, which ask
+/// to call or to write to a premium-rate number.
+#[test]
+fn only_a_request_to_call_a_premium_number_is_a_signal() {
+    let lists = corpus_lists();
+    let rows = tsv("premium_calls.tsv", &["id", "class", "text"]);
+    let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    for row in &rows {
+        *classes.entry(row[1].as_str()).or_default() += 1;
+        let report = check(&row[2], &lists);
+        let says: Vec<&str> = report.signals.iter().map(|s| s.code.code()).collect();
+        let is_right = match row[1].as_str() {
+            "scam" => says == ["qr_premium_number"] && report.level == Level::Caution,
+            _ => says.is_empty() && report.level != Level::Caution,
+        };
+        if !is_right {
+            wrong.push(format!(
+                "{}\t{says:?} {:?}\t{}",
+                row[0], report.level, row[2]
+            ));
+        }
+        // The same text in a code says the same, of the code.
+        let code = code(&row[2], &lists);
+        let of_code = code.qr.as_ref().map(|qr| (qr.kind, &qr.signals));
+        assert_eq!(of_code, Some((QrKind::Text, &report.signals)), "{}", row[2]);
+        assert!(code.signals.is_empty(), "{}", row[2]);
+        assert_eq!(code.level, report.level, "{}", row[2]);
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(classes.len(), 2, "{classes:?}");
+    assert!(
+        classes["ordinary"] >= 40 && classes["scam"] >= 15,
+        "{classes:?}"
+    );
+    // Nor is there any in the other messages.
+    let others = legit().into_iter().map(|row| row[2].clone());
+    for text in others.chain(nested().into_iter().map(|row| row[2].clone())) {
+        assert!(check(&text, &lists).signals.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_code_that_asks_to_call_a_premium_number_has_the_signal() {
+    let lists = corpus_lists();
+    let said = |text: &str| {
+        let report = code(text, &lists);
+        let signals = report.qr.into_iter().flat_map(|qr| qr.signals);
+        let signals: Vec<_> = signals.map(|s| (s.code.code(), s.part)).collect();
+        (report.level, signals)
+    };
+    let one = |part: &str| {
+        let signal = ("qr_premium_number", part.to_string());
+        (Level::Caution, vec![signal])
+    };
+    let text = "Su multa: https://tienda.test/x y llame al 807 516 171";
+    assert_eq!(said(text), one("807516171"));
+    assert_eq!(said("Mira https://tienda.test/llama/806123456").1, []);
+    // What may be a password is not shown, and the signal is there.
+    for text in [
+        "Red WIFI:S:Casa;P:clave-llame al 807516171;;",
+        "Red WIFI:S:Casa;P:clave;; y llame al 807516171 o al 806516171",
+    ] {
+        assert_eq!(said(text), one(""), "{text:?}");
+        let json = code(text, &lists).to_json();
+        assert!(!json.contains("516171"), "{json}");
+    }
+    // What the person would send is no text of the code.
+    assert_eq!(said("SMSTO:600111222:llama al 806123456").1, []);
 }

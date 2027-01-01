@@ -274,8 +274,9 @@ pub enum ReplyError {
     #[error("duplicate permission")]
     DuplicatePermission,
     /// Fields of a file reply that disagree: `apk` facts without the `apk`
-    /// format or the reverse, or an unknown `launcher` without the issue
-    /// that says why (`launcher_unknown` or `manifest`).
+    /// format or the reverse, an unknown `launcher` without the issue that
+    /// says why (`launcher_unknown` or `manifest`), or a format told only by
+    /// its first bytes without `hash_only_format`.
     #[error("inconsistent reply")]
     Inconsistent,
 }
@@ -903,7 +904,9 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
 /// The fields of a file reply agree (Task 11 review I1 and m1): `apk` facts
 /// come with the `apk` format and only with it, and an unknown `launcher`
 /// comes with the issue that says why, so a reply that carries an unknown
-/// fact is never a complete result, even from a lying analyzer.
+/// fact is never a complete result, even from a lying analyzer. Nor is one
+/// whose format was told only by its first bytes (`scan::media`): it says
+/// `hash_only_format`.
 fn check_consistent(
     format: &str,
     apk: Option<&ReplyApk>,
@@ -915,6 +918,12 @@ fn check_consistent(
     let explained = issues.contains(FileIssue::LauncherUnknown.code())
         || issues.contains(FileIssue::Manifest.code());
     if apk.is_some_and(|a| a.launcher.is_none()) && !explained {
+        return Err(ReplyError::Inconsistent);
+    }
+    let media = FileFormat::ALL
+        .iter()
+        .any(|f| f.is_media() && f.code() == format);
+    if media && !issues.contains(FileIssue::HashOnlyFormat.code()) {
         return Err(ReplyError::Inconsistent);
     }
     Ok(())

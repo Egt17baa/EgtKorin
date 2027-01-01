@@ -17,6 +17,8 @@ STRINGS = ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "string
 DUMP = "/data/local/tmp/egtkorin-ui.xml"
 VPN_OK = "android:id/button1"
 ALLOW = "permission_allow_button"
+# The text of a notification in `dumpsys notification`: of one line or more, up to the next of its fields.
+TEXT = re.compile(r"android\.text=\w+ \(((?:(?!\n\s*android\.)[\s\S])*?)\)[ \t]*$", re.M)
 
 
 class DeviceError(Exception):
@@ -145,6 +147,10 @@ class Device:
     def tap_text(self, label, limit=60):
         self.tap(self.find(label, lambda nodes: next((n for n in nodes if n.says(label) and n.enabled), None), limit))
 
+    def allow_notifications(self):
+        """The app may post notifications, as a person who says yes: without that the filter's own one is not there."""
+        self.shell("pm grant %s android.permission.POST_NOTIFICATIONS" % self.package)
+
     def open_app(self):
         self.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
         self.shell("am start -W -n %s/io.github.egt17baa.egtkorin.MainActivity" % self.package)
@@ -189,7 +195,7 @@ class Device:
 
     def notifications(self):
         """The texts of the notifications that are up."""
-        return re.findall(r"android\.text=\w+ \((.*)\)\s*$", self.shell("dumpsys notification --noredact"), re.M)
+        return TEXT.findall(self.shell("dumpsys notification --noredact"))
 
     def filter_active(self, words):
         """The filter's own notification says it filters, its service is in the foreground and its tunnel is up."""
@@ -199,7 +205,7 @@ class Device:
     def filter_state(self):
         """What [filter_active] reads, in words, for the message of a red."""
         return "notifications %s, its service in the foreground: %s, tunnel: %s" % (
-            " ".join("«%s»" % t[:80] for t in self.notifications()[:8]) or "none",
+            " ".join("«%s»" % " ".join(t.split())[:120] for t in self.notifications()[:8]) or "none",
             "yes" if self.foreground("EgtKorinVpnService") else "no", "yes" if self.tunnel() else "no")
 
     def turn_filter_on(self, limit=120):

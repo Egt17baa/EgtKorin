@@ -886,7 +886,7 @@ La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
 | `long_host` | `caution` | una dirección muy larga |
 | `qr_wifi_open` | `caution` | QR: una red wifi abierta (Tarea 9) |
 | `qr_wifi_weak` | `caution` | QR: una red wifi con WEP (Tarea 9) |
-| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9) |
+| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9); un texto, también el de un QR, que pide llamar o escribir a uno (§ Informe, `signals`) |
 | `brand_named_elsewhere` | `caution` | el mensaje nombra una marca y el enlace no va a su web oficial (Tarea 10b) |
 | `brand_in_path` | `caution` | la ruta de un acortador o alojamiento es el nombre de una marca o se escribe como él (Tarea 10b) |
 | `asks_action` | `caution` | el mensaje pide una de cuatro cosas (tarjeta sanitaria, paquete, cuenta, dinero) y el enlace no va a la web oficial de una marca que nombra (Tarea 10b) |
@@ -1328,7 +1328,7 @@ turno tiene la misma cota, aparte): una comprobación que la persona dejó a med
 
 ```json
 {"version":1,"level":"danger","complete":false,"issues":[],"more":0,"qr":null,
- "items":[{"text":"https://login.phish.test/x","source":"link","level":"danger",
+ "signals":[],"items":[{"text":"https://login.phish.test/x","source":"link","level":"danger",
    "host":"login.phish.test","host_unicode":"login.phish.test","registrable":"phish.test",
    "signals":[{"code":"list_phishing","severity":"danger","part":"login.phish.test"}],
    "issues":["list_missing:malware"],"allowed_by_user":false,
@@ -1340,11 +1340,12 @@ Siempre estas claves, en este orden, y ninguna más:
 | Clave | Valor |
 |---|---|
 | `version` | `1` |
-| `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
+| `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento, del propio texto y del QR, y todos los problemas |
 | `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta, de la última red o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`). De ellos solo se busca el nombre en las listas de peligro, también el host de un enlace: si está en una, sale su tarjeta, salvo que otra del texto ya sea `danger` por ese mismo nombre, por uno del que es subdominio o por un subdominio suyo (con la de `phish.test` no sale la de `otra.phish.test`: el nivel es el mismo y `more` lo cuenta); si no está, no se dice nada más de él. Lo escrito dentro de un enlace que no está entre los 20 primeros de su texto, o de su valor en un código, no se mira |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
+| `signals` | las señales del propio texto, que no son de ningún elemento, con la forma de las de un elemento; `[]` si no hay ninguna, y siempre en un QR, que tiene las suyas en `qr`. Hoy solo `qr_premium_number`. A lo sumo 32 |
 | `items` | los elementos, en el orden del texto; tras ellos, y sin un orden fijo entre unos y otros, las otras lecturas que dicen algo, las direcciones escritas dentro de los enlaces y los nombres de una lista de peligro que pasan del límite, salvo los que dice `more` |
 | `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
 
@@ -1360,6 +1361,17 @@ Siempre estas claves, en este orden, y ninguna más:
   regla de la marca y no puede separarse de ella (revisión de la Tarea 22, C-1). La contraseña de un
   wifi nunca está en el informe. `version` sigue en `1` con esta clave obligatoria: el motor y la app se
   compilan juntos y la app no lee informes de otra compilación.
+- **`signals`** (`check::calls`): un `qr_premium_number` por cada número de tarificación adicional al que el texto pide
+  llamar o escribir, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
+  lleva (`+34806123456`). Con una, el nivel es como poco `caution`, también sin ningún elemento.
+  - **El número** tiene nueve cifras y empieza por 803, 806, 807 o 905, con `+34` o `0034` delante o sin él, y con
+    blancos, guiones, puntos o paréntesis entre sus cifras.
+  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Un pedido o una
+    cuenta con esas cifras puede dar un aviso de más, y que no haya aviso no quiere decir que llamar sea seguro.
+  - **Lo que hay junto al número** dice si es un teléfono o una referencia (un pedido, un expediente, una póliza).
+  - **En un QR** de clase `text` se busca igual en su contenido, y la señal va en `qr.signals`. Si `redacted` es `true`,
+    `part` va vacío. El texto de un SMS o de un correo que escribiría la persona no se mira.
+  - La clave es obligatoria y `version` sigue en `1`, como con `qr.redacted`.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
   problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);
@@ -1373,9 +1385,11 @@ Siempre estas claves, en este orden, y ninguna más:
   (arrastre 4), y su `clean` es `not_applicable`.
 - **Una dirección escrita dentro de un enlace** (`https://a.test/r?u=https%3A%2F%2Fb.test%2Fx`, en botones de
   compartir, entradas con cuenta, correos con seguimiento) tiene su propia tarjeta (`check::inside`).
-  - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`: lo que sigue a un `=`
-    (hasta el siguiente `&` o `#`), lo que sigue a una `/`, la consulta entera o el fragmento entero, si,
-    leyendo sus `%XX` hasta tres veces, empieza por `http://` o `https://`, o por `//` justo tras el `=`. `\`
+  - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`, en cualquier sitio: leyendo
+    sus `%XX` hasta tres veces, ahí empieza una dirección si dice `http://` o `https://`, también tras otras palabras
+    (`?text=Mira%20https%3A%2F%2Fb.test`), o `//` justo tras un `=`. Con una sola barra tras el esquema, o ninguna, lo
+    es si lleva un nombre con un sufijo de la lista (`/https:/b.test`). En la consulta, o tras un `=` o un `&`, acaba en
+    el siguiente `&` o `#`. `\`
     vale como `/`, y los tabuladores y los saltos no cuentan, como en un navegador; tampoco los espacios y los
     controles de delante, los que sean y como estén escritos (el `+` de una consulta es un espacio). U+00A0 y U+3000
     no son de ellos.
@@ -1394,7 +1408,15 @@ Siempre estas claves, en este orden, y ninguna más:
     tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
     `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto. Si la dirección lleva una `@`, los blancos
     de su final, el `+` entre ellos, no son del host, y se lee como sin ellos, también en un fragmento:
-    `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`.
+    `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`. Sin ninguna `@`, la dirección se lee
+    con ellos y también sin ellos, si no queda otro blanco dentro del host (los saltos y los tabuladores no cuentan) y lo
+    que queda es un sitio o no se puede leer: una lectura añade tarjetas o dudas, y no quita ninguna.
+    También se lee solo hasta el primer blanco, sin los signos del final de esa palabra, con la misma condición: en
+    `https://b.test👟.c.test! Mira` tiene su tarjeta el host de `b.test👟.c.test`. Un emoji pegado a un nombre no cuenta
+    si lo que forman no acaba en un sufijo de la lista (`https://b.test👟 Mira`).
+  - **Un salto de línea en un código.** Si el contenido de un QR es una sola dirección con un salto, lo que lleva dentro
+    se lee como un navegador, que quita el salto, y también solo hasta él, donde la acaban otros lectores. Cada lectura
+    tiene sus tarjetas; la parte de un nombre que sigue en la línea siguiente no tiene una con `nomatch`.
   - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
     un usuario ni una duda. Los dos sitios tienen su
     tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.
@@ -1411,15 +1433,19 @@ Siempre estas claves, en este orden, y ninguna más:
     entero, solo sale el cortado, con la duda. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado
     es el texto que sigue al enlace, por largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre
     ellas (`…b.test请访问www.c.test`, o un correo) sí son una duda: para un navegador son una sola.
-  - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
+  - **Cuántas.** De cada enlace se enseñan las cuatro más graves (primero las de peligro, luego las de precaución y luego
+    las que no se pudieron comprobar), en el orden del enlace, y el nivel del informe cuenta todas.
+  - El informe **nunca es más completo** por lo que hay dentro de un enlace. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
-  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno,
-    contadas también las del propio sitio del enlace; un host que nadie sabe leer pero que acaba como un nombre
+  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno
+    con sus dos barras tras un signo del enlace, o más de 32 de las demás, contadas también las del propio sitio del
+    enlace (de las que pasan se lee el principio, y solo tienen tarjeta si su host está en una lista de peligro); un host que nadie sabe leer pero que acaba como un nombre
     (`https://b!.test`, `https://b.test,x.c.test`), y si hay un nombre delante, solo si acaba en uno con punto
     (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
     que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un
-    navegador o como un texto; y un `%XX` que sigue en el host tras la tercera lectura. Uno que el estándar rechaza
+    navegador o como un texto; un `%XX` que sigue en el host tras la tercera lectura; y una dirección que solo aparece
+    leyendo los `%XX` más de tres veces, que no tiene tarjeta. Uno que el estándar rechaza
     por un signo que ningún host lleva no dice nada, ni uno cuya última etiqueta es un número en cifras ASCII: es una
     dirección o nada (`https://b.test+Mañana+12.09.2026`). Con otras cifras (`２０２６.１２.２５`) sí es una duda,
     aunque ningún navegador lo abra. Es una duda, en cambio, si lo que falla son sus letras y acaba como un
@@ -2978,7 +3004,8 @@ está en `issues`. Ninguna entrada lo hace entrar en pánico. Devuelve un `FileA
   (`ustar` en el byte 257), `ole2` (`D0CF11E0A1B11AE1`) u `other`, por sus primeros bytes; salvo
   `apk`, que gana a todos: un ZIP con manifiesto de primer nivel detrás de otros datos es un APK (el
   instalador encuentra el ZIP por su registro de fin), y `apk` viene con el formato `apk` y solo con
-  él (revisión de la Tarea 11, m1);
+  él (revisión de la Tarea 11, m1). `image`, `video`, `sound` y `font` solo los dice el análisis por páginas
+  (`scan::media`, una lista cerrada de firmas, cada una comprobada con el campo que la sigue);
 - `findings`: `{code, path}` con los códigos de «Códigos de hallazgos»; `path` es la ruta interna
   (`a.zip!/b/c`, sin el nombre del archivo) y `""` es el propio archivo [N5]. En el orden de las
   entradas y, dentro de una entrada, en el de la tabla; como mucho 1000 (`findings_cap`);
@@ -3210,9 +3237,10 @@ dirección (U+202A–U+202E, U+2066–U+2069), sobre **el nombre entero** hasta 
 ocupan como mucho las 4096 unidades UTF-16 que manda la app; auditoría F3, revisión I3). Un nombre más
 largo se mira en sus primeros 12 288 bytes y sus últimos 255 (donde están las extensiones) y el resultado lleva `unread`: no
 es completo. La doble extensión se busca en las dos últimas partes del nombre **quitando el relleno**
-de cada una (cualquier espacio Unicode, U+200B, U+FEFF, U+2060 y puntos sobrantes; CORE-P25):
-`factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. Lo mismo vale para los
-nombres de las entradas de un archivo comprimido.
+de cada una (cualquier espacio Unicode, los caracteres que no se dibujan o se ven en blanco y puntos sobrantes;
+CORE-P25): `factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. La extensión de documento se
+compara como se ve, también con letras de otra escritura que se parecen a las suyas; la ejecutable, como la lee el
+sistema. Lo mismo vale para los nombres de las entradas de un archivo comprimido.
 
 ## Salida de `korin scan`
 
@@ -3701,7 +3729,7 @@ compacto, con los campos en este orden:
 
 | Campo | Significado |
 |-------|-------------|
-| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `other`). |
+| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `image`, `video`, `sound`, `font`, `other`); los cuatro de medios no salen de `nativeAnalyzeFileFd`. |
 | `findings` | `{code, path}`: un código de «Códigos de hallazgos» y la ruta interna (`""`: el propio archivo). Como mucho 1000. |
 | `entries` | `{path, sha256}` de cada entrada leída entera, hash en hexadecimal en minúsculas. Como mucho 10 000. |
 | `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**: ni «oculta» ni «no oculta», y siempre con `launcher_unknown` o `manifest`) y `trackers`. Con el formato `apk` y solo con él. |
@@ -3759,9 +3787,10 @@ Una respuesta lleva como mucho unos 2 900 hashes distintos. Lo que aun así no c
    uno de `ISSUE_CODES` (los `probe_*` del gancho de prueba solo con `test-hooks`; `unknown issue
    code`) y sin repetidos (`duplicate issue`);
 6. y, por último, que los campos de una respuesta de archivo casen entre sí (`inconsistent reply`;
-   revisión de la Tarea 11, I1 y m1): `apk` no nulo con `format` `apk` y solo con él, y un `launcher`
-   nulo solo con `launcher_unknown` o `manifest` en `issues`. Así un dato desconocido nunca llega en
-   una respuesta completa, aunque el analizador mienta.
+   revisión de la Tarea 11, I1 y m1): `apk` no nulo con `format` `apk` y solo con él, un `launcher`
+   nulo solo con `launcher_unknown` o `manifest` en `issues`, y los formatos `image`, `video`, `sound`
+   y `font`, que solo se conocen por los primeros bytes, solo con `hash_only_format`. Así un dato
+   desconocido nunca llega en una respuesta completa, aunque el analizador mienta.
 
 Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en las firmas de la app es
 cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6); en una respuesta de archivo, que cada

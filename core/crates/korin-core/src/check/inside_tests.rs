@@ -81,12 +81,62 @@ fn an_address_may_be_in_each_place_of_a_link() {
             "https://a.test/https://b.test/https://c.test",
             vec!["b.test", "c.test"],
         ),
-        // No address: a name, another scheme, one slash, a text with an address after a word.
+        // After a word, after a `&`, and where the sign before it is escaped.
+        (
+            "https://a.test/r?t=Mira%20https%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?t=Mira+https%253A%252F%252Fb.test+hoy",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?t=url%3Ahttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?x&https%3A%2F%2Fb.test&y=1",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r%3Fu%3Dhttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        ("https://a.test/r%2Fhttp%3A%2F%2Fb.test%2Fx", vec!["b.test"]),
+        (
+            "https://a.test/#/r%3Fu%3D%68ttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        // It ends at the next `&` of a query, or of a fragment like one.
+        (
+            "https://a.test/r?x&https%3A%2F%2Fb.test&y.c.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r#x&https%3A%2F%2Fb.test&y.c.test",
+            vec!["b.test"],
+        ),
+        // The address inside an address.
+        (
+            "https://a.test/r?u=https%3A%2F%2Fb.test%2F%3Fv%3Dhttps%253A%252F%252Fc.test",
+            vec!["b.test", "c.test"],
+        ),
+        // One slash or none, if a name under a known suffix is there.
+        ("https://a.test/https:/b.test", vec!["b.test"]),
+        ("https://a.test/r?u=http:b.test/x", vec!["b.test"]),
+        (
+            "https://a.test/r?t=Mira%20https%3A%5Cb.test%20hoy",
+            vec!["b.test"],
+        ),
+        ("https://a.test/r?u=http:b.zzz", vec![]),
+        ("https://a.test/r?u=http:b!.test", vec![]),
+        ("https://a.test/r?t=http%3A1.2.3.4", vec![]),
+        ("https://a.test/r?t=http%3A%20b.test", vec![]),
+        ("https://a.test/r?t=https:/", vec![]),
+        // No address: a name, and another scheme.
         ("https://a.test/r?u=b.test", vec![]),
         ("https://a.test/r?u=ftp://b.test", vec![]),
-        ("https://a.test/https:/b.test", vec![]),
         ("https://a.test//b.test", vec![]),
-        ("https://a.test/r?t=Mira%20https%3A%2F%2Fb.test", vec![]),
         ("https://a.test/r?u=https://", vec![]),
         ("https://a.test/r?u=https", vec![]),
         ("https://a.test", vec![]),
@@ -111,7 +161,52 @@ fn an_address_is_read_up_to_three_times() {
         "https://a.test/r?u={}",
         escaped("https://b.test/x", MAX_READ + 1)
     );
-    assert_eq!(hosts(&link), (vec![], false));
+    assert_eq!(hosts(&link), (vec![], true));
+}
+
+/// An address that is escaped more times is not read, and is a doubt wherever it is. Nothing else is one.
+#[test]
+fn an_address_that_is_escaped_more_times_is_a_doubt() {
+    let again = |text: &str, times: usize| {
+        (0..times).fold(text.to_string(), |text, _| text.replace('%', "%25"))
+    };
+    let lists = lists(&[], MatchKind::Exact);
+    for (value, is_address) in [
+        ("https%3A%2F%2Fb.test", true),
+        ("http%3A%5C%5Cb.test%2Fx", true),
+        ("%68ttps%3A%2F%2Fb.test", true),
+        ("%20%0Ahttps%3A%2F%2Fb.test", true),
+        ("Mira%20https%3A%2F%2Fb.test", true),
+        ("https%3A%2Fb.test", true),
+        ("https%3Ab.zzz", false),
+        ("https%3A%2F%2F", false),
+        ("https", false),
+        ("b.test%2Fhttps", false),
+        ("ftp%3A%2F%2Fb.test", false),
+        ("100%25%20de%20descuento", false),
+        ("%2Fb.test", false),
+    ] {
+        for times in [MAX_READ, MAX_READ + 1, 12, 400] {
+            for place in ["r?u=", "r?x=1&", "r#", "", "r%2F"] {
+                let link = format!("https://a.test/{place}{}", again(value, times));
+                assert_eq!(hosts(&link), (vec![], is_address), "{link:?}");
+                let report = qr(&lists, &link);
+                assert_eq!(report.items.len(), 1, "{link:?}");
+                // A long run of digits is a doubt for another reason.
+                let is_long = times > 100 && !report.complete();
+                assert!(is_long || report.complete() != is_address, "{link:?}");
+            }
+        }
+    }
+    // The name after one slash may be what is escaped more times.
+    let name = again("https%3Atienda%40b.test", 2).replace("%252540", "%25252540");
+    assert_eq!(hosts(&format!("https://a.test/r?u={name}")), (vec![], true));
+    // Two slashes are an address right after a `=`, and only there.
+    let slashes = again("%2F%2Fb.test", 5);
+    assert!(hosts(&format!("https://a.test/r?u={slashes}")).1);
+    assert!(!hosts(&format!("https://a.test/r?{slashes}")).1);
+    let blanks = again("%20%2F%2Fb.test", 5);
+    assert!(hosts(&format!("https://a.test/r?u={blanks}")).1);
 }
 
 /// Who writes the link chooses what each reader sees: what is not the same for all is a doubt, and
@@ -230,7 +325,7 @@ fn a_sign_after_a_name_is_another_name_or_the_text_around_it() {
         ("https://b.test%0AMira", vec!["b.test"], false),
         (
             "https://b.test%0A%0Ahttps:%2F%2Fc.test",
-            vec!["b.test"],
+            vec!["b.test", "c.test"],
             false,
         ),
         (
@@ -540,7 +635,7 @@ fn a_long_name_after_a_sign_is_a_doubt_and_a_long_text_is_not() {
     }
 }
 
-/// `%+1` is no escape.
+/// `%+1` is no escape. An address with its own scheme is found after any sign.
 #[test]
 fn the_blanks_before_an_address_do_not_hide_it() {
     for (blank, is_blank) in [
@@ -556,8 +651,14 @@ fn the_blanks_before_an_address_do_not_hide_it() {
         ("x", false),
     ] {
         for times in [1, 200] {
-            let link = format!("https://a.test/r?u={}https://b.test", blank.repeat(times));
+            let link = format!("https://a.test/r?u={}//b.test", blank.repeat(times));
             assert_eq!(hosts(&link).0.len(), usize::from(is_blank), "{link:?}");
+            let link = link.replace("//b.test", "https://b.test");
+            assert_eq!(
+                hosts(&link),
+                (vec!["b.test".to_string()], false),
+                "{link:?}"
+            );
         }
     }
 }
@@ -758,8 +859,7 @@ fn links_with(value: &str, places: &[&str]) -> Vec<String> {
     links.collect()
 }
 
-/// A `+` at the end of an address with a user is a blank, and a browser drops it: the host before it is the one that
-/// opens.
+/// A `+` at the end of an address is a blank, and a browser drops it: the host before it is the one that opens.
 #[test]
 fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
     let lists = lists(&["phish.test"], MatchKind::Suffix);
@@ -831,9 +931,26 @@ fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
             }
         }
     }
+    // Two names with no blank between them are one for a browser.
+    for (value, host) in [
+        ("x.c.test%0Awww.d.test+", "x.c.testwww.d.test"),
+        (
+            "x.c.test%F0%9F%91%9Fwww.d.test+",
+            "x.c.xn--testwww-zy94f.d.test",
+        ),
+    ] {
+        for link in links_with(value, &["r?u=", "#u="]) {
+            for report in report_of(&link) {
+                let mut items = report.items.iter();
+                let has_card = items.any(|item| item.host.as_deref() == Some(host));
+                assert!(has_card && !report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
     // A name with a `+` in it is a doubt, and has no card.
     for (value, of_text) in [
         ("b.test+@c%2Bx.{}+", Some("https://b.test")),
+        ("x.c.test%0Ay%2Bz.{}+", Some("https://x.c.test")),
         // Its `@` is there one time later.
         ("b.test%2540c%2Bx.{}+", None),
     ] {
@@ -852,7 +969,7 @@ fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
     }
 }
 
-/// With a blank at its end a value with a user says the same as without it.
+/// With a blank at its end a value says the same as without it, if its host has no other one.
 #[test]
 fn a_blank_at_the_end_of_an_address_changes_nothing() {
     let lists = lists(&["phish.test"], MatchKind::Suffix);
@@ -869,6 +986,7 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
     };
     let users = ["b.test+@", "b.test%20ana%40", "b.test%2B@", "b.test,ana@"];
     let others = ["b.test%2540", "b.test%2F@", "1.2.3.5+@", "b.test%0A@"];
+    let glued = ["", "b.test%0A", "b.test%F0%9F%91%9F", "b.test,"];
     let hosts = [
         "c.test",
         "c.test.",
@@ -880,8 +998,12 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
         "tienda",
         "c.nuevo",
     ];
-    let before = users.iter().chain(&others);
-    for value in before.flat_map(|before| hosts.map(|host| format!("{before}{host}"))) {
+    // What is left is no site for these two, and with no `@` the blank stays: `a_blank_after_what_is_no_site_stays`.
+    let is_no_site = |host: &str| matches!(host, "tienda" | "c.nuevo");
+    let before = users.iter().chain(&others).chain(&glued);
+    let values = before.flat_map(|before| hosts.map(|host| (before, host)));
+    let values = values.filter(|(before, host)| !(glued.contains(before) && is_no_site(host)));
+    for value in values.map(|(before, host)| format!("{before}{host}")) {
         // An escape at the end is read one time more, as the one of a space.
         for (end, same) in [("+", ""), ("+++", ""), ("%20+", "%20"), ("%2B", "%20")] {
             let places = ["r?u=", "#u=", ""];
@@ -897,10 +1019,155 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
     }
 }
 
-/// These are the words of a text, and a `+` at their end gives no doubt. The last three are two names with no blank
-/// between them, which a browser reads as one: with no `@` before it, that `+` hides it.
+/// With no `@`, a blank stays at the end if what is before it is no site: a name with no dot, or under a suffix that the
+/// list has not. Nobody opens one there.
 #[test]
-fn a_blank_at_the_end_of_a_text_with_no_user_is_no_doubt() {
+fn a_blank_after_what_is_no_site_stays() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let reports = |value: &str| {
+        let links =
+            ["r?u=", "#u=", ""].map(|at| format!("https://a.test/{at}https%3A%2F%2F{value}"));
+        links.map(|link| [pasted(&lists, &link), qr(&lists, &link)])
+    };
+    // The name under a suffix that the list has not is told, and the report is not complete.
+    for (value, names) in [
+        (
+            "corto.testf.g.c.test%25C2%25A1%2B",
+            [
+                "https://corto.testf.g.c.xn--test-3ea",
+                "https://corto.testf.g.c.test",
+            ],
+        ),
+        (
+            "S.L.%25C2%25A1%0D%0A%0A",
+            ["https://s.l.xn--7a", "https://s.l"],
+        ),
+        (
+            "www.b.test%25F0%259F%2591%259F%20%23S.L.%252F",
+            ["https://www.b.xn--test-el63c", "https://www.b.test"],
+        ),
+    ] {
+        for report in reports(value).iter().flatten() {
+            let expected = names.map(|name| (name, Level::NoMatch, vec![]));
+            assert_eq!(cards(report), expected, "{value:?}");
+            assert!(!report.complete(), "{value:?}: {report:#?}");
+        }
+    }
+    // A name with no dot has no card, with an `@` in another reading and with none.
+    let of_user = ("https://x.c.test", Level::Caution, vec!["userinfo"]);
+    let of_b = ("https://b.test", Level::NoMatch, vec![]);
+    let of_new = ("https://c.nuevo", Level::NoMatch, vec![]);
+    for (value, expected) in [
+        ("tienda%2B%252F%2B@x.c.test", Some(of_user)),
+        ("tienda%3A8443%20%20%2F%2F%26%40c.test", None),
+        ("tienda+", None),
+        ("tienda%3A8443+", None),
+        ("c.nuevo+", Some(of_new)),
+        ("b.test%0Atienda+", Some(of_b.clone())),
+        ("b.test%0Ac.nuevo+", Some(of_b)),
+    ] {
+        for report in reports(value).iter().flatten() {
+            assert_eq!(cards(report), Vec::from_iter(expected.clone()), "{value:?}");
+            assert!(report.complete(), "{value:?}: {report:#?}");
+        }
+    }
+}
+
+/// The address is read also up to its first blank, as a page that makes links of a text does, and a sign after a name
+/// with an emoji is no part of it.
+#[test]
+fn an_address_is_read_up_to_its_first_blank() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    for (value, host) in [
+        ("x.c.test%F0%9F%91%9F.{}%20Mira", "x.c.xn--test-el63c.{}"),
+        ("x.c.test%F0%9F%91%9F.{}+Mira+esto", "x.c.xn--test-el63c.{}"),
+        ("%E2%98%83.{}%21%20Mira", "xn--n3h.{}"),
+        ("%E2%98%83.{}%22%29%20Mira", "xn--n3h.{}"),
+        ("%E2%98%83.{}%21", "xn--n3h.{}"),
+    ] {
+        for (name, level) in [("d.test", Level::NoMatch), ("phish.test", Level::Danger)] {
+            let host = host.replace("{}", name);
+            for link in links_with(&value.replace("{}", name), &["r?u="]) {
+                for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                    let own = report.items.iter().skip(1);
+                    let own = own.filter(|item| item.host.as_ref() == Some(&host));
+                    let levels: Vec<Level> = own.map(|item| item.level).collect();
+                    assert_eq!(levels, [level], "{link:?}: {report:#?}");
+                }
+            }
+        }
+    }
+    // An emoji glued to a whole name makes no other one, if what they make is under no suffix.
+    for value in [
+        "b.test%F0%9F%91%9F%20Mira",
+        "b.test%F0%9F%91%9F%21%20Mira",
+        "b.test%20Mira%F0%9F%91%9F.Ya",
+        "b.test%21%20Mira",
+        "b.test%20%40tienda",
+    ] {
+        for link in links_with(value, &["r?u="]) {
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                assert_eq!(cards(&report), [("https://b.test", Level::NoMatch, vec![])]);
+                assert!(report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
+}
+
+/// A reader of a code may end the link at a line break, and another one may go on: both addresses inside it are told.
+#[test]
+fn a_break_after_a_code_hides_no_address_inside() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let link = |host: &str| format!("https://a.test/r?u=https%3A%2F%2F{host}");
+    for head in ["URL:", "", "SMSTO:600111222:"] {
+        for (host, level) in [
+            ("b.test", Level::NoMatch),
+            ("93.184.216.34", Level::Caution),
+            ("phish.test", Level::Danger),
+        ] {
+            let report = qr(&lists, &format!("{head}{}\nGracias", link(host)));
+            let mut own = report
+                .items
+                .iter()
+                .filter(|item| item.host.as_deref() == Some(host));
+            assert!(
+                own.any(|item| item.level == level),
+                "{head:?} {host:?}: {report:#?}"
+            );
+        }
+        // A piece of a name has no card, nor has the name if it goes on in the next line.
+        for (first, next, piece) in [("b.te", "st", "b.te"), ("b.test", ".c.test", "b.test")] {
+            let report = qr(&lists, &format!("{head}{}\n{next}", link(first)));
+            let mut hosts = report.items.iter().map(|item| item.host.as_deref());
+            assert!(
+                !hosts.any(|host| host == Some(piece)),
+                "{head:?}: {report:#?}"
+            );
+        }
+    }
+}
+
+/// Reading an address also without the blanks at its end takes nothing away: a listed name under a suffix that the list
+/// has not keeps its card.
+#[test]
+fn a_blank_at_the_end_hides_no_listed_name() {
+    let lists = lists(&["phish.nuevo"], MatchKind::Suffix);
+    for value in ["phish.nuevo%0Ac.test+", "x.phish.nuevo%F0%9F%91%9Fc.test+"] {
+        for link in links_with(value, &["r?u=", "#u=", ""]) {
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                let of_list = |card: &(&str, Level, Vec<&str>)| card.2.contains(&"list_phishing");
+                assert!(cards(&report).iter().any(of_list), "{link:?}: {report:#?}");
+                assert_eq!(report.level, Level::Danger, "{link:?}");
+                assert!(!report.complete(), "{link:?}");
+            }
+        }
+    }
+}
+
+/// A host with a blank in it is opened by nobody: these are the words of a text, and a `+` at their end gives no
+/// doubt.
+#[test]
+fn a_blank_in_the_middle_of_a_host_is_of_the_text() {
     let clean = lists(&[], MatchKind::Exact);
     for value in [
         "b.test+",
@@ -912,9 +1179,6 @@ fn a_blank_at_the_end_of_a_text_with_no_user_is_no_doubt() {
         "b.test+Tel.+600.111.222+",
         "b.test+desde+12.50+",
         "b.test+hasta+el+12.09.2026+",
-        "b.test%0Awww.d.test+",
-        "b.test%F0%9F%91%9Fwww.d.test+",
-        "b.test%0Ay%2Bz.d.test+",
     ] {
         for link in links_with(value, &["r?u=", "#u=", ""]) {
             for report in [pasted(&clean, &link), qr(&clean, &link)] {
@@ -1084,6 +1348,174 @@ fn more_than_four_addresses_are_a_doubt() {
     assert!(!pasted(&clean, &own(MAX_VALUES + 1)).complete());
 }
 
+/// The worst ones are shown, and the level counts all of them.
+#[test]
+fn the_worst_four_addresses_are_shown_and_all_count() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let pairs = |value: &dyn Fn(usize) -> String, count: usize| {
+        let all = (0..count).map(|n| format!("a{n}={}&", value(n)));
+        all.collect::<String>()
+    };
+    let words = (0..4).map(|n| format!("%20https%3A%2F%2Fb{n}.test"));
+    let before = [
+        format!("t=Mira{}&", words.collect::<String>()),
+        pairs(
+            &|n| format!("https%3A%2F%2Fb{n}.test%F0%9F%91%9F.c{n}.test%21%20hola"),
+            2,
+        ),
+        pairs(
+            &|n| format!("https%3A%2F%2Fb{n}.test%F0%9F%91%9F.c{n}.test+"),
+            2,
+        ),
+        pairs(&|n| format!("https%3A%2F%2Fb{n}.test"), 4),
+        pairs(&|n| format!("https%3A%2F%2Fb{n}.test"), 7),
+    ];
+    for (last, card) in [
+        ("phish.test", ("https://phish.test", Level::Danger)),
+        ("1.2.3.4", ("https://1.2.3.4", Level::Caution)),
+    ] {
+        for before in &before {
+            let link = format!("https://a.test/r?{before}u=https%3A%2F%2F{last}%2Fx");
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                let shown = cards(&report);
+                let last = shown.last().map(|(text, level, _)| (*text, *level));
+                assert_eq!((last, shown.len()), (Some(card), 4), "{link:?}");
+                assert_eq!(report.level, card.1, "{link:?}");
+                assert_eq!(report.issues, [IssueCode::Unparsable], "{link:?}");
+            }
+        }
+    }
+    // Five of them, and the one that is not shown is a warning too.
+    let five = pairs(&|n| format!("https%3A%2F%2Fx{n}.phish.test"), 5);
+    for report in [
+        pasted(&lists, &format!("https://a.test/r?{five}")),
+        qr(&lists, &format!("https://a.test/r?{five}")),
+    ] {
+        let shown: Vec<_> = cards(&report).iter().map(|card| card.0).collect();
+        let first = (0..4).map(|n| format!("https://x{n}.phish.test"));
+        assert_eq!(shown, first.collect::<Vec<_>>());
+        assert_eq!(report.level, Level::Danger);
+        assert_eq!(report.issues, [IssueCode::Unparsable]);
+    }
+}
+
+/// However many addresses are in a link, a listed one is said wherever it is.
+#[test]
+fn many_addresses_hide_no_listed_one() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let signs = |host: &str| format!("&u=https%3A%2F%2F{host}%2Fx");
+    let words = |host: &str| format!("%20https%3A%2F%2F{host}%2Fx");
+    let places: [&dyn Fn(&str) -> String; 2] = [&signs, &words];
+    for count in [0, 3, 4, 5, 31, 32, 33, 64, 65, 200] {
+        for many in places {
+            for same in [false, true] {
+                let other = |n: usize| {
+                    many(&if same {
+                        "b.es".into()
+                    } else {
+                        format!("b{n}.es")
+                    })
+                };
+                for listed in places {
+                    let listed = listed("phish.test");
+                    for before in [count, count / 2, 0] {
+                        let first: String = (0..before).map(other).collect();
+                        let last: String = (before..count).map(other).collect();
+                        let link = format!("https://a.test/r?t=Mira{first}{listed}{last}");
+                        if link.len() > CheckLimits::default().link_bytes {
+                            continue;
+                        }
+                        for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                            assert_eq!(report.level, Level::Danger, "{link:?}");
+                            let mut cards = report.items.iter();
+                            let is_said = cards.any(|card| card.text == "https://phish.test");
+                            assert!(is_said, "{link:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The ones in a text take no place from the ones after a sign of the link, which are read whole.
+#[test]
+fn addresses_in_a_text_take_no_place_from_the_others() {
+    let clean = lists(&[], MatchKind::Exact);
+    for word in ["%20https%3A%2F%2Fa.test", "&t=https%3A%2Fa.test"] {
+        let words = word.repeat(MAX_VALUES);
+        let signs = "&u=https%3A%2F%2Fa.test".repeat(MAX_VALUES - 1);
+        let link = format!("https://a.test/r?t=Mira{words}{signs}&u=https%3A%2F%2F1.2.3.4%2Fx");
+        for report in [pasted(&clean, &link), qr(&clean, &link)] {
+            assert_eq!(report.level, Level::Caution);
+            assert!(report.complete());
+        }
+    }
+}
+
+/// Of the ones after the first 32 only the start is read, and a host that ends there is no piece of another one.
+#[test]
+fn the_start_of_a_late_address_accuses_no_other_site() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let many = "u=%2F%2Fb.test&".repeat(MAX_VALUES);
+    let start = "https://ana:";
+    // The cut is right after `end` and a value of `START_BYTES` bytes.
+    let cut_after = |end: &str, rest: &str| {
+        let pad = "x".repeat(START_BYTES - start.len() - end.len());
+        format!("{start}{pad}{end}{rest}")
+    };
+    let late = |link: &str, after: After| -> Vec<String> {
+        let (limits, mut clock) = (CheckLimits::default(), Clock::endless());
+        let found = inside(link, after, 0, lists.psl(), &limits, &mut clock);
+        let late = found.map(|found| found.late).unwrap_or_default();
+        let hosts = late.into_iter().filter_map(|url| url.host);
+        hosts.map(|host| host.ascii).collect()
+    };
+    for (value, is_said) in [
+        (cut_after("@phish.test", ".tienda.example/"), false),
+        (cut_after("@phish.test", "%2Etienda.example/"), false),
+        (cut_after("@phish.test.", "tienda.example/"), false),
+        (cut_after("@phish.test:", "80@b.example/"), false),
+        (cut_after("@phish.test/", "x"), true),
+        (cut_after("@phish.test%2F", "x"), true),
+        (cut_after("@phish.test", ""), true),
+        (format!("https://phish.test{}", "%20hola".repeat(50)), true),
+    ] {
+        let link = format!("https://a.test/r?{many}v={value}");
+        let late = late(&link, After::default());
+        assert_eq!(late.contains(&"phish.test".into()), is_said, "{link:?}");
+    }
+    for (rest, level) in [
+        ("/x", Level::Danger),
+        (".tienda.example/", Level::Unchecked),
+    ] {
+        let link = format!(
+            "https://a.test/r?{many}v={}",
+            cut_after("@phish.test", rest)
+        );
+        let link = if rest == "/x" {
+            link.replace("xx@", "@")
+        } else {
+            link
+        };
+        for report in [pasted(&lists, &link), qr(&lists, &link)] {
+            assert_eq!(report.level, level, "{link:?}");
+            assert!(!report.complete(), "{link:?}");
+        }
+    }
+    // With the text after the link.
+    let link = format!("https://a.test/r?{many}v=https%3A%2F%2Fc.test");
+    let after = After {
+        glued: "中.phish.test",
+        ..After::default()
+    };
+    assert!(
+        late(&link, after)
+            .iter()
+            .any(|host| host.ends_with(".phish.test"))
+    );
+}
+
 /// A break inside the address of a code is not there for who opens it, and in a message it ends the
 /// link.
 #[test]
@@ -1191,28 +1623,69 @@ fn a_card_inside_makes_nothing_complete() {
     assert_eq!((unread.level, unread.items.len()), (Level::Unchecked, 1));
 }
 
+/// What may be written without end in a link.
+const PIECES: [&str; 39] = [
+    "/",
+    "=",
+    "=%",
+    "/https://",
+    "=https%3A%2F%2F",
+    "=%2568",
+    "=//b.test/",
+    "=//b.es&",
+    "/https://b.es",
+    "/%2F%2F",
+    "h",
+    "h%",
+    "https://%",
+    "%68",
+    "%2568",
+    "%",
+    "%25",
+    "%2525252525",
+    "https:",
+    "https:%2F",
+    "https:%",
+    "=//a@%2%",
+    "https%3A%2F%2Fa.test%20",
+    "https%3A%2F%2Fb.es%20",
+    "+",
+    "%20",
+    "%2B",
+    "+%2B",
+    "%0A",
+    "%09",
+    "%00",
+    "%2520",
+    "%252B",
+    "%25252B",
+    "%252520",
+    "%2525252520",
+    "=%20",
+    "=http:%20",
+    "%E2%80%8B",
+];
+
+/// A message with 16 links full of `piece`, each with this after it.
+fn full_of(piece: &str, after: &str) -> String {
+    let all = piece.repeat((4_000 - after.len()) / piece.len());
+    let links = (10..26).map(|n| format!("https://a.test/{n}?u={all}{after} "));
+    links.collect()
+}
+
+/// The bar is wide, for a busy machine with no optimisation. The one that counts is in
+/// `message_of_64_kib_with_real_brands_runs_under_200_ms`.
 #[test]
 fn a_link_full_of_addresses_takes_little_work() {
     let clean = lists(&[], MatchKind::Exact);
-    for piece in [
-        "/",
-        "=",
-        "=%",
-        "/https://",
-        "=https%3A%2F%2F",
-        "=%2568",
-        "=//b.test/",
-        "/%2F%2F",
-    ] {
-        let link = format!("https://a.test/{}", piece.repeat(4_000 / piece.len()));
-        let text = format!("{link} ").repeat(15);
-        let start = std::time::Instant::now();
-        let _ = pasted(&clean, &text);
-        assert!(
-            start.elapsed().as_secs() < 20,
-            "{piece:?}: {:?}",
-            start.elapsed()
-        );
+    for piece in PIECES {
+        for after in ["", "中hola"] {
+            let text = full_of(piece, after);
+            let start = std::time::Instant::now();
+            let _ = pasted(&clean, &text);
+            let took = start.elapsed();
+            assert!(took.as_secs() < 20, "{piece:?} {after:?}: {took:?}");
+        }
     }
 }
 

@@ -300,20 +300,26 @@ impl LinkEnd {
             let end = rest.find(is_end).unwrap_or(rest.len());
             after.glued = rest.get(..end).unwrap_or_default();
         } else if rest.starts_with(is_break) {
-            let line = cut(rest.trim_start_matches(is_break), LINE_START_BYTES);
-            let line = decoded_host(line.split(is_end).next().unwrap_or_default());
-            let line = line.trim_start_matches(is_ignored);
-            let name = line.trim_start_matches(|c| is_dot(c) || c == '-');
-            after.next_line = if name.is_empty() {
-                // A hyphen alone starts a point of a list.
-                NextLine::Nothing
-            } else if name.len() < line.len() {
-                NextLine::GoesOn
-            } else {
-                NextLine::Other
-            };
+            after.next_line = next_line(rest);
         }
         after
+    }
+}
+
+/// What the line after the break that starts `rest` says of a name before it.
+fn next_line(rest: &str) -> NextLine {
+    let line = cut(rest.trim_start_matches(is_break), LINE_START_BYTES);
+    let is_end = |c: char| c.is_whitespace() || is_separator(c);
+    let line = decoded_host(line.split(is_end).next().unwrap_or_default());
+    let line = line.trim_start_matches(is_ignored);
+    let name = line.trim_start_matches(|c| is_dot(c) || c == '-');
+    if name.is_empty() {
+        // A hyphen alone starts a point of a list.
+        NextLine::Nothing
+    } else if name.len() < line.len() {
+        NextLine::GoesOn
+    } else {
+        NextLine::Other
     }
 }
 
@@ -777,6 +783,7 @@ impl Scan {
     /// Looks for the addresses written inside the links among the items, or, with `address`, inside
     /// `text`, which is one address: its tabs and line breaks are not there for who opens it. In the other
     /// texts an address that the end of a link cuts is read on, wherever the link is written.
+    /// A reader of the one address may end it at its first break, so it is read up to there too.
     pub(crate) fn look_inside(
         &mut self,
         text: &str,
@@ -788,9 +795,20 @@ impl Scan {
         let joined = address.then(|| Joined::new(text.trim()).text);
         let joined = joined.filter(|text| web_scheme(text).is_some());
         self.inside = match joined {
-            Some(link) => inside(&link, After::default(), 0, psl, limits, clock)
-                .into_iter()
-                .collect(),
+            Some(link) => {
+                let whole = inside(&link, After::default(), 0, psl, limits, clock);
+                // A reader of a code may end the address at the first break.
+                let text = text.trim();
+                let line = text.find(is_break).and_then(|at| {
+                    let (line, rest) = text.split_at_checked(at)?;
+                    let after = After {
+                        glued: "",
+                        next_line: next_line(rest),
+                    };
+                    inside(line, after, 0, psl, limits, clock)
+                });
+                whole.into_iter().chain(line).collect()
+            }
             None => {
                 let mut out = Vec::new();
                 let links = self.extracted.items.iter().enumerate();

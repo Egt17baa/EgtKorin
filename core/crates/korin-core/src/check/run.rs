@@ -10,6 +10,7 @@
 //! - **QR** ([`check_qr`]): [`classify_qr`] says what the content is; its fields, signals and
 //!   issues go to the report, and each of its [`QrSummary::values`](super::QrSummary) is read alone:
 //!   as a text, or as one address.
+//!   A code that is only a text and asks to call a premium-rate number (`check::calls`) has that signal too.
 //! - **Each item.** A link goes through [`parse_url`]; a bare domain or an e-mail domain through
 //!   [`parse_host`] and is analyzed with no scheme of its own (never as an `http://` link, which
 //!   would always raise [`SignalCode::Http`](super::SignalCode::Http)). One that does not parse is
@@ -48,7 +49,7 @@
 //! - **Inside a link.** An address written in the path, the query or the fragment of a link
 //!   (`check::inside`) has its own card after those of the text, with its scheme and its host and every signal
 //!   but the one of `http`; or it is a doubt. It is looked at once everything else has been said, and takes
-//!   no doubt away.
+//!   no doubt away. Of each link the four worst ones are shown, and the level counts all of them.
 //! - **Deadline.** It is looked at while the text is searched and judged, in the context of the message, before
 //!   each item and each other reading, and at the end. Once it has passed, the search stops, every item left is
 //!   reported unchecked with [`IssueCode::TimeLimit`], and the report gets
@@ -59,7 +60,7 @@
 //!   character boundary; at most [`CheckLimits::signals_per_item`] signals per item, the «Danger»
 //!   ones first. The level is decided before any cut.
 //! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
-//!   level of every item's signals, the QR's signals and every issue (the report's and the
+//!   level of every item's signals, the text's own ones, the QR's signals and every issue (the report's and the
 //!   items'). [`CheckReport::complete`] is «every address is written plainly»
 //!   (`check::gate`), «no listed name is in view that no card names» (`check::net`) and «no doubt was ever noted» (`check::doubts`): more items
 //!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
@@ -76,6 +77,7 @@ use std::time::Instant;
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
+use super::calls::premium_calls;
 use super::clean::{CleanOutcome, clean_url};
 use super::clock::Clock;
 use super::doubts::Doubts;
@@ -88,7 +90,7 @@ use super::gate::{Complete, Gate};
 use super::inside::Inside;
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
-use super::message::{MessageContext, context_of, message_analyzers};
+use super::message::{MessageContext, context_of, mask, message_analyzers};
 use super::net::{Lists, Net, Texts};
 use super::qr::{Hidden, QrError, QrKind, classify_with};
 use super::signals::{
@@ -126,6 +128,9 @@ pub struct CheckReport {
     pub more: usize,
     /// The QR code's content, for [`check_qr`] only.
     pub qr: Option<QrReport>,
+    /// The signals of the text itself, not of an item, for [`check_text`] only: a premium-rate number that it asks to
+    /// call (`check::calls`). At most [`CheckLimits::signals_per_item`].
+    pub signals: Vec<Signal>,
     /// The items, in text order; then the other readings that say something, and the addresses written
     /// inside the links.
     pub items: Vec<ItemReport>,
@@ -192,7 +197,7 @@ pub fn check_text(
             Vec::new(),
             &[],
             0,
-            None,
+            Own::default(),
             read,
             Doubts::default(),
             lists.notes(),
@@ -208,6 +213,13 @@ pub fn check_text(
     };
     scan.look_inside(text, false, lists.psl(), limits, &mut clock);
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
+    // Past the deadline the report is not complete, and nothing more is read.
+    let signals = if clock.is_late() {
+        Vec::new()
+    } else {
+        premium_calls(&mask(text, &scan.spans), limits.signals_per_item)
+    };
+    let own = Own { signals, qr: None };
     let received = Received {
         texts: Texts {
             read: vec![text],
@@ -218,7 +230,7 @@ pub fn check_text(
         declared: Vec::new(),
         linked: Vec::new(),
     };
-    run(lists, received, scan, clock, limits, msg.as_ref(), None)
+    run(lists, received, scan, clock, limits, msg.as_ref(), own)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -244,10 +256,23 @@ pub fn check_qr(
     for issue in summary.issues {
         scan.doubts.note(issue);
     }
+    let mut signals = summary.signals;
+    // Past the deadline nothing more is read.
+    if summary.kind == QrKind::Text && !clock.is_late() {
+        let found = extract_with_spans(payload, lists.psl(), limits, &mut clock);
+        for call in premium_calls(&mask(payload, &found.spans), limits.signals_per_item) {
+            // What may be a wifi password is not said.
+            let part = if summary.redacted { "" } else { &call.part };
+            let call = Signal::new(call.code, part);
+            if signals.len() < limits.signals_per_item && !signals.contains(&call) {
+                signals.push(call);
+            }
+        }
+    }
     let qr = QrReport {
         kind: summary.kind,
         fields: group(summary.fields),
-        signals: summary.signals,
+        signals,
         redacted: summary.redacted,
     };
     // The whole content too, so that nothing that was left out goes without the net.
@@ -264,8 +289,21 @@ pub fn check_qr(
         declared: declared_addresses(payload),
         linked: linked_addresses(payload),
     };
-    // No message analyzer runs.
-    Ok(run(lists, received, scan, clock, limits, None, Some(qr)))
+    // No message analyzer runs, and its signals are of the code.
+    let own = Own {
+        signals: Vec::new(),
+        qr: Some(qr),
+    };
+    Ok(run(lists, received, scan, clock, limits, None, own))
+}
+
+/// What the whole text or code says, and none of its items.
+#[derive(Default)]
+struct Own {
+    /// The signals of a text.
+    signals: Vec<Signal>,
+    /// The content of a QR code.
+    qr: Option<QrReport>,
 }
 
 /// What a check received.
@@ -283,7 +321,7 @@ struct Received<'a> {
 }
 
 /// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
-/// analyzers, and `qr` the content of a QR code.
+/// analyzers, and `own` what it says itself.
 fn run(
     lists: &CheckLists,
     received: Received,
@@ -291,7 +329,7 @@ fn run(
     mut clock: Clock,
     limits: &CheckLimits,
     msg: Option<&MessageContext>,
-    qr: Option<QrReport>,
+    own: Own,
 ) -> CheckReport {
     let mut doubts = scan.doubts;
     let (mut extracted, mut asked, mut unread) = (scan.extracted, scan.asked, scan.unread);
@@ -486,10 +524,13 @@ fn run(
         if !is_whole {
             doubts.note(IssueCode::Unparsable);
         }
-        for (item, all) in cards {
+        // The ones that are not shown count for the level too.
+        for (at, (item, all)) in cards.into_iter().enumerate() {
             doubts.note_item(&item.issues);
             signals.extend(all);
-            items.push(item);
+            if at < MAX_INSIDE {
+                items.push(item);
+            }
         }
     }
     for (item, all) in past {
@@ -499,13 +540,14 @@ fn run(
         }
     }
     let (more, read) = (extracted.more, (&scan.gate, &net));
-    assemble(items, &signals, more, qr, read, doubts, lists.notes())
+    assemble(items, &signals, more, own, read, doubts, lists.notes())
 }
 
-/// Addresses inside one link that have a card, at most.
+/// Addresses inside one link that are shown, at most: the worst ones.
 const MAX_INSIDE: usize = 4;
 
-/// The cards of the addresses `inside` a link, and whether they are all it holds. None for the site of
+/// The cards of the addresses `inside` a link, and whether they are all it holds and no more than [`MAX_INSIDE`]. If
+/// not all fit, the ones to show come first: the worst, in the order of the link. None for the site of
 /// the link itself, nor for a host whose card, among `items`, says the same. The first `shown` of
 /// `items` are of the text: if none of them is of the link, nobody could read it, and nothing good is
 /// said of what is inside. Nor is it of an address that the end of the link cuts ([`Inside::cut`]).
@@ -523,10 +565,17 @@ fn cards_inside(
     let mut of_text = items.iter().take(shown);
     let is_read = own.is_some() && of_text.any(|item| item.host == own);
     let mut cards: Vec<(ItemReport, Vec<Signal>)> = Vec::new();
+    let mut is_whole = !inside.doubt;
     let found = inside.found.iter().map(|url| (url, is_read));
     // A piece of a host that the text cuts.
     let cut = inside.cut.iter().map(|url| (url, false));
-    for (url, may_be_clean) in found.chain(cut) {
+    // Of the ones that are not read whole, a listed one.
+    let is_listed = |url: &&ParsedUrl| {
+        let host = url.host.as_ref();
+        host.is_some_and(|host| !list_signals(&host.ascii, "", lists).is_empty())
+    };
+    let late = inside.late.iter().filter(is_listed).map(|url| (url, false));
+    for (url, may_be_clean) in found.chain(cut).chain(late) {
         let item = CheckedItem::new(url.clone(), lists);
         let is_own_site = link.as_ref().is_some_and(|link| {
             host_of(&item) == own
@@ -535,9 +584,7 @@ fn cards_inside(
         if is_own_site {
             continue;
         }
-        if cards.len() == MAX_INSIDE {
-            return (cards, false);
-        }
+        is_whole &= cards.len() < MAX_INSIDE;
         let (item, all) = card_inside(url, lists, limits, msg);
         let is_said = |other: &ItemReport| {
             let has = |signal: &Signal| other.signals.iter().any(|own| own.code == signal.code);
@@ -551,7 +598,24 @@ fn cards_inside(
             cards.push((item, all));
         }
     }
-    (cards, !inside.doubt)
+    let mut order: Vec<usize> = (0..cards.len()).collect();
+    order.sort_by_key(|&at| cards.get(at).map(|(item, _)| rank(item.level)));
+    let shown: HashSet<usize> = order.into_iter().take(MAX_INSIDE).collect();
+    let mut at = 0..;
+    let is_shown = |_: &mut _| at.next().is_some_and(|at| shown.contains(&at));
+    let mut all: Vec<_> = cards.extract_if(.., is_shown).collect();
+    all.extend(cards);
+    (all, is_whole)
+}
+
+/// The place of a card of this level among the ones to show, the first ones if not all fit.
+fn rank(level: Level) -> u8 {
+    match level {
+        Level::Danger => 0,
+        Level::Caution => 1,
+        Level::Unchecked => 2,
+        Level::NoMatch | Level::Empty => 3,
+    }
 }
 
 /// The card of `url`, an address inside a link: its scheme and its host. Every signal but the one of
@@ -757,12 +821,12 @@ fn assemble(
     items: Vec<ItemReport>,
     signals: &[Signal],
     more: usize,
-    qr: Option<QrReport>,
+    Own { signals: own, qr }: Own,
     (gate, net): (&Gate, &Net),
     mut doubts: Doubts,
     notes: Vec<&'static str>,
 ) -> CheckReport {
-    let mut all_signals = signals.to_vec();
+    let mut all_signals = [signals, &own].concat();
     if let Some(qr) = &qr {
         all_signals.extend(qr.signals.iter().cloned());
     }
@@ -776,6 +840,7 @@ fn assemble(
         issues,
         more,
         qr,
+        signals: own,
         items,
         notes,
     }
@@ -935,6 +1000,7 @@ struct ReportJson<'a> {
     issues: Vec<&'static str>,
     more: usize,
     qr: Option<QrJson<'a>>,
+    signals: Vec<SignalJson<'a>>,
     items: &'a [&'a ItemJson<'a>],
     notes: &'a [&'static str],
 }
@@ -1038,6 +1104,7 @@ struct Parts<'a> {
     issues: &'a [IssueCode],
     more: usize,
     qr: Option<&'a QrReport>,
+    signals: &'a [Signal],
     items: &'a [&'a ItemJson<'a>],
     notes: &'a [&'static str],
 }
@@ -1056,6 +1123,7 @@ impl Parts<'_> {
                 signals: signals_json(&q.signals),
                 redacted: q.redacted,
             }),
+            signals: signals_json(self.signals),
             items: self.items,
             notes: self.notes,
         };
@@ -1065,7 +1133,7 @@ impl Parts<'_> {
         serde_json::to_string(&report).unwrap_or_else(|_| {
             let notes = serde_json::to_string(self.notes).unwrap_or_else(|_| "[]".to_string());
             format!(
-                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"items":[],"notes":{notes}}}"#,
+                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"signals":[],"items":[],"notes":{notes}}}"#,
                 self.more.saturating_add(self.items.len())
             )
         })
@@ -1100,6 +1168,7 @@ impl CheckReport {
             issues: &self.issues,
             more: self.more,
             qr: self.qr.as_ref(),
+            signals: &self.signals,
             items: &all,
             notes: &self.notes,
         }
@@ -1126,6 +1195,7 @@ impl CheckReport {
                 issues: &issues,
                 more: self.more.saturating_add(items.len() - subset.len()),
                 qr: self.qr.as_ref(),
+                signals: &self.signals,
                 items: &subset,
                 notes: &self.notes,
             }
@@ -1134,12 +1204,6 @@ impl CheckReport {
         // Which items to keep, in priority order (review M1, N1): «Danger», then «Caution», then
         // «Unchecked», then the rest, so the item that decided the level is never the one
         // dropped; each group in text order.
-        let rank = |l: Level| match l {
-            Level::Danger => 0,
-            Level::Caution => 1,
-            Level::Unchecked => 2,
-            Level::NoMatch | Level::Empty => 3,
-        };
         let mut order: Vec<usize> = (0..self.items.len()).collect();
         order.sort_by_key(|&i| (rank(self.items[i].level), i));
         // The report with no item, counted with every item in `more` (the most digits it can

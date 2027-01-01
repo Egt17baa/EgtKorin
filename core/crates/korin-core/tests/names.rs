@@ -140,3 +140,78 @@ fn padded_double_extension_detected() {
         assert!(!name_findings(n).double_extension, "{n:?}");
     }
 }
+
+/// The characters that no text view draws, and the letters that show as blank, are padding too, at
+/// either side of either extension.
+#[test]
+fn undrawn_characters_do_not_hide_a_double_extension() {
+    let undrawn = [
+        '\u{00AD}',
+        '\u{034F}',
+        '\u{061C}',
+        '\u{115F}',
+        '\u{1160}',
+        '\u{17B4}',
+        '\u{180E}',
+        '\u{200C}',
+        '\u{200D}',
+        '\u{200E}',
+        '\u{2061}',
+        '\u{2064}',
+        '\u{206F}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FFA0}',
+        '\u{1D173}',
+        '\u{E0020}',
+        '\u{E0100}',
+    ];
+    for c in undrawn {
+        for n in [
+            format!("factura.pdf{c}.apk"),
+            format!("factura.{c}pdf.apk"),
+            format!("factura.pdf.{c}apk"),
+            format!("factura.pdf.apk{c}"),
+            format!("factura.pdf {c}{c} .apk{c}."),
+        ] {
+            assert!(name_findings(&n).double_extension, "{n:?}");
+        }
+        for n in [
+            format!("factura{c}.apk"),
+            format!("factura.pdf{c}"),
+            format!("{c}.apk"),
+            format!("pdf{c}.apk"),
+            format!("informe.final{c}.apk"),
+        ] {
+            assert!(!name_findings(&n).double_extension, "{n:?}");
+        }
+    }
+}
+
+/// The document extension is read as it shows: with letters of another script or width, or with a
+/// character that is not drawn inside. The executable one is what the system reads, so it is not.
+#[test]
+fn a_document_extension_is_read_as_it_shows() {
+    for n in [
+        "factura.\u{0440}df.apk",
+        "factura.\u{0420}DF.apk",
+        "factura.\u{FF50}\u{FF44}\u{FF46}.apk",
+        "factura.d\u{043E}\u{0441}.exe",
+        "foto.j\u{0440}g\u{3164}.apk",
+        "cancion.m\u{0440}3.apk",
+        "factura.p\u{200D}df.apk",
+    ] {
+        assert!(name_findings(n).double_extension, "{n:?}");
+    }
+    for n in [
+        "factura.\u{0440}df",
+        "\u{0440}df.apk",
+        "informe.\u{0444}\u{0438}\u{043D}.apk",
+        "informe.versión.apk",
+        "日本.語.apk",
+        "factura.pdf.\u{0430}pk",
+        "factura.pdf.ap\u{200D}k",
+    ] {
+        assert!(!name_findings(n).double_extension, "{n:?}");
+    }
+}

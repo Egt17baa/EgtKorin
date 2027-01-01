@@ -84,6 +84,39 @@ class FilterOn(unittest.TestCase):
             phone.run = lambda *a, c=command, o=other, r=real, **kw: o if a[1] == c else r(*a, **kw)
             self.assertFalse(phone.filter_active(words), command)
 
+    def test_a_notification_of_two_lines_is_read(self):
+        # While the filter hosts the file watch, its notification says so on a second line.
+        texts = device_ui.strings()
+        said = ("    NotificationRecord(0x1: pkg=com.example.app user=UserHandle{0} id=1)\n"
+                "                android.title=String (EgtKorin)\n"
+                "                android.text=String (%s\n%s)\n"
+                "                android.showWhen=Boolean (false)\n"
+                "    NotificationRecord(0x2: pkg=android user=UserHandle{0} id=2)\n"
+                "                android.text=String (Tap (twice) to change.)\n"
+                "                android.showWhen=Boolean (true)\n"
+                % (texts["filter_active"], texts["watch_filter_notification_suffix"]))
+        phone = Phone(asks=False)
+        phone.on = True
+        real = phone.run
+        phone.run = lambda *a, **kw: said if a[1].startswith("dumpsys notification") else real(*a, **kw)
+        self.assertEqual([texts["filter_active"] + "\n" + texts["watch_filter_notification_suffix"],
+                          "Tap (twice) to change."], phone.notifications())
+        self.assertTrue(phone.filter_active((texts["filter_active"],)))
+        self.assertIn("«%s %s»" % (texts["filter_active"], texts["watch_filter_notification_suffix"]), phone.filter_state())
+
+    def test_a_text_without_an_end_is_not_read_into_the_next_one(self):
+        phone = Phone()
+        phone.run = lambda *a, **kw: ("  android.text=String (cut\n  android.title=String (x)\n"
+                                      "  android.text=String (whole)\n")
+        self.assertEqual(["whole"], phone.notifications())
+
+    def test_notifications_are_allowed_for_the_app_or_it_is_an_error(self):
+        phone = Phone()
+        phone.allow_notifications()
+        self.assertEqual(["pm grant com.example.app android.permission.POST_NOTIFICATIONS"], phone.calls)
+        with self.assertRaises(device_ui.DeviceError):
+            device_ui.Device("x", adb=["false"]).allow_notifications()
+
     def test_a_command_that_fails_or_never_ends_is_an_error(self):
         for adb in (["false"], ["/nowhere/adb"], ["sleep"]):
             with self.assertRaises(device_ui.DeviceError):

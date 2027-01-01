@@ -10,10 +10,12 @@ import socket
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_open_ports as cp  # noqa: E402
 import device_ui  # noqa: E402
+from test_device_ui import Phone  # noqa: E402
 from test_smoke_foreign_anr import smoke  # noqa: E402
 
 UID = 10234
@@ -82,6 +84,8 @@ class FakeDevice:
         return UID
 
     def shell(self, command, **kw):
+        if command.startswith("dumpsys "):
+            return ""
         assert "/proc/net" in command, command
         text = self.tables
         if self.opened in self.control:
@@ -93,6 +97,11 @@ class FakeDevice:
 
     def still_on(self):
         return self.on
+
+    package = "com.example.app"
+
+    def run(self, *args, **kw):
+        return ""
 
     def filter_state(self):
         return "«Partial filter», tunnel: yes"
@@ -139,6 +148,64 @@ class Judge(unittest.TestCase):
         self.assertEqual(1, judge(FakeDevice("Permission denied"))[0])
 
 
+class App(Phone):
+    """The phone of test_device_ui.py, with what a red prints of the app."""
+
+    def run(self, *args, timeout=60, check=True):
+        said = {"dumpsys package com.example.app": "  runtime permissions:\n"
+                "    android.permission.POST_NOTIFICATIONS: granted=false, flags=[ USER_FIXED ]\n    other: granted=true\n",
+                "dumpsys notification --noredact": "    NotificationRecord(0x1: pkg=android id=2)\n      android.text=String (Another)\n"
+                "    NotificationRecord(0x2: pkg=com.example.app id=1)\n      android.text=String (Starting\nIt also)\n"}
+        if args[0] == "logcat":
+            return ("01-01 05:00:01.000 600 700 I ActivityManager: Start proc 4242:com.example.app/u0a200 for top-activity\n"
+                    "01-01 05:00:02.000 4242 4250 W EgtKorin: the filter did not start\n"
+                    "01-01 05:00:02.000 999 999 W Other: nothing of it\n")
+        return said.get(args[1]) or super().run(*args, timeout=timeout, check=check)
+
+
+class WhatARedSays(unittest.TestCase):
+    def main(self, phone):
+        out = io.StringIO()
+        with mock.patch.object(cp, "Device", lambda package: phone), contextlib.redirect_stdout(out):
+            code = cp.main(["--package", "com.example.app", "--seconds", "2"])
+        return code, out.getvalue()
+
+    def test_the_notifications_are_allowed_before_anything_is_turned_on(self):
+        phone = App()
+        with self.assertRaises(device_ui.DeviceError):
+            cp.everything_on(phone)
+        self.assertIn("POST_NOTIFICATIONS", phone.calls[0])
+
+    def test_something_that_cannot_be_turned_on_is_red_and_says_what_is_there(self):
+        code, said = self.main(App(filter_works=False))
+        self.assertEqual(1, code)
+        self.assertIn("::error::open ports: not everything could be turned on", said)
+        for line in ("POST_NOTIFICATIONS: granted=false, flags=[ USER_FIXED ]", "pkg=com.example.app id=1", "Starting",
+                     "EgtKorin: the filter did not start"):
+            self.assertIn(line, said)
+        for line in ("Another", "nothing of it", "other: granted"):
+            self.assertNotIn(line, said)
+
+    def test_what_cannot_be_read_does_not_hide_the_red(self):
+        phone = App()
+
+        def gone(*args, **kw):
+            raise device_ui.DeviceError("adb shell: no device")
+        phone.run = gone
+        code, said = self.main(phone)
+        self.assertEqual(1, code)
+        self.assertIn("::error::open ports: not everything could be turned on: adb shell: no device", said)
+        self.assertIn("cannot be read: adb shell: no device", said)
+
+    def test_a_filter_that_falls_while_looking_says_it_too(self):
+        phone = App()
+        phone.uid, phone.shell = lambda: UID, lambda command, **kw: dump() if "== $t" in command else ""
+        said = []
+        with mock.patch.object(cp, "explain", said.append), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(1, cp.judge(phone, 2, lambda: False, lambda *a: contextlib.nullcontext(lambda: "")))
+        self.assertEqual([phone], said)
+
+
 class Step(unittest.TestCase):
     def test_every_emulator_runs_it_last_and_its_red_is_a_failed_check(self):
         script = smoke()
@@ -169,7 +236,7 @@ class Screens(unittest.TestCase):
 
     def test_the_labels_it_taps_are_in_the_app(self):
         texts = device_ui.strings()
-        for name in cp.LABELS + ("protection_switch", "filter_active", "filter_active_partial"):
+        for name in cp.LABELS + ("protection_switch", "filter_active", "filter_active_partial", "watch_filter_notification_suffix"):
             self.assertTrue(texts.get(name), name)
 
 

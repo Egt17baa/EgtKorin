@@ -639,7 +639,7 @@ fn report_json_round_trips_schema() {
     assert_eq!(
         keys(&v),
         BTreeSet::from([
-            "version", "level", "complete", "issues", "more", "qr", "items", "notes"
+            "version", "level", "complete", "issues", "more", "qr", "signals", "items", "notes"
         ])
     );
     assert_eq!(v["version"], 1);
@@ -689,6 +689,23 @@ fn report_json_round_trips_schema() {
         );
         assert_eq!(j["clean"]["status"], it.clean.code());
     }
+    assert_eq!(v["signals"], serde_json::json!([]));
+    // The signals of the text itself, with no item.
+    let r = text(
+        &lists,
+        "Llama al (+34) 806 12 34 56 o al 807-123-456, o al 806123456",
+    );
+    assert_eq!((r.level, r.items.len()), (Level::Caution, 0));
+    let signal = |part: &str| serde_json::json!({"code": "qr_premium_number", "severity": "caution", "part": part});
+    assert_eq!(
+        json(&r)["signals"],
+        serde_json::json!([
+            signal("+34806123456"),
+            signal("807123456"),
+            signal("806123456")
+        ])
+    );
+    assert!(r.complete());
     // A QR report: `qr` is an object with exactly these keys.
     let r = qr(&lists, "WIFI:T:nopass;S:Cafe;;");
     let v = json(&r);
