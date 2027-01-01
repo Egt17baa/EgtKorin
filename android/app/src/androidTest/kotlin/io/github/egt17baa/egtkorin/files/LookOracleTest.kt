@@ -824,8 +824,8 @@ class LookOracleTest {
 
     /**
      * What EgtKorin knows of the file of [dir] whose name is not UTF-8, after the full pass: whether it opens by the
-     * bytes of its name (`bytes_open`), its row (`bytes_row`, `none` without one), whether that row has the hash of what
-     * the shell wrote (`bytes_sha`), and whether it was moved (`bytes_held`).
+     * bytes of its name (`bytes_open`), its row (`bytes_row`, `none` without one), whether that row has the hash of
+     * what the shell wrote (`bytes_sha`), and whether it was moved (`bytes_held`).
      */
     private fun byItsBytes(dir: File): String {
         val entries = ByteNames.list(dir)?.entries.orEmpty()

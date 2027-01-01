@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -36,25 +37,35 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.AndroidAnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.check.CheckUi
 import io.github.egt17baa.egtkorin.core.KorinNative
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.LARGE_WAITING
+import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
+import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.E2e.FaultKind
+import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -79,13 +90,15 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * The file antimalware on the emulator, end to end (spec Plan 5b §5.13 «Emulador» points 1–6 and 8; Task 27): a
  * known match in `Download` moved to the quarantine and alerted, a restore that finds its name taken, a delete that an
  * alert only asks for, an Office macro alerted and never moved, the isolated analyzer that crashes, hangs or probes
  * what it can reach, «Analizar archivo» and «Compartir» against another app's provider ([TestDocumentsProvider]), and
- * two kills of the app's process at the two points where it must survive (script-driven, two runs each).
+ * three kills of the app's process at the points where it must survive (script-driven, two runs each). Files of over
+ * 256 MiB are read by a queue and a lane like the app's, over a database of the test's own ([LargeFileRig]).
  *
  * No real malware: the only match is the EICAR test string, built here at run time (never stored in the repository)
  * and written into a KHS1 list of the test's own, which a [FileScanQueue] of the test reads (the app's own list is the
@@ -94,11 +107,12 @@ import java.util.concurrent.atomic.AtomicReference
  * engine's `egtkorin-test-hook:` file heads (cargo feature `test-hooks`, debug APK only).
  *
  * CI gives the app «Acceso a todos los archivos» (`appops set <pkg> MANAGE_EXTERNAL_STORAGE allow`) and
- * `POST_NOTIFICATIONS` before the run. Four tests run only in their own CI step (`-e e2eFilesPhase <phase>`; each is
+ * `POST_NOTIFICATIONS` before the run. Six tests run only in their own CI step (`-e e2eFilesPhase <phase>`; each is
  * skipped without it): `kill-move-a` / `kill-move-b` ([kill_mid_move_phase_a], [kill_mid_move_phase_b]) and
- * `kill-alert-a` / `kill-alert-b` ([kill_between_file_write_and_alert_phase_a] and `_phase_b`). Every test that makes
- * a process die on purpose declares the fault first ([E2e.declareFault]). Each test logs one
- * `FileScanEndToEndTest passed <name>:` line, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
+ * `kill-alert-a` / `kill-alert-b` ([kill_between_file_write_and_alert_phase_a] and `_phase_b`) and `kill-large-a` /
+ * `kill-large-b` ([kill_in_a_page_of_a_large_zip_phase_a] and `_phase_b`). Every test that makes a process die on
+ * purpose declares the fault first ([E2e.declareFault]). Each test logs one `FileScanEndToEndTest passed <name>:` line,
+ * and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
  */
 @RunWith(AndroidJUnit4::class)
 @Suppress("LargeClass") // One test per end-to-end claim and the steps they share; split, they would share less.
@@ -117,11 +131,13 @@ class FileScanEndToEndTest {
     private val engines = mutableListOf<FileScanEngine>()
     private val written = mutableListOf<File>()
     private val heldIds = mutableListOf<String>()
+    private val rigs = mutableListOf<LargeFileRig>()
     private var scenario: ActivityScenario<MainActivity>? = null
     private var opened: Activity? = null
     private var hashesFile: File? = null
     private var moduleTurnedOn = false
     private var providerUsed = false
+    private var filterStarted = false
 
     /**
      * A system «isn't responding» dialog of another package over a UI step (API 35, the
@@ -158,6 +174,11 @@ class FileScanEndToEndTest {
                 if (moduleTurnedOn) graph.settings.update { it.copy(filesEnabled = false) }
             }
         } finally {
+            rigs.forEach { it.delete() }
+            if (filterStarted) {
+                graph.filter.stop()
+                E2e.waitUntil("filter off", STEP_TIMEOUT_MS) { graph.filterStatus.state.value == FilterState.Off }
+            }
             scenario?.close()
             opened?.let { activity -> instrumentation.runOnMainSync { activity.finish() } }
             written.forEach { it.delete() }
@@ -439,6 +460,455 @@ class FileScanEndToEndTest {
         assertNotEquals("a kill read as the analyzer's fall", AnalyzerDeath.OTHER, killed)
         assertNotEquals("the analyzer's fall read as a kill", AnalyzerDeath.KILLED, fallen)
         passed("what_android_says_of_the_end_of_the_isolated_analyzer", "killed=$killed fallen=$fallen")
+    }
+
+    // ---- a memory card ----
+
+    /**
+     * «Análisis completo» reads the memory card too: a file of the list on it is moved and, restored, is back whole in
+     * its folder, and a clean one gets its row. CI gives a virtual card on one API (`-e e2eCard <its folder's name in
+     * /storage>`); without it, the same on the phone's own storage, and the line says which one.
+     */
+    @Test
+    fun memory_card_is_read_whole_and_its_file_moves_and_comes_back() {
+        requireAccessAndNotifications()
+        val card = InstrumentationRegistry.getArguments().getString(CARD_ARGUMENT)
+        val root = if (card == null) Environment.getExternalStorageDirectory() else File("/storage/$card")
+        val where = if (card == null) "phone" else "card"
+        val folder = File(root, "Documents/egtkorin-e2e-card").also { it.mkdirs() }
+        assertTrue("$where is a folder that can be read: $folder", folder.isDirectory && folder.canRead())
+        assertEquals("emulated, which a card is not", card == null, graph.onEmulatedVolume(folder.path))
+        val risky = File(folder, "egtkorin-e2e-card.com").also { written += it }
+        val clean = File(folder, "egtkorin-e2e-card.txt").also { written += it }
+        written += folder
+        val list = E2eEicarList(graph)
+        moduleTurnedOn = true
+        try {
+            list.install(EICAR_SHA256)
+            runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = false) } }
+            risky.writeBytes(eicar())
+            clean.writeText("EgtKorin e2e: nothing in it")
+
+            val end = runBlocking { graph.fullScan.run(FullScanKind.MANUAL) }
+
+            assertTrue("the full scan ended: $end", end.completed)
+            val row = checkNotNull(fileRow(clean)) { "the clean file of the $where was not read" }
+            assertEquals(FileStatus.COMPLETE to FileVerdict.NO_MATCH, row.status to row.verdict)
+            assertEquals(sha256Of(clean.readBytes()), row.sha256)
+            val held = checkNotNull(heldOf(risky.name)) { "not moved from the $where: ${fileRow(risky)}" }
+            heldIds += held.id
+            assertEquals(folder.path, held.originalDir)
+            assertFalse("the original left the $where", risky.exists())
+            assertEquals(RestoreResult.Restored(risky.path), runBlocking { graph.quarantine.restore(held.id) })
+            heldIds -= held.id
+            assertArrayEquals("the bytes put back", eicar(), risky.readBytes())
+        } finally {
+            runBlocking { graph.settings.update { it.copy(realtimeWatch = true) } }
+            list.restore()
+        }
+        passed("memory_card_is_read_whole_and_its_file_moves_and_comes_back", "where=$where")
+    }
+
+    // ---- files of over 256 MiB ----
+
+    /**
+     * A file of the list as the last of the 10 000 entries of a ZIP of 4 GiB: found, by name, once its pages are read,
+     * and before that the file is only waiting. Reading it takes the app no more memory than reading one of 300 MiB
+     * with as many entries, and the analyzer's peak stays under that of an ordinary file.
+     */
+    @Test
+    fun known_file_at_the_end_of_a_4_gib_zip_is_found_in_the_memory_of_a_small_one() {
+        requireAccessAndNotifications()
+        val idle = idleAnalyzerKb()
+        val engine = WatchedEngine(context, testEngine())
+        val rig = rig("e2e-large", engine)
+        val small = largeDownload("egtkorin-e2e-300mib.zip", 300L * LargeZips.MIB, "nothing".toByteArray())
+        val smallKb = appPeakKb { readWhole(rig, small) }
+        val clean = checkNotNull(rig.row(small))
+        assertEquals("$clean", FileStatus.COMPLETE, clean.status)
+        assertEquals("$clean", FileVerdict.NO_MATCH, clean.verdict)
+        assertEquals("every entry read, and once: $clean", LargeZips.ENTRIES, clean.entries)
+
+        val large = largeDownload("egtkorin-e2e-4gib.zip", FOUR_GIB, eicar())
+        val start = SystemClock.elapsedRealtime()
+        val largeKb = appPeakKb { readWhole(rig, large) }
+        val line =
+            "app peak ${smallKb}kB with 300 MiB, ${largeKb}kB with ${large.length()} bytes; analyzer idle ${idle}kB, " +
+                "peak ${engine.peakKb.get()}kB; ${engine.read.size} pages, ${SystemClock.elapsedRealtime() - start} ms"
+        E2e.log("$TEST large_zip $line")
+        val row = checkNotNull(rig.row(large))
+        assertEquals("$row", FileVerdict.KNOWN_MALWARE, row.verdict)
+        assertEquals("there is no room to move it: $row", MoveFailure.NO_SPACE, row.moveFailure)
+        assertTrue("it stays", large.exists())
+        assertTrue("the app's peak grows with the file: $line", largeKb <= smallKb + APP_MARGIN_KB)
+        assertTrue("the analyzer's peak: $line", engine.peakKb.get() - idle in 1..ORDINARY_LIMIT_KB)
+        passed("known_file_at_the_end_of_a_4_gib_zip_is_found_in_the_memory_of_a_small_one", line)
+    }
+
+    /**
+     * In each page of a large ZIP the app goes (its work is left there for ever, and another queue and lane start over
+     * what was stored; in the first [APPS_GONE] pages), and then the analyzer is killed: after each, the file waits and
+     * never has a good result, and it goes on from the page where it was, never from one already read. Killed twice in
+     * the same page, it ends partial with that reason.
+     */
+    @Test
+    fun analyzer_killed_and_app_gone_in_each_page_of_a_large_zip_go_on_from_it() {
+        requireAccessAndNotifications()
+        val file = largeDownload("egtkorin-e2e-2gib.zip", FOUR_GIB / 2, "nothing".toByteArray())
+        val engine = WatchedEngine(context, testEngine(), pageMs = SHORT_PAGE_MS)
+        val tries = mutableMapOf<String, Int>()
+        engine.fate = { cursor ->
+            val before = tries.merge(cursor, 1, Int::plus)!! - 1
+            when (before + if (tries.size > APPS_GONE) 1 else 0) {
+                0 -> PageFate.APP_GONE
+                1 -> PageFate.ANALYZER_KILLED
+                else -> PageFate.READ
+            }
+        }
+        val left = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var rig = rig("e2e-killed", engine)
+        try {
+            runBlocking { rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+            var place = assertWaits(rig, file)
+            var turns = 0
+            while (rig.row(file)?.let(FileLimits::waits) == true) {
+                assertTrue("it does not end: $place", turns++ < MAX_TURNS)
+                engine.gone = false
+                val now = rig
+                val work = left.launch { now.lane.look(file.path, { true }) {} }
+                E2e.waitUntil("the page's end", PAGES_MS) { work.isCompleted || engine.gone }
+                if (engine.gone) rig = rig("e2e-killed", engine)
+                if (rig.row(file)?.let(FileLimits::waits) != true) break
+                val after = assertWaits(rig, file)
+                assertTrue("back from $place to $after", after.pages >= place.pages && after.restarts == 0)
+                place = after
+            }
+        } finally {
+            left.cancel()
+        }
+        val row = checkNotNull(rig.row(file))
+        val line = "${engine.read.size} pages, ${engine.died.get()} with the analyzer killed, $row"
+        assertEquals("a page read twice: $line", engine.read.size, engine.read.toSet().size)
+        assertTrue("too few pages killed to say anything: $line", engine.died.get() >= 2)
+        assertEquals(line, FileStatus.COMPLETE, row.status)
+        assertEquals("every entry, and once: $line", LargeZips.ENTRIES, row.entries)
+
+        engine.fate = { PageFate.ANALYZER_KILLED }
+        runBlocking {
+            rig.db.fileScans().delete(listOf(file.path))
+            rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH)
+            repeat(LargeFileRules.DEATHS) {
+                assertWaits(rig, file)
+                rig.lane.look(file.path, { true }) {}
+            }
+        }
+        val dead = checkNotNull(rig.row(file))
+        assertEquals("$dead", FileStatus.PARTIAL, dead.status)
+        assertTrue("its reason: $dead", dead.issues.any { it == "analyzer_died" || it == FileScanRules.KILLED })
+        passed("analyzer_killed_and_app_gone_in_each_page_of_a_large_zip_go_on_from_it", "$line; then $dead")
+    }
+
+    /** A new list over a large ZIP already read, which ended partial: compared with it, and no file opened. */
+    @Test
+    fun new_list_over_a_partial_large_zip_opens_nothing() {
+        requireAccessAndNotifications()
+        val file = largeDownload("egtkorin-e2e-partial.zip", 300L * LargeZips.MIB, "nothing".toByteArray(), true)
+        val engine = WatchedEngine(context, testEngine())
+        readWhole(rig("e2e-list", engine), file)
+        val newer = rig("e2e-list", engine, LIST_TIME + 1)
+        val before = checkNotNull(newer.row(file))
+        assertEquals("$before", FileStatus.PARTIAL, before.status)
+        assertEquals("$before", LIST_TIME, before.hashesListAtUnix)
+        assertTrue("it was opened to be read", engine.opened.get() > 0)
+
+        engine.opened.set(0)
+        runBlocking { newer.queue.rematchStored() }
+        val after = checkNotNull(newer.row(file))
+        assertEquals("compared with the new list: $after", LIST_TIME + 1, after.hashesListAtUnix)
+        assertEquals("nothing else of it changed", before.copy(hashesListAtUnix = LIST_TIME + 1), after)
+        assertEquals("files opened", 0, engine.opened.get())
+        passed("new_list_over_a_partial_large_zip_opens_nothing", "${after.entries} entries, ${after.issues}")
+    }
+
+    /**
+     * The peak of the isolated analyzer's whole process (`VmHWM`) over what it has at rest, with a chain of archives of
+     * 64, 32 and 32 MiB and with the file made to take the most; then passes of both with the filter on ([PASSES], or
+     * as many as CI says: twenty on a phone of 2 GB): the analyzer answers in all, and the app and its filter go on.
+     */
+    @Test
+    fun analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes() {
+        requireAccessAndNotifications()
+        val chain = File(context.cacheDir, "e2e-chain.zip").also { written += it }
+        val hostile = File(context.cacheDir, "e2e-hostile.zip").also { written += it }
+        LargeZips.chain(chain, wide = false)
+        LargeZips.chain(hostile, wide = true, records = LargeZips.HOSTILE_RECORDS)
+        val idle = idleAnalyzerKb()
+        val ofChain = analyzerPeakKb(chain) - idle
+        val ofHostile = analyzerPeakKb(hostile) - idle
+        val line = "idle=${idle}kB chain=+${ofChain}kB hostile=+${ofHostile}kB"
+        E2e.log("$TEST analyzer_peak $line (API ${Build.VERSION.SDK_INT})")
+        assertTrue("the chain: $line", ofChain in 1..ORDINARY_LIMIT_KB)
+        assertTrue("the hostile file: $line", ofHostile in 1..HOSTILE_LIMIT_KB)
+        val passes = InstrumentationRegistry.getArguments().getString(PASSES_ARGUMENT)?.toInt() ?: PASSES
+
+        startFilter()
+        val rig = rig("e2e-passes", WatchedEngine(context, testEngine()))
+        var deaths = 0
+        repeat(passes) { pass ->
+            runBlocking {
+                rig.db.fileScans().delete(listOf(chain.path, hostile.path))
+                rig.queue.scanPaths(listOf(chain.path, hostile.path), ScanCause.WATCH)
+            }
+            val rows = listOf(chain, hostile).map { checkNotNull(rig.row(it)) { "no row in pass $pass" } }
+            assertNotEquals("the hostile file, in pass $pass: ${rows[1]}", FileStatus.COMPLETE, rows[1].status)
+            rows.filter { row -> row.issues.any { it in ANALYZER_ENDED } }.forEach { row ->
+                deaths++
+                assertNotEquals("a dead analyzer, in pass $pass: $row", FileStatus.COMPLETE, row.status)
+            }
+            val state = graph.filterStatus.state.value
+            assertTrue("the filter in pass $pass: $state", state is FilterState.Active)
+        }
+        val all = "$line; passes=$passes deaths=$deaths"
+        E2e.log("$TEST analyzer_passes $all")
+        assertEquals("times that the analyzer gave no answer: $all", 0, deaths)
+        passed("analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes", all)
+    }
+
+    /**
+     * A known match whose name is not UTF-8, written by the shell: found in its folder, opened and compared by the
+     * bytes of its name, and never moved. Since Android 16 the shared storage takes no such name: nothing is there.
+     */
+    @Test
+    fun a_name_that_is_not_text_is_read_by_its_bytes() {
+        requireAccessAndNotifications()
+        val folder = File(downloads, "egtkorin-e2e-bytes").also { it.mkdirs() }
+        try {
+            val plain = File(folder, "plain.com").also { it.writeBytes(eicar()) }
+            val name = "n=\"\$(printf 'x-\\377\\376.com')\""
+            val copy = "$name; cp \"${plain.path}\" \"${folder.path}/\$n\" && echo written"
+            val said = shellScript(copy).trim()
+            val found = checkNotNull(ByteNames.list(folder)) { "the folder was not read" }
+            assertTrue("the folder was not read whole", found.complete)
+            if (said != "written") {
+                assertTrue("API ${Build.VERSION.SDK_INT} took no such name before", Build.VERSION.SDK_INT >= 36)
+                assertEquals("nothing was left", emptyList<NamedByBytes>(), found.entries)
+                passed("a_name_that_is_not_text_is_read_by_its_bytes", "such a name is refused: $said")
+                return
+            }
+            val file = File(folder, found.entries.single().name)
+            val rig = rig("e2e-bytes", WatchedEngine(context, testEngine()))
+            runBlocking { rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+            val row = checkNotNull(rig.row(file)) { "no row for ${ByteNames.shown(file.name)}" }
+            assertEquals("$row", EICAR_SHA256, row.sha256?.lowercase())
+            assertEquals("$row", FileVerdict.KNOWN_MALWARE, row.verdict)
+            assertEquals("never moved: $row", MoveFailure.OTHER, row.moveFailure)
+            assertEquals("it stays", 1, ByteNames.list(folder)?.entries?.size)
+            passed("a_name_that_is_not_text_is_read_by_its_bytes", "KNOWN_MALWARE ${ByteNames.shown(file.name)}")
+        } finally {
+            E2e.shell("rm -rf ${folder.path}")
+        }
+    }
+
+    /** A compression bomb as the last entry of a large ZIP: the rest is read, and the file ends partial, saying it. */
+    @Test
+    fun compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason() {
+        requireAccessAndNotifications()
+        val file = File(downloads, "egtkorin-e2e-bomb.zip").also { written += it }
+        LargeZips.bomb(file, 300L * LargeZips.MIB)
+        val engine = WatchedEngine(context, testEngine())
+        val rig = rig("e2e-bomb", engine)
+        readWhole(rig, file)
+        val row = checkNotNull(rig.row(file))
+        assertEquals("$row", FileStatus.PARTIAL, row.status)
+        assertTrue("its reason: $row", "ratio" in row.issues)
+        assertFalse("it waits no more: $row", FileLimits.waits(row))
+        assertTrue("the analyzer went on: $row", row.issues.none { it in ANALYZER_ENDED } && engine.died.get() == 0)
+        val said = "${row.entries} entries, ${row.issues}"
+        passed("compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason", said)
+    }
+
+    /**
+     * «Mirar ahora» on the sheet of a large file that waits, tapped on the screen: it says that it looks inside, and
+     * «Cancelar» leaves the file waiting, with the sentence that says it was cancelled.
+     */
+    @Test
+    fun look_now_starts_and_cancelled_says_so() {
+        requireAccessAndNotifications()
+        moduleTurnedOn = true
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true) } }
+        val file = largeDownload("egtkorin-e2e-look.zip", FOUR_GIB, "nothing".toByteArray())
+        runBlocking { graph.fileQueue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+        assertTrue("it waits: ${fileRow(file)}", fileRow(file)?.let(FileLimits::waits) == true)
+        val ui = CheckUi(TEST)
+        val look = {
+            runBlocking { withTimeout(STEP_TIMEOUT_MS) { graph.largeLooks().state.first() } }
+                ?.takeIf { it.path == file.path }
+        }
+        try {
+            E2e.wakeAndUnlock()
+            val launch =
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            opened = instrumentation.startActivitySync(launch)
+            instrumentation.waitForIdleSync()
+            val sheet = FileIntents.details(context, FileAlertTags(context).getOrCreate(file.path))
+            sheet.send(context, 0, null, null, null, null, E2e.tapOptions())
+            ui.click(R.string.files_large_look_now)
+            ui.find("that it looks inside") { it.text == ui.string(R.string.files_large_progress_title) }
+            assertEquals("the look on the way", true, look()?.running)
+            ui.click(R.string.files_full_cancel)
+            val said = ui.string(R.string.files_large_cancelled)
+            ui.find("that it was cancelled") { it.text == said }
+            assertEquals(LookEnd.CANCELLED, look()?.end)
+            val row = checkNotNull(fileRow(file))
+            assertEquals("nothing good is said of it: $row", FileStatus.PARTIAL, row.status)
+            assertTrue("it goes on waiting: $row", FileLimits.waits(row))
+            passed("look_now_starts_and_cancelled_says_so", "«$said», ${row.entries} entries read")
+        } finally {
+            graph.largeLooks().cancel()
+            FileAlertTags(context).remove(file.path)
+        }
+    }
+
+    /** Phase a: two pages of a large ZIP are read and stored, and the process dies while the third is read. */
+    @Test
+    fun kill_in_a_page_of_a_large_zip_phase_a() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_LARGE_A` only", phase() == PHASE_LARGE_A)
+        requireAccessAndNotifications()
+        val file = largeDownload(KILL_LARGE_NAME, FOUR_GIB / 2, "nothing".toByteArray())
+        val engine = WatchedEngine(context, testEngine(), pageMs = SHORT_PAGE_MS)
+        val rig = rig(KILL_LARGE_RIG, engine)
+        engine.fate = { cursor ->
+            if (engine.read.size == PAGES_BEFORE_THE_KILL) dieInThisPage(assertWaits(rig, file), engine.read + cursor)
+            PageFate.READ
+        }
+        readWhole(rig, file)
+        fail("the process survived its page: ${rig.row(file)}")
+    }
+
+    /** Leaves for phase b where the file is at [place] and the cursors of its pages, and ends this process soon. */
+    private fun dieInThisPage(
+        place: LargeFileProgressEntity,
+        cursors: List<String>,
+    ) {
+        assertEquals("the page asked for is the one stored", place.cursor, cursors.last())
+        FileOutputStream(File(context.filesDir, KILL_LARGE_NOTE)).use { out ->
+            out.write((listOf("${place.pages}") + cursors).joinToString("\n").toByteArray())
+            out.fd.sync()
+        }
+        E2e.declareFault("main", FaultKind.KILL, 1, "the app ends itself while a page of a large file is read")
+        E2e.log("$TEST phase_a armed $PHASE_LARGE_A: page ${place.pages + 1} (the process dies here)")
+        thread(name = "kill-app") {
+            SystemClock.sleep(IN_THE_PAGE_MS)
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    /**
+     * Phase b, in the next process: the file still waits, half read; it goes on from the last page stored and reads
+     * none of the earlier ones again; until the last one is read, nothing says that it is complete.
+     */
+    @Test
+    fun kill_in_a_page_of_a_large_zip_phase_b() {
+        assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_LARGE_B` only", phase() == PHASE_LARGE_B)
+        val file = File(downloads, KILL_LARGE_NAME).also { written += it }
+        val note = File(context.filesDir, KILL_LARGE_NOTE).also { written += it }.readText().split("\n")
+        val cursors = note.drop(1)
+        assertEquals("phase a read its pages", PAGES_BEFORE_THE_KILL + 1, cursors.size)
+        val engine = WatchedEngine(context, testEngine(), pageMs = SHORT_PAGE_MS)
+        val rig = rig(KILL_LARGE_RIG, engine, goesOn = true)
+        val found = assertWaits(rig, file)
+        assertEquals("pages stored", note.first().toInt(), found.pages)
+        assertEquals("the page where it was", cursors.last(), found.cursor)
+        assertTrue("half read: ${rig.row(file)}", checkNotNull(rig.row(file)).entries in 1 until LargeZips.ENTRIES)
+        passed("kill_in_a_page_of_a_large_zip_phase_a", "the process died in page ${found.pages + 1}")
+        engine.fate = { _ -> PageFate.READ.also { assertWaits(rig, file) } }
+        runBlocking { assertTrue("it was left half read", rig.lane.look(file.path, { true }) {}) }
+        assertEquals("the first page read again", cursors.last(), engine.read.first())
+        assertEquals("read twice", emptySet<String>(), engine.read.toSet() intersect cursors.dropLast(1).toSet())
+        val row = checkNotNull(rig.row(file))
+        assertEquals("$row", FileStatus.COMPLETE, row.status)
+        assertEquals("every entry, and once: $row", LargeZips.ENTRIES, row.entries)
+        val went = "went on from page ${found.pages + 1}, ${engine.read.size} more"
+        passed("kill_in_a_page_of_a_large_zip_phase_b", went)
+    }
+
+    /** A rig of its own, like the app's queue and lane; the same [name] goes on with what was stored. */
+    private fun rig(
+        name: String,
+        engine: WatchedEngine,
+        listAt: Long = LIST_TIME,
+        goesOn: Boolean = false,
+    ): LargeFileRig {
+        if (!goesOn && rigs.none { it.name == name }) LargeFileRig.delete(context, name)
+        return LargeFileRig(context, name, engine, FilesOn, listAt).also { rigs += it }
+    }
+
+    private fun largeDownload(
+        name: String,
+        total: Long,
+        last: ByteArray,
+        locked: Boolean = false,
+    ): File {
+        val file = File(downloads, name)
+        written += file
+        LargeZips.spread(file, total, last, locked)
+        return file
+    }
+
+    /** [file] as it is found, which leaves it waiting, and then all its pages. */
+    private fun readWhole(
+        rig: LargeFileRig,
+        file: File,
+    ) = runBlocking {
+        rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH)
+        assertWaits(rig, file)
+        assertTrue("it was left half read: ${rig.row(file)}", rig.lane.look(file.path, { true }) {})
+    }
+
+    /** [file] is hashed, and only waits: nothing good is said of it. Where it is. */
+    private fun assertWaits(
+        rig: LargeFileRig,
+        file: File,
+    ): LargeFileProgressEntity {
+        val row = checkNotNull(rig.row(file)) { "no row for ${file.name}" }
+        assertEquals("$row", FileStatus.PARTIAL, row.status)
+        assertNotNull("its hash: $row", row.sha256)
+        assertTrue("it waits: $row", LARGE_WAITING in row.issues)
+        return checkNotNull(rig.place(file)) { "where it is, is not known: $row" }
+    }
+
+    private fun idleAnalyzerKb(): Int = analyzerPeakKb(writePrivate("tiny.txt", "EgtKorin e2e".toByteArray()))
+
+    /** The peak of a new analyzer's process once it has read [file]. */
+    private fun analyzerPeakKb(file: File): Int {
+        graph.analyzer.release()
+        clients.forEach { it.release() }
+        E2e.waitUntil("no analyzer process", STEP_TIMEOUT_MS) {
+            AnalyzerHangProbe.analyzerProcesses(context).isEmpty()
+        }
+        val client = client()
+        val outcome =
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                runBlocking { client.analyzeFile(fd, ANALYZE_BUDGET_MS) }
+            }
+        assertTrue("${file.name}: $outcome", outcome is AnalyzerOutcome.Reply)
+        return checkNotNull(analyzerPeakKb(context)) { "the analyzer's memory was not read" }.also { client.release() }
+    }
+
+    private fun startFilter() {
+        E2e.shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+        assertNull("VPN consent still needed after appops", VpnService.prepare(context))
+        filterStarted = true
+        graph.filter.start()
+        E2e.waitUntil("filter active", STEP_TIMEOUT_MS) { graph.filterStatus.state.value is FilterState.Active }
+    }
+
+    /** Runs [script] with the shell user's `sh`, fed on its standard input. */
+    private fun shellScript(script: String): String {
+        val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$script\n".toByteArray()) }
+        return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
     /** One call over [file] that ends with the analyzer dead, [during] it; what the app makes of that death. */
@@ -1151,6 +1621,8 @@ class FileScanEndToEndTest {
         const val PHASE_MOVE_B = "kill-move-b"
         const val PHASE_ALERT_A = "kill-alert-a"
         const val PHASE_ALERT_B = "kill-alert-b"
+        const val PHASE_LARGE_A = "kill-large-a"
+        const val PHASE_LARGE_B = "kill-large-b"
         const val BUDGET_ARGUMENT = "analyzerBudgetMs"
         const val HOOKS_DIR = "test-hooks"
         const val MID_MOVE = "mid-move-after-q"
@@ -1178,6 +1650,33 @@ class FileScanEndToEndTest {
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L
+        const val FOUR_GIB = 4L * 1024 * LargeZips.MIB
+
+        /** What the app may take for a file of 4 GiB over one of 300 MiB: the noise of the measure. */
+        const val APP_MARGIN_KB = 16L * 1024
+
+        /** The analyzer's peak over its rest, with an ordinary file and with the worst. */
+        const val ORDINARY_LIMIT_KB = 144 * 1024
+        const val HOSTILE_LIMIT_KB = 240 * 1024
+        const val PASSES_ARGUMENT = "e2ePasses"
+        const val CARD_ARGUMENT = "e2eCard"
+        const val PASSES = 3
+        const val SHORT_PAGE_MS = 500L
+
+        /** More than three tries of any number of pages that 2 GiB may take. */
+        const val MAX_TURNS = 200
+        const val PAGES_MS = 300_000L
+
+        /** Each leaves a minute counted, of the fifteen that a file has. */
+        const val APPS_GONE = 8
+        const val PAGES_BEFORE_THE_KILL = 2
+        const val IN_THE_PAGE_MS = 150L
+        const val KILL_LARGE_NAME = "egtkorin-e2e-kill-large.zip"
+        const val KILL_LARGE_RIG = "e2e-killed-app"
+        const val KILL_LARGE_NOTE = "e2e-killed-app.txt"
+        val ANALYZER_ENDED =
+            setOf("analyzer_died", "analyzer_timeout", "analyzer_unavailable", FileScanRules.KILLED)
+
         const val KHS1_HEADER = 12
         const val SHA256_BYTES = 32
 
