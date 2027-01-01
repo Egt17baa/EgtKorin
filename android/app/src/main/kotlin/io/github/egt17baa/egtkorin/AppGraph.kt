@@ -80,6 +80,7 @@ import io.github.egt17baa.egtkorin.files.FullScanRoots
 import io.github.egt17baa.egtkorin.files.FullScanRunner
 import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.InotifyProbe
+import io.github.egt17baa.egtkorin.files.MediaStoreLook
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.NoticeKind
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
@@ -853,7 +854,12 @@ class AppGraph(
             mediaStore = !TestHooks.flag("watch-only-file-observer"),
             // Each walk checks the folders it believes watched against the kernel's own list.
             kernelWatches = InotifyProbe::processInodes,
+            mediaStoreMark = mediaStoreLook::mark,
         )
+
+    private val mediaStoreLook by lazy {
+        MediaStoreLook(foreignProviders, { WatchedFolders.possible(Environment.getExternalStorageDirectory()) })
+    }
 
     /** The screen the last file alert asked for (`MainActivity` sets it; the Files tab, Task 23, navigates). */
     val fileScreenRequests = FileScreenRequests()

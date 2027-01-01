@@ -579,7 +579,7 @@ class LookGate(
         /** The process's gate: the watch, the recoveries and the full scans share what it knows. */
         val process: LookGate by lazy { LookGate() }
 
-        private fun folderMtime(dir: File): Long? =
+        internal fun folderMtime(dir: File): Long? =
             try {
                 val st = Os.stat(dir.path)
                 st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS

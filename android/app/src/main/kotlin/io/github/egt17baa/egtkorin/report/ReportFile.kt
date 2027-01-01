@@ -183,7 +183,7 @@ class ReportFile(
             uri,
             arrayOf(OpenableColumns.SIZE),
             signal,
-            @JvmSerializableLambda { c ->
+            read = @JvmSerializableLambda { c ->
                 val i = c.getColumnIndex(OpenableColumns.SIZE)
                 if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
             },

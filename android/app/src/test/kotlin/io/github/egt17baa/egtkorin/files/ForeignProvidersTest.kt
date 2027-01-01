@@ -64,6 +64,7 @@ class ForeignProvidersTest {
         override fun query(
             uri: Uri,
             columns: Array<String>,
+            filter: Bundle?,
             signal: CancellationSignal,
         ): Cursor? = asked("query") as Cursor?
 
@@ -123,7 +124,7 @@ class ForeignProvidersTest {
         mapOf(
             "read" to { it.open(DOCUMENT, CancellationSignal()) },
             "write" to { it.write(DOCUMENT, CancellationSignal()) {} },
-            "query" to { it.look(DOCUMENT, arrayOf(OpenableColumns.SIZE), CancellationSignal(), ::size) },
+            "query" to { it.look(DOCUMENT, arrayOf(OpenableColumns.SIZE), CancellationSignal(), read = ::size) },
             "delete" to { it.delete(DOCUMENT, CancellationSignal()) },
         )
 

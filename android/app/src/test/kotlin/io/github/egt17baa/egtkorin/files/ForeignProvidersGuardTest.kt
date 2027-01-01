@@ -144,6 +144,7 @@ class ForeignProvidersGuardTest {
                 "check/QrReader.kt" to
                     "gate.call(timeoutMs, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->",
                 "report/ReportFile.kt" to "calls.call(budgetMs, work = work)",
+                "files/MediaStoreLook.kt" to "calls.call(BUDGET_MS) { signal -> ask(watched, signal) }",
             ).associateWith { OWN_THREADS } +
                 mapOf(
                     ("analyzer/QrImageDecoder.kt" to IN_MEMORY) to "bytes already read, in the analyzer: no URI",

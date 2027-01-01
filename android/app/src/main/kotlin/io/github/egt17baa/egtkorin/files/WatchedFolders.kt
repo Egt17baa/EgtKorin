@@ -61,6 +61,9 @@ object WatchedFolders {
      */
     fun required(primary: File): List<WatchedRoot> = listOf(WatchedRoot(File(primary, DOWNLOADS), DOWNLOADS_DEPTH))
 
+    /** Every folder that may be watched under [primary], there or not, without their subfolders. */
+    fun possible(primary: File): List<File> = (required(primary) + messaging(primary) { true }).map { it.dir }
+
     /**
      * The messaging folders that [exists] says are there now: the watch reads them again at every walk (review NR3-1),
      * so one that appears is watched and one that is gone is no gap.

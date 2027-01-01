@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.content.ContentProviderClient
 import android.content.ContentResolver
+import android.content.Intent
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
@@ -19,9 +20,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** The calls that the door makes to one provider, through a client that is closed once (a seam for the tests). */
 interface ProviderClient : AutoCloseable {
+    /** The rows of [uri] that [filter] asks for (the `QUERY_ARG_…` of `ContentResolver`); null: all of them. */
     fun query(
         uri: Uri,
         columns: Array<String>,
+        filter: Bundle?,
         signal: CancellationSignal,
     ): Cursor?
 
@@ -51,8 +54,9 @@ private class DeviceClient(
     override fun query(
         uri: Uri,
         columns: Array<String>,
+        filter: Bundle?,
         signal: CancellationSignal,
-    ): Cursor? = client.query(uri, columns, null, null, null, signal)
+    ): Cursor? = client.query(uri, columns, filter, signal)
 
     override fun openTyped(
         uri: Uri,
@@ -103,8 +107,21 @@ class ForeignProviders internal constructor(
         uri: Uri,
         columns: Array<String>,
         signal: CancellationSignal,
+        filter: Bundle? = null,
         read: (Cursor) -> T,
-    ): T? = answered { client(uri).use { client -> client.query(uri, columns, signal)?.use(read) } }
+    ): T? = answered { client(uri).use { client -> client.query(uri, columns, filter, signal)?.use(read) } }
+
+    /**
+     * The version of the volume [name] of MediaStore, whose provider answers [uri], with the call that
+     * `MediaStore.getVersion` sends; null if it does not say.
+     */
+    fun volumeVersion(
+        uri: Uri,
+        name: String,
+    ): String? {
+        val extras = Bundle().apply { putString(Intent.EXTRA_TEXT, name) }
+        return answered { client(uri).use { it.call(GET_VERSION, extras) } }?.getString(Intent.EXTRA_TEXT)
+    }
 
     /** [uri] opened read-only. Closing the descriptor closes the client too. */
     fun open(
@@ -246,5 +263,8 @@ class ForeignProviders internal constructor(
         /** `DocumentsContract.METHOD_DELETE_DOCUMENT` and `EXTRA_URI`, which are hidden. */
         const val DELETE_DOCUMENT = "android:deleteDocument"
         const val EXTRA_URI = "uri"
+
+        /** `MediaStore.GET_VERSION_CALL`, which is hidden. */
+        const val GET_VERSION = "get_version"
     }
 }

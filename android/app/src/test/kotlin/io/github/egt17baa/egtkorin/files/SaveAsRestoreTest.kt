@@ -463,6 +463,7 @@ class SaveAsRestoreTest {
                 override fun query(
                     uri: Uri,
                     columns: Array<String>,
+                    filter: Bundle?,
                     signal: CancellationSignal,
                 ): Cursor? = null
 

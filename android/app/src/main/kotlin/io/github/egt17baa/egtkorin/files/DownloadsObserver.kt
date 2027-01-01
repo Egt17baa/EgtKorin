@@ -12,9 +12,9 @@ import io.github.egt17baa.egtkorin.safeLog
 /**
  * The second trigger of the watch (spec Plan 5b §5.4): a change in the MediaStore's downloads or anywhere in its
  * external Files collection (a browser, a download manager or a messaging app that writes
- * through the provider, which `FileObserver` may not see) calls [onChange], which asks for a recovery scan of every
- * watched root. The change itself is not trusted for a path: the recovery scan lists the folders. [register] and
- * [unregister] can be called more than once; [onChange] is contained (logged).
+ * through the provider, which `FileObserver` may not see) calls [onChange], for which every watched root is walked when
+ * [MediaStoreChanges] says. The change itself is not trusted for a path: the recovery scan lists the folders.
+ * [register] and [unregister] can be called more than once; [onChange] is contained (logged).
  */
 class DownloadsObserver(
     private val resolver: ContentResolver,

@@ -24,9 +24,8 @@ import java.nio.file.Files
 /**
  * One owner's real-time watch (spec Plan 5b §5.4), started by the [WatchCoordinator] inside the service that owns it
  * (the filter's VPN service or `FileWatchService`): the folders' [watcher] hands written files to the [debouncer],
- * whose
- * stable files go to the [queue]; a change the MediaStore [observer] sees, or a path the queue cannot take now (too
- * many waiting), asks for a [recovery] scan, which lists the folders. [start] starts the watchers and the
+ * whose stable files go to the [queue]; a change the MediaStore [observer] sees (when [mediaStore] says), or a path
+ * the queue cannot take now (too many waiting), asks for a [recovery] scan, which lists the folders. [start] starts the watchers and the
  * MediaStore observer at once and, in the background, [prepare] (the access read again, `StorageAccessMonitor.check`)
  * and then a recovery scan: what came while nobody watched (a handover, a service the system killed) is found. Requests
  * for a recovery are coalesced: one runs at a time, at most one waits, [recoveryQuietMs] after the request (a download
@@ -46,6 +45,8 @@ class FileWatchHost(
     private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
     /** Its names read empty and still open are behind. */
     private val looks: LookGate = LookGate.process,
+    /** What MediaStore and the folders given say now ([MediaStoreLook.mark]); null: not known. */
+    private val mediaStoreMark: suspend (List<File>) -> MediaStoreMark? = { null },
 ) : WatchRun {
     private val lock = Any()
 
@@ -113,6 +114,15 @@ class FileWatchHost(
      */
     private var losses = 0L
 
+    /** When the changes that MediaStore tells of, which may be in no watched folder, are walked for. */
+    val mediaStore =
+        MediaStoreChanges(
+            scope,
+            recoveryQuietMs,
+            coverage = { watcher.live.value.let { it.copy(behind = it.behind || behindState.value) } },
+            look = mediaStoreMark,
+        ) { requestRecovery(CAUSE_MEDIA_STORE, recoveryQuietMs) }
+
     /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1). */
     override val changes: Flow<WatchCoverage>
         get() =
@@ -169,8 +179,14 @@ class FileWatchHost(
         requestRecovery(cause)
     }
 
-    /** A recovery scan soon, asked for by [cause]; one already waiting or running takes this request too. */
-    fun requestRecovery(cause: String = CAUSE_OTHER) {
+    /**
+     * A recovery scan soon, asked for by [cause], which has waited for [waitedMs] already; one already waiting or
+     * running takes this request too.
+     */
+    fun requestRecovery(
+        cause: String = CAUSE_OTHER,
+        waitedMs: Long = 0,
+    ) {
         synchronized(lock) {
             asked += cause
             if (looping) {
@@ -178,7 +194,7 @@ class FileWatchHost(
                 return
             }
             looping = true
-            val wait = maxOf(recoveryQuietMs, backoffMs)
+            val wait = maxOf(recoveryQuietMs, backoffMs) - waitedMs
             scope.launch {
                 delay(wait)
                 recoverWhileAsked()
@@ -195,6 +211,7 @@ class FileWatchHost(
             val lossesAsked =
                 synchronized(lock) {
                     again = false
+                    mediaStore.cover { asked += CAUSE_MEDIA_STORE }
                     runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
                     asked.clear()
                     losses
@@ -204,6 +221,7 @@ class FileWatchHost(
             }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
+            val mark = mediaStore.mark()
             // Taken right before the scan starts: a loss counted up to here, the walk's included, is covered.
             val (before, lossesBefore) = synchronized(lock) { refusals to losses }
             val result = contained("recovery") { recovery.run() }
@@ -216,6 +234,7 @@ class FileWatchHost(
                         backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
                         again = true
                     } else {
+                        mediaStore.walked(mark)
                         backoffMs = 0
                     }
                     // Caught up only when this pass offered everything, nothing was refused meanwhile, and no loss
@@ -312,6 +331,8 @@ class FileWatchHost(
              * walks' cross-check; used only with [fileObserver] (no observer, nothing to check).
              */
             kernelWatches: (() -> Set<Long>?)? = null,
+            /** [MediaStoreLook.mark]; not known, every change that MediaStore tells of is walked for. */
+            mediaStoreMark: suspend (List<File>) -> MediaStoreMark? = { null },
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -356,11 +377,23 @@ class FileWatchHost(
                 DownloadsObserver(resolver, handler) {
                     // A MediaStore change names no folder: every folder waits X before a walk looks into it.
                     looks.anyEvent()
-                    if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE)
+                    if (mediaStore) host.mediaStore.heard()
                 }
             // The recovery's offers go through the host, which traces them in debug builds (matrix F-3).
             val scan = recovery { host.recoveryOffer(it) }
-            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs, looks = looks)
+            host =
+                FileWatchHost(
+                    watcher,
+                    observer,
+                    debouncer,
+                    scan,
+                    queue,
+                    scope,
+                    prepare,
+                    quietMs,
+                    looks = looks,
+                    mediaStoreMark = mediaStoreMark,
+                )
             return host
         }
     }
