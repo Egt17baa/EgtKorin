@@ -66,6 +66,8 @@ data class CheckOutcome(
     val links: List<CheckedLink>,
     val qr: QrInfo?,
     val notes: List<String>,
+    /** What the text itself says, apart from its links (a premium-rate number to call): any of them is a caution. */
+    val signals: List<CheckSignal>,
     /**
      * The withheld kinds whose `list_missing` part was checked with the copy the phone kept (FP-7; counsel's opinion
      * on lot 5c, point 9 (b)): sent, and not `list_unreadable` in the engine's report. Their line is
@@ -134,14 +136,14 @@ private fun headingFor(
 
 /**
  * Reads the engine's report (docs/formats.md, «Informe») and never trusts it (Invariant 1). A report that does not
- * read (not JSON, a key or a type out of its schema) is [CheckLevel.UNCHECKED] with [REPORT_UNREADABLE], and nothing
- * else but [LISTS_OLD] if it is due. A code this version does not know never lowers anything: an unknown level counts
- * as [CheckLevel.UNCHECKED], and an unknown severity, source, QR kind, clean status or note adds [REPORT_UNREADABLE]
- * where it is (the link, or the result), so a «Peligro» elsewhere stays; an unknown signal code is kept with its
- * severity; an unknown issue is an issue. The level is never lower than what the signals and issues show, so an engine
- * that said «nomatch» next to a signal or an issue is not believed. Lists whose age is not [ListsAgeState.CURRENT] add
- * [LISTS_OLD], which takes «Sin coincidencias» away (never «Peligro» or «Precaución»); a result kept on the screen gets
- * it later through [aged], by the same rule.
+ * read (not JSON, a key, a type or a signal of the text itself out of its schema) is [CheckLevel.UNCHECKED] with
+ * [REPORT_UNREADABLE], and nothing else but [LISTS_OLD] if it is due. A code this version does not know never lowers
+ * anything: an unknown level counts as [CheckLevel.UNCHECKED], and an unknown severity, source, QR kind, clean status
+ * or note adds [REPORT_UNREADABLE] where it is (the link, or the result), so a «Peligro» elsewhere stays; an unknown
+ * signal code is kept with its severity; an unknown issue is an issue. The level is never lower than what the signals
+ * and issues show, so an engine that said «nomatch» next to a signal or an issue is not believed. Lists whose age is
+ * not [ListsAgeState.CURRENT] add [LISTS_OLD], which takes «Sin coincidencias» away (never «Peligro» or «Precaución»);
+ * a result kept on the screen gets it later through [aged], by the same rule.
  */
 object CheckReportParser {
     /** Kotlin's own issue: the report could not be read, or said something this version does not know. */
@@ -228,7 +230,16 @@ object CheckReportParser {
         )
 
     private val UNREADABLE =
-        CheckOutcome(CheckLevel.UNCHECKED, false, listOf(REPORT_UNREADABLE), 0, emptyList(), null, emptyList())
+        CheckOutcome(
+            CheckLevel.UNCHECKED,
+            false,
+            listOf(REPORT_UNREADABLE),
+            0,
+            emptyList(),
+            null,
+            emptyList(),
+            emptyList(),
+        )
 
     /** [json] read with the lists' [age] at the moment it is shown. */
     fun parse(
@@ -268,7 +279,7 @@ object CheckReportParser {
     ): CheckOutcome {
         val links = read.links.map { it.copy(level = floor(it.level, it.signals, it.issues + global)) }
         val complete = read.complete && global.isEmpty() && links.all { it.issues.isEmpty() }
-        val signals = links.flatMap { it.signals } + read.qr?.signals.orEmpty()
+        val signals = read.signals + links.flatMap { it.signals } + read.qr?.signals.orEmpty()
         val shown = floor(read.level, signals, global + links.flatMap { it.issues })
         val level = consistent(links.fold(shown) { l, link -> worse(l, link.level) }, links.isNotEmpty(), complete)
         return read.copy(level = level, complete = complete, issues = global, links = links)
@@ -334,11 +345,16 @@ object CheckReportParser {
  * [CheckLevel.UNCHECKED]; an unknown severity, source, QR kind, clean status or note adds
  * [CheckReportParser.REPORT_UNREADABLE] where it is.
  */
+@Suppress("TooManyFunctions") // One small reader per part of the report.
 private object ReportReader {
     /** The engine's report is at most 256 KiB (`MAX_REPORT_BYTES`); a UTF-16 length never exceeds the UTF-8 one. */
     private const val MAX_REPORT_CHARS = 256 * 1024
 
-    private val REPORT_KEYS = setOf("version", "level", "complete", "issues", "more", "qr", "items")
+    private val REPORT_KEYS = setOf("version", "level", "complete", "issues", "more", "qr", "signals", "items")
+
+    /** What the engine says of a text itself, and how many times at most. */
+    private val TEXT_SIGNALS = setOf("qr_premium_number")
+    private const val MAX_TEXT_SIGNALS = 32
     private val ITEM_KEYS =
         setOf(
             "text",
@@ -381,7 +397,15 @@ private object ReportReader {
             links = list(o["items"]).map(::link),
             qr = qr?.first,
             notes = notes.filter { it in CheckReportParser.NOTES }.distinct(),
+            signals = textSignals(o["signals"]),
         )
+    }
+
+    /** The text's own signals: one that this version does not know makes a report that it cannot read. */
+    private fun textSignals(value: Any?): List<CheckSignal> {
+        val signals = list(value)
+        if (signals.size > MAX_TEXT_SIGNALS) bad("text signals")
+        return signals.map { one -> signal(one)?.takeIf { it.code in TEXT_SIGNALS } ?: bad("text signal") }
     }
 
     private fun link(value: Any?): CheckedLink {

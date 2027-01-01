@@ -806,4 +806,5 @@ internal fun outcome(
     qr: QrInfo? = null,
     notes: List<String> = emptyList(),
     kept: Set<String> = emptySet(),
-): CheckOutcome = CheckOutcome(level, complete, issues, 0, links, qr, notes, kept)
+    said: List<CheckSignal> = emptyList(),
+): CheckOutcome = CheckOutcome(level, complete, issues, 0, links, qr, notes, said, kept)

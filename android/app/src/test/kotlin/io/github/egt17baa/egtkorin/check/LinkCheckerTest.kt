@@ -723,12 +723,12 @@ class LinkCheckerTest {
         val ALL_KINDS = listOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
 
         const val NO_MATCH_REPORT =
-            """{"version":1,"level":"nomatch","complete":true,"issues":[],"more":0,"qr":null,"items":[""" +
+            """{"version":1,"level":"nomatch","complete":true,"issues":[],"more":0,"qr":null,"signals":[],"items":[""" +
                 """{"text":"x.test","source":"domain","level":"nomatch","host":"x.test","host_unicode":"x.test",""" +
                 """"registrable":"x.test","signals":[],"issues":[],"allowed_by_user":false,""" +
                 """"clean":{"status":"not_applicable","url":null,"removed":[]}}]}"""
 
         const val EMPTY_REPORT =
-            """{"version":1,"level":"empty","complete":true,"issues":[],"more":0,"qr":null,"items":[]}"""
+            """{"version":1,"level":"empty","complete":true,"issues":[],"more":0,"qr":null,"signals":[],"items":[]}"""
     }
 }

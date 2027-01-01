@@ -47,12 +47,13 @@ class CheckReportTest {
         issues: List<String> = emptyList(),
         more: Int = 0,
         qr: String = "null",
+        signals: String = "[]",
         items: List<String> = listOf(item()),
         notes: List<String>? = null,
     ): String {
         val tail = notes?.let { ""","notes":${list(it.map(::q))}""" }.orEmpty()
         return """{"version":1,"level":${q(level)},"complete":$complete,"issues":${list(issues.map(::q))},""" +
-            """"more":$more,"qr":$qr,"items":${list(items)}$tail}"""
+            """"more":$more,"qr":$qr,"signals":$signals,"items":${list(items)}$tail}"""
     }
 
     /** A complete check with one shortener link: «Precaución» on its own, the base of every incomplete case. */
@@ -493,6 +494,72 @@ class CheckReportTest {
         assertEquals(CheckLevel.CAUTION, parse(report(level = "empty", qr = qr, items = emptyList())).level)
     }
 
+    /** A text that only asks to call a premium-rate number has no link, and is still a caution. */
+    @Test
+    fun a_signal_of_the_text_itself_is_a_caution() {
+        val premium = signal("qr_premium_number", part = "+34806123456")
+        val said = listOf(CheckSignal("qr_premium_number", Severity.CAUTION, "+34806123456"))
+        val alone = parse(report(level = "caution", signals = list(listOf(premium)), items = emptyList()))
+        assertEquals(CheckLevel.CAUTION, alone.level)
+        assertTrue(alone.complete)
+        assertEquals(said, alone.signals)
+        // Never below it, whatever level the engine gives, with a link that says nothing or with old lists.
+        for (level in listOf("empty", "nomatch", "unchecked")) {
+            for (items in listOf(emptyList(), listOf(item()))) {
+                val outcome = parse(report(level = level, signals = list(listOf(premium)), items = items))
+                assertEquals("$level $items", CheckLevel.CAUTION, outcome.level)
+            }
+        }
+        val old = parse(report(level = "caution", signals = list(listOf(premium))), ListsAgeState.OLD)
+        assertEquals(CheckLevel.CAUTION to said, old.level to old.signals)
+        val danger = item(level = "danger", signals = listOf(signal("list_phishing", "danger")))
+        val worse = parse(report(level = "danger", signals = list(listOf(premium)), items = listOf(danger)))
+        assertEquals(CheckLevel.DANGER, worse.level)
+        val many = parse(report(level = "caution", signals = list(List(32) { premium })))
+        assertEquals(32, many.signals.size)
+    }
+
+    @Test
+    fun a_report_whose_text_signals_do_not_read_is_not_believed() {
+        val premium = signal("qr_premium_number")
+        val whole = report(level = "nomatch")
+        val wrong =
+            listOf(
+                whole.replace(""""signals":[],"items"""", """"items""""),
+                report(level = "nomatch", signals = "null"),
+                report(level = "nomatch", signals = "{}"),
+                report(level = "nomatch", signals = list(listOf(signal("shortener")))),
+                report(level = "nomatch", signals = list(listOf(signal("new_code")))),
+                report(level = "nomatch", signals = list(listOf(signal("qr_premium_number", severity = "new")))),
+                report(level = "nomatch", signals = """["qr_premium_number"]"""),
+                report(level = "nomatch", signals = """[{"code":"qr_premium_number","severity":"caution"}]"""),
+                report(level = "nomatch", signals = list(listOf(premium.replace("}", ""","more":1}""")))),
+                report(level = "nomatch", signals = list(List(33) { premium })),
+            )
+        assertEquals(CheckLevel.NO_MATCH, parse(whole).level)
+        for (json in wrong) {
+            val outcome = parse(json)
+            assertEquals(json, CheckLevel.UNCHECKED, outcome.level)
+            assertEquals(json, listOf(REPORT_UNREADABLE), outcome.issues)
+            assertTrue(json, outcome.links.isEmpty())
+        }
+    }
+
+    /** A code that holds a plain text: the signal is the code's, and its number is left out if it may be a password. */
+    @Test
+    fun a_code_with_a_text_that_asks_to_call_is_a_caution() {
+        for ((part, redacted) in listOf("806123456" to false, "" to true)) {
+            val premium = signal("qr_premium_number", part = part)
+            val qr = """{"kind":"text","fields":{},"signals":[$premium],"redacted":$redacted}"""
+            for (items in listOf(emptyList(), listOf(item()))) {
+                val outcome = parse(report(level = "caution", qr = qr, items = items))
+                assertEquals(CheckLevel.CAUTION, outcome.level)
+                assertTrue(outcome.complete)
+                assertEquals(listOf(CheckSignal("qr_premium_number", Severity.CAUTION, part)), outcome.qr?.signals)
+            }
+        }
+    }
+
     @Test
     fun wifi_password_address_issue_is_never_no_match() {
         val qr = """{"kind":"wifi","fields":{"ssid":["Casa"]},"signals":[],"redacted":false}"""
@@ -612,7 +679,7 @@ class CheckReportTest {
          * `sms_golden_is_caution_with_brand_and_path`: «Paquetix» and `pppaquetix`), printed by the engine itself.
          */
         const val SMS_GOLDEN_REPORT =
-            """{"version":1,"level":"caution","complete":true,"issues":[],"more":0,"qr":null,"items":[""" +
+            """{"version":1,"level":"caution","complete":true,"issues":[],"more":0,"qr":null,"signals":[],"items":[""" +
                 """{"text":"https://corto.test/pppaquetix-ejemplo","source":"link","level":"caution",""" +
                 """"host":"corto.test","host_unicode":"corto.test","registrable":"corto.test","signals":[""" +
                 """{"code":"shortener","severity":"caution","part":"corto.test"},""" +
@@ -623,7 +690,7 @@ class CheckReportTest {
         /** The engine's report for `https://1️⃣tienda.test y https://ph%zish.test`, printed by the engine itself. */
         const val ODD_WRITING_REPORT =
             """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,""" +
-                """"items":[{"text":"https://1️⃣tienda.test","source":"link","level":"nomatch",""" +
+                """"signals":[],"items":[{"text":"https://1️⃣tienda.test","source":"link","level":"nomatch",""" +
                 """"host":"xn--1tienda-ef8c.test","host_unicode":"1⃣tienda.test",""" +
                 """"registrable":"xn--1tienda-ef8c.test","signals":[],"issues":[],"allowed_by_user":false,""" +
                 """"clean":{"status":"unchanged","url":null,"removed":[]}},""" +
@@ -712,13 +779,13 @@ class CheckReportTest {
 
 /** The engine's own report for `Entra en phish.test-Oferta.Corre`, with `phish.test` listed, as it prints it. */
 internal const val NET_REPORT_WITHOUT_CARD =
-    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[],""" +
-        """"notes":[]}"""
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"signals":[],""" +
+        """"items":[],"notes":[]}"""
 
 /** The same for `https://tienda.test/phish.test?utm_source=x`. */
 internal const val NET_REPORT_WITH_CARD =
-    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[""" +
-        """{"text":"https://tienda.test/phish.test?utm_source=x","source":"link","level":"nomatch",""" +
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"signals":[],""" +
+        """"items":[{"text":"https://tienda.test/phish.test?utm_source=x","source":"link","level":"nomatch",""" +
         """"host":"tienda.test","host_unicode":"tienda.test","registrable":"tienda.test","signals":[],"issues":[],""" +
         """"allowed_by_user":false,"clean":{"status":"cleaned","url":"https://tienda.test/phish.test",""" +
         """"removed":["utm_source"]}}],"notes":[]}"""

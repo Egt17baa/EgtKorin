@@ -246,6 +246,7 @@ private fun Result(
         Heading(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Body(stringResource(CheckTexts.headingDetail(heading)), GlassLevel.Medium)
         NoListNote(outcome)
+        for (signal in CheckTexts.ordered(outcome.signals)) Body(signalText(signal), GlassLevel.Medium)
         view.content?.let { ContentRead(it, outcome.qr) }
         outcome.qr?.let { QrBlock(it, hideWifi = view.content == null) }
     }
