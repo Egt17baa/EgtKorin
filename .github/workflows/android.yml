@@ -1239,7 +1239,8 @@ jobs:
             passed="$(adb logcat -d -s EgtKorinE2E:I || true)"
             for t in full_scan_runs_as_foreground_work_to_the_end \
               full_scan_with_the_filter_active_runs_as_foreground_work_to_the_end \
-              install_while_the_filter_is_active_is_scanned_at_once; do
+              install_while_the_filter_is_active_is_scanned_at_once \
+              trust_stays_with_an_update_and_goes_when_the_app_is_uninstalled; do
               if ! grep -q "AppScanWorkerEndToEndTest passed $t:" <<<"$passed"; then
                 echo "::error::AppScanWorkerEndToEndTest.$t did not log that it passed (skipped or not run)"
                 fail_check "AppScanWorkerEndToEndTest.$t"

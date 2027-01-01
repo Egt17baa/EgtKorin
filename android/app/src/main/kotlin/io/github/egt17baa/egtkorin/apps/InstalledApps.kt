@@ -51,6 +51,13 @@ interface InstalledApps {
     fun pairValues(packageName: String): List<String>?
 
     /**
+     * Whether Android knows [packageName], asked for it alone and also as an app that was uninstalled: one that is
+     * archived or hidden, or that came with the phone, is still known. False only when Android answers that it does not
+     * know it; null when the read failed.
+     */
+    fun isKnown(packageName: String): Boolean?
+
+    /**
      * Packages changed after [sequence] (a sequence of the current boot: Android counts from 0 at every boot). Null
      * only when Android says nothing changed since then; a read that fails throws (the caller reconciles in full).
      */
@@ -75,6 +82,7 @@ private const val FACT_FLAGS =
  * AppOps answers about another app; when it cannot verify the package it does not throw but returns the op's default
  * mode (`MODE_DEFAULT`), which [overlayAllowed] reads by the permission's grant (review m2 of the D-apps follow-up).
  */
+@Suppress("TooManyFunctions") // One small function per thing that is asked of Android.
 class AndroidInstalledApps internal constructor(
     context: Context,
     private val overlayMode: (uid: Int, packageName: String) -> Int,
@@ -166,6 +174,16 @@ class AndroidInstalledApps internal constructor(
 
     override fun pairValues(packageName: String): List<String>? =
         read("signers of a stored row") { PackageCertificate.of(pm.packageInfoOf(packageName, SigningDigest.FLAG)) }
+
+    override fun isKnown(packageName: String): Boolean? =
+        read("one app") {
+            try {
+                pm.packageInfoOf(packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
 
     override fun changedSince(sequence: Int): ChangedPackages? =
         pm.getChangedPackages(sequence)?.let { changed ->

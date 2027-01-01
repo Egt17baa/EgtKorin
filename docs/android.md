@@ -1049,13 +1049,15 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   primera vuelta del periódico): desinstalar el objetivo de `AppScanEndToEndTest` (su fila desaparece) e
   instalarlo otra vez (`pm install` de la APK que la CI copia a `/data/local/tmp`, `-e e2eTargetApk`) → su fila
   aparece en menos de 60 s, sin que haya corrido el periódico (mismo id y misma próxima ejecución) ni ningún
-  trabajo único (`FULL`, `RECONCILE`): la trae el receptor de paquetes que registra el servicio VPN. Al terminar
+  trabajo único (`FULL`, `RECONCILE`): la trae el receptor de paquetes que registra el servicio VPN. Y la confianza en
+  ese objetivo: sigue tras actualizarlo y se borra, en el análisis completo siguiente, tras desinstalarlo; con
+  `pm uninstall -k` (se guardan sus datos) sigue en Android 15 o posterior, y en Android 14 solo se registra. Al terminar
   vuelve a dejar el módulo como estaba (apagado: sin trabajos), para el filtro, reinstala el objetivo si falta y
   cancela los avisos que el análisis real haya publicado (los registra en logcat) y espera, como mucho 10 s, a que
   Android no muestre ninguno (W-C M2). Antes de cada `FULL` exige que los `FULL` anteriores acabaran en `SUCCEEDED` o
   `CANCELLED` (W-C N2). Deja, a propósito, las filas del análisis y el cursor que avanzan sus pasadas (W-C M3); el tope
   de la clase en la CI es de 900 s. La CI la lanza sola, después de
-  `AppScanEndToEndTest`, y la ejecución principal excluye las dos; el script exige las tres líneas
+  `AppScanEndToEndTest`, y la ejecución principal excluye las dos; el script exige las cuatro líneas
   «AppScanWorkerEndToEndTest passed <prueba>». Un cierre del proceso en esta prueba es un hallazgo del producto.
   No cubre «Pausar» y «Reanudar» ni un móvil real (ver la lista siguiente).
 - **`AnalyzerEndToEndTest`** (`apps/`, Plan 5b tarea 7): el analizador aislado (`FileAnalyzerService`, proceso
@@ -1931,7 +1933,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Avisos**: tras cada escritura, `AppAlertSink.publish(fila, confianza)` y, según lo que devuelve, la marca
     `alertedKind` (Plan 5b, tarea 5: ver «Avisos decididos desde lo guardado y barrido» en «Antimalware de archivos
     (Plan 5b)»); hay confianza solo con fila de confianza y la misma firma conocida. Antes de cada borrado (`delete`,
-    en trozos de 900), `retire(nombre)` por cada nombre, y después el borrado. Un sumidero que lanza se registra y la
+    en trozos de 900), `retire(nombre)` por cada nombre, después el borrado y, al final, la confianza (abajo). Un sumidero que lanza se registra y la
     cola sigue. El sumidero es `AppGraph.appAlerts` (ver «Avisos de apps (tarea 12)»).
   - **Eventos de paquete**: `AppGraph.packageEvents` (búfer de 64, se descarta el más viejo; `emitPackageEvent` usa
     `tryEmit` y nunca suspende). `collectPackageEvents` convierte cada evento en `scanPackages(listOf(nombre))` (una
@@ -2241,6 +2243,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     ajustes), después de escribir el ajuste; nunca al abrir la app ni tras una negativa. Una negativa no bloquea el
     módulo. La pestaña Apps muestra un aviso con un botón a los ajustes de notificaciones mientras
     `AppAlerts.canPost()` sea falso (permiso denegado o canal «Avisos de apps» apagado).
+  - **La confianza se va con la app** (`TrustOfGone`). En cada análisis completo se pregunta a Android por cada app de
+    confianza que no esté en la lista de instaladas, tenga o no resultado guardado, y al analizar una app suelta que ya no
+    está, por esa. Solo se borra si Android, preguntado también por las desinstaladas (`MATCH_UNINSTALLED_PACKAGES`),
+    contesta que no la conoce: una app actualizada, archivada, oculta o de fábrica la conserva, y si la lectura falla se
+    vuelve a preguntar en el análisis siguiente. Se borra lo último, tras el aviso y el resultado, sin que se cuele un
+    barrido ni lo corte una cancelación. Si la app se desinstaló y volvió entre dos análisis (otra fecha de instalación),
+    se borra antes de decidir su aviso: quien la reinstala lo ve otra vez. Límite: con el análisis de apps apagado no se
+    borra nada hasta que se enciende.
   - **«Ya no confío»** solo borra la fila de confianza: no publica ningún aviso (el usuario está viendo la ficha con
     su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse. Desde el Plan 5b
     (tarea 5) tampoco lo publica un barrido posterior: `AppGraph.untrustApp` borra la fila de confianza y guarda como

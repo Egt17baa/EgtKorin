@@ -6,6 +6,9 @@ import io.github.egt17baa.egtkorin.data.AppScanDao
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.TrustedAppDao
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 /** Pre-flight ruling 6, the app's one rule of trust: a trust row, a known signer, and the same one. */
 fun isTrusted(
@@ -29,4 +32,44 @@ suspend fun untrustWithoutAlert(
     trusted.untrust(packageName)
     val shown = results.get(packageName)?.let { AlertPolicy.standing(it, trusted = false) }
     if (shown != null) results.setAlerted(packageName, shown.name)
+}
+
+/**
+ * The end of a trust that the person did not take away: the app went. What is kept of it would tell that it was there,
+ * and an app that comes back is looked at again. Nothing here throws but cancellation: a failure is logged without the
+ * name of the app, the row stays and the next pass tries again.
+ */
+internal class TrustOfGone(
+    private val apps: InstalledApps,
+    private val trusted: TrustedAppDao,
+) {
+    /** The packages that are trusted; none when they cannot be read. */
+    suspend fun names(): List<String> = contained(emptyList()) { trusted.observeAll().first().map { it.packageName } }
+
+    /**
+     * Takes the trust away from those of [names] that Android, asked for each, does not know. One that it still knows
+     * (archived, hidden, of the phone itself) keeps it, and so does one whose read fails.
+     */
+    suspend fun forgetUnknown(names: List<String>) {
+        for (name in names) {
+            val gone = contained(false) { trusted.get(name) != null && apps.isKnown(name) == false }
+            if (gone) forget(name)
+        }
+    }
+
+    suspend fun forget(name: String) = contained(Unit) { trusted.untrust(name) }
+
+    @Suppress("TooGenericExceptionCaught") // Contained: the queue goes on.
+    private suspend fun <T> contained(
+        fallback: T,
+        block: suspend () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("app scan: trust of an app that is gone not read or not deleted", e)
+            fallback
+        }
 }

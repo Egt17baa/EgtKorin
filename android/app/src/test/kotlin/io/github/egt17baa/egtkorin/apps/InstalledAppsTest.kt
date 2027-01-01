@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.content.pm.Signature
@@ -596,6 +597,21 @@ class InstalledAppsTest {
         }
     }
 
+    /** What is kept of an app is deleted for one of these answers only: they are never taken for one another. */
+    @Test
+    @Config(shadows = [OneAppAsked::class])
+    fun an_app_that_is_known_one_that_is_not_and_a_failed_read_are_three_answers() {
+        install("com.example.installed")
+        assertEquals(true, apps().isKnown("com.example.installed"))
+        assertEquals("archived or hidden", true, apps().isKnown(OneAppAsked.KEPT))
+        assertEquals(false, apps().isKnown("com.example.never"))
+        ShadowLog.clear()
+        assertNull(apps().isKnown(OneAppAsked.REFUSED))
+        val said = ShadowLog.getLogs().joinToString { it.msg + it.throwable?.stackTraceToString().orEmpty() }
+        assertTrue(said, "one app unreadable" in said)
+        assertFalse(said, OneAppAsked.REFUSED in said)
+    }
+
     @Test
     fun boot_count_is_read_or_unknown() {
         Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 4)
@@ -797,6 +813,28 @@ class FailingInstallerFlags : ShadowApplicationPackageManager() {
 
     private fun refuseForPlay(packageName: String) {
         if (packageName == "com.android.vending") throw SecurityException("no access")
+    }
+}
+
+/** Android asked for one app: [KEPT] is only known with the uninstalled ones asked for too, and [REFUSED] fails. */
+@Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
+class OneAppAsked : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun getPackageInfo(
+        packageName: String,
+        flags: Any,
+    ): PackageInfo {
+        val asked = (flags as PackageManager.PackageInfoFlags).value
+        if (packageName == REFUSED) throw SecurityException("no access to $packageName")
+        if (packageName == KEPT && asked and PackageManager.MATCH_UNINSTALLED_PACKAGES.toLong() != 0L) {
+            return PackageInfo().also { it.packageName = packageName }
+        }
+        return super.getPackageInfo(packageName, flags)
+    }
+
+    companion object {
+        const val KEPT = "com.example.kept"
+        const val REFUSED = "com.example.refused"
     }
 }
 

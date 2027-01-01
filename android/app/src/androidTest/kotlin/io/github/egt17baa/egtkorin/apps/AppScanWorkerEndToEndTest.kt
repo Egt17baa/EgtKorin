@@ -19,12 +19,14 @@ import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -44,7 +46,7 @@ import java.util.UUID
  * a foreground service's) was posted while it ran, and that the app's process is the one it started in. Then the same
  * with the DNS filter Active (the means of `FilterEndToEndTest`), and, while it is Active, the fabricated target of
  * `AppScanEndToEndTest` installed again: its row appears from the package receiver the VPN service registered,
- * without the periodic run.
+ * without the periodic run. Last, what becomes of the trust in that target when it is updated and uninstalled.
  *
  * `MainActivity` stays open, as when the user turns the module on: the work may start its foreground service on every
  * API level. The module is turned on for each test and set back afterwards; the rows of the app scan are deleted
@@ -177,6 +179,50 @@ class AppScanWorkerEndToEndTest {
             "install_while_the_filter_is_active_is_scanned_at_once",
             "row ${waitedMs}ms after the install, no periodic or one-time run, filter Active, pid $pid",
         )
+    }
+
+    /**
+     * «Confío en esta app» stays with an app that is updated and goes with one that is uninstalled. One uninstalled
+     * with its data kept, as an archived one is, is still known to Android from version 15 on; before it, what Android
+     * answers is only logged.
+     */
+    @Test
+    fun trust_stays_with_an_update_and_goes_when_the_app_is_uninstalled() {
+        val dao = graph.db.trustedApps()
+        val trusted = { runBlocking { dao.get(TARGET) } != null }
+        if (!targetInstalled()) install()
+        awaitQuiet()
+        try {
+            runBlocking { graph.appScanner.scanPackages(listOf(TARGET), force = true) }
+            val signer = checkNotNull(row(TARGET)?.signingDigest) { "no signer of the target" }
+            runBlocking { dao.trust(TrustedAppEntity(TARGET, signer, System.currentTimeMillis())) }
+            val before = checkNotNull(row(TARGET)).lastUpdateTime
+
+            install()
+            runBlocking { graph.appScanner.reconcile() }
+            assertTrue("the update was seen", checkNotNull(row(TARGET)).lastUpdateTime > before)
+            assertTrue("after an update", trusted())
+
+            assertEquals("pm uninstall -k", "Success", E2e.shell("pm uninstall -k $TARGET").trim())
+            assertFalse("with its data only", targetInstalled())
+            runBlocking { graph.appScanner.reconcile() }
+            assertNull("its result goes", row(TARGET))
+            val withData = trusted()
+            E2e.log("trust after uninstall_with_data_kept sdk=${Build.VERSION.SDK_INT} kept=$withData")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) assertTrue("its data kept", withData)
+
+            install()
+            runBlocking { dao.trust(TrustedAppEntity(TARGET, signer, System.currentTimeMillis())) }
+            assertEquals("pm uninstall", "Success", E2e.shell("pm uninstall $TARGET").trim())
+            runBlocking { graph.appScanner.reconcile() }
+            assertFalse("after it was uninstalled", trusted())
+            passed(
+                "trust_stays_with_an_update_and_goes_when_the_app_is_uninstalled",
+                "kept by an update, with its data kept: $withData, gone with the app",
+            )
+        } finally {
+            runBlocking { dao.untrust(TARGET) }
+        }
     }
 
     /**

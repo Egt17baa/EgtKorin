@@ -152,6 +152,7 @@ class AppScanner(
     private val queue = Mutex()
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
     private val rootState = MutableStateFlow<Set<RootSignal>>(emptySet())
+    private val trustOfGone = TrustOfGone(apps, trusted)
 
     val progress: StateFlow<ScanProgress> = progressState.asStateFlow()
 
@@ -440,7 +441,8 @@ class AppScanner(
     )
 
     /**
-     * Every installed app but this one, in [order]; rows of apps no longer installed are deleted first. The scan's
+     * Every installed app but this one, in [order]; rows of apps no longer installed are deleted first, and the trust
+     * of those that Android no longer knows, which may have no row. The scan's
      * notification shows how many are done, and an alert goes out while its app is analysed: in a known order, whoever
      * reads both could tell the app. Nothing depends on the order: a pass that was cut goes on from the stored rows.
      */
@@ -448,7 +450,7 @@ class AppScanner(
         val installed = order(apps.summaries().filter { it.packageName != selfPackage })
         val stored = results.all().associateBy { it.packageName }
         val names = installed.mapTo(HashSet()) { it.packageName }
-        delete(stored.keys.filter { it !in names })
+        delete((stored.keys + trustOfGone.names()).filter { it !in names })
         var written = 0
         installed.forEachIndexed { i, summary ->
             step(i, installed.size, summary.packageName)
@@ -949,9 +951,12 @@ class AppScanner(
     ): AppScanResultEntity {
         // Before anything is stored: one write, and one alert for all that is known of the app.
         val row = batch.second.compared(previous, scanned)
-        val isTrusted = isTrusted(row)
+        // Uninstalled and installed again since the last pass: whoever trusted the one before has not seen this one.
+        val another = previous != null && !sameInstall(previous, row)
+        val isTrusted = !another && isTrusted(row)
         return withContext(NonCancellable) {
             alone {
+                if (another) trustOfGone.forget(row.packageName)
                 // The stored mark of now: a sweep may have written it since [previous] was read. Another install of
                 // the package (audit I2: uninstalled, its row kept, installed again) has no previous: alerted afresh.
                 val before =
@@ -1030,12 +1035,12 @@ class AppScanner(
             false
         }
 
-    /** Deletes [name]'s row if there is one. Always null: nothing was written. */
+    /** Deletes what is kept of [name], which is gone ([delete]), if there is any. Always null: nothing was written. */
     private suspend fun drop(
         name: String,
         stored: AppScanResultEntity?,
     ): AppScanResultEntity? {
-        if (stored != null) delete(listOf(name))
+        if (stored != null || name in trustOfGone.names()) delete(listOf(name))
         return null
     }
 
@@ -1043,7 +1048,9 @@ class AppScanner(
      * Deletes in statements of at most 900 names (below SQLite's oldest limit of 999 bound variables). Each name's
      * alert is retired first, then the rows are deleted (spec Plan 5b §5.2 point 5: a process that dies in between
      * leaves a row without an alert, never an alert without a row); a failing sink is logged and the queue goes on.
-     * Like [write], each "retire and delete" runs to the end once started, even if the call is cancelled.
+     * Last, the trust of those that Android no longer knows ([TrustOfGone]): the other way round, a cut would leave an
+     * alert of an app that is gone. Like [write], each chunk runs to the end once started, even if the call is
+     * cancelled.
      */
     private suspend fun delete(names: List<String>) {
         names.chunked(MAX_DELETE_NAMES).forEach { chunk ->
@@ -1051,6 +1058,7 @@ class AppScanner(
                 alone {
                     chunk.forEach { name -> tellAlerts("app scan: alert removal failed", Unit) { alerts.retire(name) } }
                     results.delete(chunk)
+                    trustOfGone.forgetUnknown(chunk)
                 }
             }
         }

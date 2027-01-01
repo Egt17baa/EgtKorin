@@ -91,7 +91,19 @@ internal class FakeApps : InstalledApps {
         installed[f.summary.packageName] = f
     }
 
-    override fun summaries(): List<AppSummary> = installed.values.map { it.summary }
+    /** Replaces the list of apps: one that fails, or that comes short. */
+    var listing: (() -> List<AppSummary>)? = null
+
+    /** What Android answers of an app asked for by itself (null: the read failed); by default, if it is installed. */
+    val known = mutableMapOf<String, Boolean?>()
+    val asked = mutableListOf<String>()
+
+    override fun summaries(): List<AppSummary> = listing?.invoke() ?: installed.values.map { it.summary }
+
+    override fun isKnown(packageName: String): Boolean? {
+        asked += packageName
+        return if (packageName in known) known[packageName] else packageName in installed
+    }
 
     override fun capabilities(): ActiveCapabilities {
         capabilityReads++
@@ -283,7 +295,11 @@ internal class FakeTrusted : TrustedAppDao {
     /** Runs at the start of `get`: lets a test suspend the trust read. */
     var beforeGet: suspend () -> Unit = {}
 
-    override fun observeAll(): Flow<List<TrustedAppEntity>> = MutableStateFlow(rows.values.toList())
+    /** Runs at the start of `untrust`: lets a test see when it comes, or make it fail. */
+    var beforeUntrust: suspend (String) -> Unit = {}
+
+    override fun observeAll(): Flow<List<TrustedAppEntity>> =
+        if (failGet) flow { throw IOException("disk I/O error") } else MutableStateFlow(rows.values.toList())
 
     override suspend fun get(packageName: String): TrustedAppEntity? {
         beforeGet()
@@ -296,6 +312,7 @@ internal class FakeTrusted : TrustedAppDao {
     }
 
     override suspend fun untrust(packageName: String) {
+        beforeUntrust(packageName)
         rows.remove(packageName)
     }
 }
