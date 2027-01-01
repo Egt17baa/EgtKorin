@@ -395,11 +395,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       # Restore only: the gradle-deps job is the one writer of this cache (see
       # there). Same path list as its save step, or the cache version differs.
       - name: restore Gradle dependency cache

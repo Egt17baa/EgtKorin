@@ -272,7 +272,8 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
 - **Lo que ningún control de avisos cubre** (DEP-5a-03): (a) las copias sombreadas o empaquetadas dentro de otros
   jars (`kotlin-compiler-embeddable`, lint, bundletool), que OSV atribuye a la coordenada original y no a la
   librería que las lleva; (b) la distribución de Gradle (9.9.3; OSV no tiene nada para `org.gradle:gradle*`), los zips
-  del SDK y del NDK, el JDK de `setup-java` (Temurin 21, sin fijar a una versión exacta) y el toolchain de Rust (solo
+  del SDK y del NDK, el JDK (Temurin; el de `release.yml` y el del job `reproducible`, fijado por versión y SHA-256 en
+  `android/sdk-versions.properties`; el de los demás jobs, el «21» de `setup-java` o de la imagen) y el toolchain de Rust (solo
   `cargo deny check advisories` mira los crates, no el compilador). Consultar las raíces KMP no lo resuelve. Un
   control para (a) sería OWASP Dependency-Check, que es una dependencia de compilación nueva y necesita la
   aprobación del usuario.
@@ -3673,6 +3674,12 @@ CI»). `GRADLE_OPTS` reintenta 7 veces con espera creciente las descargas que fa
 flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 429.
 
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
+- **JDK fijado** (`scripts/jdk.sh`): todos los jobs de `release.yml` que usan Java y el job `reproducible` descargan el
+  JDK exacto de `android/sdk-versions.properties`, comprueban su SHA-256 y solo entonces lo usan; un byte distinto para
+  el job. `scripts/test_jdk.py` lee los flujos y no admite otro JDK en esos jobs. Para cambiar de versión hacen falta
+  las tres claves (`jdk`, `jdkUrl`, `jdkSha256`) y la misma suma en dos sitios que no dependan el uno del otro. Se fijó
+  la 21.0.13.1+2, publicada antes del incidente de seguridad que Adoptium tuvo el 24-12-2026 y con el arreglo de
+  CVE-2026-114938.
 - **build**: checkout SHA-256 manual, validación del wrapper, JDK 21 (Temurin), restauración de la caché de dependencias
   de Gradle, `scripts/android-sdk.sh` con caché por el hash de `sdk-versions.properties` (y del script), Rust 1.100.1
   con `rustup` más los tres targets y `cargo-ndk` fijado; `cargo test --locked -p korin-jni --features jvm-test` con

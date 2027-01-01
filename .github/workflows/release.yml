@@ -20,11 +20,12 @@
 #   (computed in the job) and checks that the release fingerprint is rejected;
 #   `verify-signed-dry-run` mirrors `verify-signed`. Nothing is published.
 #
-# The signing jobs install only the pinned build-tools zip (scripts/build-tools.sh: apksigner and
-# zipalign, sha256 from android/sdk-versions.properties), never sdkmanager or the NDK; the 16 KB
-# and ABI checks of the signed APK run in a separate job without secrets.
+# Every job that runs Java installs the JDK pinned by version and SHA-256 (scripts/jdk.sh), never
+# the one of the runner. Besides it, the signing jobs install only the pinned build-tools zip
+# (scripts/build-tools.sh: apksigner and zipalign, sha256 from android/sdk-versions.properties), never
+# sdkmanager or the NDK; the 16 KB and ABI checks of the signed APK run in a separate job without secrets.
 # No caches: the release build restores nothing a branch run may have written (actions/cache,
-# setup-java's Gradle cache). Every third-party action is pinned to a full commit SHA (tag in the
+# Gradle's). Every third-party action is pinned to a full commit SHA (tag in the
 # comment); the jobs that hold the keystore run no third-party action except actions/upload- and
 # download-artifact.
 name: release
@@ -110,11 +111,8 @@ jobs:
           echo "mode: $mode"
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       - name: Android SDK and NDK (pinned)
         run: |
           set -euo pipefail
@@ -263,13 +261,12 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: python3 -I scripts/release_gate.py --repo "$REPO" --sha "$SHA"
-      - name: JDK 21 and build-tools (pinned zip)
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: build-tools (pinned zip)
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
           scripts/build-tools.sh "$RUNNER_TEMP/sdk" | tee -a "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - name: download unsigned APK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -349,11 +346,11 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21 and Android SDK + NDK (pinned)
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: Android SDK and NDK (pinned)
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
-          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
           scripts/android-sdk.sh "$HOME/android-sdk"
           {
             echo "ANDROID_HOME=$HOME/android-sdk"
@@ -425,13 +422,12 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21 and build-tools (pinned zip)
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: build-tools (pinned zip)
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
           scripts/build-tools.sh "$RUNNER_TEMP/sdk" | tee -a "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - name: download unsigned APK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -505,11 +501,11 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21 and Android SDK + NDK (pinned)
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: Android SDK and NDK (pinned)
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
-          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
           scripts/android-sdk.sh "$HOME/android-sdk"
           {
             echo "ANDROID_HOME=$HOME/android-sdk"
