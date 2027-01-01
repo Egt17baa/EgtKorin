@@ -3940,7 +3940,15 @@ orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_sc
 es la copia de la app de **esta tabla entera** (`ISSUES`, todos los códigos en este orden; `APP_QUEUE`,
 los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk` y
 `stalkerware_list_match`, que añade la app: `APP_FINDINGS`); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
-de textos exige un texto por código. Los `probe_*` del gancho de prueba no están aquí: solo existen con
+de textos exige un texto por código.
+
+El fichero común de códigos es `core/crates/korin-core/tests/data/analyzer_codes.tsv`: la cabecera `set` y `code`, y
+una línea por código, separada por un tabulador y en el orden de su tabla. Conjuntos: `reply_kind`, `file_format`,
+`file_finding` y `app_finding` (hallazgos), `file_issue` y `queue_issue` (motivos), `page_issue` (`changed`) y
+`app_issue` (el paso de rastreadores de una app). `tests/analyzer_codes.rs` lo compara con el motor y con este
+documento: un código nuevo en uno solo de los tres sitios es un fallo.
+
+Los `probe_*` del gancho de prueba no están aquí: solo existen con
 `test-hooks`.
 
 | Código | Origen | Significado |
