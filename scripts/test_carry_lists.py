@@ -8,6 +8,8 @@ import copy
 import datetime
 import io
 import json
+import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -22,6 +24,7 @@ import fp_triage  # noqa: E402
 import plan_publish as pp  # noqa: E402
 import publish_lists as pl  # noqa: E402
 import test_publish_lists as tpl  # noqa: E402
+from test_lists_workflow import run_commands  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MIT = {"name": "a", "url": "https://listas.example/a", "license": "MIT"}
@@ -286,6 +289,49 @@ class Commands(On):
         code, out, err = self.main("names", *args, "--release", "/nothing")
         self.assertEqual((code, out), (1, []))
         self.assertNotIn("listas.example", err)
+
+    def test_apply_as_the_workflow_calls_it(self):
+        # Its own line of lists.yml, over the files of this repository and a danger list: kept, unless it has a name of
+        # the day's references (here, of data/never-block.txt).
+        line = next(c for n, c in run_commands("lists.yml") if n == "build lists" and "carry_lists.py apply" in c)
+        never = "connectivitycheck.gstatic.com"  # of data/never-block.txt and of no other reference
+        self.assertIn(never, (ROOT / "data/never-block.txt").read_text(encoding="utf-8").split("\n"))
+        for listed, kept in (("estafa.test\n", True), (never + "\n", False)):
+            with self.subTest(kept=kept), tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp)
+                for name in ("prev", "out", "kept", "downloads", "fp-dump"):
+                    (d / name).mkdir()
+                data = tpl.compile_list(d, "domains", listed)
+                item, source = entry("phishing", data), dict(MIT, id="a", kind="phishing")
+                raw = json.dumps(manifest(1, item, entry("psl"))).encode()
+                (d / "prev/manifest.json").write_bytes(raw)
+                was = "source a entries=1 skipped=0\ninputs sha256=%s\npublishable true\n" % cl.inputs_digest(ROOT)
+                (d / "prev/build.out").write_text(pp.stamp(was, raw), encoding="utf-8")
+                (d / "kept" / item["file"]).write_bytes(data)
+                (d / "out/manifest.json").write_text(json.dumps(manifest(2, entry("psl"), withheld=["phishing"])))
+                (d / "build.out").write_text("held a\nsource p entries=1 skipped=0\npublishable true\n")
+                (d / "holds.txt").write_text("a:unreachable\n")
+                (d / "upstream.json").write_text(json.dumps({"upstream_changed_at": {"a": "2026-01-01"}}))
+                (d / "sources.json").write_text(json.dumps({"sources": [source]}))
+                (d / "downloads/publicsuffix-list").write_text("// ===BEGIN ICANN DOMAINS===\ntest\ncom\n// ===END ICANN DOMAINS===\n"
+                    "// ===BEGIN PRIVATE DOMAINS===\nalojamiento.test\n// ===END PRIVATE DOMAINS===\n")
+                (d / "crux.csv").write_text("origin,rank\nhttps://www.conocida.test,1000\n")
+                line_ = line.replace('"${before[@]}"', "--before %s/prev" % d).replace("data/sources.json", "%s/sources.json" % d)
+                for var, value in (("$RUNNER_TEMP", str(d)), ("$out", str(d / "out")), ("$POPULARITY", str(d / "crux.csv"))):
+                    line_ = line_.replace(var, value)
+                args = shlex.split(line_)
+                self.assertEqual(args[:3], ["python3", "-I", "scripts/carry_lists.py"])
+                here = os.getcwd()
+                os.chdir(ROOT)
+                try:
+                    code, out, err = self.main(*args[3:])
+                finally:
+                    os.chdir(here)
+                self.assertEqual((code, out, err), (0, [], ""))
+                doc = json.loads((d / "out/manifest.json").read_bytes())
+                self.assertEqual("carried" in doc, kept)
+                self.assertEqual(doc.get("withheld"), None if kept else ["phishing"])
+                self.assertEqual((d / "out" / item["file"]).exists(), kept)
 
     def test_the_summary_counts_the_three(self):
         m = self.dir / "m.json"
