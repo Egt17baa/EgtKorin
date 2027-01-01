@@ -1266,6 +1266,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   hay una entrada manual del flujo, `provider_death_at`, con el identificador entero de un commit anterior: los
   trabajos del emulador compilan la app de ese commit con las pruebas de hoy, lanzan cada una sola y piden que Android
   haya matado la app por depender del proveedor. Ningún push la usa.
+- **`FileTableMemoryTest`** (`files/`). Mide el pico de memoria (PSS) de la app con 50 000 y con 200 000 resultados en una
+  base de datos propia de la prueba: el barrido de avisos, una pasada con listas nuevas, otra sin nada nuevo y el estado
+  de Inicio. El segundo pico no puede pasar del primero en más de un 10 %. No publica ni retira avisos.
 - **`DatabaseSyncEndToEndTest`** (`data/`). Lee `PRAGMA synchronous` en la conexión que escribe de la base de datos de
   la app y exige 2 (`FULL`), que pone la propia app al abrirla: con menos, un corte de corriente puede deshacer la fila
   de un archivo recién movido. El valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
