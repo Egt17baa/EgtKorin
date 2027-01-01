@@ -3880,7 +3880,8 @@ Una página es una respuesta de archivo con `kind` `page` y un campo más al fin
   con los límites de siempre: puede pasar de `pageMs`.
   Las demás llevan `apk` `null`, el mismo `format` y las entradas y hallazgos que siguen.
 - **El resultado es el de todas las páginas**: sus listas y sus motivos juntos. Está completo solo cuando ha
-  llegado la que tiene `next` `null` y **ninguna** lleva motivos. Con una página que falta, es parcial.
+  llegado la que tiene `next` `null`, **ninguna** lleva motivos y el archivo ha tenido en todas la misma
+  identidad, el mismo tamaño y la misma fecha. Las tres cosas las comprueba la app; si falta una, es parcial.
 - **`changed`** es un motivo que solo existe en una página, solo y sin nada más: el archivo no es el de la
   página anterior. En un ZIP se compara el SHA-256 de su índice (desde su primer registro hasta el final del
   archivo); en los demás, el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
@@ -3908,7 +3909,9 @@ en la primera página, quedan fuera los últimos que no son `android.permission.
 `parse_page(bytes, cursor)` exige lo mismo que `parse_reply` y, además: que `cursor` sea uno; en una página
 que no es la primera, `apk` `null` y el formato de su cursor; `changed` solo y nunca en la primera
 (`inconsistent reply`); y que `next` sea un cursor del mismo archivo y **más adelante** que `cursor`
-(`invalid cursor`): una cadena de páginas siempre termina.
+(`invalid cursor`): una cadena de páginas siempre termina. Una página trae **tantas** entradas y hallazgos como
+cuentan su cursor y `next` entre los dos, y la última, como mucho los que quedan (`inconsistent reply`): todas las
+páginas juntas nunca pasan de 10 000 entradas y 1000 hallazgos.
 
 #### Códigos de `issues`
 

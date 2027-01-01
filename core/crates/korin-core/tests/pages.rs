@@ -1018,6 +1018,90 @@ fn a_page_that_does_not_agree_is_refused() {
     assert_eq!(parse(&long, None), Err(ReplyError::TooLarge));
 }
 
+/// A page brings as many entries and findings as its cursor and the next one
+/// count, and those of all the pages are never more than the limits of a
+/// file, whoever writes them.
+#[test]
+fn a_page_brings_what_its_cursors_count() {
+    let limits = same_as(FileLimits::default(), 2, Duration::from_secs(60));
+    let zip = stored(&[
+        ("a.pdf.exe", b"1"),
+        ("b.pdf.exe", b"2"),
+        ("c.pdf.exe", b"3"),
+        ("d.pdf.exe", b"4"),
+        ("e", b"5"),
+    ]);
+    let size = zip.len() as u64;
+    let first = page(&mut Cursor::new(&zip), size, &limits, None);
+    let at = first.next.clone().unwrap();
+    let second = page(&mut Cursor::new(&zip), size, &limits, Some(&at));
+    let next = second.next.clone().unwrap();
+    assert_eq!(
+        (first.file.entries.len(), first.file.findings.len()),
+        (2, 2)
+    );
+    assert_eq!(
+        (second.file.entries.len(), second.file.findings.len()),
+        (2, 2)
+    );
+    let parse = |p: &PageReply, at: Option<&str>| parse_page(p.to_json().as_bytes(), at);
+    let inconsistent = Err(ReplyError::Inconsistent);
+    for (honest, at) in [(&first, None), (&second, Some(&at[..]))] {
+        assert_eq!(parse(honest, at).as_ref(), Ok(honest));
+        for (entries, findings) in [(1, 2), (3, 2), (900, 2), (0, 0), (2, 1), (2, 3), (2, 0)] {
+            let mut p = honest.clone();
+            p.file.entries = vec![p.file.entries[0].clone(); entries];
+            p.file.findings = vec![p.file.findings[0].clone(); findings];
+            assert_eq!(parse(&p, at), inconsistent, "{entries} {findings}");
+        }
+    }
+    // A chain that only moves one place on, with entries in each page.
+    let with = |text: &str, changes: &[(usize, &str)]| {
+        let mut f: Vec<&str> = text.split('.').collect();
+        for (at, with) in changes {
+            f[*at] = with;
+        }
+        f.join(".")
+    };
+    let mut p = second.clone();
+    p.file.entries = vec![p.file.entries[0].clone(); 2_500];
+    p.next = Some(with(&at, &[(6, "3")]));
+    p.file.findings.clear();
+    assert_eq!(parse(&p, Some(&at)), inconsistent);
+    // The last page has no next one: what is left of the limits.
+    let (recorded, findings) = (with(&next, &[(8, "9999")]), with(&next, &[(11, "999")]));
+    for (at, entries, found, agrees) in [
+        (&recorded, 1, 0, true),
+        (&recorded, 2, 0, false),
+        (&findings, 1, 1, true),
+        (&findings, 1, 2, false),
+    ] {
+        let mut p = second.clone();
+        p.next = None;
+        p.file.entries = vec![p.file.entries[0].clone(); entries];
+        p.file.findings = vec![p.file.findings[0].clone(); found];
+        let want = if agrees {
+            Ok(p.clone())
+        } else {
+            inconsistent.clone()
+        };
+        assert_eq!(parse(&p, Some(at)), want, "{at} {entries} {found}");
+    }
+    // Nor does a cursor count more than a file may have.
+    for (skip, agrees) in [("1", true), ("2", false)] {
+        let text = with(&next, &[(7, skip), (8, "9999")]);
+        assert_eq!(PageCursor::parse(&text).is_ok(), agrees, "{text}");
+    }
+    // The pages that search what is not a ZIP bring no entries.
+    let mut long = b"%PDF-1.4 ".to_vec();
+    long.resize(3 << 20, b' ');
+    let limits = same_as(FileLimits::default(), 1, Duration::ZERO);
+    let mut p = page(&mut Cursor::new(&long), long.len() as u64, &limits, None);
+    assert!(p.next.is_some());
+    p.file.entries = first.file.entries;
+    assert_eq!(parse(&p, None), inconsistent);
+}
+
 // ------------------------------------------------ very large files
 
 /// A file that is not on a disk: bytes, and runs of zeros.
