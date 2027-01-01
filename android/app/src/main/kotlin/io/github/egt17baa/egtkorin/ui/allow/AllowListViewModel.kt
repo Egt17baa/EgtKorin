@@ -45,6 +45,8 @@ data class AllowListState(
     val notApplying: Set<String> = emptySet(),
     /** Exceptions granted phishing or malware, with every category each lets through (shown by name). */
     val covers: Map<String, Set<FilterCategory>> = emptyMap(),
+    /** The block log cannot be read: whether an exception of [covers] applies is not known, so it may not. */
+    val logUnreadable: Boolean = false,
 )
 
 /**
@@ -67,11 +69,11 @@ class AllowListViewModel(
 
     init {
         scope.launch {
+            // Null: the log cannot be read. Nothing is marked as not applying then, and every exception says it may not.
             val blocked =
-                dangerBlocked.catch { e ->
-                    // Without the log nothing is marked as not applying; every exception still says it may not.
+                dangerBlocked.map<_, Map<String, Set<FilterCategory>>?> { it }.catch { e ->
                     log("allow list: block log unreadable", e)
-                    emit(emptyMap())
+                    emit(null)
                 }
             combine(allowed, blocked) { list, danger -> list to danger }
                 .catch { e ->
@@ -79,7 +81,7 @@ class AllowListViewModel(
                     mutableState.update { it.copy(loading = false, failed = true) }
                 }.collect { (list, danger) ->
                     val domains = list.map { it.domain }
-                    val notApplying = list.filter { notApplying(it, danger) }.map { it.domain }.toSet()
+                    val notApplying = list.filter { notApplying(it, danger.orEmpty()) }.map { it.domain }.toSet()
                     val covers = list.filter { e -> e.categories.any { it in DANGERS } }
                     mutableState.update {
                         it.copy(
@@ -88,6 +90,7 @@ class AllowListViewModel(
                             failed = false,
                             notApplying = notApplying,
                             covers = covers.associate { e -> e.domain to e.categories },
+                            logUnreadable = danger == null,
                         )
                     }
                 }

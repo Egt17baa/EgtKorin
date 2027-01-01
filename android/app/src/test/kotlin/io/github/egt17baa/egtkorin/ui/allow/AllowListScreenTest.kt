@@ -104,4 +104,16 @@ class AllowListScreenTest {
             ).assertExists()
         rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(0)
     }
+
+    /** While the block log cannot be read, an exception for a dangerous category says it may not apply too. */
+    @Test
+    fun `an exception granted for malware says it may not apply while the log is unreadable`() {
+        val covers = mapOf("bad.example" to setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE))
+        val state =
+            AllowListState(domains = listOf("bad.example"), loading = false, covers = covers, logUnreadable = true)
+        rule.setContent { AuroraTheme { AllowListScreen(state) } }
+
+        rule.onAllNodesWithText("Deja pasar lo bloqueado como", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(1)
+    }
 }

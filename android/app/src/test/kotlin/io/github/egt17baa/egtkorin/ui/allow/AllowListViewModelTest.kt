@@ -11,8 +11,10 @@ import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -207,6 +209,36 @@ class AllowListViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(setOf("example.com"), vm.state.value.notApplying)
             vm.close()
+        }
+
+    /**
+     * While the block log cannot be read, nobody knows whether an exception for a dangerous category applies: the
+     * state says so, and a log that is read says it no longer.
+     */
+    @Test
+    fun `an unreadable block log is said and a readable one is not`() =
+        runTest {
+            val granted = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
+            controls.allowed.value = listOf(AllowedDomainEntity("example.com", 1, granted))
+
+            fun vm(blocked: Flow<Map<String, Set<FilterCategory>>>) =
+                AllowListViewModel(
+                    controls.allowed,
+                    controls::allow,
+                    { removeFake(it) },
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                    dangerBlocked = blocked,
+                )
+            val unreadable = vm(flow { throw IllegalStateException("db") })
+            val readable = vm(flowOf(emptyMap()))
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf("example.com"), unreadable.state.value.domains)
+            assertTrue(unreadable.state.value.logUnreadable)
+            assertFalse(readable.state.value.logUnreadable)
+            unreadable.close()
+            readable.close()
         }
 
     /** The log's dangerous blocks by domain, each with its categories. */
