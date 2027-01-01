@@ -2401,6 +2401,37 @@ class FileScanQueueTest {
         assertEquals(1, full(f).examined)
     }
 
+    /** Both dates must be of the last day for it to be left: a change of permissions moves only one of them. */
+    @Test
+    fun a_temporary_name_is_left_only_while_both_its_dates_are_recent() {
+        val f = file("Download/a.part")
+        val now = 1_790_000_000_000L
+        wall = now
+        val day = 24 * HOUR_MS
+        // How long ago: the ctime (null: none), the mtime; and whether the full scan reads it.
+        val cases =
+            listOf(
+                Triple(0L, 3 * day, true),
+                Triple(3 * day, 0L, true),
+                Triple(HOUR_MS, HOUR_MS, false),
+                Triple(0L, -2 * day, true),
+                Triple(-2 * day, 0L, true),
+                Triple(0L, -HOUR_MS, false),
+                Triple(null, HOUR_MS, false),
+                Triple(null, 3 * day, true),
+            )
+        for ((ctime, mtime, read) in cases) {
+            results.rows.value = emptyMap()
+            stampOf = {
+                FakeQuarantineFs.identityOf(it)?.copy(
+                    ctimeNs = ctime?.let { ago -> (now - ago) * 1_000_000 },
+                    mtimeMs = now - mtime,
+                )
+            }
+            assertEquals("$ctime, $mtime", if (read) 1 else 0, full(f).examined)
+        }
+    }
+
     /** A stored temporary name is taken up again as any other row, and its good result goes once it changes. */
     @Test
     fun a_stored_temporary_name_follows_its_file() {

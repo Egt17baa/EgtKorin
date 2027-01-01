@@ -458,10 +458,10 @@ class FileStringsTest {
             named.forEach { assertTrue(it, FileScanRules.temporary("file$it")) }
         }
         assertTrue("La vigilancia no mira los archivos con un nombre temporal de descarga" in limit)
-        assertTrue("el análisis completo solo los mira si llevan 24 horas sin cambios." in limit)
+        assertTrue("el análisis completo puede saltárselos si han cambiado en las últimas 24 horas." in limit)
         assertTrue("Ninguno de los dos mira los que están en la papelera de Android." in limit)
         assertTrue(
-            "the full scan only looks at them once they have gone 24 hours without changes. " +
+            "the full scan may skip them if they have changed in the last 24 hours. " +
                 "Neither looks at files in Android's trash." in english.getValue("files_honest_limit"),
         )
         assertTrue("si Android cierra EgtKorin, nada vigila hasta que vuelve a arrancar" in limit)

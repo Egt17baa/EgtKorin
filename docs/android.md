@@ -3371,9 +3371,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Nombres temporales.** Un nombre que acaba en `.crdownload`, `.part`, `.partial`, `.download` o `.tmp`, o empieza
     por `.pending-`, es temporal (`FileScanRules.temporary`). La vigilancia y la revisión de 15 minutos no lo abren: lo
     miran cuando recibe otro nombre (el renombrado llega como `MOVED_TO`, y si no, lo recoge la revisión de 15 minutos
-    o el análisis completo). El análisis completo lo lee, como cualquier otro, si el archivo lleva 24 horas sin
-    cambios: ponerse un nombre así no basta para no ser mirado nunca. Manda el `ctime` (una app puede cambiar el
-    `mtime`); una fecha que no se puede leer, o más de un día en el futuro, no lo deja fuera. Uno más reciente es una
+    o el análisis completo). El análisis completo lo lee, como cualquier otro, salvo que sus
+    dos fechas, `ctime` y `mtime`, sean de las últimas 24 horas: ponerse un nombre así, o cambiar cada día sus permisos,
+    no basta para no ser mirado nunca. Sin `ctime` decide el `mtime`; una fecha que no se puede leer, o más de un día en
+    el futuro, no lo deja fuera. Uno más reciente es una
     descarga en curso: no cuenta como examinado ni deja por eso de ser completo el análisis. Si un archivo ya leído
     cambia, su resultado bueno se retira hasta que el análisis completo vuelva a leerlo; el malo se queda.
     **Limitación conocida:** lo que está en la papelera de Android (`.trashed-`) no se lee nunca. Un archivo elegido o

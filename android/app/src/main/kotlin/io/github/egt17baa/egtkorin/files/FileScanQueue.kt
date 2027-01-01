@@ -1969,16 +1969,17 @@ internal object FileScanRules {
     private const val NS_PER_MS = 1_000_000L
 
     /**
-     * Whether a file with [now]'s dates changed within a day of [wallMs]: a download may still be writing it. Its
-     * ctime decides (an app can set the mtime back or ahead); the mtime only when there is none. Dates that cannot be
-     * read, or more than a day ahead, are not «lately»: nothing unknown keeps a file out of the full scan.
+     * Whether a file with [now]'s dates changed within a day of [wallMs]: a download may still be writing it. Both must
+     * say so, its ctime (an app can set the mtime back or ahead) and its mtime (a change of permissions alone moves the
+     * ctime); the mtime alone when there is no ctime. Dates that cannot be read, or more than a day ahead, are not
+     * «lately»: nothing unknown keeps a file out of the full scan.
      */
     fun changedLately(
         now: FileIdentity?,
         wallMs: Long,
     ): Boolean {
-        val changedMs = now?.let { it.ctimeNs?.div(NS_PER_MS) ?: it.mtimeMs } ?: return false
-        return kotlin.math.abs(wallMs - changedMs) < TEMPORARY_REST_MS
+        val dates = now?.let { listOfNotNull(it.ctimeNs?.div(NS_PER_MS), it.mtimeMs) } ?: return false
+        return dates.all { kotlin.math.abs(wallMs - it) < TEMPORARY_REST_MS }
     }
 
     /** What is in Android's trash, by the name MediaProvider gives it. */
