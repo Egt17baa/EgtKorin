@@ -3685,6 +3685,9 @@ Gradle; los demás ejecutan Gradle con `--offline` sobre la caché que él guard
 CI»). `GRADLE_OPTS` reintenta 7 veces con espera creciente las descargas que fallan con 429/5xx (solo en el
 flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 429.
 
+- **Lo que pasa de un job a otro** para firmarse, ejecutarse o publicarse es el mismo archivo: el job que lo hace da su
+  SHA-256 como salida, y el que lo recibe lo compara antes de nada, también antes de escribir la clave
+  (`scripts/artifact_sum.sh`; `scripts/test_artifacts_tied.py` recorre `release.yml` y `android.yml`).
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
 - **JDK fijado** (`scripts/jdk.sh`): todos los jobs de `release.yml` y de `android.yml` que usan Java descargan el
   JDK exacto de `android/sdk-versions.properties`, comprueban su SHA-256 y solo entonces lo usan; un byte distinto para

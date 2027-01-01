@@ -160,6 +160,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      app_sha256: ${{ steps.sums.outputs.app_sha256 }}
+      tests_sha256: ${{ steps.sums.outputs.tests_sha256 }}
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -355,6 +358,14 @@ jobs:
             :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee :app:assembleDebugAndroidTest \
             :app:assemblePrueba
           git diff --exit-code gradle/verification-metadata.xml
+      # For the `overdue` job, which runs them.
+      - name: sums of the debug APKs
+        id: sums
+        run: |
+          set -euo pipefail
+          app="$(scripts/artifact_sum.sh android/app/build/outputs/apk/debug/app-debug.apk)"
+          tests="$(scripts/artifact_sum.sh android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk)"
+          printf 'app_sha256=%s\ntests_sha256=%s\n' "$app" "$tests" >> "$GITHUB_OUTPUT"
       - name: upload debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2176,6 +2187,14 @@ jobs:
         with:
           name: app-debug-androidtest
           path: android/app/build/outputs/apk/androidTest/debug
+      - name: the debug APKs are the ones that were built
+        env:
+          APP: ${{ needs.build.outputs.app_sha256 }}
+          TESTS: ${{ needs.build.outputs.tests_sha256 }}
+        run: |
+          set -euo pipefail
+          scripts/artifact_sum.sh "android/app/build/outputs/apk/debug/app-debug.apk" "$APP"
+          scripts/artifact_sum.sh "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "$TESTS"
       - name: enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -2243,6 +2262,8 @@ jobs:
     timeout-minutes: ${{ inputs.update_from && 180 || 90 }}
     outputs:
       short-sha: ${{ steps.build.outputs.short_sha }}
+      unsigned_sha256: ${{ steps.unsigned.outputs.unsigned_sha256 }}
+      older_sha256: ${{ steps.older.outputs.older_sha256 }}
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -2348,6 +2369,13 @@ jobs:
           aapt2="$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools=//p' android/sdk-versions.properties)/aapt2"
           python3 scripts/check_apk_manifest.py --aapt2 "$aapt2" --expected android/expected-permissions.txt --exported android/expected-exported.txt \
             --package io.github.egt17baa.egtkorin.prueba android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
+      # For the jobs that sign it: what an artifact says of itself is not enough.
+      - name: sum of the unsigned prueba APK
+        id: unsigned
+        run: |
+          set -euo pipefail
+          sum="$(scripts/artifact_sum.sh android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk)"
+          echo "unsigned_sha256=$sum" >> "$GITHUB_OUTPUT"
       - name: upload unsigned prueba APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2377,6 +2405,13 @@ jobs:
           cd "$RUNNER_TEMP/older/android"
           ./gradlew --no-daemon --offline :app:assemblePrueba \
             -Pegtkorin.versionCode="$((RUN_NUMBER - 1))" -Pegtkorin.versionName="0.0.0-prueba.${OLD:0:12}"
+      - name: sum of the older unsigned prueba APK
+        id: older
+        if: ${{ inputs.update_from }}
+        run: |
+          set -euo pipefail
+          sum="$(scripts/artifact_sum.sh "$RUNNER_TEMP/older/android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk")"
+          echo "older_sha256=$sum" >> "$GITHUB_OUTPUT"
       - name: upload older unsigned prueba APK
         if: ${{ inputs.update_from }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -2450,6 +2485,11 @@ jobs:
         with:
           name: app-prueba-unsigned
           path: ${{ runner.temp }}/unsigned
+      - name: the unsigned APK is the one that was built
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          UNSIGNED: ${{ needs.prueba.outputs.unsigned_sha256 }}
+        run: scripts/artifact_sum.sh "$RUNNER_TEMP/unsigned/app-prueba-unsigned.apk" "$UNSIGNED"
       - name: write keystore
         if: steps.secrets.outputs.ready == 'true'
         env:
@@ -2544,12 +2584,21 @@ jobs:
         with:
           name: app-prueba-unsigned
           path: ${{ runner.temp }}/unsigned
+      - name: the unsigned APK is the one that was built
+        env:
+          UNSIGNED: ${{ needs.prueba.outputs.unsigned_sha256 }}
+        run: scripts/artifact_sum.sh "$RUNNER_TEMP/unsigned/app-prueba-unsigned.apk" "$UNSIGNED"
       - name: download older unsigned prueba APK
         if: ${{ inputs.update_from }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: app-prueba-older-unsigned
           path: ${{ runner.temp }}/older
+      - name: the older unsigned APK is the one that was built
+        if: ${{ inputs.update_from }}
+        env:
+          OLDER: ${{ needs.prueba.outputs.older_sha256 }}
+        run: scripts/artifact_sum.sh "$RUNNER_TEMP/older/app-prueba-unsigned.apk" "$OLDER"
       # The key exists only inside the script, which makes the same checks as prueba-sign-main. One call, one key: with
       # update_from, the APK of this commit installs over the older one.
       - name: sign with a throwaway key, verify
@@ -2617,6 +2666,10 @@ jobs:
         with:
           name: app-prueba-unsigned
           path: ${{ runner.temp }}/unsigned
+      - name: the unsigned APK is the one that was built
+        env:
+          UNSIGNED: ${{ needs.prueba.outputs.unsigned_sha256 }}
+        run: scripts/artifact_sum.sh "$RUNNER_TEMP/unsigned/app-prueba-unsigned.apk" "$UNSIGNED"
       - name: sign with a throwaway key, verify
         run: scripts/sign_throwaway.sh "$RUNNER_TEMP/signed" "$RUNNER_TEMP/unsigned/app-prueba-unsigned.apk=prueba.apk"
       - name: enable KVM
