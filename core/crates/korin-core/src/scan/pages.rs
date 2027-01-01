@@ -910,7 +910,7 @@ impl PageVisitor for Facts {
         }
     }
 
-    fn index(&mut self, sha256: &Sha256) -> bool {
+    fn index(&mut self, sha256: &Sha256, _entries: usize) -> bool {
         self.index = Some(*sha256);
         true
     }
@@ -957,6 +957,14 @@ impl Entries<'_> {
         let entries = std::mem::take(&mut walk.entries);
         // Those with too long a name are only hashed.
         let unrecorded = std::mem::take(&mut walk.unrecorded);
+        if skip > 0
+            && skip >= entries.len() + unrecorded.len()
+            && !walk.issues.contains(&WalkIssue::TimeLimit)
+        {
+            // The page before left some of them: it was another entry.
+            self.changed = true;
+            return false;
+        }
         let seen = seen
             .into_iter()
             .map(Some)
@@ -1011,8 +1019,9 @@ impl PageVisitor for Entries<'_> {
         self.seen.push(Seen::of_stream(names, look));
     }
 
-    fn index(&mut self, sha256: &Sha256) -> bool {
-        self.changed = self.expected.is_some_and(|e| e != *sha256);
+    fn index(&mut self, sha256: &Sha256, entries: usize) -> bool {
+        // No page starts after the last entry.
+        self.changed = self.expected.is_some_and(|e| e != *sha256) || self.unit.next > entries;
         self.index = Some(*sha256);
         !self.changed
     }

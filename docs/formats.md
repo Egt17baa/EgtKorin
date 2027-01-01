@@ -3884,7 +3884,8 @@ Una página es una respuesta de archivo con `kind` `page` y un campo más al fin
   identidad, el mismo tamaño y la misma fecha. Las tres cosas las comprueba la app; si falta una, es parcial.
 - **`changed`** es un motivo que solo existe en una página, solo y sin nada más: el archivo no es el de la
   página anterior. En un ZIP se compara el SHA-256 de su índice (desde su primer registro hasta el final del
-  archivo); en los demás, el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
+  archivo), y un cursor después de su última entrada, o de lo último que hay en una, también es de otro; en los
+  demás se compara el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
   los datos: que sea el mismo archivo (su identidad, tamaño y fecha) lo comprueba la app en cada página.
   Ese análisis no sigue: se empieza de nuevo, o queda parcial.
 

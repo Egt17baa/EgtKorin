@@ -284,8 +284,9 @@ pub(crate) trait PageVisitor {
     /// A recorded top-level entry too large to hold, read as a stream.
     fn streamed(&mut self, _entry: &Entry, _look: &StreamLook, _names: &EntryNames) {}
     /// The SHA-256 of the archive's index, from its first directory record to
-    /// the end: `false` stops the walk (another index than the one before).
-    fn index(&mut self, _sha256: &Sha256) -> bool {
+    /// the end, and how many entries it has: `false` stops the walk (another
+    /// index than the one before).
+    fn index(&mut self, _sha256: &Sha256, _entries: usize) -> bool {
         true
     }
     /// The top-level entry before `at` is done, with all that is inside it:
@@ -2023,7 +2024,7 @@ fn index_is_known<R: Read + Seek>(
     // No record: the end records, and what may be before them.
     let start = first.unwrap_or_else(|| len.saturating_sub(EOCD_WINDOW as u64));
     match hash_from(r, start.min(len), len, st.deadline) {
-        Ok(sha256) => st.visit.index(&sha256),
+        Ok(sha256) => st.visit.index(&sha256, archive.len()),
         Err(issue) => {
             st.walk.flag(issue);
             false

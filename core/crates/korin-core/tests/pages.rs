@@ -1102,6 +1102,40 @@ fn a_page_brings_what_its_cursors_count() {
     assert_eq!(parse(&p, None), inconsistent);
 }
 
+/// A cursor after the last entry of a ZIP, or after the last record of an
+/// entry, is not of this file: there is nothing to say of it.
+#[test]
+fn a_cursor_after_the_last_entry_is_changed() {
+    let limits = same_as(FileLimits::default(), 1, Duration::ZERO);
+    let inner = stored(&[("in/a", b"4"), ("in/b", b"5")]);
+    let zip = stored(&[("a", b"1"), ("b", b"2"), ("c.zip", &inner)]);
+    let size = zip.len() as u64;
+    let first = page(&mut Cursor::new(&zip), size, &limits, None);
+    let at = first.next.expect("a next page");
+    let told = |next: &str, skip: &str| {
+        let mut f: Vec<&str> = at.split('.').collect();
+        (f[6], f[7]) = (next, skip);
+        let p = page(&mut Cursor::new(&zip), size, &limits, Some(&f.join(".")));
+        (p.file.issues, p.file.entries.len())
+    };
+    let changed = || (vec![CHANGED.to_string()], 0);
+    for (next, skip) in [
+        ("4", "0"),
+        ("1000", "0"),
+        ("18446744073709551615", "0"),
+        ("3", "1"),
+        ("1", "1"),
+        ("2", "3"),
+        ("2", "9000"),
+    ] {
+        assert_eq!(told(next, skip), changed(), "{next} {skip}");
+    }
+    // The ones that a page gives: the next record, the end.
+    assert_eq!(told("1", "0"), (vec![], 1));
+    assert_eq!(told("2", "2"), (vec![], 1));
+    assert_eq!(told("3", "0"), (vec![], 0));
+}
+
 // ------------------------------------------------ very large files
 
 /// A file that is not on a disk: bytes, and runs of zeros.
