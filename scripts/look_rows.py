@@ -363,9 +363,10 @@ def _nonutf8(text, build):
 
 
 def _nonutf8_unread(text, build, probe):
-    """Where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
-    never shown while it exists: in the watch, after a manual full pass (which must not end complete) and with a clean
-    file named like the mangled one. The twin: there first (judged from the unreadable file's write on,
+    """Where the shell wrote the name (Android 14/15), the watch counts it as unread at least once and «Tiempo real» is
+    never shown while it exists: in the watch, after a manual full pass and with a clean file named like the mangled
+    one. The file itself is read by the bytes of its name: the full pass ends complete, its row has the hash of what was
+    written and no match, and it is not moved. One that did not open is red, and so is any good result of it. The twin: there first (judged from the unreadable file's write on,
     after the 4X grace; the twin stored and the claim shown before, else not judged; and an arrival rule saw it before
     any
     listing, `twin_first_by=rule` in the probe's line), made after (from its creation on, and
@@ -401,11 +402,21 @@ def _nonutf8_unread(text, build, probe):
                 "shown_full"):
         if _field(key, judged) != "no":
             problems.append(f"{key}={_field(key, judged)}")
-    for key, good in (("full_completed", "no"), ("twin", "written"), ("twin_first", "written"),
+    for key, good in (*_by_its_bytes(judged), ("twin", "written"), ("twin_first", "written"),
                       ("twin_deleted", "yes"), ("left_after_delete", "1")):
         if _field(key, judged) != good:
             problems.append(f"{key}={_field(key, judged)}")
     return not problems, " ".join(problems)
+
+
+def _by_its_bytes(judged):
+    """What the judged line has to say of the file itself, which was read. Where it did not open, that is red, and a good
+    result of it is named too."""
+    if _field("bytes_open", judged) == "yes":
+        return (("bytes_open", "yes"), ("bytes_row", "COMPLETE/NO_MATCH"), ("bytes_sha", "yes"), ("bytes_held", "no"),
+                ("full_completed", "yes"))
+    good = (_field("bytes_row", judged) or "").startswith("COMPLETE")
+    return (("bytes_open", "yes"), ("full_completed", "no"), *((("bytes_row", "not complete"),) if good else ()))
 
 
 def _observers(text, paths):

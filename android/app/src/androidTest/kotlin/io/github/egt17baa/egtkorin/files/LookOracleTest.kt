@@ -723,7 +723,8 @@ class LookOracleTest {
      *   check too (`shown_twin`);
      * - **the twin deleted while the unreadable file exists** (`shown_twin_deleted`, `left_after_delete`: the
      *   entries of that name the listing still has), judged from the deletion on;
-     * - after a manual full pass (`shown_full`; the pass must not end complete, `full_completed`).
+     * - after a manual full pass (`shown_full`), which reads the file by the bytes of its name and ends complete
+     *   (`full_completed`); then what is known of it ([byItsBytes]).
      *
      * H4 (run c9fcf0d, 34 and 35: the shell's cleanup through the mount removed none of the
      * twin-first folder's 5 entries, and the host's removal as root worked): two runs of this case on the same folder.
@@ -818,7 +819,22 @@ class LookOracleTest {
         val fullShown = shown.since()
         return "twin=$twin shown_twin_after=${yesNo(twinAfter)} shown_twin=${yesNo(twinPeriodic)} " +
             "twin_deleted=${yesNo(deleted)} left_after_delete=$left shown_twin_deleted=${yesNo(twinDeleted)} " +
-            "full_completed=${yesNo(full)} shown_full=${yesNo(fullShown)}"
+            "full_completed=${yesNo(full)} shown_full=${yesNo(fullShown)} ${byItsBytes(dir)}"
+    }
+
+    /**
+     * What EgtKorin knows of the file of [dir] whose name is not UTF-8, after the full pass: whether it opens by the
+     * bytes of its name (`bytes_open`), its row (`bytes_row`, `none` without one), whether that row has the hash of what
+     * the shell wrote (`bytes_sha`), and whether it was moved (`bytes_held`).
+     */
+    private fun byItsBytes(dir: File): String {
+        val entries = ByteNames.list(dir)?.entries.orEmpty()
+        val file = entries.singleOrNull()?.let { File(dir, it.name) } ?: return "bytes_open=not_listed"
+        val opened = runCatching { ByteNames.open(file).close() }.isSuccess
+        val row = runBlocking { graph.db.fileScans().get(file.path) }
+        val same = row?.sha256.equals(sha("x\n".toByteArray()), ignoreCase = true)
+        return "bytes_open=${yesNo(opened)} bytes_row=${row?.let { "${it.status}/${it.verdict}" } ?: "none"} " +
+            "bytes_sha=${yesNo(same)} bytes_held=${yesNo(held(file.path))}"
     }
 
     /** The shell writes the file whose name is not UTF-8 into [dir]: `written`, or what it said (36 and later: no). */

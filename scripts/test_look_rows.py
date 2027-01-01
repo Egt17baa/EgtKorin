@@ -27,7 +27,8 @@ JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078
           "twin_first=written first_triggers=file-observer grace_first_ms=12000 shown_before_first=yes "
           "shown_twin_first=no "
           "shown_before=yes grace_ms=6000 shown_watch=no twin=written shown_twin_after=no shown_twin=no "
-          "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=no shown_full=no "
+          "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=yes shown_full=no "
+          "bytes_open=yes bytes_row=COMPLETE/NO_MATCH bytes_sha=yes bytes_held=no "
           "pid_end=411")
 
 # The line (look_oracle.py --stuck-not-complete --apart renamed), all green.
@@ -524,11 +525,11 @@ class NonUtf8Test(unittest.TestCase):
         self.assertNotIn("nio_names", test)
 
     def test_the_name_is_unread_and_never_real_time_while_it_exists(self):
-        """On 14/15 (the shell wrote the name): unread >= 1; «Tiempo real» never shown in the watch, after a
-        manual full pass (not complete) and with a clean twin; and the claim was shown before (else not judged)."""
+        """On 14/15 (the shell wrote the name): the watch counts it unread (>= 1); «Tiempo real» never shown in the
+        watch, after a manual full pass (which reads it, so it is complete) and with a clean twin; and the claim was shown before (else not judged)."""
         self.assertEqual("pass", self._nd(all_green()).result)
         for field, bad in (("shown_watch=no", "shown_watch=yes"), ("shown_full=no", "shown_full=yes"),
-                           ("shown_twin=no", "shown_twin=yes"), ("full_completed=no", "full_completed=yes"),
+                           ("shown_twin=no", "shown_twin=yes"), ("full_completed=yes", "full_completed=no"),
                            ("twin=written", "twin=failed"), ("shown_before=yes", "shown_before=no")):
             r = self._nd(all_green().replace(JUDGED, JUDGED.replace(field, bad)))
             self.assertEqual("fail", r.result, bad)
@@ -536,6 +537,29 @@ class NonUtf8Test(unittest.TestCase):
         r = self._nd(all_green().replace(self.ND, self.ND.replace("unread=4", "unread=0")))
         self.assertEqual(("fail", "unread=0"), (r.result, r.reason))
         self.assertEqual("fail", self._nd(all_green().replace(JUDGED, "")).result)
+
+    def test_the_file_is_read_by_the_bytes_of_its_name(self):
+        """Its row: whole, with the hash of what was written, no match, and never moved."""
+        for field, bad in (("bytes_row=COMPLETE/NO_MATCH", "bytes_row=none"),
+                           ("bytes_row=COMPLETE/NO_MATCH", "bytes_row=FAILED/UNSCANNED"),
+                           ("bytes_sha=yes", "bytes_sha=no"), ("bytes_held=no", "bytes_held=yes"),
+                           ("bytes_open=yes", "bytes_open=not_listed")):
+            r = self._nd(all_green().replace(JUDGED, JUDGED.replace(field, bad)))
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn(bad, r.reason)
+        r = self._nd(all_green().replace(JUDGED, JUDGED[:JUDGED.index("bytes_open=")]))
+        self.assertEqual("fail", r.result)
+        self.assertIn("bytes_open=None", r.reason)
+
+    def test_a_good_result_of_a_file_that_did_not_open_is_named(self):
+        closed = JUDGED.replace("bytes_open=yes", "bytes_open=no")
+        r = self._nd(all_green().replace(JUDGED, closed))
+        self.assertEqual("fail", r.result)
+        for said in ("bytes_open=no", "full_completed=yes", "bytes_row=COMPLETE/NO_MATCH"):
+            self.assertIn(said, r.reason)
+        honest = closed.replace("COMPLETE/NO_MATCH", "FAILED/UNSCANNED")
+        honest = honest.replace("full_completed=yes", "full_completed=no")
+        self.assertEqual("bytes_open=no", self._nd(all_green().replace(JUDGED, honest)).reason)
 
     def test_the_twin_is_judged_first_after_and_deleted_from_the_moments_the_director_set(self):
         """The twin: never «Tiempo real» while the unreadable file exists, with a twin that was there first
