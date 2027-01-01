@@ -503,10 +503,10 @@ class Quarantine(
     ) = withContext(dispatcher) { dao.setAlerted(id, kind) }
 
     /**
-     * Finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6) and deletes every `.part` without a
-     * `MOVING` row: at start-up, and each time the quarantine is opened (a process may live for days). Returns how many
-     * rows and files it settled. A row that cannot be settled now is left for the next time. What the user is
-     * to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds [lock],
+     * Finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6), and every `.part` that none of
+     * them needs ([settleParts]): at start-up, and each time the quarantine is opened (a process may live for days).
+     * Returns how many rows and files it settled. A row that cannot be settled now is left for the next time. What the
+     * user is to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds [lock],
      * but for a «Guardar como» writing its document, whose row is in [savingAs]. The first [move] of a process runs it
      * too if it has not run yet (Task 16 m6: a pass that moves a file before the start-up recovery would leave two
      * `HELD` rows for it). With nothing pending it is one query and one folder read.
@@ -1236,7 +1236,7 @@ class Quarantine(
         for (row in dao.inState(listOf(QuarantineState.DELETING))) {
             if (contained("delete") { recoverDelete(row) }) settled++
         }
-        settled += deleteOrphanParts()
+        settled += settleParts()
         recovered = dao.inState(listOf(QuarantineState.MOVING)).isEmpty()
         return settled
     }
@@ -1330,9 +1330,10 @@ class Quarantine(
     private enum class OnlyPart { NONE, THE_COPY, UNKNOWN }
 
     /**
-     * A part with the analysed bytes, whose name as a copy did not reach the disk, is the only copy when the
-     * [original] is known to be gone; while that is not known, or the part cannot be read, it stays. One that was cut
-     * is no copy, and the original of a picked file is never deleted before its copy is held.
+     * A part is all that is left of the file when the [original] is known to be gone, whether its bytes are the
+     * analysed ones or not: nobody can tell one that was cut from a whole one with a byte damaged. While that is not
+     * known, or the part cannot be read, it stays. An empty one is nothing, and the original of a picked file is never
+     * deleted before its copy is held.
      */
     private fun onlyPart(
         row: QuarantineEntity,
@@ -1340,14 +1341,15 @@ class Quarantine(
     ): OnlyPart {
         val part = partOf(row)
         if (original == null || gone(part)) return OnlyPart.NONE
-        val hash = fs.hash(part)
         return when {
-            hash == null -> OnlyPart.UNKNOWN
-            !sameHash(hash, row.sha256) -> OnlyPart.NONE
+            fs.hash(part) == null -> OnlyPart.UNKNOWN
+            isEmpty(part) -> OnlyPart.NONE
             original.left -> OnlyPart.THE_COPY
             else -> OnlyPart.UNKNOWN
         }
     }
+
+    private fun isEmpty(part: File) = sameHash(fs.hash(part), EMPTY_SHA256)
 
     private suspend fun hold(row: QuarantineEntity): Boolean {
         dao.upsert(row.copy(state = QuarantineState.HELD))
@@ -1470,12 +1472,47 @@ class Quarantine(
         return true
     }
 
-    /** Every `<x>.part` of [dir] without a `MOVING` row: never the only copy (an original goes only after a `.q`). */
-    private suspend fun deleteOrphanParts(): Int {
-        val moving = dao.inState(listOf(QuarantineState.MOVING)).map { it.id }.toSet()
+    /**
+     * Every `<x>.part` of [dir] that no operation needs. One without a row is never the only copy: an original goes
+     * only after its `.q`. One whose row is held is ([settlePart]) if a power cut undid the name that its copy had.
+     */
+    private suspend fun settleParts(): Int {
         val parts = dir.listFiles().orEmpty().filter { it.name.endsWith(PART) }
         return parts.count { f ->
-            f.name.removeSuffix(PART) !in moving && contained("orphan part") { fs.delete(f) }
+            contained("part") {
+                val row = dao.get(f.name.removeSuffix(PART))
+                if (row == null) fs.delete(f) else settlePart(row, f)
+            }
+        }
+    }
+
+    /**
+     * The [part] of a file that is held: if the copy is not there it is all that is left of the file, so it gets its
+     * name back, and it goes if it is empty or if the copy is good. In any other doubt it stays.
+     */
+    private fun settlePart(
+        row: QuarantineEntity,
+        part: File,
+    ): Boolean {
+        val q = stored(row)
+        val held = row.state == QuarantineState.HELD && fs.hash(part) != null
+        return when {
+            !held -> {
+                false
+            }
+
+            isEmpty(part) || sameHash(fs.hash(q), row.sha256) -> {
+                fs.delete(part)
+            }
+
+            fs.missing(q) -> {
+                fs.rename(part, q)
+                true
+            }
+
+            else -> {
+                false
+            }
         }
     }
 
@@ -1523,6 +1560,9 @@ class Quarantine(
 
         /** The states of an operation that did not end, or has not yet. */
         val PENDING = listOf(QuarantineState.MOVING, QuarantineState.RESTORING, QuarantineState.DELETING)
+
+        /** The hash of no bytes at all. */
+        private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
         const val STORED = ".q"
         const val PART = ".part"

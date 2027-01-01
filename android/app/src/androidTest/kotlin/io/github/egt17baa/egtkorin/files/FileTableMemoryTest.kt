@@ -170,7 +170,7 @@ class FileTableMemoryTest {
             dir = File(own, "quarantine"),
             dao = db.quarantine(),
             restored = db.restoredFiles(),
-            fs = AndroidQuarantineFs(ForeignProviders(context.contentResolver)),
+            fs = AndroidQuarantineFs(ForeignProviders(context.contentResolver), File(own, "quarantine")),
             results = db.fileScans(),
             sharedRoots = { emptyList() },
             access = { true },

@@ -96,8 +96,8 @@ interface QuarantineFs {
     fun sync(f: File)
 
     /**
-     * Renames [from] to [to] atomically, in the same folder, and forces the folder's entry to the disk. It throws if
-     * the storage does not answer then, though the name may have changed: nothing may be deleted on its word.
+     * Renames [from] to [to] atomically, both in the quarantine's own folder, and forces the folder's entry to the
+     * disk. It throws if that is not confirmed, though the name may have changed: nothing may be deleted on its word.
      */
     fun rename(
         from: File,
@@ -230,21 +230,26 @@ private fun fsyncFolder(dir: File) {
     }
 }
 
+/** What says that a storage does not answer: a card pulled out, one that fails. */
+private val NOT_ANSWERING = setOf(OsConstants.EIO, OsConstants.ENXIO, OsConstants.ENODEV, OsConstants.ENOTCONN)
+
+/** What a file system that does not sync folders says. */
+private val CANNOT_SYNC = setOf(OsConstants.EINVAL, OsConstants.ENOSYS, OsConstants.EOPNOTSUPP)
+
 /**
- * Runs [sync] of a folder: its failure if it says that the storage does not answer (a card pulled out, one that fails),
- * else null. Any other failure says nothing: there are file systems that do not sync folders.
+ * Runs [sync] of a folder: its failure if what was done in it cannot be relied on, else null. In the quarantine's [own]
+ * folder, where the only copy of a file may be, that is any failure but the one of a file system that does not sync
+ * folders. In any other it is one that says that the storage does not answer: the rest says nothing there.
  */
-internal fun notAnswering(sync: () -> Unit): ErrnoException? =
+internal fun unconfirmed(
+    own: Boolean,
+    sync: () -> Unit,
+): ErrnoException? =
     try {
         sync()
         null
     } catch (e: ErrnoException) {
-        e.takeIf {
-            when (it.errno) {
-                OsConstants.EIO, OsConstants.ENXIO, OsConstants.ENODEV, OsConstants.ENOTCONN -> true
-                else -> false
-            }
-        }
+        e.takeIf { if (own) it.errno !in CANNOT_SYNC else it.errno in NOT_ANSWERING }
     }
 
 /** Whether [look] fails because nothing has the name that it looks at. */
@@ -270,6 +275,8 @@ class QuarantineFsException(
 @Suppress("TooManyFunctions") // The interface's operations and two private helpers.
 class AndroidQuarantineFs(
     private val providers: ForeignProviders,
+    /** The quarantine's folder: what is done there is always confirmed ([unconfirmed]). */
+    private val own: File,
     /** The bytes that may be written on a folder's volume before its storage is low ([allocatableOn]). */
     private val allocatable: (File) -> Long = { aboveLow(StatFs(it.path)) },
     /** Forces a folder to the disk; an `ErrnoException` if it cannot be. Tests make it fail. */
@@ -290,8 +297,8 @@ class AndroidQuarantineFs(
         to: File,
     ) = guarded<Unit>("rename") {
         Os.rename(from.path, to.path)
-        // A file system that does not sync folders still has the rename; a storage that fails may lose the file.
-        to.parentFile?.let { notAnswering { syncFolder(it) } }?.let { throw it }
+        // A file system that does not sync folders still has the rename; with any other failure it may be undone.
+        to.parentFile?.let { unconfirmed(own = true) { syncFolder(it) } }?.let { throw it }
     }
 
     override fun delete(f: File): Boolean =
@@ -301,7 +308,7 @@ class AndroidQuarantineFs(
             } catch (e: ErrnoException) {
                 if (e.errno == OsConstants.ENOENT) return false else throw e
             }
-            f.parentFile?.let { notAnswering { syncFolder(it) } }?.let { throw it }
+            f.parentFile?.let { unconfirmed(it == own) { syncFolder(it) } }?.let { throw it }
             true
         }
 
@@ -318,7 +325,7 @@ class AndroidQuarantineFs(
         FullScanWalker
             .boundedList(folder, Int.MAX_VALUE)
             ?.toList()
-            ?.takeIf { notAnswering { syncFolder(folder) } == null }
+            ?.takeIf { unconfirmed(folder == own) { syncFolder(folder) } == null }
 
     override fun createExclusive(f: File): CreatedFile =
         guarded("create") {

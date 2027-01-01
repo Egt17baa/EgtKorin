@@ -2801,7 +2801,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     ya lo descuenta; si no contesta, 5 % del volumen, como mucho 500 MiB), `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q`, con
-    `fsync` de la carpeta: si el almacenamiento no contesta, el movimiento se deshace y el original se queda ⇒ ruta:
+    `fsync` de la carpeta: si falla por lo que sea, salvo porque el sistema de archivos no sincronice carpetas
+    (`EINVAL`, `ENOSYS`, `EOPNOTSUPP`), el movimiento se deshace y el original se queda ⇒ ruta:
     la identidad del descriptor (dispositivo, inodo, tamaño y fecha) debe ser la de la ruta (si no, `Changed`) y se
     borra el original. Solo se dice «movido» (`HELD`) si el borrado dijo que borró, si se sabe que el original ya no
     está o si en su ruta se han leído otros bytes. Si el borrado da un error y el archivo sigue ahí, no se movió. Si no
@@ -2964,7 +2965,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     proveedor, y nunca se dice que seguía en su sitio. Y
     `MoveResult.NotMoved` («sigue donde estaba») se contesta de una ruta solo si aún nombra ese archivo; si no,
     `Changed`. `DELETING` ⇒ se termina (con destino: se
-    anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se toca el archivo). Todo `.part` sin fila `MOVING` se borra; una `.q` sin fila no se borra nunca. Lo
+    anotan `restored_files` y, si el archivo aún da su hash, su fila; nunca se toca el archivo). Un `.part` sin fila se borra; una `.q` sin
+    fila no se borra nunca. Si el original se sabe que ya no está (`MOVING` sin `.q`) o la fila es `HELD` y no hay
+    `.q`, el `.part` es lo único que queda: pasa a ser la `.q`, cuadre o no su hash (restaurarla dice `hash_mismatch`),
+    y solo se borra si está vacío. Junto a una `.q` buena se borra; en cualquier otra duda se queda. Lo
     que no se puede leer ahora espera a la vez siguiente. Nunca toca una operación en curso: todas tienen el cerrojo, y
     un «Guardar como» que escribe sin él está apuntado (`savingAs`). Mientras una fila no listada siga ahí, la pantalla
     nunca dice que la cuarentena está vacía; si quedó a medias, dice cuántas (`quarantine_unfinished`), y no lo dice de

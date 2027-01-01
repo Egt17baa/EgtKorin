@@ -10,7 +10,10 @@ import java.io.File
 
 fun AndroidDocumentCalls(r: ContentResolver): AndroidDocumentCalls = AndroidDocumentCalls(ForeignProviders(r))
 
-fun AndroidQuarantineFs(r: ContentResolver): AndroidQuarantineFs = AndroidQuarantineFs(ForeignProviders(r))
+fun AndroidQuarantineFs(r: ContentResolver): AndroidQuarantineFs {
+    val doors = ForeignProviders(r)
+    return AndroidQuarantineFs(doors, own = File("own"))
+}
 
 fun ProviderGate(
     resolver: ContentResolver,

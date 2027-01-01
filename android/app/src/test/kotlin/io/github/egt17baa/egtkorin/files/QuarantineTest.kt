@@ -83,6 +83,7 @@ class QuarantineTest {
         results = FakeFileScanDao(cutter)
         shared = tmp.newFolder("storage$round")
         qdir = File(tmp.root, "nobackup$round/quarantine")
+        fs.own = qdir
         roots = { listOf(shared) }
         granted = { true }
         lies = { false }
@@ -1327,8 +1328,8 @@ class QuarantineTest {
         }
 
     /**
-     * The app's own file system: a delete is said only if its folder was synced, or cannot be. (`Os.remove` does
-     * nothing here: only what follows it is looked at.)
+     * The file system of the app, in a folder that is not its own: a delete is said only if its storage answered, or
+     * does not sync folders. (`Os.remove` does nothing here: only what follows it is looked at.)
      */
     @Test
     fun a_delete_and_a_list_ask_the_storage_whether_it_answers() {
@@ -1336,7 +1337,7 @@ class QuarantineTest {
         val folder = tmp.newFolder("synced")
 
         fun failing(errno: Int?) =
-            AndroidQuarantineFs(providers()) { d ->
+            AndroidQuarantineFs(providers(), own = qdir) { d ->
                 asked += d
                 if (errno != null) throw ErrnoException("fsync", errno)
             }
@@ -1351,12 +1352,34 @@ class QuarantineTest {
         }
         for (errno in listOf(null, OsConstants.EINVAL, OsConstants.EACCES, OsConstants.ENOSYS)) {
             assertTrue("$errno", failing(errno).delete(made()))
-            failing(errno).rename(made(), File(folder, "b"))
             assertEquals("$errno", listOf("a"), failing(errno).names(folder))
         }
         assertEquals(setOf(folder), asked.toSet())
         assertNull("cut half way", failing(null).names(CutFolder("a")))
         assertNull("not there", failing(null).names(File(folder, "none")))
+    }
+
+    /** In the quarantine's own folder a step is done only once the disk has it, or if it does not sync folders. */
+    @Test
+    fun in_its_own_folder_every_other_failure_stops_the_step() {
+        val folder = tmp.newFolder("own")
+
+        fun failing(errno: Int?) =
+            AndroidQuarantineFs(providers(), own = folder) { if (errno != null) throw ErrnoException("fsync", errno) }
+
+        fun made() = File(folder, "a").apply { writeText("a") }
+        for (errno in NOT_CONFIRMED) {
+            val deleted = runCatching { failing(errno).delete(made()) }.exceptionOrNull()
+            assertTrue("$errno: $deleted", deleted is QuarantineFsException)
+            assertNull("$errno", failing(errno).names(folder))
+            val renamed = runCatching { failing(errno).rename(made(), File(folder, "b")) }.exceptionOrNull()
+            assertTrue("$errno: $renamed", renamed is QuarantineFsException)
+        }
+        for (errno in listOf(null, OsConstants.EINVAL, OsConstants.ENOSYS, OsConstants.EOPNOTSUPP)) {
+            assertTrue("$errno", failing(errno).delete(made()))
+            failing(errno).rename(made(), File(folder, "b"))
+            assertEquals("$errno", listOf("a"), failing(errno).names(folder))
+        }
     }
 
     // --- The copy is on the disk before the original goes ---
@@ -1365,7 +1388,7 @@ class QuarantineTest {
     @Test
     fun a_copy_that_the_storage_does_not_confirm_never_costs_the_original() =
         runBlocking {
-            for (errno in NOT_ANSWERING) {
+            for (errno in NOT_CONFIRMED) {
                 fresh()
                 val f = file("Download/evil.apk")
                 fs.folderSync = { d -> errno.takeIf { d == qdir } }
@@ -1380,7 +1403,7 @@ class QuarantineTest {
     @Test
     fun a_recovery_keeps_the_original_while_the_copy_is_not_confirmed() =
         runBlocking {
-            for (errno in NOT_ANSWERING) {
+            for (errno in NOT_CONFIRMED) {
                 fresh()
                 val f = diedBeforeTheDelete()
                 fs.folderSync = { d -> errno.takeIf { d == qdir } }
@@ -1610,21 +1633,105 @@ class QuarantineTest {
             assertHeldOnce("kept")
         }
 
-    /** A part that was cut is no copy: with the original there, or not known, it goes as before. */
+    /** A power cut undid the name of a copy that was held, and its original had gone: the part is the only copy. */
     @Test
-    fun a_part_that_was_cut_is_no_copy() =
+    fun the_part_of_a_held_file_gets_its_name_back() =
         runBlocking {
-            for (out in listOf(false, true)) {
+            val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+            val part = File(qdir, "$id.part")
+            assertTrue(stored(rows().single()).renameTo(part))
+            fs.folderSync = { d -> OsConstants.ENOSPC.takeIf { d == qdir } }
+            assertEquals("not confirmed", 0, quarantine().recover())
+            assertEquals(1, qFiles().size)
+            mend()
+            val q = quarantine()
+            q.recover()
+            assertHeldOnce("the part is the copy")
+            assertEquals(emptySet<String>(), q.withoutCopy())
+        }
+
+    /** So does one that does not match: it may be all that is left. An empty one is nothing. */
+    @Test
+    fun the_part_of_a_held_file_that_does_not_match_is_kept_too() =
+        runBlocking {
+            for (left in listOf(CONTENT.dropLast(1), "")) {
                 fresh()
-                val f = diedBeforeTheDelete()
-                val row = rows().single()
-                assertTrue(stored(row).delete())
-                File(qdir, row.id + ".part").writeText(CONTENT.dropLast(1))
-                if (out) cardOut()
+                val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+                val q = stored(rows().single())
+                assertTrue(q.delete())
+                File(qdir, "$id.part").writeText(left)
                 quarantine().recover()
-                assertNothingInQuarantine()
-                if (out) cardIn()
-                assertEquals(CONTENT, f.readText())
+                assertEquals(if (left.isEmpty()) emptyList() else listOf(q), qFiles())
+                if (left.isNotEmpty()) assertEquals(left, q.readText())
+                assertEquals(QuarantineState.HELD, rows().single().state)
+            }
+        }
+
+    /** A part of a held file goes only beside a good copy: in any other doubt it stays. */
+    @Test
+    fun the_part_of_a_held_file_stays_in_any_doubt() =
+        runBlocking {
+            val doubts: Map<String, (File, File) -> Unit> =
+                mapOf(
+                    "the copy is damaged" to { q, _ -> q.writeText("other") },
+                    "the copy is not read" to { q, _ -> fs.blind = { it == q } },
+                    "the part is not read" to { q, part ->
+                        assertTrue(q.delete())
+                        fs.blind = { it == part }
+                    },
+                )
+            for ((what, doubt) in doubts) {
+                fresh()
+                val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+                val part = File(qdir, "$id.part").apply { writeText(CONTENT) }
+                doubt(stored(rows().single()), part)
+                quarantine().recover()
+                assertTrue(what, part.exists())
+            }
+            fresh()
+            val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+            val part = File(qdir, "$id.part").apply { writeText(CONTENT) }
+            quarantine().recover()
+            assertFalse("beside a good copy it is not needed", part.exists())
+            assertHeldOnce("a good copy")
+        }
+
+    /**
+     * A part that is not the analysed bytes may still be all that is left: it goes only with the original seen whole
+     * in its place, or with nothing in it. Nobody can tell one that was cut from one with a byte damaged.
+     */
+    @Test
+    fun a_part_that_does_not_match_goes_only_beside_its_original() =
+        runBlocking {
+            for (left in listOf(CONTENT.dropLast(1), "")) {
+                for (original in listOf("whole", "gone", "not known")) {
+                    val at = "«$left», the original $original"
+                    fresh()
+                    val f = diedBeforeTheDelete()
+                    val row = rows().single()
+                    assertTrue(stored(row).delete())
+                    val part = File(qdir, row.id + ".part").apply { writeText(left) }
+                    if (original == "gone") assertTrue(f.delete())
+                    if (original == "not known") cardOut()
+                    quarantine().recover()
+                    when {
+                        left.isEmpty() || original == "whole" -> {
+                            assertNothingInQuarantine()
+                        }
+
+                        original == "gone" -> {
+                            assertEquals(at, QuarantineState.HELD, rows().single().state)
+                            assertEquals(at, left, stored(row).readText())
+                            val kept = RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH)
+                            assertEquals(at, kept, quarantine().restore(row.id))
+                        }
+
+                        else -> {
+                            assertEquals(at, QuarantineState.MOVING, rows().single().state)
+                            assertEquals(at, left, part.readText())
+                        }
+                    }
+                }
             }
         }
 
@@ -1642,7 +1749,10 @@ class QuarantineTest {
 
     /** The fake, but for the lists of names, which are the app's, with a real sync (`Os.open` opens no folder here). */
     private fun withTheListsOfTheApp(): QuarantineFs {
-        val app = AndroidQuarantineFs(providers()) { d -> FileChannel.open(d.toPath()).use { it.force(true) } }
+        val app =
+            AndroidQuarantineFs(providers(), own = qdir) { d ->
+                FileChannel.open(d.toPath()).use { it.force(true) }
+            }
         return object : QuarantineFs by fs {
             override fun names(folder: File): List<String>? = app.names(folder)
         }
@@ -2046,6 +2156,12 @@ class QuarantineTest {
 
         /** What the sync of a folder says when its storage does not answer. */
         val NOT_ANSWERING = listOf(OsConstants.EIO, OsConstants.ENXIO, OsConstants.ENODEV, OsConstants.ENOTCONN)
+
+        /** What leaves the quarantine's own folder not confirmed: those, and what any other folder lets pass. */
+        val NOT_CONFIRMED =
+            NOT_ANSWERING +
+                listOf(OsConstants.ENOSPC, OsConstants.EROFS, OsConstants.EDQUOT) +
+                listOf(OsConstants.EMFILE, OsConstants.EACCES)
 
         /** More looks at the original than a recovery makes. */
         const val MAX_LOOKS = 7

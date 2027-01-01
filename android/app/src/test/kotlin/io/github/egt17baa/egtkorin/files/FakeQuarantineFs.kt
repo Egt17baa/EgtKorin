@@ -217,6 +217,9 @@ class FakeQuarantineFs(
      */
     var folderSync: (File) -> Int? = { null }
 
+    /** The quarantine's own folder, whose entries are to be confirmed; null: none is told apart, only its renames. */
+    var own: File? = null
+
     /** Runs before [delete] looks for the file: its card can go out here. */
     var beforeDelete: (File) -> Unit = {}
 
@@ -293,7 +296,8 @@ class FakeQuarantineFs(
         to: File,
     ) {
         if (!from.renameTo(to)) throw QuarantineFsException(FsFailure.OTHER, "rename failed")
-        to.parentFile?.let(::unanswered)?.let { throw QuarantineFsException(FsFailure.OTHER, "rename not synced", it) }
+        val failure = to.parentFile?.let { unanswered(it, own = true) }
+        if (failure != null) throw QuarantineFsException(FsFailure.OTHER, "rename not synced", failure)
         cutter.step("rename")
     }
 
@@ -306,7 +310,7 @@ class FakeQuarantineFs(
         }
         val existed = f.exists()
         if (existed) check(f.delete())
-        val failure = if (existed) f.parentFile?.let(::unanswered) else null
+        val failure = if (existed) f.parentFile?.let { unanswered(it) } else null
         if (failure != null) throw QuarantineFsException(FsFailure.OTHER, "delete not synced", failure)
         cutter.step("delete ${f.name}")
         return existed
@@ -335,9 +339,12 @@ class FakeQuarantineFs(
         return names?.takeIf { unanswered(folder) == null }
     }
 
-    private fun unanswered(folder: File): ErrnoException? {
+    private fun unanswered(
+        folder: File,
+        own: Boolean = folder == this.own,
+    ): ErrnoException? {
         val errno = folderSync(folder) ?: return null
-        return notAnswering { throw ErrnoException("fsync", errno) }
+        return unconfirmed(own) { throw ErrnoException("fsync", errno) }
     }
 
     override fun createExclusive(f: File): CreatedFile {

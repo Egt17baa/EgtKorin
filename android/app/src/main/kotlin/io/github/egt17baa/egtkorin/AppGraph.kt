@@ -454,6 +454,7 @@ class AppGraph(
             fs =
                 AndroidQuarantineFs(
                     foreignProviders,
+                    own = quarantineDir,
                     allocatable = { dir ->
                         AndroidQuarantineFs.allocatableOn(appContext.getSystemService(StorageManager::class.java), dir)
                     },
