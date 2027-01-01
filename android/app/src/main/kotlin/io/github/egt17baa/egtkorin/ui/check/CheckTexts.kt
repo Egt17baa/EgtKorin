@@ -79,6 +79,20 @@ object CheckTexts {
         return signals.sortedBy(rank) // stable: the engine's order among equals
     }
 
+    /**
+     * [outcome]'s links with the gravest first, by the heading of each one's card: a card that says that nothing was
+     * found never comes before that of the danger. In the engine's order among equals.
+     */
+    fun gravestFirst(outcome: CheckOutcome): List<CheckedLink> =
+        outcome.links.sortedBy {
+            when (outcome.headingOf(it)) {
+                CheckHeading.DANGER -> 0
+                CheckHeading.CAUTION, CheckHeading.CAUTION_INCOMPLETE -> 1
+                CheckHeading.UNCHECKED -> 2
+                CheckHeading.NO_MATCH, CheckHeading.NOTHING_FOUND -> 3
+            }
+        }
+
     /** The list kind a list signal names (`list_phishing` ⇒ `phishing`), or null for any other signal. */
     fun listKindOf(signal: CheckSignal): String? =
         when (signal.code) {

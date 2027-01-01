@@ -251,7 +251,7 @@ private fun Result(
         outcome.qr?.let { QrBlock(it, hideWifi = view.content == null) }
     }
     if (!outcome.complete) Partial(outcome)
-    for (link in outcome.links) LinkBlock(outcome, link, view.sources, onCopyClean)
+    for (link in CheckTexts.gravestFirst(outcome)) LinkBlock(outcome, link, view.sources, onCopyClean)
     if (copied) Notice(stringResource(R.string.check_copied))
 }
 
