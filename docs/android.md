@@ -3723,6 +3723,10 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
 
 - **build** (`contents: read`): decide el modo y la versión, compila `:app:assembleRelease` sin firmar con la
   instantánea real de listas (verificada por `fetchListsSnapshot`) y sube la APK sin firmar como artefacto.
+- **Cambio de cierre** (el último antes de la etiqueta, después de la revisión final): solo lleva la instantánea de las
+  listas (`lists-snapshot.lock`), las evidencias de la puerta y la fecha y la versión de los dos textos legales.
+  `python3 scripts/check_closing_change.py --base origin/main` rechaza cualquier otra cosa. Se ejecuta a mano sobre la
+  rama, antes de fusionarla: ningún flujo sabe cuál es ese cambio.
 - **gate** (`contents: read`, `actions: read`; auditoría general I5): antes de firmar, `scripts/release_gate.py`
   exige que el commit de la etiqueta esté en `main` (`refs/heads/main` resuelta a un SHA M y comparación `M...SHA` = `behind` o `identical`), que
   `android.yml` y `core.yml` tengan sobre **ese mismo SHA** una ejecución terminada en verde de un `push` a la rama
