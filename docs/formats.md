@@ -3797,7 +3797,7 @@ Dos versiones, cuya única copia está en Rust:
   El 6: las imágenes, el vídeo, el sonido y los tipos de letra tienen formato propio y solo se compara su hash; un
   archivo de más de 256 MiB se analiza por páginas; un GZIP con otro método que deflate no lo es; y un ZIP de dentro
   solo se abre si su directorio cabe en memoria con los de los que lo contienen, y el de fuera, si cabe el suyo. Una prueba
-  (`tests/analyzer_codes.rs`) guarda la huella de las reglas de esta versión (`tests/data/analyzer_rules.txt`) y falla si
+  (`tests/analyzer_codes.rs`) guarda la huella de las reglas de esta versión, con los datos que llevan dentro (`tests/data/analyzer_rules.txt`), y falla si
   cambia una cosa sin la otra.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en

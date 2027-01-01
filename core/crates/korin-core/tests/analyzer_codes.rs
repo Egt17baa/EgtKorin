@@ -158,8 +158,39 @@ fn rules_of(path: &Path) -> String {
         .collect()
 }
 
-/// The fingerprint of what decides a result: the analyzer, what it takes from the rest of the engine and the crates
-/// that read a ZIP.
+/// The data files that a source takes in when it is built.
+fn data_of(path: &Path, rules: &str) -> Vec<PathBuf> {
+    let uses = ["include_str!(", "include_bytes!("].map(|name| rules.split(name).skip(1));
+    let uses = uses.into_iter().flatten();
+    uses.map(|rest| {
+        let file = rest
+            .trim_start()
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once('"'));
+        let (file, _) = file.unwrap_or_else(|| panic!("{}: not a plain path", path.display()));
+        path.parent().expect("parent").join(file)
+    })
+    .collect()
+}
+
+/// The constants of `check/limits.rs` that the rules name.
+fn limits_in(rules: &str) -> String {
+    let limits = rules_of(&here("src/check/limits.rs"));
+    let named = |line: &&str| {
+        let name = line
+            .strip_prefix("pub const ")
+            .and_then(|line| line.split_once(':'));
+        name.is_some_and(|(name, _)| rules.contains(name))
+    };
+    limits
+        .lines()
+        .filter(named)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The fingerprint of what decides a result: the analyzer, what it takes from the rest of the engine, the data built
+/// into them and the crates that read a ZIP.
 fn fingerprint() -> String {
     let mut files: Vec<PathBuf> = fs::read_dir(here("src/scan"))
         .expect("src/scan")
@@ -170,9 +201,23 @@ fn fingerprint() -> String {
     );
     files.sort();
     let mut all = String::new();
+    let mut data = Vec::new();
     for file in files {
         let name = file.file_name().expect("name").to_string_lossy();
-        all += &format!("== {name}\n{}", rules_of(&file));
+        let rules = rules_of(&file);
+        data.extend(data_of(&file, &rules));
+        all += &format!("== {name}\n{rules}");
+    }
+    let limits = limits_in(&all);
+    assert!(limits.contains("MAX_PROTOTYPE_CHARS"), "{limits}");
+    all += &format!("== limits\n{limits}");
+    let names: Vec<_> = data.iter().filter_map(|file| file.file_name()).collect();
+    assert!(names.contains(&"confusables.txt".as_ref()), "{names:?}");
+    for file in data {
+        let bytes = fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        let name = file.file_name().expect("name").to_string_lossy();
+        let sum = sha256_reader(&bytes[..]).expect("sha256");
+        all += &format!("== {name} {}\n", hex::encode(sum));
     }
     let lock = read("../../Cargo.lock");
     for name in ["flate2", "zip", "zlib-rs"] {
