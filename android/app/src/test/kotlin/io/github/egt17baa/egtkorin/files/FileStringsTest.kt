@@ -394,6 +394,15 @@ class FileStringsTest {
             assertEquals(texts.first, spanish[name])
             assertEquals(texts.second, english[name])
         }
+        assertEquals(
+            "EgtKorin did not find this file in its known-malware list. It is an APK: below are the " +
+                "reasons its rules point out, from what the APK itself declares (such as the permissions it " +
+                "asks for) and from the fact that, as it is not installed, it is not known which store it " +
+                "came from. It is an estimate: it does not mean that the file causes any harm, and it " +
+                "guarantees nothing about it. If it holds other files inside in a format EgtKorin does not " +
+                "know, it has not looked at them.",
+            english["files_no_match_apk_note"],
+        )
         assertTrue(english.getValue("files_analyzer_unstable").startsWith("The file analyser stopped several times"))
         assertTrue(
             "; y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. Puedes restaurar" in

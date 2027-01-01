@@ -372,7 +372,7 @@
     <string name="files_risk_note">Las reglas de EgtKorin han encontrado algo en este archivo que merece atención. Es una estimación: no indica que el archivo cause ningún daño.</string>
     <string name="files_verdict_no_match">Sin coincidencias</string>
     <string name="files_no_match_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido ni ha visto en él nada que sus reglas señalen. Eso no garantiza nada sobre el archivo. Si guarda otros archivos dentro en un formato que EgtKorin no conoce, no los ha mirado.</string>
-    <string name="files_no_match_apk_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los motivos que sus reglas señalan según lo que declara. Es una estimación: no indica que el archivo cause ningún daño y no garantiza nada sobre él. Si guarda otros archivos dentro en un formato que EgtKorin no conoce, no los ha mirado.</string>
+    <string name="files_no_match_apk_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los motivos que señalan sus reglas, a partir de lo que el propio APK declara (como los permisos que pide) y de que, al no estar instalado, no se sabe de qué tienda procede. Es una estimación: no indica que el archivo cause ningún daño y no garantiza nada sobre él. Si guarda otros archivos dentro en un formato que EgtKorin no conoce, no los ha mirado.</string>
     <string name="files_verdict_partial">Análisis parcial</string>
     <string name="files_verdict_unscanned">No se pudo analizar</string>
     <string name="files_verdict_read_empty">Leído vacío</string>
