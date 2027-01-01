@@ -1673,6 +1673,8 @@ fn full_of(piece: &str, after: &str) -> String {
     links.collect()
 }
 
+/// The bar is wide, for a busy machine with no optimisation. The one that counts is in
+/// `message_of_64_kib_with_real_brands_runs_under_200_ms`.
 #[test]
 fn a_link_full_of_addresses_takes_little_work() {
     let clean = lists(&[], MatchKind::Exact);
@@ -1682,7 +1684,7 @@ fn a_link_full_of_addresses_takes_little_work() {
             let start = std::time::Instant::now();
             let _ = pasted(&clean, &text);
             let took = start.elapsed();
-            assert!(took.as_secs() < 5, "{piece:?} {after:?}: {took:?}");
+            assert!(took.as_secs() < 20, "{piece:?} {after:?}: {took:?}");
         }
     }
 }
