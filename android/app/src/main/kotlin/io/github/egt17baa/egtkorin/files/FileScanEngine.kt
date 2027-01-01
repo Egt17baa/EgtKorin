@@ -127,6 +127,19 @@ interface FileScanEngine {
     suspend fun hashLarge(file: OpenedFile): FileHash = hash(file)
 
     /**
+     * What is known of a file of [size] bytes of [sha256] called [name], hashed by who read it: matched with the list,
+     * and the name rule run.
+     */
+    suspend fun hashRead(
+        name: String,
+        sha256: String,
+        size: Long,
+    ): FileHash = FileHash(false, null, 0, "engine_unavailable", false, 0, nameRuleRan = false)
+
+    /** The whole scan of a file of which only its [hash] can be known: partial, `structure_too_large`. */
+    suspend fun hashOnly(hash: FileHash): FileScanOutcome = notAnalyzed(hash)
+
+    /**
      * One page of the isolated analysis of a large [file], from [cursor] (`""` first), of about [pageMs] and within
      * [budgetMs]. [hash] is the one the file has, or none yet.
      */
@@ -136,7 +149,7 @@ interface FileScanEngine {
         cursor: String,
         pageMs: Long,
         budgetMs: Long,
-    ): FilePage = FilePage(FileScanOutcome(hash, null, "analyzer_unavailable", emptyList(), null), null, false)
+    ): FilePage = FilePage(notAnalyzed(hash), null, false)
 
     /** Step 2: the isolated analysis of the same descriptor that [hash] read, validated, and its entries matched. */
     suspend fun analyze(
@@ -169,6 +182,8 @@ interface FileScanEngine {
     /** Lets only the stalkerware list go: for who calls no [releaseContext]. */
     fun releaseStalkerware() = Unit
 }
+
+private fun notAnalyzed(hash: FileHash) = FileScanOutcome(hash, null, "analyzer_unavailable", emptyList(), null)
 
 /** How files are opened and read: a seam, so that the engine is tested on the JVM, where `Os` has no `fstat`. */
 internal interface FileOpening {
@@ -292,6 +307,15 @@ class NativeFileScanEngine internal constructor(
         }
     }
 
+    override suspend fun hashRead(
+        name: String,
+        sha256: String,
+        size: Long,
+    ): FileHash = hashed(name, null) { context -> ofLarge(context, LargeHash.Read(sha256, size)) }
+
+    override suspend fun hashOnly(hash: FileHash): FileScanOutcome =
+        withContext(Dispatchers.IO) { compared(FileScanOutcome(hash, TOO_LARGE, null, emptyList(), null)) }
+
     /** What the list says of a file [read] whole. */
     private fun ofLarge(
         context: ScanContext,
@@ -305,6 +329,12 @@ class NativeFileScanEngine internal constructor(
     private suspend fun hashed(
         file: OpenedFile,
         read: (ScanContext) -> FileHash,
+    ): FileHash = hashed(file.displayName, file.identity, read)
+
+    private suspend fun hashed(
+        name: String,
+        identity: FileIdentity?,
+        read: (ScanContext) -> FileHash,
     ): FileHash =
         withContext(Dispatchers.IO) {
             val context = acquire()
@@ -313,21 +343,21 @@ class NativeFileScanEngine internal constructor(
                     ENGINE_FAILED
                 } else {
                     try {
-                        hashWith(context, file, read)
+                        hashWith(context, identity, read)
                     } finally {
                         release(context)
                     }
                 }
-            named(hashed, file)
+            named(hashed, name)
         }
 
-    /** [hashed] with what the name rule says of [file]. */
+    /** [hashed] with what the name rule says of [name]. */
     private fun named(
         hashed: FileHash,
-        file: OpenedFile,
+        name: String,
     ): FileHash {
-        val flags = nameFlags(file.displayName)
-        val cut = file.displayName.length > MAX_NAME_UNITS
+        val flags = nameFlags(name)
+        val cut = name.length > MAX_NAME_UNITS
         // The name rule could not run: kept apart from the hash's own reason, and never «no name finding».
         return if (flags != null) {
             hashed.copy(nameFlags = flags, nameRuleRan = true, nameCut = cut)
@@ -344,13 +374,13 @@ class NativeFileScanEngine internal constructor(
     ): FileHash? {
         if (file.identity?.size != size) return null
         val known = knownHashes(listOf(sha256))?.single() ?: return null
-        return named(FileHash(true, sha256, size, null, known, 0, nameRuleRan = false), file)
+        return named(FileHash(true, sha256, size, null, known, 0, nameRuleRan = false), file.displayName)
     }
 
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any failure: no hash, with its reason.
     private fun hashWith(
         context: ScanContext,
-        file: OpenedFile,
+        identity: FileIdentity?,
         read: (ScanContext) -> FileHash,
     ): FileHash {
         val hash =
@@ -375,7 +405,7 @@ class NativeFileScanEngine internal constructor(
                 return noHash(ENGINE_UNAVAILABLE, context.hashes)
             }
         return when {
-            hash.sha256 != null && file.identity != null && hash.size != file.identity.size -> notWhole(hash)
+            hash.sha256 != null && identity != null && hash.size != identity.size -> notWhole(hash)
             else -> hash
         }
     }

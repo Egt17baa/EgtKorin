@@ -169,10 +169,14 @@ object FileScanScheduler {
             .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING } }
             .distinctUntilChanged()
 
-    /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
+    /**
+     * The module is off or has no access: no file scan work but «Mirar ahora», which may be of a picked file; of a
+     * stored one, the queue lets it read no more. A run in progress is cancelled
+     * (between files).
+     */
     fun disable(context: Context) {
         val work = WorkManager.getInstance(context)
-        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK, LARGE_WORK, LARGE_CHARGING_WORK, LOOK_WORK)
+        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK, LARGE_WORK, LARGE_CHARGING_WORK)
             .forEach(work::cancelUniqueWork)
     }
 

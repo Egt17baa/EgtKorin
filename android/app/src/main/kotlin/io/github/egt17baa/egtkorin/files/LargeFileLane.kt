@@ -11,15 +11,9 @@ import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.safeLog
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -238,34 +232,11 @@ class LargeFileLane(
         }
     }
 
-    /**
-     * What [work] gives, which is left at once when [allowed] says no or this run is cancelled: null, or the
-     * cancellation, once [left] is done.
-     */
+    /** [work], which is left at once when the run may not go on; then [left]. */
     private suspend fun <T : Any> whileAllowed(
         left: suspend () -> Unit,
         work: suspend () -> T,
-    ): T? =
-        try {
-            coroutineScope {
-                val reading = async { work() }
-                val watch =
-                    launch {
-                        do delay(watchMs) while (allowed())
-                        reading.cancel()
-                    }
-                try {
-                    reading.await()
-                } finally {
-                    watch.cancel()
-                }
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) { left() }
-            if (!currentCoroutineContext().isActive) throw e
-            // Only the reading, and not this run.
-            null
-        }
+    ): T? = whileAllowed(allowed, watchMs, left, work)
 
     @Suppress("ReturnCount") // One exit per way a page ends.
     private suspend fun page(

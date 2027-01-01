@@ -184,7 +184,8 @@ class MainActivity :
     private val picked by viewModels<PickedResultViewModel> {
         PickedResultViewModel.factory(
             {
-                PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
+                val emulated = graph::onEmulatedVolume
+                PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate, emulated) { uri ->
                     DocumentsContract.isDocumentUri(this, uri)
                 }
             },
@@ -192,6 +193,7 @@ class MainActivity :
             { HeldFiles.of(graph.db.quarantine()) },
             graph::hashListWhole,
             graph::stalkerwareSources,
+            graph::largeLooks,
         )
     }
 

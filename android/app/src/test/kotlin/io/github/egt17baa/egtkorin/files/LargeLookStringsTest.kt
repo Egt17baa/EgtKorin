@@ -82,6 +82,27 @@ class LargeLookStringsTest {
                             "Part of what is inside has not been examined. EgtKorin will try again later, from " +
                             "where it stopped if the file has not changed."
                     ),
+                R.string.files_large_picked to
+                    (
+                        "Es un archivo grande. Su hash ya se ha comparado con la lista de malware conocido. Falta " +
+                            "mirar lo que lleva dentro; EgtKorin solo lo hará si tocas «Mirar ahora»." to
+                            "This is a large file. Its hash has already been compared with the known-malware " +
+                            "list. What is inside has not been examined; EgtKorin will only do it if you tap " +
+                            "“Look now”."
+                    ),
+                R.string.files_large_picked_hash_only to
+                    (
+                        "Es un archivo grande. Su hash ya se ha comparado con la lista de malware conocido. " +
+                            "EgtKorin no puede mirar lo que lleva dentro tal como lo entrega la app de la que viene." to
+                            "This is a large file. Its hash has already been compared with the known-malware " +
+                            "list. EgtKorin cannot examine what is inside in the way the app it comes from " +
+                            "provides it."
+                    ),
+                R.string.files_large_cancelled_picked to
+                    (
+                        "Cancelado: falta mirar parte de lo que lleva dentro." to
+                            "Cancelled: part of what is inside has not been examined."
+                    ),
             )
         for ((key, texts) in said) {
             assertEquals(texts.first, spanish.getString(key))

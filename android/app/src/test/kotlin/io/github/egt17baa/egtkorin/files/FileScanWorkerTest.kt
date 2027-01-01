@@ -316,12 +316,11 @@ class FileScanWorkerTest {
         await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.CANCELLED && FileWorkerDouble.told.get() > 0 }
         assertEquals(listOf(FileScanMode.LOOK), FileWorkerDouble.cancelled.toList())
 
-        // With the module off it does not go on.
+        // It may be of a picked file, which does not need the module.
         FileWorkerDouble.gate = CompletableDeferred()
         FileScanScheduler.look(context)
-        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.RUNNING }
         FileScanScheduler.disable(context)
-        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.CANCELLED }
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.RUNNING }
     }
 
     @Test

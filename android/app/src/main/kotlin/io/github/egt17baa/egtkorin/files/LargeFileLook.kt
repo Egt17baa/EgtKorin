@@ -40,7 +40,10 @@ enum class LookEnd {
     }
 }
 
-/** The «Mirar ahora» of the file at [path]: [examined] files inside so far; [end]: left before its end, and why. */
+/**
+ * The «Mirar ahora» of the file at [path] (of one not stored, the name that its screen gave it): [examined] files
+ * inside so far; [end]: left before its end, and why.
+ */
 data class LargeLook(
     val path: String,
     val examined: Int = 0,
@@ -49,11 +52,15 @@ data class LargeLook(
     val running: Boolean get() = end == null
 }
 
-/** «Mirar ahora» as the screens have it. */
+/** Reads one file to its end while the phone can go on, and tells how many inside it has read; false: it was left. */
+typealias LargeRead = suspend (allowed: () -> Boolean, examined: (Int) -> Unit) -> Boolean
+
+/** «Mirar ahora» as the screens have it: [start], of the stored file at a path; [read], of any other, by its name. */
 class LargeLooks(
     val state: Flow<LargeLook?> = flowOf(null),
     val start: (path: String) -> Unit = {},
     val cancel: () -> Unit = {},
+    val read: (name: String, LargeRead) -> Unit = { _, _ -> },
 )
 
 /**
@@ -65,14 +72,14 @@ class LargeLooks(
  * Only in memory: with the process gone, nobody waits for it.
  */
 class LargeFileLook(
-    private val read: suspend (path: String, allowed: () -> Boolean, examined: (Int) -> Unit) -> Boolean,
     private val power: (beganCharging: Boolean) -> LargeStop?,
     private val charging: () -> Boolean,
 ) {
     private val mutableState = MutableStateFlow<LargeLook?>(null)
 
     /** Another one for each time that it is asked: what an earlier one ends in says nothing of it. */
-    @Volatile private var turn = Any()
+    private var turn = Any()
+    private var read: LargeRead? = null
 
     /** The last one asked for; null: none, or it reached its end, which its result says. */
     val state: StateFlow<LargeLook?> = mutableState.asStateFlow()
@@ -80,11 +87,14 @@ class LargeFileLook(
     /** How many files inside it has gone through. */
     val examined: Flow<Int> = state.mapNotNull { it?.examined }
 
-    fun ask(path: String) =
-        synchronized(this) {
-            turn = Any()
-            mutableState.value = LargeLook(path)
-        }
+    fun ask(
+        path: String,
+        read: LargeRead,
+    ) = synchronized(this) {
+        turn = Any()
+        this.read = read
+        mutableState.value = LargeLook(path)
+    }
 
     /** The person does not want it any more. */
     fun cancel() = synchronized(this) { mutableState.update { it?.copy(end = LookEnd.CANCELLED) } }
@@ -97,17 +107,18 @@ class LargeFileLook(
     /** Reads what was asked for, to its end or until it has to be left. Nothing if nothing is asked for. */
     suspend fun run() {
         val mine: Any
-        val asked: String
+        val reading: LargeRead
         synchronized(this) {
             mine = turn
-            asked = state.value?.takeIf { it.running }?.path ?: return
+            reading = read?.takeIf { state.value?.running == true } ?: return
+            read = null
         }
         val beganCharging = charging()
         var stop: LargeStop? = null
         val allowed = { power(beganCharging).also { stop = it } == null }
         var end: LookEnd? = LookEnd.OTHER
         try {
-            val done = read(asked, allowed) { n -> of(mine) { it.copy(examined = n) } }
+            val done = reading(allowed) { n -> of(mine) { it.copy(examined = n) } }
             end = if (done) null else LookEnd.of(stop)
         } finally {
             of(mine) { look -> end?.let { look.copy(end = it) } }

@@ -362,6 +362,23 @@ class FileScanEngineTest {
         assertNull("no list to ask: read as usual", kept(list = null))
     }
 
+    /** A large picked document, hashed by who read it: matched and named, and never said to be read inside. */
+    @Test
+    fun a_hash_read_elsewhere_is_matched_named_and_left_partial() {
+        val sha = "ab".repeat(32)
+        knownHashes += sha
+        val e = engine()
+        val hash = runBlocking { e.hashRead("invoice.pdf.exe", sha, 9) }
+        assertEquals(listOf(sha, 9L, null), listOf(hash.sha256, hash.size, hash.hashIssue))
+        assertTrue(hash.known && hash.hashesLoaded && hash.nameRuleRan)
+        assertEquals(hashOf(file("invoice.pdf.exe", "x".toByteArray())).nameFlags, hash.nameFlags)
+        assertFalse(runBlocking { engine(hashes = null).hashRead("a", sha, 9) }.hashesLoaded)
+        val out = runBlocking { e.hashOnly(hash) }
+        assertEquals(listOf("structure_too_large"), out.analysis?.issues)
+        assertEquals(FileStatus.PARTIAL, FileVerdicts.decide(out).status)
+        assertTrue("nothing was opened", analyzed.isEmpty())
+    }
+
     /** A file of over 4 GiB: read whole or no hash, and matched with the list as any other. */
     @Test
     fun the_hash_of_a_file_of_any_size_is_of_all_its_bytes() {

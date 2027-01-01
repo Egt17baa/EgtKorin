@@ -32,6 +32,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.sayListed
+import io.github.egt17baa.egtkorin.files.waits
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
@@ -84,7 +85,7 @@ fun PickedResultScreen(
                     actions.onDismiss(uri)
                 }
             val onMove = { if (result.isListed) warned = uri.toString() else actions.onMove(uri) }
-            PickedCard(result, state, shown, onMove, actions.onContacts)
+            PickedCard(result, state, shown, onMove, actions)
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         item { NoticeCard(stringResource(R.string.files_pdf_limit)) }
@@ -127,14 +128,17 @@ private fun PickedCard(
     state: PickedResultState,
     move: PickedMove,
     onMove: () -> Unit,
-    onContacts: () -> Unit,
+    actions: PickedResultActions,
 ) {
     val decision = result.decision
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Verdict(result, verdict, status, state, move.moved)
-        Details(result, state.stalkerwareSources, move, onMove, onContacts)
+        if (result.waits) {
+            LargeLookCard(state.lookAt(result.uri), { actions.onLook(result.uri) }, actions.onCancelLook, picked = true)
+        }
+        Details(result, state.stalkerwareSources, move, onMove, actions.onContacts)
     }
 }
 
@@ -195,6 +199,7 @@ private fun listNotes(
     val spyApps = ListedFile.compared(result, state.stalkerwareSources, state.nowMs)
     val apk = result.scan?.run { apkRisk != null || analysis?.apk != null } == true
     return listOfNotNull(
+        largeNote(result).takeIf { rests },
         FileTexts.wholenessText(state.listWhole).takeIf { rests },
         ListedFile.note(spyApps, ListedFile.installsApps(result.name, apk), inPlace = !malware && !moved),
     )
@@ -230,10 +235,11 @@ private fun Details(
         ApkSections(level, apkReasons, trackers, null)
     }
     // D-4: a file read empty says it under its own title, never with the failures.
-    if (decision != null && decision.issues.isNotEmpty() && !FileLimits.readEmpty(verdict, status, decision.issues)) {
-        val hashOnly = FileTexts.hashOnly(decision.issues)
+    val notSeen = result.notSeen()
+    if (notSeen.isNotEmpty() && !FileLimits.readEmpty(verdict, status, decision?.issues.orEmpty())) {
+        val hashOnly = FileTexts.hashOnly(notSeen)
         val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })
-        val others = decision.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
+        val others = notSeen.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }
         Section(stringResource(R.string.files_detail_not_seen), note + others)
     }
     move.said?.let { said ->

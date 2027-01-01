@@ -181,7 +181,17 @@ internal fun PickedResultRoute(
 ) {
     FollowVisible(vm, vm::visible)
     val state by vm.state.collectAsStateWithLifecycle()
-    val actions = PickedResultActions(vm::move, vm::dismissMessage, back, vm::dismissLate, vm::seen, contacts)
+    val actions =
+        PickedResultActions(
+            onMove = vm::move,
+            onDismiss = vm::dismissMessage,
+            onBack = back,
+            onDismissLate = vm::dismissLate,
+            onSeen = vm::seen,
+            onContacts = contacts,
+            onLook = vm::look,
+            onCancelLook = vm::cancelLook,
+        )
     PickedResultScreen(state, actions)
 }
 

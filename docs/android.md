@@ -1781,8 +1781,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (`sticky_restart_brings_the_watch_service_back`); (4) compartir un archivo desde otra app real
   (Archivos, un navegador) → se analiza; compartir un `file://` → no se abre; (5) «Mover a cuarentena» de un documento
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
-  proveedor real que no acepta `"rw"` al «Guardar como» → se escribe con `"w"` o `"wt"`; (7) una APK de más de 256 MiB → «No se
-  pudo analizar» o «Análisis incompleto» sin cierre (tarea 11, preocupación 2).
+  proveedor real que no acepta `"rw"` al «Guardar como» → se escribe con `"w"` o `"wt"`; (7) una APK de más de 256 MiB → su
+  hash se compara sin copia, y «Mirar ahora» la lee si la entrega un proveedor de archivos del móvil, sin cierre (tarea
+  11, preocupación 2).
 - **Rutas reales de WhatsApp, Telegram y Signal** (Plan 5b, tarea 29; `WatchedFolders.UNVERIFIED`): con cada app
   instalada y un documento recibido por ella (un PDF y una APK de prueba), anotar la carpeta donde queda
   (`adb shell ls` sobre las rutas de la sección «Qué se vigila») y lanzar «Análisis completo» → el documento sale en
@@ -3104,8 +3105,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   cierra y se borra) y el archivo queda «No se pudo analizar» (`unreadable`), nunca «Sin coincidencias». Con todos los
   hilos ocupados por proveedores que no contestan, una llamada nueva se rechaza en el acto. Como mucho 2 archivos
   elegidos o compartidos se analizan o se mueven a la vez en todo el proceso (los demás esperan su turno sin hilo);
-  cada documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; más, o menos de lo que declaró, es
-  `unreadable`) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia. «Mover a
+  cada documento se copia primero a `cacheDir/picked` (como mucho 256 MiB; menos de lo que declaró es
+  `unreadable`; uno mayor no se copia: «Un archivo grande elegido o compartido», más abajo) y todas las copias juntas no pasan de 512 MiB. El motor y la cuarentena solo leen esa copia. «Mover a
   cuarentena»: la cuarentena guarda la copia privada (`Quarantine.move` rechaza un documento elegido sin copia
   privada), y **después, fuera de su cerrojo**, se pide al proveedor que borre el documento (30 s). **Qué cuenta como
   borrado:** solo una respuesta. EgtKorin manda la misma llamada que `DocumentsContract.deleteDocument` y mira lo que
@@ -3139,7 +3140,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   proveedor colgado da `IOException`, «No se pudo analizar»; uno lento que sigue mandando se copia entero; Tarea 16),
   y al final pide `checkError()`: un proveedor que murió o cerró con error tampoco deja una copia cortada. Un error de
   `poll` que no es `EINTR` es una `IOException`, nunca una espera en bucle. Si el documento
-  pasa de 256 MiB, si no da los bytes que declaró su proveedor o si el proveedor falla, la copia falla y el archivo ni
+  no da los bytes que declaró su proveedor o si el proveedor falla, la copia falla y el archivo ni
   se hashea ni se analiza: «No se pudo analizar» (`unreadable`). Un archivo del almacenamiento de más de 256 MiB, que
   la app abre ella misma por su ruta, se hashea entero y espera su turno para leerse por páginas («Archivos grandes»,
   más abajo). **Sin tamaño declarado (CRY-021, Tarea 29):** un
@@ -3524,6 +3525,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     una página, sin que cuente como muerte. No espera al cargador; se deja si el móvil se calienta, con el ahorro de
     batería, o si empezó cargando y se desenchufa, y la ficha dice por qué (sin causa conocida, no dice ninguna). Lo
     que falta lo sigue el carril en su turno. Cómo acabó solo está en memoria.
+  - **Un archivo grande elegido o compartido** (`PickedLarge`, `PickedPages`): de más de 256 MiB no se copia nunca. Su
+    hash se calcula mientras se lee (10 minutos como mucho, `ProviderGate.hash`; de una tubería sin tamaño, lo ya
+    copiado cuenta y la copia se borra) y se compara. Si no llega entero, «No se pudo analizar». Solo si el descriptor
+    es un archivo normal del móvil (ni tubería, ni uno que otra app sirve mientras se lee) y no es un vídeo, foto,
+    sonido o fuente, su tarjeta ofrece «Mirar ahora»: el mismo trabajo, límites y reglas que el de un archivo guardado,
+    sin que haga falta el módulo. El archivo se vuelve a abrir y tiene que ser el mismo antes y después de cada página;
+    si no, acaba parcial (`changed`). Nada se guarda: al cerrar la pantalla o elegir otros archivos se deja. No se
+    puede mover a la cuarentena, porque haría falta una copia: una coincidencia se borra desde su app.
   - **Resultado de una vuelta:** sin módulo o sin acceso no hay nada que hacer (termina); una vuelta parada por tres
     muertes del analizador se reintenta y sigue desde el cursor. `FullScanOutcome.filesPerSecond` se registra en el
     log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual («Comprobaciones

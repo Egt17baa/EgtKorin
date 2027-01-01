@@ -88,6 +88,7 @@ import io.github.egt17baa.egtkorin.files.LargeFileLook
 import io.github.egt17baa.egtkorin.files.LargeFilePower
 import io.github.egt17baa.egtkorin.files.LargeFileTurns
 import io.github.egt17baa.egtkorin.files.LargeLooks
+import io.github.egt17baa.egtkorin.files.LargeRead
 import io.github.egt17baa.egtkorin.files.MediaStoreLook
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.NoticeKind
@@ -566,7 +567,7 @@ class AppGraph(
      * Whether [path] is on an emulated volume (`StorageVolume.isEmulated`, CRY-024): only there may a file count as
      * unchanged by its identity. A volume not found, or a lookup that fails, is not (its files are read again).
      */
-    private fun onEmulatedVolume(path: String): Boolean =
+    fun onEmulatedVolume(path: String): Boolean =
         FileIdentities.emulated(File(path)) { f ->
             appContext.getSystemService(StorageManager::class.java)?.getStorageVolume(f)?.isEmulated
         }
@@ -800,20 +801,27 @@ class AppGraph(
     /** «Mirar ahora» on the sheet of a large file. */
     private val largeFileLook: LargeFileLook by lazy {
         LargeFileLook(
-            read = { path, allowed, examined -> filesOn() && largeFileLane.look(path, allowed, examined) },
             power = largeFilePower::stop,
             charging = largeFilePower::charging,
         )
     }
 
-    /** «Mirar ahora» and «Cancelar» for the sheet of a file. */
+    private fun look(
+        name: String,
+        read: LargeRead,
+    ) {
+        largeFileLook.ask(name, read)
+        FileScanScheduler.look(appContext)
+    }
+
+    /** «Mirar ahora» and «Cancelar» for the sheet of a file, and for a picked or shared one. */
     fun largeLooks(): LargeLooks =
         LargeLooks(
             state = largeFileLook.state,
             start = { path ->
-                largeFileLook.ask(path)
-                FileScanScheduler.look(appContext)
+                look(path) { allowed, examined -> filesOn() && largeFileLane.look(path, allowed, examined) }
             },
+            read = ::look,
             cancel = {
                 largeFileLook.cancel()
                 FileScanScheduler.cancelLook(appContext)

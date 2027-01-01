@@ -840,13 +840,9 @@ class PickedScansTest {
         }
 
     @Test
-    fun a_copy_past_its_cap_or_past_the_room_left_is_not_read_whole() =
+    fun a_copy_past_the_room_left_is_not_read_whole() =
         runBlocking {
             val big = document(1, "x".repeat(64))
-            val capped = scans(through = ProviderGate(calls, staging, copyCap = 32))
-            capped.scan(listOf(big))
-            assertNotRead(capped.shown().single())
-
             val roomless = scans(through = ProviderGate(calls, staging, maxInFlightBytes = 32))
             roomless.scan(listOf(big))
             assertNotRead(roomless.shown().single())
@@ -1258,7 +1254,9 @@ class FakeDocumentCalls : DocumentCalls {
             here.await()
         }
         val file = documents[uri] ?: throw FileNotFoundException("no document")
-        val cut = pipeEndsAfter ?: return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val cut =
+            pipeEndsAfter
+                ?: return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).also { given[it] = file }
         val (read, write) = ParcelFileDescriptor.createPipe()
         // Small documents: the pipe's buffer holds them, so the writer ends before the copy starts.
         ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(file.readBytes().copyOf(cut)) }
@@ -1309,6 +1307,18 @@ class FakeDocumentCalls : DocumentCalls {
 
     // Robolectric's `createPipe` is backed by a file (its `fstat` says regular file): the fake says what a device says.
     override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = if (pipeEndsAfter != null) null else pfd.statSize
+
+    private val given: MutableMap<ParcelFileDescriptor, File> = ConcurrentHashMap()
+
+    /** Whether the regular files are ones that their app serves as they are read. */
+    @Volatile
+    var served = false
+
+    override fun phoneFile(pfd: ParcelFileDescriptor): PhoneFile? =
+        given[pfd]?.takeUnless { served }?.let { PhoneFile(checkNotNull(FakeQuarantineFs.identityOf(it)), it.path) }
+
+    /** The identity of the file behind [pfd] now. */
+    fun identity(pfd: ParcelFileDescriptor): FileIdentity? = given[pfd]?.let(FakeQuarantineFs::identityOf)
 }
 
 /** The results of the last batch. */

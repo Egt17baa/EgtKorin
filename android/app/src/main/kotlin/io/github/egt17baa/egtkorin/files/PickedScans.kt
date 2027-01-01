@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 
 /** The most files one «Compartir» (or one «Analizar archivo») analyses; the rest are counted and said (spec §5.8). */
 const val MAX_SHARED = 20
@@ -43,6 +44,8 @@ data class PickedResult(
     val decision: FileDecision?,
     val canMove: Boolean,
     val sourceLeft: Boolean = false,
+    /** Of a file over 256 MiB: how it was handed over, and how far it has been read inside. */
+    val large: PickedLarge? = null,
 )
 
 /**
@@ -68,8 +71,10 @@ data class PickedBatch(
  * - **Every URI is hostile:** only `content://` is opened, read-only, at most [MAX_SHARED] per call. Every call into
  *   its provider goes through the process's [ProviderGate] (review of Task 24, I1 and I2): on the gate's own bounded
  *   threads, within a deadline, at most `ProviderGate.MAX_ANALYSES` files at a time in the whole process; the
- *   document is copied into a private file and only that copy is scanned, hashed again and quarantined. A file not
- *   read whole within [fileBudgetMs] is «No se pudo analizar» (`unreadable`), never «Sin coincidencias». No URI
+ *   document is copied into a private file and only that copy is scanned, hashed again and quarantined. One over
+ *   256 MiB is not copied: it is hashed as it is read, and looked inside only if the person asks for it ([look]) and it
+ *   is a normal file of the phone; it is never moved. A file not read whole within
+ *   [fileBudgetMs] is «No se pudo analizar» (`unreadable`), never «Sin coincidencias». No URI
  *   permission is ever taken persistently; whatever a provider throws is that file's failure, never the batch's.
  * - «Mover a cuarentena» only for a document of a `DocumentsProvider` whose `FLAGS` has `FLAG_SUPPORTS_DELETE`; its
  *   private copy goes into the quarantine (whose lock never waits for a provider), and only then, outside that lock,
@@ -98,12 +103,17 @@ class PickedScans internal constructor(
     private val untell: suspend (String) -> Unit = {},
     /** The quarantine's own notices; null: nothing is kept (tests of something else). */
     private val notices: QuarantineNotices? = null,
+    private val largeBudgetMs: Long = LARGE_BUDGET_MS,
+    /** Whether a path is on an emulated volume, where a file cannot change without its dates telling it. */
+    emulated: (String) -> Boolean = { false },
+    watchMs: Long = WATCH_MS,
 ) {
     /** The collaborators, the process's [gate], and `DocumentsContract.isDocumentUri` (needs a `Context`). */
     constructor(
         engine: FileScanEngine,
         quarantine: Quarantine,
         gate: ProviderGate,
+        emulated: (String) -> Boolean = { false },
         isDocumentUri: (Uri) -> Boolean,
     ) : this(
         engine,
@@ -113,11 +123,14 @@ class PickedScans internal constructor(
         isDocumentUri,
         untell = { id -> quarantine.markAlerted(id, null) },
         notices = quarantine.notices,
+        emulated = emulated,
     )
 
     private val lock = Mutex()
     private val mutableResults = MutableStateFlow(PickedBatch())
     private val callBudgetMs = minOf(fileBudgetMs, CALL_BUDGET_MS)
+    private val pages =
+        PickedPages(engine, { uri, name -> gate.open(uri, name, callBudgetMs) }, emulated, watchMs = watchMs)
 
     /** The last [scan]'s results with its batch, in the order given, each added as soon as it is done. */
     val results: StateFlow<PickedBatch> = mutableResults.asStateFlow()
@@ -143,6 +156,33 @@ class PickedScans internal constructor(
                 engine.releaseStalkerware()
             }
             taken.size
+        }
+
+    /**
+     * «Mirar ahora» of [uri], of [batch]: what is left inside it is read while [allowed] says so, and each page joins
+     * its result; [examined] gets how many files inside it have been gone through. Whether nothing is left to read.
+     * Nobody else waits for it: a move, or another batch, goes on meanwhile.
+     */
+    suspend fun look(
+        uri: Uri,
+        batch: Int,
+        allowed: () -> Boolean,
+        examined: (Int) -> Unit,
+    ): Boolean =
+        withContext(dispatcher) {
+            val now = results.value.takeIf { it.id == batch }
+            val shown = now?.files?.firstOrNull { it.uri == uri } ?: return@withContext true
+            try {
+                pages.read(shown, allowed) { read ->
+                    mutableResults.update { all ->
+                        val files = all.files.map { if (it.uri == uri) read else it }
+                        if (all.id == batch) all.copy(files = files) else all
+                    }
+                    examined(read.large?.entries ?: 0)
+                }
+            } finally {
+                engine.releaseStalkerware()
+            }
         }
 
     /**
@@ -384,17 +424,24 @@ class PickedScans internal constructor(
     }
 
     @Suppress("TooGenericExceptionCaught") // A hostile provider may throw anything: that file was not analysed.
-    private suspend fun scanOne(uri: Uri): PickedResult =
-        try {
-            withTimeout(fileBudgetMs) {
-                gate.stage(uri, fileBudgetMs).use { staged ->
-                    val scan = staged.open().use { engine.scan(it) }
-                    val unconfirmed = if (staged.sizeConfirmed) emptyList() else listOf(ProviderGate.SIZE_UNCONFIRMED)
-                    val decision = FileVerdicts.decide(scan, unconfirmed)
-                    val movable = decision.verdict in MOVABLE && scan.hash.sha256 != null && deletable(uri)
-                    PickedResult(uri, staged.name, scan, decision, movable)
+    private suspend fun scanOne(uri: Uri): PickedResult {
+        // Kept here too: a wait that ends drops what it was given.
+        var large: LargeDocument? = null
+        return try {
+            val small =
+                withTimeout(fileBudgetMs) {
+                    when (val taken = gate.take(uri, fileBudgetMs)) {
+                        is StagedDocument -> {
+                            scanCopy(uri, taken)
+                        }
+
+                        is LargeDocument -> {
+                            large = taken
+                            null
+                        }
+                    }
                 }
-            }
+            small ?: scanLarge(uri, checkNotNull(large))
         } catch (e: TimeoutCancellationException) {
             safeLog("picked: not read whole in time", e)
             notRead(uri)
@@ -403,7 +450,56 @@ class PickedScans internal constructor(
         } catch (e: Exception) {
             safeLog("picked: not read whole", e)
             notRead(uri)
+        } finally {
+            closeQuietly(large)
         }
+    }
+
+    private fun closeQuietly(document: LargeDocument?) =
+        try {
+            document?.close()
+        } catch (e: IOException) {
+            safeLog("picked: a large file was not closed", e)
+        }
+
+    private suspend fun scanCopy(
+        uri: Uri,
+        copy: StagedDocument,
+    ): PickedResult =
+        copy.use { staged ->
+            val scan = staged.open().use { engine.scan(it) }
+            val decision = FileVerdicts.decide(scan, unconfirmed(staged.sizeConfirmed))
+            val movable = decision.verdict in MOVABLE && scan.hash.sha256 != null && deletable(uri)
+            PickedResult(uri, staged.name, scan, decision, movable)
+        }
+
+    private fun unconfirmed(sizeConfirmed: Boolean): List<String> =
+        if (sizeConfirmed) emptyList() else listOf(ProviderGate.SIZE_UNCONFIRMED)
+
+    /** One over 256 MiB: its hash as it is read and, of a normal file of the phone, its first look ([PickedLarge]). */
+    private suspend fun scanLarge(
+        uri: Uri,
+        document: LargeDocument,
+    ): PickedResult {
+        val read = gate.hash(document, largeBudgetMs)
+        val hash = engine.hashRead(document.name, read.sha256, read.size)
+        val file = document.file
+        val scan =
+            if (file == null) {
+                engine.hashOnly(hash)
+            } else {
+                val opened = OpenedFile(document.pfd, file.identity, document.name, null)
+                engine.analyze(opened, hash).also {
+                    if (!FileIdentities.steady(file.identity, engine.identity(opened))) throw IOException("it changed")
+                }
+            }
+        val large = PickedLarge(file, scan.waiting, scan.analysis?.entries?.size ?: 0, comparedAt = scan.comparedAt())
+        val decision = FileVerdicts.decide(scan, unconfirmed(read.sizeConfirmed))
+        return PickedResult(uri, document.name, scan, decision, canMove = false, large = large)
+    }
+
+    /** The stalkerware list that its first page was compared with. */
+    private fun FileScanOutcome.comparedAt(): Long? = stalkerware?.listAt?.takeIf { analysis != null }
 
     /** A document of a `DocumentsProvider` whose provider says, within its deadline, that it can delete it. */
     private suspend fun deletable(uri: Uri): Boolean = isDocumentUri(uri) && gate.deletes(uri, callBudgetMs)
@@ -414,6 +510,10 @@ class PickedScans internal constructor(
          * (60 s plus its margin); past this the file is «No se pudo analizar», never left hanging.
          */
         const val FILE_BUDGET_MS = 330_000L
+
+        /** The most one over 256 MiB may take to be read whole, as the hash of a stored one. */
+        const val LARGE_BUDGET_MS = 600_000L
+        private const val WATCH_MS = 1_000L
 
         /** The most a provider may take to say whether it deletes a document, or to delete it. */
         const val CALL_BUDGET_MS = 30_000L

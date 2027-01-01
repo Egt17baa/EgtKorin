@@ -7,11 +7,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.files.LargeLook
+import io.github.egt17baa.egtkorin.files.LargeLooks
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.MoveAnswer
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
+import io.github.egt17baa.egtkorin.files.waits
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
@@ -24,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +40,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * What the result of «Analizar archivo» or «Compartir» shows: the [results] so far, [scanning] while the batch runs,
@@ -78,7 +83,12 @@ data class PickedResultState(
     val stalkerwareSources: HashSources = HashSources(),
     /** The clock, as [aged] last asked it in this batch, never going back; 0: not asked, and no list is of now. */
     val nowMs: Long = 0,
+    /** The last «Mirar ahora», of whatever file. */
+    val look: LargeLook? = null,
 ) {
+    /** [look] of the card of [uri], while it can be looked inside. */
+    internal fun lookAt(uri: Uri): LargeLook? = look?.takeIf { it.path == lookName(batch, uri) }
+
     /**
      * The date of the list that the cards name: only if the same one was installed when the batch began and when it
      * ended. Never a date that may not be the one of the comparison.
@@ -139,6 +149,7 @@ data class PickedFile(
     val sha256: String?,
 )
 
+@Suppress("LongParameterList") // One per thing that the screen offers.
 class PickedResultActions(
     val onMove: (Uri) -> Unit = {},
     val onDismiss: (Uri) -> Unit = {},
@@ -147,7 +158,16 @@ class PickedResultActions(
     val onSeen: (MoveMessage) -> Unit = {},
     /** Who to call, from the warning before moving a file of the stalkerware list, or from the card of one. */
     val onContacts: () -> Unit = {},
+    /** «Mirar ahora» of a file over 256 MiB. */
+    val onLook: (Uri) -> Unit = {},
+    val onCancelLook: () -> Unit = {},
 )
+
+/** Never the path of a stored file. */
+private fun lookName(
+    batch: Int,
+    uri: Uri,
+) = "picked $batch $uri"
 
 /**
  * The one-off results of picked or shared files (spec Plan 5b §5.8) over [scans]: nothing is stored, nothing is
@@ -170,6 +190,8 @@ class PickedResultViewModel(
     private val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
     /** The installed stalkerware list and its sources. */
     stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
+    /** «Mirar ahora» of a large file. */
+    private val looks: LargeLooks = LargeLooks(),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
@@ -193,6 +215,41 @@ class PickedResultViewModel(
                 .unknownWhileFailing(log, "stalkerware list")
                 .collect { s -> mutableState.update { it.copy(stalkerwareSources = s ?: HashSources()) } }
         }
+        scope.launch { looks.state.collect { look -> mutableState.update { it.copy(look = look) } } }
+    }
+
+    /** «Mirar ahora» of [uri], shown, on a tap on its card. */
+    fun look(uri: Uri) {
+        val shown = state.value
+        val waits = shown.results.any { it.uri == uri && it.waits }
+        if (!waits || shown.lookAt(uri)?.running == true) return
+        looks.read(lookName(shown.batch, uri)) { allowed, examined ->
+            try {
+                scans.look(uri, shown.batch, allowed, examined)
+            } finally {
+                // Compared with the list of now: if it is another one, no date is said of it.
+                withContext(NonCancellable) { listsAgain(shown.batch) }
+            }
+        }
+    }
+
+    /** «Cancelar» of the one that runs, if it is of a file shown. */
+    fun cancelLook() {
+        val shown = state.value
+        if (shown.results.any { shown.lookAt(it.uri)?.running == true }) looks.cancel()
+    }
+
+    private suspend fun listsAgain(batch: Int) {
+        val at = batchListAt()
+        val whole = batchListWhole()
+        updateBatch(batch) {
+            if (it.scanning) return@updateBatch it
+            val same = at == it.batchListAt && whole == it.batchListWhole
+            it.copy(
+                batchListEndAt = if (at == it.batchListAt) it.batchListEndAt else at,
+                batchListWhole = if (same) whole else ListWhole.NOT_KNOWN,
+            )
+        }
     }
 
     /**
@@ -212,6 +269,7 @@ class PickedResultViewModel(
         accept: (Uri) -> Boolean = { true },
     ) {
         batch?.cancel()
+        cancelLook()
         val mine =
             mutableState
                 .updateAndGet {
@@ -221,6 +279,7 @@ class PickedResultViewModel(
                         total = total,
                         hashKnown = it.hashKnown,
                         stalkerwareSources = it.stalkerwareSources,
+                        look = it.look,
                         saidLate =
                             it.said.entries
                                 .fold(it) { all, (uri, message) -> all.sayingLate(it.fileOf(uri), message) }
@@ -353,7 +412,10 @@ class PickedResultViewModel(
         mutableState.update { it.copy(saidLate = it.saidLate.closing(message)) }
     }
 
-    fun close() = scope.cancel()
+    fun close() {
+        cancelLook()
+        scope.cancel()
+    }
 
     override fun onCleared() = close()
 
@@ -364,6 +426,7 @@ class PickedResultViewModel(
             held: () -> HeldFiles,
             hashListWhole: () -> Flow<ListWhole>,
             stalkerwareSources: () -> Flow<HashSources>,
+            looks: () -> LargeLooks,
             clock: () -> Long = System::currentTimeMillis,
         ): ViewModelProvider.Factory =
             viewModelFactory {
@@ -375,6 +438,7 @@ class PickedResultViewModel(
                         clock = clock,
                         hashListWhole = hashListWhole(),
                         stalkerwareSources = stalkerwareSources(),
+                        looks = looks(),
                     )
                 }
             }

@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.files.LargeLooks
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -177,6 +178,7 @@ class ShareActivity : ComponentActivity() {
             },
             { overrides?.hashListWhole?.invoke() ?: (application as EgtKorinApplication).graph.hashListWhole() },
             { overrides?.stalkerware?.invoke() ?: (application as EgtKorinApplication).graph.stalkerwareSources() },
+            { overrides?.let { LargeLooks() } ?: (application as EgtKorinApplication).graph.largeLooks() },
             { overrides?.clock?.invoke() ?: System.currentTimeMillis() },
         )
     }
@@ -212,6 +214,8 @@ class ShareActivity : ComponentActivity() {
                                 ::finish,
                                 onSeen = model::seen,
                                 onContacts = { show(ShareMode.Contacts) },
+                                onLook = model::look,
+                                onCancelLook = model::cancelLook,
                             )
                         // Without the button that leaves: this screen lives in the task of the app that shares.
                         Discreet { PickedResultScreen(state, actions) }
@@ -264,7 +268,7 @@ class ShareActivity : ComponentActivity() {
 
     private fun graphScans(): PickedScans {
         val graph = (application as EgtKorinApplication).graph
-        return PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
+        return PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate, graph::onEmulatedVolume) { uri ->
             DocumentsContract.isDocumentUri(this, uri)
         }
     }

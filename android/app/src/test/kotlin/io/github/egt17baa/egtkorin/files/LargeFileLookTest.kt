@@ -23,16 +23,18 @@ class LargeFileLookTest {
     private val asked = mutableListOf<Boolean>()
     private val look =
         LargeFileLook(
-            read = { path, allowed, examined ->
-                read += path
-                reading(allowed, examined)
-            },
             power = { beganCharging ->
                 asked += beganCharging
                 stop
             },
             charging = { charging },
         )
+
+    private fun ask(path: String) =
+        look.ask(path) { allowed, examined ->
+            read += path
+            reading(allowed, examined)
+        }
 
     @Test
     fun it_says_how_far_it_is_and_then_its_result_does() =
@@ -45,7 +47,7 @@ class LargeFileLookTest {
                 go.await()
                 true
             }
-            look.ask("/a.zip")
+            ask("/a.zip")
             assertEquals(LargeLook("/a.zip"), look.state.value)
             launch { look.run() }
             runCurrent()
@@ -71,20 +73,20 @@ class LargeFileLookTest {
                 )
             for ((why, end) in ends) {
                 stop = why
-                look.ask("/a.zip")
+                ask("/a.zip")
                 look.run()
                 assertEquals(end, look.state.value?.end)
             }
             assertEquals(listOf(true), asked.distinct())
             charging = false
             asked.clear()
-            look.ask("/a.zip")
+            ask("/a.zip")
             look.run()
             assertEquals("begun on the battery, it may end on it", listOf(false), asked)
 
             stop = null
             reading = { _, _ -> false }
-            look.ask("/a.zip")
+            ask("/a.zip")
             look.run()
             assertEquals("the phone could go on", LookEnd.OTHER, look.state.value?.end)
         }
@@ -93,13 +95,13 @@ class LargeFileLookTest {
     fun cancelled_or_stopped_it_says_which() =
         runTest {
             reading = { _, _ -> awaitCancellation() }
-            look.ask("/a.zip")
+            ask("/a.zip")
             val stopped = launch { look.run() }
             runCurrent()
             stopped.cancelAndJoin()
             assertEquals("Android, which does not say why", LookEnd.OTHER, look.state.value?.end)
 
-            look.ask("/a.zip")
+            ask("/a.zip")
             val cancelled = launch { look.run() }
             runCurrent()
             look.cancel()
@@ -111,10 +113,10 @@ class LargeFileLookTest {
 
             // Another one takes its place, also of the same file: the end of the first one says nothing of it.
             for (next in listOf("/b.zip", "/a.zip")) {
-                look.ask("/a.zip")
+                ask("/a.zip")
                 val first = launch { look.run() }
                 runCurrent()
-                look.ask(next)
+                ask(next)
                 first.cancelAndJoin()
                 look.cancelled()
                 assertEquals(LargeLook(next), look.state.value)
@@ -126,14 +128,14 @@ class LargeFileLookTest {
     fun cancelled_on_its_notification_it_says_so_too() =
         runTest {
             reading = { _, _ -> false }
-            look.ask("/a.zip")
+            ask("/a.zip")
             look.run()
             look.cancelled()
             assertEquals(LookEnd.CANCELLED, look.state.value?.end)
 
             stop = LargeStop.HOT
             reading = { allowed, _ -> allowed() }
-            look.ask("/a.zip")
+            ask("/a.zip")
             look.run()
             look.cancelled()
             assertEquals("it had a reason", LookEnd.HOT, look.state.value?.end)

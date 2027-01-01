@@ -7,6 +7,9 @@ import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -14,8 +17,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.Closeable
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -81,7 +87,16 @@ interface DocumentCalls {
 
     /** The size `fstat` gives when [pfd] is a regular file; null for a pipe, a socket or anything else (CRY-021). */
     fun regularFileSize(pfd: ParcelFileDescriptor): Long?
+
+    /** The normal file of the phone that [pfd] is; null: another thing, or one that its app serves as it is read. */
+    fun phoneFile(pfd: ParcelFileDescriptor): PhoneFile? = null
 }
+
+/** A normal file of the phone: its [identity], and the [path] that the system gives of it. */
+data class PhoneFile(
+    val identity: FileIdentity,
+    val path: String,
+)
 
 /** [DocumentCalls] on the device, through the door ([ForeignProviders]), cancellable where the API takes a signal. */
 class AndroidDocumentCalls(
@@ -148,7 +163,65 @@ class AndroidDocumentCalls(
 
     // `getStatSize` is `fstat`'s size for a regular file (or a link to one) and -1 for anything else.
     override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = pfd.statSize.takeIf { it >= 0 }
+
+    override fun phoneFile(pfd: ParcelFileDescriptor): PhoneFile? =
+        try {
+            val stat = Os.fstat(pfd.fileDescriptor)
+            val path = Os.readlink("/proc/self/fd/${pfd.fd}")
+            // `StorageManager.openProxyFileDescriptor`: `fstat` says a regular file, and each read waits for its app.
+            val served = path.startsWith("/mnt/appfuse/") || !path.startsWith("/")
+            PhoneFile(FileIdentities.of(stat), path).takeIf { OsConstants.S_ISREG(stat.st_mode) && !served }
+        } catch (e: ErrnoException) {
+            safeLog("picked: the kind of a file is not known", e)
+            null
+        }
 }
+
+/** A picked or shared document once its provider has given it: copied, or open if it is too large to be copied. */
+sealed interface PickedDocument : Closeable {
+    val name: String
+}
+
+/**
+ * A document of more than the copy cap: never copied. It is still open, and [read] is what has been read of a pipe
+ * whose size nobody had said. Hashed once, with [ProviderGate.hash].
+ */
+class LargeDocument internal constructor(
+    val pfd: ParcelFileDescriptor,
+    override val name: String,
+    /** The size that its provider declared, if any. */
+    internal val declaredSize: Long?,
+    /** The size of a regular file, if it is one. */
+    internal val regularSize: Long?,
+    val file: PhoneFile?,
+    internal val read: HashedBytes = HashedBytes(),
+) : PickedDocument {
+    override fun close() = pfd.close()
+}
+
+/** The SHA-256 of the bytes seen so far, and how many. */
+internal class HashedBytes {
+    private val digest = MessageDigest.getInstance("SHA-256")
+    var size = 0L
+        private set
+
+    fun add(
+        bytes: ByteArray,
+        n: Int,
+    ) {
+        digest.update(bytes, 0, n)
+        size += n
+    }
+
+    fun sha256(): String = digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** The hash of a document read to its end, in lowercase hex; [sizeConfirmed] as in [StagedDocument]. */
+class DocumentHash(
+    val sha256: String,
+    val size: Long,
+    val sizeConfirmed: Boolean,
+)
 
 /**
  * A picked or shared document copied into a private file: [open] it to scan or quarantine it, then [close] it.
@@ -156,11 +229,11 @@ class AndroidDocumentCalls(
  */
 class StagedDocument internal constructor(
     val file: File,
-    val name: String,
+    override val name: String,
     val size: Long,
     private val onClose: () -> Unit,
     val sizeConfirmed: Boolean = true,
-) : Closeable {
+) : PickedDocument {
     private val closed = AtomicBoolean()
 
     /** The private copy, read-only; its [OpenedFile.temp] is the copy (so the quarantine knows it is a local file). */
@@ -190,7 +263,7 @@ enum class Deletion { DELETED, UNKNOWN }
  *   engine and the quarantine only ever read that copy, so the quarantine's lock never waits for a provider.
  * - **Bounded work:** at most [maxAnalyses] picked or shared files are analysed or moved at a time, in the whole
  *   process (the others wait their turn, in order, without a thread); a copy holds at most [copyCap] bytes (past it,
- *   the file is not read whole) and all copies together at most [maxInFlightBytes].
+ *   the file is hashed as it comes and not copied: [take], [hash]) and all copies together at most [maxInFlightBytes].
  */
 @Suppress("LongParameterList", "TooManyFunctions") // The gate's limits, each a seam for its test; one per question.
 class ProviderGate internal constructor(
@@ -233,7 +306,23 @@ class ProviderGate internal constructor(
     suspend fun stage(
         uri: Uri,
         budgetMs: Long,
-    ): StagedDocument {
+    ): StagedDocument =
+        when (val taken = take(uri, budgetMs)) {
+            is StagedDocument -> {
+                taken
+            }
+
+            is LargeDocument -> {
+                taken.use { throw IOException("past the copy cap of $copyCap bytes") }
+            }
+        }
+
+    /** [stage], but a document over [copyCap] is given open, without a copy. */
+    @Suppress("TooGenericExceptionCaught", "LongMethod", "ThrowsCount") // From its facts to its copy.
+    suspend fun take(
+        uri: Uri,
+        budgetMs: Long,
+    ): PickedDocument {
         val abandoned = AtomicBoolean()
         val opened = AtomicReference<ParcelFileDescriptor?>()
         return call(
@@ -242,9 +331,10 @@ class ProviderGate internal constructor(
                 abandoned.set(true)
                 opened.getAndSet(null)?.closeQuietly()
             },
-            discard = StagedDocument::close,
+            discard = PickedDocument::close,
         ) { signal ->
             val facts = calls.facts(uri, signal)
+            val name = facts.name ?: uri.lastPathSegment.orEmpty()
             val target = newStagingFile()
             val reserved = AtomicLong()
             val free: () -> Unit = {
@@ -257,12 +347,22 @@ class ProviderGate internal constructor(
                 if (abandoned.get()) pfd.closeQuietly()
                 // Null unless the descriptor is a regular file (not a pipe, not a socket): read before the copy.
                 val statSize = calls.regularFileSize(pfd)
-                val size = copy(pfd, target, reserved, abandoned)
+                val started = HashedBytes()
+                val large = (statSize ?: facts.declaredSize ?: 0) > copyCap
+                val size = if (large) null else copy(pfd, target, reserved, abandoned, started)
+                if (size == null) {
+                    free()
+                    val file = calls.phoneFile(pfd)
+                    val document = LargeDocument(pfd, name, facts.declaredSize, statSize, file, started)
+                    // From here on it is the caller's; gone already if nobody waits for it.
+                    if (opened.getAndSet(null) == null) throw IOException("abandoned")
+                    return@call document
+                }
                 if (facts.declaredSize != null && facts.declaredSize != size) {
                     throw IOException("the provider gave $size bytes of the ${facts.declaredSize} it declared")
                 }
                 val confirmed = facts.declaredSize != null || statSize == size
-                StagedDocument(target, facts.name ?: uri.lastPathSegment.orEmpty(), size, free, confirmed)
+                StagedDocument(target, name, size, free, confirmed)
             } catch (e: Throwable) {
                 free()
                 throw e
@@ -271,6 +371,63 @@ class ProviderGate internal constructor(
             }
         }
     }
+
+    /**
+     * The SHA-256 of [document], read to its end within [budgetMs] without a copy. Throws [IOException] if it is not
+     * read whole: past the deadline, short of its size, or failed by its provider. Once.
+     */
+    suspend fun hash(
+        document: LargeDocument,
+        budgetMs: Long,
+    ): DocumentHash {
+        val abandoned = AtomicBoolean()
+        return call(
+            budgetMs,
+            onAbandon = {
+                abandoned.set(true)
+                document.pfd.closeQuietly()
+            },
+        ) {
+            val read = document.read
+            val buffer = ByteArray(BUFFER)
+            // Not closed here: the descriptor is the document's.
+            val input = FileInputStream(document.pfd.fileDescriptor)
+            while (true) {
+                if (abandoned.get()) throw IOException("abandoned")
+                val n = input.read(buffer)
+                if (n < 0) break
+                read.add(buffer, n)
+            }
+            calls.checkError(document.pfd)
+            val sizes = listOfNotNull(document.declaredSize, document.regularSize)
+            if (sizes.any { it != read.size }) throw IOException("the provider gave ${read.size} bytes of $sizes")
+            DocumentHash(read.sha256(), read.size, sizeConfirmed = sizes.isNotEmpty())
+        }
+    }
+
+    /** Opens the normal file of the phone at [uri] again, to read it by its pages; null if it is not one now. */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then it is not read.
+    suspend fun open(
+        uri: Uri,
+        name: String,
+        budgetMs: Long,
+    ): OpenedFile? =
+        try {
+            call(budgetMs, discard = { it?.close() }) { signal ->
+                val pfd = calls.open(uri, signal)
+                val file = calls.phoneFile(pfd)
+                if (file == null) pfd.closeQuietly()
+                file?.let { OpenedFile(pfd, it.identity, name, null) }
+            }
+        } catch (e: TimeoutCancellationException) {
+            safeLog("picked: a large file was not opened again in time", e)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("picked: a large file was not opened again", e)
+            null
+        }
 
     /** Whether [uri]'s provider says it can delete it; false if it says no, fails or does not answer in [budgetMs]. */
     @Suppress("TooGenericExceptionCaught") // Whatever a provider does but «yes» is «cannot delete».
@@ -340,29 +497,49 @@ class ProviderGate internal constructor(
         work: (CancellationSignal) -> T,
     ): T = bounded.call(budgetMs, onAbandon, discard, work)
 
-    /** Copies [pfd] into [target], at most [copyCap] bytes, each one counted in [reserved] and in the gate's room. */
+    /**
+     * Copies [pfd] into [target], at most [copyCap] bytes, each one counted in [reserved] and in the gate's room. Null
+     * if there are more: [started] is then the hash of the ones read so far.
+     */
     private fun copy(
         pfd: ParcelFileDescriptor,
         target: File,
         reserved: AtomicLong,
         abandoned: AtomicBoolean,
-    ): Long {
+        started: HashedBytes,
+    ): Long? {
         val buffer = ByteArray(BUFFER)
         var total = 0L
         val input = ParcelFileDescriptor.AutoCloseInputStream(pfd)
         FileOutputStream(target).use { output ->
-            while (true) {
+            while (total <= copyCap) {
                 if (abandoned.get()) throw IOException("abandoned")
                 val n = input.read(buffer)
                 if (n < 0) break
                 total += n
-                if (total > copyCap) throw IOException("past the copy cap of $copyCap bytes")
-                reserve(n.toLong(), reserved)
-                output.write(buffer, 0, n)
+                if (total <= copyCap) {
+                    reserve(n.toLong(), reserved)
+                    output.write(buffer, 0, n)
+                }
             }
+        }
+        if (total > copyCap) {
+            // What was copied, and the part that did not fit.
+            target.inputStream().use { copied -> started.addAll(copied) }
+            started.add(buffer, (total - started.size).toInt())
+            return null
         }
         calls.checkError(pfd)
         return total
+    }
+
+    private fun HashedBytes.addAll(from: InputStream) {
+        val buffer = ByteArray(BUFFER)
+        while (true) {
+            val n = from.read(buffer)
+            if (n < 0) break
+            add(buffer, n)
+        }
     }
 
     private fun reserve(

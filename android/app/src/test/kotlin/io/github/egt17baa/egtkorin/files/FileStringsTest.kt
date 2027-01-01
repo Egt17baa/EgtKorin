@@ -641,7 +641,9 @@ class FileStringsTest {
                 "take a while." in
                 english.getValue("files_honest_limit"),
         )
-        assertTrue("Los archivos de más de 256 MB que elijas o compartas tú no se analizan." in limit)
+        assertTrue(
+            "tú solo se compara el hash, salvo que pidas mirar lo que llevan dentro y se pueda." in limit,
+        )
         // What the queue skips by its name (`FileScanRules.temporary`), but not what the person chooses.
         for (text in listOf(limit, english.getValue("files_honest_limit"))) {
             val named = Regex("""\.[a-z]+(?=[,) ])""").findAll(text).map { it.value }.toList()
@@ -815,6 +817,8 @@ class FileStringsTest {
                 // They name the list that a large file was compared with, or not yet; never the file.
                 "files_large_waiting",
                 "files_large_not_compared_yet",
+                "files_large_picked",
+                "files_large_picked_hash_only",
                 "files_verdict_known_match",
                 "files_known_match_sentence",
                 "files_known_match_sentence_no_sources",
