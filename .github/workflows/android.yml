@@ -441,7 +441,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd core && cargo build --locked --release -p korin-cli)
-          python3 scripts/fetch_snapshot.py --public data/keys/lists.pub \
+          python3 scripts/fetch_snapshot.py --public data/keys/*.pub \
             --korin core/target/release/korin --out "$RUNNER_TEMP/snapshot" \
             --lock android/lists-snapshot.lock
       # Plan 5b Task 7c: NOTICE attributes every attribution-licence source of the snapshot.

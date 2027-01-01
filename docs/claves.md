@@ -198,6 +198,10 @@ Orden obligatorio:
    `data/keys/lists.pub`.
 4. En la misma sesión, actualice el secreto `LISTS_SIGNING_KEY` del entorno `lists` con la clave nueva.
 5. Ejecute el flujo (Actions → lists → Run workflow) y verifique el resultado (apartado 1.7).
+   Entre el paso 3 y esa publicación, lo publicado sigue firmado con la clave antigua:
+   `scripts/fetch_snapshot.py --public` admite por eso varias claves (de 1 a 8; la firma tiene que ser de una de ellas).
+   El trabajo `reproducible` le da todas las de `data/keys`. **Gradle le da hoy solo `lists.pub`**, así que en ese
+   intervalo una compilación normal de la app falla.
 6. Tras la primera publicación correcta con la clave nueva, elimine `lists-previous.pub` en un
    commit posterior. Cuando casi nadie use ya la app antigua, publique una versión que retire la
    clave vieja.
@@ -290,6 +294,12 @@ conservan sus listas.
      `manifest.sig`). Deje los ficheros de lista.
   3. Siga los pasos 2 y 3 del caso anterior: la release ya solo tiene ficheros de lista, y solo una
      ejecución manual con `bootstrap` publica sin `--previous` ni `--min-ratio`.
+
+### 1.12 Quién mira los cambios de las claves
+
+[`.github/CODEOWNERS`](../.github/CODEOWNERS) hace que GitHub pida la revisión de la persona propietaria en cada *pull
+request* que toque `data/keys/`, la huella del certificado o un flujo. **Solo avisa**: ninguna regla exige su visto
+bueno, que con una única persona bloquearía sus propios cambios.
 
 ## 2. Clave de firma de la APK
 

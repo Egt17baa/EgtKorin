@@ -61,6 +61,7 @@ RESERVED = {"manifest.json", "manifest.sig"}
 MAX_FUTURE = datetime.timedelta(hours=48)  # same ceiling as the app's updater
 GENERATED_AT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 LOCK_NAME = "android/lists-snapshot.lock"
+MAX_KEYS = 8  # as many as the app takes (data/keys)
 MAX_LOCK = 4096
 LOCK_KEYS = ("manifest_sha256", "generated_at")
 LIST_LICENCES = "list-licences.json"
@@ -137,7 +138,34 @@ def _copy_local(src_dir, name, dest, limit, exact=None):
         raise SnapshotError("%s: cannot read (%s)" % (name, type(e).__name__))
 
 
-def _verify_manifest(korin, public, sig, manifest):
+def _check_keys(keys):
+    """Every key file is one: 64 lowercase hex characters. A bad one is an error, never left out in silence."""
+    if not 1 <= len(keys) <= MAX_KEYS:
+        raise SnapshotError("1 to %d public keys, not %d" % (MAX_KEYS, len(keys)))
+    for key in keys:
+        if not key.is_file():
+            raise SnapshotError("public key file not found")
+        try:
+            with open(key, "rb") as f:
+                text = f.read(MAX_LOCK).decode("ascii").strip()
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        if not re.fullmatch(r"[0-9a-f]{64}", text):
+            raise SnapshotError("%s is not a public key" % key.name)
+
+
+def _verify_manifest(korin, keys, sig, manifest):
+    """The manifest is signed by one of [keys] (in a rotation, the old one and the new one)."""
+    failed = None
+    for key in keys:
+        try:
+            return _verify_with(korin, key, sig, manifest)
+        except SnapshotError as e:
+            failed = failed or e
+    raise failed
+
+
+def _verify_with(korin, public, sig, manifest):
     try:
         r = subprocess.run(
             [str(korin), "manifest", "verify", "--public", str(public), "--sig", str(sig), str(manifest)],
@@ -357,10 +385,9 @@ def _publish(stage, out):
 
 
 def run(args):
-    korin, public, out = Path(args.korin), Path(args.public), Path(args.out)
+    korin, keys, out = Path(args.korin), [Path(p) for p in args.public], Path(args.out)
     legal_out = Path(args.legal_out) if args.legal_out else None
-    if not public.is_file():
-        raise SnapshotError("public key file not found")
+    _check_keys(keys)
     if args.lock:
         lock = read_lock(args.lock)
     elif args.write_lock and os.path.lexists(args.write_lock):
@@ -406,7 +433,7 @@ def run(args):
         manifest, sig = work / "manifest.json", work / "manifest.sig"
         get("manifest.json", manifest, MAX_MANIFEST)
         get("manifest.sig", sig, SIG_SIZE, exact=SIG_SIZE)
-        _verify_manifest(korin, public, sig, manifest)
+        _verify_manifest(korin, keys, sig, manifest)
         doc = _load(manifest)
         manifest_sha = _sha256(manifest)
         _check_pin(manifest_sha, doc, lock, datetime.datetime.now(datetime.timezone.utc))
@@ -467,7 +494,8 @@ def run(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--repo", default="Egt17baa/EgtKorin", help="GitHub owner/name of the lists release")
-    p.add_argument("--public", required=True, help="file with the hex Ed25519 public key")
+    p.add_argument("--public", required=True, nargs="+", action="extend",
+                   help="files with the hex Ed25519 public keys: the manifest must be signed with one of them")
     p.add_argument("--korin", required=True, help="path to the korin CLI")
     p.add_argument("--out", required=True, help="directory to write the verified snapshot to")
     p.add_argument("--from", dest="from_dir", help="verify this local directory instead of downloading")

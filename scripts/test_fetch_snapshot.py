@@ -143,6 +143,46 @@ class FromDirTests(Base):
         self.assertEqual(code, 1)
         self.assertNothingWritten()
 
+    def rotation(self, *keys, secret="sec"):
+        """The code and the error of a snapshot signed with `secret`, with these public keys accepted."""
+        make_release(self.rel, LISTS, secret=secret)
+        argv = ["--public", *[str(Path(TMP.name) / k) for k in keys], "--korin", str(KORIN), "--out", str(self.out),
+                "--from", str(self.rel)]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            return fsn.main(argv), err.getvalue()
+
+    def test_in_a_rotation_the_old_key_and_the_new_one_are_accepted_and_no_other(self):
+        for secret in ("sec", "sec2"):
+            for keys in (("pub", "pub2"), ("pub2", "pub")):
+                self.assertEqual((0, ""), self.rotation(*keys, secret=secret), (secret, keys))
+        for name in ("pub3", "sec3"):
+            self.addCleanup((Path(TMP.name) / name).unlink)
+        subprocess.run([str(KORIN), "keygen", "--public", str(Path(TMP.name) / "pub3"), "--secret",
+                        str(Path(TMP.name) / "sec3")], check=True, capture_output=True)
+        before = (self.out / "manifest.sig").read_bytes()
+        code, err = self.rotation("pub", "pub2", secret="sec3")
+        self.assertEqual(1, code)
+        self.assertIn("verification failed", err)
+        self.assertEqual(before, (self.out / "manifest.sig").read_bytes())
+
+    def test_the_reproducible_job_gives_it_every_key_of_the_repository(self):
+        text = (ROOT / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        self.assertEqual(1, text.count("scripts/fetch_snapshot.py"))
+        self.assertIn("scripts/fetch_snapshot.py --public data/keys/*.pub ", text)
+
+    def test_a_key_that_is_missing_or_is_no_key_is_an_error_whatever_the_others_say(self):
+        bad = Path(TMP.name) / "bad"
+        self.addCleanup(bad.unlink)
+        for text in ("", "xx\n", "A" * 64 + "\n", "a" * 65, "# no key\n"):
+            bad.write_text(text)
+            self.assertEqual(1, self.rotation("pub", "bad")[0], text)
+        bad.write_bytes(b"\xff\xfe")
+        self.assertEqual(1, self.rotation("pub", "bad")[0])
+        self.assertEqual(1, self.rotation("pub", "absent")[0])
+        self.assertEqual(1, self.rotation(*["pub"] * 9)[0])
+        self.assertNothingWritten()
+
     def test_altered_manifest_is_rejected(self):
         m = self.rel / "manifest.json"
         m.write_text(m.read_text().replace("2026-12-04", "2026-12-05"))
