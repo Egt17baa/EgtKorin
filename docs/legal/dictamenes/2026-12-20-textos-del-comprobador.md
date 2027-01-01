@@ -55,12 +55,15 @@
 >
 > Las conclusiones del dictamen no cambian.
 
-> **Nota de cambio (2027-01-01).** El abogado añade un texto al Anexo A y cambia otro:
+> **Nota de cambio (2027-01-01).** El abogado añade cuatro textos al Anexo A y cambia otro:
 > - `check_qr_busy_large`: cuando no se ha podido leer un QR porque EgtKorin está mirando dentro de un archivo grande.
 >   `check_qr_busy` no cambia.
 > - `lists_phishing_scope`: dice en qué se centra sobre todo la lista, sin decir de cuántas fuentes viene. Es cierta
 >   mientras la fuente centrada en Polonia aporte la gran mayoría de la lista; si entra otra fuente grande, la frase
 >   cambia antes, con una versión nueva de la app. El comentario con los ids de las fuentes sigue delante de ella.
+> - `licenses_list_with_lists_source`, `licenses_lists_current` y `licenses_lists_unverified_elsewhere`: lo que dice
+>   «Licencias» en una compilación que no es una versión publicada, que no adjunta ninguna fuente. Las de la versión
+>   publicada no cambian.
 >
 > Las conclusiones del dictamen no cambian.
 
@@ -642,6 +645,9 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `licenses_list_with_source` | Lista de %1$s: %2$s (su fuente se adjunta a la publicación de esta versión de EgtKorin) | %1$s list: %2$s (its source is attached to the release of this EgtKorin version) |
 | `licenses_lists_unverified` | No se puede verificar la licencia de las listas incluidas. Consulta la publicación de esta versión de EgtKorin. | The licence of the bundled lists cannot be verified. See the release of this EgtKorin version. |
 | `licenses_lists_release` | Publicación de esta versión: %1$s | Release of this version: %1$s |
+| `licenses_list_with_lists_source` | Lista de %1$s: %2$s (su fuente se adjuntó a la publicación de las listas de EgtKorin) | %1$s list: %2$s (its source was attached to the release of EgtKorin's lists) |
+| `licenses_lists_unverified_elsewhere` | No se puede verificar la licencia de las listas incluidas. Consulta la publicación de las listas de EgtKorin. | The licence of the bundled lists cannot be verified. See the release of EgtKorin's lists. |
+| `licenses_lists_current` | Publicación de las listas: %1$s. Solo conserva las listas recientes y sus fuentes. | Release of the lists: %1$s. It keeps only recent lists and their sources. |
 | `licenses_kind_ads` | anuncios | Ads |
 | `licenses_kind_trackers` | rastreadores | Trackers |
 | `licenses_kind_phishing` | phishing | Phishing |

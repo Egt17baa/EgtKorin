@@ -90,10 +90,13 @@ fun legalPageUrl(
 fun releaseUrl(versionName: String): String? =
     if (releaseVersion.matches(versionName)) "$SOURCE_REPOSITORY/releases/tag/v$versionName" else null
 
+/** The release of the lists themselves, which had the source of each copyleft list when this build took it. */
+const val LISTS_RELEASE_URL = "$SOURCE_REPOSITORY/releases/tag/lists-current"
+
 /** The asset next to the lists snapshot that names the licence of each bundled list (Gradle `fetchListsSnapshot`). */
 const val LIST_LICENCES_ASSET = "list-licences.json"
 
-/** The output licence of one bundled list, and whether its source is attached to this version's release. */
+/** The output licence of one bundled list, and whether it comes with its source. */
 data class ListLicence(
     val kind: String,
     val license: String,

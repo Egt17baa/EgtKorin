@@ -41,10 +41,10 @@ internal fun sha256Hex(bytes: ByteArray): String = hexOf(MessageDigest.getInstan
 /**
  * The lists of the link checker's tests (Plan 5c Task 24): the ones CI made in this
  * run (`scripts/make_test_lists.py`), signed with its throwaway key and bundled in this APK, and a made-up public
- * suffix list added here. The suffix list cannot come in the APK: the build refuses copyleft lists
- * (`--refuse-copyleft`) and PSL data is always MPL-2.0. As `E2eEicarList` does, [install] copies the active
- * generation into a new one of the app's own store and moves the pointer there; [restore] moves it back and deletes the
- * copy. Test APK only: nothing in the product installs an unverified list, and no clock is faked.
+ * suffix list added here: the lists CI makes have none, so that no data of the real one, which is MPL-2.0, is in the
+ * lists of a test. As `E2eEicarList` does, [install] copies the active generation into a new one of the app's own
+ * store and moves the pointer there; [restore] moves it back and deletes the copy. Test APK only: nothing in the
+ * product installs an unverified list, and no clock is faked.
  */
 internal class E2eCheckLists(
     private val graph: AppGraph,

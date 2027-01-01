@@ -1625,7 +1625,9 @@ muestra:
 1. **Una línea por cada lista incluida en la app**, calculada a partir de `list-licences.json`:
    - lista no copyleft: «Lista de <tipo>: <licencia>» (`licenses_list`);
    - lista copyleft: «Lista de <tipo>: <licencia> (su fuente se adjunta a la publicación de esta versión de
-     EgtKorin)» (`licenses_list_with_source`).
+     EgtKorin)» (`licenses_list_with_source`). En una compilación que no es una versión publicada `X.Y.Z` (una APK de
+     prueba o local): «Lista de <tipo>: <licencia> (su fuente se adjuntó a la publicación de las listas de EgtKorin)»
+     (`licenses_list_with_lists_source`). En pasado: esa publicación solo conserva las listas recientes y sus fuentes.
 
    La licencia es el identificador SPDX que sale de la tabla del primer párrafo. La compilación (`fetch_snapshot`) la
    recalcula a partir del manifiesto firmado y falla si no coincide. La app solo acepta Apache-2.0, GPL-3.0-only,
@@ -1638,10 +1640,13 @@ muestra:
 2. **Debajo, una sola vez, la nota `licenses_lists_note`:** «La licencia indicada es la de cada lista compilada. Los
    datos de cada fuente mantienen sus propias condiciones y avisos, que están en NOTICE.»
 3. **El enlace a la publicación de esta versión:** «Publicación de esta versión: <URL>» (`licenses_lists_release`).
-   Sale solo en las versiones publicadas, y cuando hay alguna lista copyleft o la licencia no se pudo verificar.
+   En cualquier otra compilación, «Publicación de las listas: <URL>. Solo conserva las listas recientes y sus fuentes.»
+   (`licenses_lists_current`), con la dirección de `lists-current`. Sale cuando hay alguna lista copyleft o la licencia
+   no se pudo verificar.
 4. **Si falta `list-licences.json` o no pasa la comprobación:** «No se puede verificar la licencia de las listas
-   incluidas. Consulta la publicación de esta versión de EgtKorin.» (`licenses_lists_unverified`). Nunca se muestra
-   una licencia supuesta.
+   incluidas. Consulta la publicación de esta versión de EgtKorin.» (`licenses_lists_unverified`); fuera de una versión
+   publicada, «[…] Consulta la publicación de las listas de EgtKorin.» (`licenses_lists_unverified_elsewhere`). Nunca se
+   muestra una licencia supuesta.
 
 **Dónde está ahora lo que decían los textos anteriores por lista:**
 

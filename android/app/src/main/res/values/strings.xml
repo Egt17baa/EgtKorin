@@ -351,6 +351,9 @@
     <string name="licenses_list_with_source">%1$s list: %2$s (its source is attached to the release of this EgtKorin version)</string>
     <string name="licenses_lists_unverified">The licence of the bundled lists cannot be verified. See the release of this EgtKorin version.</string>
     <string name="licenses_lists_release">Release of this version: %1$s</string>
+    <string name="licenses_list_with_lists_source">%1$s list: %2$s (its source was attached to the release of EgtKorin\'s lists)</string>
+    <string name="licenses_lists_unverified_elsewhere">The licence of the bundled lists cannot be verified. See the release of EgtKorin\'s lists.</string>
+    <string name="licenses_lists_current">Release of the lists: %1$s. It keeps only recent lists and their sources.</string>
     <string name="licenses_lists_note">The licence shown is that of each compiled list. The data from each source keeps its own terms and notices, which are in NOTICE.</string>
     <string name="licenses_kind_ads">Ads</string>
     <string name="licenses_kind_trackers">Trackers</string>

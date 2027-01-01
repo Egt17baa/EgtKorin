@@ -351,6 +351,9 @@
     <string name="licenses_list_with_source">Lista de %1$s: %2$s (su fuente se adjunta a la publicación de esta versión de EgtKorin)</string>
     <string name="licenses_lists_unverified">No se puede verificar la licencia de las listas incluidas. Consulta la publicación de esta versión de EgtKorin.</string>
     <string name="licenses_lists_release">Publicación de esta versión: %1$s</string>
+    <string name="licenses_list_with_lists_source">Lista de %1$s: %2$s (su fuente se adjuntó a la publicación de las listas de EgtKorin)</string>
+    <string name="licenses_lists_unverified_elsewhere">No se puede verificar la licencia de las listas incluidas. Consulta la publicación de las listas de EgtKorin.</string>
+    <string name="licenses_lists_current">Publicación de las listas: %1$s. Solo conserva las listas recientes y sus fuentes.</string>
     <string name="licenses_lists_note">La licencia indicada es la de cada lista compilada. Los datos de cada fuente mantienen sus propias condiciones y avisos, que están en NOTICE.</string>
     <string name="licenses_kind_ads">anuncios</string>
     <string name="licenses_kind_trackers">rastreadores</string>

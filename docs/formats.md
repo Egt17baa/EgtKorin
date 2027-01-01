@@ -2615,10 +2615,11 @@ release no lo tiene, solo se acepta cuando ninguna lista de la instantánea es c
 que pasa la compilación del APK, una lista copyleft en la instantánea es un error mientras la release del APK no
 adjunte las fuentes (Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella, para
 que la release del APK adjunte las fuentes. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
-fuente se adjunta a la publicación de esa versión, con su enlace. La app solo acepta las licencias que el proyecto
+fuente se adjunta a la publicación de esa versión, con su enlace; en una compilación que no es una versión publicada,
+que se adjuntó a la publicación de las listas (`lists-current`), con el suyo. La app solo acepta las licencias que el proyecto
 puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta
 si y solo si es copyleft. Sin el fichero, o con uno que no cumple esto, dice que no puede verificar la licencia de las
-listas y remite a la publicación de esa versión.
+listas y remite a la publicación de esa versión o, fuera de una publicada, a la de las listas.
 
 **Un tipo nuevo solo se publica cuando la app lo acepta**. Un manifiesto nombra un tipo solo cuando
 el *commit* de la app que acepta los nombres de fichero de ese tipo está en `main`. Una app anterior ignora entera la

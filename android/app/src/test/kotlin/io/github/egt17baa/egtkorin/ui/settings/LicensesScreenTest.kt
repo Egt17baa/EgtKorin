@@ -25,11 +25,17 @@ import java.io.File
 
 private const val RELEASE = "https://github.com/Egt17baa/EgtKorin/releases/tag/v1.2.3"
 private const val SOURCE = "(su fuente se adjunta a la publicación de esta versión de EgtKorin)"
+private const val LISTS_SOURCE = "(su fuente se adjuntó a la publicación de las listas de EgtKorin)"
+private const val LISTS_RELEASE =
+    "Publicación de las listas: https://github.com/Egt17baa/EgtKorin/releases/tag/lists-current. Solo conserva las " +
+        "listas recientes y sus fuentes."
 private const val NOTE =
     "La licencia indicada es la de cada lista compilada. Los datos de cada fuente mantienen sus propias condiciones " +
         "y avisos, que están en NOTICE."
 private const val UNVERIFIED =
     "No se puede verificar la licencia de las listas incluidas. Consulta la publicación de esta versión de EgtKorin."
+private const val UNVERIFIED_ELSEWHERE =
+    "No se puede verificar la licencia de las listas incluidas. Consulta la publicación de las listas de EgtKorin."
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
@@ -121,6 +127,7 @@ class LicensesScreenTest {
         assertTrue(note.fetchSemanticsNode().boundsInRoot.top >= lines.fetchSemanticsNode().boundsInRoot.bottom)
         assertTrue(link.fetchSemanticsNode().boundsInRoot.top >= note.fetchSemanticsNode().boundsInRoot.bottom)
         rule.onNodeWithText(UNVERIFIED, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Publicación de las listas", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -163,10 +170,29 @@ class LicensesScreenTest {
     }
 
     @Test
-    fun `licenses_screen_without_a_release_still_says_where_the_source_goes`() {
+    fun `licenses_screen_of_a_build_that_is_not_published_says_where_the_source_was - never this version`() {
         val state = LicensesState(loading = false, listLicences = listOf(ListLicence("psl", "MPL-2.0", true)))
         rule.setContent { AuroraTheme { LicensesScreen(state) } }
-        shown("Lista de sufijos públicos: MPL-2.0 $SOURCE").assertExists()
+        shown("Lista de sufijos públicos: MPL-2.0 $LISTS_SOURCE").assertExists()
+        shown(LISTS_RELEASE).assertExists()
+        rule.onNodeWithText("esta versión de EgtKorin", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Publicación de esta versión", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `licenses_screen_of_a_build_that_is_not_published_points_to_the_lists_release - unverified, no guess`() {
+        rule.setContent { AuroraTheme { LicensesScreen(LicensesState(loading = false)) } }
+        shown(UNVERIFIED_ELSEWHERE).assertExists()
+        shown(LISTS_RELEASE).assertExists()
+        rule.onNodeWithText("esta versión de EgtKorin", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `licenses_screen_without_a_copyleft_list_has_no_link_to_a_release`() {
+        val state = LicensesState(loading = false, listLicences = listOf(ListLicence("ads", "Apache-2.0", false)))
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        shown(NOTE).assertExists()
+        rule.onNodeWithText("lists-current", substring = true).assertDoesNotExist()
     }
 
     @Test

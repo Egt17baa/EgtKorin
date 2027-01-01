@@ -75,8 +75,9 @@ fun LicensesScreen(
 
 /**
  * The licence of each list bundled in the APK, from list-licences.json, and where the source of a copyleft one is:
- * the release of this version (fuentes de datos §10.8, I-4). Without a verified file it says so and where to look
- * (never a guess: it is legal information, not a security result).
+ * the release of this version or, in a build that is not a published one ([releaseUrl] null), the release of the
+ * lists, which had it (fuentes de datos §10.8, I-4). Without a verified file it says so and where to look (never a
+ * guess: it is legal information, not a security result).
  */
 @Composable
 private fun ListLicencesCard(
@@ -84,19 +85,26 @@ private fun ListLicencesCard(
     releaseUrl: String?,
     text: Color,
 ) {
+    val published = releaseUrl != null
+    val withSource = if (published) R.string.licenses_list_with_source else R.string.licenses_list_with_lists_source
+    val unverified = if (published) R.string.licenses_lists_unverified else R.string.licenses_lists_unverified_elsewhere
     val lines =
         licences
             ?.map {
                 stringResource(
-                    if (it.hasSource) R.string.licenses_list_with_source else R.string.licenses_list,
+                    if (it.hasSource) withSource else R.string.licenses_list,
                     listKindName(it.kind),
                     it.license,
                 )
-            } ?: listOf(stringResource(R.string.licenses_lists_unverified))
+            } ?: listOf(stringResource(unverified))
     val release =
-        releaseUrl
-            ?.takeIf { licences == null || licences.any { it.hasSource } }
-            ?.let { stringResource(R.string.licenses_lists_release, it) }
+        if (licences != null && licences.none { it.hasSource }) {
+            null
+        } else if (releaseUrl != null) {
+            stringResource(R.string.licenses_lists_release, releaseUrl)
+        } else {
+            stringResource(R.string.licenses_lists_current, LISTS_RELEASE_URL)
+        }
     GlassCard {
         Text(
             stringResource(R.string.licenses_lists_title),
@@ -105,7 +113,7 @@ private fun ListLicencesCard(
             modifier = Modifier.semantics { heading() },
         )
         // The lines; once, under them, the note (counsel §18.2: the licence shown is the compiled list's, not each
-        // source's data); then the link to this version's release (fuentes de datos §10.8, in this order).
+        // source's data); then the link to the release (fuentes de datos §10.8, in this order).
         val note = licences?.let { stringResource(R.string.licenses_lists_note) }
         listOfNotNull(lines.joinToString("\n"), note, release).forEach {
             SelectionContainer {
