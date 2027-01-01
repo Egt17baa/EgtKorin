@@ -9,6 +9,7 @@ import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +33,8 @@ class LargeFilePowerTest {
     @Test
     fun only_plugged_in_cool_and_without_battery_saver() {
         assertFalse("not known", power.allows())
+        assertEquals(LargeStop.UNPLUGGED, power.stop(charging = true))
+        assertNull("on the battery", power.stop(charging = false))
         plug(BatteryManager.BATTERY_PLUGGED_USB)
         assertTrue(power.allows())
 
@@ -46,10 +49,12 @@ class LargeFilePowerTest {
         for ((status, allowed) in heat) {
             manager.setCurrentThermalStatus(status)
             assertEquals("$status", allowed, power.allows())
+            assertEquals(LargeStop.HOT.takeUnless { allowed }, power.stop(charging = false))
         }
         manager.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_NONE)
         manager.setIsPowerSaveMode(true)
         assertFalse(power.allows())
+        assertEquals(LargeStop.SAVER, power.stop(charging = false))
         manager.setIsPowerSaveMode(false)
         plug(0)
         assertFalse(power.allows())

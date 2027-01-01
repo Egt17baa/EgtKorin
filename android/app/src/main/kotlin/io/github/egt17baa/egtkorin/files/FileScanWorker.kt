@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -49,6 +50,9 @@ enum class FileScanMode {
     /** The same while only charging: it does something after three days without an idle window ([LargeFileTurns]). */
     LARGE_CHARGING,
 
+    /** «Mirar ahora»: the large file that the person asked for ([LargeFileLook]), in the foreground, cancellable. */
+    LOOK,
+
     /** «Análisis completo» (spec §5.5): the user's full scan, in the foreground with its progress, cancellable. */
     MANUAL,
 }
@@ -63,6 +67,8 @@ class FileScanRun(
     val progress: Flow<Int> = emptyFlow(),
     val foreground: suspend CoroutineWorker.(ForegroundInfo) -> Unit = { setForeground(it) },
     val notificationIntervalMs: Long = 1_000,
+    /** The work was cancelled, and not stopped by Android. */
+    val cancelled: () -> Unit = {},
 )
 
 /**
@@ -70,9 +76,11 @@ class FileScanRun(
  * ([Result.retry]); a stopped worker lets the cancellation through (the full scan goes on from its cursor next time);
  * work without a known mode fails.
  *
- * Only [FileScanMode.MANUAL] asks for the foreground (type `specialUse`, [NOTIFICATION_ID], channel [CHANNEL] «Análisis
- * completo de archivos», low importance): a count of the files gone through, never a name, and «Cancelar», which
- * cancels the work through WorkManager. If Android refuses the foreground, that is logged and the scan goes on without
+ * Only what the person asks for goes to the foreground (type `specialUse`, low importance): [FileScanMode.MANUAL]
+ * ([NOTIFICATION_ID], channel [CHANNEL] «Análisis completo de archivos») and [FileScanMode.LOOK]
+ * ([LOOK_NOTIFICATION_ID], channel [LOOK_CHANNEL] «Archivos grandes»): a count of the files gone through, never a
+ * name, and «Cancelar», which cancels the work through WorkManager. If Android refuses the foreground, that is logged
+ * and the scan goes on without
  * a notification, as the app scan does. The weekly scan never enters the foreground and posts nothing itself: only what
  * it finds is alerted, by the file queue. The full scans publish their count with [setProgress] ([KEY_EXAMINED]).
  */
@@ -90,13 +98,15 @@ class FileScanWorker internal constructor(
             safeLog("file scan: work without a known mode")
             return Result.failure()
         }
+        var begun: FileScanRun? = null
         return try {
-            val run = scan(mode)
-            val inForeground = mode == FileScanMode.MANUAL && enterForeground(run)
+            val run = scan(mode).also { begun = it }
+            val said = Said.of(mode)
+            val inForeground = said != null && enterForeground(run, said)
             val done =
                 coroutineScope {
                     val reporting = launch { run.progress.collect { report(it) } }
-                    val notifying = if (inForeground) launch { notifyProgress(run) } else null
+                    val notifying = if (inForeground) launch { notifyProgress(run, checkNotNull(said)) } else null
                     try {
                         run.run(mode)
                     } finally {
@@ -107,6 +117,7 @@ class FileScanWorker internal constructor(
                 }
             if (done) Result.success() else Result.retry()
         } catch (e: CancellationException) {
+            if (stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP) begun?.cancelled?.invoke()
             throw e
         } catch (e: Exception) {
             safeLog("file scan: $mode work failed", e)
@@ -116,9 +127,12 @@ class FileScanWorker internal constructor(
 
     /** True = in the foreground; false = refused (logged), and the scan runs without a notification. */
     @Suppress("TooGenericExceptionCaught") // Android may refuse the foreground: the scan runs all the same.
-    private suspend fun enterForeground(run: FileScanRun): Boolean =
+    private suspend fun enterForeground(
+        run: FileScanRun,
+        said: Said,
+    ): Boolean =
         try {
-            run.foreground(this, foregroundInfo(applicationContext, examined = 0))
+            run.foreground(this, foregroundInfo(applicationContext, said, examined = 0))
             true
         } catch (e: CancellationException) {
             throw e
@@ -128,21 +142,27 @@ class FileScanWorker internal constructor(
         }
 
     /** The notification follows the count: the latest value, at most once per interval, until an update fails. */
-    private suspend fun notifyProgress(run: FileScanRun) {
+    private suspend fun notifyProgress(
+        run: FileScanRun,
+        said: Said,
+    ) {
         run.progress
             .conflate()
             .takeWhile { examined ->
-                updateNotification(run, examined).also { updated -> if (updated) delay(run.notificationIntervalMs) }
+                val updated = updateNotification(run, said, examined)
+                if (updated) delay(run.notificationIntervalMs)
+                updated
             }.collect()
     }
 
     @Suppress("TooGenericExceptionCaught") // The notification is only for the screen: the scan goes on without it.
     private suspend fun updateNotification(
         run: FileScanRun,
+        said: Said,
         examined: Int,
     ): Boolean =
         try {
-            val info = foregroundInfo(applicationContext, examined)
+            val info = foregroundInfo(applicationContext, said, examined)
             withContext(NonCancellable) { run.foreground(this@FileScanWorker, info) }
             true
         } catch (e: CancellationException) {
@@ -163,21 +183,65 @@ class FileScanWorker internal constructor(
         }
     }
 
-    /** The manual scan's notification: a count and an indeterminate bar (the total is not known), and «Cancelar». */
+    /** What the notification of a mode says. */
+    private class Said(
+        val id: Int,
+        val channel: String,
+        val channelName: Int,
+        val title: Int,
+        val progress: Int,
+        /** Whether none examined yet is said too. */
+        val none: Boolean,
+    ) {
+        companion object {
+            fun of(mode: FileScanMode): Said? =
+                when (mode) {
+                    FileScanMode.MANUAL -> {
+                        Said(
+                            NOTIFICATION_ID,
+                            CHANNEL,
+                            R.string.files_full_channel_name,
+                            R.string.files_full_progress_title,
+                            R.plurals.files_full_progress_text,
+                            none = true,
+                        )
+                    }
+
+                    FileScanMode.LOOK -> {
+                        Said(
+                            LOOK_NOTIFICATION_ID,
+                            LOOK_CHANNEL,
+                            R.string.files_large_channel_name,
+                            R.string.files_large_progress_title,
+                            R.plurals.files_large_progress_text,
+                            none = false,
+                        )
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+        }
+    }
+
+    /** The notification: a count and an indeterminate bar (the total is not known), and «Cancelar». */
     private fun foregroundInfo(
         context: Context,
+        said: Said,
         examined: Int,
     ): ForegroundInfo {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val name = context.getString(R.string.files_full_channel_name)
-        manager?.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
+        val name = context.getString(said.channelName)
+        manager?.createNotificationChannel(NotificationChannel(said.channel, name, NotificationManager.IMPORTANCE_LOW))
         val cancel = WorkManager.getInstance(context).createCancelPendingIntent(id)
-        val done = context.resources.getQuantityString(R.plurals.files_full_progress_text, examined, examined)
+        val count = context.resources.getQuantityString(said.progress, examined, examined)
+        val done = count.takeIf { examined > 0 || said.none }
         val notification =
             Notification
-                .Builder(context, CHANNEL)
+                .Builder(context, said.channel)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(context.getString(R.string.files_full_progress_title))
+                .setContentTitle(context.getString(said.title))
                 .setContentText(done)
                 .setProgress(0, 0, true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
@@ -192,7 +256,7 @@ class FileScanWorker internal constructor(
                 .setShowWhen(false)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        return ForegroundInfo(said.id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     }
 
     companion object {
@@ -202,6 +266,10 @@ class FileScanWorker internal constructor(
         /** Free: the filter 1 and 2, the app scan 3, the alerts 0x1000-0x210001, the watch 0x220000. */
         const val NOTIFICATION_ID = 0x230000
         const val CHANNEL = "file_full_scan"
+
+        /** Both may be there at once. */
+        const val LOOK_NOTIFICATION_ID = 0x230001
+        const val LOOK_CHANNEL = "file_large"
 
         private fun graphRun(
             context: Context,
@@ -215,6 +283,7 @@ class FileScanWorker internal constructor(
                 FileScanMode.CATCH_UP -> FileScanRun({ graph.catchUpFileScan() }, graph.fullScan.examined)
                 FileScanMode.LARGE -> FileScanRun({ graph.largeFiles(idle = true) })
                 FileScanMode.LARGE_CHARGING -> FileScanRun({ graph.largeFiles(idle = false) })
+                FileScanMode.LOOK -> graph.largeLookRun()
             }
         }
     }

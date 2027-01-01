@@ -70,6 +70,7 @@ import io.github.egt17baa.egtkorin.files.FileOffers
 import io.github.egt17baa.egtkorin.files.FileRows
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanQueue
+import io.github.egt17baa.egtkorin.files.FileScanRun
 import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
@@ -83,8 +84,10 @@ import io.github.egt17baa.egtkorin.files.FullScanRunner
 import io.github.egt17baa.egtkorin.files.FullScanWalker
 import io.github.egt17baa.egtkorin.files.InotifyProbe
 import io.github.egt17baa.egtkorin.files.LargeFileLane
+import io.github.egt17baa.egtkorin.files.LargeFileLook
 import io.github.egt17baa.egtkorin.files.LargeFilePower
 import io.github.egt17baa.egtkorin.files.LargeFileTurns
+import io.github.egt17baa.egtkorin.files.LargeLooks
 import io.github.egt17baa.egtkorin.files.MediaStoreLook
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.NoticeKind
@@ -777,22 +780,61 @@ class AppGraph(
     /** The full pass brought forward (`files-catch-up`). */
     suspend fun catchUpFileScan(): Boolean = catchUp.run()
 
+    private val largeFilePower = LargeFilePower(appContext)
+
+    private val largeFileLane: LargeFileLane by lazy {
+        LargeFileLane(
+            queue = fileQueue,
+            engine = fileScanEngine,
+            results = db.fileScans(),
+            rows = FileRows.of(db.fileEntryHashes()),
+            mayRun = largeFilePower::allows,
+            hashesListAt = ::hashesListAt,
+            analyzerVersion = ::analyzerVersionOrNull,
+            clock = fileClock,
+            elapsedMs = SystemClock::elapsedRealtime,
+            emulated = ::onEmulatedVolume,
+        )
+    }
+
+    /** «Mirar ahora» on the sheet of a large file. */
+    private val largeFileLook: LargeFileLook by lazy {
+        LargeFileLook(
+            read = { path, allowed, examined -> filesOn() && largeFileLane.look(path, allowed, examined) },
+            power = largeFilePower::stop,
+            charging = largeFilePower::charging,
+        )
+    }
+
+    /** «Mirar ahora» and «Cancelar» for the sheet of a file. */
+    fun largeLooks(): LargeLooks =
+        LargeLooks(
+            state = largeFileLook.state,
+            start = { path ->
+                largeFileLook.ask(path)
+                FileScanScheduler.look(appContext)
+            },
+            cancel = {
+                largeFileLook.cancel()
+                FileScanScheduler.cancelLook(appContext)
+            },
+        )
+
+    /** A run of `files-look`: always finished; the file that was left goes on in its turn. */
+    fun largeLookRun(): FileScanRun =
+        FileScanRun(
+            run = {
+                largeFileLook.run()
+                true
+            },
+            progress = largeFileLook.examined,
+            cancelled = largeFileLook::cancelled,
+        )
+
     /** The files over 256 MiB that wait to be read inside, when the phone can take it. */
     private val largeFileTurns: LargeFileTurns by lazy {
         LargeFileTurns(
-            lane =
-                LargeFileLane(
-                    queue = fileQueue,
-                    engine = fileScanEngine,
-                    results = db.fileScans(),
-                    rows = FileRows.of(db.fileEntryHashes()),
-                    mayRun = LargeFilePower(appContext)::allows,
-                    hashesListAt = ::hashesListAt,
-                    analyzerVersion = ::analyzerVersionOrNull,
-                    clock = fileClock,
-                    elapsedMs = SystemClock::elapsedRealtime,
-                    emulated = ::onEmulatedVolume,
-                ),
+            lane = largeFileLane,
             windows =
                 DataStoreIdleWindows(
                     scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {

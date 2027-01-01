@@ -67,6 +67,7 @@ fun FileDetailScreen(
                 item {
                     Details(row, state, FileTexts.pendingAgain(row, state.analyzerVersion))
                 }
+                largeLook(state, actions)
             }
 
             state.loaded && state.shownOutcome !is FileMoveOutcome.Moved -> {

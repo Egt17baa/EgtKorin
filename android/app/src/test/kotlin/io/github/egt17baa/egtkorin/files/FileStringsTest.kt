@@ -630,11 +630,15 @@ class FileStringsTest {
         assertTrue("Un archivo nuevo puede ser peligroso aunque aquí no aparezca." in limit)
         // What only the hash and the name are looked at for, and what is not analysed at all.
         assertTrue("también de los vídeos, fotos, sonidos y fuentes de más de 256 MB." in limit)
-        assertTrue("casi siempre con el móvil cargando; hasta entonces su análisis está sin terminar." in limit)
+        assertTrue(
+            "casi siempre con el móvil cargando, o cuando tú lo pidas; hasta entonces su análisis está sin terminar." in
+                limit,
+        )
         assertTrue("De los de más de 4 GB solo se comprueban el hash y el nombre, y el hash también" in limit)
         assertTrue(
-            "almost always while the phone is charging; until then their analysis is not finished. For files larger " +
-                "than 4 GB, only the hash and the name are checked, and the hash may also take a while." in
+            "almost always while the phone is charging, or when you ask for it; until then their analysis is not " +
+                "finished. For files larger than 4 GB, only the hash and the name are checked, and the hash may also " +
+                "take a while." in
                 english.getValue("files_honest_limit"),
         )
         assertTrue("Los archivos de más de 256 MB que elijas o compartas tú no se analizan." in limit)

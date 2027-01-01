@@ -1220,6 +1220,79 @@ class LargeFileLaneTest {
         assertEquals(listOf("large_waiting"), row(f)!!.issues)
     }
 
+    // --- When the person asks ---
+
+    private fun look(
+        file: File,
+        mayGoOn: () -> Boolean = { true },
+        examined: (Int) -> Unit = {},
+    ) = runBlocking { lane().look(file.path, mayGoOn, examined) }
+
+    /** «Mirar ahora»: that file, to its end, with nobody asking whether the phone is charging. */
+    @Test
+    fun the_file_that_is_asked_for_is_read_to_its_end() {
+        allows = { false }
+        val other = zip("a.zip", "" to Said(1..1))
+        val f = zip("b.zip", "" to Said(1..2, next = "2"), "2" to Said(3..3, next = "3"), "3" to Said(4..4))
+        val examined = mutableListOf<Int>()
+        assertTrue(look(f, examined = examined::add))
+        assertEquals(listOf(0, 2, 3), examined)
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+        assertTrue("and no other", FileLimits.waits(row(other)!!))
+        assertEquals(emptyList<String>(), cursors("a.zip"))
+
+        val big = large("v.iso", FOUR_GIB, "" to Said(5..5))
+        assertTrue(look(big))
+        assertEquals(listOf("v.iso"), engine.largeHashes)
+        assertEquals(FileStatus.COMPLETE, row(big)!!.status)
+        assertTrue("nothing to read", look(File(shared, "gone.zip")))
+    }
+
+    /** Left half way, it goes on from there in its turn; and one that cannot be read does not hold the person. */
+    @Test
+    fun the_file_that_is_asked_for_goes_on_where_it_was_left() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        var left = 1
+        assertFalse(look(f, mayGoOn = { left-- > 0 }))
+        assertEquals("1", place(f)?.cursor)
+        engine.during = { awaitCancellation() }
+        left = 1
+        assertFalse("in the middle of a page too", look(f, mayGoOn = { left-- > 0 }))
+        engine.during = {}
+        turn()
+        assertEquals(listOf("", "1", "1"), cursors("a.zip"))
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+
+        val g = zip("b.zip", "" to Said(1..1))
+        g.delete()
+        assertFalse(look(g))
+        val h = zip("c.zip", "" to Said(failure = "analyzer_died"))
+        assertFalse(look(h))
+        assertEquals("once", 1, cursors("c.zip").size)
+    }
+
+    /** The lane is busy with another one: it gives way, in the middle of its page, and loses nothing. */
+    @Test
+    fun the_lane_gives_way_to_the_file_that_is_asked_for() =
+        runBlocking {
+            val long = zip("a.zip", "" to Said(1..1))
+            val f = zip("b.zip", "" to Said(2..2))
+            val begun = CompletableDeferred<Unit>()
+            engine.during = {
+                if (it.file == "a.zip") {
+                    begun.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            val lane = lane()
+            val turn = launch { lane.run() }
+            begun.await()
+            assertTrue(lane.look(f.path, { true }, {}))
+            turn.join()
+            assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+            assertEquals("" to 0, place(long)?.let { it.cursor to it.deaths })
+        }
+
     // --- With the rest of the app ---
 
     /** Written again meanwhile: what the page says is of another row. */

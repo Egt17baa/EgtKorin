@@ -288,6 +288,42 @@ class FileScanWorkerTest {
         assertEquals(listOf(FileScanMode.MANUAL), FileWorkerDouble.cancelled.toList())
     }
 
+    /** «Mirar ahora»: in the foreground with a channel of its own, a count only once there is one, and never a name. */
+    @Test
+    fun the_look_asked_for_runs_in_the_foreground_and_is_cancelled() {
+        FileWorkerDouble.steps = listOf(0, 12)
+        FileWorkerDouble.gate = CompletableDeferred()
+        FileScanScheduler.look(context)
+        val inside = "12 files inside examined"
+        await(FileScanScheduler.LOOK_WORK) { FileWorkerDouble.foregrounds.any { it.text() == inside } }
+        assertEquals(listOf(FileScanMode.LOOK), FileWorkerDouble.modes)
+        for (foreground in FileWorkerDouble.foregrounds) {
+            assertEquals(FileScanWorker.LOOK_NOTIFICATION_ID, foreground.notificationId)
+            val n = foreground.notification
+            assertEquals(FileScanWorker.LOOK_CHANNEL, n.channelId)
+            assertEquals("Looking inside a large file", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertTrue(foreground.text(), foreground.text() in setOf("null", inside))
+            assertEquals("Cancel", "${n.actions.single().title}")
+        }
+        val channel =
+            context
+                .getSystemService(NotificationManager::class.java)
+                .getNotificationChannel(FileScanWorker.LOOK_CHANNEL)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertEquals("Large files", channel.name.toString())
+
+        FileScanScheduler.cancelLook(context)
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.CANCELLED && FileWorkerDouble.told.get() > 0 }
+        assertEquals(listOf(FileScanMode.LOOK), FileWorkerDouble.cancelled.toList())
+
+        // With the module off it does not go on.
+        FileWorkerDouble.gate = CompletableDeferred()
+        FileScanScheduler.look(context)
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.RUNNING }
+        FileScanScheduler.disable(context)
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.CANCELLED }
+    }
+
     @Test
     fun foreground_refused_manual_continues() {
         FileWorkerDouble.foregroundError = IllegalStateException("ForegroundServiceStartNotAllowedException")
@@ -306,15 +342,20 @@ class FileScanWorkerTest {
         }
 
     /** Waits until [done] holds for `files-full`'s latest request (the main looper runs `startWork`). */
-    private fun awaitFull(done: (WorkInfo) -> Boolean) {
+    private fun awaitFull(done: (WorkInfo) -> Boolean) = await(FileScanScheduler.FULL_WORK, done)
+
+    private fun await(
+        name: String,
+        done: (WorkInfo) -> Boolean,
+    ) {
         repeat(POLLS) {
             shadowOf(Looper.getMainLooper()).idle()
-            val info = work.getWorkInfosForUniqueWork(FileScanScheduler.FULL_WORK).get().lastOrNull()
+            val info = work.getWorkInfosForUniqueWork(name).get().lastOrNull()
             if (info != null && done(info)) return
             Thread.sleep(POLL_MS)
         }
-        val infos = work.getWorkInfosForUniqueWork(FileScanScheduler.FULL_WORK).get()
-        throw AssertionError("files-full never got there: $infos")
+        val infos = work.getWorkInfosForUniqueWork(name).get()
+        throw AssertionError("$name never got there: $infos")
     }
 
     /** Runs one [FileScanWorker] with [mode] and waits until it left RUNNING. */
@@ -356,6 +397,9 @@ internal object FileWorkerDouble {
     val cancelled: MutableList<FileScanMode> = Collections.synchronizedList(mutableListOf())
     val progress = MutableStateFlow(0)
 
+    /** How many runs were told that they had been cancelled. */
+    val told = AtomicInteger()
+
     @Volatile var finished = true
 
     /** Thrown by every foreground call (Android refuses it). */
@@ -373,6 +417,7 @@ internal object FileWorkerDouble {
         foregrounds.clear()
         cancelled.clear()
         progress.value = 0
+        told.set(0)
         finished = true
         foregroundError = null
         gate?.complete(Unit)
@@ -403,6 +448,7 @@ internal object FileWorkerDouble {
                 foregrounds += info
             },
             notificationIntervalMs = 0,
+            cancelled = { told.incrementAndGet() },
         )
 
     private const val STEP_MS = 20L

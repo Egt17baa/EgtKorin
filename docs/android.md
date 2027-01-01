@@ -3516,6 +3516,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     («Análisis completo de archivos», importancia baja), el número de archivos revisados (nunca un nombre) y
     «Cancelar» (`WorkManager.createCancelPendingIntent`, que solo cancela el trabajo). Si Android niega el primer
     plano, se registra y sigue sin notificación, como el 5a.
+  - **«Mirar ahora»:** en la ficha de un archivo que espera a que se mire por dentro (`large_waiting`; nunca con una
+    coincidencia con malware conocido, ni en vídeo, foto, sonido o fuente, ni en uno de más de 4 GiB sin comparar), con
+    lo que cuesta dicho antes de tocarlo. Es `files-look` (modo `LOOK`, `REPLACE`), en primer plano: id `0x230001`,
+    canal `file_large` («Archivos grandes», importancia baja), cuántos archivos de dentro lleva (sin nombre ni total) y
+    «Cancelar». Lee solo ese archivo, con los mismos topes y desde donde iba, y el carril le cede el paso en medio de
+    una página, sin que cuente como muerte. No espera al cargador; se deja si el móvil se calienta, con el ahorro de
+    batería, o si empezó cargando y se desenchufa, y la ficha dice por qué (sin causa conocida, no dice ninguna). Lo
+    que falta lo sigue el carril en su turno. Cómo acabó solo está en memoria.
   - **Resultado de una vuelta:** sin módulo o sin acceso no hay nada que hacer (termina); una vuelta parada por tres
     muertes del analizador se reintenta y sigue desde el cursor. `FullScanOutcome.filesPerSecond` se registra en el
     log; la tarea 28 lo anota en los emuladores como número, no como puerta, y la lista manual («Comprobaciones

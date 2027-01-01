@@ -65,26 +65,37 @@ class LargeFileTurns(
     }
 }
 
-/** Whether the phone can take the lane now: plugged in, without battery saver and not warm. Not known: it cannot. */
+/** Whether the phone can take a large file now: plugged in, not warm and without battery saver. Not known: no. */
 class LargeFilePower(
     private val context: Context,
 ) {
-    fun allows(): Boolean =
-        known {
+    fun allows(): Boolean = stop(charging = true) == null
+
+    /** Why it cannot; null: it can. [charging]: it has to be plugged in. */
+    fun stop(charging: Boolean): LargeStop? =
+        known(LargeStop.UNKNOWN) {
             val power = checkNotNull(context.getSystemService(PowerManager::class.java))
-            plugged() && !power.isPowerSaveMode && power.currentThermalStatus < PowerManager.THERMAL_STATUS_MODERATE
+            when {
+                charging && !plugged() -> LargeStop.UNPLUGGED
+                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> LargeStop.HOT
+                power.isPowerSaveMode -> LargeStop.SAVER
+                else -> null
+            }
         }
 
     /** Whether the phone is plugged in. */
-    fun charging(): Boolean = known(::plugged)
+    fun charging(): Boolean = known(false, ::plugged)
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails, it is not known.
-    private fun known(ask: () -> Boolean): Boolean =
+    private fun <T> known(
+        unknown: T,
+        ask: () -> T,
+    ): T =
         try {
             ask()
         } catch (e: Exception) {
             safeLog("large files: the state of the phone is not known", e)
-            false
+            unknown
         }
 
     private fun plugged(): Boolean {

@@ -108,6 +108,8 @@ internal fun FileDetailRoute(
             onDismissLate = vm::dismissLate,
             onBack = back,
             onContacts = { navigate(Screen(Route.Contacts)) },
+            onLook = vm::look,
+            onCancelLook = vm::cancelLook,
         ),
     )
 }

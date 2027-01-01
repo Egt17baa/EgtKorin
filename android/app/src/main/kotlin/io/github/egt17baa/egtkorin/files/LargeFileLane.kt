@@ -11,8 +11,6 @@ import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.safeLog
-import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -24,6 +22,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Reads inside the files over 256 MiB that wait for it ([FileLimits.waits]), in pages, while [mayRun] says that the
@@ -33,7 +34,8 @@ import kotlinx.coroutines.withContext
  *   in the queue's turn ([FileScanQueue.largeTurn]), after whatever waits for it, and then the analyzer is let go. So a
  *   new file, or a QR, waits for one page at most; one huge entry may make that page longer.
  * - **Nor against the phone.** [mayRun] is asked while a page or a hash is read too: unplugged, hot or saving battery,
- *   it is left at once, and the file waits for its next turn. It is not a death, nor a start of its hash.
+ *   it is left at once, and the file waits for its next turn. It is not a death, nor a start of its hash. So it is
+ *   when the person asks for a file ([look]), which goes before all the others.
  * - **Nothing is lost.** Each page's findings, entry hashes and the next cursor are stored together. The time of a page
  *   is counted before it is asked for, so a phone that is switched off half way has counted it too.
  * - **Of one file.** Before and after each page, the file is the one its row was made from (device, number, size and
@@ -63,6 +65,12 @@ class LargeFileLane(
 ) {
     private val one = Mutex()
 
+    /** How many wait for [look]: the lane gives way to them at once. */
+    private val asked = AtomicInteger()
+
+    /** Whether the run of now may go on. */
+    private var allowed: () -> Boolean = mayRun
+
     /** Whether this run has read something already. */
     private var busied = false
 
@@ -75,16 +83,52 @@ class LargeFileLane(
     suspend fun run(runMs: Long = RUN_MS) {
         if (!one.tryLock()) return
         try {
+            allowed = { asked.get() == 0 && mayRun() }
             work(elapsedMs() + runMs)
         } finally {
             one.unlock()
         }
     }
 
+    /**
+     * Reads the file at [path] now, and no other, while [mayGoOn] says so, and tells [examined] how many files inside
+     * it has read. Whether it waits for nothing more; false: it was left, and goes on in its turn.
+     */
+    suspend fun look(
+        path: String,
+        mayGoOn: () -> Boolean,
+        examined: (Int) -> Unit,
+    ): Boolean {
+        asked.incrementAndGet()
+        try {
+            one.lock()
+        } finally {
+            asked.decrementAndGet()
+        }
+        try {
+            allowed = mayGoOn
+            busied = false
+            var row = waiting(path)
+            while (row != null && allowed()) {
+                examined(row.entries)
+                val before = row.sha256 to rows.progressOf(path)
+                val step = step(path)
+                row = waiting(path)
+                // Nothing can be done with it now.
+                if (step == Step.STOP || row?.sha256 to rows.progressOf(path) == before) break
+            }
+            return row == null
+        } finally {
+            one.unlock()
+        }
+    }
+
+    private suspend fun waiting(path: String) = results.get(path)?.takeIf(FileLimits::waits)
+
     private suspend fun work(until: Long) {
         val passed = HashSet<String>()
         busied = false
-        while (elapsedMs() < until && mayRun()) {
+        while (elapsedMs() < until && allowed()) {
             currentCoroutineContext().ensureActive()
             val waiting = rows.halfRead().filterNot { it in passed }
             val path = waiting.firstOrNull { !busied && notHashed(it) } ?: waiting.firstOrNull() ?: return
@@ -195,7 +239,7 @@ class LargeFileLane(
     }
 
     /**
-     * What [work] gives, which is left at once when [mayRun] says no or this run is cancelled: null, or the
+     * What [work] gives, which is left at once when [allowed] says no or this run is cancelled: null, or the
      * cancellation, once [left] is done.
      */
     private suspend fun <T : Any> whileAllowed(
@@ -207,7 +251,7 @@ class LargeFileLane(
                 val reading = async { work() }
                 val watch =
                     launch {
-                        do delay(watchMs) while (mayRun())
+                        do delay(watchMs) while (allowed())
                         reading.cancel()
                     }
                 try {

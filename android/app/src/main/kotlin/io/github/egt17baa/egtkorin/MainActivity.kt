@@ -172,6 +172,7 @@ class MainActivity :
                 HeldFiles.of(graph.db.quarantine()),
                 hashListWhole = graph.hashListWhole(),
                 stalkerwareSources = graph.stalkerwareSources(),
+                looks = graph.largeLooks(),
             )
         }
     }

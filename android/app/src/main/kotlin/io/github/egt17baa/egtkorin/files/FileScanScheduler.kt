@@ -31,6 +31,7 @@ object FileScanScheduler {
     const val CATCH_UP_WORK = "files-catch-up"
     const val LARGE_WORK = "files-large"
     const val LARGE_CHARGING_WORK = "files-large-charging"
+    const val LOOK_WORK = "files-look"
     private const val HOUR_MINUTES = 60L
     private const val PERIOD_MINUTES = 15L
     private const val WEEK_DAYS = 7L
@@ -149,6 +150,17 @@ object FileScanScheduler {
         WorkManager.getInstance(context).cancelUniqueWork(FULL_WORK)
     }
 
+    /** «Mirar ahora»: `files-look`, mode [FileScanMode.LOOK], now, in the foreground; it takes the place of another. */
+    fun look(context: Context) {
+        val request = OneTimeWorkRequestBuilder<FileScanWorker>().setInputData(input(FileScanMode.LOOK)).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(LOOK_WORK, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /** Cancels «Mirar ahora» at once; the file goes on from where it was left, in its turn. */
+    fun cancelLook(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(LOOK_WORK)
+    }
+
     /** Whether «Análisis completo» (`files-full`) is RUNNING now, for the Files tab («Cancelar» only then). */
     fun fullRunning(context: Context): Flow<Boolean> =
         WorkManager
@@ -160,7 +172,7 @@ object FileScanScheduler {
     /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
     fun disable(context: Context) {
         val work = WorkManager.getInstance(context)
-        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK, LARGE_WORK, LARGE_CHARGING_WORK)
+        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK, LARGE_WORK, LARGE_CHARGING_WORK, LOOK_WORK)
             .forEach(work::cancelUniqueWork)
     }
 

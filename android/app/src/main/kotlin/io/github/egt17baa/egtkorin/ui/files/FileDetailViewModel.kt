@@ -7,9 +7,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.LARGE_WAITING
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.files.LargeLook
+import io.github.egt17baa.egtkorin.files.LargeLooks
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -64,6 +68,8 @@ class FileDetailSources(
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
     /** The stalkerware list installed now and its sources; a failure: none, and a file is then not compared. */
     val stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
+    /** «Mirar ahora» of a large file. */
+    val looks: LargeLooks = LargeLooks(),
 )
 
 data class FileDetailState(
@@ -104,7 +110,18 @@ data class FileDetailState(
     val hashListWhole: ListWhole = ListWhole.NOT_KNOWN,
     /** The stalkerware list installed now: what the row's comparison with it is worth, and its sources. */
     val stalkerwareSources: HashSources = HashSources(),
+    /** The last «Mirar ahora», of whatever file; the screen draws [lookHere]. */
+    val look: LargeLook? = null,
 ) {
+    /**
+     * «Mirar ahora» only for a large file that waits to be read inside: never for a known match, one of which there is
+     * nothing more to look at, or one whose hash is not known yet.
+     */
+    val canLook: Boolean get() = row != null && FileLimits.waits(row) && LARGE_WAITING in row.issues
+
+    /** [look] of the file shown, while it can be looked at. */
+    val lookHere: LargeLook? get() = look?.takeIf { canLook && it.path == row?.path }
+
     /**
      * The line of a result, not a known match, that rests on a hash list not known to have come out whole. Not
      * beside the text that there is none.
@@ -200,6 +217,7 @@ data class FileDetailState(
     }
 }
 
+@Suppress("LongParameterList") // One per thing that the sheet offers.
 class FileDetailActions(
     val onMove: () -> Unit = {},
     /** «Ver en la cuarentena»; the id of the file just moved, or null for the list. */
@@ -209,6 +227,9 @@ class FileDetailActions(
     val onBack: () -> Unit = {},
     /** Who to call, from the warning before moving a file of the stalkerware list. */
     val onContacts: () -> Unit = {},
+    /** «Mirar ahora» of a large file. */
+    val onLook: () -> Unit = {},
+    val onCancelLook: () -> Unit = {},
 )
 
 /**
@@ -216,6 +237,7 @@ class FileDetailActions(
  * [dispatcher]; a failed read is logged and retried. «Mover a cuarentena» calls [FileDetailSources.moveByUser] [S21];
  * its answer is said beside that one file; with another one shown, or at its path, it is said apart, by its name.
  */
+@Suppress("TooManyFunctions") // One small entry per thing that the sheet asks for.
 class FileDetailViewModel(
     private val sources: FileDetailSources,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -262,6 +284,19 @@ class FileDetailViewModel(
                 .unknownWhileFailing(log, "stalkerware list")
                 .collect { s -> mutableState.update { it.copy(stalkerwareSources = s ?: HashSources()) } }
         }
+        scope.launch { sources.looks.state.collect { look -> mutableState.update { it.copy(look = look) } } }
+    }
+
+    /** «Mirar ahora» of the file shown. */
+    fun look() {
+        val now = state.value
+        val path = now.row?.path ?: return
+        if (now.canLook && now.lookHere?.running != true) sources.looks.start(path)
+    }
+
+    /** «Cancelar» of the one shown. */
+    fun cancelLook() {
+        if (state.value.lookHere?.running == true) sources.looks.cancel()
     }
 
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
@@ -286,6 +321,7 @@ class FileDetailViewModel(
                 hashListWhole = it.hashListWhole,
                 hashSources = it.hashSources,
                 stalkerwareSources = it.stalkerwareSources,
+                look = it.look,
                 moving = path in it.asked,
                 about = it.asked[path],
                 asked = it.asked,
