@@ -233,18 +233,35 @@ Si sospecha que la clave se ha filtrado (equipo infectado, copia perdida, secret
    aceptado hasta que se arreglase. Por eso la app rechaza los manifiestos con un `generated_at` de
    más de 48 horas en el futuro, y se recupera de ese estado con la versión nueva que revoca la
    clave.
-   **Cómo lo cumple la app (Plan 4, CRY-007):** el puntero de las listas instaladas (`egtkorin-lists 2`)
-   guarda la huella (SHA-256 del conjunto ordenado de claves públicas) de las claves con las que se
-   verificó la generación activa; la instantánea de la APK se instala con la huella de su propia
-   compilación. Al arrancar y antes de cada actualización, si la huella guardada no es la de las claves
-   que lleva la app (o el puntero es del formato anterior, sin huella), la app **vuelve a verificar** el
-   `manifest.json` y el `manifest.sig` guardados con las claves actuales: si verifican, solo reescribe el
-   puntero; si no (la clave se retiró), **borra las listas instaladas y su suelo anti-retroceso** y
-   vuelve a la instantánea de la APK. Así, un `generated_at` en el futuro puesto por la clave robada no
-   bloquea el manifiesto de la clave nueva (el suelo anti-retroceso pertenece al conjunto de claves) y
-   las listas del atacante dejan de estar activas en cuanto el móvil tiene la versión que revoca la clave,
-   sin esperar a una descarga. Si el puntero no se puede leer (error de E/S), la app no toca nada y la
-   actualización falla como «almacenamiento» (no se reabre el suelo ni se borra la generación activa).
+
+   **Cómo lo cumple la app.** El puntero de las listas instaladas guarda la huella (SHA-256 del conjunto
+   ordenado de claves públicas) de las claves con las que se verificaron; la instantánea de la APK se
+   instala con la huella de su propia compilación. Al arrancar y antes de cada actualización, si esa huella
+   no es la de las claves que lleva la app, la app **vuelve a verificar** el `manifest.json` y el
+   `manifest.sig` guardados con las claves actuales. Hasta entonces esas listas no cuentan para el filtro,
+   las comprobaciones ni los análisis.
+   - **Si verifican**, cuentan desde ese momento, aunque el móvil no deje escribir el puntero: decide la
+     firma, no la escritura. Una copia conservada de una lista retenida se verifica aparte, y si no verifica
+     queda fuera.
+   - **Si no verifican** (la clave se retiró), la app olvida primero con qué lista se comparó cada resultado
+     y después **borra esas listas y su suelo anti-retroceso**. Luego instala la instantánea de la APK, si
+     verifica con las claves actuales. Si no puede olvidar o borrar, las listas siguen sin contar y lo
+     reintenta.
+   - **Si no se pueden leer** por un fallo del almacenamiento, no se borra nada, no cuentan y la actualización
+     falla como «almacenamiento». La app lo reintenta sin red, primero al minuto y cada vez más espaciado,
+     hasta una vez por hora.
+   - **Si lo ilegible es el puntero**, la app lo reconstruye con las listas del disco que verifiquen con las
+     claves actuales, sin bajar nunca del suelo anti-retroceso de estas.
+
+   **Resultados guardados.** Después de una retirada, los archivos y apps sin marca se comparan otra vez con
+   la primera lista válida. Los que estaban marcados, por malware conocido o por la lista de apps espía,
+   conservan la marca: solo la quita una lista que no sea más antigua que aquella con la que se marcaron. Esa
+   fecha nunca pasa del momento en que la app retira las listas, así que una fecha falsa en el futuro no deja
+   una marca para siempre. Si una app cambia, se analiza de nuevo.
+
+   Así, un `generated_at` en el futuro puesto por la clave robada no bloquea el manifiesto de la clave nueva,
+   y las listas firmadas con ella dejan de contar en cuanto el móvil arranca la versión que la revoca, sin
+   esperar a una descarga.
 8. La protección anti-retroceso limita el daño de listas viejas, pero no el de listas nuevas falsas;
    de ahí la urgencia del paso 4.
 
