@@ -3765,7 +3765,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   en la APK es la que va a las notas de la release. El SHA-256 de la APK firmada sale además como salida del job:
   `verify-signed`, `run-signed` y `publish` comparan con ese valor el archivo que reciben, no solo con la suma que viaja con él.
 - **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
-  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la
+  repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la de que cada
+  función nativa tiene su pareja en la biblioteca de cada arquitectura y `KorinException` conserva su nombre y su
+  constructor (`scripts/check_apk_jni.py`: R8 podría cambiarlos), la
   puerta de permisos y manifiesto de la CI (`scripts/check_apk_manifest.py` con `android/expected-permissions.txt`) y
   comprueba que las `.so` son byte a byte las de la APK sin firmar (`scripts/check_apk_engine.py --same-libs-as`).
   Comprueba también con `scripts/check_apk_contents.py`, el mismo guion que `android.yml`, que `NOTICE`, `LICENSE` y

@@ -420,6 +420,11 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] && [[ "$SIGNED" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one signed APK and its sum"; exit 1; }
           echo "$SIGNED  EgtKorin-$VERSION_NAME.apk" | sha256sum -c -
           sha256sum -c "EgtKorin-$VERSION_NAME.apk.sha256"
+      # R8 could change a name that one of them asks the other for, and only the phone would say it.
+      - name: the app and its native library find each other (signed APK)
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: python3 -I scripts/check_apk_jni.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
       - name: 16 KB alignment and ABIs (signed APK)
         run: |
           set -euo pipefail
@@ -602,6 +607,11 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] && [[ "$SIGNED" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one signed APK and its sum"; exit 1; }
           echo "$SIGNED  EgtKorin-$VERSION_NAME.apk" | sha256sum -c -
           sha256sum -c "EgtKorin-$VERSION_NAME.apk.sha256"
+      # R8 could change a name that one of them asks the other for, and only the phone would say it.
+      - name: the app and its native library find each other (signed APK)
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: python3 -I scripts/check_apk_jni.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
       - name: 16 KB alignment and ABIs (signed APK)
         run: |
           set -euo pipefail
