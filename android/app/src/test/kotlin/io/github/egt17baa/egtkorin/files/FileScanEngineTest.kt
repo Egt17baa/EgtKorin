@@ -19,15 +19,21 @@ import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +42,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 
 /**
@@ -80,7 +88,7 @@ class FileScanEngineTest {
     private var parseFailure: KorinException? = null
     private var engineAvailable = true
     private var hashJson: String? = null
-    private val largePriorities = mutableListOf<Int>()
+    private var matchPriority: Int? = null
     private val parsedCursors = mutableListOf<String>()
     private val askedPages = mutableListOf<Triple<String, Long, Long>>()
     private var nameFailure: KorinException? = null
@@ -136,15 +144,6 @@ class FileScanEngineTest {
                 return """{"hashes":$loaded,"sha256":"$hex","size":${bytes.size},"known":$known,"issue":null}"""
             }
 
-            override fun nativeHashLargeFd(
-                scan: Long,
-                fd: Int,
-                budgetMs: Long,
-            ): String {
-                largePriorities += Process.getThreadPriority(0)
-                return nativeHashFd(scan, fd, budgetMs)
-            }
-
             override fun nativeParsePage(
                 reply: ByteArray,
                 cursor: String,
@@ -179,6 +178,7 @@ class FileScanEngineTest {
             ): BooleanArray {
                 val hex = hashes.map { h -> h.joinToString("") { "%02x".format(it) } }
                 matched += hex
+                matchPriority = Process.getThreadPriority(0)
                 return BooleanArray(hex.size) { hex[it] in knownHashes }
             }
 
@@ -235,7 +235,7 @@ class FileScanEngineTest {
         file: File,
     ): ParcelFileDescriptor {
         opened += pfd
-        contentOf[pfd.fd] = file.readBytes()
+        contentOf[pfd.fd] = if (file.length() > MAX_READ) ByteArray(0) else file.readBytes()
         return pfd
     }
 
@@ -362,17 +362,20 @@ class FileScanEngineTest {
         assertNull("no list to ask: read as usual", kept(list = null))
     }
 
-    /** A file of over 4 GiB: the engine's own call, 10 minutes, read whole or no hash. */
+    /** A file of over 4 GiB: read whole or no hash, and matched with the list as any other. */
     @Test
-    fun the_hash_of_a_file_of_any_size_takes_ten_minutes_at_most() {
+    fun the_hash_of_a_file_of_any_size_is_of_all_its_bytes() {
         val f = file("huge.iso", "content".toByteArray())
         val e = engine()
         knownHashes += sha("content".toByteArray())
         val hash = runBlocking { e.open(FileSource.Path(f)).use { e.hashLarge(it) } }
         assertEquals(sha("content".toByteArray()), hash.sha256)
         assertTrue(hash.known && hash.nameRuleRan)
-        assertEquals(listOf(600_000L), hashBudgets)
-        assertEquals(listOf(Process.THREAD_PRIORITY_BACKGROUND), largePriorities)
+        assertEquals(f.length(), hash.size)
+        assertEquals(Process.THREAD_PRIORITY_BACKGROUND, matchPriority)
+        val unlisted = engine(hashes = null)
+        val none = runBlocking { unlisted.open(FileSource.Path(f)).use { unlisted.hashLarge(it) } }
+        assertEquals(hash.copy(hashesLoaded = false, known = false), none)
 
         identityOverride = { FileIdentity(1, 1, 99, 0) }
         val cut = engine()
@@ -380,6 +383,43 @@ class FileScanEngineTest {
         assertNull("another size than the one it was opened with", short.sha256)
         assertFalse(short.known)
         assertEquals("unreadable", short.hashIssue)
+    }
+
+    /** It may be many minutes of work: nobody has to wait for its end to leave it. */
+    @Test
+    fun the_hash_of_a_file_of_any_size_stops_when_it_is_cancelled() =
+        runBlocking {
+            val f = tmp.newFile("huge.iso")
+            RandomAccessFile(f, "rw").use { it.setLength(1L shl 40) }
+            val e = engine()
+            e.open(FileSource.Path(f)).use { file ->
+                val hashing = async(Dispatchers.Default) { e.hashLarge(file) }
+                delay(300)
+                assertTrue(hashing.isActive)
+                withTimeout(5_000) { hashing.cancelAndJoin() }
+                assertTrue(hashing.isCancelled)
+                assertTrue("the file is as it was", file.pfd.fileDescriptor.valid())
+            }
+        }
+
+    @Test
+    fun the_hash_of_a_file_of_any_size_has_its_time() {
+        val f = file("huge.iso", ByteArray(3 * 1024 * 1024) { it.toByte() })
+        FileInputStream(f).use { input ->
+            var parts = 0
+            var now = 0L
+
+            fun read(budgetMs: Long) = LargeHash.of(input.fd, budgetMs, { now++ * 1_000_000 }) { parts++ }
+            assertNull("no hash of a part", read(3))
+            assertEquals(3, parts)
+            val whole = checkNotNull(read(1_000))
+            assertEquals(sha(f.readBytes()) to f.length(), whole.sha256 to whole.size)
+            assertEquals("its offset is where it was", 0L, input.channel.position())
+        }
+        assertThrows(IOException::class.java) {
+            val dir = ParcelFileDescriptor.open(f.parentFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            dir.use { LargeHash.of(it.fileDescriptor, 1_000) {} }
+        }
     }
 
     /** One page: its cursor and budgets as they came, its reply checked with the same cursor, its entries matched. */
@@ -1064,6 +1104,7 @@ class FileScanEngineTest {
     private companion object {
         /** The engine's display-name bound, in UTF-16 units (engine lane, item 20). */
         const val NAME_BOUND = 4_096
+        const val MAX_READ = 16L * 1024 * 1024
         val OTHER = "ef".repeat(32)
     }
 }

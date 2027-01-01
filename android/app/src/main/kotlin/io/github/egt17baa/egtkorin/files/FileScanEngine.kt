@@ -26,6 +26,8 @@ import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -118,7 +120,10 @@ interface FileScanEngine {
         size: Long,
     ): FileHash? = null
 
-    /** [hash] of a file of any size, never `too_large`: at most 10 minutes, at low priority, and not stopped before. */
+    /**
+     * [hash] of a file of any size, never `too_large`: at most 10 minutes, at low priority. Cancelled, it stops at
+     * once.
+     */
     suspend fun hashLarge(file: OpenedFile): FileHash = hash(file)
 
     /**
@@ -273,20 +278,33 @@ class NativeFileScanEngine internal constructor(
 
     // --- Step 1: the hash ---
 
-    override suspend fun hash(file: OpenedFile): FileHash = hashed(file, ::hashFd)
+    override suspend fun hash(file: OpenedFile): FileHash =
+        hashed(file) { context -> HashJson.parse(native.nativeHashFd(context.handle, file.pfd.fd, HASH_BUDGET_MS)) }
 
-    private fun hashFd(
-        scan: Long,
-        fd: Int,
-    ): String = native.nativeHashFd(scan, fd, HASH_BUDGET_MS)
+    override suspend fun hashLarge(file: OpenedFile): FileHash {
+        val job = currentCoroutineContext()
+        return hashed(file) { context ->
+            val fd = file.pfd.fileDescriptor
+            atLowPriority {
+                val read = LargeHash.of(fd, LARGE_HASH_BUDGET_MS) { job.ensureActive() }
+                if (read == null) noHash(TIME_LIMIT, context.hashes) else ofLarge(context, read)
+            }
+        }
+    }
 
-    override suspend fun hashLarge(file: OpenedFile): FileHash =
-        hashed(file) { scan, fd -> atLowPriority { native.nativeHashLargeFd(scan, fd, LARGE_HASH_BUDGET_MS) } }
+    /** What the list says of a file [read] whole. */
+    private fun ofLarge(
+        context: ScanContext,
+        read: LargeHash.Read,
+    ): FileHash {
+        val found = context.hashes && native.nativeMatchHashes(context.handle, arrayOf(hexBytes(read.sha256))).single()
+        return FileHash(context.hashes, read.sha256, read.size, null, found, 0, nameRuleRan = false)
+    }
 
     /** Step 1, its hash by [read]. */
     private suspend fun hashed(
         file: OpenedFile,
-        read: (Long, Int) -> String,
+        read: (ScanContext) -> FileHash,
     ): FileHash =
         withContext(Dispatchers.IO) {
             val context = acquire()
@@ -333,11 +351,11 @@ class NativeFileScanEngine internal constructor(
     private fun hashWith(
         context: ScanContext,
         file: OpenedFile,
-        read: (Long, Int) -> String,
+        read: (ScanContext) -> FileHash,
     ): FileHash {
         val hash =
             try {
-                HashJson.parse(read(context.handle, file.pfd.fd))
+                read(context)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: KorinException) {
@@ -798,7 +816,7 @@ class NativeFileScanEngine internal constructor(
         /** `nativeHashFd`'s budget [N6]: 4 GiB on slow storage takes more than 60 s. */
         const val HASH_BUDGET_MS = 120_000L
 
-        /** `nativeHashLargeFd`'s budget, its longest. */
+        /** That of a file of any size. */
         const val LARGE_HASH_BUDGET_MS = 600_000L
 
         /** The isolated analysis's budget (the engine stops at 60 s itself; the client adds its margin). */

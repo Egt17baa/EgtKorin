@@ -3479,12 +3479,17 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     hashea enteros, los compara y les da un vistazo de 3 s como mucho. Un vídeo, una foto, un sonido, una fuente o un
     formato que nunca se abre acaba ahí. Lo demás espera (`large_waiting`, «Análisis parcial» con su propia frase) y
     retiene el módulo, contado aparte («Quedan … archivos grandes por revisar»). De más de 4 GiB no se hashea nada al
-    verlos (`large_not_compared`): el hash lo calcula el carril, en 10 minutos como mucho y tres comienzos.
+    verlos (`large_not_compared`): el hash lo calcula el carril, en 10 minutos como mucho y tres comienzos, uno por turno y antes que
+    las páginas. Lo lee la app por partes de 1 MiB (`LargeHash`) y no con `nativeHashLargeFd`, que no se puede cortar.
     - **Cuándo:** `files-large` (cada 15 min, cargando e inactivo) y `files-large-charging` (cada hora, solo cargando),
       que no hace nada mientras se haya visto el móvil inactivo y cargando en los últimos tres días (DataStore
       `file_large`; los días cuentan desde que hay un archivo esperando). Antes de cada página se mira que siga
-      enchufado, sin ahorro de batería y sin calor moderado (`THERMAL_STATUS_MODERATE`); si no se sabe, no se lee.
-    - **Cómo:** un archivo cada vez, primero el que ya va empezado, en páginas de unos 3 s. La página se pide sin
+      enchufado, sin ahorro de batería y sin calor moderado (`THERMAL_STATUS_MODERATE`); si no se sabe, no se lee. Se
+      sigue mirando cada segundo mientras se lee una página o un hash de más de 4 GiB: si deja de cumplirse, o si se
+      para el trabajo, la app lo corta ella misma (suelta el analizador, que termina) y el archivo espera su
+      siguiente turno, sin contar una muerte ni un comienzo. El tiempo leído de la página sí se apunta. Un archivo
+      nuevo que espera no corta nada.
+    - **Cómo:** un archivo cada vez, primero uno de más de 4 GiB sin hash y luego el que ya va empezado, en páginas de unos 3 s. La página se pide sin
       retener la cola y al acabar se suelta el analizador: un archivo nuevo o un QR espera como mucho una página. Una
       sola entrada enorme puede alargarla. Hallazgos, hashes de las entradas y cursor se guardan juntos, así que una
       muerte del proceso sigue donde iba; una versión nueva del analizador empieza de nuevo.
@@ -3499,8 +3504,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     - **Cómo acaba:** completo solo con la última página y sin ningún motivo en ninguna. Parcial con su motivo a los 15
       minutos por archivo (`time_limit`; el tiempo de una página se apunta antes de pedirla), con dos muertes del
       analizador en la misma página (`analyzer_died`, o `analyzer_killed` si las dos las causó Android), con una página que no contesta o contesta mal, o con un hash de
-      más de 4 GiB que no acaba (`too_large`). Un hash ya empezado no se puede cortar: al desenchufar puede seguir
-      hasta 10 minutos.
+      más de 4 GiB que no acaba (`too_large`; cortado tras ocupar él solo una tanda entera de 9 minutos, sí cuenta
+      como comienzo). Volver a hashearlo porque cambió su fecha también gasta de sus 15 minutos. Más de 10 000
+      entradas o 1000 hallazgos entre todas las páginas (o 256 KiB de rutas de hallazgos) lo acaban, parcial, con el
+      motivo de ese límite.
   - **Manual:** `files-full` (`graph.scanFilesNow()`, `KEEP`; `graph.cancelFullFileScan()`), modo `MANUAL`, con
     `setForeground` (`specialUse`, el `SystemForegroundService` de WorkManager, cuyo subtipo pasa a «On-device scan of
     installed apps and stored files against a known-malware hash list»): id `0x230000`, canal `file_full_scan`

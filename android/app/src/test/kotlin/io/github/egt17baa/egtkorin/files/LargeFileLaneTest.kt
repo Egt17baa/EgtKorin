@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -130,7 +131,7 @@ class LargeFileLaneTest {
         var hashTakesMs = 0L
 
         /** Runs while a file of over 4 GiB is hashed. */
-        var hashing: () -> Unit = {}
+        var hashing: suspend () -> Unit = {}
 
         /** The hashes in the stalkerware list. */
         val listed = mutableSetOf<String>()
@@ -319,6 +320,7 @@ class LargeFileLaneTest {
             analyzerVersion = { version },
             clock = { now },
             elapsedMs = { elapsed },
+            watchMs = 1,
         )
 
     private fun turn() = runBlocking { lane().run() }
@@ -668,7 +670,99 @@ class LargeFileLaneTest {
             nameRuleRan = true,
         )
 
+    /** Unplugged, hot or saving battery: a page that would run on is left at once, and is no death. */
+    @Test
+    fun a_page_is_left_when_the_phone_cannot_go_on() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        only(1)
+        turn()
+        allows = { true }
+        engine.during = {
+            elapsed += 2_500
+            allows = { false }
+            awaitCancellation()
+        }
+        turn()
+        assertEquals(listOf("", "1"), cursors("a.zip"))
+        val at = place(f)!!
+        assertEquals(Triple("1", 0, false), Triple(at.cursor, at.deaths, at.killed))
+        assertEquals("its time was taken", 3_500L, at.spentMs)
+        assertEquals(listOf("large_waiting"), row(f)!!.issues)
+        engine.during = {}
+        allows = { true }
+        turn()
+        assertEquals(listOf("", "1", "1"), cursors("a.zip"))
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+    }
+
     // --- Over 4 GiB ---
+
+    /** The same of a hash, which is not one of its starts, however many times. */
+    @Test
+    fun over_4_gib_a_hash_is_left_when_the_phone_cannot_go_on() =
+        runBlocking {
+            val f = large("v.iso", FOUR_GIB)
+            engine.looks["v.iso"] = look("structure_too_large")
+            val before = place(f)
+            repeat(4) {
+                allows = { true }
+                engine.hashing = {
+                    assertEquals("counted while it is read", 1, place(f)?.deaths)
+                    allows = { false }
+                    awaitCancellation()
+                }
+                turn()
+                assertEquals(before, place(f))
+            }
+            // Android stops the turn, or the person does.
+            allows = { true }
+            val begun = CompletableDeferred<Unit>()
+            engine.hashing = {
+                begun.complete(Unit)
+                awaitCancellation()
+            }
+            val disk =
+                object : FileRows by rows {
+                    override suspend fun setProgress(
+                        was: LargeFileProgressEntity,
+                        now: LargeFileProgressEntity,
+                    ): Boolean {
+                        // A write that waits for its turn, as the database's.
+                        yield()
+                        return rows.setProgress(was, now)
+                    }
+                }
+            val run = launch { lane(disk).run() }
+            begun.await()
+            run.cancelAndJoin()
+            assertEquals(before, place(f))
+            assertEquals(listOf("large_not_compared"), row(f)!!.issues)
+
+            engine.hashing = {}
+            turn()
+            assertEquals(6, engine.largeHashes.size)
+            assertNotNull(row(f)!!.sha256)
+        }
+
+    /** One that fills the turn that Android gives and is cut each time has an end too. */
+    @Test
+    fun over_4_gib_a_hash_that_no_turn_is_enough_for_ends() {
+        val f = large("v.iso", FOUR_GIB)
+        engine.hashing = {
+            elapsed += 9 * 60_000L
+            allows = { false }
+            awaitCancellation()
+        }
+        repeat(3) {
+            assertTrue(FileLimits.waits(row(f)!!))
+            allows = { true }
+            turn()
+        }
+        allows = { true }
+        turn()
+        assertEquals(3, engine.largeHashes.size)
+        assertEquals(listOf("too_large") to FileStatus.PARTIAL, row(f)!!.issues to row(f)!!.status)
+    }
 
     @Test
     fun over_4_gib_the_lane_reads_the_hash() {
@@ -872,7 +966,7 @@ class LargeFileLaneTest {
         assertEquals(3, row(f)!!.entries)
     }
 
-    /** Each time its date changes it is hashed again, and that is time of this file too: it ends, and never complete. */
+    /** Each time its date changes it is hashed again, which is time of this file too: it ends, and never complete. */
     @Test
     fun a_file_whose_date_never_stays_ends() {
         val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))

@@ -315,7 +315,8 @@ class FileCorpusHostTest {
 
 /**
  * A [ParcelFileDescriptor] over a real descriptor of this JVM: the unit tests' `android.jar` has no working one, so the
- * object is made without running a constructor and only [getFd] and [close] are used (by the engine and the test).
+ * object is made without running a constructor and only [getFd], [getFileDescriptor] and [close] are used (by the
+ * engine and the test).
  */
 private class HostPfd private constructor(
     wrapped: ParcelFileDescriptor?,
@@ -325,6 +326,8 @@ private class HostPfd private constructor(
     private var raw = -1
 
     override fun getFd(): Int = raw
+
+    override fun getFileDescriptor(): FileDescriptor = stream.fd
 
     override fun close() = stream.close()
 

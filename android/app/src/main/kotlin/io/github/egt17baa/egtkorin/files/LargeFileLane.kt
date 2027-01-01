@@ -12,8 +12,13 @@ import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,6 +31,8 @@ import java.io.IOException
  * - **Never in the way.** A page lasts about 3 s and is asked for with no lock of [queue] held; what it says is written
  *   in the queue's turn ([FileScanQueue.largeTurn]), after whatever waits for it, and then the analyzer is let go. So a
  *   new file, or a QR, waits for one page at most; one huge entry may make that page longer.
+ * - **Nor against the phone.** [mayRun] is asked while a page or a hash is read too: unplugged, hot or saving battery,
+ *   it is left at once, and the file waits for its next turn. It is not a death, nor a start of its hash.
  * - **Nothing is lost.** Each page's findings, entry hashes and the next cursor are stored together. The time of a page
  *   is counted before it is asked for, so a phone that is switched off half way has counted it too.
  * - **Of one file.** Before and after each page, the file is the one its row was made from (device, number, size and
@@ -48,6 +55,8 @@ class LargeFileLane(
     private val clock: () -> Long,
     /** A clock that only goes forward. */
     private val elapsedMs: () -> Long,
+    /** How often [mayRun] is asked while something is read. */
+    private val watchMs: Long = WATCH_MS,
 ) {
     private val one = Mutex()
 
@@ -131,18 +140,26 @@ class LargeFileLane(
         }
 
     /**
-     * The hash of a file of over 4 GiB, which once begun runs to its end (10 minutes at most, as a whole run, so it
-     * is the first thing in one): each start is counted first. Then the queue goes on with it as with any other file.
+     * The hash of a file of over 4 GiB (10 minutes at most, as a whole run, so it is the first thing in one): each
+     * start is counted first, in case nobody is left to say how it ended. Then the queue goes on with it as with any
+     * other file. Left before its end ([whileAllowed]), that start does not count, unless it had a whole run for
+     * itself.
      */
+    @Suppress("ReturnCount") // One exit per way it does not reach its end.
     private suspend fun hash(
         file: OpenedFile,
         row: FileScanResultEntity,
         place: LargeFileProgressEntity,
-    ): Step =
-        withContext(NonCancellable) {
-            val begun = place.copy(deaths = place.deaths + 1)
-            if (!rows.setProgress(place, begun)) return@withContext Step.PASS
-            val hash = engine.hashLarge(file)
+    ): Step {
+        val begun = place.copy(deaths = place.deaths + 1)
+        if (!rows.setProgress(place, begun)) return Step.PASS
+        val start = elapsedMs()
+
+        suspend fun left() {
+            if (elapsedMs() - start < RUN_MS) rows.setProgress(begun, place)
+        }
+        val hash = whileAllowed(::left) { engine.hashLarge(file) } ?: return Step.STOP
+        return withContext(NonCancellable) {
             when {
                 hash.sha256 != null && !FileIdentities.steady(file.identity, engine.identity(file)) -> {
                     changed(row, begun, sure = true)
@@ -172,6 +189,36 @@ class LargeFileLane(
                 }
             }
         }
+    }
+
+    /**
+     * What [work] gives, which is left at once when [mayRun] says no or this run is cancelled: null, or the
+     * cancellation, once [left] is done.
+     */
+    private suspend fun <T : Any> whileAllowed(
+        left: suspend () -> Unit,
+        work: suspend () -> T,
+    ): T? =
+        try {
+            coroutineScope {
+                val reading = async { work() }
+                val watch =
+                    launch {
+                        do delay(watchMs) while (mayRun())
+                        reading.cancel()
+                    }
+                try {
+                    reading.await()
+                } finally {
+                    watch.cancel()
+                }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { left() }
+            if (!currentCoroutineContext().isActive) throw e
+            // Only the reading, and not this run.
+            null
+        }
 
     @Suppress("ReturnCount") // One exit per way a page ends.
     private suspend fun page(
@@ -188,12 +235,9 @@ class LargeFileLane(
 
         fun spent() = place.copy(spentMs = place.spentMs + (elapsedMs() - start).coerceIn(0, left))
         val page =
-            try {
+            whileAllowed({ rows.setProgress(begun, spent()) }) {
                 engine.page(file, hashOf(row), place.cursor, LargeFileRules.PAGE_MS, left)
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) { rows.setProgress(begun, spent()) }
-                throw e
-            }
+            } ?: return Step.STOP
         val now = spent()
         if (!rows.setProgress(begun, now)) return Step.PASS
         return when (val failure = page.scan.analyzerFailure) {
@@ -350,6 +394,7 @@ class LargeFileLane(
     private companion object {
         /** Android stops a work after 10 minutes. */
         const val RUN_MS = 9 * 60_000L
+        const val WATCH_MS = 1_000L
         const val ANALYZER_DIED = "analyzer_died"
         const val ANALYZER_TIMEOUT = "analyzer_timeout"
         const val INVALID_REPLY = "invalid_reply"

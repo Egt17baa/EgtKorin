@@ -3657,7 +3657,8 @@ of range`; `unknown scan handle`.
 
 `nativeHashLargeFd(scan, fd, budgetMs)` es `nativeHashFd` para un archivo de **más de 4 GiB**: el mismo
 resultado y los mismos errores, sin límite de tamaño (nunca da `too_large`) y con un plazo de como mucho
-**10 minutos**.
+**10 minutos**. Empezada, no se puede cortar: la app calcula ese hash ella misma, por partes (`LargeHash`), y lo
+compara con `nativeMatchHashes`.
 
 `nativeAnalyzeFilePage(scan, fd, cursor, pageMs, budgetMs)` es una **página** del análisis de un archivo
 grande (ver «Páginas de un archivo grande»), en el proceso aislado, con el descriptor prestado y solo de un
