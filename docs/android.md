@@ -3496,7 +3496,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     - **El mismo archivo:** antes y después de cada página (y de calcular el hash de uno de más de 4 GiB) se comparan
       dispositivo, número, tamaño y fechas con los de su fila. Si algo cambia se vuelve a hashear: con los mismos bytes
       sigue en su página; con otros, o si lo dice el motor, empieza de nuevo una vez y la segunda acaba parcial
-      (`changed`). Lo que dijo una página de un archivo que cambió no cuenta.
+      (`changed`). Lo que dijo una página de un archivo que cambió no cuenta. Fuera de un volumen emulado (una tarjeta),
+      donde esas fechas no bastan, el archivo se hashea entero otra vez antes de darlo por completo; si ese hash no sale,
+      queda parcial con su motivo.
     - **Lista nueva:** lo ya leído (los hashes guardados, aunque la fila sea parcial) se compara sin abrir el archivo;
       si uno está en la lista, el archivo se abre, se comprueba que tiene los mismos bytes y se mueve. Si solo faltaba
       tener una lista, ese motivo se quita sin abrirlo. Con la lista de apps espía, una coincidencia en lo leído vale y

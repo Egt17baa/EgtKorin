@@ -7,9 +7,12 @@ import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.safeLog
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -21,8 +24,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 
 /**
  * Reads inside the files over 256 MiB that wait for it ([FileLimits.waits]), in pages, while [mayRun] says that the
@@ -55,6 +56,8 @@ class LargeFileLane(
     private val clock: () -> Long,
     /** A clock that only goes forward. */
     private val elapsedMs: () -> Long,
+    /** Whether a path is on a volume whose dates can be believed, as in [FileScanQueue]. */
+    private val emulated: (String) -> Boolean,
     /** How often [mayRun] is asked while something is read. */
     private val watchMs: Long = WATCH_MS,
 ) {
@@ -244,7 +247,7 @@ class LargeFileLane(
             null -> {
                 when {
                     page.changed -> changed(row, now, sure = true)
-                    isOf(row, engine.identity(file)) -> joined(file, now, page, listAt)
+                    isOf(row, engine.identity(file)) -> read(file, row, now, page, listAt)
                     else -> changed(row, now, sure = false)
                 }
             }
@@ -261,6 +264,46 @@ class LargeFileLane(
                 Step.STOP
             }
         }
+    }
+
+    /**
+     * [page] joins what was read of its file. Off an emulated volume the same dates may be of other bytes, so there the
+     * page that would make it complete is believed only if the whole file still has the hash of its [row].
+     */
+    @Suppress("ReturnCount") // One exit per way the hash does not come.
+    private suspend fun read(
+        file: OpenedFile,
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+        page: FilePage,
+        listAt: Long?,
+    ): Step {
+        if (emulated(place.path) || !completes(row, place, page)) return joined(file, place, page, listAt)
+        val start = elapsedMs()
+
+        fun spent() = place.copy(spentMs = place.spentMs + (elapsedMs() - start).coerceAtLeast(0))
+        val hash = whileAllowed({ rows.setProgress(place, spent()) }) { engine.hashLarge(file) } ?: return Step.STOP
+        val now = spent()
+        if (!rows.setProgress(place, now)) return Step.PASS
+        return when (hash.sha256) {
+            null -> joined(file, now, page.with(checkNotNull(hash.hashIssue)), listAt)
+            row.sha256 -> joined(file, now, page, listAt)
+            else -> changed(row, now, sure = true)
+        }
+    }
+
+    private fun completes(
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+        page: FilePage,
+    ): Boolean {
+        val end = LargeFileRules.joined(row, page.scan, page.next, place.cursor.isEmpty(), listAt = null)
+        return end.status == FileStatus.COMPLETE && end.verdict != FileVerdict.KNOWN_MALWARE
+    }
+
+    private fun FilePage.with(issue: String): FilePage {
+        val said = scan.analysis?.let { it.copy(issues = it.issues + issue) }
+        return copy(scan = scan.copy(analysis = said))
     }
 
     /** Whether [now] names the file that [row] was made from. Anything not known: no. */

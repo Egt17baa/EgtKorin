@@ -67,6 +67,9 @@ class LargeFileLaneTest {
     private var now = NOW
     private var elapsed = 0L
 
+    /** Whether the files are in a volume whose dates and numbers can be believed. */
+    private var emulated = true
+
     /** What the phone allows, asked before each step. */
     private var allows: () -> Boolean = { true }
     private val alerted = mutableListOf<String>()
@@ -300,7 +303,7 @@ class LargeFileLaneTest {
             hashesListAt = { listAt },
             analyzerVersion = { version },
             clock = { now },
-            emulated = { true },
+            emulated = { emulated },
             wallMs = { System.currentTimeMillis() + HOUR_MS },
             roots = { listOf(shared) },
             stamp = ::identityOf,
@@ -320,6 +323,7 @@ class LargeFileLaneTest {
             analyzerVersion = { version },
             clock = { now },
             elapsedMs = { elapsed },
+            emulated = { emulated },
             watchMs = 1,
         )
 
@@ -983,6 +987,66 @@ class LargeFileLaneTest {
         assertEquals("three times of five minutes", 4, engine.hashes.size)
         assertEquals(listOf(""), cursors("a.zip"))
         assertNull(place(f))
+    }
+
+    /** In a memory card two contents may have the same dates: it is complete only if it still has the bytes it had. */
+    @Test
+    fun in_a_card_a_file_is_hashed_again_before_it_is_complete() {
+        emulated = false
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        turn()
+        assertEquals("once, at its end", listOf("a.zip"), engine.largeHashes)
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+
+        val cut = zip("b.zip", "" to Said(1..1, issues = listOf("total")))
+        turn()
+        assertEquals("not for one that is not", listOf("a.zip"), engine.largeHashes)
+        assertEquals(listOf("total"), row(cut)!!.issues)
+
+        // Other bytes, the same size and the same dates, before the last page.
+        fun swap(
+            file: File,
+            text: String,
+        ) {
+            val at = file.lastModified()
+            file.writeText(text)
+            file.setLastModified(at)
+        }
+        val g = zip("c.zip", "" to Said(3..3, next = "1"), "1" to Said(4..4))
+        engine.during = { if (it.cursor == "1") swap(g, "CONTENT of c.zip") }
+        only(2)
+        turn()
+        assertEquals("begun again", 1 to "", place(g)?.let { it.restarts to it.cursor })
+        assertEquals(listOf("large_waiting"), row(g)!!.issues)
+        assertEquals(sha("CONTENT of c.zip".toByteArray()), row(g)!!.sha256)
+        engine.during = { if (it.cursor == "1") swap(g, "cONTENT of c.zip") }
+        allows = { true }
+        turn()
+        assertEquals(listOf("changed") to FileStatus.PARTIAL, row(g)!!.issues to row(g)!!.status)
+        assertEquals(listOf("", "1", "", "1"), cursors("c.zip"))
+    }
+
+    /** It cannot be hashed again: what was read stays, and it is not complete. */
+    @Test
+    fun in_a_card_a_file_that_cannot_be_hashed_again_is_not_complete() {
+        emulated = false
+        for (issue in listOf("unreadable", "time_limit", "engine_unavailable")) {
+            val f = zip("$issue.zip", "" to Said(1..2))
+            engine.largeIssue["$issue.zip"] = issue
+            turn()
+            assertEquals(listOf(issue) to FileStatus.PARTIAL, row(f)!!.issues to row(f)!!.status)
+            assertEquals(FileVerdict.NO_MATCH to 2, row(f)!!.verdict to row(f)!!.entries)
+            assertNull(place(f))
+        }
+        // The phone cannot go on meanwhile: the last page is for the next turn.
+        val f = zip("a.zip", "" to Said(1..2))
+        engine.hashing = {
+            allows = { false }
+            awaitCancellation()
+        }
+        turn()
+        assertEquals(listOf("large_waiting"), row(f)!!.issues)
+        assertEquals("" to 0, place(f)?.let { it.cursor to it.deaths })
     }
 
     @Test

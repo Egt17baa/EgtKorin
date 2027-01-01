@@ -791,6 +791,7 @@ class AppGraph(
                     analyzerVersion = ::analyzerVersionOrNull,
                     clock = fileClock,
                     elapsedMs = SystemClock::elapsedRealtime,
+                    emulated = ::onEmulatedVolume,
                 ),
             windows =
                 DataStoreIdleWindows(
