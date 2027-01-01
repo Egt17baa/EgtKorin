@@ -628,7 +628,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    (§3(a)(1)(B) y (C) CC BY 4.0, verificados el 2026-12-11); la URL de la fuente solo se conserva si Echap no pide
    retirarla también (§3(a)(1)(A)(v)), y la petición se registra en la ficha. Con la retirada cambian las pruebas literales `test_notice_attributions`,
    `test_notice_and_readme_name_echap_only_if_it_is_a_source` y `AppStringsTest`; la CI no depende del nombre
-   (identifica a Echap por el prefijo de su URL de descarga).
+   (identifica a Echap por el repositorio de su URL de descarga).
 4. **Procedencia no auditable al 100 %.** ShadowWhisperer y Anudeep declaran que sus listas son
    propias; no es verificable línea a línea. El riesgo es bajo (datos fácticos sueltos no son
    obras) y se mitiga con la revisión periódica y con el canal de reclamación.
