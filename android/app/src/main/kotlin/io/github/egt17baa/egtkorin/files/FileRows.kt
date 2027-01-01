@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.data.FileEntryHashesDao
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 
 /**
  * Where the file scan queue writes a file's row and, for a container, the entry hashes of the analysis it holds
@@ -14,11 +15,13 @@ interface FileRows {
     /**
      * Writes [row] and, in the same transaction, [entries] (the hex SHA-256 of every entry its analysis reported), kept
      * only when [row] says the list is complete (`EntryHashes.storable`); null keeps none. Any list stored for the path
-     * before goes either way: a row never carries the list of another analysis.
+     * before goes either way: a row never carries the list of another analysis. [progress]: where a large file that
+     * waits for more pages is; without it the file waits for none.
      */
     suspend fun write(
         row: FileScanResultEntity,
         entries: Collection<String>?,
+        progress: LargeFileProgressEntity? = null,
     )
 
     /** The entry hashes stored for [path] while its row has [sha256]; null: none (the file must be read). */
@@ -27,6 +30,15 @@ interface FileRows {
         sha256: String,
     ): List<ByteArray>?
 
+    /** Where the large file [path] is; null: it waits for no page. */
+    suspend fun progressOf(path: String): LargeFileProgressEntity? = null
+
+    /** Writes only where a large file is; false: its row is gone. */
+    suspend fun setProgress(progress: LargeFileProgressEntity): Boolean = false
+
+    /** The large files that wait for a page, the ones already begun first. */
+    suspend fun halfRead(): List<String> = emptyList()
+
     companion object {
         /** The rows and the entry hashes in Room ([FileEntryHashesDao.writeRow], one transaction). */
         fun of(entryHashes: FileEntryHashesDao): FileRows =
@@ -34,9 +46,16 @@ interface FileRows {
                 override suspend fun write(
                     row: FileScanResultEntity,
                     entries: Collection<String>?,
+                    progress: LargeFileProgressEntity?,
                 ) {
-                    entryHashes.writeRow(row, entries)
+                    entryHashes.writeRow(row, entries, progress)
                 }
+
+                override suspend fun progressOf(path: String) = entryHashes.progressOf(path)
+
+                override suspend fun setProgress(progress: LargeFileProgressEntity) = entryHashes.setProgress(progress)
+
+                override suspend fun halfRead() = entryHashes.halfRead()
 
                 override suspend fun entriesOf(
                     path: String,
@@ -50,6 +69,7 @@ interface FileRows {
                 override suspend fun write(
                     row: FileScanResultEntity,
                     entries: Collection<String>?,
+                    progress: LargeFileProgressEntity?,
                 ) = results.upsert(row)
 
                 override suspend fun entriesOf(

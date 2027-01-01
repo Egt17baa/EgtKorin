@@ -14,7 +14,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 to 8) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 9) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -65,6 +65,7 @@ internal object OldDatabases {
             if (version >= 6) createVersion6Changes(it)
             if (version >= 7) createVersion7Columns(it)
             if (version >= 8) createVersion8Indices(it)
+            if (version >= 9) it.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `trackersVersion` INTEGER")
             it.version = version
         }
     }

@@ -270,10 +270,63 @@ class FileEntryHashesDaoTest {
             assertEquals(sha, db.fileScans().get(path)?.sha256)
         }
 
+    private fun large(
+        status: FileStatus = FileStatus.PARTIAL,
+        issues: List<String> = listOf("time_limit"),
+    ) = fileRow(path).copy(size = EntryHashes.LARGE_FILE_BYTES + 1, status = status, issues = issues)
+
+    /** A file read in pages keeps what it read: up to 10 000 hashes, of a partial file too, with where it is. */
+    @Test
+    fun `a_large_file_keeps_its_hashes_while_it_is_partial - and where it was`() =
+        runBlocking {
+            val dao = db.fileEntryHashes()
+            val progress = LargeFileProgressEntity(path, 5, "9:z", 4, 12_000, 0, false, 1)
+            val all = (1..EntryHashes.MAX_LARGE_HASHES).map(::hex)
+
+            assertTrue(dao.writeRow(large(), all, progress))
+
+            assertEquals(10_000, dao.hashesOf(path, sha)?.size)
+            assertTrue("320 KB at most", dao.usage().bytes <= 320_000)
+            assertEquals(progress, dao.progressOf(path))
+            assertEquals(listOf(path), dao.halfRead())
+            assertFalse("one more than the limit", dao.writeRow(large(), all + hex(0), progress))
+
+            // Written again with nothing: the hashes and the place go, as with any other row.
+            assertFalse(dao.writeRow(large(), null, null))
+            assertNull(dao.hashesOf(path, sha))
+            assertNull(dao.progressOf(path))
+
+            for (status in listOf(FileStatus.FAILED, FileStatus.HASHED)) {
+                assertFalse(status.name, dao.writeRow(large(status), listOf(hex(1)), null))
+            }
+            val ordinary = large().copy(size = EntryHashes.LARGE_FILE_BYTES)
+            assertFalse("an ordinary partial file", dao.writeRow(ordinary, listOf(hex(1)), null))
+            val complete = ordinary.copy(status = FileStatus.COMPLETE, issues = emptyList())
+            assertFalse("an ordinary file's own limit", dao.writeRow(complete, all, null))
+        }
+
+    /** Before a page is asked for, only its place is written: the row and the hashes stay. */
+    @Test
+    fun `the_place_is_written_alone - never for a file with no row`() =
+        runBlocking {
+            val dao = db.fileEntryHashes()
+            val begun = LargeFileProgressEntity(path, 5, "", 0, 0, 0, false, 0)
+            assertFalse(dao.setProgress(begun))
+            assertTrue(dao.writeRow(large(), listOf(hex(1)), begun))
+            assertTrue(dao.setProgress(begun.copy(spentMs = 60_000)))
+            assertEquals(60_000L, dao.progressOf(path)?.spentMs)
+            assertEquals(1, dao.hashesOf(path, sha)?.size)
+            assertEquals(large(), db.fileScans().get(path))
+
+            // The one that was begun goes first.
+            dao.writeRow(large().copy(path = "/a"), null, begun.copy(path = "/a"))
+            assertEquals(listOf(path, "/a"), dao.halfRead())
+        }
+
     @Test
     fun `unpack_refuses_a_corrupt_cell - a length that is not whole hashes or over the cap`() {
         assertNull(EntryHashes.unpack(ByteArray(31)))
-        assertNull(EntryHashes.unpack(ByteArray((EntryHashes.MAX_HASHES + 1) * EntryHashes.HASH_BYTES)))
+        assertNull(EntryHashes.unpack(ByteArray((EntryHashes.MAX_LARGE_HASHES + 1) * EntryHashes.HASH_BYTES)))
         assertEquals(2, EntryHashes.unpack(ByteArray(64))?.size)
     }
 }

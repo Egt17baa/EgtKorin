@@ -2805,6 +2805,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     No cambia ninguna fila ni ninguna columna.
   - **Esquema 9:** `MIGRATION_8_9` añade a `app_scan_results` la versión del analizador que dio los rastreadores
     (`trackersVersion`); ninguna fila la conoce, así que cada app completa se mira otra vez una vez.
+  - **Esquema 10:** `MIGRATION_9_10` añade la tabla `large_file_progress`, vacía: por dónde va cada archivo grande que
+    se lee por páginas (cursor, páginas, tiempo gastado y veces que la página siguiente no terminó). Se va con la fila
+    de su archivo. Un archivo de más de 256 MiB guarda los hash de lo que lleva leído aunque su fila sea parcial, hasta
+    10 000 (320 KB); los demás, hasta 3 000 y solo con la lista entera, como antes.
 - **Una fila con un veredicto que no se leyó** (spec §5.6, §5.12; revisión T4-M3): un veredicto guardado desconocido
   se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
   estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a

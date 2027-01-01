@@ -17,7 +17,8 @@ import androidx.room.PrimaryKey
  *   (`FileScanDao.upsert` replaces the row), so a list never outlives the analysis that produced it. An update of
  *   the row in place (`setHashesListAt`, `setAlerted`) keeps it.
  * - Stored only for a complete list ([FileEntryHashesDao.storeComplete]) and at most [EntryHashes.MAX_HASHES] hashes
- *   (about 94 KB).
+ *   (about 94 KB). A file read in pages keeps the ones it has read, its row being partial or not, at most
+ *   [EntryHashes.MAX_LARGE_HASHES] (320 KB).
  *
  * [hashes]: the distinct entry hashes, 32 bytes each, sorted (unsigned bytes) and concatenated; [entryCount] how many.
  */
@@ -114,6 +115,7 @@ object FileLimits {
 }
 
 /** The packed form of [FileEntryHashesEntity.hashes]. */
+@Suppress("TooManyFunctions") // What may be stored, and its packed form.
 object EntryHashes {
     /** Bytes of one SHA-256. */
     const val HASH_BYTES = 32
@@ -125,18 +127,27 @@ object EntryHashes {
      */
     const val MAX_HASHES = 3_000
 
+    /** The most hashes of a file over [LARGE_FILE_BYTES]: every entry that the analyzer reads of one, 320 000 bytes. */
+    const val MAX_LARGE_HASHES = 10_000
+
+    /** A file over this size (256 MiB) is read in pages. */
+    const val LARGE_FILE_BYTES = 256L * 1024 * 1024
+
     private const val HEX_CHARS = HASH_BYTES * 2
     private const val HEX_RADIX = 16
     private const val NIBBLE_BITS = 4
 
     /**
      * [hexHashes] (64 hex digits each, either case) as the packed, sorted, distinct bytes; null if one is not a
-     * SHA-256 in hex or there are more than [MAX_HASHES] distinct ones.
+     * SHA-256 in hex or there are more than [most] distinct ones.
      */
-    fun pack(hexHashes: Collection<String>): ByteArray? {
+    fun pack(
+        hexHashes: Collection<String>,
+        most: Int = MAX_HASHES,
+    ): ByteArray? {
         if (!hexHashes.all(::isHash)) return null
         val distinct = hexHashes.map(::decode).sortedWith(::compareUnsigned).distinctBy { it.asList() }
-        return if (distinct.size > MAX_HASHES) {
+        return if (distinct.size > most) {
             null
         } else {
             ByteArray(distinct.size * HASH_BYTES).also { out ->
@@ -145,13 +156,28 @@ object EntryHashes {
         }
     }
 
+    /** The most entry hashes that [row] may keep. */
+    fun most(row: FileScanResultEntity): Int = if (isLarge(row)) MAX_LARGE_HASHES else MAX_HASHES
+
+    /** Whether the file of [row] is one of those read in pages. */
+    fun isLarge(row: FileScanResultEntity): Boolean = row.size > LARGE_FILE_BYTES
+
     /**
-     * Whether [row]'s analysis reported **every** entry, so its entry hashes may be stored (route S): a hash, and
+     * Whether [row] may keep entry hashes: all of them ([whole]), or, of a file read in pages, the ones it has read so
+     * far. Those can only say that one of them is in a list, never that the file has nothing else: its row stays
+     * partial.
+     */
+    fun storable(row: FileScanResultEntity): Boolean =
+        whole(row) ||
+            (isLarge(row) && row.sha256 != null && row.status in setOf(FileStatus.COMPLETE, FileStatus.PARTIAL))
+
+    /**
+     * Whether [row]'s analysis reported **every** entry, so its entry hashes say all of it (route S): a hash, and
      * either [FileStatus.COMPLETE] with no issue, or [FileStatus.PARTIAL] with a format never opened
      * alone ([FileLimits.comparedWhole]: an entry of a format only hashed is still hashed and listed). Anything else
      * (a cut walk, `result_limit`, a time or size limit, no list to match, a read of 0 bytes, an unknown code) is not.
      */
-    fun storable(row: FileScanResultEntity): Boolean =
+    fun whole(row: FileScanResultEntity): Boolean =
         row.sha256 != null &&
             when (row.status) {
                 FileStatus.COMPLETE -> row.issues.isEmpty()
@@ -164,9 +190,9 @@ object EntryHashes {
 
     private const val BYTE_MASK = 0xFF
 
-    /** [packed] as its hashes, in order; null if it is not whole hashes or holds more than [MAX_HASHES]. */
+    /** [packed] as its hashes, in order; null if it is not whole hashes or holds more than [MAX_LARGE_HASHES]. */
     fun unpack(packed: ByteArray): List<ByteArray>? {
-        if (packed.size % HASH_BYTES != 0 || packed.size / HASH_BYTES > MAX_HASHES) return null
+        if (packed.size % HASH_BYTES != 0 || packed.size / HASH_BYTES > MAX_LARGE_HASHES) return null
         return List(packed.size / HASH_BYTES) { i -> packed.copyOfRange(i * HASH_BYTES, (i + 1) * HASH_BYTES) }
     }
 

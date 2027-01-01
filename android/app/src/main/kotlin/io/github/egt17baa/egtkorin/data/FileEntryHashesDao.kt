@@ -9,17 +9,19 @@ import androidx.room.Query
 import androidx.room.Transaction
 
 /**
- * The entry hashes of the containers (version 6, route S; see [FileEntryHashesEntity]). An abstract
+ * The entry hashes of the containers (version 6, route S; see [FileEntryHashesEntity]) and where each large file is
+ * ([LargeFileProgressEntity]). An abstract
  * class so the checked [storeComplete] and [hashesOf] are final and the raw queries stay protected.
  */
+@Suppress("TooManyFunctions") // The checked writes and reads, and the raw queries behind them.
 @Dao
 abstract class FileEntryHashesDao {
     /**
      * Stores the entry hashes of the container at [path] whose content hashes to [sha256]. Call it only with the
-     * **complete** list: the analysis reported every entry (no `result_limit`, no cut walk). Stored only while the
-     * result row of [path] exists with that [sha256] and says its list is complete ([EntryHashes.storable]: complete,
-     * or a declared limit alone), and only if every hash is a SHA-256
-     * in hex and there are at most [EntryHashes.MAX_HASHES] distinct ones; an empty list is a container with no entry.
+     * **complete** list: the analysis reported every entry (no `result_limit`, no cut walk), or, for a file read in
+     * pages, every one it has read. Stored only while the result row of [path] exists with that [sha256] and may keep
+     * them ([EntryHashes.storable]), and only if every hash is a SHA-256
+     * in hex and there are at most [EntryHashes.most] distinct ones; an empty list is a container with no entry.
      * True if stored. A refusal also deletes any list stored for [path] before, so an old list never stands in for
      * this one.
      */
@@ -29,8 +31,9 @@ abstract class FileEntryHashesDao {
         sha256: String,
         entryHashes: Collection<String>,
     ): Boolean {
-        val packed = EntryHashes.pack(entryHashes)
-        if (packed == null || rowOf(path, sha256)?.let(EntryHashes::storable) != true) {
+        val row = rowOf(path, sha256)?.takeIf(EntryHashes::storable)
+        val packed = row?.let { EntryHashes.pack(entryHashes, EntryHashes.most(it)) }
+        if (packed == null) {
             delete(path)
             return false
         }
@@ -41,14 +44,17 @@ abstract class FileEntryHashesDao {
     /**
      * Writes [row] (replacing the path's row, which drops any list stored for it) and, in the same transaction, stores
      * [entryHashes] for it as [storeComplete] does; null stores none. The only way the file scan queue writes a row
-     * (lane D step 0, concern 1): a row is never left with a list of another analysis. True if a list was stored.
+     * (lane D step 0, concern 1): a row is never left with a list of another analysis. [progress]: where the file is,
+     * if it is read in pages and waits for more; null leaves none. True if a list was stored.
      */
     @Transaction
     open suspend fun writeRow(
         row: FileScanResultEntity,
         entryHashes: Collection<String>?,
+        progress: LargeFileProgressEntity? = null,
     ): Boolean {
         upsertRow(row)
+        progress?.let { insertProgress(it) }
         val sha = row.sha256
         return if (entryHashes != null && sha != null) storeComplete(row.path, sha, entryHashes) else false
     }
@@ -62,6 +68,22 @@ abstract class FileEntryHashesDao {
         path: String,
         sha256: String,
     ): List<ByteArray>? = packed(path, sha256)?.let(EntryHashes::unpack)
+
+    /** Writes where the large file of [progress] is, and nothing else. False: it has no result row any more. */
+    @Transaction
+    open suspend fun setProgress(progress: LargeFileProgressEntity): Boolean {
+        if (!hasRow(progress.path)) return false
+        insertProgress(progress)
+        return true
+    }
+
+    /** Where the large file [path] is; null: it waits for no page. */
+    @Query("SELECT * FROM large_file_progress WHERE path = :path")
+    abstract suspend fun progressOf(path: String): LargeFileProgressEntity?
+
+    /** The large files that wait for a page, the ones already begun first. */
+    @Query("SELECT path FROM large_file_progress ORDER BY spentMs DESC, path")
+    abstract suspend fun halfRead(): List<String>
 
     /** Deletes the list of [path] (the result row stays). Unknown paths do nothing. */
     @Query("DELETE FROM file_entry_hashes WHERE path = :path")
@@ -87,6 +109,12 @@ abstract class FileEntryHashesDao {
         path: String,
         sha256: String,
     ): FileScanResultEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM file_scan_results WHERE path = :path)")
+    protected abstract suspend fun hasRow(path: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertProgress(p: LargeFileProgressEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insert(e: FileEntryHashesEntity)

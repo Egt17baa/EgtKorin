@@ -18,7 +18,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * quarantine and the restored files; version 4 the short-read count of the file results; version 5 their identity (dev,
  * inode, mtime and ctime) and the app results' `firstInstallTime`; version 6 the containers' entry hashes and each
  * exception's categories; version 7 the watch level of the app results and the comparison of both results with the
- * stalkerware list.
+ * stalkerware list; version 8 two indices; version 9 the analyzer of each app's trackers; version 10 where a large
+ * file read in pages is.
  */
 @Database(
     entities =
@@ -31,8 +32,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
             QuarantineEntity::class,
             RestoredFileEntity::class,
             FileEntryHashesEntity::class,
+            LargeFileProgressEntity::class,
         ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(ScanConverters::class, EnumConverters::class)
@@ -62,7 +64,7 @@ abstract class AppDatabase : RoomDatabase() {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
             return builder
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-                .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .addCallback(WritesToTheDisk)
                 .build()
         }

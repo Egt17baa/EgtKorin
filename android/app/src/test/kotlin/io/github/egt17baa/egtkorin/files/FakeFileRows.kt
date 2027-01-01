@@ -4,11 +4,12 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 
 /**
  * [FileRows] over [FakeFileScanDao] with the rules of the Room table (`FileEntryHashesDao.writeRow`): a write of the
  * row drops its old list (the foreign key's cascade), the new list is kept only for a row whose list is complete
- * ([EntryHashes.storable]) and within [EntryHashes.MAX_HASHES], and it reads back only while the row has that hash.
+ * ([EntryHashes.storable]) and within [EntryHashes.most], and it reads back only while the row has that hash.
  */
 class FakeFileRows(
     private val results: FakeFileScanDao,
@@ -19,13 +20,33 @@ class FakeFileRows(
     override suspend fun write(
         row: FileScanResultEntity,
         entries: Collection<String>?,
+        progress: LargeFileProgressEntity?,
     ) {
         lists.remove(row.path)
+        places.remove(row.path)
         results.upsert(row)
+        if (progress != null) places[row.path] = progress
         val sha = row.sha256 ?: return
-        val packed = entries?.let(EntryHashes::pack) ?: return
+        val packed = entries?.let { EntryHashes.pack(it, EntryHashes.most(row)) } ?: return
         if (EntryHashes.storable(row)) lists[row.path] = sha to packed
     }
+
+    /** path → where a large file is. */
+    val places = mutableMapOf<String, LargeFileProgressEntity>()
+
+    override suspend fun progressOf(path: String) = places[path]?.takeIf { path in results.rows.value }
+
+    override suspend fun setProgress(progress: LargeFileProgressEntity): Boolean {
+        if (progress.path !in results.rows.value) return false
+        places[progress.path] = progress
+        return true
+    }
+
+    override suspend fun halfRead(): List<String> =
+        places.values
+            .filter { it.path in results.rows.value }
+            .sortedWith(compareByDescending<LargeFileProgressEntity> { it.spentMs }.thenBy { it.path })
+            .map { it.path }
 
     override suspend fun entriesOf(
         path: String,

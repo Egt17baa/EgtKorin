@@ -202,3 +202,22 @@ val MIGRATION_8_9: Migration =
             db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `trackersVersion` INTEGER")
         }
     }
+
+/**
+ * Version 9 to 10: where a large file that is read in pages is (`large_file_progress`). Created empty: no file was read
+ * in pages before. Every row of every other table is kept as it was. The DDL is what Room 2.8.5 generates for the
+ * entity, and Room validates it on open.
+ */
+val MIGRATION_9_10: Migration =
+    object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `large_file_progress` (" +
+                    "`path` TEXT NOT NULL, `analyzerVersion` INTEGER NOT NULL, `cursor` TEXT NOT NULL, " +
+                    "`pages` INTEGER NOT NULL, `spentMs` INTEGER NOT NULL, `deaths` INTEGER NOT NULL, " +
+                    "`killed` INTEGER NOT NULL, `restarts` INTEGER NOT NULL, PRIMARY KEY(`path`), " +
+                    "FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+        }
+    }
