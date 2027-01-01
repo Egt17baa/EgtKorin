@@ -41,6 +41,10 @@ use super::rules::is_classes_dex_name;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256};
 
+/// Most that the directory of an APK may cost in memory: less than that of
+/// any other archive, because the names of a DEX are held with the DEX.
+const DIRECTORY_COST: u64 = 120 * 1024 * 1024;
+
 const HASH_CHUNK: usize = 64 * 1024;
 /// Minimum ratio-based cap of a DEX: tiny, highly compressible entries must
 /// not trip `max_ratio` (same floor as the archive walker).
@@ -568,6 +572,16 @@ impl DexPhase<'_> {
         {
             return Err(ScanIssue::ZipLimit);
         }
+        let cost = bound.cost(&mut reader, self.clock).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut {
+                ScanIssue::TimeLimit
+            } else {
+                ScanIssue::Unreadable
+            }
+        })?;
+        if !cost.fits(DIRECTORY_COST) {
+            return Err(ScanIssue::ZipLimit);
+        }
         let file_len = reader
             .seek(SeekFrom::End(0))
             .map_err(|_| ScanIssue::Unreadable)?;
@@ -608,7 +622,12 @@ impl DexPhase<'_> {
                 continue;
             };
             let names = match entry.name() {
-                Ok(shown) => entry_names(&shown, headers.get(&entry.central_header_start())),
+                Ok(shown) => {
+                    let header = headers
+                        .names(&mut reader, entry.central_header_start())
+                        .map_err(|_| ScanIssue::Unreadable)?;
+                    entry_names(&shown, header.as_ref())
+                }
                 // An unreadable name might be a DEX.
                 Err(_) => {
                     self.report(ScanIssue::DexInvalid);

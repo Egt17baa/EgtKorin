@@ -202,6 +202,18 @@ pub struct ManifestInfo {
     /// The kinds of `lists` whose list came out incomplete: a partial list for the app, never a
     /// whole one. Always written, empty when none.
     pub incomplete: Vec<ListKind>,
+    /// The kinds of `lists` whose list is the one of an earlier publication, with its date: the
+    /// age of that list, which is not the manifest's. Always written, empty when none.
+    pub carried: Vec<CarriedInfo>,
+}
+
+/// One element of [`ManifestInfo::carried`].
+#[derive(Serialize, Debug, PartialEq)]
+pub struct CarriedInfo {
+    /// Which list.
+    pub kind: ListKind,
+    /// The date of the list as Unix seconds, always before the manifest's.
+    pub generated_at_unix: i64,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -372,6 +384,15 @@ pub fn verify_manifest(
     let generated_at_unix = m
         .generated_at_unix()
         .ok_or_else(|| ApiError::content("invalid manifest: generated_at"))?;
+    let carried = m.carried.iter().map(|c| {
+        Some(CarriedInfo {
+            kind: c.kind,
+            generated_at_unix: c.generated_at_unix()?,
+        })
+    });
+    let carried = carried
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| ApiError::content("invalid manifest: carried generated_at"))?;
     let lists = m
         .lists
         .into_iter()
@@ -390,6 +411,7 @@ pub fn verify_manifest(
         ignored: m.ignored,
         withheld: m.withheld,
         incomplete: m.incomplete,
+        carried,
     })
 }
 
@@ -1308,7 +1330,9 @@ mod registry {
 // ---------------------------------------------------------------------------
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub use scans::{analyze_app_fds, analyze_file_fd, hash_fd};
+pub use names::{list_names, open_name};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use scans::{analyze_app_fds, analyze_file_fd, analyze_file_page, hash_fd, hash_large_fd};
 pub use scans::{check_fd_count, check_raw_fds, hash_app, match_hashes, scan_close, scan_open};
 pub(crate) use scans::{check_hash_count, check_path_count};
 
@@ -1332,6 +1356,10 @@ pub const MAX_SCAN_CONTEXTS: usize = 4;
 /// Longest hash of one file in the app's process (`nativeHashFd`): 4 GiB on
 /// slow storage takes more than 60 s [N6].
 pub const MAX_HASH_FD_MS: u64 = 120_000;
+/// Longest time of [`hash_large_fd`], which has no limit of size.
+pub const MAX_HASH_LARGE_FD_MS: u64 = 600_000;
+/// Largest time budget of one page of a large file, in milliseconds (15 min).
+pub const MAX_PAGE_BUDGET_MS: i64 = 900_000;
 /// Longest file name `nativeNameFindings` takes, in UTF-16 units (review
 /// I3). The app cuts a longer display name to its last 4096 units and
 /// calls the result partial; within this bound the rule reads the whole
@@ -1673,17 +1701,48 @@ mod scans {
         fd: std::os::fd::BorrowedFd<'_>,
         budget_ms: i64,
     ) -> Result<String, ApiError> {
-        let budget = check_budget_ms(budget_ms)?;
-        let ctx = context(id)?;
         let limits = AppLimits {
             max_duration: Duration::from_millis(super::MAX_HASH_FD_MS),
             ..AppLimits::default()
         };
+        hash_within(id, fd, budget_ms, &limits)
+    }
+
+    /// The hash of one file over 4 GiB (`nativeHashLargeFd`, in the app's
+    /// process): as [`hash_fd`], with no limit of size and 10 min at most
+    /// ([`super::MAX_HASH_LARGE_FD_MS`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`hash_fd`].
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn hash_large_fd(
+        id: i64,
+        fd: std::os::fd::BorrowedFd<'_>,
+        budget_ms: i64,
+    ) -> Result<String, ApiError> {
+        let limits = AppLimits {
+            max_file_bytes: u64::MAX,
+            max_duration: Duration::from_millis(super::MAX_HASH_LARGE_FD_MS),
+            ..AppLimits::default()
+        };
+        hash_within(id, fd, budget_ms, &limits)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn hash_within(
+        id: i64,
+        fd: std::os::fd::BorrowedFd<'_>,
+        budget_ms: i64,
+        limits: &AppLimits,
+    ) -> Result<String, ApiError> {
+        let budget = check_budget_ms(budget_ms)?;
+        let ctx = context(id)?;
         let r = match fd.try_clone_to_owned() {
             Ok(owned) => korin_core::scan::hash_file(
                 std::fs::File::from(owned),
                 ctx.hashes.as_ref(),
-                &limits,
+                limits,
                 budget,
             ),
             Err(_) => FileResult {
@@ -1768,6 +1827,71 @@ mod scans {
         Ok(encode_file_reply(&analysis))
     }
 
+    /// One page of the analysis of a large file (`nativeAnalyzeFilePage`, in
+    /// the isolated analyzer): [`korin_core::scan::analyze_page`] over a
+    /// duplicate of `fd`, as [`analyze_file_fd`], with the default
+    /// [`korin_core::scan::PageLimits`]. `cursor`: the `next` of the page
+    /// before, or empty for the first. The page ends with the entry it is at
+    /// after `page_ms`; `budget_ms` is what is left for the whole file, and a
+    /// page that reaches it is the last one, incomplete. Returns the reply of
+    /// [`korin_core::scan::PageReply::to_json`] (at most 256 KiB), which the
+    /// app validates with [`super::parse_page_reply`]. A descriptor that
+    /// cannot be duplicated or is not a regular file gives a last page whose
+    /// only issue is `unreadable`.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `budget out of range` (`page_ms` not 1 to 600 000, or
+    /// `budget_ms` not 1 to 900 000), `invalid cursor`, `unknown scan handle`.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn analyze_file_page(
+        id: i64,
+        fd: std::os::fd::BorrowedFd<'_>,
+        cursor: &str,
+        page_ms: i64,
+        budget_ms: i64,
+    ) -> Result<Vec<u8>, ApiError> {
+        use korin_core::scan::{FileFormat, PageCursor, PageLimits, PositionalFile, analyze_page};
+        let page_time = check_budget_ms(page_ms)?;
+        if !(1..=super::MAX_PAGE_BUDGET_MS).contains(&budget_ms) {
+            return Err(ApiError::limit("budget out of range"));
+        }
+        let budget = Duration::from_millis(budget_ms.unsigned_abs());
+        let cursor = (!cursor.is_empty())
+            .then(|| PageCursor::parse(cursor))
+            .transpose()
+            .map_err(|e| super::reply_error(&e))?;
+        let ctx = context(id)?;
+        let file = fd
+            .try_clone_to_owned()
+            .map(std::fs::File::from)
+            .and_then(PositionalFile::new);
+        let page = match file {
+            Ok(mut f) => {
+                let size = f.len();
+                let limits = PageLimits {
+                    page_time,
+                    ..PageLimits::default()
+                };
+                let deadline = Until(std::time::Instant::now().checked_add(budget));
+                analyze_page(
+                    &mut f,
+                    size,
+                    &ctx.trackers,
+                    &limits,
+                    cursor.as_ref(),
+                    &deadline,
+                )
+            }
+            Err(_) => korin_core::scan::PageReply::unreadable(
+                cursor
+                    .as_ref()
+                    .map_or(FileFormat::Other, PageCursor::format),
+            ),
+        };
+        Ok(page.to_json().into_bytes())
+    }
+
     /// The caller's deadline of [`analyze_file_fd`] (`None`: none).
     #[cfg(any(target_os = "linux", target_os = "android"))]
     struct Until(Option<std::time::Instant>);
@@ -1815,6 +1939,95 @@ mod scans {
             .as_ref()
             .ok_or_else(|| ApiError::argument("scan has no hash list"))?;
         Ok(parsed.iter().map(|h| set.contains(h)).collect())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Names that are not valid UTF-8
+// ---------------------------------------------------------------------------
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod names {
+    use super::ApiError;
+    use korin_core::fs::{EntryKind, MAX_NAME_BYTES};
+    use serde::Serialize;
+    use std::io::ErrorKind;
+    use std::os::fd::{BorrowedFd, OwnedFd};
+    use std::time::Instant;
+
+    #[derive(Serialize)]
+    struct NamesJson {
+        entries: Vec<NameJson>,
+        complete: bool,
+    }
+
+    #[derive(Serialize)]
+    struct NameJson {
+        name: String,
+        shown: String,
+        kind: &'static str,
+    }
+
+    /// The entries of a folder whose name is not valid UTF-8, or all of them
+    /// (`nativeListNames`, in the app's process), as JSON: `name` is the
+    /// bytes in hexadecimal, what [`open_name`] takes; `shown`, the same as
+    /// text with U+FFFD for what is not, only to be shown; `kind`, `file`,
+    /// `dir` or `other`. `complete` is `false` if there may be more.
+    ///
+    /// # Errors
+    ///
+    /// `budget out of range`, or `cannot read the folder` (kind `Io`).
+    pub fn list_names(dir: BorrowedFd<'_>, all: bool, budget_ms: i64) -> Result<String, ApiError> {
+        let budget = super::scans::check_budget_ms(budget_ms)?;
+        let start = Instant::now();
+        let list = korin_core::fs::list_names(dir, all, &|| start.elapsed() >= budget)
+            .map_err(|_| ApiError::io("cannot read the folder"))?;
+        let entries = list.entries.into_iter().map(|e| NameJson {
+            name: hex::encode(&e.name),
+            shown: String::from_utf8_lossy(&e.name).into_owned(),
+            kind: match e.kind {
+                EntryKind::File => "file",
+                EntryKind::Dir => "dir",
+                EntryKind::Other => "other",
+            },
+        });
+        let out = NamesJson {
+            entries: entries.collect(),
+            complete: list.complete,
+        };
+        serde_json::to_string(&out).map_err(|e| ApiError::internal(e.to_string()))
+    }
+
+    /// Opens for reading an entry of a folder by the `name` that
+    /// [`list_names`] gave (`nativeOpenName`): a regular file, or a folder
+    /// with `is_dir`. The descriptor is the caller's.
+    ///
+    /// # Errors
+    ///
+    /// `invalid name`; `not an entry of that kind`; `no such entry` or
+    /// `cannot open the entry` (kind `Io`; a link is one of these).
+    pub fn open_name(dir: BorrowedFd<'_>, name: &str, is_dir: bool) -> Result<OwnedFd, ApiError> {
+        let invalid = || ApiError::argument("invalid name");
+        if name.is_empty()
+            || name.len() > 2 * MAX_NAME_BYTES
+            || !super::is_lower_hex(name, name.len())
+        {
+            return Err(invalid());
+        }
+        let name = hex::decode(name).map_err(|_| invalid())?;
+        if matches!(&name[..], b"." | b"..") || name.iter().any(|b| matches!(b, b'/' | 0)) {
+            return Err(invalid());
+        }
+        let kind = if is_dir {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        korin_core::fs::open_name(dir, &name, kind).map_err(|e| match e.kind() {
+            ErrorKind::InvalidInput => ApiError::argument("not an entry of that kind"),
+            ErrorKind::NotFound => ApiError::io("no such entry"),
+            _ => ApiError::io("cannot open the entry"),
+        })
     }
 }
 
@@ -1896,6 +2109,22 @@ pub fn parse_analysis(reply: &[u8], kind: &str) -> Result<String, ApiError> {
         .map_err(|e| reply_error(&e))
 }
 
+/// Validates a page of the isolated analyzer (`nativeParsePage`) with
+/// [`korin_core::scan::parse_page`] and returns it as canonical JSON.
+/// `cursor` is the one the page was asked with, or empty for the first.
+///
+/// # Errors
+///
+/// `reply too large`; then the [`korin_core::scan::ReplyError`] text, as
+/// [`parse_analysis`], and `invalid cursor`.
+pub fn parse_page_reply(reply: &[u8], cursor: &str) -> Result<String, ApiError> {
+    check_reply_len(reply.len())?;
+    let cursor = (!cursor.is_empty()).then_some(cursor);
+    korin_core::scan::parse_page(reply, cursor)
+        .map(|p| p.to_json())
+        .map_err(|e| reply_error(&e))
+}
+
 /// A reply over 256 KiB is [`ErrorKind::Limit`]; any other reply that does
 /// not validate is [`ErrorKind::Content`].
 fn reply_error(e: &korin_core::scan::reply::ReplyError) -> ApiError {
@@ -1918,6 +2147,7 @@ fn reply_error(e: &korin_core::scan::reply::ReplyError) -> ApiError {
         | ReplyError::PackageTooLong
         | ReplyError::Permission
         | ReplyError::DuplicatePermission
+        | ReplyError::Cursor
         | ReplyError::Inconsistent => ErrorKind::Content,
     };
     ApiError::new(kind, e.to_string())

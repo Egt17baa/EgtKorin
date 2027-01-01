@@ -26,14 +26,14 @@ use std::time::{Duration, Instant};
 
 use super::app::{AppLimits, ScanIssue, file_trackers};
 use super::archive::{
-    Deadline, Limits, TopLevel, WalkIssue, reader_contains_local_header, reader_has_end_record,
-    walk_zip_reader,
+    Deadline, EntryNames, Limits, StreamLook, TopLevel, WalkIssue, reader_contains_local_header,
+    reader_has_end_record, walk_zip_reader,
 };
 use super::axml::{ManifestInfo, parse_axml};
 use super::names::has_direction_controls;
 use super::rules::{
-    ExecKind, MAX_FINDINGS, PDF_NAME_RAW, ends_with_ci, exec_kind, has_double_extension,
-    is_native_lib, is_pdf, is_pe, pdf_has_javascript, pdf_name_is_javascript,
+    ExecKind, MAX_FINDINGS, PdfSearch, ends_with_ci, exec_kind, has_double_extension,
+    is_native_lib, is_pdf, is_pe, pdf_has_javascript,
 };
 use super::trackers::TrackerDb;
 use crate::hashset::Sha256;
@@ -43,10 +43,6 @@ const MIB: u64 = 1024 * 1024;
 pub(crate) const HEAD_LEN: u64 = 4096;
 /// Bytes of a PDF read between two deadline checks.
 const PDF_BLOCK: u64 = 64 * 1024;
-/// The longest raw name the JavaScript rule reads (with `#xx` escapes, and
-/// the byte that ends it): the bytes carried from one block to the next, so
-/// a name split by a block boundary is found.
-const PDF_KEEP: usize = PDF_NAME_RAW + 1;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const EMPTY_ZIP_MAGIC: &[u8] = b"PK\x05\x06";
 
@@ -295,7 +291,7 @@ impl FileIssue {
         }
     }
 
-    fn of_walk(issue: WalkIssue) -> FileIssue {
+    pub(super) fn of_walk(issue: WalkIssue) -> FileIssue {
         match issue {
             WalkIssue::Depth => FileIssue::Depth,
             WalkIssue::Entries => FileIssue::Entries,
@@ -366,16 +362,7 @@ pub fn analyze_file<R: Read + Seek>(
     limits: &FileLimits,
     deadline: &dyn Deadline,
 ) -> FileAnalysis {
-    let mut a = Analysis {
-        format: FileFormat::Other,
-        findings: Vec::new(),
-        entries: Vec::new(),
-        executable: Vec::new(),
-        apk: None,
-        issues: Vec::new(),
-        #[cfg(feature = "test-hooks")]
-        probe: Vec::new(),
-    };
+    let mut a = Analysis::new();
     if size > limits.max_structure_bytes {
         a.issue(FileIssue::StructureTooLarge);
         return a.finish();
@@ -384,20 +371,15 @@ pub fn analyze_file<R: Read + Seek>(
         outer: deadline,
         until: Instant::now().checked_add(limits.max_duration),
     };
-    let mut src = Window {
-        inner: r,
-        len: size,
-        pos: 0,
-        synced: false,
-    };
+    let mut src = Window::new(r, size);
     a.run(&mut src, trackers, limits, &clock);
     a.finish()
 }
 
 /// The caller's deadline and [`FileLimits::max_duration`].
-struct Clocked<'a> {
-    outer: &'a dyn Deadline,
-    until: Option<Instant>,
+pub(super) struct Clocked<'a> {
+    pub(super) outer: &'a dyn Deadline,
+    pub(super) until: Option<Instant>,
 }
 
 impl Deadline for Clocked<'_> {
@@ -411,12 +393,23 @@ impl Deadline for Clocked<'_> {
 /// The first `len` bytes of `inner`: reads end there (a file that grows is
 /// read as it was), `SeekFrom::End` is relative to it, and a source that
 /// ends before it is an error (`UnexpectedEof`), never a short file.
-struct Window<'r, R: ?Sized> {
+pub(super) struct Window<'r, R: ?Sized> {
     inner: &'r mut R,
-    len: u64,
+    pub(super) len: u64,
     pos: u64,
     /// `inner` is at `pos`.
     synced: bool,
+}
+
+impl<'r, R: ?Sized> Window<'r, R> {
+    pub(super) fn new(inner: &'r mut R, len: u64) -> Self {
+        Window {
+            inner,
+            len,
+            pos: 0,
+            synced: false,
+        }
+    }
 }
 
 impl<R: Read + Seek + ?Sized> Read for Window<'_, R> {
@@ -470,8 +463,8 @@ impl<R: Read + Seek + ?Sized> Seek for Window<'_, R> {
 }
 
 /// [`FileAnalysis`] being built, with its issues as values.
-struct Analysis {
-    format: FileFormat,
+pub(super) struct Analysis {
+    pub(super) format: FileFormat,
     findings: Vec<FileFinding>,
     entries: Vec<(String, Sha256)>,
     executable: Vec<bool>,
@@ -479,12 +472,12 @@ struct Analysis {
     issues: Vec<FileIssue>,
     /// The `probe_*` codes of the test hook (feature `test-hooks`).
     #[cfg(feature = "test-hooks")]
-    probe: Vec<String>,
+    pub(super) probe: Vec<String>,
 }
 
 /// What the walk's visitor records of one entry.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     double_extension: bool,
     misleading: bool,
     office_macro: bool,
@@ -495,14 +488,107 @@ struct Seen {
     pdf_javascript: bool,
 }
 
+impl Seen {
+    /// Of an entry's names and contents.
+    pub(super) fn of(names: &EntryNames, content: &[u8]) -> Seen {
+        Seen::with(
+            names,
+            content,
+            exec_kind(content),
+            pdf_has_javascript(content),
+        )
+    }
+
+    /// Of one that was read as a stream.
+    pub(super) fn of_stream(names: &EntryNames, look: &StreamLook) -> Seen {
+        let exec = exec_kind(&look.head).or(look.pe.then_some(ExecKind::Pe));
+        Seen::with(names, &look.head, exec, look.pdf_javascript)
+    }
+
+    fn with(names: &EntryNames, head: &[u8], exec: Option<ExecKind>, pdf_javascript: bool) -> Seen {
+        // Rust M1: the name rules apply to every name of the entry.
+        Seen {
+            double_extension: names.any(has_double_extension),
+            misleading: names.any(has_direction_controls),
+            office_macro: names.any(|n| ends_with_ci(n, "vbaproject.bin")),
+            apk_named: names.any(|n| ends_with_ci(n, ".apk")),
+            exec,
+            executable: exec.is_some() || head.starts_with(ZIP_MAGIC) || head.starts_with(b"dex\n"),
+            pdf_javascript,
+        }
+    }
+
+    /// What the rules find in the entry at `path` (a walk's), in
+    /// [`FindingCode`] order. `holds_manifest`: it is an archive with one.
+    pub(super) fn findings(
+        &self,
+        path: &str,
+        is_apk: bool,
+        holds_manifest: bool,
+    ) -> impl Iterator<Item = FindingCode> + use<> {
+        let embedded_apk = !is_apk && (self.apk_named || holds_manifest);
+        // Inside an APK only an ELF outside `lib/<abi>/` matters: native
+        // libraries are expected there, and PE files (.NET assemblies)
+        // cannot run on Android.
+        let embedded_exec = self
+            .exec
+            .is_some_and(|k| !(is_apk && (k == ExecKind::Pe || is_native_lib(path, ""))));
+        [
+            (self.office_macro, FindingCode::OfficeMacro),
+            (embedded_apk, FindingCode::EmbeddedApk),
+            (embedded_exec, FindingCode::EmbeddedExecutable),
+            (self.pdf_javascript, FindingCode::PdfJavaScript),
+            (self.double_extension, FindingCode::DoubleExtension),
+            (self.misleading, FindingCode::MisleadingName),
+        ]
+        .into_iter()
+        .filter_map(|(hit, code)| hit.then_some(code))
+    }
+}
+
+/// The path of the archive that holds the entry at `path`, if the entry is a
+/// manifest inside an archive of the walk.
+pub(super) fn manifest_parent<'p>(path: &'p str, names: &EntryNames) -> Option<&'p str> {
+    (!is_top(path, names) && is_manifest(names))
+        .then(|| path.get(..path.len().checked_sub(names.shown.len() + 2)?))
+        .flatten()
+}
+
+/// Whether the entry at `path` is of the file's own ZIP. Paths are
+/// `prefix!/shown`; the top level's prefix is "".
+pub(super) fn is_top(path: &str, names: &EntryNames) -> bool {
+    path.strip_prefix("!/") == Some(names.shown.as_str())
+}
+
+pub(super) fn is_manifest(names: &EntryNames) -> bool {
+    names.any(|n| n == "AndroidManifest.xml")
+}
+
+pub(super) fn is_office(names: &EntryNames) -> bool {
+    names.any(|n| n == "[Content_Types].xml")
+}
+
 impl Analysis {
-    fn issue(&mut self, i: FileIssue) {
+    pub(super) fn new() -> Analysis {
+        Analysis {
+            format: FileFormat::Other,
+            findings: Vec::new(),
+            entries: Vec::new(),
+            executable: Vec::new(),
+            apk: None,
+            issues: Vec::new(),
+            #[cfg(feature = "test-hooks")]
+            probe: Vec::new(),
+        }
+    }
+
+    pub(super) fn issue(&mut self, i: FileIssue) {
         if !self.issues.contains(&i) {
             self.issues.push(i);
         }
     }
 
-    fn finish(self) -> FileAnalysis {
+    pub(super) fn finish(self) -> FileAnalysis {
         #[allow(unused_mut)]
         let mut issues: Vec<String> = self.issues.iter().map(|i| i.code().to_string()).collect();
         #[cfg(feature = "test-hooks")]
@@ -617,10 +703,8 @@ impl Analysis {
             &limits.top,
             clock,
             &mut |e, content, names| {
-                // Paths are `prefix!/shown`; the top level's prefix is "".
-                let top = e.path.strip_prefix("!/") == Some(names.shown.as_str());
-                let is_manifest = names.any(|n| n == "AndroidManifest.xml");
-                if top && is_manifest {
+                let top = is_top(&e.path, names);
+                if top && is_manifest(names) {
                     manifest_seen += 1;
                     // Parsed at once: a duplicate is never parsed, and no
                     // copy of the content is kept.
@@ -628,25 +712,12 @@ impl Analysis {
                         manifest = parse_axml(content);
                     }
                 }
-                if !top && is_manifest {
-                    let parent = e.path.len() - names.shown.len() - 2;
-                    apk_parents.insert(e.path[..parent].to_string());
+                if let Some(parent) = manifest_parent(&e.path, names) {
+                    apk_parents.insert(parent.to_string());
                 }
-                office |= top && names.any(|n| n == "[Content_Types].xml");
+                office |= top && is_office(names);
                 hash_only |= is_hash_only(content);
-                // Rust M1: the name rules apply to every name of the entry.
-                let exec = exec_kind(content);
-                seen.push(Seen {
-                    double_extension: names.any(has_double_extension),
-                    misleading: names.any(has_direction_controls),
-                    office_macro: names.any(|n| ends_with_ci(n, "vbaproject.bin")),
-                    apk_named: names.any(|n| ends_with_ci(n, ".apk")),
-                    exec,
-                    executable: exec.is_some()
-                        || content.starts_with(ZIP_MAGIC)
-                        || content.starts_with(b"dex\n"),
-                    pdf_javascript: pdf_has_javascript(content),
-                });
+                seen.push(Seen::of(names, content));
             },
         );
         for &issue in &walk.issues {
@@ -656,38 +727,10 @@ impl Analysis {
             self.issue(FileIssue::HashOnlyFormat);
         }
         let is_apk = manifest_seen > 0;
-        // A ZIP with a top-level manifest is an APK whatever comes before it
-        // (the installer finds the ZIP by its end record): its facts come
-        // with the `apk` format and only with it (Task 11 review m1).
-        if is_apk {
-            self.format = FileFormat::Apk;
-        } else if matches!(self.format, FileFormat::Zip | FileFormat::Other) {
-            self.format = if office {
-                FileFormat::OfficeOpenXml
-            } else {
-                FileFormat::Zip
-            };
-        }
+        self.zip_format(is_apk, office);
         for (e, s) in walk.entries.iter().zip(&seen) {
-            let path = internal(&e.path);
-            let embedded_apk = !is_apk && (s.apk_named || apk_parents.contains(&e.path));
-            // Inside an APK only an ELF outside `lib/<abi>/` matters: native
-            // libraries are expected there, and PE files (.NET assemblies)
-            // cannot run on Android.
-            let embedded_exec = s
-                .exec
-                .is_some_and(|k| !(is_apk && (k == ExecKind::Pe || is_native_lib(&e.path, ""))));
-            for (hit, code) in [
-                (s.office_macro, FindingCode::OfficeMacro),
-                (embedded_apk, FindingCode::EmbeddedApk),
-                (embedded_exec, FindingCode::EmbeddedExecutable),
-                (s.pdf_javascript, FindingCode::PdfJavaScript),
-                (s.double_extension, FindingCode::DoubleExtension),
-                (s.misleading, FindingCode::MisleadingName),
-            ] {
-                if hit {
-                    self.finding(code, path);
-                }
+            for code in s.findings(&e.path, is_apk, apk_parents.contains(&e.path)) {
+                self.finding(code, internal(&e.path));
             }
         }
         // Entries with too long a name are hashed too (not visited). The
@@ -715,8 +758,24 @@ impl Analysis {
         }
     }
 
+    /// The format of a file that is walked as a ZIP.
+    pub(super) fn zip_format(&mut self, is_apk: bool, office: bool) {
+        // A ZIP with a top-level manifest is an APK whatever comes before it
+        // (the installer finds the ZIP by its end record): its facts come
+        // with the `apk` format and only with it (Task 11 review m1).
+        if is_apk {
+            self.format = FileFormat::Apk;
+        } else if matches!(self.format, FileFormat::Zip | FileFormat::Other) {
+            self.format = if office {
+                FileFormat::OfficeOpenXml
+            } else {
+                FileFormat::Zip
+            };
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn apk_facts<R: Read + Seek + ?Sized>(
+    pub(super) fn apk_facts<R: Read + Seek + ?Sized>(
         &mut self,
         src: &mut Window<'_, R>,
         trackers: &TrackerDb,
@@ -796,7 +855,7 @@ impl Analysis {
 }
 
 /// The internal path of a walk path (`!/a.zip!/b` is `a.zip!/b`).
-fn internal(path: &str) -> &str {
+pub(super) fn internal(path: &str) -> &str {
     path.strip_prefix("!/").unwrap_or(path)
 }
 
@@ -830,16 +889,26 @@ impl FileFormat {
 pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
     // Review R2: the head checks see the same first bytes as at the top
     // level (`HEAD_LEN`), so the file analysis and `korin scan` decide alike.
+    starts_as_hash_only(bytes)
+        || bytes
+            .len()
+            .checked_sub(512)
+            .is_some_and(|at| is_image_trailer(&bytes[at..]))
+}
+
+/// [`is_hash_only`] of an entry read as a stream.
+pub(super) fn is_stream_hash_only(look: &StreamLook) -> bool {
+    starts_as_hash_only(&look.head) || (look.last.len() == 512 && is_image_trailer(&look.last))
+}
+
+/// [`is_hash_only`] by the first bytes, without the trailer of an image.
+fn starts_as_hash_only(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(HEAD_LEN as usize)];
     sniff(bytes).is_hash_only()
         || is_unopened_container(head)
         || VOLUME_MARKER_OFFSETS
             .iter()
             .any(|&at| volume_marker_at(bytes.get(at..).unwrap_or_default()))
-        || bytes
-            .len()
-            .checked_sub(512)
-            .is_some_and(|at| is_image_trailer(&bytes[at..]))
 }
 
 /// Leading magics of archives, compressed streams and packages that this
@@ -873,7 +942,7 @@ const UNOPENED_MAGICS: [&[u8]; 19] = [
 /// of [`UNOPENED_MAGICS`], or one whose magic is short or plain ASCII and
 /// is checked with its header (review N3), so that text starting with the
 /// same letters stays complete.
-fn is_unopened_container(head: &[u8]) -> bool {
+pub(super) fn is_unopened_container(head: &[u8]) -> bool {
     UNOPENED_MAGICS.iter().any(|m| head.starts_with(m))
         || is_bzip2(head)
         || is_lzip(head)
@@ -1216,7 +1285,7 @@ fn volume_marker_at(at: &[u8]) -> bool {
 /// ([`VOLUME_MARKER_OFFSETS`]), or an image trailer in its last 512 bytes
 /// ([`is_image_trailer`]). Five bytes read at each offset; a read error is
 /// taken as none (the rest of the analysis reads the file again).
-fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
+pub(super) fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
     let len = src.len;
     let mut read_at = |at: u64, n: u64| {
         let mut buf = Vec::new();
@@ -1233,7 +1302,7 @@ fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
 }
 
 /// The format told by the first bytes of a file.
-fn sniff(head: &[u8]) -> FileFormat {
+pub(super) fn sniff(head: &[u8]) -> FileFormat {
     if head.starts_with(ZIP_MAGIC) || head.starts_with(EMPTY_ZIP_MAGIC) {
         FileFormat::Zip
     } else if head.starts_with(b"%PDF-") {
@@ -1246,7 +1315,9 @@ fn sniff(head: &[u8]) -> FileFormat {
         FileFormat::Rar
     } else if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
         FileFormat::SevenZip
-    } else if head.starts_with(b"\x1f\x8b") {
+    } else if head.starts_with(b"\x1f\x8b") && head.get(2).is_none_or(|method| *method == 8) {
+        // No reader opens another method. Its flags are not looked at:
+        // common readers open it with the reserved ones set.
         FileFormat::Gzip
     } else if head.get(257..262) == Some(b"ustar") {
         FileFormat::Tar
@@ -1264,39 +1335,50 @@ fn sniff(head: &[u8]) -> FileFormat {
 /// The JavaScript rule of `scan::rules` (`/JavaScript`, or `/JS` followed
 /// by a delimiter or the end), on a PDF read from its start in blocks of
 /// [`PDF_BLOCK`], with the deadline checked before each. The last
-/// [`PDF_KEEP`] bytes of each block are searched again with the next, so a
+/// bytes of each block are searched again with the next, so a
 /// keyword split by a block boundary is found. A compressed stream is not
 /// decompressed (spec 5b §2).
 fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
     src: &mut Window<'_, R>,
     deadline: &dyn Deadline,
 ) -> Result<bool, FileIssue> {
-    src.seek(SeekFrom::Start(0))
+    let mut at = 0;
+    pdf_search(src, &mut at, deadline, &mut || false).map(|found| found == Some(true))
+}
+
+/// The search of [`pdf_stream_has_javascript`] from `at`, until it ends or
+/// `pause` says so, asked after each block: `None`, and `at` is where to go
+/// on from.
+pub(super) fn pdf_search<R: Read + Seek + ?Sized>(
+    src: &mut Window<'_, R>,
+    at: &mut u64,
+    deadline: &dyn Deadline,
+    pause: &mut dyn FnMut() -> bool,
+) -> Result<Option<bool>, FileIssue> {
+    src.seek(SeekFrom::Start(*at))
         .map_err(|_| FileIssue::Unreadable)?;
-    let mut buf: Vec<u8> = Vec::with_capacity(PDF_BLOCK as usize + PDF_KEEP);
+    let mut search = PdfSearch::default();
+    let mut block = Vec::with_capacity(PDF_BLOCK as usize);
     loop {
         if deadline.expired() {
             return Err(FileIssue::TimeLimit);
         }
+        block.clear();
         let n = (&mut *src)
             .take(PDF_BLOCK)
-            .read_to_end(&mut buf)
+            .read_to_end(&mut block)
             .map_err(|_| FileIssue::Unreadable)?;
         let end = n < PDF_BLOCK as usize;
-        // Positions before `decided` have every byte their match needs.
-        let decided = if end {
-            buf.len()
-        } else {
-            buf.len().saturating_sub(PDF_KEEP)
-        };
-        let hit = (0..decided).any(|i| buf[i] == b'/' && pdf_name_is_javascript(&buf[i..]));
-        if hit {
-            return Ok(true);
+        if search.feed(&block, end) {
+            return Ok(Some(true));
         }
         if end {
-            return Ok(false);
+            return Ok(Some(false));
         }
-        buf.drain(..decided);
+        *at = src.pos.saturating_sub(search.pending());
+        if pause() {
+            return Ok(None);
+        }
     }
 }
 
@@ -1313,7 +1395,7 @@ fn pdf_stream_has_javascript<R: Read + Seek + ?Sized>(
 /// it goes through `black_box` so that it stays as bytes in the optimised
 /// library.
 #[cfg(feature = "test-hooks")]
-fn test_hook(head: &[u8]) -> Option<Vec<String>> {
+pub(super) fn test_hook(head: &[u8]) -> Option<Vec<String>> {
     use std::hint::black_box;
     let marker = black_box("egtkorin-test-hook:").as_bytes();
     let rest = head

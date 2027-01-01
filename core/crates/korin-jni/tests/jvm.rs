@@ -409,7 +409,7 @@ fn verify_manifest_over_jni_returns_json() {
     assert_eq!(
         out,
         format!(
-            r#"OK {{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[]}}"#
+            r#"OK {{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[],"carried":[]}}"#
         )
     );
 }
@@ -1161,7 +1161,7 @@ fn analyze_app_fds_does_not_close_caller_fd() {
     assert_eq!(
         reply,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":[],"dex_bytes":{}}}"#,
+            r#"{{"v":1,"kind":"app","analyzer":6,"trackers":["fake"],"issues":[],"dex_bytes":{}}}"#,
             2 * dex_bytes.len()
         )
     );
@@ -1224,6 +1224,157 @@ fn analyze_file_fd(id: i64, fd: i32, budget_ms: i64) -> String {
     .expect("jvm")
 }
 
+/// The calls for a large file, as those for one of up to 256 MiB: the
+/// descriptor is borrowed, the cursor is text that goes back as it is, and
+/// what the app keeps is what `nativeParsePage` gives.
+#[test]
+fn a_file_is_read_in_pages_over_jni() {
+    use std::io::{Seek, SeekFrom};
+    use std::os::fd::AsRawFd;
+    let dir = TempDir::new("jvm-pages");
+    let bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE]));
+    let base = dir.write("base.apk", &bytes);
+    let Some(out) = scan_open(&apk::trackers_json(), None) else {
+        return;
+    };
+    let id = ok_id(&out);
+    let mut file = std::fs::File::open(&base).expect("open");
+    file.seek(SeekFrom::Start(9)).expect("seek");
+    let fd = file.as_raw_fd();
+    let hash_large = |id, fd, budget| {
+        let args = [Arg::Long(id), Arg::Int(fd), Arg::Long(budget)];
+        harness_call("hashLargeFd", "(JIJ)Ljava/lang/String;", &args).expect("jvm")
+    };
+    let page = |id, fd, cursor: Option<&str>, page_ms, budget| {
+        let args = [
+            Arg::Long(id),
+            Arg::Int(fd),
+            Arg::Str(cursor),
+            Arg::Long(page_ms),
+            Arg::Long(budget),
+        ];
+        let sig = "(JILjava/lang/String;JJ)Ljava/lang/String;";
+        harness_call("analyzeFilePage", sig, &args).expect("jvm")
+    };
+    let parse = |reply: Option<&[u8]>, cursor: Option<&str>| {
+        let args = [Arg::Bytes(reply), Arg::Str(cursor)];
+        let sig = "([BLjava/lang/String;)Ljava/lang/String;";
+        harness_call("parsePage", sig, &args).expect("jvm")
+    };
+    assert_eq!(hash_large(id, fd, 600_000), hash_fd(id, fd, 120_000));
+    let (mut cursor, mut entries) = (String::new(), 0);
+    loop {
+        let out = page(id, fd, Some(&cursor), 1, 900_000);
+        let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
+        assert_eq!(parse(Some(reply.as_bytes()), Some(&cursor)), out);
+        let v: serde_json::Value = serde_json::from_str(reply).expect("json");
+        assert_eq!((&v["kind"], &v["format"]), (&"page".into(), &"apk".into()));
+        // The manifest of this APK is made up: only the first page says so.
+        let issues = if cursor.is_empty() {
+            r#"["manifest"]"#
+        } else {
+            "[]"
+        };
+        assert_eq!(v["issues"].to_string(), issues);
+        entries += v["entries"].as_array().expect("entries").len();
+        match v["next"].as_str() {
+            Some(next) => cursor = next.to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(entries, 2);
+    let long = "1".repeat(401);
+    for (out, want) in [
+        (hash_large(id, -1, 1), "invalid fd"),
+        (hash_large(id, fd, 600_001), "budget out of range"),
+        (page(id, -1, Some(""), 1, 1), "invalid fd"),
+        (page(id, fd, None, 1, 1), "null argument: cursor"),
+        (page(id, fd, Some(&long), 1, 1), "invalid cursor"),
+        (page(id, fd, Some("x"), 1, 1), "invalid cursor"),
+        (page(id, fd, Some(""), 0, 1), "budget out of range"),
+        (page(id, fd, Some(""), 1, 900_001), "budget out of range"),
+        (page(0, fd, Some(""), 1, 1), "unknown scan handle"),
+        (parse(None, Some("")), "null argument: reply"),
+        (parse(Some(b"{}"), None), "null argument: cursor"),
+        (parse(Some(&[b' '; 262_145]), Some("")), "reply too large"),
+        (parse(Some(b"{}"), Some("x")), "invalid cursor"),
+    ] {
+        assert_eq!(out, format!("KorinException: {want}"));
+    }
+    assert_eq!(file.stream_position().expect("still open"), 9);
+    assert_eq!(scan_close(id), "OK");
+}
+
+/// A file whose name is not valid UTF-8 is listed and opened by its bytes;
+/// the descriptor of the folder stays open, and the new one is the caller's.
+#[test]
+fn a_file_is_opened_by_the_bytes_of_its_name_over_jni() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new("jvm-names");
+    let plain = dir.write("plain.txt", b"no");
+    let odd =
+        std::path::Path::new(&plain).with_file_name(std::ffi::OsStr::from_bytes(b"a\xff.apk"));
+    std::fs::write(&odd, b"by its bytes").expect("write");
+    let folder = std::fs::File::open(odd.parent().expect("parent")).expect("open");
+    let fd = folder.as_raw_fd();
+    let list = |fd, all, budget| {
+        let args = [Arg::Int(fd), Arg::Int(all), Arg::Long(budget)];
+        harness_call("listNames", "(IIJ)Ljava/lang/String;", &args)
+    };
+    let open = |fd, name: Option<&str>, dir| {
+        let args = [Arg::Int(fd), Arg::Str(name), Arg::Int(dir)];
+        harness_call(
+            "openName",
+            "(ILjava/lang/String;I)Ljava/lang/String;",
+            &args,
+        )
+        .expect("jvm")
+    };
+    let Some(out) = list(fd, 0, 1_000) else {
+        return;
+    };
+    let shown = "a\u{fffd}.apk";
+    let one = format!(r#"{{"name":"61ff2e61706b","shown":"{shown}","kind":"file"}}"#);
+    assert_eq!(out, format!(r#"OK {{"entries":[{one}],"complete":true}}"#));
+    let all = list(fd, 1, 1_000).expect("jvm");
+    assert!(all.contains(r#""shown":"plain.txt""#), "{all}");
+    let out = open(fd, Some("61ff2e61706b"), 0);
+    let new: i32 = out.strip_prefix("OK ").expect(&out).parse().expect("fd");
+    // SAFETY: the call gave this descriptor to its caller, which is this test.
+    let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(new) });
+    let mut text = String::new();
+    file.read_to_string(&mut text).expect("read");
+    assert_eq!(text, "by its bytes");
+    let long = "61".repeat(256);
+    for (out, want) in [
+        (list(-1, 0, 1).expect("jvm"), "invalid fd"),
+        (list(fd, 0, 0).expect("jvm"), "budget out of range"),
+        (
+            list(file.as_raw_fd(), 0, 1_000).expect("jvm"),
+            "cannot read the folder",
+        ),
+        (open(-1, Some("61"), 0), "invalid fd"),
+        (open(fd, None, 0), "null argument: name"),
+        (open(fd, Some(&long), 0), "invalid name"),
+        (open(fd, Some(""), 0), "invalid name"),
+        (open(fd, Some("6"), 0), "invalid name"),
+        (open(fd, Some("FF"), 0), "invalid name"),
+        (open(fd, Some("2e2e"), 1), "invalid name"),
+        (open(fd, Some("612f62"), 0), "invalid name"),
+        (open(fd, Some("6100"), 0), "invalid name"),
+        (open(fd, Some("61"), 0), "no such entry"),
+        (
+            open(fd, Some("61ff2e61706b"), 1),
+            "not an entry of that kind",
+        ),
+    ] {
+        assert_eq!(out, format!("KorinException: {want}"));
+    }
+    assert!(folder.metadata().expect("still open").is_dir());
+}
+
 /// Plan 5b Task 11: `nativeHashFd` and `nativeAnalyzeFileFd` borrow the
 /// caller's descriptor (`ParcelFileDescriptor.getFd()`) and never close it,
 /// whatever they return; its offset is neither used nor moved. Errors are
@@ -1253,7 +1404,7 @@ fn fd_calls_never_close_the_caller_fd() {
     let out = analyze_file_fd(id, fd, 60_000);
     let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
     assert!(
-        reply.starts_with(r#"{"v":1,"kind":"file","analyzer":5,"format":"apk","#),
+        reply.starts_with(r#"{"v":1,"kind":"file","analyzer":6,"format":"apk","#),
         "{reply}"
     );
     assert_eq!(
@@ -1289,7 +1440,7 @@ fn fd_calls_never_close_the_caller_fd() {
     );
     assert_eq!(
         analyze_file_fd(id, d.as_raw_fd(), 60_000),
-        r#"OK {"v":1,"kind":"file","analyzer":5,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"OK {"v":1,"kind":"file","analyzer":6,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     // Still open, and its offset was neither used nor moved.
     assert_eq!(file.stream_position().expect("position"), 9);
@@ -1333,7 +1484,7 @@ fn fd_calls_never_close_the_caller_fd() {
 
 #[test]
 fn parse_analysis_over_jni() {
-    let valid = br#"{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;
+    let valid = br#"{"v":1,"kind":"app","analyzer":6,"trackers":["fake"],"issues":["ratio"],"dex_bytes":7}"#;
     let Some(out) = harness_call(
         "parseAnalysis",
         "([BLjava/lang/String;)Ljava/lang/String;",
@@ -1416,7 +1567,7 @@ fn large_directory_over_jni_keeps_hash() {
     let file = std::fs::File::open(&base).expect("open");
     assert_eq!(
         analyze_app_fds(id, Some(&[file.as_raw_fd()]), 90_000, 512 << 20),
-        r#"OK {"v":1,"kind":"app","analyzer":5,"trackers":[],"issues":["zip_limit"],"dex_bytes":0}"#
+        r#"OK {"v":1,"kind":"app","analyzer":6,"trackers":[],"issues":["zip_limit"],"dex_bytes":0}"#
     );
     assert_eq!(scan_close(id), "OK");
 }

@@ -205,8 +205,10 @@ fn generated_at_unix_is_none_when_invalid() {
             lists: Vec::new(),
             withheld: Vec::new(),
             incomplete: Vec::new(),
+            carried: Vec::new(),
             ignored: 0,
             incomplete_ignored: 0,
+            carried_ignored: 0,
         };
         assert_eq!(m.generated_at_unix(), None, "{bad:?}");
     }
@@ -523,9 +525,14 @@ fn manifest_verify_fuzz_seeds_verify() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fuzz/seeds/manifest_verify"
     );
+    // The other target over manifests starts from one of these.
+    let same = ["/carried_kind", "/../manifest_json/carried_kind"];
+    let [one, other] = same.map(|f| std::fs::read(format!("{dir}{f}")).expect("a seed"));
+    assert_eq!(one, other);
     let mut kinds = std::collections::HashSet::new();
     let mut ignored = 0;
     let mut incomplete = false;
+    let mut carried = false;
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
         let path = entry.expect("entry").path();
         let m = verify_signed(&std::fs::read(&path).expect("read"))
@@ -533,11 +540,13 @@ fn manifest_verify_fuzz_seeds_verify() {
         kinds.extend(m.lists.iter().map(|l| l.kind));
         ignored += m.ignored;
         incomplete |= !m.incomplete.is_empty() && m.incomplete_ignored > 0;
+        carried |= !m.carried.is_empty() && m.carried_ignored > 0;
     }
     assert!(
         incomplete,
         "no seed with a known and an unknown incomplete kind"
     );
+    assert!(carried, "no seed with a known and an unknown carried kind");
     for k in [
         ListKind::Shorteners,
         ListKind::Hosting,
@@ -817,4 +826,143 @@ fn malformed_incomplete_is_invalid() {
             "{bad}"
         );
     }
+}
+
+/// A manifest of 2026-12-08T12:00:00Z with the lists `ads` and `hashes`, `phishing` withheld, and
+/// the given `carried` value.
+fn with_carried(carried: &str) -> String {
+    format!(
+        r#"{{"format":1,"generated_at":"2026-12-08T12:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}},{{"id":"hashes","kind":"hashes","file":"hashes.khs","sha256":"{SHA}","size":12,"sources":[]}}],"withheld":["phishing"],"incomplete":["hashes"],"carried":{carried}}}"#
+    )
+}
+
+/// The given kinds, each with the given date.
+fn carried(items: &[(&str, &str)]) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(kind, at)| format!(r#"{{"kind":"{kind}","generated_at":"{at}"}}"#))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+/// A list published again from an earlier publication is named in the signed manifest with the
+/// date of that publication.
+#[test]
+fn a_carried_list_says_its_own_date() {
+    let value = carried(&[("hashes", "2026-12-07T06:00:00Z")]);
+    let parsed = verify_signed(with_carried(&value).as_bytes()).unwrap();
+    assert_eq!(parsed.carried.len(), 1);
+    assert_eq!(parsed.carried[0].kind, ListKind::Hashes);
+    assert_eq!(parsed.carried[0].generated_at_unix(), Some(1_796_623_200));
+    assert_eq!((parsed.carried_ignored, parsed.ignored), (0, 0));
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(
+        json.ends_with(&format!(r#""incomplete":["hashes"],"carried":{value}}}"#)),
+        "{json}"
+    );
+    // Written only when not empty: a manifest without it keeps its exact bytes.
+    for m in [
+        manifest(1, "ads", "ads.kfl", SHA),
+        with_carried("[]").into_bytes(),
+    ] {
+        let plain = validate_manifest_json(&m).unwrap();
+        assert!(plain.carried.is_empty());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("carried"));
+    }
+}
+
+/// The date is earlier than the manifest's, by 7 days at most.
+#[test]
+fn a_carried_list_is_at_most_seven_days_older() {
+    for (at, want) in [
+        ("2026-12-08T11:59:59Z", None),
+        ("2026-12-01T12:00:00Z", None),
+        (
+            "2026-12-01T11:59:59Z",
+            Some("a carried kind over 7 days old"),
+        ),
+        (
+            "1970-01-01T00:00:00Z",
+            Some("a carried kind over 7 days old"),
+        ),
+        (
+            "2026-12-08T12:00:00Z",
+            Some("a carried kind not older than the manifest"),
+        ),
+        (
+            "2026-12-09T12:00:00Z",
+            Some("a carried kind not older than the manifest"),
+        ),
+        (
+            "2026-12-07",
+            Some("carried generated_at must be YYYY-MM-DDTHH:MM:SSZ"),
+        ),
+        (
+            "",
+            Some("carried generated_at must be YYYY-MM-DDTHH:MM:SSZ"),
+        ),
+    ] {
+        let value = carried(&[("ads", at)]);
+        let got = validate_manifest_json(with_carried(&value).as_bytes());
+        match want {
+            None => assert_eq!(got.unwrap().carried[0].generated_at, at),
+            Some(why) => assert_eq!(got, Err(ManifestError::Invalid(why)), "{at}"),
+        }
+    }
+}
+
+#[test]
+fn malformed_carried_is_invalid() {
+    let day = "2026-12-07T06:00:00Z";
+    for (items, want) in [
+        (
+            vec![("ads", day), ("ads", "2026-12-06T06:00:00Z")],
+            "duplicate carried kind",
+        ),
+        // Neither a kind that is not published nor, so, a withheld one.
+        (vec![("malware", day)], "a carried kind that is not listed"),
+        (
+            vec![("ads", day), ("phishing", day)],
+            "a carried kind that is not listed",
+        ),
+    ] {
+        let got = validate_manifest_json(with_carried(&carried(&items)).as_bytes());
+        assert_eq!(got, Err(ManifestError::Invalid(want)), "{items:?}");
+    }
+    for bad in [
+        "null",
+        "{}",
+        r#""ads""#,
+        r#"["ads"]"#,
+        "[null]",
+        "[[]]",
+        r#"[["ads","2026-12-07T06:00:00Z"]]"#,
+        r#"[{"kind":"ads"}]"#,
+        r#"[{"generated_at":"2026-12-07T06:00:00Z"}]"#,
+        r#"[{"kind":1,"generated_at":"2026-12-07T06:00:00Z"}]"#,
+        r#"[{"kind":"ads","generated_at":1796623200}]"#,
+        r#"[{"kind":"ads","generated_at":null}]"#,
+        r#"[{"kind":"ads","generated_at":"2026-12-07T06:00:00Z","size":1}]"#,
+        r#"[{"kind":"ads","kind":"ads","generated_at":"2026-12-07T06:00:00Z"}]"#,
+        r#"[{"kind":"future","kind":"future"}]"#,
+        r#"[],"carried":[]"#,
+    ] {
+        assert!(
+            matches!(
+                validate_manifest_json(with_carried(bad).as_bytes()),
+                Err(ManifestError::Json(_))
+            ),
+            "{bad}"
+        );
+    }
+}
+
+/// A kind this version does not know is dropped whole and counted; the known ones stay.
+#[test]
+fn unknown_carried_kind_is_dropped() {
+    let value = r#"[{"kind":"future","since":3},{"kind":"ads","generated_at":"2026-12-07T06:00:00Z"},{"kind":"future"}]"#;
+    let parsed = validate_manifest_json(with_carried(value).as_bytes()).unwrap();
+    assert_eq!(parsed.carried.len(), 1);
+    assert_eq!(parsed.carried[0].kind, ListKind::Ads);
+    assert_eq!((parsed.carried_ignored, parsed.ignored), (2, 0));
 }

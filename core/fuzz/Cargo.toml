@@ -73,6 +73,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "manifest_json"
+path = "fuzz_targets/manifest_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "manifest_verify"
 path = "fuzz_targets/manifest_verify.rs"
 test = false
@@ -145,6 +152,13 @@ bench = false
 [[bin]]
 name = "file_analyze"
 path = "fuzz_targets/file_analyze.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_pages"
+path = "fuzz_targets/file_pages.rs"
 test = false
 doc = false
 bench = false
