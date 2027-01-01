@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.groupsFrom
 import io.github.egt17baa.egtkorin.files.CheckAge
 import io.github.egt17baa.egtkorin.files.CheckStamp
 import io.github.egt17baa.egtkorin.files.ClockNow
@@ -141,7 +142,7 @@ class FilesModuleStateTest {
         access = accessFlow,
         checkAccess = { checks++ },
         cursor = cursorFlow,
-        rows = rows,
+        groups = groupsFrom(rows),
         quarantine = quarantine,
         watch = watchFlow,
         stoppedReason = reason,

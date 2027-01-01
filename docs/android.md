@@ -1265,9 +1265,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de un archivo recién movido. El valor y el modo del diario van al resumen del trabajo en cada versión, sea cual sea.
 - **`AppWatchEndToEndTest`** (`apps/`). Lo que la app lee de las apps que un móvil puede esconder, la comparación con la
   lista de la clase `stalkerware` y el asistente para quitar una app. Usa dos apps propias de `android/e2e-watch`,
-  `e2e-watch.apk` y `e2e-watch-other.apk` (las compila `scripts/build_e2e_target.sh`), que no piden permisos y cuyos
-  servicios no hacen nada. La CI las instala solo para esta clase y las quita después: `e2e-target` tiene que seguir sin
-  componentes, y las demás pruebas, ver el mismo móvil que sin ellas. El certificado y los hashes se leen del móvil. Lo
+  `e2e-watch.apk` y `e2e-watch-other.apk` (las compila `scripts/build_e2e_target.sh`), que no piden permisos. Sus
+  servicios no hacen nada, salvo uno: el de accesibilidad de `e2e-watch.apk` dice que no es una herramienta de
+  accesibilidad y lee de verdad las ventanas y los eventos que Android le da; un proveedor de la misma app cuenta a la
+  prueba qué textos ha tenido, y solo responde a EgtKorin. La CI las instala solo para esta clase y las quita después:
+  `e2e-target` tiene que seguir sin componentes, y las demás pruebas, ver el mismo móvil que sin ellas. El certificado y los hashes se leen del móvil. Lo
   que una prueba cambia en los Ajustes lo devuelve al acabar, también si falla (`DeviceChoices`). Comprueba:
   - `accessibility_service_on_and_not_bound_is_read_as_on`: con `UiAutomation` en uso, Android no enlaza otros servicios
     de accesibilidad; uno encendido en los Ajustes se lee como encendido. La línea `accessibility on=… bound=…` dice
@@ -1293,8 +1295,14 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     recientes no enseña nada de Inicio.
   - `the_details_of_an_app_to_review_lead_to_the_assistant_and_back`: el camino de una persona, de Inicio a la lista, a la
     ficha y, con «Quiero quitarla», al asistente, sin que se abra nada de Android; «Atrás» vuelve a la ficha.
+  - `service_that_is_not_a_tool_reads_none_of_the_discreet_screens_and_reads_another`: con los dos servicios enlazados a
+    la vez, la herramienta de la prueba lee los textos de Inicio con algo que revisar, la lista, la ficha, el asistente
+    y el informe, y el servicio que no es una herramienta no tiene ninguno. Antes y después lee los de otra pantalla
+    de la app, para saber que estaba leyendo.
+  - `steps_of_accessibility_and_notifications_say_done_only_without_their_access`: los pasos del asistente dicen «Hecho»
+    solo cuando la app ya no tiene ese acceso, y «Sigue activo» al volver sin cambio.
 
-  Todas corren en todas las versiones y el script exige la línea de las trece. En las demás el asistente se pone
+  Todas corren en todas las versiones, quince en total. En las demás el asistente se pone
   directamente sobre `MainActivity`, con las mismas piezas: la app que quitan no tiene por qué tener un nivel cuya ficha
   lleve a él.
 - **`ReportEndToEndTest`** (`report/`). «Guardar un informe» como lo hace una persona: de la ficha de la app de prueba
@@ -2757,6 +2765,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Esquema 4** (ronda 4 de las tareas 27+28): `MIGRATION_3_4` añade a `file_scan_results` la columna `shortReads`
     (0 en toda fila existente; el resto de columnas, igual). Una fila de la versión 3 guardada tras una lectura corta
     cuenta como nunca leída corta: se lee otra vez y se cuenta desde ahí (`MigrationTest`).
+  - **Esquema 8:** `MIGRATION_7_8` añade a `file_scan_results` dos índices, el de sus grupos y el de la marca de aviso.
+    No cambia ninguna fila ni ninguna columna.
 - **Una fila con un veredicto que no se leyó** (spec §5.6, §5.12; revisión T4-M3): un veredicto guardado desconocido
   se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
   estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a
@@ -3106,6 +3116,27 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     de la cuarentena. Nunca da por pendiente una ruta restaurada con ese hash (`restored_files`, [S10]; la misma ruta
     con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la
     restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
+- **La tabla de archivos, por partes** (`data/FileRowGroup.kt`). Ni una pasada sin nada nuevo, ni un barrido de avisos,
+  ni una pantalla leen `file_scan_results` entera. Sí se leen juntas las filas por comparar cuando llega una lista
+  nueva (`notComparedWith`) y las «sin coincidencias» de la versión anterior cuando cambia el analizador
+  (`noMatchOfOtherVersion`): casi todas, una vez cada cambio. La base de datos cuenta las filas por grupos: las que
+  tienen el mismo veredicto, estado, motivos, razones de APK, versión del analizador y lista. Son unas pocas decenas
+  aunque haya 200 000 archivos. Lo que significa cada grupo lo deciden las mismas reglas de Kotlin que una fila
+  (`FileLimits`, `FileTexts`, `FileScanRules`), sobre una fila que lo representa: no hay otra definición de «protegido»
+  en SQL.
+  - **Inicio y tarjeta de archivos** (`filesModule`): solo los grupos, con cuántas filas de cada uno están en los
+    volúmenes presentes. Al momento y después, como mucho, una vez por segundo (`groupsForScreen`); lo último que se
+    escribe siempre se cuenta.
+  - **Lista de resultados** (`FilesViewModel`): de los grupos sin nada que decir, el número; de los demás, sus filas, en
+    páginas de 500 por ruta. En memoria queda de cada una lo que la lista enseña. Una lista con muchos archivos que
+    decir sigue creciendo con ellos, no con la tabla.
+  - **Cola** (`retryStored`): solo mira las filas de los grupos que pueden tener algo pendiente
+    (`FileScanRules.mayBeDue`), y de cada fila decide la regla de siempre.
+  - **Avisos** (`FileAlertLedger`): las filas con marca y las de un veredicto que avisa, por índice, y si tienen fila las
+    rutas con aviso propio.
+  - `FileRowGroupTest` compara, con filas al azar, el estado y la lista con los que salen de leer todas las filas.
+    `FileTableCostTest` exige que las filas que recibe cada parte no crezcan con la tabla; con
+    `EGTKORIN_TABLE_ROWS=50000,200000` mide tablas grandes.
 - **Vigilancia** (tarea 18; spec Plan 5b §5.4, §5.6; `files/WatchedFolders`, `FileWatcher`, `DownloadsObserver`,
   `Debouncer`, `RecoveryScan`). Las piezas existen y están probadas; arrancarlas en el servicio es de la tarea 19.
   - **Qué se vigila:** `Download` del almacenamiento principal, dos niveles de subcarpetas, y estas carpetas cuando
@@ -3472,12 +3503,10 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     decía «Estás protegido», el texto anterior del escudo: lo aceptado no cambia), para la V1 (queda escrito en la
     documentación). Sin condición; D1 lo mira (comprobación 14).
 21. **Límite declarado 21 — Cada pasada carga la tabla entera de resultados** (auditoría «no hacer daño» I-1,
-    DNH-I1; coste). Cada pasada carga entera la tabla de resultados (hasta 200 000 filas tras un
-    análisis completo) y la pantalla de inicio la relee entera en cada escritura: CPU y batería; que el proceso
-    principal (con el filtro DNS y la vigilancia) se quede sin memoria cerca de 200 000 filas es una pista del
-    auditor, sin medir. Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b
-    (se arregla o se mide como seguro antes de la V1). Puerta: primera tarea del Plan 6, arreglado o medido seguro
-    antes de D1 y del PR de V1; EgtKorin no se instala en el móvil del titular antes.
+    DNH-I1; coste). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b
+    (se arregla o se mide como seguro antes de la V1). **Arreglado:** la pasada, los avisos, Inicio y la lista
+    leen la tabla por partes (arriba, «La tabla de archivos, por partes»); las filas que reciben no crecen con ella,
+    medido con 50 000 y 200 000 sin móvil. Falta medir la memoria en el emulador.
 22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hace repasar las carpetas vigiladas cada 3 s** (auditoría
     «no hacer daño» I-2, DNH-I2; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
     sincronización, restauración de fotos) lanza revisiones de recuperación de las carpetas vigiladas, una cada 3 s

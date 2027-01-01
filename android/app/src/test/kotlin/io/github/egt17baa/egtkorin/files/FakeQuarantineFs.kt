@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
+import androidx.sqlite.db.SupportSQLiteQuery
+import io.github.egt17baa.egtkorin.data.FileRowGroup
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -14,6 +16,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import io.github.egt17baa.egtkorin.data.groupsOf
+import io.github.egt17baa.egtkorin.data.rowsIn
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -511,6 +515,41 @@ class FakeFileScanDao(
         allReads++
         return rows.value.values.toList()
     }
+
+    /** How many times the whole table was counted ([groups]). */
+    var counted = 0
+
+    override fun observeGroups(query: SupportSQLiteQuery): Flow<List<FileRowGroup>> = error("no database here")
+
+    override fun observeGroups(roots: List<String>?): Flow<List<FileRowGroup>> = rows.map { groupsOf(it.values, roots) }
+
+    override suspend fun groups(query: SupportSQLiteQuery): List<FileRowGroup> = error("no database here")
+
+    override suspend fun groups(): List<FileRowGroup> {
+        counted++
+        return groupsOf(rows.value.values, null)
+    }
+
+    override suspend fun pageOfGroup(
+        verdict: String,
+        status: String,
+        issues: String,
+        apkReasons: String,
+        analyzerVersion: Int,
+        hashesListAtUnix: Long?,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity> {
+        val cells = FileRowGroup.Cells(verdict, status, issues, apkReasons)
+        return rowsIn(rows.value.values, cells, analyzerVersion, hashesListAtUnix)
+            .filter { it.path > after }
+            .take(limit)
+    }
+
+    override suspend fun markedOr(verdicts: List<FileVerdict>): List<FileScanResultEntity> =
+        rows.value.values.filter { it.alertedKind != null || it.verdict in verdicts }
+
+    override suspend fun withRow(paths: List<String>): List<String> = paths.filter { it in rows.value }
 
     override suspend fun under(dir: String): List<FileScanResultEntity> {
         val prefix = dir.trimEnd('/') + "/"

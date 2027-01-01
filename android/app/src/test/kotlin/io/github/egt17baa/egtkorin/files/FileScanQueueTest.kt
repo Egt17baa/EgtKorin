@@ -3478,7 +3478,8 @@ class FileScanQueueTest {
         scheduler.advanceUntilIdle()
 
         assertTrue(files.all { row(it)?.status == FileStatus.COMPLETE })
-        assertEquals("three passes of 64, one read of every row", 1, results.allReads)
+        assertEquals("three passes of 64, one count of the table", 1, results.counted)
+        assertEquals("never read whole", 0, results.allReads)
     }
 
     @Test

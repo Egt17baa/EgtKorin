@@ -174,3 +174,20 @@ val MIGRATION_6_7: Migration =
             db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
         }
     }
+
+/**
+ * Version 7 to 8: two indices of the file results, by what the rows are counted by and by alert mark. No row and no
+ * column changes.
+ */
+val MIGRATION_7_8: Migration =
+    object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `file_scan_results_groups` ON `file_scan_results` " +
+                    "(`verdict`, `status`, `issues`, `apkReasons`, `analyzerVersion`, `hashesListAtUnix`, `path`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `file_scan_results_alerted` ON `file_scan_results` (`alertedKind`)",
+            )
+        }
+    }

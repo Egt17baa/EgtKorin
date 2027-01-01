@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.groupsFrom
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -201,7 +202,7 @@ class FileCorpusHostTest {
             settings = MutableStateFlow(Settings(filesEnabled = true)),
             access = MutableStateFlow(true),
             cursor = MutableStateFlow(FILES_CURSOR),
-            rows = rows,
+            groups = groupsFrom(rows),
             quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
             watch = MutableStateFlow(WatchMode.REALTIME),
             stoppedReason = MutableStateFlow(null),

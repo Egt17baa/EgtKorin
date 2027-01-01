@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // The state, and one function per part that reads it.
+
 package io.github.egt17baa.egtkorin.ui.files
 
 import android.os.Build
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileRowGroup
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -28,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
@@ -433,7 +438,8 @@ class FilesSources(
     val checkAccess: () -> Unit = {},
     /** The full scan cursor: may throw an `IOException`. */
     val cursor: Flow<FullScanCursor> = flowOf(FullScanCursor()),
-    val rows: Flow<List<FileScanResultEntity>> = flowOf(emptyList()),
+    /** The stored rows counted by groups, with how many of each are on the volumes given (null: every one counts). */
+    val groups: (StorageRootsNow?) -> Flow<List<FileRowGroup>> = { flowOf(emptyList()) },
     val quarantine: Flow<QuarantineUsage> = flowOf(QuarantineUsage.EMPTY),
     val watch: Flow<WatchMode> = flowOf(WatchMode.PERIODIC),
     val stoppedReason: Flow<String?> = flowOf(null),
@@ -475,12 +481,8 @@ data class StorageRootsNow(
     val primary: String,
     val mounted: List<String>,
 ) {
-    fun away(path: String): Boolean = !under(path, primary) && mounted.none { under(path, it) }
-
-    private fun under(
-        path: String,
-        root: String,
-    ): Boolean = path == root || path.startsWith(root.trimEnd('/') + "/")
+    /** The folders that hold every row that is not away. */
+    val roots: List<String> get() = (listOf(primary) + mounted).distinct()
 }
 
 /**
@@ -588,8 +590,8 @@ private fun CoroutineScope.followReads(
     }
     launch {
         // An unreadable list of volumes is unknown: every row counts.
-        val volumes = sources.volumes.catch { emit(null) }
-        combine(sources.cursor, sources.rows, sources.quarantine, volumes, ::stored)
+        val volumes = sources.volumes.catch { emit(null) }.distinctUntilChanged()
+        combine(sources.cursor, volumes.flatMapLatest(sources.groups), sources.quarantine, ::stored)
             .retryWithBackoff { e ->
                 log("files module: state unreadable", e)
                 fault(FilesFault.STORED, true)
@@ -648,14 +650,15 @@ private fun withFaults(
 /** What one good read of the stored sources (and of the volumes there now) sets on the state. */
 private fun stored(
     cursor: FullScanCursor,
-    all: List<FileScanResultEntity>,
+    groups: List<FileRowGroup>,
     quarantine: QuarantineUsage,
-    volumes: StorageRootsNow?,
 ): (FilesModuleState) -> FilesModuleState {
+    // The same rules as for one row, over a row that stands for its group.
+    val all = groups.map { it to it.sample() }
     // The rows of a removable volume that is not there back nothing and hold nothing (bad news
     // aside: a known match or a risk is still shown); they count again when it is back.
-    val rows = if (volumes == null) all else all.filterNot { volumes.away(it.path) }
-    val noMatch = rows.filter { it.verdict == FileVerdict.NO_MATCH }
+    val rows = all.filter { (group, _) -> group.here > 0 }
+    val noMatch = rows.filter { (_, r) -> r.verdict == FileVerdict.NO_MATCH }
     return {
         it.copy(
             initialFullDone = cursor.initialDoneMs != null,
@@ -667,27 +670,36 @@ private fun stored(
             lastCompleteFullVersion = cursor.completeVersion,
             fullTruncated = cursor.truncated,
             fullUnlisted = cursor.unlisted,
-            threats = all.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
-            risks = all.count { r -> r.verdict == FileVerdict.RISK },
-            unscanned = rows.count { r -> r.verdict == FileVerdict.UNSCANNED },
-            hashed = rows.count { r -> r.status == FileStatus.HASHED },
+            threats = all.everywhere { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
+            risks = all.everywhere { r -> r.verdict == FileVerdict.RISK },
+            unscanned = rows.here { r -> r.verdict == FileVerdict.UNSCANNED },
+            hashed = rows.here { r -> r.status == FileStatus.HASHED },
             rowListTimes =
                 rows
-                    .filter { r -> r.sha256 != null && r.status != FileStatus.HASHED }
-                    .map { r -> r.hashesListAtUnix }
+                    .filter { (group, r) -> group.hereHashed && r.status != FileStatus.HASHED }
+                    .map { (group, _) -> group.hashesListAtUnix }
                     .toSet(),
-            unanswered = rows.count { r -> ANALYZER_UNAVAILABLE in r.issues },
-            unanalysed = rows.count { r -> r.issues.any(UNANALYSED::contains) },
-            partial = noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
+            unanswered = rows.here { r -> ANALYZER_UNAVAILABLE in r.issues },
+            unanalysed = rows.here { r -> r.issues.any(UNANALYSED::contains) },
+            partial = noMatch.here { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
             partialFailures =
-                noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
+                noMatch.here { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
             // Re-review m-5: every stored one, a volume away too (the card's word, not the module's hold).
-            readEmpty = all.count(FileLimits::readEmpty),
-            positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
+            readEmpty = all.everywhere(FileLimits::readEmpty),
+            positiveVersions =
+                rows.filter { (_, r) -> FileLimits.backsPositive(r) }.map { (_, r) -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,
         )
     }
 }
+
+/** How many rows are in the groups whose sample is as [which] says, wherever they are. */
+private fun List<Pair<FileRowGroup, FileScanResultEntity>>.everywhere(which: (FileScanResultEntity) -> Boolean): Int =
+    sumOf { (group, sample) -> if (which(sample)) group.total else 0 }
+
+/** As [everywhere], only the rows of the volumes that are there. */
+private fun List<Pair<FileRowGroup, FileScanResultEntity>>.here(which: (FileScanResultEntity) -> Boolean): Int =
+    sumOf { (group, sample) -> if (which(sample)) group.here else 0 }
 
 /** A Binder read that fails is logged and reads as null (unknown), never a crash. */
 @Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged.

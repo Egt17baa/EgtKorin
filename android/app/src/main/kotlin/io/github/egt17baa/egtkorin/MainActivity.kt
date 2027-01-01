@@ -51,6 +51,7 @@ import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
 import io.github.egt17baa.egtkorin.ui.files.HeldFiles
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.QuarantineViewModel
+import io.github.egt17baa.egtkorin.ui.files.StoredFiles
 import io.github.egt17baa.egtkorin.ui.home.HomeSources
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
@@ -150,7 +151,7 @@ class MainActivity :
 
     private val files by viewModels<FilesViewModel> {
         FilesViewModel.factory(
-            { graph.db.fileScans().observeAll() },
+            { StoredFiles(graph.db.fileScans()) },
             graph::analyzerVersionNow,
             graph::hashListAt,
             graph::hashListWhole,

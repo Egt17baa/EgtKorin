@@ -52,7 +52,7 @@ class FileAlertLedger(
         try {
             val old = alerts.oldTagsUp()
             if (old.isEmpty()) return
-            val rows = results.all().associateBy { FileAlertTags.oldTag(it.path) }
+            val rows = alertable().associateBy { FileAlertTags.oldTag(it.path) }
             for (tag in old) {
                 val row = rows[tag]
                 val kind = row?.let { standing(it) }
@@ -87,7 +87,7 @@ class FileAlertLedger(
         // Only a row with something to do (its kind and its mark disagree) is looked up and tagged (review I1): a sweep
         // runs at every pass, and most rows (no match, already posted) ask for nothing.
         val files =
-            results.all().mapNotNull { row ->
+            alertable().mapNotNull { row ->
                 actionOf(row)?.let { LedgerEntry(fileKey(row.path), it, quietGroup = it in RISKS) }
             }
         val held =
@@ -117,7 +117,8 @@ class FileAlertLedger(
     }
 
     override suspend fun liveKeys(): Set<String> {
-        val files = results.all().map { fileKey(it.path) }
+        // An alert up is of a file with a tag, or of nobody known ([owns]).
+        val files = withRow(alerts.taggedFiles()).map(::fileKey)
         val held = quarantine.inState(QuarantineState.entries).map { FileAlerts.quarantineTag(it.id) }
         return (files + held).toSet()
     }
@@ -139,10 +140,9 @@ class FileAlertLedger(
         val risks = alerts.strays(risk = true)
         val matches = alerts.strays(risk = false)
         if (files.isEmpty() && risks.isEmpty() && matches.isEmpty()) return
-        val rows = results.all()
-        (files - rows.mapTo(HashSet()) { it.path }).forEach(alerts::cancelFile)
+        (files - withRow(files)).forEach(alerts::cancelFile)
         if (risks.isEmpty() && matches.isEmpty()) return
-        val marked = rows.filter { it.alertedKind != null && !alerts.isFileUp(it.path) }
+        val marked = results.markedOr(emptyList()).filter { it.alertedKind != null && !alerts.isFileUp(it.path) }
         val (notMoved, others) = marked.partition { it.alertedKind == FileAlertKind.NOT_MOVED.name }
         risks.drop(others.size).forEach(alerts::cancel)
         if (matches.size > notMoved.size) {
@@ -151,6 +151,19 @@ class FileAlertLedger(
             matches.forEach(alerts::cancel)
             notMoved.forEach { alertAgain(it.copy(alertedKind = null)) }
         }
+    }
+
+    /** The rows that merit an alert or have a mark, the first read first: no other asks for anything ([actionOf]). */
+    private suspend fun alertable(): List<FileScanResultEntity> {
+        val rows = results.markedOr(FileAlertKind.ALERTED)
+        return rows.sortedBy { it.scannedAtMs }
+    }
+
+    /** The ones of [paths] that have a row. */
+    private suspend fun withRow(paths: Set<String>): Set<String> {
+        val found = HashSet<String>()
+        paths.chunked(PATHS_AT_ONCE).forEach { found += results.withRow(it) }
+        return found
     }
 
     private suspend fun alertAgain(row: FileScanResultEntity) {
@@ -238,6 +251,9 @@ class FileAlertLedger(
     companion object {
         private const val QUARANTINE = "q:"
         private const val FILE = "f:"
+
+        /** How many paths one statement asks for. */
+        private const val PATHS_AT_ONCE = 500
 
         /** The key of the file at [path]. */
         internal fun fileKey(path: String): String = FILE + path

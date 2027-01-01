@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.groupsFrom
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
 import io.github.egt17baa.egtkorin.files.WatchCoverage
@@ -52,7 +53,7 @@ class FilesModuleVersionTest {
         settings = MutableStateFlow(Settings(filesEnabled = true)),
         access = MutableStateFlow(true),
         cursor = cursor,
-        rows = rows,
+        groups = groupsFrom(rows),
         quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
         watch = MutableStateFlow(WatchMode.REALTIME),
         stoppedReason = MutableStateFlow(null),

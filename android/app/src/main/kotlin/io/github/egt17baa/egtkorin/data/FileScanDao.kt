@@ -6,12 +6,15 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 @Suppress("TooManyFunctions") // One query per question the file module asks of its rows.
 interface FileScanDao {
+    /** Every row. Not for the app's own work: the table may hold hundreds of thousands ([observeGroups], [ofGroup]). */
     @Query("SELECT * FROM file_scan_results ORDER BY path")
     fun observeAll(): Flow<List<FileScanResultEntity>>
 
@@ -21,8 +24,72 @@ interface FileScanDao {
     @Query("SELECT * FROM file_scan_results WHERE path = :path")
     suspend fun get(path: String): FileScanResultEntity?
 
+    /** Every row, as [observeAll]. */
     @Query("SELECT * FROM file_scan_results")
     suspend fun all(): List<FileScanResultEntity>
+
+    /** What [FileRowGroup.query] answers, again after each write. */
+    @RawQuery(observedEntities = [FileScanResultEntity::class])
+    fun observeGroups(query: SupportSQLiteQuery): Flow<List<FileRowGroup>>
+
+    /** The whole table counted by groups, with how much of each is under [roots] (null: everywhere). */
+    fun observeGroups(roots: List<String>?): Flow<List<FileRowGroup>> = observeGroups(FileRowGroup.query(roots))
+
+    @RawQuery
+    suspend fun groups(query: SupportSQLiteQuery): List<FileRowGroup>
+
+    /** As [observeGroups], once and wherever the files are. */
+    suspend fun groups(): List<FileRowGroup> = groups(FileRowGroup.query(null))
+
+    /** The next [limit] rows of a group after the path [after], by path. */
+    @Query(PAGE_OF_GROUP)
+    @Suppress("LongParameterList") // The columns of the index, in its order.
+    suspend fun pageOfGroup(
+        verdict: String,
+        status: String,
+        issues: String,
+        apkReasons: String,
+        analyzerVersion: Int,
+        hashesListAtUnix: Long?,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity>
+
+    /** What [keep] makes of each row of [group] (null: nothing kept), reading a page of them at a time. */
+    suspend fun <T : Any> ofGroup(
+        group: FileRowGroup,
+        keep: suspend (FileScanResultEntity) -> T?,
+    ): List<T> {
+        val kept = ArrayList<T>()
+        var after = ""
+        while (true) {
+            val page =
+                with(group.cells) {
+                    val (version, listAt) = group.analyzerVersion to group.hashesListAtUnix
+                    pageOfGroup(
+                        verdictCell,
+                        statusCell,
+                        issuesCell,
+                        apkReasonsCell,
+                        version,
+                        listAt,
+                        after,
+                        ROWS_A_PAGE,
+                    )
+                }
+            for (row in page) keep(row)?.let(kept::add)
+            if (page.size < ROWS_A_PAGE) return kept
+            after = page.last().path
+        }
+    }
+
+    /** The rows of one of [verdicts], and those with an alert mark whatever their verdict. */
+    @Query(MARKED_OR)
+    suspend fun markedOr(verdicts: List<FileVerdict>): List<FileScanResultEntity>
+
+    /** The ones of [paths] that have a row (one statement: some hundreds at a time). */
+    @Query("SELECT path FROM file_scan_results WHERE path IN (:paths)")
+    suspend fun withRow(paths: List<String>): List<String>
 
     /**
      * The rows under [dir] at any depth (`dir/…`; a trailing `/` on [dir] is ignored, so `/` is every row). The
@@ -112,4 +179,18 @@ interface FileScanDao {
         path: String,
         kind: String?,
     )
+
+    companion object {
+        /** How many rows [ofGroup] holds at once. */
+        const val ROWS_A_PAGE = 500
+
+        /** The columns of the index, in its order. */
+        const val PAGE_OF_GROUP =
+            "SELECT * FROM file_scan_results WHERE verdict = :verdict AND status = :status AND issues = :issues " +
+                "AND apkReasons = :apkReasons AND analyzerVersion = :analyzerVersion " +
+                "AND hashesListAtUnix IS :hashesListAtUnix AND path > :after ORDER BY path LIMIT :limit"
+
+        /** A mark is any text: `>= ''` is «not null» said so that the index is used. */
+        const val MARKED_OR = "SELECT * FROM file_scan_results WHERE alertedKind >= '' OR verdict IN (:verdicts)"
+    }
 }

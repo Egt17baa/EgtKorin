@@ -7,9 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileRowGroup
+import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.groupsForScreen
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.safeLog
@@ -164,10 +167,18 @@ class FilesListActions(
     val onBack: () -> Unit = {},
 )
 
+/** The stored rows as the list reads them: counted by groups, and by pages only those of a group it has to show. */
+class StoredFiles(
+    val groups: Flow<List<FileRowGroup>>,
+    val rowsOf: suspend (FileRowGroup) -> List<FileRow>,
+) {
+    constructor(dao: FileScanDao) : this(dao.groupsForScreen(null), { group -> dao.ofGroup(group, ::fileRow) })
+}
+
 /** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
 @Suppress("LongParameterList") // One flow per source, and three that only tests give.
 class FilesViewModel(
-    rows: Flow<List<FileScanResultEntity>>,
+    private val files: StoredFiles,
     /** The analyzer's version now; null or a failure: unknown (no row is then «Sin coincidencias»). */
     analyzerVersion: Flow<Int?>,
     /**
@@ -193,7 +204,8 @@ class FilesViewModel(
             // A version that cannot be read is unknown: then no row is «Sin coincidencias».
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
             val wholes = hashListWhole.unknownWhileFailing(log, "hash list")
-            combine(rows, analyzerVersion.unknownWhileFailing(log), listAt, wholes) { stored, version, at, whole ->
+            val versions = analyzerVersion.unknownWhileFailing(log)
+            combine(files.groups, versions, listAt, wholes) { stored, version, at, whole ->
                 read(stored, version, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
             }.retryWithBackoff { e ->
                 log("file list unreadable", e)
@@ -205,37 +217,44 @@ class FilesViewModel(
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
     fun visible(shown: Boolean) = ages.visible(shown)
 
-    private fun read(
-        stored: List<FileScanResultEntity>,
+    private suspend fun read(
+        groups: List<FileRowGroup>,
         version: Int?,
         listAt: Long?,
     ): FilesListState {
-        val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
+        val samples = groups.map { it to it.sample() }
+        val (old, current) = samples.partition { (_, r) -> FileTexts.pendingAgain(r, version) }
         // GAP-2: a no-match compared with an older list (or none) is counted apart, never «Sin coincidencias».
-        val (unmatched, matched) = current.partition { r -> FileTexts.notRematched(r, listAt) }
-        val (quiet, said) = matched.map(::fileRow).partition(::isNoMatch)
+        val (unmatched, matched) = current.partition { (_, r) -> FileTexts.notRematched(r, listAt) }
+        // With nothing to say whichever its row is: only counted. An APK with reasons is read to know its level.
+        val (silent, read) = matched.partition { (_, r) -> r.apkReasons.isEmpty() && isNoMatch(fileRow(r)) }
+        val (quiet, said) = rowsOf(read).partition(::isNoMatch)
         // D-4: the files read empty are never among the listed rows; one line counts them.
         val (empty, listed) = said.partition { it.readEmpty }
         // Bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
-        val kept =
-            old
-                .filter { r -> r.apkReasons.isNotEmpty() }
-                .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
+        val kept = rowsOf(old.filter(::hasReasons)).map { it.copy(apkRisk = null, pendingAgain = true) }
         // An APK with reasons stays listed with its level: that analysis is of the current version (S-I4).
-        val unmatchedApks = unmatched.filter { r -> r.apkReasons.isNotEmpty() }.map(::fileRow)
-        val shown = sortFileRows(listed + kept + unmatchedApks)
+        val unmatchedApks = rowsOf(unmatched.filter(::hasReasons))
+        // A row written again between two reads may have come in both: its file is listed once.
+        val shown = sortFileRows(listed + kept + unmatchedApks).distinctBy { it.path }
+        val paths = shown.mapTo(HashSet()) { it.path }
         return FilesListState(
             loaded = true,
             rows = shown,
-            noMatch = quiet.size,
-            pendingAgain = old.size,
-            readEmpty = sortFileRows(empty),
-            notRematched = unmatched.size,
+            noMatch = silent.sumOf { (group, _) -> group.total } + quiet.size,
+            pendingAgain = old.sumOf { (group, _) -> group.total },
+            readEmpty = sortFileRows(empty.filterNot { it.path in paths }).distinctBy { it.path },
+            notRematched = unmatched.sumOf { (group, _) -> group.total },
             noHashList = listAt == null,
             hashListAt = listAt,
             nowMs = clock(),
         )
     }
+
+    private fun hasReasons(group: Pair<FileRowGroup, FileScanResultEntity>) = group.second.apkReasons.isNotEmpty()
+
+    private suspend fun rowsOf(groups: List<Pair<FileRowGroup, FileScanResultEntity>>): List<FileRow> =
+        groups.flatMap { (group, _) -> files.rowsOf(group) }
 
     fun close() = scope.cancel()
 
@@ -243,13 +262,15 @@ class FilesViewModel(
 
     companion object {
         fun factory(
-            rows: () -> Flow<List<FileScanResultEntity>>,
+            files: () -> StoredFiles,
             analyzerVersion: () -> Flow<Int?>,
             hashListAt: () -> Flow<Long?>,
             hashListWhole: () -> Flow<ListWhole>,
         ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt(), hashListWhole = hashListWhole()) }
+                initializer {
+                    FilesViewModel(files(), analyzerVersion(), hashListAt(), hashListWhole = hashListWhole())
+                }
             }
     }
 }

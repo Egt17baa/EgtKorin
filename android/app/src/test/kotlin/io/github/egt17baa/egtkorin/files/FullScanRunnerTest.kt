@@ -490,11 +490,7 @@ class FullScanRunnerTest {
                     settings = flowOf(Settings(filesEnabled = true)),
                     access = flowOf(true),
                     cursor = flowOf(cursor.value),
-                    rows =
-                        flowOf(
-                            results.rows.value.values
-                                .toList(),
-                        ),
+                    groups = { results.observeGroups(it?.roots) },
                     hashListAt = flowOf(LIST_AT),
                     hashListWhole = flowOf(ListWhole.WHOLE),
                     analyzerVersion = flowOf(version),

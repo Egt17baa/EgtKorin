@@ -936,6 +936,18 @@ class FileAlertsTest {
         assertEquals(1, runBlocking { sweeper.sweep(SweepReason.PERMISSION_GRANTED) })
     }
 
+    /** An alert whose file has no row, or a held file's that is not there, is nobody's. */
+    @Test
+    fun only_a_file_with_a_row_keeps_its_alert_alive() {
+        store(risk("$DOWNLOAD/a.pdf"), risk("$DOWNLOAD/b.pdf"))
+        store(held())
+        runBlocking { sweeper.sweep(SweepReason.APP_START) }
+        runBlocking { results.delete(listOf("$DOWNLOAD/b.pdf")) }
+
+        val live = runBlocking { ledger.liveKeys() }
+        assertEquals(setOf(FileAlertLedger.fileKey("$DOWNLOAD/a.pdf"), FileAlerts.quarantineTag(ID_1)), live)
+    }
+
     @Test
     fun sweep_retires_alert_of_deleted_row() {
         val gone = risk("$DOWNLOAD/gone.pdf")

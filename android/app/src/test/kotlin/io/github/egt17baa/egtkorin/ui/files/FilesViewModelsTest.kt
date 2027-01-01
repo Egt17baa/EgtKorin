@@ -11,6 +11,9 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.data.READ_EMPTY
+import io.github.egt17baa.egtkorin.data.groupsOf
+import io.github.egt17baa.egtkorin.data.storedFiles
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.lists.HashSources
@@ -63,6 +66,28 @@ class FilesViewModelsTest {
         alertedKind = null,
     )
 
+    /** A file stored again while the list is read is in the group it left and in its new one: it is listed once. */
+    @Test
+    fun a_file_stored_again_while_the_list_is_read_is_listed_once() =
+        runTest {
+            val risk = storedRow("/sdcard/a.pdf", FileVerdict.RISK)
+            val failed = storedRow("/sdcard/a.pdf", FileVerdict.UNSCANNED, FileStatus.FAILED)
+            val empty = storedRow("/sdcard/a.pdf", status = FileStatus.PARTIAL).copy(issues = listOf(READ_EMPTY))
+            val files =
+                StoredFiles(MutableStateFlow(listOf(risk, failed, empty).flatMap { groupsOf(listOf(it), null) })) {
+                    listOf(fileRow(it.sample().copy(path = "/sdcard/a.pdf")))
+                }
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf(FileVerdict.RISK),
+                vm.state.value.rows
+                    .map { it.verdict },
+            )
+            assertEquals(emptyList<FileRow>(), vm.state.value.readEmpty)
+            vm.close()
+        }
+
     /** The mark of the installed list; the sheet keeps it from one file to the next. */
     @Test
     fun both_screens_follow_whether_the_list_came_out_whole() =
@@ -71,7 +96,8 @@ class FilesViewModelsTest {
             val row = storedRow("/sdcard/a.pdf")
             val dispatcher = StandardTestDispatcher(testScheduler)
             val rows = MutableStateFlow(listOf(row))
-            val list = FilesViewModel(rows, MutableStateFlow(1), listAt, dispatcher, log, hashListWhole = whole)
+            val files = storedFiles(rows)
+            val list = FilesViewModel(files, MutableStateFlow(1), listAt, dispatcher, log, hashListWhole = whole)
             val sources =
                 FileDetailSources(
                     row = { MutableStateFlow(row) },
@@ -106,7 +132,8 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/c.apk", FileVerdict.KNOWN_MALWARE),
                     ),
                 )
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -136,7 +163,8 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/a.pdf", FileVerdict.RISK),
                     ),
                 )
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -167,7 +195,8 @@ class FilesViewModelsTest {
         runTest {
             val apk = storedRow("/sdcard/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"))
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed = vm.state.value.rows
@@ -193,7 +222,7 @@ class FilesViewModelsTest {
                     ),
                 )
             val version = MutableStateFlow<Int?>(1)
-            val vm = FilesViewModel(rows, version, listAt, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(storedFiles(rows), version, listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
             assertEquals(
                 listOf("a.pdf"),
@@ -221,7 +250,8 @@ class FilesViewModelsTest {
                 storedRow("/sdcard/t.apk")
                     .copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"), analyzerVersion = 0)
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed =
@@ -257,7 +287,8 @@ class FilesViewModelsTest {
                         apk,
                     ),
                 )
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
             assertEquals(1, vm.state.value.noMatch)
             assertEquals(3, vm.state.value.notRematched)
@@ -298,7 +329,8 @@ class FilesViewModelsTest {
                     emit(LIST_AT)
                 }
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
-            val vm = FilesViewModel(rows, MutableStateFlow(1), at, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), at, StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertEquals("unknown meanwhile", 0, vm.state.value.noMatch)
             assertEquals(1, vm.state.value.notRematched)
@@ -405,7 +437,7 @@ class FilesViewModelsTest {
                     emit(1)
                 }
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
-            val vm = FilesViewModel(rows, version, listAt, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(storedFiles(rows), version, listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertEquals("unknown meanwhile", 1, vm.state.value.pendingAgain)
             testScheduler.advanceUntilIdle()
@@ -423,7 +455,8 @@ class FilesViewModelsTest {
                     if (failures-- > 0) throw IOException("db")
                     emit(listOf(storedRow("/sdcard/a.pdf", FileVerdict.RISK)))
                 }
-            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            val files = storedFiles(rows)
+            val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertTrue(vm.state.value.unreadable)
             testScheduler.advanceUntilIdle()

@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileRowGroup
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -698,7 +699,12 @@ class FileScanQueue(
         val now = clock()
         val atOnce = !storedTakenUp
         storedTakenUp = true
-        val due = results.all().filter { row -> due(row, pass, now, atOnce) }
+        val due =
+            results
+                .groups()
+                .filter { FileScanRules.mayBeDue(it.sample(), pass.listAt != null) }
+                .flatMap { group -> results.ofGroup(group) { row -> row.takeIf { due(it, pass, now, atOnce) } } }
+                .sortedBy { it.scannedAtMs }
         for (row in due) {
             currentCoroutineContext().ensureActive()
             if (stopForDeaths(pass)) return
@@ -1877,13 +1883,29 @@ internal object FileScanRules {
         row: FileScanResultEntity,
         listNow: Boolean,
         nowMs: Long,
+    ): Boolean = mustRetryKind(row, listNow) || shortReadDue(row, nowMs)
+
+    /** The part of [mustRetry] that only looks at what a [FileRowGroup] has: the same for every row of one. */
+    private fun mustRetryKind(
+        row: FileScanResultEntity,
+        listNow: Boolean,
     ): Boolean =
         row.status == FileStatus.HASHED ||
             (row.verdict == FileVerdict.UNSCANNED) != (row.status == FileStatus.FAILED) ||
             (row.status == FileStatus.FAILED && row.issues.isEmpty()) ||
             row.issues.any { it in ALWAYS_RETRIED } ||
-            (listNow && NO_HASH_LIST in row.issues) ||
-            shortReadDue(row, nowMs)
+            (listNow && NO_HASH_LIST in row.issues)
+
+    /**
+     * Whether the queue may take up a row of the group that [sample] stands for: one of them may have a move to do, may
+     * be [unread], or may be one that [mustRetry] says. False is certain; of a true one, each row is looked at.
+     */
+    fun mayBeDue(
+        sample: FileScanResultEntity,
+        listNow: Boolean,
+    ): Boolean =
+        sample.verdict == FileVerdict.KNOWN_MALWARE || unread(sample) ||
+            mustRetryKind(sample, listNow) || UNREADABLE in sample.issues
 
     /**
      * The count a file's step-1 row [hashed] carries in `shortReads` (one column, two counts that never meet: a short

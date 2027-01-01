@@ -17,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The migrations from 1 to 2 up to 6 to 7, each on a real SQLite file created with the DDL Room 2.8.5
+ * The migrations from 1 to 2 up to 7 to 8, each on a real SQLite file created with the DDL Room 2.8.5
  * generated for version 1 and the DDL of the later migrations (versions 1 to 5 were never exported, so [OldDatabases]
  * writes them out; version 6 on is in `app/schemas`).
  * Opening it through [AppDatabase.build] makes Room validate the migrated schema against the entities.
@@ -178,7 +178,7 @@ class MigrationTest {
             database.fileScans().setAlerted("/s/b", "KNOWN_MALWARE")
             assertEquals("KNOWN_MALWARE", database.fileScans().get("/s/b")?.alertedKind)
             assertEquals(0, database.fileScans().get("/s/b")?.shortReads)
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -202,7 +202,7 @@ class MigrationTest {
             database.fileScans().upsert(expected.copy(shortReads = 3))
             assertEquals(3, database.fileScans().get("/s/short")?.shortReads)
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -223,7 +223,7 @@ class MigrationTest {
             database.fileScans().upsert(identified)
             assertEquals(identified, database.fileScans().get("/s/risk"))
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -240,7 +240,7 @@ class MigrationTest {
             assertNull(migrated?.firstInstallTime)
             database.appScans().upsert(migrated!!.copy(firstInstallTime = 7))
             assertEquals(7L, database.appScans().get("com.x")?.firstInstallTime)
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -256,7 +256,7 @@ class MigrationTest {
             val risk = database.restoredFiles().get("/s/risk")
             assertEquals(RestoredFileEntity("/s/risk", "AB".repeat(32), 3, QuarantineReason.RISK_BY_USER), risk)
             assertNull(database.restoredFiles().get("/s/other")?.reason)
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -295,7 +295,7 @@ class MigrationTest {
             assertNull(migrated?.ino)
             assertNull(migrated?.mtimeNs)
             assertNull(migrated?.ctimeNs)
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -358,7 +358,7 @@ class MigrationTest {
             )
             assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
             assertNull(database.fileEntryHashes().hashesOf("/s/c.zip", "cd".repeat(32)))
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     /** The migrated table and column work as on a fresh install (the DAO tests): stored, read back, cascaded. */
@@ -397,7 +397,7 @@ class MigrationTest {
                     .categories,
             )
             assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -415,7 +415,7 @@ class MigrationTest {
             val database = AppDatabase.build(context).also { db = it }
             val app = checkNotNull(database.appScans().get("com.example.x"))
             val file = checkNotNull(database.fileScans().get("/s/a.apk"))
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
             database.close()
 
             val nothingYet =
@@ -443,8 +443,28 @@ class MigrationTest {
             assertNull(file.stalkerwareListAtUnix)
         }
 
+    /** Version 7 to 8: one row in every table, on disk before and after with no Room, and the two new indices. */
     @Test
-    fun `migration_1_7_runs_all`() =
+    fun `migration_7_8_adds_two_indices_and_changes_no_row`() =
+        runBlocking {
+            createVersion(7)
+            OldDatabases.fillVersion6(context)
+            val before = OldDatabases.dump(context)
+            before.forEach { (table, rows) -> assertEquals(table, 1, rows.size) }
+            assertTrue(OldDatabases.indices(context, "file_scan_results").isEmpty())
+
+            val database = AppDatabase.build(context).also { db = it }
+            assertEquals(8, database.openHelper.readableDatabase.version)
+            database.close()
+
+            assertEquals(before, OldDatabases.dump(context))
+            val groups = "verdict,status,issues,apkReasons,analyzerVersion,hashesListAtUnix,path"
+            val added = mapOf("file_scan_results_groups" to groups, "file_scan_results_alerted" to "alertedKind")
+            assertEquals(added, OldDatabases.indices(context, "file_scan_results"))
+        }
+
+    @Test
+    fun `migration_1_8_runs_all`() =
         runBlocking {
             createVersion1()
 
@@ -456,6 +476,6 @@ class MigrationTest {
             val listed = fileRow("/s/a").copy(stalkerwareListAtUnix = 100)
             database.fileScans().upsert(listed)
             assertEquals(listed, database.fileScans().get("/s/a"))
-            assertEquals(7, database.openHelper.readableDatabase.version)
+            assertEquals(8, database.openHelper.readableDatabase.version)
         }
 }

@@ -49,6 +49,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.BlockLogScheduler
+import io.github.egt17baa.egtkorin.data.groupsForScreen
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AnalyzerVersionReader
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
@@ -766,7 +767,7 @@ class AppGraph(
             access = storageAccess.state,
             checkAccess = { storageAccess.check() },
             cursor = fullScanCursor.cursor,
-            rows = db.fileScans().observeAll(),
+            groups = { volumes -> db.fileScans().groupsForScreen(volumes?.roots) },
             quarantine = quarantine.usage,
             watch = fileWatch.mode,
             stoppedReason = fileWatch.stoppedReason,

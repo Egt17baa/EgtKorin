@@ -14,7 +14,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 to 6) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 7) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -63,6 +63,7 @@ internal object OldDatabases {
             }
             if (version >= 5) createVersion5Columns(it)
             if (version >= 6) createVersion6Changes(it)
+            if (version >= 7) createVersion7Columns(it)
             it.version = version
         }
     }
@@ -137,6 +138,17 @@ internal object OldDatabases {
         }
     }
 
+    /** What the 6 to 7 migration added, as its DDL wrote it. */
+    private fun createVersion7Columns(sqlite: SQLiteDatabase) {
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `watchLevel` TEXT")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `watchState` TEXT NOT NULL DEFAULT 'PENDING'")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `monitoringMark` TEXT")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `pairValues` TEXT")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareMatch` TEXT")
+        sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
+        sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
+    }
+
     /** What the 5 to 6 migration added, as its DDL wrote it (the exception takes ads and trackers by default). */
     private fun createVersion6Changes(sqlite: SQLiteDatabase) {
         sqlite.execSQL(
@@ -203,6 +215,22 @@ internal object OldDatabases {
                             }
                         }.toList()
                 }
+            }
+        }
+    }
+
+    /** The indices of [table] that are not of its key, each with its columns in order. */
+    fun indices(
+        context: Context,
+        table: String,
+    ): Map<String, String> {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        val sql =
+            "SELECT m.name, (SELECT group_concat(name) FROM pragma_index_info(m.name)) " +
+                "FROM sqlite_master m WHERE m.type = 'index' AND m.tbl_name = ? AND m.sql IS NOT NULL"
+        return sqlite.use { db ->
+            db.rawQuery(sql, arrayOf(table)).use { c ->
+                generateSequence { if (c.moveToNext()) c.getString(0) to c.getString(1) else null }.toMap()
             }
         }
     }

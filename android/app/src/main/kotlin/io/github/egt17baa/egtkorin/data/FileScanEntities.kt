@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** The verdict shown for a file. Only [KNOWN_MALWARE] comes from the hash list; [RISK] comes from the rules. */
@@ -33,7 +34,24 @@ data class FileFinding(
  * The last analysis of a file EgtKorin found by itself, one row per path (picked and shared files are never stored).
  * [alertedKind] is the `AlertKind` name already posted for this row, null if none (spec §5.2, point 3).
  */
-@Entity(tableName = "file_scan_results")
+@Entity(
+    tableName = "file_scan_results",
+    indices = [
+        // The columns that a [FileRowGroup] is made of, in its order, and then the path: the groups are counted, and
+        // the rows of one read by pages, without reading the table.
+        Index(
+            "verdict",
+            "status",
+            "issues",
+            "apkReasons",
+            "analyzerVersion",
+            "hashesListAtUnix",
+            "path",
+            name = "file_scan_results_groups",
+        ),
+        Index("alertedKind", name = "file_scan_results_alerted"),
+    ],
+)
 data class FileScanResultEntity(
     @PrimaryKey val path: String,
     val size: Long,

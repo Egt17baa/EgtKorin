@@ -33,6 +33,9 @@ enum class FileAlertKind {
     val token: String get() = if (this == STALKERWARE_LIST) RISK.name else name
 
     companion object {
+        /** The verdicts of the rows that may merit an alert: [of] is null for any other. */
+        val ALERTED = listOf(FileVerdict.KNOWN_MALWARE, FileVerdict.RISK)
+
         /**
          * Whether the mark [told] stands for [merits] too: the same kind, or a risk left of a file already alerted for
          * the list. Nobody is told again of a lesser thing of the same file.

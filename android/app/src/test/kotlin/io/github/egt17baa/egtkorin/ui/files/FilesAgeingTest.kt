@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.storedFiles
 import io.github.egt17baa.egtkorin.ui.FileDetailRoute
 import io.github.egt17baa.egtkorin.ui.FilesRoute
 import io.github.egt17baa.egtkorin.ui.ListsAge
@@ -240,9 +241,11 @@ class FilesAgeingTest {
 
     // --- the results --------------------------------------------------------------------------------------------
 
-    private fun list(vararg rows: FileScanResultEntity) =
-        FilesViewModel(MutableStateFlow(rows.toList()), version, installed, Dispatchers.Unconfined, clock = { now })
+    private fun list(vararg rows: FileScanResultEntity): FilesViewModel {
+        val files = storedFiles(MutableStateFlow(rows.toList()))
+        return FilesViewModel(files, version, installed, Dispatchers.Unconfined, clock = { now })
             .also { closing += it::close }
+    }
 
     @Test
     fun the_results_say_it_once_and_keep_the_count_and_the_rows() {

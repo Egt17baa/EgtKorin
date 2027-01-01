@@ -21,10 +21,12 @@ import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.fileRow
+import io.github.egt17baa.egtkorin.data.groupsForScreen
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
+import io.github.egt17baa.egtkorin.ui.files.StoredFiles
 import io.github.egt17baa.egtkorin.ui.files.filesModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +58,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * How many rows of `file_scan_results` each part of the app is handed, and how long it takes, by how many there are:
  * the sweep of the alerts, a pass of the queue with nothing new, the module's state at home and the list of results.
+ * None is handed more for a larger table.
  * `EGTKORIN_TABLE_ROWS` (`50000,200000`) measures larger tables than the ones that every run looks at.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -166,7 +170,10 @@ class FileTableCostTest {
         total: Int,
         what: String,
         cost: Cost,
-    ) = println("file_table rows=$total what=$what handed=${cost.rows} ms=${cost.ms}")
+    ) {
+        println("file_table rows=$total what=$what handed=${cost.rows} ms=${cost.ms}")
+        assertTrue("$what of $total rows was handed ${cost.rows}", cost.rows <= ENOUGH)
+    }
 
     /** Mostly files with nothing to say; the ones with something to say are the same few whatever the [total]. */
     private fun fill(
@@ -233,7 +240,7 @@ class FileTableCostTest {
     private fun module() =
         filesModule(
             FilesSources(
-                rows = db.fileScans().observeAll(),
+                groups = { volumes -> db.fileScans().groupsForScreen(volumes?.roots) },
                 hashListAt = flowOf(LIST),
                 analyzerVersion = flowOf(VERSION),
             ),
@@ -257,7 +264,7 @@ class FileTableCostTest {
 
     private fun list() =
         runBlocking(Dispatchers.Default) {
-            val model = FilesViewModel(db.fileScans().observeAll(), flowOf(VERSION), flowOf(LIST), Dispatchers.Default)
+            val model = FilesViewModel(StoredFiles(db.fileScans()), flowOf(VERSION), flowOf(LIST), Dispatchers.Default)
             val state = model.state.first { it.loaded }
             check(state.rows.size == RISKS + FAILED) { "${state.rows}" }
             model.close()
@@ -292,6 +299,9 @@ class FileTableCostTest {
         const val FAILED = 2
         const val WRITES = 10
         const val PHOTOS = 5_000
+
+        /** What any may be handed, whatever the size of the table: the groups, and the rows with something to say. */
+        const val ENOUGH = 200L
         const val PHOTOS_A_SECOND = 5
 
         fun failed(path: String) =
