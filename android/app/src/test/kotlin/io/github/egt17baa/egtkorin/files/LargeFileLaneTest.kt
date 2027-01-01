@@ -620,6 +620,50 @@ class LargeFileLaneTest {
             assertEquals("not a death", 0, place(f)?.deaths)
         }
 
+    /** The limits of a file are kept here too, even if the analyzer does not. */
+    @Test
+    fun more_entries_or_findings_than_a_file_may_have_end_it() {
+        val many = zip("a.zip", "" to Said(1..9_999, next = "1"), "1" to Said(10_000..10_001, next = "2"))
+        turn()
+        assertEquals(listOf("entries") to FileStatus.PARTIAL, row(many)!!.issues to row(many)!!.status)
+        assertEquals(10_000 to 10_000, row(many)!!.entries to stored(many)!!.size)
+        assertNull("not read any more", place(many))
+
+        val exact = zip("b.zip", "" to Said(1..9_999, next = "1"), "1" to Said(10_000..10_000))
+        turn()
+        assertEquals(FileStatus.COMPLETE, row(exact)!!.status)
+
+        fun found(
+            name: String,
+            n: Int,
+            path: String,
+        ): FileScanResultEntity {
+            val page = analysis(Said())
+            val all = List(n) { FileFinding("embedded_executable", "$path$it") }
+            val scan = FileScanOutcome(hashOf(name), page.copy(findings = all), null, emptyList(), null)
+            val was = row(exact)!!.copy(findings = listOf(FileFinding("embedded_executable", "before")))
+            return LargeFileRules.joined(was, scan, "2", first = false, LIST_AT)
+        }
+        val over = found("c", 1_000, "")
+        assertEquals(listOf("findings_cap") to 1_000, over.issues to over.findings.size)
+        assertEquals(FileVerdict.RISK to FileStatus.PARTIAL, over.verdict to over.status)
+        assertEquals(listOf("large_waiting"), found("c", 999, "").issues)
+        val long = found("c", 999, "p".repeat(4_000))
+        assertEquals("what a row can hold", listOf("findings_cap"), long.issues)
+        assertEquals(66, long.findings.size)
+    }
+
+    private fun hashOf(name: String) =
+        FileHash(
+            hashesLoaded = true,
+            sha256 = sha(name.toByteArray()),
+            size = LARGE,
+            hashIssue = null,
+            known = false,
+            nameFlags = 0,
+            nameRuleRan = true,
+        )
+
     // --- Over 4 GiB ---
 
     @Test

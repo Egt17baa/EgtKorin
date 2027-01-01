@@ -267,17 +267,23 @@ class LargeFileLane(
             val next = page.next
             val all = LargeFileRules.joined(row, page.scan, next, place.cursor.isEmpty(), listAt)
             val grown = if (next == null) all.copy(scannedAtMs = clock()) else all
-            val entries =
-                kept(row) +
-                    page.scan.analysis
-                        ?.entries
-                        .orEmpty()
-                        .map { it.second }
+            val said =
+                page.scan.analysis
+                    ?.entries
+                    .orEmpty()
+                    .map { it.second }
+            // Past the limit the row says so, and these are the first ones.
+            val entries = (kept(row) + said).take(EntryHashes.MAX_LARGE_HASHES)
             if (grown.verdict == FileVerdict.KNOWN_MALWARE) {
-                known(file, grown, entries.toList())
+                known(file, grown, entries)
             } else {
                 val after =
-                    next?.let { place.copy(cursor = it, pages = place.pages + 1, deaths = 0, killed = false) }
+                    next
+                        ?.takeIf {
+                            FileLimits.waits(
+                                grown,
+                            )
+                        }?.let { place.copy(cursor = it, pages = place.pages + 1, deaths = 0, killed = false) }
                 store(grown, entries, after)
             }
             Step.ON
