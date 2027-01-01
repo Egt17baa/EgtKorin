@@ -22,10 +22,12 @@ import publish_lists as pl  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
-ECHAP = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+REPO = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/"
+# samples.csv comes from a fixed commit (a made-up one here), and the names to leave out from the branch.
+ECHAP, MASTER = REPO + "c0" * 20 + "/", REPO + "master/"
 SPY = {"id": "echap-stalkerware", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
        "url": ECHAP + "samples.csv", "name": "Echap stalkerware-indicators", "license": "CC-BY-4.0",
-       "exclude_apps": {"column": "App", "names_from": ECHAP + "watchware.yaml", "names_also": [ce.name_hash("familia")],
+       "exclude_apps": {"column": "App", "names_from": MASTER + "watchware.yaml", "names_also": [ce.name_hash("familia")],
                         "min_names": 1, "min_packages": 1},
        "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
        "reviewed_names": sorted(map(ce.name_hash, ("Uno", "Dos", "Con clave de prueba", "Otro nombre", "Sin paquete", "N",
@@ -179,6 +181,19 @@ class CheckEchap(Base):
         self.passes(sources=(renamed, ESET, CERT))
         lookalike = dict(SPY, url="https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators-x/master/x")
         self.fails("manifest", "stalkerware", sources=(lookalike, ESET, CERT))
+
+    def test_echap_is_found_at_any_commit_or_branch(self):
+        for ref in ("0123456789abcdef" * 2 + "01234567", "c0" * 20, "c0c0c0c", "master", "refs/heads/master", "research"):
+            url = REPO + ref + "/samples.csv"
+            at = dict(SPY, url=url)
+            self.assertEqual(ce.echap_sources([ESET, at]), [at], ref)
+            self.passes(sources=(at, ESET, CERT))
+            # Every check of the step still sees it: its list, what it may not have, and a manifest that names it alone.
+            self.fails("kind hashes", "Echap", sources=(dict(at, kind="hashes"), ESET, CERT))
+            self.fails("excluded", "1 value", sources=(at, ESET, CERT), values=[*KEPT, sha("control")])
+            self.fails("manifest", "no Echap source", sources=(ESET, CERT), m=manifest(at, ESET, CERT))
+            # A manifest that names another copy than data/sources.json.
+            self.fails("manifest", "only source", sources=(at, ESET, CERT), m=manifest(dict(at, url=url + "x"), ESET, CERT))
 
     def test_missing_from_the_manifest_or_not_cc_by_fails(self):
         for m in (manifest(ESET, CERT),

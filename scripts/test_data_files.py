@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Sanity checks for data/sources.json, the own lists and never-block.txt."""
+import datetime
 import json
 import os
 import re
@@ -556,7 +557,8 @@ class SourcesJson(unittest.TestCase):
     def test_echap_only_approved_files(self):
         # Condition (c) of the Echap card: only samples.csv, in a list of its own, with the apps it leaves out;
         # generated/hosts is out of every list (§10.3). Not one source of it is also right: nothing is published.
-        self.assertIsNone(echap_source_error(self.doc["sources"]))
+        commit = echap_card_copy(LEGAL.read_text(encoding="utf-8"))[0]
+        self.assertIsNone(echap_source_error(self.doc["sources"], commit))
         for s in self.doc["sources"]:
             self.assertNotIn("generated/hosts", s["url"], s["id"])
             for bad in ("hosts_full", "watchware"):
@@ -564,26 +566,72 @@ class SourcesJson(unittest.TestCase):
 
     def test_echap_source_rule_self_test(self):
         def error(**kw):
-            return echap_source_error([{k: v for k, v in {**ECHAP_FIXTURE, **kw}.items() if v is not None}])
+            return echap_source_error([{k: v for k, v in {**ECHAP_FIXTURE, **kw}.items() if v is not None}],
+                                      ECHAP_FIXTURE_COMMIT)
 
-        self.assertIsNone(echap_source_error([]))
-        self.assertIsNone(echap_source_error([{"id": "x", "kind": "hashes", "url": "https://listas.example/x"}]))
+        self.assertIsNone(echap_source_error([], ECHAP_FIXTURE_COMMIT))
+        other = {"id": "x", "kind": "hashes", "url": "https://listas.example/x"}
+        self.assertIsNone(echap_source_error([other], ECHAP_FIXTURE_COMMIT))
         self.assertIsNone(error())
         self.assertIsNone(sources_shape_error([ECHAP_FIXTURE]))
         # More names may be taken out than those of the condition.
         more = sorted([*ECHAP_FIXTURE["exclude_apps"]["names_also"], "0" * 64])
         self.assertIsNone(error(exclude_apps=dict(ECHAP_FIXTURE["exclude_apps"], names_also=more)))
-        self.assertIsNotNone(echap_source_error([ECHAP_FIXTURE, dict(ECHAP_FIXTURE, id="otra")]))
+        self.assertIsNotNone(echap_source_error([ECHAP_FIXTURE, dict(ECHAP_FIXTURE, id="otra")], ECHAP_FIXTURE_COMMIT))
         exclude = ECHAP_FIXTURE["exclude_apps"]
-        for kw in ({"kind": "hashes"}, {"kind": "malware"}, {"url": ECHAP_PREFIX + "generated/hosts"},
+        for kw in ({"kind": "hashes"}, {"kind": "malware"}, {"url": ECHAP_COPY + "generated/hosts"},
                    {"format": "hashes"}, {"column": "Certificate"}, {"pair_columns": None}, {"growth_alarm": None},
                    {"pair_columns": {"package": "Certificate", "certificate": "Package Name"}}, {"exclude_apps": None},
                    {"exclude_apps": dict(exclude, names_also=exclude["names_also"][1:])},
                    {"exclude_apps": dict(exclude, names_also=list(ECHAP_LEFT_OUT))},
                    {"reviewed_names": None}, {"reviewed_names": []},
                    {"exclude_apps": dict(exclude, names_also=[])}, {"exclude_apps": dict(exclude, column="Version")},
-                   {"exclude_apps": dict(exclude, names_from=ECHAP_PREFIX + "otro.yaml")}):
+                   {"exclude_apps": dict(exclude, names_from=ECHAP_PREFIX + "master/otro.yaml")}):
             self.assertIsNotNone(error(**kw), kw)
+
+    def test_echap_copy_is_fixed_and_is_the_one_of_the_card(self):
+        def error(commit=ECHAP_FIXTURE_COMMIT, **kw):
+            return echap_source_error([{**ECHAP_FIXTURE, **kw}], commit)
+
+        self.assertIsNone(error())
+        for ref in ("master", "main", "research", "refs/heads/master", ECHAP_FIXTURE_COMMIT[:7], ECHAP_FIXTURE_COMMIT[:39],
+                    ECHAP_FIXTURE_COMMIT + "0", ECHAP_FIXTURE_COMMIT.upper(), "0" * 40):
+            url = ECHAP_PREFIX + ref + "/samples.csv"
+            self.assertEqual(error(url=url), "the Echap source has another url", ref)
+            # Nor if the card said that too: what is fixed is a whole commit.
+            if ref != "0" * 40:
+                self.assertIsNotNone(error(commit=ref, url=url), ref)
+        # The card names another commit than the source.
+        self.assertEqual(error(commit="0" * 40), "the Echap source has another url")
+        # What the source takes out is read from its branch, so that it leaves by itself: never from a fixed copy.
+        names_from = ECHAP_COPY + "watchware.yaml"
+        self.assertEqual(error(exclude_apps=dict(ECHAP_FIXTURE["exclude_apps"], names_from=names_from)),
+                         "the Echap source has another exclude_apps")
+
+    def test_echap_card_says_its_fixed_copy(self):
+        text = LEGAL.read_text(encoding="utf-8")
+        copy = echap_card_copy(text)
+        card = flat(echap_card(text))
+        for literal in ECHAP_COPY_DATE:
+            self.assertEqual(card.count(literal), 1, literal[:20])
+        datetime.date.fromisoformat(copy[1])
+        # Wherever the document gives the address of that file, it is that of the copy.
+        urls = re.findall(re.escape(ECHAP_PREFIX) + r"\S*?samples\.csv", text)
+        self.assertGreaterEqual(len(urls), 2)
+        self.assertEqual(set(urls), {ECHAP_PREFIX + copy[0] + "/samples.csv"})
+
+    def test_echap_card_copy_self_test(self):
+        good = "%s\n- %s\n- %s\n"
+        a, b = ("a" * 40, "2027-01-01", "b" * 64), ("c" * 40, "2027-01-01", "b" * 64)
+        self.assertEqual(echap_card_copy(good % (CARD_HEADING, ECHAP_COPY_ES % a, ECHAP_COPY_EN % a)), a)
+        for es, en in ((a, b), (a, (*a[:2], "d" * 64)), (a, (a[0], "2026-12-28", a[2])), (("a" * 7, *a[1:]),) * 2,
+                       (("master", *a[1:]),) * 2, ((a[0], "hoy", a[2]),) * 2, ((*a[:2], "b" * 63),) * 2):
+            with self.assertRaises(AssertionError, msg=(es, en)):
+                echap_card_copy(good % (CARD_HEADING, ECHAP_COPY_ES % es, ECHAP_COPY_EN % en))
+        for text in (CARD_HEADING + "\n", good % (CARD_HEADING, ECHAP_COPY_ES % a, ECHAP_COPY_ES % a),
+                     good % (CARD_HEADING, ECHAP_COPY_ES % a, ECHAP_COPY_EN % a) + ECHAP_COPY_ES % b + "\n"):
+            with self.assertRaises(AssertionError, msg=text[-40:]):
+                echap_card_copy(text)
 
     def test_public_test_certificates_file(self):
         text = (ROOT / "data" / "certificados-publicos-de-prueba.txt").read_text(encoding="utf-8")
@@ -1097,12 +1145,44 @@ ECHAP_CONDITION_D = (
     "o malware, ni atribuye una conducta a nadie. Textos: dictamen del 2026-12-27.")
 # The apps that condition (c) names. data/sources.json has the value of their names, never the names.
 ECHAP_LEFT_OUT = ("Traccar", "Bark", "Findmykids")
-# The Echap source as it may come back (the counts of `growth_alarm` and the minimums of `exclude_apps` are made up).
+# Counsel's literals for the fixed copy of samples.csv (commit, date of the review, SHA-256 of the file), and for the
+# date the app shows.
+ECHAP_COPY_ES = (
+    "**Copia fija.** `samples.csv` se descarga siempre del *commit* `%s`, mirado por el proyecto el `%s` (SHA-256 del "
+    "archivo: `%s`). Nada que la fuente añada o retire después entra en la lista hasta que el proyecto lo revisa y cambia el "
+    "*commit*. La revisión se hace una vez al mes y en cada versión de la app, y antes si llega una queja o una corrección. "
+    "`watchware.yaml` se lee de la rama `master`: lo que la fuente pasa a ese archivo deja de publicarse en la compilación "
+    "siguiente.")
+ECHAP_COPY_EN = (
+    "**Fixed copy.** `samples.csv` is always downloaded from commit `%s`, reviewed by the project on `%s` (SHA-256 of the "
+    "file: `%s`). Nothing the source adds or removes afterwards enters the list until the project reviews it and changes the "
+    "commit. The review is done once a month and with each version of the app, and earlier if a complaint or a correction "
+    "arrives. `watchware.yaml` is read from the `master` branch: what the source moves to that file is no longer published "
+    "from the next build.")
+ECHAP_COPY_DATE = (
+    "**Fecha.** La fecha de la lista en la app es la de su publicación, no la de esta revisión.",
+    "**Date.** The date of the list in the app is that of its publication, not of this review.")
+
+
+def echap_card_copy(text):
+    """(commit, date, SHA-256) of the fixed copy of samples.csv that the Echap card says, once in Spanish and once in
+    English and the same in both; AssertionError otherwise."""
+    card, values = flat(echap_card(text)), ("([0-9a-f]{40})", r"(\d{4}-\d{2}-\d{2})", "([0-9a-f]{64})")
+    spanish, english = (re.findall(re.escape(x) % values, card) for x in (ECHAP_COPY_ES, ECHAP_COPY_EN))
+    if len(spanish) != 1 or spanish != english:
+        raise AssertionError("the Echap card does not say one fixed copy, once in Spanish and once in English")
+    return spanish[0]
+
+
+# The Echap source as it may come back (its commit, the counts of `growth_alarm` and the minimums of `exclude_apps` are
+# made up).
+ECHAP_FIXTURE_COMMIT = "c0" * 20
+ECHAP_COPY = ECHAP_PREFIX + ECHAP_FIXTURE_COMMIT + "/"
 ECHAP_FIXTURE = {
     "id": "echap-stalkerware-hashes", "kind": "stalkerware", "format": "hashes-csv", "column": "SHA256",
-    "url": check_echap.PREFIX + "samples.csv", "license": "CC-BY-4.0",
+    "url": ECHAP_COPY + "samples.csv", "license": "CC-BY-4.0",
     "pair_columns": {"package": "Package Name", "certificate": "Certificate"},
-    "exclude_apps": {"column": "App", "names_from": check_echap.PREFIX + "watchware.yaml",
+    "exclude_apps": {"column": "App", "names_from": ECHAP_PREFIX + "master/watchware.yaml",
                      "names_also": sorted(map(fetch_sources.app_name_hash, ECHAP_LEFT_OUT)), "min_names": 2, "min_packages": 2},
     "reviewed_names": [fetch_sources.app_name_hash("Una app")],
     "growth_alarm": {"group": "echap", "max_entries": 10, "max_growth": 0.5},
@@ -1113,8 +1193,9 @@ def real_sources():
     return json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))["sources"]
 
 
-def echap_source_error(sources):
-    """None if the Echap entries of `sources` are none, or one as condition (c) of its card says; else what is wrong."""
+def echap_source_error(sources, commit):
+    """None if the Echap entries of `sources` are none, or one as condition (c) of its card says and of the `commit` the
+    card names; else what is wrong."""
     echap = check_echap.echap_sources(sources)
     if not echap:
         return None
@@ -1126,7 +1207,10 @@ def echap_source_error(sources):
         return "the Echap source does not take out the apps of condition (c)"
     # The other names, the minimums and the reviewed names are its own.
     s = dict(s, exclude_apps={k: v for k, v in exclude.items() if k in ("column", "names_from")})
-    want = dict(ECHAP_FIXTURE, exclude_apps={k: ECHAP_FIXTURE["exclude_apps"][k] for k in ("column", "names_from")})
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return "the Echap card does not name a whole commit"
+    want = dict(ECHAP_FIXTURE, url=ECHAP_PREFIX + commit + "/samples.csv",
+                exclude_apps={k: ECHAP_FIXTURE["exclude_apps"][k] for k in ("column", "names_from")})
     if not s.get("reviewed_names"):
         return "the Echap source has no reviewed names"
     for k in ("kind", "url", "format", "column", "license", "pair_columns", "exclude_apps"):
@@ -1159,9 +1243,10 @@ class EchapVictimSafetyGate(unittest.TestCase):
             self.assertIn(part, item)
 
     def test_gate_table(self):
-        echap = [{"id": "x", "kind": "stalkerware", "url": check_echap.PREFIX + "samples.csv"}]
-        self.assertIsNotNone(echap_gate(echap, True))     # the red one: a source, and the condition still open
-        self.assertIsNone(echap_gate(echap, False))
+        for ref in (ECHAP_FIXTURE_COMMIT, "0" * 40, "master", "refs/heads/master"):    # found at any commit
+            echap = [{"id": "x", "kind": "stalkerware", "url": ECHAP_PREFIX + ref + "/samples.csv"}]
+            self.assertIsNotNone(echap_gate(echap, True), ref)     # the red one: a source, and the condition still open
+            self.assertIsNone(echap_gate(echap, False), ref)
         self.assertIsNone(echap_gate([], True))           # nothing of it is published: nothing to stop
         self.assertIsNone(echap_gate([], False))
 

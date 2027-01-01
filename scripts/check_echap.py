@@ -4,7 +4,7 @@
 """The «Echap source» step of lists.yml and lists-dry-run.yml: what is published of Echap stalkerware-indicators
 (CC-BY-4.0), as its card says (docs/legal/fuentes-de-datos.md, condition (c)).
 
-It is found by the prefix of its download URL, never by its name (its credit may be removed on request, §4.3).
+It is found by the prefix of its download URL, at any commit, never by its name (its credit may be removed on request, §4.3).
 - No Echap source in data/sources.json: the manifest names none and has no list `stalkerware`. The rest is published.
 - One, of kind `stalkerware` (any other kind, or two sources, is an error), that the build did not hold: it is the only
   source of the list `stalkerware`, under CC-BY-4.0, and is in no other list; the build's line for it says entries > 0;
@@ -35,7 +35,8 @@ import package_certificate  # noqa: E402
 import publish_lists  # noqa: E402
 import strict_json  # noqa: E402
 
-PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+# Without a commit nor a branch: samples.csv is downloaded from a fixed commit, which changes with each review.
+PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/"
 PAGE = re.compile(r"https://github\.com/AssoEchap/stalkerware-indicators(?![A-Za-z0-9._-])")
 KIND = "stalkerware"
 # ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12), and ` not_reviewed=<k>` one of kind

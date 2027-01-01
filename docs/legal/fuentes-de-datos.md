@@ -123,7 +123,7 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`shadowwhisperer-scam`](#shadowwhisperer-scam) | ShadowWhisperer BlockLists (Scam) | phishing | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` | domains | Unlicense | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`nocoin`](#nocoin) | NoCoin Filter List (hoshsadiq) | malware | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` | hosts | MIT | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`talos-iocs`](#talos-iocs) | Cisco Talos IOCs | hashes | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` | hashes (zip, `members: "*.txt"`) | CC0-1.0 | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
-| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators | stalkerware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` | hashes-csv (`column: "SHA256"`, `pair_columns`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10); hoy sin entrada en `data/sources.json` (su ficha, §9) |
+| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators | stalkerware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/426156175adc84af7fbdd41486c046f9ecb40436/samples.csv` | hashes-csv (`column: "SHA256"`, `pair_columns`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10); hoy sin entrada en `data/sources.json` (su ficha, §9) |
 | [`echap-stalkerware-domains`](#echap-stalkerware-domains) | Echap stalkerware-indicators (C2 domains) | malware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` | domains | CC-BY-4.0 | libre, sin registro | **fuera de toda lista** (2026-12-20; §10.3) |
 | [`adguard-cname-trackers`](#adguard-cname-trackers) | AdGuard CNAME disguised trackers list | trackers | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` | domains | MIT (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-06) |
 | [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **sin uso** (2026-12-20; sale con `durablenapkin-scam`); nunca se publicó |
@@ -1148,11 +1148,25 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     base). Los nombres de los mantenedores son públicos y se usan solo para atribuir, como ellos
     piden.
 - **Descarga:**
-  - Hashes: `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv`,
+  - Hashes: `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/426156175adc84af7fbdd41486c046f9ecb40436/samples.csv`,
     las columnas de la condición (c) (formato `hashes-csv`, con `column`, `pair_columns` y
     `exclude_apps`; `docs/formats.md`).
   - Dominios: `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts`,
     formato `domains`, sin comprimir, sin clave.
+- **Copia fija.** `samples.csv` se descarga siempre del *commit* `426156175adc84af7fbdd41486c046f9ecb40436`, mirado por el
+  proyecto el `2027-01-01` (SHA-256 del archivo: `15012b7c5746d90d3bcf49638569dc01eba5faff00ec64c7c803cbc79a54352f`).
+  Nada que la fuente añada o retire después entra en la lista hasta que el proyecto lo revisa y cambia el *commit*. La
+  revisión se hace una vez al mes y en cada versión de la app, y antes si llega una queja o una corrección.
+  `watchware.yaml` se lee de la rama `master`: lo que la fuente pasa a ese archivo deja de publicarse en la compilación
+  siguiente.
+- **Fecha.** La fecha de la lista en la app es la de su publicación, no la de esta revisión.
+- **Fixed copy.** `samples.csv` is always downloaded from commit `426156175adc84af7fbdd41486c046f9ecb40436`, reviewed by the
+  project on `2027-01-01` (SHA-256 of the file: `15012b7c5746d90d3bcf49638569dc01eba5faff00ec64c7c803cbc79a54352f`).
+  Nothing the source adds or removes afterwards enters the list until the project reviews it and changes the commit. The
+  review is done once a month and with each version of the app, and earlier if a complaint or a correction arrives.
+  `watchware.yaml` is read from the `master` branch: what the source moves to that file is no longer published from the
+  next build.
+- **Date.** The date of the list in the app is that of its publication, not of this review.
 - **Licencia:** `CC-BY-4.0`. Encaja en la viñeta del §5. El licenciante está en la UE (Francia):
   puede tener derecho *sui generis*, y la 4.0 lo licencia de forma expresa (§4.2.3 del dictamen de
   ampliación). La atribución es obligatoria porque el canal redistribuye la base entera.
@@ -1233,7 +1247,7 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   README: «Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`».
 - **Entrada para `data/sources.json`** (hoy no está; entra cuando se cierre la condición de las víctimas):
   `id: "echap-stalkerware-hashes"`, `kind: "stalkerware"`, `format: "hashes-csv"`, `column: "SHA256"`,
-  `pair_columns: {"package": "Package Name", "certificate": "Certificate"}`, `url` la de `samples.csv`,
+  `pair_columns: {"package": "Package Name", "certificate": "Certificate"}`, `url` la de `samples.csv` (con el *commit* de la copia fija),
   `archive: null`, `auth: null`, `license: "CC-BY-4.0"`, `growth_alarm` con su límite medido, y `exclude_apps` con
   `column: "App"`, `names_from` la de `watchware.yaml` y `names_also: ["Traccar", "Bark", "Findmykids"]`,
   `min_names` y `min_packages` (dos tercios de los nombres y los paquetes de la última copia revisada);
