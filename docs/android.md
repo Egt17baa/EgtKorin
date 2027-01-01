@@ -3596,7 +3596,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   entradas `META-INF/*.SF|RSA|...`, que `apksigner` no comprueba con minSdk ≥ 24) ni v3.1, que la huella SHA-256
   del certificado es la del certificado de publicación (constante fijada en el script, no leída del README) y que
   `README.md` publica esa misma huella; si no, falla. Sube `EgtKorin-X.Y.Z.apk` y su `.sha256`; la huella medida
-  en la APK es la que va a las notas de la release.
+  en la APK es la que va a las notas de la release. El SHA-256 de la APK firmada sale además como salida del job:
+  `verify-signed`, `run-signed` y `publish` comparan con ese valor el archivo que reciben, no solo con la suma que viaja con él.
 - **verify-signed** (`contents: read`, sin secretos): con el SDK y el NDK fijados (`scripts/android-sdk.sh`),
   repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la
   puerta de permisos y manifiesto de la CI (`scripts/check_apk_manifest.py` con `android/expected-permissions.txt`) y
@@ -3762,7 +3763,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   sin firmar como artefacto de un día para los jobs de firma, que usan solo el JDK fijado y el zip de
   build-tools fijado (`scripts/build-tools.sh`):
   - **prueba APK signing (test key, main)** (`prueba-sign-main`): solo en `push` a `main` y solo si `build`,
-    todos los `emulator` y `reproducible` terminaron bien en ese mismo push (auditoría general M3), con
+    todos los `emulator`, `reproducible` y `prueba-run` terminaron bien en ese mismo push (auditoría general M3), con
     `environment: prueba`; el **único** job que referencia los secretos `PRUEBA_*`. Comprueba antes que los
     cuatro existen (sin leer su valor); si falta alguno, `::warning::` y termina sin subir nada y sin fallar.
     Keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, contraseñas por variables de entorno, borrado en
@@ -3771,7 +3772,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
     P-256 creada con `keytool` y borrada dentro de `scripts/sign_throwaway.sh`; no referencia ningún secreto.
     Para probar una actualización con datos en un móvil hacen falta dos APK con la misma clave, y cada ejecución usa una
     distinta. La entrada manual `update_from` (el id completo de un commit anterior) hace que esa ejecución compile
-    también la APK de prueba de ese commit, con el `versionCode` justo anterior, y firme las dos con la misma clave;
+    también la APK de prueba de ese commit (que tiene que ser un antepasado del que corre), con el `versionCode` justo anterior, y firme las dos con la misma clave;
     `scripts/check_update_pair.py` exige que una se pueda instalar sobre la otra. Se instala primero la antigua, se usa, y
     después la nueva encima, sin desinstalar.
   - **prueba APK on an emulator** (`prueba-run`): siempre; la firma con otra clave desechable y la arranca en un emulador
@@ -3892,8 +3893,9 @@ Plugin Portal: restauran el directorio de Gradle (`~/.gradle/caches` y `~/.gradl
 
 - **Único escritor:** el job `gradle-deps` («gradle dependency cache»). La clave es
   `gradle-deps-v1-<SO>-<hash>` del hash de `android/**/*.gradle.kts`, `android/gradle.properties`,
-  `android/gradle/libs.versions.toml`, `android/gradle/verification-metadata.xml` y
-  `android/gradle/wrapper/gradle-wrapper.properties`; los demás jobs reciben esa clave como salida del job.
+  `android/gradle/libs.versions.toml`, `android/gradle/verification-metadata.xml`,
+  `android/gradle/wrapper/gradle-wrapper.properties` y `android/sdk-versions.properties` (fija el JDK, y el directorio
+  guarda también lo ya compilado); los demás jobs reciben esa clave como salida del job.
 - **Acierto:** `gradle-deps` solo consulta la clave (`lookup-only`) y termina en segundos.
 - **Fallo:** ejecuta una vez, con red y con la verificación de SHA-256, todas las tareas de Gradle que usan
   los otros jobs (la lista de `build` las contiene todas) más la pasada `--write-verification-metadata` de

@@ -187,11 +187,20 @@ class Device:
         """True when the device has a tunnel up: the filter's (it is the only VPN there)."""
         return re.search(r"^\s*tun\d+:", self.shell("cat /proc/net/dev"), re.M) is not None
 
+    def notifications(self):
+        """The texts of the notifications that are up."""
+        return re.findall(r"android\.text=\w+ \((.*)\)\s*$", self.shell("dumpsys notification --noredact"), re.M)
+
     def filter_active(self, words):
         """The filter's own notification says it filters, its service is in the foreground and its tunnel is up."""
-        said = self.shell("dumpsys notification --noredact")
-        texts = re.findall(r"android\.text=\w+ \((.*)\)\s*$", said, re.M)
-        return any(t.startswith(tuple(words)) for t in texts) and self.foreground("EgtKorinVpnService") and self.tunnel()
+        return any(t.startswith(tuple(words)) for t in self.notifications()) \
+            and self.foreground("EgtKorinVpnService") and self.tunnel()
+
+    def filter_state(self):
+        """What [filter_active] reads, in words, for the message of a red."""
+        return "notifications %s, its service in the foreground: %s, tunnel: %s" % (
+            " ".join("«%s»" % t[:80] for t in self.notifications()[:8]) or "none",
+            "yes" if self.foreground("EgtKorinVpnService") else "no", "yes" if self.tunnel() else "no")
 
     def turn_filter_on(self, limit=120):
         """Protection on from the home screen, the VPN accepted, and the filter active."""
@@ -199,4 +208,7 @@ class Device:
         self.open_app()
         self.turn_on(texts["protection_switch"], limit=limit)
         words = (texts["filter_active"], texts["filter_active_partial"])
-        self.wait("the filter active", lambda: self.filter_active(words), limit)
+        try:
+            self.wait("the filter active", lambda: self.filter_active(words), limit)
+        except DeviceError as e:
+            raise DeviceError("%s; read now: %s" % (e, self.filter_state())) from None

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""What stops a publication stops it: no job or step goes on after a red one but those written here, the file published is
+the one that was signed, and the Gradle cache belongs to one JDK."""
+import hashlib
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_jdk import steps
+from test_workflow_needs import WORKFLOWS, job_block, needs
+
+ACTION = "uses: reactivecircus/android-emulator-runner@"
+RELEASE = "needs.build.outputs.mode == 'release'"
+DRY = "needs.build.outputs.mode == 'dry-run'"
+FAILED = "${{ !cancelled() && steps.run.outcome == 'failure' }}"
+AGAIN = "${{ !cancelled() && steps.run_start.outputs.again == 'true' }}"
+RUN = [("start of the emulator (signed APK runs)", "if", FAILED), ("signed APK runs (API 34)", "continue-on-error", "true"),
+       ("signed APK runs, second try (API 34)", "if", AGAIN)]
+# Every `if:` and `continue-on-error:` of release.yml: (job or step, key, value).
+RELEASE_YML = {
+    "build": [],
+    "gate": [("release gate", "continue-on-error", "${{ needs.build.outputs.mode != 'release' }}")],
+    "sign": [("", "if", RELEASE), ("delete keystore", "if", "always()")],
+    "verify-signed": [("", "if", RELEASE)],
+    "sign-dry-run": [("", "if", DRY), ("delete throwaway keystore", "if", "always()")],
+    "verify-signed-dry-run": [("", "if", DRY), ("summary", "if", "always()")],
+    "run-signed": [("", "if", RELEASE)] + RUN,
+    "run-signed-dry-run": [("", "if", DRY)] + RUN,
+    "publish": [("", "if", RELEASE)],
+}
+# The jobs of android.yml that go on after another one failed: their result is their own.
+ANDROID_JOBS = {
+    "build": "${{ !cancelled() }}", "reproducible": "${{ !cancelled() }}", "emulator": "${{ !cancelled() }}",
+    "prueba": "${{ !cancelled() }}", "overdue": "${{ !cancelled() && needs.build.result == 'success' }}",
+    "prueba-sign-main": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    "prueba-sign-throwaway": "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
+}
+KEY = re.compile(r"^(?:    |      - |        )(if|continue-on-error):\s*(.*)$")
+
+
+def jobs(workflow):
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+    return re.findall(r"^  ([a-z][\w-]*):$", text[text.index("\njobs:\n"):], re.M)
+
+
+def conditions(block):
+    """[(step name, or "" for the job itself, key, value)] of a job."""
+    found, name = [], ""
+    for line in block:
+        if line.startswith("      - "):
+            name = line.split("name: ", 1)[1] if "name: " in line else line.strip()
+        m = KEY.match(line)
+        if m:
+            found.append(("" if re.match(r"    \S", line) else name, m[1], m[2]))
+    return found
+
+
+class Gates(unittest.TestCase):
+    def test_release_yml_goes_on_after_a_red_only_where_it_is_written_here(self):
+        self.assertEqual(set(RELEASE_YML), set(jobs("release.yml")))
+        for job, expected in RELEASE_YML.items():
+            self.assertEqual(sorted(expected), sorted(conditions(job_block("release.yml", job))), job)
+
+    def test_publish_waits_for_every_gate(self):
+        self.assertEqual({"build", "gate", "sign", "verify-signed", "run-signed"}, needs(job_block("release.yml", "publish")))
+
+    def test_in_android_yml_only_the_first_try_of_an_emulator_goes_on(self):
+        for job in jobs("android.yml"):
+            block = job_block("android.yml", job)
+            own = [c[1:] for c in conditions(block) if c[0] == ""]
+            self.assertEqual([("if", ANDROID_JOBS[job])] if job in ANDROID_JOBS else [], own, job)
+            for step in steps(block):
+                for name, key, value in conditions(step):
+                    if key == "continue-on-error":
+                        self.assertEqual("true", value)
+                        self.assertTrue(any(ACTION in l for l in step), (job, name))
+
+    def test_the_fixed_test_key_signs_only_what_runs(self):
+        self.assertEqual({"prueba", "build", "emulator", "reproducible", "prueba-run"},
+                         needs(job_block("android.yml", "prueba-sign-main")))
+
+
+class SameFile(unittest.TestCase):
+    """The artifact carries its own sum: the one that counts goes from job to job, outside of it."""
+
+    def check(self, job, signer):
+        block = ["\n".join(s) for s in steps(job_block("release.yml", job))]
+        at = [i for i, s in enumerate(block) if "name: the APK is the one that was signed" in s]
+        self.assertEqual(1, len(at), job)
+        step = block[at[0]]
+        self.assertIn("          SIGNED: ${{ needs.%s.outputs.apk_sha256 }}" % signer, step)
+        self.assertIn("name: app-release-signed", block[at[0] - 1], "checked right after it comes")
+        self.assertIn(signer, needs(job_block("release.yml", job)))
+        return step.split("        run: |\n", 1)[1]
+
+    def test_every_job_compares_with_the_sum_of_the_one_that_signed(self):
+        said = {self.check(job, signer + dry) for dry in ("", "-dry-run") for signer in ("sign",)
+                for job in ("verify-signed" + dry, "run-signed" + dry) + (("publish",) if not dry else ())}
+        self.assertEqual(1, len(said))
+        for signer in ("sign", "sign-dry-run"):
+            block = job_block("release.yml", signer)
+            self.assertIn("      apk_sha256: ${{ steps.sum.outputs.apk_sha256 }}", block)
+            text = "\n".join(block)
+            self.assertLess(text.index("check_apk_cert.py"), text.index("        id: sum"))
+
+    def run_step(self, signed, apk=b"signed", extra=False):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "signed"
+            folder.mkdir()
+            (folder / "EgtKorin-1.2.3.apk").write_bytes(apk)
+            (folder / "EgtKorin-1.2.3.apk.sha256").write_text("%s  EgtKorin-1.2.3.apk\n" % hashlib.sha256(apk).hexdigest())
+            if extra:
+                (folder / "other.apk").write_bytes(apk)
+            return subprocess.run(["bash", "-e", "-c", self.check("publish", "sign")], capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "SIGNED": signed,
+                                       "VERSION_NAME": "1.2.3"}).returncode
+
+    def test_another_file_or_no_sum_is_red(self):
+        good = hashlib.sha256(b"signed").hexdigest()
+        self.assertEqual(0, self.run_step(good))
+        self.assertNotEqual(0, self.run_step(good, apk=b"other"))
+        self.assertNotEqual(0, self.run_step(good, extra=True))
+        for none in ("", "0" * 64, good[:-1]):
+            self.assertNotEqual(0, self.run_step(none), none)
+
+
+class Cache(unittest.TestCase):
+    def test_the_gradle_cache_is_of_one_jdk(self):
+        block = job_block("android.yml", "gradle-deps")
+        key = "\n".join(next(s for s in steps(block) if "        id: key" in s))
+        self.assertIn("'android/sdk-versions.properties'", key)
+
+
+class Older(unittest.TestCase):
+    def test_the_older_commit_is_an_ancestor_and_its_gradle_has_no_token(self):
+        step = "\n".join(next(s for s in steps(job_block("android.yml", "prueba")) if "git worktree add" in "\n".join(s)))
+        order = [step.index(x) for x in ('/compare/$OLD...$GITHUB_SHA', 'git worktree add', 'unset TOKEN AUTH',
+                                         './gradlew')]
+        self.assertEqual(sorted(order), order)
+        self.assertIn('[ "$status" = ahead ] ||', step)
+        self.assertIn("    timeout-minutes: ${{ inputs.update_from && 180 || 90 }}", job_block("android.yml", "prueba"))
+
+
+if __name__ == "__main__":
+    unittest.main()

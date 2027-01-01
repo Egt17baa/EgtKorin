@@ -75,7 +75,7 @@ class Tables(unittest.TestCase):
 class FakeDevice:
     """The phone: its tables, and a port that opens when the check opens one on purpose."""
 
-    def __init__(self, tables, control=True, on=True):
+    def __init__(self, tables, control=cp.WAYS, on=True):
         self.tables, self.control, self.on, self.opened = tables, control, on, False
 
     def uid(self):
@@ -84,7 +84,7 @@ class FakeDevice:
     def shell(self, command, **kw):
         assert "/proc/net" in command, command
         text = self.tables
-        if self.opened and self.control:
+        if self.opened in self.control:
             text = text.replace("== tcp6", row(cp.CONTROL_PORT) + "\n== tcp6")
         return text
 
@@ -94,10 +94,13 @@ class FakeDevice:
     def still_on(self):
         return self.on
 
+    def filter_state(self):
+        return "«Partial filter», tunnel: yes"
+
     @contextlib.contextmanager
-    def port_on_purpose(self, uid, port):
-        self.opened = True
-        yield
+    def port_on_purpose(self, uid, port, way):
+        self.opened = way
+        yield lambda: "nc: not here"
         self.opened = False
 
 
@@ -118,12 +121,19 @@ class Judge(unittest.TestCase):
         self.assertIn("8080", said)
 
     def test_a_port_on_purpose_that_is_not_seen_is_red(self):
-        rc, said = judge(FakeDevice(dump(), control=False))
+        rc, said = judge(FakeDevice(dump(), control=()))
         self.assertEqual(1, rc)
         self.assertIn("blind", said)
+        self.assertEqual(len(cp.WAYS), said.count("nc: not here"))
+
+    def test_one_way_to_open_it_is_enough(self):
+        for way in ("run-as", "su"):
+            self.assertEqual(0, judge(FakeDevice(dump(), control=(way,)))[0], way)
 
     def test_something_off_while_looking_is_red(self):
-        self.assertEqual(1, judge(FakeDevice(dump(), on=False))[0])
+        rc, said = judge(FakeDevice(dump(), on=False))
+        self.assertEqual(1, rc)
+        self.assertIn("«Partial filter», tunnel: yes", said)
 
     def test_tables_that_cannot_be_read_are_red(self):
         self.assertEqual(1, judge(FakeDevice("Permission denied"))[0])

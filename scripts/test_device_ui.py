@@ -57,6 +57,11 @@ class Phone(device_ui.Device):
 
 
 class FilterOn(unittest.TestCase):
+    def test_a_filter_that_does_not_come_says_what_was_read(self):
+        with self.assertRaises(device_ui.DeviceError) as red:
+            Phone(filter_works=False).turn_filter_on()
+        self.assertIn("«Starting the DNS filter…», its service in the foreground: yes, tunnel: no", str(red.exception))
+
     def test_the_filter_is_turned_on_through_the_question(self):
         for asks in (True, False):
             phone = Phone(asks=asks)

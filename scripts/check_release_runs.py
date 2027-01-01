@@ -12,6 +12,7 @@ Anything that does not happen in its time is red, and so is a log that does not 
 Usage: check_release_runs.py --package PACKAGE --apk FILE
 """
 import argparse
+import contextlib
 import io
 import re
 import sys
@@ -78,23 +79,45 @@ def faults(device):
     return [] if verdict == e2e_faults.GREEN else report
 
 
+@contextlib.contextmanager
+def step(name):
+    """Whatever goes wrong inside says in which step."""
+    try:
+        yield
+    except DeviceError as e:
+        raise DeviceError("%s: %s" % (name, e)) from None
+    print("done: " + name)
+
+
 def steps(device, apk, texts):
-    device.run("install", "-r", str(apk), timeout=300)
-    device.shell("pm grant %s android.permission.POST_NOTIFICATIONS" % device.package)
-    for size in (("-G", "16M"), ("-c",)):
-        device.run("logcat", *BUFFERS, *size)
-    device.turn_filter_on()
-    print("the filter is active")
-    share(device, put(device, "egtkorin-r8.docx", document(), "Download", "file"), "application/octet-stream")
-    shown(device, texts["files_finding_office_macro"])
-    print("a file was analysed")
-    share(device, put(device, "egtkorin-r8.png", qr_image.png(), "Pictures", "images/media"), "image/png")
-    device.tap_text(texts["check_share_image_read_qr"])
-    shown(device, texts["check_content_read"])
-    shown(device, qr_image.LINK)
-    print("a QR was read")
-    if not device.filter_active((texts["filter_active"], texts["filter_active_partial"])):
-        raise DeviceError("the filter did not stay active")
+    with step("install"):
+        device.run("install", "-r", str(apk), timeout=300)
+        device.shell("pm grant %s android.permission.POST_NOTIFICATIONS" % device.package)
+        for size in (("-G", "16M"), ("-c",)):
+            device.run("logcat", *BUFFERS, *size)
+    with step("filter on"):
+        device.turn_filter_on()
+    with step("file shared"):
+        share(device, put(device, "egtkorin-r8.docx", document(), "Download", "file"), "application/octet-stream")
+    with step("file analysed"):
+        shown(device, texts["files_finding_office_macro"])
+    with step("image shared"):
+        share(device, put(device, "egtkorin-r8.png", qr_image.png(), "Pictures", "images/media"), "image/png")
+    with step("QR read"):
+        device.tap_text(texts["check_share_image_read_qr"])
+        shown(device, texts["check_content_read"])
+        shown(device, qr_image.LINK)
+    with step("filter still on"):
+        if not device.filter_active((texts["filter_active"], texts["filter_active_partial"])):
+            raise DeviceError("the filter did not stay active; read now: " + device.filter_state())
+
+
+def explain(device):
+    """For the log of a red: what can be read on the screen, and the files that Android lets somebody read."""
+    seen = " | ".join(n.text or n.desc for n in device.nodes() if n.text or n.desc)
+    print("on the screen: %s" % (seen[:3000] or "nothing that uiautomator can read"))
+    held = [l.strip() for l in device.shell("dumpsys activity permissions", check=False).splitlines() if "content://" in l]
+    print("leave to read: %s" % ("; ".join(held)[:1000] or "none given"))
 
 
 def check(device, apk):
@@ -104,7 +127,7 @@ def check(device, apk):
             steps(device, apk, strings())
         except DeviceError as e:
             errors.append(str(e))
-            print("on the screen: %s" % " | ".join(n.text or n.desc for n in device.nodes() if n.text or n.desc)[:3000])
+            explain(device)
         errors += faults(device)
     except DeviceError as e:
         errors.append(str(e))

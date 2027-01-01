@@ -48,6 +48,8 @@ class Released(Phone):
         if args[0] != "shell":
             return ""
         command = args[1]
+        if command == "dumpsys activity permissions":
+            return "  * UID 10200 holds:\n    UriPermission{content://media/external/file/7}\n"
         if command.startswith("content query"):
             return "Row: 0 _id=7\n" if self.answers else "No result found.\n"
         if "action.SEND " in command:
@@ -83,14 +85,22 @@ class Runs(unittest.TestCase):
         self.assertEqual({"egtkorin-r8.docx": cr.document(), "egtkorin-r8.png": qr_image.png()}, phone.pushed)
 
     def test_each_thing_that_does_not_work_is_red(self):
-        for why, phone in (("not installed", Released(installs=False)), ("no filter", Released(filter_works=False)),
-                           ("no file", Released(analyses=False)), ("no QR", Released(reads=False)),
-                           ("another QR", Released(link="https://example.test/")),
-                           ("no address", Released(answers=False)), ("refused", Released(grants=False)),
-                           ("a crash", Released(log=(START, CRASH))), ("a log of nothing", Released(log=()))):
+        for why, step, phone in (("not installed", "install", Released(installs=False)),
+                                 ("no filter", "filter on", Released(filter_works=False)),
+                           ("no file", "file analysed", Released(analyses=False)), ("no QR", "QR read", Released(reads=False)),
+                           ("another QR", "QR read", Released(link="https://example.test/")),
+                           ("no address", "file shared", Released(answers=False)), ("refused", "file shared", Released(grants=False)),
+                           ("a crash", "", Released(log=(START, CRASH))), ("a log of nothing", "", Released(log=()))):
             code, out = check(phone)
             self.assertEqual(1, code, why)
             self.assertIn("::error::", out)
+            if step:
+                self.assertIn("::error::the APK as published: %s: " % step, out)
+
+    def test_a_red_says_what_the_app_was_given_and_what_is_seen(self):
+        out = check(Released(analyses=False))[1]
+        self.assertIn("leave to read: UriPermission{content://media/external/file/7}", out)
+        self.assertIn("on the screen: " + TEXTS["files_verdict_unscanned"], out)
 
     def test_a_filter_that_falls_at_the_end_is_red(self):
         phone = Released()
@@ -129,7 +139,7 @@ class Workflows(unittest.TestCase):
             # The very file that is published: the same artifact as the publishing job's.
             artifact = "app-release-signed" + ("-dry-run" if "dry" in job else "")
             self.assertIn("          name: %s\n" % artifact, text + "\n")
-            self.assertIn("sha256sum -c ./*.sha256", text)
+            self.assertIn("name: the APK is the one that was signed", text)
         self.assertIn("          name: app-release-signed", job_block("release.yml", "publish"))
 
     def test_the_prueba_apk_runs_in_every_round(self):

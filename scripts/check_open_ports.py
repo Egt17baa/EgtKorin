@@ -17,6 +17,7 @@ import contextlib
 import re
 import subprocess
 import sys
+import tempfile
 
 from device_ui import Device, DeviceError, strings
 
@@ -74,21 +75,41 @@ def read(device):
         return parse(device.shell(READ, check=False))
 
 
+# How a command of Android's own shell gets the app's uid: the first one only on a debuggable app, the second only on an
+# image whose shell may be root.
+WAYS = ("run-as", "su")
+
+
 @contextlib.contextmanager
-def port_on_purpose(device, uid, port):
-    """A listening port with the app's uid while the block runs, from a command of Android's own shell."""
-    listen = "timeout 60 toybox nc -l -p %d" % port
-    package = device.package
-    command = "if run-as %s true; then run-as %s %s; else su %d %s; fi" % (package, package, listen, uid, listen)
-    opened = subprocess.Popen(device.adb + ["shell", command], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
-    try:
-        yield
-    finally:
-        opened.kill()
-        opened.wait()
-        opened.stdin.close()
-        device.shell("su 0 toybox pkill -f 'nc -l -p %d'" % port, check=False)
+def port_on_purpose(device, uid, port, way):
+    """A listening port with the app's uid while the block runs; what it gives says what the command printed."""
+    who = "run-as " + device.package if way == "run-as" else "su %d" % uid
+    with tempfile.TemporaryFile() as said:
+        opened = subprocess.Popen(device.adb + ["shell", "%s timeout 60 toybox nc -l -p %d" % (who, port)],
+                                  stdin=subprocess.PIPE, stdout=said, stderr=subprocess.STDOUT)
+
+        def answer():
+            said.seek(0)
+            return said.read(300).decode("utf-8", "replace").strip() or "nothing"
+        try:
+            yield answer
+        finally:
+            opened.kill()
+            opened.wait()
+            opened.stdin.close()
+            device.shell("su 0 toybox pkill -f 'nc -l -p %d'" % port, check=False)
+
+
+def seen_on_purpose(device, uid, control, said):
+    """True when a port opened on purpose is seen, in one of the [WAYS]; else [said] gets what each one printed."""
+    for way in WAYS:
+        with control(uid, CONTROL_PORT, way) as answer:
+            for _ in range(15):
+                device.sleep(1)
+                if {("tcp", CONTROL_PORT, uid), ("tcp6", CONTROL_PORT, uid)} & set(open_ports([read(device)], uid)):
+                    return True
+            said.append("%s said: %s" % (way, answer()))
+    return False
 
 
 def everything_on(device):
@@ -111,15 +132,11 @@ def judge(device, seconds, still_on, control):
             device.sleep(1)
         errors += ["port %d of %s is open (uid %d)" % (port, table, who) for table, port, who in open_ports(readings, uid)]
         if not still_on():
-            errors.append("the filter was not active to the end: this did not look at everything on")
-        with control(uid, CONTROL_PORT):
-            for _ in range(15):
-                device.sleep(1)
-                if ("tcp", CONTROL_PORT, uid) in open_ports([read(device)], uid) \
-                        or ("tcp6", CONTROL_PORT, uid) in open_ports([read(device)], uid):
-                    break
-            else:
-                errors.append("a port opened on purpose with the app's uid was not seen: this check is blind")
+            errors.append("the filter was not active to the end: this did not look at everything on; read now: "
+                          + device.filter_state())
+        said = []
+        if not seen_on_purpose(device, uid, control, said):
+            errors.append("a port opened on purpose with the app's uid was not seen: this check is blind (%s)" % "; ".join(said))
     except DeviceError as e:
         errors.append(str(e))
     for error in errors:
@@ -143,7 +160,7 @@ def main(argv=None):
         print("::error::open ports: not everything could be turned on: %s" % e)
         return 1
     return judge(device, args.seconds, lambda: device.filter_active((texts["filter_active"],)),
-                 lambda uid, port: port_on_purpose(device, uid, port))
+                 lambda uid, port, way: port_on_purpose(device, uid, port, way))
 
 
 if __name__ == "__main__":

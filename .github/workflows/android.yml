@@ -46,7 +46,8 @@ env:
 jobs:
   # The one job that downloads Gradle dependencies, and the only writer of the
   # Gradle home cache (~/.gradle/caches and ~/.gradle/wrapper). The key hashes
-  # every file that decides what Gradle resolves. The other Gradle jobs below restore
+  # every file that decides what Gradle resolves, and the one that pins the
+  # JDK (the home also holds what it compiled). The other Gradle jobs below restore
   # exactly this key and run Gradle with --offline, so they never reach Maven
   # Central, Google Maven or the Plugin Portal, and never download in parallel.
   # On a hit this job only looks the key up. On a miss it runs every Gradle
@@ -83,7 +84,8 @@ jobs:
         run: >-
           echo "key=gradle-deps-v1-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts',
           'android/gradle.properties', 'android/gradle/libs.versions.toml',
-          'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}"
+          'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties',
+          'android/sdk-versions.properties') }}"
           >> "$GITHUB_OUTPUT"
       - name: look up Gradle dependency cache
         id: lookup
@@ -2237,7 +2239,8 @@ jobs:
     needs: gradle-deps
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # With update_from it compiles two apps.
+    timeout-minutes: ${{ inputs.update_from && 180 || 90 }}
     outputs:
       short-sha: ${{ steps.build.outputs.short_sha }}
     steps:
@@ -2367,7 +2370,10 @@ jobs:
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$OLD"
+          status="$(GH_TOKEN="$TOKEN" gh api "repos/$GITHUB_REPOSITORY/compare/$OLD...$GITHUB_SHA" --jq .status)"
+          [ "$status" = ahead ] || { echo "::error::update_from is not an ancestor of this commit (compare: $status)"; exit 1; }
           git worktree add -q --detach "$RUNNER_TEMP/older" "$OLD"
+          unset TOKEN AUTH # not for the Gradle of that commit
           cd "$RUNNER_TEMP/older/android"
           ./gradlew --no-daemon --offline :app:assemblePrueba \
             -Pegtkorin.versionCode="$((RUN_NUMBER - 1))" -Pegtkorin.versionName="0.0.0-prueba.${OLD:0:12}"
@@ -2386,11 +2392,11 @@ jobs:
   # between the steps that write and delete it; passwords reach keytool and
   # apksigner through the environment, never on a command line. If the
   # secrets are missing it warns and uploads nothing, without failing. It
-  # signs only when build, emulator and reproducible also succeeded on this
+  # signs only when build, emulator, reproducible and prueba-run also succeeded on this
   # push (audit M3): no test-key APK from a commit whose tests are red.
   prueba-sign-main:
     name: prueba APK signing (test key, main)
-    needs: [prueba, build, emulator, reproducible]
+    needs: [prueba, build, emulator, reproducible, prueba-run]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: prueba
     runs-on: ubuntu-latest
