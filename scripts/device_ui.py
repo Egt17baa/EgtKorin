@@ -209,10 +209,11 @@ class Device:
             "yes" if self.foreground("EgtKorinVpnService") else "no", "yes" if self.tunnel() else "no")
 
     def turn_filter_on(self, limit=120):
-        """Protection on from the home screen, the VPN accepted, and the filter active."""
+        """Protection on from the home screen, the app's notice of the first time and the VPN accepted, and the filter
+        active."""
         texts = strings()
         self.open_app()
-        self.turn_on(texts["protection_switch"], limit=limit)
+        self.turn_on(texts["protection_switch"], also=(texts["filter_first_start_confirm"],), limit=limit)
         words = (texts["filter_active"], texts["filter_active_partial"])
         try:
             self.wait("the filter active", lambda: self.filter_active(words), limit)

@@ -16,14 +16,19 @@ SWITCH = ('<node checkable="true" checked="%s" enabled="true" bounds="[0,500][10
 QUESTION = '<node package="com.android.vpndialogs" resource-id="android:id/button1" text="OK" bounds="[600,1500][800,1600]"/>'
 FILLER = '<node text="above" bounds="[0,0][1000,100]"/>'
 
+NOTICE = ('<node text="Before you turn on the filter" bounds="[100,300][980,400]"/>'
+          '<node text="Not now" bounds="[100,1650][400,1750]"/>'
+          '<node text="Turn on the filter" bounds="[550,1650][950,1750]"/>')
+
 
 class Phone(device_ui.Device):
-    """Home with the switch below the fold; a tap on it asks for the VPN; OK turns the filter on."""
+    """Home with the switch below the fold; a tap on it asks for the VPN; OK turns the filter on. With [notice], the
+    app first says where the queries go, and only its own button goes on to the VPN."""
 
-    def __init__(self, filter_works=True, asks=True):
+    def __init__(self, filter_works=True, asks=True, notice=False):
         super().__init__("com.example.app", clock=self.time, sleep=self.pass_time)
         self.now, self.scrolled, self.question, self.on, self.calls = 0, False, False, False, []
-        self.filter_works, self.asks = filter_works, asks
+        self.filter_works, self.asks, self.notice, self.telling = filter_works, asks, notice, False
 
     def time(self):
         return self.now
@@ -36,13 +41,21 @@ class Phone(device_ui.Device):
         self.calls.append(command)
         self.now += 1
         if command.startswith("cat " + device_ui.DUMP):
+            if self.telling:
+                return SCREEN % NOTICE
             if self.question:
                 return SCREEN % QUESTION
             return SCREEN % (SWITCH % ("true" if self.on else "false") if self.scrolled else FILLER)
         if command.startswith("input swipe"):
             self.scrolled = True
         tap = re.fullmatch(r"input tap (\d+) (\d+)", command)
-        if tap and self.question:
+        if tap and self.telling:
+            if (int(tap[1]), int(tap[2])) == (750, 1700):
+                self.notice, self.question, self.on = False, self.asks, not self.asks
+            self.telling = False
+        elif tap and self.scrolled and tap[2] == "550" and self.notice:
+            self.telling = True
+        elif tap and self.question:
             self.question, self.on = False, (int(tap[1]), int(tap[2])) == (700, 1550)
         elif tap and self.scrolled and tap[2] == "550":
             self.question, self.on = self.asks, not self.asks
@@ -67,6 +80,13 @@ class FilterOn(unittest.TestCase):
             phone = Phone(asks=asks)
             phone.turn_filter_on()
             self.assertTrue(phone.on)
+
+    def test_the_first_time_the_notice_of_the_app_is_accepted(self):
+        for asks in (True, False):
+            phone = Phone(asks=asks, notice=True)
+            phone.turn_filter_on()
+            self.assertTrue(phone.on)
+            self.assertFalse(phone.notice)
 
     def test_a_filter_that_never_works_is_an_error(self):
         with self.assertRaises(device_ui.DeviceError):
