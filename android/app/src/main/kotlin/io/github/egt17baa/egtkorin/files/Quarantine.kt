@@ -447,6 +447,8 @@ class Quarantine(
     suspend fun deleteStuck(id: String): StuckEnd =
         guardedOperation {
             endStuck(id, { StuckEnd.ONLY_COPY }) { row, original ->
+                // Known to be gone, and the copy could not be held now: it stays for the next recovery.
+                if (original?.left == true) return@endStuck StuckEnd.ONLY_COPY
                 dao.upsert(row.copy(state = QuarantineState.DELETING))
                 try {
                     fs.delete(partOf(row))

@@ -1482,6 +1482,37 @@ class QuarantineTest {
             }
         }
 
+    /** It is known to be gone, and its copy cannot be held now: the person was not told that it is the only one. */
+    @Test
+    fun what_is_left_of_a_gone_original_is_not_deleted_because_it_cannot_be_held_now() =
+        runBlocking {
+            val ways =
+                mapOf<String, (File) -> Unit>(
+                    "the copy cannot be read" to { _ -> fs.blind = { it.parentFile == qdir } },
+                    "its part cannot be read" to { copy ->
+                        val part = File(qdir, copy.nameWithoutExtension + ".part")
+                        assertTrue(copy.renameTo(part))
+                        fs.blind = { it == part }
+                    },
+                    "the row cannot be ended" to { copy ->
+                        val part = File(qdir, copy.nameWithoutExtension + ".part")
+                        assertTrue(copy.renameTo(part))
+                        fs.folderSync = { folder -> OsConstants.EIO.takeIf { folder == qdir && copy.exists() } }
+                    },
+                )
+            for ((what, way) in ways) {
+                val (q, row) = stuck { f -> fs.blind = { it == f } }
+                mend()
+                assertTrue(File(row.originalDir!!, row.originalName).delete())
+                way(stored(row))
+                assertEquals(what, StuckEnd.ONLY_COPY, q.deleteStuck(row.id))
+                assertEquals("$what: ${qFiles()}", CONTENT, qdir.listFiles()!!.single().readText())
+                mend()
+                quarantine().recover()
+                assertHeldOnce(what)
+            }
+        }
+
     /**
      * The original can be read again by then, in its place: what the person asked is done with the copy, and the
      * original is never deleted nor the copy given up for it. Both said so before they confirmed.
