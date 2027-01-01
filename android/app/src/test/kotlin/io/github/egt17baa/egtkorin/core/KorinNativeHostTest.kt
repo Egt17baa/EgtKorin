@@ -187,10 +187,10 @@ class KorinNativeHostTest {
     }
 
     @Test
-    fun analyzer_protocol_2_goes_with_analyzer_version_5() {
-        // Two numbers, each with its own changes: decodeQr took the Binder interface to 2, and the disk images took the
-        // engine's analysis to 5, so the stored files are read again.
-        assertEquals(2, ANALYZER_PROTOCOL)
+    fun analyzer_protocol_3_goes_with_analyzer_version_5() {
+        // Two numbers, each with its own changes: the pages took the Binder interface to 3, and the disk images took
+        // the engine's analysis to 5, so the stored files are read again.
+        assertEquals(3, ANALYZER_PROTOCOL)
         assertEquals(5, KorinNative.nativeAnalyzerVersion())
     }
 

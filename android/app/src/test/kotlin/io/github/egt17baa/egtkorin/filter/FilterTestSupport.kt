@@ -107,6 +107,25 @@ internal class FakeFilterNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray = error("not used")
 
+    override fun nativeHashLargeFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String = error("not used")
+
+    override fun nativeAnalyzeFilePage(
+        scan: Long,
+        fd: Int,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray = error("not used")
+
+    override fun nativeParsePage(
+        reply: ByteArray,
+        cursor: String,
+    ): String = error("not used")
+
     override fun nativeNameFindings(name: String): Int = error("not used")
 
     override fun nativeParseAnalysis(

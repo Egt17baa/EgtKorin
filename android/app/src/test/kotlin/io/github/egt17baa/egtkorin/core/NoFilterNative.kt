@@ -93,6 +93,25 @@ abstract class NoFilterNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray = unused()
 
+    override fun nativeHashLargeFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String = unused()
+
+    override fun nativeAnalyzeFilePage(
+        scan: Long,
+        fd: Int,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray = unused()
+
+    override fun nativeParsePage(
+        reply: ByteArray,
+        cursor: String,
+    ): String = unused()
+
     override fun nativeNameFindings(name: String): Int = unused()
 
     override fun nativeParseAnalysis(

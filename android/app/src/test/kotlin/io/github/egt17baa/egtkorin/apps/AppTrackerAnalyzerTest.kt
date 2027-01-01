@@ -429,6 +429,13 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
             budgetMs: Long,
         ): ByteArray? = null
 
+        override fun analyzeFilePage(
+            fd: ParcelFileDescriptor?,
+            cursor: String?,
+            pageMs: Long,
+            budgetMs: Long,
+        ): ByteArray? = null
+
         override fun analyzeAppFiles(
             fds: Array<out ParcelFileDescriptor>?,
             budgetMs: Long,

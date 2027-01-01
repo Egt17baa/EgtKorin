@@ -102,6 +102,32 @@ class FileCorpusHostTest {
         override fun toString() = "$verdict $status $issues${if (holdsModule) " HOLDS" else ""}"
     }
 
+    /** With the real engine: the pages of a container give, together, what one reading of it gives. */
+    @Test
+    fun the_pages_of_a_container_are_one_reading_of_it() =
+        runBlocking {
+            val zip = corpus.zipOf(3_000)
+            engine.open(FileSource.Path(zip)).use { file ->
+                val hash = engine.hash(file)
+                val whole = checkNotNull(engine.analyze(file, hash).analysis)
+                val entries = mutableListOf<Pair<String, String>>()
+                var cursor = ""
+                var pages = 0
+                do {
+                    val page = engine.page(file, hash, cursor, 1, 900_000)
+                    assertEquals(null, page.scan.analyzerFailure)
+                    entries += checkNotNull(page.scan.analysis).entries
+                    pages++
+                    cursor = page.next.orEmpty()
+                } while (cursor.isNotEmpty())
+                assertTrue("pages: $pages", pages > 1)
+                assertEquals(3_000, entries.map { it.second }.distinct().size)
+                // One reply of 256 KiB may leave some out; the pages leave none.
+                assertTrue(entries.map { it.second }.containsAll(whole.entries.map { it.second }))
+                assertEquals(hash, engine.hashLarge(file))
+            }
+        }
+
     private fun corpusFiles(): List<Pair<String, () -> File>> =
         listOf(
             "APK with native libraries" to corpus::apkWithNativeLibs,
@@ -235,6 +261,19 @@ class FileCorpusHostTest {
                 AnalyzerOutcome.Reply(KorinNative.nativeAnalyzeFileFd(context, fd.fd, budgetMs))
             } catch (e: KorinException) {
                 System.err.println("F7 corpus: analyzer call failed: ${e.message}")
+                AnalyzerOutcome.Unavailable
+            }
+
+        override suspend fun analyzeFilePage(
+            fd: ParcelFileDescriptor,
+            cursor: String,
+            pageMs: Long,
+            budgetMs: Long,
+        ): AnalyzerOutcome =
+            try {
+                AnalyzerOutcome.Reply(KorinNative.nativeAnalyzeFilePage(context, fd.fd, cursor, pageMs, budgetMs))
+            } catch (e: KorinException) {
+                System.err.println("F7 corpus: analyzer page failed: ${e.message}")
                 AnalyzerOutcome.Unavailable
             }
 

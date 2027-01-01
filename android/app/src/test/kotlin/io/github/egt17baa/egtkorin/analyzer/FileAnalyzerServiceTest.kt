@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.analyzer
 import android.app.Application
 import android.content.Intent
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.NoContext
 import io.github.egt17baa.egtkorin.attached
@@ -300,6 +301,46 @@ class FileAnalyzerServiceTest {
     }
 
     @Test
+    fun `a_page_reaches_the_engine - with its cursor and both budgets, at low priority, and is closed after`() {
+        val native = FakeAnalyzerNative()
+        val service = endpoint(native)
+        val fd = pfd()
+        val raw = fd.fd
+
+        assertArrayEquals(PAGE_REPLY, service.analyzeFilePage(fd, "7:abc", 3_000, 900_000))
+
+        assertEquals(listOf(AskedPage(raw, "7:abc", 3_000, 900_000)), native.pages)
+        assertEquals(listOf(Process.THREAD_PRIORITY_BACKGROUND), native.pagePriorities)
+        assertEquals("only while it lasts", Process.THREAD_PRIORITY_DEFAULT, Process.getThreadPriority(0))
+        assertTrue(fd.isClosed())
+    }
+
+    @Test
+    fun `a_page_is_checked_before_the_engine - caller, descriptor, cursor and both budgets`() {
+        val native = FakeAnalyzerNative()
+        val foreign = pfd()
+        assertThrows(SecurityException::class.java) {
+            endpoint(native, caller = APP_UID + 1).analyzeFilePage(foreign, "", 3_000, 900_000)
+        }
+        assertTrue(foreign.isClosed())
+        val service = endpoint(native)
+        val bad =
+            listOf<() -> ByteArray>(
+                { service.analyzeFilePage(null, "", 3_000, 900_000) },
+                { service.analyzeFilePage(pfd(), null, 3_000, 900_000) },
+                { service.analyzeFilePage(pfd(), "c".repeat(401), 3_000, 900_000) },
+                { service.analyzeFilePage(pfd(), "", 0, 900_000) },
+                { service.analyzeFilePage(pfd(), "", 600_001, 900_000) },
+                { service.analyzeFilePage(pfd(), "", 3_000, 0) },
+                { service.analyzeFilePage(pfd(), "", 3_000, 900_001) },
+            )
+        bad.forEach { assertThrows(IllegalArgumentException::class.java) { it() } }
+        assertTrue(native.pages.isEmpty())
+        service.analyzeFilePage(pfd(), "c".repeat(400), 600_000, 900_000)
+        assertEquals(1, native.pages.size)
+    }
+
+    @Test
     fun `watchdog_kills_only_after_client_margin - B1`() {
         var now = 5_000L
         var kills = 0
@@ -383,6 +424,7 @@ class FileAnalyzerServiceTest {
         const val TRACKERS = """{"format":1,"license":"Apache-2.0","trackers":[]}"""
         val REPLY = byteArrayOf(42)
         val FILE_REPLY = byteArrayOf(43)
+        val PAGE_REPLY = byteArrayOf(44)
     }
 }
 
@@ -401,6 +443,8 @@ private class FakeAnalyzerNative(
     val openedWithHashes = mutableListOf<String?>()
     val analyses = mutableListOf<Triple<List<Int>, Long, Long>>()
     val fileAnalyses = mutableListOf<Pair<Int, Long>>()
+    val pages = mutableListOf<AskedPage>()
+    val pagePriorities = mutableListOf<Int>()
 
     override fun isEngineAvailable(): Boolean = loaded
 
@@ -457,4 +501,25 @@ private class FakeAnalyzerNative(
         fileAnalyses += fd to budgetMs
         return byteArrayOf(43)
     }
+
+    override fun nativeAnalyzeFilePage(
+        scan: Long,
+        fd: Int,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray {
+        check(scan == 7L)
+        pages += AskedPage(fd, cursor, pageMs, budgetMs)
+        pagePriorities += Process.getThreadPriority(0)
+        return byteArrayOf(44)
+    }
 }
+
+/** One call of `nativeAnalyzeFilePage`. */
+private data class AskedPage(
+    val fd: Int,
+    val cursor: String,
+    val pageMs: Long,
+    val budgetMs: Long,
+)

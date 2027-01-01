@@ -81,12 +81,14 @@ internal class AnalyzerEngine(
 /**
  * The analyzer's Binder interface. Every call checks, in this order: the caller is this app ([appUid], else
  * [SecurityException]); the arguments (a file or an image: one descriptor; an app: 1 to 64; none null; `budgetMs` 1
- * to 600 000; `dexBudgetBytes` 0 to 512 MiB; else [IllegalArgumentException]); the engine ([IllegalStateException];
+ * to 600 000, or 900 000 for a page; `dexBudgetBytes` 0 to 512 MiB; else [IllegalArgumentException]);
+ * the engine ([IllegalStateException];
  * an image's QR does not need it, see [decodeQr]).
  * Engine errors come back as [IllegalStateException] too, which Binder carries to the client. The descriptors
  * received are this process's own copies and are closed when the call ends, whatever happens (an image's when its
  * decoder ends, see [decodeQr]). A call runs under the [watchdog].
  */
+@Suppress("TooManyFunctions") // One override per call of the interface, and the checks they share.
 internal class AnalyzerEndpoint(
     private val native: KorinNativeApi,
     private val engine: AnalyzerEngine,
@@ -113,6 +115,28 @@ internal class AnalyzerEndpoint(
             val handle = engine.handle()
             val raw = fd.fd
             engineCall { watchdog.watch(budgetMs) { native.nativeAnalyzeFileFd(handle, raw, budgetMs) } }
+        }
+
+    /** One page of a large file ([KorinNativeApi.nativeAnalyzeFilePage]), at low priority: the untrusted reply. */
+    override fun analyzeFilePage(
+        fd: ParcelFileDescriptor?,
+        cursor: String?,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray =
+        closing(arrayOf(fd)) {
+            checkCaller()
+            require(fd != null) { "need a descriptor" }
+            require(cursor != null && cursor.toByteArray().size <= MAX_CURSOR_BYTES) { "cursor out of range" }
+            require(pageMs in PAGE_MS) { "page budget out of range" }
+            require(budgetMs in FILE_BUDGET_MS) { "budget out of range" }
+            val handle = engine.handle()
+            val raw = fd.fd
+            engineCall {
+                watchdog.watch(budgetMs) {
+                    atLowPriority { native.nativeAnalyzeFilePage(handle, raw, cursor, pageMs, budgetMs) }
+                }
+            }
         }
 
     override fun analyzeAppFiles(

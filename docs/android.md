@@ -2669,8 +2669,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   («`ForeignProviders`», abajo).
 - **El contrato** es la interfaz AIDL `IFileAnalyzer` (`app/src/main/aidl`, `buildFeatures.aidl = true`):
   `protocolVersion()`, `analyzeFile(fd, budgetMs)`, `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)` y, desde el
-  Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`. Solo recibe descriptores de solo lectura abiertos por la app; nunca
-  una ruta, un nombre, la lista `hashes` ni datos de la app. `ANALYZER_PROTOCOL` (2 desde la tarea 21) es la versión
+  Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`; y `analyzeFilePage(fd, cursor, pageMs, budgetMs)`, una página de un
+  archivo grande (`docs/formats.md`, «Páginas de un archivo grande»). Solo recibe descriptores de solo lectura abiertos por la app; nunca
+  una ruta, un nombre, la lista `hashes` ni datos de la app. `ANALYZER_PROTOCOL` (3 desde las páginas) es la versión
   de este contrato, la que da `protocolVersion()`; no es la del motor. El `"v"` de las respuestas de archivo y de app
   es `ANALYZER_REPLY_VERSION` (1), igual al `PROTOCOL_VERSION` del motor (`KorinNativeHostTest` lo comprueba con la
   biblioteca real); el formato de esas respuestas no cambió, ni `ANALYZER_VERSION`, así que no se vuelve a analizar
@@ -2681,7 +2682,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (`nativeScanOpen(json, null)`: la lista `hashes` nunca entra en el proceso aislado). Si algo de eso falla, el
   servicio queda «no disponible» y cada llamada lanza `IllegalStateException`. Cada llamada exige, por este orden, que
   quien llama sea la propia app (`Binder.getCallingUid() == applicationInfo.uid`; si no, `SecurityException`), de 1 a
-  64 descriptores, `budgetMs` de 1 a 600 000 y `dexBudgetBytes` de 0 a 512 MiB (`IllegalArgumentException`). Los
+  64 descriptores, `budgetMs` de 1 a 600 000 y `dexBudgetBytes` de 0 a 512 MiB (`IllegalArgumentException`); una
+  página, `pageMs` de 1 a 600 000, `budgetMs` de 1 a 900 000 y un cursor de como mucho 400 bytes, y corre con la
+  prioridad de segundo plano. Los
   descriptores que recibe son copias suyas y los cierra al terminar. Un error del motor vuelve como
   `IllegalStateException`, que Binder sí transporta. Que el proceso aislado pueda leer el asset y cargar la `.so` se
   comprueba en el emulador (tarea 7); si no pudiera leer el asset, la app le pasaría ese JSON, que es del proyecto y no

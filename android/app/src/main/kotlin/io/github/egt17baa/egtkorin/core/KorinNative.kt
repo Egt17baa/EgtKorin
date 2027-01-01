@@ -96,6 +96,25 @@ object KorinNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray
 
+    external override fun nativeHashLargeFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String
+
+    external override fun nativeAnalyzeFilePage(
+        scan: Long,
+        fd: Int,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray
+
+    external override fun nativeParsePage(
+        reply: ByteArray,
+        cursor: String,
+    ): String
+
     external override fun nativeNameFindings(name: String): Int
 
     external override fun nativeParseAnalysis(

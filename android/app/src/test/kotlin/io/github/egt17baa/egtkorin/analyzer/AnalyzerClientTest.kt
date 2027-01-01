@@ -1152,6 +1152,29 @@ class AnalyzerClientTest {
         }
 
     @Test
+    fun `a_page_has_its_own_limits - a whole file's 15 minutes, and a refusal binds nothing`() =
+        runBlocking {
+            val binder = FakeBinder { FakeService(pageAnswer = { byteArrayOf(5) }) }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+
+            val refused =
+                listOf(
+                    client.analyzeFilePage(pfd(), "c".repeat(401), 3_000, 900_000),
+                    client.analyzeFilePage(pfd(), "", 0, 900_000),
+                    client.analyzeFilePage(pfd(), "", 600_001, 900_000),
+                    client.analyzeFilePage(pfd(), "", 3_000, 0),
+                    client.analyzeFilePage(pfd(), "", 3_000, 900_001),
+                    AnalyzerClient(binder, isReadOnly = { false }).analyzeFilePage(pfd(), "", 3_000, 900_000),
+                )
+            assertTrue(refused.all { it == AnalyzerOutcome.Unavailable })
+            assertEquals(0, binder.binds.get())
+
+            val reply = client.analyzeFilePage(pfd(), "1:a", 3_000, 900_000) as AnalyzerOutcome.Reply
+            assertArrayEquals(byteArrayOf(5), reply.bytes)
+            assertEquals(listOf(Triple("1:a", 3_000L, 900_000L)), binder.services.single().pages)
+        }
+
+    @Test
     fun `margin_constants - the client's margin is 15 s and the watchdog adds 15 s more`() {
         assertEquals(15_000L, ANALYZER_MARGIN_MS)
         assertEquals(10_000L, AnalyzerClient.CONNECT_TIMEOUT_MS)
@@ -1175,7 +1198,10 @@ private class FakeService(
     private val answer: () -> ByteArray? = { byteArrayOf() },
     private val fileAnswer: () -> ByteArray? = { byteArrayOf() },
     private val qrAnswer: () -> ByteArray? = { byteArrayOf(1) },
+    private val pageAnswer: () -> ByteArray? = { byteArrayOf() },
 ) : IFileAnalyzer {
+    val pages: MutableList<Triple<String?, Long, Long>> = Collections.synchronizedList(mutableListOf())
+
     val versionCalls = AtomicInteger()
     val qrCalls = AtomicInteger()
     val qrBudgets: MutableList<Long> = Collections.synchronizedList(mutableListOf())
@@ -1217,6 +1243,16 @@ private class FakeService(
         qrCalls.incrementAndGet()
         qrBudgets += budgetMs
         return qrAnswer()
+    }
+
+    override fun analyzeFilePage(
+        fd: ParcelFileDescriptor?,
+        cursor: String?,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray? {
+        pages += Triple(cursor, pageMs, budgetMs)
+        return pageAnswer()
     }
 
     override fun asBinder(): IBinder = binder

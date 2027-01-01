@@ -6,7 +6,7 @@ import android.os.ParcelFileDescriptor
 
 /**
  * How one call to the isolated analyzer ended (spec Plan 5b §5.1, §5.12). Only [Reply] carries data, and that data is
- * untrusted: the caller validates it with `nativeParseAnalysis` before reading it.
+ * untrusted: the caller validates it with `nativeParseAnalysis` (`nativeParsePage`) before reading it.
  */
 sealed interface AnalyzerOutcome {
     /** The analyzer answered with [bytes] (at most 256 KiB once validated). */
@@ -40,6 +40,18 @@ interface Analyzer {
         fd: ParcelFileDescriptor,
         budgetMs: Long,
     ): AnalyzerOutcome
+
+    /**
+     * One page of a large file, from [cursor] (`""`, then the last page's `next`), of about [pageMs] and within
+     * [budgetMs], what is left of the file's time (1 to 900 000). Only the isolated analyzer reads in pages: this
+     * default reads nothing.
+     */
+    suspend fun analyzeFilePage(
+        fd: ParcelFileDescriptor,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): AnalyzerOutcome = AnalyzerOutcome.Unavailable
 
     /** The trackers of one app: its APK files [fds] (1 to 64), what is left of its [budgetMs] and [dexBudgetBytes]. */
     suspend fun analyzeAppFiles(

@@ -8,6 +8,7 @@ import android.system.ErrnoException
 import android.system.Os
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.analyzer.atLowPriority
 import io.github.egt17baa.egtkorin.apps.Risk
 import io.github.egt17baa.egtkorin.apps.RiskScorer
 import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
@@ -65,6 +66,17 @@ data class FileScanOutcome(
 )
 
 /**
+ * One page of a large file: [scan], what this page alone read (its analysis, or why there is none, and the comparisons
+ * of [FileScanOutcome]); [next], the cursor of the page after it, null if there is none or this one failed; [changed]:
+ * the file is not the one of the page before, and nothing of this page counts.
+ */
+data class FilePage(
+    val scan: FileScanOutcome,
+    val next: String?,
+    val changed: Boolean,
+)
+
+/**
  * The file scan engine (spec Plan 5b §5.1): it opens a file read-only, hashes it and matches it with `hashes` in the
  * app's process, and has its structure analysed by the isolated analyzer. It never decides a verdict
  * ([FileVerdicts] does) and never throws for anything a file does: a failure is in the result. Every call suspends
@@ -97,6 +109,21 @@ interface FileScanEngine {
         sha256: String,
         size: Long,
     ): FileHash? = null
+
+    /** [hash] of a file of any size, never `too_large`: at most 10 minutes, at low priority, and not stopped before. */
+    suspend fun hashLarge(file: OpenedFile): FileHash = hash(file)
+
+    /**
+     * One page of the isolated analysis of a large [file], from [cursor] (`""` first), of about [pageMs] and within
+     * [budgetMs]. [hash] is the one the file has, or none yet.
+     */
+    suspend fun page(
+        file: OpenedFile,
+        hash: FileHash,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): FilePage = FilePage(FileScanOutcome(hash, null, "analyzer_unavailable", emptyList(), null), null, false)
 
     /** Step 2: the isolated analysis of the same descriptor that [hash] read, validated, and its entries matched. */
     suspend fun analyze(
@@ -234,7 +261,21 @@ class NativeFileScanEngine internal constructor(
 
     // --- Step 1: the hash ---
 
-    override suspend fun hash(file: OpenedFile): FileHash =
+    override suspend fun hash(file: OpenedFile): FileHash = hashed(file, ::hashFd)
+
+    private fun hashFd(
+        scan: Long,
+        fd: Int,
+    ): String = native.nativeHashFd(scan, fd, HASH_BUDGET_MS)
+
+    override suspend fun hashLarge(file: OpenedFile): FileHash =
+        hashed(file) { scan, fd -> atLowPriority { native.nativeHashLargeFd(scan, fd, LARGE_HASH_BUDGET_MS) } }
+
+    /** Step 1, its hash by [read]. */
+    private suspend fun hashed(
+        file: OpenedFile,
+        read: (Long, Int) -> String,
+    ): FileHash =
         withContext(Dispatchers.IO) {
             val context = acquire()
             val hashed =
@@ -242,7 +283,7 @@ class NativeFileScanEngine internal constructor(
                     ENGINE_FAILED
                 } else {
                     try {
-                        hashWith(context, file)
+                        hashWith(context, file, read)
                     } finally {
                         release(context)
                     }
@@ -280,10 +321,11 @@ class NativeFileScanEngine internal constructor(
     private fun hashWith(
         context: ScanContext,
         file: OpenedFile,
+        read: (Long, Int) -> String,
     ): FileHash {
         val hash =
             try {
-                HashJson.parse(native.nativeHashFd(context.handle, file.pfd.fd, HASH_BUDGET_MS))
+                HashJson.parse(read(context.handle, file.pfd.fd))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: KorinException) {
@@ -360,6 +402,50 @@ class NativeFileScanEngine internal constructor(
         }
     }
 
+    override suspend fun page(
+        file: OpenedFile,
+        hash: FileHash,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): FilePage =
+        withContext(Dispatchers.IO) {
+            val context = acquire() ?: return@withContext notAPage(hash, ENGINE_UNAVAILABLE)
+            val page =
+                try {
+                    val outcome = analyzer.analyzeFilePage(file.pfd, cursor, pageMs, budgetMs)
+                    pageWith(context, file, hash, cursor, outcome)
+                } finally {
+                    release(context)
+                }
+            if (page.scan.analysis == null) page else page.copy(scan = compared(page.scan))
+        }
+
+    private fun notAPage(
+        hash: FileHash,
+        issue: String,
+    ) = FilePage(failed(hash, issue), null, changed = false)
+
+    @Suppress("ReturnCount") // One early exit per page that says nothing.
+    private fun pageWith(
+        context: ScanContext,
+        file: OpenedFile,
+        hash: FileHash,
+        cursor: String,
+        outcome: AnalyzerOutcome,
+    ): FilePage {
+        val bytes = (outcome as? AnalyzerOutcome.Reply)?.bytes ?: return notAPage(hash, outcome.issue())
+        val read =
+            validated({ native.nativeParsePage(bytes, cursor) }, { FileReplyJson.readPage(it, cursor) }) { it.analysis }
+        val page =
+            when (read) {
+                is Validated.Valid -> read.reply
+                is Validated.Refused -> return notAPage(hash, read.issue)
+            }
+        if (page.changed) return FilePage(FileScanOutcome(hash, null, null, emptyList(), null), null, changed = true)
+        return FilePage(scanned(context, file, hash, page.analysis), page.next, changed = false)
+    }
+
     /** [scan] with what the stalkerware list says of its hashes; a read of 0 bytes has nothing to compare. */
     private suspend fun compared(scan: FileScanOutcome): FileScanOutcome {
         val own = scan.hash.sha256?.takeIf { scan.hash.size > 0 }
@@ -384,49 +470,66 @@ class NativeFileScanEngine internal constructor(
         stalkerware?.release()
     }
 
-    @Suppress("ReturnCount") // One early exit per analyzer outcome that is not a valid reply.
     private suspend fun analyzeWith(
         context: ScanContext,
         file: OpenedFile,
         hash: FileHash,
     ): FileScanOutcome {
-        val bytes =
-            when (val outcome = analyzer.analyzeFile(file.pfd, ANALYZE_BUDGET_MS)) {
-                is AnalyzerOutcome.Reply -> outcome.bytes
-                AnalyzerOutcome.Died -> return failed(hash, ANALYZER_DIED)
-                AnalyzerOutcome.TimedOut -> return failed(hash, ANALYZER_TIMEOUT)
-                AnalyzerOutcome.Unavailable -> return failed(hash, ANALYZER_UNAVAILABLE)
-            }
-        val parsed =
-            when (val read = validate(bytes)) {
-                is Validated.Valid -> read.analysis
-                is Validated.Refused -> return failed(hash, read.issue)
-            }
+        val outcome = analyzer.analyzeFile(file.pfd, ANALYZE_BUDGET_MS)
+        val bytes = (outcome as? AnalyzerOutcome.Reply)?.bytes ?: return failed(hash, outcome.issue())
+        val read = validated({ native.nativeParseAnalysis(bytes, REPLY_KIND) }, FileReplyJson::read) { it }
+        return when (read) {
+            is Validated.Valid -> scanned(context, file, hash, read.reply)
+            is Validated.Refused -> failed(hash, read.issue)
+        }
+    }
+
+    /** Why an outcome that is not a reply gave no analysis. */
+    private fun AnalyzerOutcome.issue(): String =
+        when (this) {
+            is AnalyzerOutcome.Reply -> INVALID_REPLY
+            AnalyzerOutcome.Died -> ANALYZER_DIED
+            AnalyzerOutcome.TimedOut -> ANALYZER_TIMEOUT
+            AnalyzerOutcome.Unavailable -> ANALYZER_UNAVAILABLE
+        }
+
+    /** [parsed] with its entries matched and the risk of its APK. */
+    private fun scanned(
+        context: ScanContext,
+        file: OpenedFile,
+        hash: FileHash,
+        parsed: ParsedAnalysis,
+    ): FileScanOutcome {
         val (analysis, known) = matchEntries(context, parsed)
         val risk = analysis.apk?.let { RiskScorer.scoreApkFile(ApkFileFacts.of(it, file.displayName)) }
         return FileScanOutcome(hash, analysis, null, known, risk)
     }
 
-    private sealed interface Validated {
-        class Valid(
-            val analysis: ParsedAnalysis,
-        ) : Validated
+    private sealed interface Validated<out T> {
+        class Valid<T>(
+            val reply: T,
+        ) : Validated<T>
 
         class Refused(
             val issue: String,
-        ) : Validated
+        ) : Validated<Nothing>
     }
 
     /**
-     * [bytes] validated by the engine (`nativeParseAnalysis`), read strictly, and checked against what only the app
-     * knows: every tracker id is one of its signatures. A reply that fails is `invalid_reply`; an engine that failed
-     * (memory, I/O, a panic, not linked) is `engine_unavailable`, never a judgement on the reply.
+     * A reply validated by the engine ([parse]: `nativeParseAnalysis`, `nativeParsePage`), [read] strictly, and
+     * checked against what only the app knows: every tracker id is one of its signatures. A reply that fails is
+     * `invalid_reply`; an engine that failed (memory, I/O, a panic, not linked) is `engine_unavailable`, never a
+     * judgement on the reply.
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // One early exit per refusal.
-    private fun validate(bytes: ByteArray): Validated {
+    private fun <T> validated(
+        parse: () -> String,
+        read: (String) -> T,
+        analysisOf: (T) -> ParsedAnalysis,
+    ): Validated<T> {
         val json =
             try {
-                native.nativeParseAnalysis(bytes, REPLY_KIND)
+                parse()
             } catch (e: KorinException) {
                 safeLog("file scan: analyzer reply refused", e)
                 return Validated.Refused(if (e.kind in ENGINE_KINDS) ENGINE_UNAVAILABLE else INVALID_REPLY)
@@ -434,9 +537,9 @@ class NativeFileScanEngine internal constructor(
                 safeLog("file scan: reply validator not linked", e)
                 return Validated.Refused(ENGINE_UNAVAILABLE)
             }
-        val analysis =
+        val reply =
             try {
-                FileReplyJson.read(json)
+                read(json)
             } catch (e: JsonException) {
                 safeLog("file scan: validated reply unreadable", e)
                 return Validated.Refused(INVALID_REPLY)
@@ -448,11 +551,11 @@ class NativeFileScanEngine internal constructor(
                 safeLog("file scan: tracker signatures unreadable, no reply can be checked", e)
                 return Validated.Refused(INVALID_REPLY)
             }
-        if (!known.containsAll(analysis.apk?.trackers.orEmpty())) {
+        if (!known.containsAll(analysisOf(reply).apk?.trackers.orEmpty())) {
             safeLog("file scan: analyzer named a tracker the app does not know, reply refused")
             return Validated.Refused(INVALID_REPLY)
         }
-        return Validated.Valid(analysis)
+        return Validated.Valid(reply)
     }
 
     /**
@@ -616,6 +719,9 @@ class NativeFileScanEngine internal constructor(
     companion object {
         /** `nativeHashFd`'s budget [N6]: 4 GiB on slow storage takes more than 60 s. */
         const val HASH_BUDGET_MS = 120_000L
+
+        /** `nativeHashLargeFd`'s budget, its longest. */
+        const val LARGE_HASH_BUDGET_MS = 600_000L
 
         /** The isolated analysis's budget (the engine stops at 60 s itself; the client adds its margin). */
         const val ANALYZE_BUDGET_MS = 60_000L

@@ -30,4 +30,12 @@ interface IFileAnalyzer {
      * count, 3 unreadable, 4 too large, 5 out of time) and, only with 0, the text as UTF-8 (at most 4 096 bytes).
      */
     byte[] decodeQr(in ParcelFileDescriptor fd, long budgetMs);
+
+    /**
+     * ANALYZER_PROTOCOL 3: one page of a large file's analysis, from cursor ("" for the first page, then the "next" of
+     * the page before; at most 400 bytes), of about pageMs (1 to 600 000), within budgetMs (1 to 900 000), what is left
+     * of the whole file's time. Returns the "page" reply of docs/formats.md, which the app validates with
+     * nativeParsePage and the same cursor.
+     */
+    byte[] analyzeFilePage(in ParcelFileDescriptor fd, String cursor, long pageMs, long budgetMs);
 }

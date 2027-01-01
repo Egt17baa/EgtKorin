@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.apps.NativeScan
@@ -43,6 +44,7 @@ import java.security.MessageDigest
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@Suppress("LargeClass") // One double of the engine and of the analyzer for every step.
 class FileScanEngineTest {
     @get:Rule
     val tmp = TemporaryFolder()
@@ -76,6 +78,9 @@ class FileScanEngineTest {
     private var parseFailure: KorinException? = null
     private var engineAvailable = true
     private var hashJson: String? = null
+    private val largePriorities = mutableListOf<Int>()
+    private val parsedCursors = mutableListOf<String>()
+    private val askedPages = mutableListOf<Triple<String, Long, Long>>()
     private var nameFailure: KorinException? = null
 
     private fun sha(bytes: ByteArray): String {
@@ -129,6 +134,24 @@ class FileScanEngineTest {
                 return """{"hashes":$loaded,"sha256":"$hex","size":${bytes.size},"known":$known,"issue":null}"""
             }
 
+            override fun nativeHashLargeFd(
+                scan: Long,
+                fd: Int,
+                budgetMs: Long,
+            ): String {
+                largePriorities += Process.getThreadPriority(0)
+                return nativeHashFd(scan, fd, budgetMs)
+            }
+
+            override fun nativeParsePage(
+                reply: ByteArray,
+                cursor: String,
+            ): String {
+                parsedCursors += cursor
+                parseFailure?.let { throw it }
+                return String(reply)
+            }
+
             override fun nativeNameFindings(name: String): Int {
                 nameFailure?.let { throw it }
                 names += name
@@ -176,6 +199,16 @@ class FileScanEngineTest {
                 analyzed += fd
                 analyzeBudgets += budgetMs
                 analyzedBytes += contentOf[fd.fd] ?: ByteArray(0)
+                return answer
+            }
+
+            override suspend fun analyzeFilePage(
+                fd: ParcelFileDescriptor,
+                cursor: String,
+                pageMs: Long,
+                budgetMs: Long,
+            ): AnalyzerOutcome {
+                askedPages += Triple(cursor, pageMs, budgetMs)
                 return answer
             }
 
@@ -261,6 +294,33 @@ class FileScanEngineTest {
             ).toByteArray(),
         )
 
+    private fun pageReply(
+        format: String = "zip",
+        entries: String = "[]",
+        issues: String = "[]",
+        next: String = "null",
+        findings: String = "[]",
+    ) = AnalyzerOutcome.Reply(
+        (
+            """{"v":1,"kind":"page","analyzer":$ENGINE_ANALYZER_VERSION,""" +
+                """"format":"$format","findings":$findings,"entries":$entries,""" +
+                """"apk":null,"issues":$issues,"next":$next}"""
+        ).toByteArray(),
+    )
+
+    /** The page of [cursor] of a file of the large kind. */
+    private fun page(
+        cursor: String,
+        second: StalkerwareMatcher? = null,
+        hashes: String? = "/lists/hashes.khs",
+    ): FilePage {
+        val engine = engine(hashes = hashes, second = second)
+        val f = file("a.zip", "PK".toByteArray())
+        return runBlocking {
+            engine.open(FileSource.Path(f)).use { engine.page(it, engine.hash(it), cursor, 3_000, 800_000) }
+        }
+    }
+
     private fun scanPath(
         engine: NativeFileScanEngine,
         f: File,
@@ -296,6 +356,85 @@ class FileScanEngineTest {
         assertTrue("read", hashedFds.isEmpty())
         nameFailure = null
         assertNull("no list to ask: read as usual", kept(list = null))
+    }
+
+    /** A file of over 4 GiB: the engine's own call, 10 minutes, read whole or no hash. */
+    @Test
+    fun the_hash_of_a_file_of_any_size_takes_ten_minutes_at_most() {
+        val f = file("huge.iso", "content".toByteArray())
+        val e = engine()
+        knownHashes += sha("content".toByteArray())
+        val hash = runBlocking { e.open(FileSource.Path(f)).use { e.hashLarge(it) } }
+        assertEquals(sha("content".toByteArray()), hash.sha256)
+        assertTrue(hash.known && hash.nameRuleRan)
+        assertEquals(listOf(600_000L), hashBudgets)
+        assertEquals(listOf(Process.THREAD_PRIORITY_BACKGROUND), largePriorities)
+
+        identityOverride = { FileIdentity(1, 1, 99, 0) }
+        val cut = engine()
+        val short = runBlocking { cut.open(FileSource.Path(f)).use { cut.hashLarge(it) } }
+        assertNull("another size than the one it was opened with", short.sha256)
+        assertFalse(short.known)
+        assertEquals("unreadable", short.hashIssue)
+    }
+
+    /** One page: its cursor and budgets as they came, its reply checked with the same cursor, its entries matched. */
+    @Test
+    fun a_page_is_checked_with_its_cursor_and_its_entries_are_matched() {
+        val bad = "11".repeat(32)
+        knownHashes += bad
+        answer = pageReply(entries = """[{"path":"evil.exe","sha256":"$bad"}]""", next = "\"2:b\"")
+        val page = page("1:a")
+        assertEquals(listOf(Triple("1:a", 3_000L, 800_000L)), askedPages)
+        assertEquals(listOf("1:a"), parsedCursors)
+        assertEquals("2:b", page.next)
+        assertFalse(page.changed)
+        assertEquals(listOf("evil.exe"), page.scan.knownEntries)
+        assertEquals(FileVerdict.KNOWN_MALWARE, FileVerdicts.decide(page.scan).verdict)
+    }
+
+    /** A page that did not come, or that cannot be believed, says so and has no next. */
+    @Test
+    fun a_page_that_failed_has_its_reason_and_no_next() {
+        val outcomes =
+            mapOf(
+                AnalyzerOutcome.Died to "analyzer_died",
+                AnalyzerOutcome.TimedOut to "analyzer_timeout",
+                AnalyzerOutcome.Unavailable to "analyzer_unavailable",
+                AnalyzerOutcome.Reply("no".toByteArray()) to "invalid_reply",
+                reply() to "invalid_reply",
+            )
+        for ((outcome, issue) in outcomes) {
+            answer = outcome
+            val page = page("1:a")
+            assertEquals(issue, page.scan.analyzerFailure)
+            assertNull(issue, page.scan.analysis)
+            assertNull(issue, page.next)
+            assertFalse(issue, page.changed)
+        }
+        answer = pageReply()
+        assertEquals("engine_unavailable", runBlocking { deadEnginePage() }.scan.analyzerFailure)
+    }
+
+    private suspend fun deadEnginePage(): FilePage {
+        val engine = engine()
+        val f = file("b.zip", "PK".toByteArray())
+        return engine.open(FileSource.Path(f)).use {
+            val hash = engine.hash(it)
+            engine.releaseContext()
+            engineAvailable = false
+            engine.page(it, hash, "", 3_000, 900_000)
+        }
+    }
+
+    /** The analyzer says that the file is not the one of the page before: nothing of that page counts. */
+    @Test
+    fun a_page_of_a_changed_file_is_no_analysis() {
+        answer = pageReply(issues = """["changed"]""")
+        val page = page("1:a")
+        assertTrue(page.changed)
+        assertNull(page.scan.analysis)
+        assertNull(page.next)
     }
 
     /** Task 16 (2), carried in Task 19: the queue going idle lets the analyzer go too, if no call uses it. */

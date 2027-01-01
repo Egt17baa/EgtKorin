@@ -195,6 +195,40 @@ interface KorinNativeApi {
     ): ByteArray
 
     /**
+     * As [nativeHashFd], for a file of any size (never `too_large`) and for at most 10 minutes: [budgetMs] is 1 to
+     * 600 000. In the app's process. It cannot be stopped before its time.
+     */
+    fun nativeHashLargeFd(
+        scan: Long,
+        fd: Int,
+        budgetMs: Long,
+    ): String
+
+    /**
+     * One page of a large file's analysis, **only in the isolated `:analyzer` process**: what about [pageMs] (1 to
+     * 600 000) give of it, then a `next` cursor if there is more. [cursor] is `""` for the first page, then the last
+     * page's `next` as it came. [budgetMs] (1 to 900 000) is what is left of the time of the whole file. Returns the
+     * analyzer's `page` reply (at most 256 KiB), which the app must validate with [nativeParsePage] and the same
+     * [cursor]. The descriptor is borrowed, as in [nativeHashFd]. Blocks: call it off the main thread.
+     */
+    fun nativeAnalyzeFilePage(
+        scan: Long,
+        fd: Int,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): ByteArray
+
+    /**
+     * Validates, in the app's process, the `page` [reply] that the analyzer gave for [cursor], and returns it as
+     * canonical JSON (docs/formats.md). As [nativeParseAnalysis], it throws [KorinException] for anything else.
+     */
+    fun nativeParsePage(
+        reply: ByteArray,
+        cursor: String,
+    ): String
+
+    /**
      * The name rules on a file's display [name] (at most 4096 UTF-16 units, else kind [KorinErrorKind.LIMIT]): bit 0
      * a misleading double extension, bit 1 direction control characters (U+202A–U+202E, U+2066–U+2069).
      */

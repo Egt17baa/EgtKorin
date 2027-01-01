@@ -104,6 +104,17 @@ class AnalyzerClient(
         return call({ budgetMs }) { service, ms -> service.analyzeFile(fd, ms) }
     }
 
+    override suspend fun analyzeFilePage(
+        fd: ParcelFileDescriptor,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): AnalyzerOutcome {
+        val valid = withContext(Dispatchers.IO) { pageArgumentsValid(fd, cursor, pageMs, budgetMs, isReadOnly) }
+        if (!valid) return AnalyzerOutcome.Unavailable
+        return call({ budgetMs }) { service, ms -> service.analyzeFilePage(fd, cursor, pageMs, ms) }
+    }
+
     override suspend fun analyzeAppFiles(
         fds: List<ParcelFileDescriptor>,
         budgetMs: Long,
@@ -443,15 +454,38 @@ private fun argumentsValid(
     budgetMs: Long,
     dexBudgetBytes: Long,
     isReadOnly: (ParcelFileDescriptor) -> Boolean,
-): Boolean {
-    val problem =
+): Boolean =
+    noProblem(
         when {
             fds.size !in 1..MAX_FDS -> "need 1 to $MAX_FDS fds"
             budgetMs !in 1..MAX_BUDGET_MS -> "budget out of range"
             dexBudgetBytes !in 0..MAX_DEX_BUDGET_BYTES -> "dex budget out of range"
-            !fds.all(isReadOnly) -> "descriptor is not read-only"
+            !fds.all(isReadOnly) -> NOT_READ_ONLY
             else -> null
-        }
+        },
+    )
+
+private const val NOT_READ_ONLY = "descriptor is not read-only"
+
+/** [argumentsValid] for a page, which has the limits of a whole large file. */
+private fun pageArgumentsValid(
+    fd: ParcelFileDescriptor,
+    cursor: String,
+    pageMs: Long,
+    budgetMs: Long,
+    isReadOnly: (ParcelFileDescriptor) -> Boolean,
+): Boolean =
+    noProblem(
+        when {
+            cursor.toByteArray().size > MAX_CURSOR_BYTES -> "cursor out of range"
+            pageMs !in PAGE_MS -> "page budget out of range"
+            budgetMs !in FILE_BUDGET_MS -> "budget out of range"
+            !isReadOnly(fd) -> NOT_READ_ONLY
+            else -> null
+        },
+    )
+
+private fun noProblem(problem: String?): Boolean {
     problem?.let { safeLog("analyzer: call not made: $it") }
     return problem == null
 }
