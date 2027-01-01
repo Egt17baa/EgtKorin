@@ -23,7 +23,7 @@ RUN = [("start of the emulator (signed APK runs)", "if", FAILED), ("signed APK r
        ("signed APK runs, second try (API 34)", "if", AGAIN)]
 # Every `if:` and `continue-on-error:` of release.yml: (job or step, key, value).
 RELEASE_YML = {
-    "build": [],
+    "build": [("age of the bundled lists (release APK)", "continue-on-error", "${{ steps.plan.outputs.mode != 'release' }}")],
     "gate": [("release gate", "continue-on-error", "${{ needs.build.outputs.mode != 'release' }}")],
     "sign": [("", "if", RELEASE), ("delete keystore", "if", "always()")],
     "verify-signed": [("", "if", RELEASE)],

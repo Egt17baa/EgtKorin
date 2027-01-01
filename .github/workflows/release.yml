@@ -146,6 +146,10 @@ jobs:
           fi
           cd android && ./gradlew --no-daemon :app:assembleRelease "${version[@]}"
           sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+      # The snapshot of lists in the APK: 6 days old at most, and no date to come. A rehearsal says it and goes on.
+      - name: age of the bundled lists (release APK)
+        continue-on-error: ${{ steps.plan.outputs.mode != 'release' }}
+        run: python3 -I scripts/check_snapshot_age.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       # CRY-012: the engine in the release APK is the plain cargo-ndk build, never the heap-stats variant (a
       # counting global allocator for the debug APK, built into another directory of the same Gradle run), and
       # no test-only cargo feature reaches the engine. Sections (code and constants), not whole files: the

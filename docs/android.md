@@ -141,6 +141,9 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
   publicación diaria nueva de `lists-current` no rompe la compilación. El script imprime el SHA-256 y el
   `generated_at` del manifiesto que empaqueta, y `release.yml` los lee de la APK firmada y los escribe en las
   notas de la versión.
+- Edad: `release.yml` no sigue si las listas de la APK que acaba de compilar tienen más de 6 días o una fecha futura
+  (`scripts/check_snapshot_age.py`; un ensayo lo dice y sigue). Cuenta la más antigua: la de un tipo que va en `carried`
+  es la suya. La app las da por atrasadas a los 7, y nadie debe instalarla ya así. En una compilación normal no hay tope.
 - El lock es además la entrada de caché de la tarea: mientras no cambie, la tarea sigue al día sin ninguna
   petición de red; una compilación limpia (la de la CI) es la que toma la instantánea publicada más reciente.
 - Subir el suelo es un commit normal en la rama de trabajo (nunca un flujo que escriba en `main`):
