@@ -21,8 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "jdk.sh"
 PROPERTIES = ROOT / "android" / "sdk-versions.properties"
 STEP = ['      - name: JDK (pinned, checked before use)', '        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"']
-# What runs on Java in these workflows; android-sdk.sh and build-tools.sh bring tools of it.
-ON_JAVA = re.compile(r"gradlew|keytool|apksigner|\bjava\b|JAVA_HOME|android-sdk\.sh|build-tools\.sh")
+# What runs on Java in these workflows; android-sdk.sh and build-tools.sh bring tools of it and
+# the emulator action runs sdkmanager.
+ON_JAVA = re.compile(r"gradlew|keytool|apksigner|bin/java\b|(?<![\w/.])java\b|JAVA_HOME|android-sdk\.sh|build-tools\.sh"
+                     r"|android-emulator-runner")
 OTHER_JDK = re.compile(r"setup-java|JAVA_HOME|java-version|temurin|openjdk|\bjdk-?\d|sdkman", re.I)
 
 
@@ -111,31 +113,58 @@ class Pin(unittest.TestCase):
         self.assertIn(rows["jdk"].replace("+", "_"), rows["jdkUrl"])
 
 
+def steps(lines):
+    """The steps of a job: lists of lines, without comments."""
+    code = [l for l in lines if l.strip() and not l.lstrip().startswith("#")]
+    found = [[]]
+    for line in code:
+        if line.startswith("      - "):
+            found.append([])
+        found[-1].append(line)
+    return found[1:]
+
+
+def condition(step):
+    """The `if:` of a step without its `${{ }}`, or "" if it has none."""
+    return next((re.sub(r"^\$\{\{\s*|\s*\}\}$", "", l.split("if:", 1)[1].strip())
+                 for l in step if l.startswith("        if:")), "")
+
+
 def problems(lines):
     """Why a job could run Java that is not the pinned one: [] if it cannot."""
-    code = [l for l in lines if not l.lstrip().startswith("#")]
-    found = [l.strip() for l in code if OTHER_JDK.search(l) and l not in STEP]
-    uses = [i for i, l in enumerate(code) if ON_JAVA.search(l) and l not in STEP]
-    at = [i for i in range(len(code) - 1) if code[i:i + 2] == STEP]
-    if uses and (len(at) != 1 or at[0] > uses[0]):
-        found.append("Java without the pinned JDK first")
-    # Nothing after the two lines of the step: no `if:`, no `continue-on-error`.
-    found += ["the step has more than it should" for i in at if re.match(r"^        \S", "".join(code[i + 2:i + 3]))]
+    found, pinned = [], None
+    for step in steps(lines):
+        when = condition(step)
+        if [l for l in step if not l.startswith("        if:")] == STEP:
+            found += ["installed twice"] if pinned is not None else []
+            pinned = when
+            continue
+        found += [l.strip() for l in step if OTHER_JDK.search(l)]
+        # A condition on the JDK is good only if what needs it has the same one, alone or with more.
+        if any(ON_JAVA.search(l) for l in step):
+            if pinned is None:
+                found.append("Java before the pinned JDK: " + step[0].strip())
+            elif pinned and not (when == pinned or when.endswith(" && " + pinned)):
+                found.append("Java without the condition of the JDK: " + step[0].strip())
     return found
 
 
 class Jobs(unittest.TestCase):
-    def release_jobs(self):
-        text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    def jobs(self, workflow):
+        text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
         return re.findall(r"^  ([a-z][\w-]*):$", text[text.index("\njobs:\n"):], re.M)
 
-    def test_no_job_of_a_release_nor_the_reproducible_one_has_another_jdk(self):
-        jobs = self.release_jobs()
-        self.assertGreaterEqual(len(jobs), 7)
-        for workflow, job in [("release.yml", j) for j in jobs] + [("android.yml", "reproducible")]:
-            self.assertEqual([], problems(job_block(workflow, job)), job)
-        for job in ("build", "sign", "verify-signed", "sign-dry-run", "verify-signed-dry-run"):
-            self.assertIn(STEP[1], job_block("release.yml", job))
+    def test_no_job_of_the_two_workflows_has_another_jdk(self):
+        for workflow, at_least in (("release.yml", 7), ("android.yml", 8)):
+            jobs = self.jobs(workflow)
+            self.assertGreaterEqual(len(jobs), at_least)
+            for job in jobs:
+                self.assertEqual([], problems(job_block(workflow, job)), job)
+        for workflow, job in [("release.yml", j) for j in ("build", "sign", "verify-signed", "sign-dry-run",
+                                                           "verify-signed-dry-run")] \
+                + [("android.yml", j) for j in ("gradle-deps", "build", "reproducible", "emulator", "overdue",
+                                                "prueba", "prueba-sign-main", "prueba-sign-throwaway")]:
+            self.assertIn(STEP[1], job_block(workflow, job), job)
 
     def test_another_jdk_or_a_step_that_may_be_skipped_is_seen(self):
         block = job_block("release.yml", "sign")
@@ -148,6 +177,13 @@ class Jobs(unittest.TestCase):
                     block + ['          export JAVA_HOME="$JAVA_HOME_21_X64"'],
                     block + ["          java-version: '21'"]):
             self.assertNotEqual([], problems(bad))
+
+    def test_a_condition_on_the_jdk_is_good_only_if_what_needs_it_has_it_too(self):
+        jdk = [STEP[0], "        if: steps.a.outputs.b == 'true'", STEP[1]]
+        use = ["      - name: use", "        if: always() && steps.a.outputs.b == 'true'", "        run: ./gradlew"]
+        self.assertEqual([], problems(jdk + use))
+        self.assertNotEqual([], problems(jdk + [use[0], use[2]]))
+        self.assertNotEqual([], problems(jdk + [use[0], "        if: always() || steps.a.outputs.b == 'true'", use[2]]))
 
 
 if __name__ == "__main__":

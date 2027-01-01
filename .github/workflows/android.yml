@@ -93,12 +93,9 @@ jobs:
       - name: validate gradle wrapper
         if: steps.lookup.outputs.cache-hit != 'true'
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: JDK 21
+      - name: JDK (pinned, checked before use)
         if: steps.lookup.outputs.cache-hit != 'true'
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       - name: cache Android SDK
         if: steps.lookup.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -173,11 +170,8 @@ jobs:
           git log --oneline -1
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       # Restore only: the gradle-deps job is the one writer of this cache (see
       # there). Same path list as its save step, or the cache version differs.
       - name: restore Gradle dependency cache
@@ -576,11 +570,8 @@ jobs:
           rm -r android/app/src core
           git checkout -q "$OLD" -- android/app/src core
           git checkout -q "${{ github.sha }}" -- "$death" "$provider"
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       # Restore only: the gradle-deps job is the one writer of this cache (see
       # there). Same path list as its save step, or the cache version differs.
       - name: restore Gradle dependency cache
@@ -2131,6 +2122,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       - name: download debug APK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2202,11 +2195,8 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       # Restore only: the gradle-deps job is the one writer of this cache (see
       # there). Same path list as its save step, or the cache version differs.
       - name: restore Gradle dependency cache
@@ -2354,14 +2344,14 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: JDK 21 and build-tools (pinned zip)
+      - name: JDK (pinned, checked before use)
+        if: steps.secrets.outputs.ready == 'true'
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: build-tools (pinned zip)
         if: steps.secrets.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
           scripts/build-tools.sh "$RUNNER_TEMP/sdk" | tee -a "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - name: download unsigned prueba APK
         if: steps.secrets.outputs.ready == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2451,13 +2441,12 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      - name: JDK 21 and build-tools (pinned zip)
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: build-tools (pinned zip)
         run: |
           set -euo pipefail
-          test -x "${JAVA_HOME_21_X64:?no JDK 21 on the runner}/bin/java"
           scripts/build-tools.sh "$RUNNER_TEMP/sdk" | tee -a "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - name: download unsigned prueba APK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
