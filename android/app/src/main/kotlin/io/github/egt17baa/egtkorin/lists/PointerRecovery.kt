@@ -38,8 +38,8 @@ internal sealed interface PointerRecovery {
  * The floor is the newest `generated_at` among the generations whose signed manifest verifies, intact or
  * not. Then:
  * - a generation cannot be read (a storage error: its age is unknown): nothing is touched, [Inconclusive];
- * - no manifest verifies (nothing on disk is trusted with the current keys): the store is reset, [Reset],
- *   and the caller installs the bundled snapshot;
+ * - no manifest verifies (nothing on disk is trusted with the current keys): [onRevoked] is told, the
+ *   store is reset, [Reset], and the caller installs the bundled snapshot;
  * - the newest intact generation reaches the floor: the pointer is rewritten to it, atomically and with
  *   fsync, [Repointed];
  * - otherwise (the newest signed generation lost a list): nothing is touched, [Blocked] with the floor.
@@ -47,6 +47,7 @@ internal sealed interface PointerRecovery {
 internal fun ListsStore.recoverPointer(
     native: KorinNativeApi,
     publicKeys: List<String>,
+    onRevoked: OnListsRevoked = OnListsRevoked { },
     read: (File, Int) -> ByteArray = ::readFileBounded,
 ): PointerRecovery {
     if (!native.isEngineAvailable()) return PointerRecovery.Inconclusive
@@ -68,6 +69,7 @@ internal fun ListsStore.recoverPointer(
         }
 
         floor == null -> {
+            onRevoked.onListsRevoked(null)
             reset()
             PointerRecovery.Reset
         }

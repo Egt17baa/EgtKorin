@@ -1117,6 +1117,77 @@ class ListsUpdaterTest {
         assertEquals(0, generations())
     }
 
+    private val revoked = mutableListOf<Long?>()
+
+    private fun rotated(onRevoked: OnListsRevoked) =
+        ListsUpdater(
+            store,
+            server.downloader(),
+            FakeEngine(TestSigner(), newKeys),
+            { now },
+            publicKeys = newKeys,
+            onRevoked = onRevoked,
+        )
+
+    /** What was compared with the lists is forgotten before they go: a cut between the two does it again. */
+    @Test
+    fun what_a_revoked_list_sealed_is_told_before_the_list_goes() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        server.files = emptyMap()
+
+        val stuck = rotated { throw IllegalStateException("database is locked") }
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { stuck.runOnce() })
+        assertNotNull("nothing changes until it is forgotten", store.active())
+        assertNull("and it counts for nothing", store.trusted(newKeys))
+
+        val there = mutableListOf<Boolean>()
+        val next =
+            rotated {
+                revoked += it
+                there += store.active() != null
+            }
+        runBlocking { next.runOnce() }
+        runBlocking { next.runOnce() }
+
+        assertEquals("once", listOf<Long?>(release1.generatedAtUnix), revoked)
+        assertEquals(listOf(true), there)
+        assertNull(store.active())
+    }
+
+    @Test
+    fun lists_dropped_with_their_pointer_unreadable_are_told_too() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        File(root, "active").writeText("garbage")
+        server.files = emptyMap()
+
+        runBlocking { rotated { revoked += it }.runOnce() }
+
+        assertEquals("their date is not known", listOf<Long?>(null), revoked)
+        assertEquals(0, generations())
+    }
+
+    /** Lists installed with other keys count once they verify with those of now, and whoever waits is told then. */
+    @Test
+    fun lists_of_another_key_set_count_once_they_verify_again() {
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        assertEquals(store.active(), store.trusted(oldKeys))
+        val both = oldKeys + newKeys
+        assertNull(store.trusted(both))
+        changes.clear()
+
+        val u = updaterWith(FakeEngine(signer, both), both)
+        runBlocking { u.runOnce() }
+
+        assertEquals(store.active(), store.trusted(both))
+        assertNotNull(store.trusted(both))
+        assertEquals(listOf(store.active()), changes)
+        assertTrue(u.installs.value > 0)
+        assertTrue(revoked.isEmpty())
+    }
+
     @Test
     fun revoked_key_with_a_v1_pointer_drops_the_lists_too() {
         publish(release1)

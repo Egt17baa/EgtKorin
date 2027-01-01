@@ -22,6 +22,7 @@ import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.readBounded
 import io.github.egt17baa.egtkorin.lists.stillVerifies
+import io.github.egt17baa.egtkorin.lists.trusted
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
@@ -89,7 +90,7 @@ class EgtKorinVpnService :
                 onLost = { scope.launch { runner.onVpnNetworkLost() } },
             )
         // The lists are read again before every restart: a switch the listener missed is not lost (I3 b).
-        val lists = { graph.listsStore.active() }
+        val lists = { graph.listsStore.trusted() }
         // Lists the filter used are kept on a restart that finds none installed only if they still verify (N6).
         val trusted = { used: ActiveLists -> used.stillVerifies(graph.native, ListsKeys.PUBLIC_KEYS_HEX) }
         runner = FilterRunner(graph.native, this, graph.filterStatus, System::currentTimeMillis, lists, trusted)
@@ -174,7 +175,7 @@ class EgtKorinVpnService :
         holdPackageReceiver()
         hostFileWatch()
         val lists =
-            watchLists(graph.listsStore) { listener ->
+            watchLists(graph.listsStore, { graph.listsStore.trusted() }) { listener ->
                 listsListener = listener
                 graph.listsListener = listener
             }

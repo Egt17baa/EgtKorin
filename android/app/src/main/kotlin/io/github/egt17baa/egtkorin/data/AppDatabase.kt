@@ -47,6 +47,8 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun fileScans(): FileScanDao
 
+    abstract fun listStamps(): ListStampsDao
+
     abstract fun quarantine(): QuarantineDao
 
     abstract fun restoredFiles(): RestoredFileDao

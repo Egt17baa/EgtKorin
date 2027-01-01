@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.lists.ListFileNames
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.ListsKeys
 import io.github.egt17baa.egtkorin.lists.STALKERWARE_KIND
 import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.lists.testList
@@ -17,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,11 +39,14 @@ class AppGraphStalkerwareTest {
     @Before
     fun installBothLists() = install()
 
-    private fun install(incomplete: Set<String>? = null) {
+    private fun install(
+        incomplete: Set<String>? = null,
+        keys: String = ListsKeys.fingerprint(ListsKeys.PUBLIC_KEYS_HEX),
+    ) {
         val stage = graph.listsStore.stageDir()
         for (list in listOf(malware, second)) File(stage, list.file).writeBytes(list.bytes)
         for (name in listOf(ListFileNames.MANIFEST, ListFileNames.SIGNATURE)) File(stage, name).writeText(name)
-        graph.listsStore.commit(stage, NOW, "ab".repeat(32), incomplete = incomplete)
+        graph.listsStore.commit(stage, NOW, keys, incomplete = incomplete)
         runBlocking { graph.settings.update { it.copy(appScanEnabled = true) } }
     }
 
@@ -59,6 +64,19 @@ class AppGraphStalkerwareTest {
     private fun row(): AppScanResultEntity = runBlocking { graph.db.appScans().all() }.single()
 
     private fun namesOpened() = contexts.opened.map { it?.substringAfterLast('/') }
+
+    /** Lists that the keys of this version did not verify are read by no engine and date no row. */
+    @Test
+    fun lists_of_another_key_set_count_for_nothing() {
+        install(keys = "ab".repeat(32))
+        stored(NOW)
+        runBlocking {
+            assertNull(graph.hashListAt().first())
+            assertEquals(0, graph.appScanner.rematchStalkerware())
+            graph.stalkerwareMatcher.match(listOf(ScanContexts.KNOWN))
+        }
+        assertEquals(emptyList<String?>(), namesOpened())
+    }
 
     @Test
     fun stored_apps_are_compared_with_the_installed_list() {

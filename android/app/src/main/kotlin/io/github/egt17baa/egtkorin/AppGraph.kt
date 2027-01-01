@@ -119,6 +119,7 @@ import io.github.egt17baa.egtkorin.lists.stalkerwareFile
 import io.github.egt17baa.egtkorin.lists.stalkerwareList
 import io.github.egt17baa.egtkorin.lists.stalkerwareListAt
 import io.github.egt17baa.egtkorin.lists.stalkerwareSources
+import io.github.egt17baa.egtkorin.lists.trusted
 import io.github.egt17baa.egtkorin.lists.wholeness
 import io.github.egt17baa.egtkorin.report.ReportSaver
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
@@ -224,7 +225,7 @@ class AppGraph(
     val linkChecker: LinkChecker by lazy {
         LinkChecker(
             native = native,
-            lists = { listsStore.active() },
+            lists = { listsStore.trusted() },
             allowed = {
                 db
                     .allowedDomains()
@@ -259,6 +260,10 @@ class AppGraph(
                 listsListener?.onListsChanged(active)
                 rematchHashesSoon()
                 rematchFilesSoon()
+            },
+            onRevoked = { at ->
+                val now = System.currentTimeMillis() / MILLIS_A_SECOND
+                db.listStamps().forget(minOf(at ?: now, now))
             },
         )
     }
@@ -357,7 +362,7 @@ class AppGraph(
             apps = installedApps,
             engine =
                 NativeScanEngine(native, trackerSignatures, stalkerwareMatcher::givingWay) {
-                    listsStore.active().hashesFile()
+                    listsStore.trusted().hashesFile()
                 },
             trackers = IsolatedTrackerAnalyzer(analyzer, native) { trackerIds },
             budgets = { AppBudget(clock = SystemClock::elapsedRealtime) },
@@ -366,7 +371,7 @@ class AppGraph(
             settings = settings,
             cursor = scanCursor,
             root = androidRootSignals(appContext),
-            hashesListAt = { listsStore.active().hashesListAt() },
+            hashesListAt = { listsStore.trusted().hashesListAt() },
             alerts = appAlerts,
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
@@ -381,8 +386,8 @@ class AppGraph(
      * those of the `hashes` list ([StalkerwareMatcher.givingWay]).
      */
     val stalkerwareMatcher: StalkerwareMatcher by lazy {
-        val engine = NativeScanEngine(native, trackerSignatures) { listsStore.active().stalkerwareFile() }
-        StalkerwareMatcher(engine) { listsStore.active().stalkerwareListAt() }
+        val engine = NativeScanEngine(native, trackerSignatures) { listsStore.trusted().stalkerwareFile() }
+        StalkerwareMatcher(engine) { listsStore.trusted().stalkerwareListAt() }
     }
 
     /**
@@ -410,7 +415,7 @@ class AppGraph(
             trackersJson = trackerSignatures::json,
             hashesPath = {
                 listsStore
-                    .active()
+                    .trusted()
                     .hashesFile()
                     ?.takeIf { it.isFile }
                     ?.absolutePath
@@ -558,21 +563,23 @@ class AppGraph(
     fun hashListAt(): Flow<Long?> = listsUpdater.installs.map { hashesListAt() }
 
     /** What is known of the stalkerware list, read again after every lists switch. */
-    fun stalkerwareList(): Flow<StalkerwareList> = listsUpdater.installs.map { stalkerwareList(listsStore.active()) }
+    fun stalkerwareList(): Flow<StalkerwareList> = listsUpdater.installs.map { stalkerwareList(listsStore.trusted()) }
 
     /** That list and the sources its signed manifest names, as [knownMatchSources]. Collect it off the main thread. */
-    fun stalkerwareSources(): Flow<HashSources> = listsUpdater.installs.map { stalkerwareSources(listsStore.active()) }
+    fun stalkerwareSources(): Flow<HashSources> = listsUpdater.installs.map { stalkerwareSources(listsStore.trusted()) }
 
     /** Whether the `hashes` list came out whole, read again after every lists switch. */
-    fun hashListWhole(): Flow<ListWhole> = listsUpdater.installs.map { listsStore.active().wholeness(HASHES_KIND) }
+    fun hashListWhole(): Flow<ListWhole> = listsUpdater.installs.map { listsStore.trusted().wholeness(HASHES_KIND) }
 
     /**
      * The sources the installed hash list's signed manifest names, read again at each install (Task 23b): what a
      * known match names. Collect it off the main thread (it reads a file).
      */
-    fun knownMatchSources(): Flow<HashSources> = listsUpdater.installs.map { installedHashSources(listsStore.active()) }
+    fun knownMatchSources(): Flow<HashSources> = listsUpdater.installs.map { usedHashSources() }
 
-    private fun hashesListAt(): Long? = listsStore.active().hashesListAt()
+    private fun usedHashSources(): HashSources = installedHashSources(listsStore.trusted())
+
+    private fun hashesListAt(): Long? = listsStore.trusted().hashesListAt()
 
     /**
      * Who watches the files (Plan 5b Task 19, spec §5.4): the one [WatchCoordinator]. It is started by the app's open
@@ -943,7 +950,7 @@ class AppGraph(
     fun reinstallBundledLists() {
         background.launch {
             listsUpdater.installBundled()
-            listsListener?.onListsChanged(listsStore.active())
+            listsListener?.onListsChanged(listsStore.trusted())
         }
     }
 
@@ -1105,6 +1112,7 @@ class AppGraph(
 
     private companion object {
         const val PACKAGE_EVENTS_BUFFER = 64
+        const val MILLIS_A_SECOND = 1000L
 
         /** How long the boot receiver waits for the file watch's decision (`goAsync` allows about 10 s). */
         const val BOOT_DECISION_MS = 8_000L

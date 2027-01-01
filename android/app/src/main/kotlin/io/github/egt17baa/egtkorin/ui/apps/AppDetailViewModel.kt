@@ -74,15 +74,15 @@ class AppDetailSources(
     /** `AppGraph.hashListAt()`: the date of the hash list installed now; null or a failure: none or unknown. */
     val hashListAt: Flow<Long?>,
     /**
-     * `hashSources(listsStore.active())`: the installed hash list's generation and the sources its signed manifest
+     * `hashSources(listsStore.trusted())`: the installed hash list's generation and the sources its signed manifest
      * names (Task 23b, M-4); reads a file, never on the main thread; a failure is none known.
      */
     val knownMatchSources: () -> HashSources = { HashSources() },
     /** Whether the hash list installed now came out whole; a failure: not known. */
     val hashListWhole: Flow<ListWhole> = flowOf(ListWhole.NOT_KNOWN),
-    /** `stalkerwareList(listsStore.active())`, again after every lists switch; a failure: not known. */
+    /** `stalkerwareList(listsStore.trusted())`, again after every lists switch; a failure: not known. */
     val stalkerwareList: Flow<StalkerwareList> = flowOf(StalkerwareList()),
-    /** `stalkerwareSources(listsStore.active())`, again after every lists switch; a failure: none known. */
+    /** `stalkerwareSources(listsStore.trusted())`, again after every lists switch; a failure: none known. */
     val stalkerwareSources: Flow<HashSources> = flowOf(HashSources()),
 )
 

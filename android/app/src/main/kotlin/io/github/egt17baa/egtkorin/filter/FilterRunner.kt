@@ -855,9 +855,11 @@ suspend fun reportStuckFilter(
  * The active lists of [store], kept current by a listener given to [register] (null: none installed, or
  * all dropped). The listener is registered before the first read, so a switch committed meanwhile is never
  * missed; the read only fills the value if no switch was reported yet (a reported one is at least as new).
+ * [active]: how they are read; the service reads only the ones that the keys of now vouch for.
  */
 fun watchLists(
     store: ListsStore,
+    active: () -> ActiveLists? = store::active,
     register: (OnListsChanged) -> Unit,
 ): StateFlow<ActiveLists?> {
     val lists = MutableStateFlow<ActiveLists?>(null)
@@ -866,7 +868,7 @@ fun watchLists(
         reported.set(true) // before the value: a read racing with a report never overwrites it
         lists.value = it
     }
-    val current = survive("active lists") { store.active() } // unreadable: the next switch fills it
+    val current = survive("active lists") { active() } // unreadable: the next switch fills it
     if (!reported.get()) lists.compareAndSet(null, current)
     return lists
 }

@@ -101,7 +101,8 @@ private class StorageException(
  * [clock] is in milliseconds since the epoch. Runs are serialised and do their blocking work on
  * [Dispatchers.IO]; [bundled], if given, is installed first whenever it is newer than what is on disk
  * (first start, or an app update with a newer snapshot). [onListsChanged] is called after every switch,
- * outside the result: if it throws, the update still counts as done.
+ * outside the result: if it throws, the update still counts as done. [onRevoked] is called before the lists of a key
+ * that is no longer trusted are dropped.
  */
 @Suppress(
     "LongParameterList", // dependencies injected by hand (spec §8.6), one parameter each, all but three optional
@@ -115,8 +116,21 @@ class ListsUpdater(
     private val bundled: BundledLists? = null,
     private val onListsChanged: OnListsChanged = OnListsChanged { },
     private val publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
+    private val onRevoked: OnListsRevoked = OnListsRevoked { },
 ) {
     private val mutex = Mutex()
+
+    /** [onRevoked], its failure as the storage's: whatever it is, the lists are not dropped. */
+    @Suppress("TooGenericExceptionCaught")
+    private val revoked =
+        OnListsRevoked { at ->
+            try {
+                onRevoked.onListsRevoked(at)
+            } catch (e: Exception) {
+                throw IOException("results of the revoked lists not forgotten", e)
+            }
+        }
+
     private val last = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
 
     /** Time ([clock] ms) and outcome of the last [runOnce] in this process, for the settings screen. */
@@ -138,7 +152,7 @@ class ListsUpdater(
     suspend fun installBundled(): BundledInstall? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val before = store.active()
+                val before = inUse()
                 val ready = readiness()
                 screensReadAgain(before)
                 val outcome =
@@ -156,7 +170,7 @@ class ListsUpdater(
     suspend fun runOnce(): UpdateResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val before = store.active()
+                val before = inUse()
                 val ready = readiness()
                 screensReadAgain(before)
                 val result =
@@ -180,6 +194,14 @@ class ListsUpdater(
             }
         }
 
+    /** The installed lists, and those of them that count ([trusted]): a change of either is told. */
+    private data class InUse(
+        val active: ActiveLists?,
+        val trusted: ActiveLists?,
+    )
+
+    private fun inUse() = InUse(store.active(), store.trusted(publicKeys))
+
     /** Whether a run may change the store, after the key-set check and, if needed, the pointer recovery. */
     private sealed interface Readiness {
         data object Ready : Readiness
@@ -201,7 +223,7 @@ class ListsUpdater(
      */
     private fun readiness(): Readiness =
         try {
-            store.revalidate(native, publicKeys)
+            store.revalidate(native, publicKeys, onRevoked = revoked)
             Readiness.Ready
         } catch (_: IOException) {
             recover()
@@ -211,7 +233,7 @@ class ListsUpdater(
         if (pointerRecovered || !store.pointerUnreadable()) return Readiness.NotReady
         val outcome =
             try {
-                store.recoverPointer(native, publicKeys)
+                store.recoverPointer(native, publicKeys, onRevoked = revoked)
             } catch (_: IOException) {
                 PointerRecovery.Inconclusive
             }
@@ -234,7 +256,7 @@ class ListsUpdater(
 
     private fun revalidates(): Boolean =
         try {
-            store.revalidate(native, publicKeys)
+            store.revalidate(native, publicKeys, onRevoked = revoked)
             true
         } catch (_: IOException) {
             false
@@ -276,8 +298,8 @@ class ListsUpdater(
      * it) or took away is shown now, not after the snapshot or the download that follow, which may take long.
      * [onListsChanged] is told once, at the end ([notifyIfChanged]).
      */
-    private fun screensReadAgain(before: ActiveLists?) {
-        if (store.active() != before) switches.value += 1
+    private fun screensReadAgain(before: InUse) {
+        if (inUse() != before) switches.value += 1
     }
 
     /**
@@ -285,12 +307,12 @@ class ListsUpdater(
      * pointer, or none left after a reset (final review I3 a: the filter must drop revoked lists even when
      * nothing replaces them). Its own failure must not undo or hide a committed switch.
      */
-    private fun notifyIfChanged(before: ActiveLists?) {
-        val active = store.active()
-        if (active == before) return
+    private fun notifyIfChanged(before: InUse) {
+        val now = inUse()
+        if (now == before) return
         switches.value += 1
         try {
-            onListsChanged.onListsChanged(active)
+            onListsChanged.onListsChanged(now.trusted)
         } catch (_: Exception) {
             // The listener (the filter, Task 9) handles and reports its own reload errors.
         }

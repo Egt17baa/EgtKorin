@@ -15,8 +15,8 @@ import java.io.IOException
  * own `manifest.json` and `manifest.sig` are verified again with [publicKeys]: if they still verify, the
  * pointer is rewritten with the current fingerprint; if not, the generation was signed with a key that is
  * no longer trusted and [ListsStore.reset] drops it, together with its anti-rollback floor (a floor set by
- * a revoked key must not block the manifest of the new key). The next install starts from the bundled
- * snapshot. Nothing is dropped if the engine is not available (it cannot verify then).
+ * a revoked key must not block the manifest of the new key), once [onRevoked] was told. The next install starts
+ * from the bundled snapshot. Nothing is dropped if the engine is not available (it cannot verify then).
  *
  * FP-7 fix round 1, I-1: a copy kept for a withheld kind ([ActiveLists.kept]) is verified again too, against the
  * signed manifest kept with it ([keptCopyVerifies]). One that no longer verifies is dropped from the pointer (the
@@ -31,12 +31,19 @@ import java.io.IOException
 internal fun ListsStore.revalidate(
     native: KorinNativeApi,
     publicKeys: List<String>,
+    onRevoked: OnListsRevoked = OnListsRevoked { },
     read: (File, Int) -> ByteArray = ::readFileBounded,
 ) {
     val current = ListsKeys.fingerprint(publicKeys)
     if (verifiedWithKeys() != current) {
-        if (installedGeneratedAtUnix() == null || !native.isEngineAvailable()) return
-        if (stillVerifies(native, publicKeys, read)) keepVerifiedCopies(native, publicKeys, current, read) else reset()
+        val installed = installedGeneratedAtUnix()
+        if (installed == null || !native.isEngineAvailable()) return
+        if (stillVerifies(native, publicKeys, read)) {
+            keepVerifiedCopies(native, publicKeys, current, read)
+        } else {
+            onRevoked.onListsRevoked(installed)
+            reset()
+        }
     }
     learnIncomplete(native, publicKeys, current, read)
 }

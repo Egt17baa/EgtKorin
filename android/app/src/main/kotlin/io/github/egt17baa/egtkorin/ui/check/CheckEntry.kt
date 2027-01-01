@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.QrRead
+import io.github.egt17baa.egtkorin.lists.trusted
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 
@@ -39,7 +40,7 @@ internal object CheckEntry {
                 } else {
                     val graph = (application as EgtKorinApplication).graph
                     val copy = clipboardCopier(application)
-                    CheckViewModel(graph.linkChecker, graph.qrReader, graph.listsStore::active, copy)
+                    CheckViewModel(graph.linkChecker, graph.qrReader, { graph.listsStore.trusted() }, copy)
                 }
             }
         }

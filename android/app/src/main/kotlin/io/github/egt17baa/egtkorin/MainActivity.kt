@@ -27,6 +27,7 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashSources
+import io.github.egt17baa.egtkorin.lists.trusted
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.AppContent
@@ -97,7 +98,7 @@ class MainActivity :
                         resume = graph::resumeAppScan,
                     ),
                 files = filesAccess(graph),
-                listsIncomplete = { graph.listsStore.active()?.incomplete },
+                listsIncomplete = { graph.listsStore.trusted()?.incomplete },
             )
         }
     }
@@ -199,7 +200,7 @@ class MainActivity :
         CheckViewModel.factory(
             checker = { graph.linkChecker },
             qr = { graph.qrReader },
-            installed = graph.listsStore::active,
+            installed = { graph.listsStore.trusted() },
             copy = clipboardCopier(applicationContext),
         )
     }
@@ -410,7 +411,7 @@ private fun appDetailSources(graph: AppGraph) =
         scan = { names, force -> graph.appScanner.scanPackages(names, force) },
         clock = System::currentTimeMillis,
         hashListAt = graph.hashListAt(),
-        knownMatchSources = { hashSources(graph.listsStore.active()) },
+        knownMatchSources = { hashSources(graph.listsStore.trusted()) },
         hashListWhole = graph.hashListWhole(),
         stalkerwareList = graph.stalkerwareList(),
         stalkerwareSources = graph.stalkerwareSources(),
