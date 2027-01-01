@@ -2797,8 +2797,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `fsync` de la carpeta, `Os.remove` también, `Os.stat`, `FileChannel.force`, `StatFs`,
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
   - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, o si la copia
-    dejaría el móvil por debajo del umbral de «almacenamiento bajo» de Android (`StorageManager.getAllocatableBytes`, que
-    ya lo descuenta; si no contesta, 5 % del volumen, como mucho 500 MiB), `NO_SPACE` ⇒ copia desde el **mismo**
+    dejaría el móvil por debajo del umbral de «almacenamiento bajo» de Android (5 % del volumen,
+    como mucho 500 MiB; cuenta el menor de dos: lo libre ahora por encima de ese umbral, y lo que da
+    `StorageManager.getAllocatableBytes`, que por sí solo suma la caché de otras apps que Android podría borrar y una
+    escritura normal no borra), `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q`, con
     `fsync` de la carpeta: si falla por lo que sea, salvo porque el sistema de archivos no sincronice carpetas

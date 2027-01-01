@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
-import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
@@ -458,19 +457,22 @@ class AndroidQuarantineFs(
         private const val MAX_LOW_BYTES = 500L * 1024 * 1024
 
         /**
-         * What [storage] says that the app may still allocate on [dir]'s volume: Android takes its own «storage low»
-         * threshold off it. Where it does not say, the free bytes less that threshold's default ([aboveLow]).
+         * What the app may still write on [dir]'s volume: no more than [storage] says (`getAllocatableBytes`), nor than
+         * what is free now above the «storage low» threshold ([aboveLow]). Android counts as allocatable what it could
+         * free from other apps' caches, and a plain write frees nothing: the first alone may leave the phone low.
          */
         fun allocatableOn(
-            storage: StorageManager,
             dir: File,
-        ): Long =
-            try {
-                storage.getAllocatableBytes(storage.getUuidForPath(dir))
+            storage: (File) -> Long,
+        ): Long {
+            val free = aboveLow(StatFs(dir.path))
+            return try {
+                minOf(storage(dir), free)
             } catch (e: IOException) {
                 safeLog("quarantine: allocatable bytes unknown", e)
-                aboveLow(StatFs(dir.path))
+                free
             }
+        }
 
         fun aboveLow(volume: StatFs): Long {
             val low = minOf(volume.totalBytes / PERCENT * LOW_PERCENT, MAX_LOW_BYTES)
