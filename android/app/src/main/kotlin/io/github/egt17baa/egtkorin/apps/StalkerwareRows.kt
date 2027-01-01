@@ -12,6 +12,9 @@ import java.security.SecureRandom
 /** Comparisons in a row that the engine did not answer: the rest of the call compares nothing more. */
 private const val FAILURES_TO_STOP = 3
 
+/** Android itself: its name has no dot, so it has no value with its certificate and no list has one for it. */
+private const val ANDROID = "android"
+
 /**
  * One call's comparison of app rows with the stalkerware list, from what is stored: no APK is read. [pairValues] reads
  * the pair values of an installed package that a row does not have.
@@ -36,7 +39,7 @@ internal class StalkerwareRows(
     /**
      * [row], about to be stored, with its comparison. One of its files in the list is enough; if none is, its package
      * together with one of its certificates. That it is not in the list is only said once every file and the signers
-     * were looked up. Short of that, a match that [previous], the row of the same app, had stays, with its
+     * were looked up ([isWhole]). Short of that, a match that [previous], the row of the same app, had stays, with its
      * own date unless it was of other files ([keepingMatch]): neither a failure nor a list that is gone takes back bad
      * news.
      */
@@ -84,14 +87,17 @@ internal class StalkerwareRows(
         return changed
     }
 
-    /** Every file and every certificate of [row] was looked up, and there is at least one of each. */
+    /**
+     * Every file and every certificate of [row] was looked up, and there is at least one of each. Of [ANDROID], its
+     * files: it has no other value to look up.
+     */
     private fun isWhole(
         row: AppScanResultEntity,
         hashes: List<String>,
         values: List<String>,
     ): Boolean =
         hashes.isNotEmpty() && hashes.size == row.files.size &&
-            values.isNotEmpty() && values.size == row.pairValues?.size
+            (row.packageName == ANDROID || (values.isNotEmpty() && values.size == row.pairValues?.size))
 
     private fun isSha256(hex: String): Boolean = decodeSha256(hex) != null
 

@@ -8,7 +8,12 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import io.github.egt17baa.egtkorin.lists.Compared
+import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.lists.comparedWith
+import io.github.egt17baa.egtkorin.ui.apps.SpyListGap
+import io.github.egt17baa.egtkorin.ui.apps.spyListGap
+import io.github.egt17baa.egtkorin.ui.apps.spyStamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -163,6 +168,44 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
             assertEquals(StalkerwareMatch.FILE to LIST, match(spy))
             assertEquals(StalkerwareMatch.FILE to LIST, match(noValue))
             assertEquals(StalkerwareMatch.PAIR to LIST, match(half))
+        }
+
+    /** Android itself (`android`) never has a value with its certificate: its file is all there is to look up. */
+    @Test
+    fun android_itself_is_compared_by_its_file_alone() =
+        runTest {
+            val system = "android"
+            val noValue = "com.example.novalue"
+            val list = StalkerwareList(LIST, whole = ListWhole.WHOLE)
+
+            fun gap() = spyListGap(results.rows.values.map(::spyStamp), list, LIST * 1000)
+            apps.install(app(spy))
+            apps.install(app(other))
+            apps.install(appFacts(system).copy(pairValues = emptyList()))
+            scan(spy, other, system)
+            assertEquals(StalkerwareMatch.NONE to LIST, match(system))
+            assertNull("every app was compared", gap())
+
+            apps.install(app(noValue).copy(pairValues = emptyList()))
+            scan(noValue)
+            assertEquals("any other name", null to null, match(noValue))
+            assertEquals(SpyListGap.NOT_COMPARED, gap())
+        }
+
+    @Test
+    fun android_itself_is_not_compared_without_its_file_and_is_found_by_it() =
+        runTest {
+            val system = "android"
+            apps.install(appFacts(system).copy(pairValues = emptyList()))
+            val path = "/data/app/$system/base.apk"
+            engine.issues[path] = "time_limit"
+            scan(system)
+            assertEquals("its file was not read", null to null, match(system))
+
+            engine.issues.remove(path)
+            listed += file(system)
+            scan(system)
+            assertEquals(StalkerwareMatch.FILE to LIST, match(system))
         }
 
     /** A stored value that is not a hash is one that was not looked up, and stops none of the others. */

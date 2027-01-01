@@ -2499,7 +2499,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   archivos de la app y los valores de su paquete junto con cada uno de sus certificados (`PackageCertificate`): el
   paquete solo, o el certificado solo, no son una coincidencia.
   - Lo guardado (`stalkerwareMatch`, `stalkerwareListAtUnix`): `FILE`, `PAIR` o `NONE` con la fecha de la lista; `null` es
-    no comparada. `NONE` solo si se buscaron todos los archivos y todos los firmantes; con uno sin leer, `null`. Una
+    no comparada. `NONE` solo si se buscaron todos los archivos y todos los firmantes; con uno sin leer, `null`. Solo al
+    propio Android (`android`) le bastan sus archivos: su nombre no tiene punto y no da un valor con su certificado. Una
     coincidencia se queda con su fecha si la comparación falla o ya no hay lista, también si la app se analiza otra vez:
     solo la quita otra comparación entera de la misma app. La fecha
     dice que lo de ahora se comparó con esa lista; si no consta, la coincidencia se queda sin ella y se vuelve a comparar
