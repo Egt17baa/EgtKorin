@@ -73,6 +73,7 @@ class AppDetailWatchTest {
             AppDetailActions(
                 onBack = { calls += "back" },
                 onContacts = { calls += "contacts" },
+                onReport = { calls += "report" },
                 launch = { launched += it },
             )
         rule.setContent { AuroraTheme { AppDetailScreen(state, WATCHED, actions) } }
@@ -114,9 +115,11 @@ class AppDetailWatchTest {
             assertTrue(order.indexOf(SheetPart.ASSISTANT) < order.indexOf(SheetPart.FACTS))
             assertEquals("each part once", order.distinct(), order)
             val title = if (row == hiddenRow()) HIDDEN else LISTED
-            assertOrder(texts(row), title, CONTACTS, KEEP, REMOVE, "Nombre de la app")
+            assertOrder(texts(row), title, CONTACTS, KEEP, REPORT, REMOVE, "Nombre de la app")
             rule.assertSaid(1, REMOVE)
-            for (label in listOf(CONTACTS, KEEP, REMOVE)) rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
+            for (label in listOf(CONTACTS, KEEP, REPORT, REMOVE)) {
+                rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
+            }
         }
     }
 
@@ -139,9 +142,24 @@ class AppDetailWatchTest {
         texts(listedRow())
         rule.onNodeWithText(CONTACTS).performClick()
         rule.onNodeWithText(KEEP).performClick()
-        assertEquals(listOf("contacts", "back"), calls)
+        rule.onNodeWithText(REPORT).performClick()
+        assertEquals(listOf("contacts", "back", "report"), calls)
         rule.onNodeWithText(REMOVE).performClick()
         rule.assertSaid(1, "Antes de eliminar")
+        assertEquals(emptyList<Intent>(), launched)
+    }
+
+    /** Nothing was found in it, or nothing that asks for another order: the report is offered once all the same. */
+    @Test
+    fun an_app_with_no_level_offers_it_too() {
+        start()
+        val high = scanRow(WATCHED, AppVerdict.HIGH)
+        for (row in listOf(scanRow(WATCHED), high, malwareRow(), capableRow(), declaredRow())) {
+            assertOrder(texts(row), "Nombre de la app", REPORT, REMOVE)
+            rule.assertSaid(1, REPORT)
+        }
+        rule.onNodeWithText(REPORT).performClick()
+        assertEquals(listOf("report"), calls)
         assertEquals(emptyList<Intent>(), launched)
     }
 
@@ -399,6 +417,7 @@ class AppDetailWatchTest {
         const val MALWARE = "Coincide con malware conocido"
         const val CONTACTS = "Ver a quién llamar"
         const val KEEP = "Mantener por ahora"
+        const val REPORT = "Guardar un informe"
         const val REMOVE = "Desinstalar"
         const val UNKNOWN = "No se pudo comprobar si esta app puede vigilar"
         const val TYPES =

@@ -103,6 +103,26 @@ class ManifestSourcesTest {
         cases.forEach { assertEquals(it, emptyList<String>(), knownMatchSources(generation(it))) }
     }
 
+    /** The licence is that of each source; one that cannot be read does not take the name with it. */
+    @Test
+    fun licensed_sources_give_each_name_with_its_licence() {
+        val both = manifest(entry(HASHES_KIND, hashesFile, "ESET", "Echap"))
+        assertEquals(
+            listOf(LicensedSource("ESET", "MIT"), LicensedSource("Echap", "MIT")),
+            licensedSources(generation(both), HASHES_KIND),
+        )
+        for (license in listOf("", ""","license":"  """", ""","license":7""")) {
+            val one = both.replaceFirst(""","license":"MIT"""", license)
+            assertEquals(
+                license,
+                listOf(LicensedSource("ESET", null), LicensedSource("Echap", "MIT")),
+                licensedSources(generation(one), HASHES_KIND),
+            )
+        }
+        assertEquals(emptyList<LicensedSource>(), licensedSources(generation(both), STALKERWARE_KIND))
+        assertEquals(emptyList<LicensedSource>(), licensedSources(null, HASHES_KIND))
+    }
+
     @Test
     fun known_match_sentence_names_only_manifest_sources() {
         val lists = generation(manifest(entry(HASHES_KIND, hashesFile, "ESET")))

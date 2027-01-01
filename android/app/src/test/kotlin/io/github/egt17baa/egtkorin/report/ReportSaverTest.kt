@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.report
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.MonitoringMark
+import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatch
+import io.github.egt17baa.egtkorin.apps.WatchLevel
+import io.github.egt17baa.egtkorin.apps.WatchState
+import io.github.egt17baa.egtkorin.apps.reasonText
+import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.ScanFailure
+import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.HASHES_KIND
+import io.github.egt17baa.egtkorin.lists.ListFileNames
+import io.github.egt17baa.egtkorin.lists.STALKERWARE_KIND
+import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
+import io.github.egt17baa.egtkorin.ui.apps.WATCHED
+import io.github.egt17baa.egtkorin.ui.apps.hiddenRow
+import io.github.egt17baa.egtkorin.ui.apps.listed
+import io.github.egt17baa.egtkorin.ui.apps.listedRow
+import io.github.egt17baa.egtkorin.ui.apps.malwareRow
+import io.github.egt17baa.egtkorin.ui.apps.scanRow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import java.io.File
+import java.io.IOException
+
+/** What is put in a report and how it is saved, over a phone of ours. Nothing is looked at but what it writes. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "es")
+@Suppress("TooManyFunctions") // One test per claim.
+class ReportSaverTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val document = Uri.parse("content://docs/1")
+    private val other = Uri.parse("content://docs/2")
+    private var now = LIST_AT * 1000 + DAY_MS
+
+    /** What is stored of the app, and what the next scan writes of it: null, the scan stores nothing. */
+    private var stored: AppScanResultEntity? = null
+    private var found: AppScanResultEntity? = scanRow(WATCHED)
+    private var installed: ReportData? = reportData()
+    private val order = mutableListOf<String>()
+    private val written = mutableListOf<Pair<Uri, String>>()
+    private var scanning: suspend () -> Unit = {}
+    private var writing: suspend () -> Saved = { Saved.Done(SHA) }
+    private val lists by lazy { generation(LIST_AT) }
+    private var active: ActiveLists? = null
+
+    @Before
+    fun setUp() {
+        active = lists
+        ShadowLog.clear()
+    }
+
+    private fun reportData() =
+        ReportData(
+            label = Read.Value("Made up"),
+            packageName = WATCHED,
+            versionCode = Read.Value(12),
+            versionName = Read.Value("1.2"),
+            files = Read.Value(listOf(ReportFileHash("base.apk", Read.Value("ab".repeat(32))))),
+            certificates = Read.Value(listOf("cd".repeat(32))),
+            firstInstall = Read.Value(1),
+            lastUpdate = Read.Value(1),
+            installer = Read.Value(null),
+            installerConfirmed = true,
+            granted = Read.Value(emptyList()),
+            grantedUnread = emptyList(),
+            active = Read.Value(emptyList()),
+            activeUnread = emptyList(),
+            declaresVpn = Read.Value(false),
+            analysedAt = Read.Failed,
+            level = Read.Failed,
+            reasons = Read.Failed,
+            lists = emptyList(),
+            phoneModel = "Phone",
+            androidVersion = "15",
+            appVersion = "1.0",
+            madeAtMs = now,
+        )
+
+    private fun generation(
+        at: Long,
+        spyLicence: String = ""","license":"CC BY 4.0"""",
+    ): ActiveLists {
+        val dir = tmp.newFolder()
+        val files = mapOf(HASHES_KIND to "hashes-00.khs", STALKERWARE_KIND to "stalkerware-00.khs")
+        val spy = """{"name":"Spy source","url":"https://example.org/s"$spyLicence}"""
+        val one = """{"name":"First","url":"https://example.org/1","license":"BSD-2-Clause"}"""
+        val two = """{"name":"Second","url":"https://example.org/2","license":"CC0-1.0"}"""
+        val entries =
+            listOf(
+                """{"kind":"hashes","file":"hashes-00.khs","sources":[$one,$two]}""",
+                """{"kind":"stalkerware","file":"stalkerware-00.khs","sources":[$spy]}""",
+            )
+        File(dir, ListFileNames.MANIFEST).writeText("""{"format":1,"lists":[${entries.joinToString(",")}]}""")
+        val made = files.mapValues { File(dir, it.value).apply { createNewFile() } }
+        return ActiveLists(at, made, named = files.keys, withheld = emptySet(), incomplete = emptySet())
+    }
+
+    private fun TestScope.saver() =
+        ReportSaver(
+            ReportSources(
+                scan = { names, force ->
+                    order += "scan $names $force"
+                    scanning()
+                    found?.let { stored = it.copy(firstInstallTime = 1, scannedAtMs = now) }
+                    if (found == null) 0 else 1
+                },
+                row = { name ->
+                    order += "row"
+                    stored?.takeIf { it.packageName == name }
+                },
+                read = { name ->
+                    order += "read"
+                    installed?.takeIf { it.packageName == name }
+                },
+                lists = { active },
+                write = { uri, bytes ->
+                    order += "write"
+                    written += uri to String(bytes)
+                    writing()
+                },
+                resources = context::getResources,
+                clock = { now },
+            ),
+            this,
+        )
+
+    /** The report of the app whose scan now finds [row]. */
+    private fun report(row: AppScanResultEntity?): String {
+        found = row
+        written.clear()
+        runTest {
+            saver().save(WATCHED, document)
+            advanceUntilIdle()
+        }
+        return written.single().second
+    }
+
+    private fun words(line: ReportLine) = ReportWordsForTests.ES.texts.getValue(line)
+
+    /** What the report says of the level: each of its sentences. */
+    private fun levels(row: AppScanResultEntity): List<String> {
+        val start = words(ReportLine.LEVEL).substringBefore("%1")
+        return report(row).lines().filter { it.startsWith(start) }.map { it.substringAfter(": ") }
+    }
+
+    private fun lists(row: AppScanResultEntity): List<String> {
+        val start = words(ReportLine.LIST).substringBefore("%1")
+        return report(row).lines().filter { it.startsWith(start) }
+    }
+
+    private fun listLine(
+        source: String,
+        licence: String,
+        at: String,
+    ) = words(ReportLine.LIST).replace("%1\$s", source).replace("%2\$s", licence).replace("%3\$s", at)
+
+    private val day = "2023-11-14"
+
+    @Test
+    fun the_app_is_analysed_again_before_anything_is_read() {
+        val text = report(hiddenRow())
+        assertEquals(listOf("scan [$WATCHED] true", "row", "read", "write"), order)
+        assertTrue(text, text.startsWith("Datos técnicos leídos por EgtKorin 1.0"))
+        assertTrue(text, "Nivel en EgtKorin, según su análisis del " in text)
+        assertEquals(document, written.single().first)
+    }
+
+    /** With the scan off, or with one that stores nothing, what is stored is of before: nothing of it is given. */
+    @Test
+    fun an_analysis_of_before_gives_no_level() {
+        stored = listedRow().copy(firstInstallTime = 1, scannedAtMs = now - 1)
+        val earlier = report(null)
+        assertTrue(earlier, words(ReportLine.LEVEL_OTHER_VERSION) in earlier)
+        assertTrue(earlier, words(ReportLine.EARLIER_MATCH) in earlier)
+        assertFalse(earlier, "Spy source" in earlier)
+        assertFalse(earlier, "Nivel en EgtKorin" in earlier)
+        assertFalse(earlier, words(ReportLine.REASONS) + ":" in earlier)
+        for (none in listOf(hiddenRow().copy(firstInstallTime = 1, scannedAtMs = now - 1), null)) {
+            stored = none
+            val text = report(null)
+            assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+            assertFalse(text, words(ReportLine.EARLIER_MATCH) in text)
+        }
+    }
+
+    /** Updated between the analysis and the reading: the analysis is not of what is installed. */
+    @Test
+    fun an_analysis_of_another_version_gives_no_level() {
+        installed = reportData().copy(versionCode = Read.Value(13))
+        val text = report(listedRow())
+        assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+        assertTrue(text, words(ReportLine.EARLIER_MATCH) in text)
+        assertFalse(text, "Nivel en EgtKorin" in text)
+    }
+
+    /** One that waits for a long scan to end, or that fails: the report is made without it. */
+    @Test
+    fun a_scan_that_does_not_end_or_fails_does_not_stop_the_report() {
+        for (ends in listOf<suspend () -> Unit>({ awaitCancellation() }, { throw IOException(WATCHED) })) {
+            scanning = ends
+            stored = null
+            val text = report(hiddenRow())
+            assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+        }
+        assertEquals("nothing logged", emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
+    }
+
+    @Test
+    fun the_level_is_what_the_sheet_says() {
+        val hidden = levels(hiddenRow())
+        assertEquals(context.getString(R.string.apps_watch_hidden_title), hidden.first())
+        assertTrue("$hidden", hidden.any { "Riesgo alto" in it })
+        val child = scanRow(WATCHED).copy(watchLevel = WatchLevel.DECLARED, monitoringMark = MonitoringMark.CHILD)
+        val declared = levels(child)
+        assertTrue("$declared", declared.any { "control parental" in it })
+        assertTrue("a low risk is not said: $declared", declared.none { "Riesgo" in it })
+        val compared = scanRow(WATCHED).copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = LIST_AT)
+        assertEquals("none", listOf(words(ReportLine.LEVEL_NONE)), levels(compared))
+        val malware = levels(malwareRow())
+        assertTrue("$malware", malware.any { "First y Second" in it })
+    }
+
+    @Test
+    fun reasons_are_the_sentences_of_the_sheet() {
+        val reasons = report(hiddenRow()).lines().filter { it.startsWith(words(ReportLine.REASONS)) }
+        val said = reasonText(RiskReason.ACCESSIBILITY_ACTIVE)!!
+        assertEquals(hiddenRow().reasons.size, reasons.size)
+        assertTrue("$reasons", reasons.any { it.endsWith(": " + context.getString(said)) })
+        val failed = scanRow(WATCHED, AppVerdict.HIGH, ScanStatus.FAILED, failure = ScanFailure.TIME_LIMIT)
+        val none = report(failed.copy(reasons = hiddenRow().reasons))
+        assertFalse(none, words(ReportLine.REASONS) + ":" in none)
+        assertTrue(none, "No se pudo analizar: " in none)
+        assertFalse(none, "Riesgo alto" in none)
+    }
+
+    /** What is pending, not compared, half done or with old lists is said with the sentences of the sheet. */
+    @Test
+    fun what_is_not_known_is_never_silent() {
+        fun says(
+            id: Int,
+            row: AppScanResultEntity,
+        ) {
+            val said = levels(row)
+            assertTrue("${context.getString(id)} in $said", said.any { context.getString(id) in it })
+            assertFalse("$said", words(ReportLine.LEVEL_NONE) in said)
+        }
+        val low = scanRow(WATCHED)
+        val compared = low.copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = LIST_AT)
+        says(R.string.apps_watch_pending, compared.copy(watchState = WatchState.PENDING))
+        says(R.string.apps_watch_unknown, compared.copy(watchState = WatchState.UNKNOWN))
+        says(
+            R.string.apps_watch_unknown,
+            hiddenRow().copy(watchState = WatchState.UNKNOWN),
+        )
+        says(R.string.apps_watch_not_compared, low.copy(stalkerwareListAtUnix = null))
+        says(
+            R.string.apps_watch_not_compared,
+            compared.copy(stalkerwareListAtUnix = LIST_AT - 1),
+        )
+        says(
+            R.string.apps_shield_not_rematched,
+            compared.copy(hashesListAtUnix = LIST_AT - 1),
+        )
+        says(R.string.apps_partial_trackers, compared.copy(status = ScanStatus.PARTIAL))
+        now = LIST_AT * 1000 + 8 * DAY_MS
+        says(R.string.check_lists_old, compared)
+        says(R.string.apps_watch_not_compared, compared)
+    }
+
+    @Test
+    fun a_list_that_came_out_incomplete_is_said() {
+        active = lists.copy(incomplete = setOf(STALKERWARE_KIND, HASHES_KIND))
+        val none = scanRow(WATCHED).copy(stalkerwareMatch = StalkerwareMatch.NONE, stalkerwareListAtUnix = LIST_AT)
+        val said = levels(none)
+        for (id in listOf(
+            R.string.apps_watch_list_incomplete,
+            R.string.hash_list_incomplete,
+        )) {
+            assertTrue("$said", context.getString(id) in said)
+        }
+    }
+
+    /** One line for each source, with the licence and the date that the signed manifest gives of that very list. */
+    @Test
+    fun a_match_says_its_list_and_never_that_of_another() {
+        assertEquals(listOf(listLine("Spy source", "CC BY 4.0", day)), lists(listedRow()))
+        val both = malwareRow().listed()
+        val malware = listOf(listLine("First", "BSD-2-Clause", day), listLine("Second", "CC0-1.0", day))
+        assertEquals(malware, lists(malwareRow()))
+        assertEquals(listOf(listLine("Spy source", "CC BY 4.0", day)) + malware, lists(both))
+        assertEquals("no match, no list", emptyList<String>(), lists(hiddenRow()))
+
+        val unread = words(ReportLine.NOT_READ)
+        val unknown = words(ReportLine.LIST_DATE_UNKNOWN)
+        active = generation(LIST_AT + 1)
+        assertEquals(listOf(listLine(unread, unread, day)), lists(listedRow()))
+        assertEquals(listOf(listLine(unread, unread, day)), lists(malwareRow()))
+        active = null
+        assertEquals(listOf(listLine(unread, unread, day)), lists(listedRow()))
+        assertEquals(listOf(listLine(unread, unread, unknown)), lists(listedRow().copy(stalkerwareListAtUnix = null)))
+        active = generation(LIST_AT, spyLicence = "")
+        assertEquals(listOf(listLine("Spy source", unread, day)), lists(listedRow()))
+    }
+
+    @Test
+    fun a_match_is_never_without_what_it_was_compared_with() {
+        val said = levels(listedRow())
+        assertTrue("$said", said.any { "Spy source" in it && Formats.date(LIST_AT) in it })
+    }
+
+    @Test
+    fun the_result_waits_for_who_comes_back() =
+        runTest {
+            val saver = saver()
+            val gate = CompletableDeferred<Saved>()
+            writing = { gate.await() }
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            assertEquals(WATCHED, saver.state.value.saving)
+            assertNull(saver.state.value.ended[WATCHED])
+
+            gate.complete(Saved.Failed(leftBehind = true))
+            advanceUntilIdle()
+            val end = ReportEnd(Saved.Failed(leftBehind = true), document)
+            assertEquals(ReportSaves(ended = mapOf(WATCHED to end)), saver.state.value)
+            saver.forget(WATCHED, ReportEnd(Saved.NotTouched, document))
+            assertEquals("another result", end, saver.state.value.ended[WATCHED])
+            saver.forget(WATCHED, end)
+            assertEquals(ReportSaves(), saver.state.value)
+        }
+
+    /** The document that the picker made for the one refused is there, empty: it is not left unsaid. */
+    @Test
+    fun a_second_save_does_not_begin_while_one_goes_on() =
+        runTest {
+            val saver = saver()
+            val gate = CompletableDeferred<Saved>()
+            writing = { gate.await() }
+            saver.save(WATCHED, document)
+            saver.save(WATCHED, other)
+            saver.save("com.example.other", other)
+            advanceUntilIdle()
+            assertEquals(listOf(document), written.map { it.first })
+            assertEquals(ReportEnd(Saved.NotTouched, other), saver.state.value.ended["com.example.other"])
+            gate.complete(Saved.Done(SHA))
+            advanceUntilIdle()
+            assertEquals(ReportEnd(Saved.Done(SHA), document), saver.state.value.ended[WATCHED])
+            saver.save(WATCHED, other)
+            assertNull("the earlier result is not that of this one", saver.state.value.ended[WATCHED])
+            advanceUntilIdle()
+            assertEquals(listOf(document, other), written.map { it.first })
+        }
+
+    @Test
+    fun an_app_that_is_gone_or_cannot_be_read_writes_nothing() =
+        runTest {
+            val saver = saver()
+            installed = null
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            val gone = ReportEnd(Saved.NotTouched, document, gone = true)
+            assertEquals(ReportSaves(ended = mapOf(WATCHED to gone)), saver.state.value)
+            assertEquals(emptyList<Any>(), written)
+        }
+
+    @Test
+    fun a_failure_of_ours_is_a_result_too_and_is_not_logged() =
+        runTest {
+            val saver = saver()
+            writing = { throw IOException(WATCHED) }
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            val end = ReportEnd(Saved.Failed(leftBehind = true), document)
+            assertEquals(ReportSaves(ended = mapOf(WATCHED to end)), saver.state.value)
+            stored = null
+            val broken = ReportSaver(failing(), this)
+            broken.save(WATCHED, document)
+            advanceUntilIdle()
+            assertEquals(ReportEnd(Saved.NotTouched, document), broken.state.value.ended[WATCHED])
+            assertEquals(emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
+        }
+
+    private fun failing() =
+        ReportSources(
+            scan = { _, _ -> 0 },
+            row = { null },
+            read = { throw SecurityException(WATCHED) },
+            lists = { null },
+            write = { _, _ -> error("not written") },
+            resources = context::getResources,
+            clock = { now },
+        )
+
+    private companion object {
+        const val DAY_MS = 86_400_000L
+        const val SHA = "ef"
+    }
+}

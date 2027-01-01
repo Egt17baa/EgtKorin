@@ -115,6 +115,8 @@ class RemovalActions(
     val onStillVisible: () -> Unit = {},
     val onOpened: (RemovalStep) -> Unit = {},
     val launch: (Intent) -> Unit = {},
+    /** «Guardar un informe». */
+    val onReport: () -> Unit = {},
 )
 
 /**

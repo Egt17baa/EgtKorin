@@ -256,6 +256,8 @@ class AppDetailActions(
     val onContacts: () -> Unit = {},
     /** «Lo que se sigue viendo». */
     val onStillVisible: () -> Unit = {},
+    /** «Guardar un informe». */
+    val onReport: () -> Unit = {},
 )
 
 /**

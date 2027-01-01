@@ -55,6 +55,7 @@ class RemovalAssistantTest {
     private val vm by lazy { RemovalViewModel(phone.sources(), Dispatchers.Unconfined) }
     private val launched = mutableListOf<Intent>()
     private var contacts = 0
+    private var reports = 0
     private var backs = 0
     private var shown by mutableStateOf(true)
     private val owner =
@@ -69,7 +70,7 @@ class RemovalAssistantTest {
     ): String = rule.activity.getString(id, *args)
 
     private fun show() {
-        val actions = RemovalActions({ backs++ }, { contacts++ }, launch = { launched += it })
+        val actions = RemovalActions({ backs++ }, { contacts++ }, launch = { launched += it }, onReport = { reports++ })
         rule.runOnUiThread {
             rule.activity.setContent {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner) {
@@ -107,6 +108,25 @@ class RemovalAssistantTest {
         rule.mainClock.advanceTimeBy(700)
         inDialog(id).performClick()
         rule.waitForIdle()
+    }
+
+    /** With the other ways out and in the warning before uninstalling, until the app is gone. */
+    @Test
+    fun a_report_can_be_saved_before_the_app_is_removed() {
+        phone.capabilities = NOBODY
+        show()
+        tap(R.string.report_save)
+        assertEquals(1, reports)
+        tap(R.string.apps_action_uninstall)
+        inDialog(R.string.report_save).performClick()
+        assertEquals(2, reports)
+        assertEquals(0, dialogs())
+        assertEquals(0, launched.size)
+        away()
+        phone.takeAway(RemovalStep.UNINSTALL)
+        comeBack()
+        assertEquals("nothing to read any more", 0, count(string(R.string.report_save)))
+        assertEquals(1, count(string(R.string.contacts_see)))
     }
 
     /** Goes through [step] with its button, and its warning if there is one, does it or not, and comes back. */

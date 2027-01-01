@@ -76,6 +76,18 @@ class NavigationTest {
     }
 
     @Test
+    fun the_report_needs_its_app_and_replaces_that_of_another() {
+        val report = Screen(Route.Report, "com.example.app")
+        val stack = BackStack().push(report)
+        assertEquals("Home,Report:com.example.app", stack.encode())
+        assertEquals(stack, BackStack.decode(stack.encode()))
+        assertEquals(BackStack(), BackStack().push(Screen(Route.Report)))
+        assertEquals(BackStack(), BackStack.decode("Home,Report,Report:1bad"))
+        val other = Screen(Route.Report, "com.example.other")
+        assertEquals(BackStack().push(other), stack.push(other))
+    }
+
+    @Test
     fun pushing_a_second_detail_replaces_the_first() {
         val s =
             BackStack()

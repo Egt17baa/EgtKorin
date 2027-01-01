@@ -24,7 +24,7 @@ enum class SheetPart {
     /** «Mantener por ahora». */
     KEEP,
 
-    /** The place of «Guardar un informe», which there is not yet: nothing is shown. */
+    /** «Guardar un informe»: while the app is there, what it is can still be kept. */
     REPORT,
 
     /** The way to take the app away, after what helps and is not noticed. */

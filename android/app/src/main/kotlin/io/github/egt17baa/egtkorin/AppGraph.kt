@@ -119,6 +119,7 @@ import io.github.egt17baa.egtkorin.lists.stalkerwareList
 import io.github.egt17baa.egtkorin.lists.stalkerwareListAt
 import io.github.egt17baa.egtkorin.lists.stalkerwareSources
 import io.github.egt17baa.egtkorin.lists.wholeness
+import io.github.egt17baa.egtkorin.report.ReportSaver
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -418,6 +419,11 @@ class AppGraph(
 
     /** The process's only door to another app's provider: every call of the app to one goes through it. */
     private val foreignProviders by lazy { ForeignProviders(appContext.contentResolver) }
+
+    /** The process's only one: it knows of every save of a report, and waits for the result when its screen is gone. */
+    val reports: ReportSaver by lazy {
+        ReportSaver.of(appContext, installedApps, foreignProviders, appScanner, db.appScans(), listsStore)
+    }
 
     /**
      * The process's only way into another app's provider for a picked or shared document (Plan 5b Task 24, review

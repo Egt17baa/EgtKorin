@@ -83,6 +83,7 @@ class SafetyWarningScreenTest {
     private val pkg = "com.example.app"
     private val launched = mutableListOf<Intent>()
     private var contacts = 0
+    private var reports = 0
     private var state by mutableStateOf(AppDetailState())
     private var shownPackage by mutableStateOf(pkg)
 
@@ -102,7 +103,12 @@ class SafetyWarningScreenTest {
 
     private fun content(): @Composable () -> Unit =
         {
-            val actions = AppDetailActions(launch = { launched += it }, onContacts = { contacts++ })
+            val actions =
+                AppDetailActions(
+                    launch = { launched += it },
+                    onContacts = { contacts++ },
+                    onReport = { reports++ },
+                )
             AuroraTheme { AppDetailScreen(state, shownPackage, actions) }
         }
 
@@ -200,7 +206,8 @@ class SafetyWarningScreenTest {
             for (step in steps) {
                 tap(step.label)
                 val buttons = listOf(R.string.apps_safety_keep, R.string.action_leave_now, step.confirm)
-                val texts = listOf(step.title, first) + common + buttons
+                val report = listOf(R.string.report_save).filter { step.label == R.string.apps_action_uninstall }
+                val texts = listOf(step.title, first) + common + report + buttons
                 assertEquals("$verdict/${string(step.label)}", texts.map(::string), paragraphs())
                 assertEquals("nothing launched before the choice", 0, launched.size)
                 inDialog(R.string.apps_safety_keep).performClick()
@@ -306,7 +313,7 @@ class SafetyWarningScreenTest {
         tap(R.string.apps_safety_link)
 
         val texts = listOf(R.string.apps_uninstall_safety_title, R.string.apps_safety_first_other) + common
-        val buttons = listOf(R.string.action_dismiss, R.string.action_leave_now)
+        val buttons = listOf(R.string.report_save, R.string.action_dismiss, R.string.action_leave_now)
         assertEquals((texts + buttons).map(::string), paragraphs())
         inDialog(R.string.action_dismiss).performClick()
         assertEquals(0, dialogs())
@@ -336,6 +343,20 @@ class SafetyWarningScreenTest {
         tap(R.string.apps_safety_link)
         inDialog(R.string.contacts_see).performScrollTo().performClick()
         assertEquals(2, contacts)
+        assertEquals(0, dialogs())
+        assertEquals(0, launched.size)
+    }
+
+    /** After who to call and before «Mantener por ahora»: what is gone with the app can still be kept. */
+    @Test
+    fun report_is_offered_in_the_warning_before_uninstalling() {
+        show(AppVerdict.HIGH)
+        tap(R.string.apps_action_uninstall)
+        val said = paragraphs()
+        val places = listOf(R.string.contacts_see, R.string.report_save, R.string.apps_safety_keep).map { string(it) }
+        assertEquals(places, said.filter { it in places })
+        inDialog(R.string.report_save).performScrollTo().performClick()
+        assertEquals(1, reports)
         assertEquals(0, dialogs())
         assertEquals(0, launched.size)
     }

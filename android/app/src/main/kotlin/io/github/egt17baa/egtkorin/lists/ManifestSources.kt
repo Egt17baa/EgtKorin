@@ -32,7 +32,19 @@ const val STALKERWARE_KIND = "stalkerware"
 fun manifestSources(
     installed: ActiveLists?,
     kind: String,
-): List<String> {
+): List<String> = licensedSources(installed, kind).map { it.name }
+
+/** A source of a list and its [licence]; null: the manifest gives none that can be read. */
+data class LicensedSource(
+    val name: String,
+    val licence: String?,
+)
+
+/** [manifestSources], each one with its licence. Reads a file: off the main thread. */
+fun licensedSources(
+    installed: ActiveLists?,
+    kind: String,
+): List<LicensedSource> {
     val file = installed?.files?.get(kind) ?: return emptyList()
     return sourcesIn(File(file.parentFile, ListFileNames.MANIFEST), kind, file)
 }
@@ -65,17 +77,18 @@ fun listOrigin(
         ListOrigin(kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
     } else {
         installed.keptAt[kind]?.let { at ->
-            ListOrigin(sourcesIn(File(copy.parentFile, ListFileNames.keptManifest(kind)), kind, copy), at)
+            val kept = sourcesIn(File(copy.parentFile, ListFileNames.keptManifest(kind)), kind, copy)
+            ListOrigin(kept.map { it.name }, at)
         }
     }
 }
 
-/** The source names [manifest] gives for its one entry of [kind] naming [file]; empty if none can be read. */
+/** The sources [manifest] gives for its one entry of [kind] naming [file]; empty if none can be read. */
 private fun sourcesIn(
     manifest: File,
     kind: String,
     file: File,
-): List<String> =
+): List<LicensedSource> =
     try {
         sourcesOf(String(readFileBounded(manifest, MAX_MANIFEST_BYTES), Charsets.UTF_8), kind, file.name)
     } catch (_: IOException) {
@@ -254,21 +267,31 @@ fun sourcesLine(
     }
 }
 
-/** The source names of the one entry of [kind] whose file is [fileName]; empty unless every name is readable. */
+/** The sources of the one entry of [kind] whose file is [fileName]; empty unless every name is readable. */
 private fun sourcesOf(
     json: String,
     kind: String,
     fileName: String,
-): List<String> {
+): List<LicensedSource> {
     val entries =
         ((MiniJson.parse(json) as? Map<*, *>)?.get("lists") as? List<*>)
             .orEmpty()
             .mapNotNull { it as? Map<*, *> }
             .filter { it["kind"] == kind }
     val sources = entries.singleOrNull()?.takeIf { it["file"] == fileName }?.get("sources") as? List<*>
-    val names = sources.orEmpty().map { ((it as? Map<*, *>)?.get("name") as? String)?.trim() }
-    return if (names.all { !it.isNullOrEmpty() }) names.filterNotNull() else emptyList()
+    val read =
+        sources.orEmpty().map { source ->
+            val name = textIn(source, "name")
+            name?.let { LicensedSource(it, textIn(source, "license")) }
+        }
+    return if (null !in read) read.filterNotNull() else emptyList()
 }
+
+/** The text [key] of [source], null when there is none or it is blank. */
+private fun textIn(
+    source: Any?,
+    key: String,
+): String? = ((source as? Map<*, *>)?.get(key) as? String)?.trim()?.ifEmpty { null }
 
 private const val MAX_MANIFEST_BYTES = 1 shl 20
 

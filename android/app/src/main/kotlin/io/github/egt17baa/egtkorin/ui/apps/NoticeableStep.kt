@@ -221,10 +221,12 @@ internal fun SafetyLink(
     }
 }
 
-/** Where the open warning leads: to the screen of its step, or to who can be called. */
+/** Where the open warning leads: to the screen of its step, to who can be called, or to the report. */
 internal class SafetyDoors(
     val launch: (Intent) -> Unit,
     val contacts: () -> Unit,
+    /** To the report, which can be saved until the app is gone; offered before uninstalling. */
+    val report: () -> Unit = {},
     /** The person goes on with a step: called before its screen opens. */
     val goesOn: (NoticeableStep) -> Unit = {},
 )
@@ -253,7 +255,12 @@ internal fun OpenSafetyWarning(
             close()
             doors.contacts()
         }
-        SafetyDialog(wordsOf(open.step, first), close, contacts) {
+        val report = {
+            close()
+            doors.report()
+        }
+        val removes = open.step == null || open.step == NoticeableStep.UNINSTALL
+        SafetyDialog(wordsOf(open.step, first), close, contacts, report.takeIf { removes }) {
             open.step?.let { step ->
                 close()
                 doors.goesOn(step)
@@ -328,17 +335,18 @@ internal fun safetyText(
         )
 
 /**
- * The whole text of [words] under its title, scrolled when it does not fit, and at its
- * end the button of who to call ([onContacts]). The other buttons are always in sight, and one leaves EgtKorin, since
- * this window covers the one of the screen below. The button that calls [goOn] looks like the one that closes, never
- * more prominent; it ignores obscured touches (CRY-020), and does nothing until the warning has been on screen for
- * [GO_ON_AFTER_MS].
+ * The whole text of [words] under its title, scrolled when it does not fit, and at its end the button of who to call
+ * ([onContacts]) and, where there is one, that of the report ([onReport]). The other buttons are always in sight, and
+ * one leaves EgtKorin, since this window covers the one of the screen below. The button that calls [goOn] looks like
+ * the one that closes, never more prominent; it ignores obscured touches (CRY-020), and does nothing until the warning
+ * has been on screen for [GO_ON_AFTER_MS].
  */
 @Composable
 internal fun SafetyDialog(
     words: SafetyWords,
     onClose: () -> Unit,
     onContacts: () -> Unit,
+    onReport: (() -> Unit)? = null,
     goOn: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -383,6 +391,7 @@ internal fun SafetyDialog(
                     )
                     words.text.forEach { Text(stringResource(it)) }
                     DialogButton(R.string.contacts_see, onClick = onContacts)
+                    onReport?.let { DialogButton(R.string.report_save, onClick = it) }
                 }
             }
         },
@@ -391,7 +400,7 @@ internal fun SafetyDialog(
 
 /** True once what calls it has been on screen for [millis], counted from its first frame. */
 @Composable
-private fun rememberShownFor(millis: Long): State<Boolean> {
+internal fun rememberShownFor(millis: Long): State<Boolean> {
     val shown = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos {}
@@ -402,7 +411,7 @@ private fun rememberShownFor(millis: Long): State<Boolean> {
 }
 
 @Composable
-private fun DialogButton(
+internal fun DialogButton(
     label: Int,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -416,7 +425,7 @@ private fun DialogButton(
  * The button that goes on can come up under a finger that has just tapped another one: a second quick tap must not
  * skip the warning.
  */
-private const val GO_ON_AFTER_MS = 600L
+internal const val GO_ON_AFTER_MS = 600L
 private val BUTTON_GAP = 8.dp
 private val PARAGRAPH_GAP = 12.dp
 

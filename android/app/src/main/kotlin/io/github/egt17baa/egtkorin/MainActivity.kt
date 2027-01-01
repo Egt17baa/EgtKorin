@@ -272,6 +272,7 @@ class MainActivity :
                 check = { check },
                 liveQrScan = { liveQrScan },
                 removal = { removal },
+                reports = { graph.reports },
             )
         setContent {
             AppContent(

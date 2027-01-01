@@ -53,6 +53,9 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.report.ReportSaver
+import io.github.egt17baa.egtkorin.report.ReportSources
+import io.github.egt17baa.egtkorin.report.Saved
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailSources
@@ -77,6 +80,7 @@ import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import io.github.egt17baa.egtkorin.ui.home.PermissionGate
 import io.github.egt17baa.egtkorin.ui.home.ProtectionSwitch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -186,6 +190,19 @@ class AppContentTest {
         PickedResultViewModel(scans, Dispatchers.Unconfined)
     }
     private var launched = 0
+    private val reports =
+        ReportSaver(
+            ReportSources(
+                scan = { _, _ -> 0 },
+                row = { null },
+                read = { null },
+                lists = { null },
+                write = { _, _ -> Saved.NotTouched },
+                resources = ApplicationProvider.getApplicationContext<Context>()::getResources,
+                clock = { now },
+            ),
+            CoroutineScope(Dispatchers.Unconfined),
+        )
     private val missing = MutableStateFlow(false)
     private var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
     private val owner = TestLifecycleOwner()
@@ -214,6 +231,7 @@ class AppContentTest {
                 removal = { removal },
                 fileDetail = { fileDetail },
                 picked = { picked },
+                reports = { reports },
             )
         rule.setContent {
             val saved = registry ?: return@setContent
@@ -351,6 +369,34 @@ class AppContentTest {
         rule.onNodeWithText("Detalles", substring = true).assertExists()
     }
 
+    /** «Guardar un informe», in the details, and back to them. */
+    @Test
+    fun the_details_lead_to_the_report_of_that_app() {
+        show()
+        requests.request(stored.packageName)
+        rule.waitForIdle()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Guardar un informe"))
+        rule.onNodeWithText("Guardar un informe").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Este archivo recoge lo que EgtKorin", substring = true).assertExists()
+        rule.onNodeWithText("Paquete: ${stored.packageName}").assertExists()
+        tapBack()
+        rule.onNodeWithText("Detalles", substring = true).assertExists()
+        assertEquals(0, launched)
+    }
+
+    /** The same from the assistant. */
+    @Test
+    fun the_assistant_leads_to_the_report_of_its_app() {
+        show()
+        openAt(listOf(Screen(Route.RemovalAssistant, WATCHER)))
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Guardar un informe"))
+        rule.onNodeWithText("Guardar un informe").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Este archivo recoge lo que EgtKorin", substring = true).assertExists()
+        rule.onNodeWithText("Paquete: $WATCHER").assertExists()
+    }
+
     /** The same from the card of a chosen file that EgtKorin cannot move: its result is kept, not made again. */
     @Test
     fun the_card_of_a_chosen_file_leads_to_who_to_call_and_back_to_the_same_result() {
@@ -404,6 +450,7 @@ class AppContentTest {
             "the details" to listOf(Screen(Route.AppDetail, "com.example.stored")),
             "the details of none" to listOf(Screen(Route.AppDetail, "com.example.none")),
             "the assistant" to listOf(Screen(Route.RemovalAssistant, WATCHER)),
+            "the report" to listOf(Screen(Route.Report, WATCHER)),
             "who to call" to listOf(Screen(Route.Contacts)),
             "what is still seen" to listOf(Screen(Route.StillVisible)),
         )

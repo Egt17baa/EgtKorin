@@ -79,7 +79,8 @@ fun AppDetailScreen(
     // Not read yet, or not readable, is not gone: a warning restored with the screen waits for the row.
     val first = row?.let { firstSentences(it, state.facts) }
     val gone = mine && row == null && !state.unreadable
-    OpenSafetyWarning(warning, StepTarget(packageName), first, gone, SafetyDoors(actions.launch, actions.onContacts))
+    val doors = SafetyDoors(actions.launch, actions.onContacts, actions.onReport)
+    OpenSafetyWarning(warning, StepTarget(packageName), first, gone, doors)
 }
 
 /** The cards of [part]; the parts of [HELP_THEN_REMOVAL] share one, at the place of the first. */
@@ -155,6 +156,7 @@ private fun HelpCard(
             when (part) {
                 SheetPart.CONTACTS -> DetailButton(stringResource(R.string.contacts_see), onClick = actions.onContacts)
                 SheetPart.KEEP -> DetailButton(stringResource(R.string.apps_safety_keep), onClick = actions.onBack)
+                SheetPart.REPORT -> DetailButton(stringResource(R.string.report_save), onClick = actions.onReport)
                 SheetPart.ASSISTANT -> Removal(state, packageName, actions, ask)
                 else -> Unit
             }
@@ -354,7 +356,7 @@ private fun TrackersCard(
     }
 }
 
-/** Every action but [Removal], which is among them only with [removal]. */
+/** Every action but the report and [Removal], which are among them only with [removal]: if not, [HelpCard] has them. */
 @Composable
 private fun ActionsCard(
     state: AppDetailState,
@@ -393,7 +395,10 @@ private fun ActionsCard(
             SafetyButton(NoticeableStep.ACCESSIBILITY_SETTINGS, state, name, ask, actions.launch)
         }
         SafetyLink(state, ask)
-        if (removal) Removal(state, name, actions, ask)
+        if (removal) {
+            DetailButton(stringResource(R.string.report_save), onClick = actions.onReport)
+            Removal(state, name, actions, ask)
+        }
         SafetyButton(NoticeableStep.APP_SETTINGS, state, name, ask, actions.launch)
     }
 }

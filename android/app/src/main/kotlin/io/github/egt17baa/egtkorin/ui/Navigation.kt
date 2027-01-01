@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.report.ReportSaver
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
@@ -34,7 +35,8 @@ import java.util.Base64
  * name the held file an alert asked for ([QuarantineArg]). [PickedResult] is the one-off result of «Analizar archivo»
  * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty. [Check] is «Comprobar
  * enlace, mensaje o QR» (Plan 5c Task 22), in memory only too. [RemovalAssistant] helps to remove one app and needs its
- * package; [Contacts] is who to call, and [StillVisible] what the screens about apps do not hide.
+ * package, as [Report], which saves what EgtKorin reads of that app; [Contacts] is who to call, and [StillVisible]
+ * what the screens about apps do not hide.
  */
 enum class Route {
     Home,
@@ -53,12 +55,13 @@ enum class Route {
     RemovalAssistant,
     Contacts,
     StillVisible,
+    Report,
 }
 
 /**
- * One screen on the stack: a [route] and, for [Route.AppDetail] and [Route.RemovalAssistant] the package, for
- * [Route.FileDetail] the path in Base64 URL without padding, for [Route.Quarantine] the id of the file to highlight
- * ([arg]).
+ * One screen on the stack: a [route] and, for [Route.AppDetail], [Route.RemovalAssistant] and [Route.Report] the
+ * package, for [Route.FileDetail] the path in Base64 URL without padding, for [Route.Quarantine] the id of the file to
+ * highlight ([arg]).
  */
 data class Screen(
     val route: Route,
@@ -113,7 +116,8 @@ data class BackStack(
         }
 
         /** The screens a new one of the same kind replaces. */
-        private val REPLACED = setOf(Route.AppDetail, Route.FileDetail, Route.Quarantine, Route.RemovalAssistant)
+        private val REPLACED =
+            setOf(Route.AppDetail, Route.FileDetail, Route.Quarantine, Route.RemovalAssistant, Route.Report)
 
         /**
          * [screen] as it may be shown: null for a details screen without a valid package or path, the quarantine
@@ -121,7 +125,7 @@ data class BackStack(
          */
         private fun valid(screen: Screen): Screen? =
             when (screen.route) {
-                Route.AppDetail, Route.RemovalAssistant -> {
+                Route.AppDetail, Route.RemovalAssistant, Route.Report -> {
                     screen.takeIf { it.arg != null && AppIntents.isPackageName(it.arg) }
                 }
 
@@ -219,4 +223,5 @@ class ScreenModels(
     /** The live camera scan (Plan 5c Task 21b), started only by the check screen's «Escanear QR». */
     val liveQrScan: () -> LiveQrScan = { error("no live scan") },
     val removal: () -> RemovalViewModel = { error("no removal assistant") },
+    val reports: () -> ReportSaver = { error("no report screen") },
 )

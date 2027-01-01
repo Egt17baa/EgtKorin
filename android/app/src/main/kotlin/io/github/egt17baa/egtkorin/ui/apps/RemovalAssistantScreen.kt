@@ -60,7 +60,7 @@ fun RemovalAssistantScreen(
                 }
             }
         }
-        item { WaysOutCard(actions) }
+        item { WaysOutCard(actions, report = !(mine && state.gone)) }
         item { StillVisibleLink(actions.onStillVisible) }
     }
     // A step that is not to be taken any more takes its warning with it.
@@ -70,6 +70,7 @@ fun RemovalAssistantScreen(
         SafetyDoors(
             launch = actions.launch,
             contacts = actions.onContacts,
+            report = actions.onReport,
             goesOn = { step ->
                 warned = true
                 RemovalStep.entries.first { noticeOf(it) == step }.let(actions.onOpened)
@@ -190,11 +191,16 @@ private fun NotRemovedCard() {
     }
 }
 
+/** The ways on that are not noticed. Of an app that is gone there is no [report] to make. */
 @Composable
-private fun WaysOutCard(actions: RemovalActions) {
+private fun WaysOutCard(
+    actions: RemovalActions,
+    report: Boolean,
+) {
     GlassCard {
         DetailButton(stringResource(R.string.contacts_see), onClick = actions.onContacts)
         DetailButton(stringResource(R.string.apps_safety_keep), onClick = actions.onBack)
+        if (report) DetailButton(stringResource(R.string.report_save), onClick = actions.onReport)
     }
 }
 
@@ -238,7 +244,14 @@ internal fun RemovalRoute(
         RemovalAssistantScreen(
             state,
             packageName,
-            RemovalActions(actions.onBack, actions.onContacts, actions.onStillVisible, vm::opened, actions.launch),
+            RemovalActions(
+                onBack = actions.onBack,
+                onContacts = actions.onContacts,
+                onStillVisible = actions.onStillVisible,
+                onOpened = vm::opened,
+                launch = actions.launch,
+                onReport = actions.onReport,
+            ),
         )
     }
 }

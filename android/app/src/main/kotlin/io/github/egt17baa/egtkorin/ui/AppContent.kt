@@ -19,6 +19,7 @@ import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.StorageIntents
+import io.github.egt17baa.egtkorin.report.ReportRoute
 import io.github.egt17baa.egtkorin.ui.allow.AllowListActions
 import io.github.egt17baa.egtkorin.ui.allow.AllowListScreen
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
@@ -144,8 +145,11 @@ fun AppContent(
                 Route.RemovalAssistant -> {
                     val contacts = { navigate(Screen(Route.Contacts)) }
                     val visible = { navigate(Screen(Route.StillVisible)) }
-                    val actions = RemovalActions(back, contacts, visible, launch = launch)
-                    screen.arg?.let { RemovalRoute(models.removal(), it, actions) }
+                    screen.arg?.let { name ->
+                        val report = { navigate(Screen(Route.Report, name)) }
+                        val actions = RemovalActions(back, contacts, visible, launch = launch, onReport = report)
+                        RemovalRoute(models.removal(), name, actions)
+                    }
                 }
 
                 Route.Contacts -> {
@@ -154,6 +158,11 @@ fun AppContent(
 
                 Route.StillVisible -> {
                     StillVisibleScreen(back)
+                }
+
+                Route.Report -> {
+                    val visible = { navigate(Screen(Route.StillVisible)) }
+                    screen.arg?.let { ReportRoute(models.reports(), it, back, visible) }
                 }
             }
         }
@@ -300,6 +309,7 @@ private fun AppDetailRoute(
             launch = launch,
             onContacts = { navigate(Screen(Route.Contacts)) },
             onStillVisible = { navigate(Screen(Route.StillVisible)) },
+            onReport = { navigate(Screen(Route.Report, packageName)) },
         ),
     )
 }
