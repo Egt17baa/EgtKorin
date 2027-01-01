@@ -20,7 +20,7 @@
 | Cuarentena: la copia apartada de cada archivo, su nombre y carpeta originales, la fecha, el motivo, su tamaño y su SHA-256 | Poder restaurarlo o borrarlo | Hasta que lo restaures o lo borres |
 | Lo que restauras: su ruta, su SHA-256, la fecha y el motivo | No volver a apartar lo que has devuelto | Mientras el archivo exista; si ya no está, se borra en un análisis posterior. Con el antimalware de archivos desactivado o sin el acceso a los archivos, no se borra hasta que lo actives y le des ese acceso |
 | Las listas descargadas | Comparar | Hasta que otras las sustituyan |
-| Datos de funcionamiento: fechas del último análisis y de la última actualización, por dónde iba un análisis y qué avisos están pendientes o ya se han mostrado. Los avisos sobre archivos llevan su nombre y dónde estaban | Seguir donde lo dejó, avisarte y no repetir avisos | Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres |
+| Datos de funcionamiento: fechas del último análisis y de la última actualización, por dónde iba un análisis y qué avisos están pendientes o ya se han mostrado. Qué aviso se te dio de cada app o archivo se borra con su resultado o cuando el archivo sale de la cuarentena. Los avisos dentro de la app sobre archivos que no se movieron o restauraron del todo llevan su nombre y dónde estaban | Seguir donde lo dejó, avisarte y no repetir avisos | Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres |
 
 Un archivo que eliges con «Analizar archivo» o compartes con EgtKorin se analiza una vez, con una copia temporal que se borra después o, si la app se cierra a medias, la próxima vez que uses esa función. EgtKorin no guarda el archivo ni su resultado, salvo que acabe en la cuarentena. Si pides moverlo a ella y no se puede, guarda su nombre y dónde estaba hasta que veas o cierres el aviso. Nada de lo anterior entra en las copias de seguridad de Android ni en la transferencia a otro móvil. Todo se borra si desinstalas EgtKorin o borras sus datos en los ajustes de Android, **también los archivos que estén en la cuarentena**: restaura antes lo que quieras conservar.
 
@@ -48,7 +48,7 @@ Saber que alguien mira esto ya es delicado: EgtKorin no anota si abres los conta
 |---|---|
 | Internet y estado de la red | Descargar las listas (solo con wifi u otra red sin límite, si así lo eliges) y reenviar las consultas DNS del filtro. |
 | VPN (se pide al activar el filtro) | Recibir solo las consultas DNS del móvil. |
-| Notificaciones | Avisarte de una coincidencia o un riesgo y mostrar que el filtro, la vigilancia o un análisis están en marcha. |
+| Notificaciones | Avisarte de una coincidencia o un riesgo y mostrar que el filtro, la vigilancia o un análisis están en marcha. Si un archivo coincide con malware conocido, la notificación dice su nombre y su carpeta; las de riesgo de un archivo y las de apps no dicen cuál es. |
 | Servicio en primer plano, mantener el móvil despierto y arranque | Mantener el filtro y la vigilancia en marcha, también tras reiniciar el móvil, y terminar los análisis y las actualizaciones. |
 | Ver todas las apps instaladas | Analizar las apps del móvil. La lista no sale del móvil. |
 | Pedir la desinstalación de apps | Abrir el diálogo de desinstalación de Android cuando tú lo pides. No desinstala nada sin que lo confirmes allí. |
@@ -98,7 +98,7 @@ Si crees que se tratan tus datos de forma contraria a la ley, puedes reclamar an
 | Quarantine: the set-aside copy of each file, its original name and folder, the date, the reason, its size and its SHA-256 | So that you can restore or delete it | Until you restore or delete it |
 | What you restore: its path, its SHA-256, the date and the reason | Not to set aside again what you have put back | While the file exists; once it is gone, deleted in a later analysis. With the file antimalware off, or without access to the files, it is not deleted until you turn it on and give it that access |
 | The downloaded lists | To compare | Until others replace them |
-| Operating data: dates of the last analysis and the last update, how far an analysis had got, and which alerts are pending or already shown. Notices about files carry their name and where they were | To carry on where it left off, tell you and not repeat alerts | Replaced by the new ones as they come; notices about files, until you see or close them |
+| Operating data: dates of the last analysis and the last update, how far an analysis had got, and which alerts are pending or already shown. Which alert you were given about each app or file is deleted with its result or when the file leaves the quarantine. Notices inside the app about files that were not fully moved or restored carry their name and where they were | To carry on where it left off, tell you and not repeat alerts | Replaced by the new ones as they come; notices about files, until you see or close them |
 
 A file you choose with “Analyse file” or share with EgtKorin is analysed once, using a temporary copy that is deleted afterwards or, if the app closes halfway, the next time you use that feature. EgtKorin does not keep the file or its result, unless it ends up in the quarantine. If you ask to move it there and that is not possible, it keeps its name and where it was until you see or close the notice. None of the above goes into Android backups or into a transfer to another phone. Everything is deleted if you uninstall EgtKorin or clear its data in Android's settings, **including the files in the quarantine**: restore first anything you want to keep.
 
@@ -126,7 +126,7 @@ The fact that someone looks at this is already sensitive: EgtKorin does not reco
 |---|---|
 | Internet and network state | To download the lists (only on Wi-Fi or another unmetered network, if you choose so) and to forward the filter's DNS queries. |
 | VPN (asked when you turn on the filter) | To receive only the phone's DNS queries. |
-| Notifications | To alert you to a match or a risk and to show that the filter, the watching or an analysis is running. |
+| Notifications | To alert you to a match or a risk and to show that the filter, the watching or an analysis is running. If a file matches known malware, the notification gives its name and folder; those about a file with a risk and those about apps do not say which one it is. |
 | Foreground service, keeping the phone awake and start at boot | To keep the filter and the watching running, also after the phone restarts, and to finish analyses and updates. |
 | See all installed apps | To analyse the phone's apps. The list does not leave the phone. |
 | Request app uninstall | To open Android's uninstall dialog when you ask. Nothing is uninstalled unless you confirm there. |
