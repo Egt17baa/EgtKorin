@@ -73,14 +73,14 @@ class ReportReader(
         val capabilities =
             try {
                 apps.capabilities()
-            } catch (_: Exception) {
-                safeLog("app read: accesses unreadable")
+            } catch (e: Exception) {
+                safeLog(UNREADABLE, e)
                 ActiveCapabilities(null, null, null)
             }
         return try {
             Asked(apps.facts(packageName, capabilities))
-        } catch (_: Exception) {
-            safeLog("app read: app unreadable")
+        } catch (e: Exception) {
+            safeLog(UNREADABLE, e)
             Asked(null, unread = true)
         }
     }
@@ -94,8 +94,8 @@ class ReportReader(
     private suspend fun hash(file: File): Read<String> =
         try {
             FileInputStream(file).use { Read.Value(digestOf(it)) }
-        } catch (_: IOException) {
-            safeLog("app read: file unreadable")
+        } catch (e: IOException) {
+            safeLog(UNREADABLE, e)
             Read.Failed
         }
 

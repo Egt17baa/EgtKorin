@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin
 
 import android.app.Application
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.report.KeptDocuments
 
 /**
  * Holds the main process's single [AppGraph]. The same class also starts the app's other processes: the isolated
@@ -28,6 +29,8 @@ class EgtKorinApplication : Application() {
         graph.sweepAlerts(SweepReason.APP_START)
         // What a dying process left half done in the quarantine (Plan 5b §5.6), in the background.
         graph.recoverQuarantine()
+        // Before any screen: a save that a dying process left half done has no one else to let its document go.
+        KeptDocuments(contentResolver).releaseAll()
     }
 
     internal companion object {

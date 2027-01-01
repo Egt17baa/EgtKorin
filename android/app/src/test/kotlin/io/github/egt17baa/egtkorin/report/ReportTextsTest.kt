@@ -56,8 +56,9 @@ class ReportTextsTest {
                     "la app como están. El archivo se puede encontrar en este móvil o en una nube " +
                     "compartida: si puedes, guárdalo en una memoria USB o pide consejo antes.",
                 R.string.report_photo to
-                    "También puedes hacer una foto de esta pantalla con otro móvil que esa persona no pueda " +
-                    "ver. Así no queda ningún archivo en este.",
+                    "Si no quieres dejar un archivo en este móvil, puedes abrir la ficha de la app en EgtKorin y " +
+                    "hacerle una foto con otro móvil que solo uses tú. La ficha no enseña todo lo que lleva el " +
+                    "informe.",
                 R.string.report_saved to
                     "Informe guardado. EgtKorin lo ha vuelto a leer y está completo. Huella del archivo " +
                     "(SHA-256): %1\$s. Apúntala fuera de este móvil. Sirve para ver si el archivo ha " +
@@ -76,6 +77,22 @@ class ReportTextsTest {
                     "No se pudo guardar el informe. EgtKorin ha comprobado que el archivo ya no está donde " +
                     "lo ibas a guardar. Si era una nube, mira también su papelera. Prueba en otro sitio. Si " +
                     "también falla, reinicia el móvil y vuelve a intentarlo.",
+                R.string.report_not_made to
+                    "No se ha guardado el informe: EgtKorin no ha podido prepararlo. No ha escrito nada en el " +
+                    "archivo que elegiste. Si lo acabas de crear, puede haber quedado vacío. Vuelve a intentarlo. " +
+                    "Si también falla, reinicia el móvil y prueba otra vez.",
+                R.string.report_app_gone to
+                    "No se ha guardado el informe: Android dice que esta app ya no está instalada. EgtKorin no ha " +
+                    "escrito nada en el archivo que elegiste. Si lo acabas de crear, puede haber quedado vacío.",
+                R.string.report_picker_not_opened to
+                    "No se ha podido abrir la pantalla de Android para elegir dónde guardar. No se ha guardado " +
+                    "nada. Puede que la app de archivos del móvil falte o esté desactivada.",
+                R.string.report_share_not_opened to
+                    "No se ha podido abrir el menú de Android para compartir. EgtKorin no ha enviado nada ni ha " +
+                    "cambiado el archivo guardado.",
+                R.string.report_saving to
+                    "EgtKorin está preparando o guardando un informe. Puede tardar unos minutos. No uses el " +
+                    "archivo hasta que EgtKorin diga que está guardado.",
                 R.string.report_share to
                     "Compartir el informe",
                 R.string.report_share_before to
@@ -99,8 +116,9 @@ class ReportTextsTest {
                     "phone and the app as they are. The file can be found on this phone or in a shared " +
                     "cloud: if you can, save it on a USB drive or ask for advice first.",
                 R.string.report_photo to
-                    "You can also take a photo of this screen with another phone that person cannot look " +
-                    "at. That way no file stays on this one.",
+                    "If you do not want to leave a file on this phone, you can open the app's page in EgtKorin " +
+                    "and take a photo of it with another phone that only you use. That page does not show " +
+                    "everything the report contains.",
                 R.string.report_saved to
                     "Report saved. EgtKorin has read it again and it is complete. File fingerprint " +
                     "(SHA-256): %1\$s. Write it down somewhere other than this phone. It shows whether the " +
@@ -120,6 +138,23 @@ class ReportTextsTest {
                     "The report could not be saved. EgtKorin has checked that the file is no longer where " +
                     "you were saving it. If that was a cloud, look in its bin too. Try another place. If " +
                     "that fails too, restart the phone and try again.",
+                R.string.report_not_made to
+                    "The report has not been saved: EgtKorin could not prepare it. It has not written anything to " +
+                    "the file you chose. If you have just created it, it may have been left there empty. Try " +
+                    "again. If that fails too, restart the phone and try once more.",
+                R.string.report_app_gone to
+                    "The report has not been saved: Android says this app is no longer installed. EgtKorin has " +
+                    "not written anything to the file you chose. If you have just created it, it may have been " +
+                    "left there empty.",
+                R.string.report_picker_not_opened to
+                    "Android's screen for choosing where to save could not be opened. Nothing has been saved. The " +
+                    "phone's files app may be missing or turned off.",
+                R.string.report_share_not_opened to
+                    "Android's share menu could not be opened. EgtKorin has not sent anything or changed the " +
+                    "saved file.",
+                R.string.report_saving to
+                    "EgtKorin is preparing or saving a report. It may take a few minutes. Do not use the file " +
+                    "until EgtKorin says it is saved.",
                 R.string.report_share to
                     "Share the report",
                 R.string.report_share_before to

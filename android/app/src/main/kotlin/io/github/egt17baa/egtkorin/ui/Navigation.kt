@@ -194,13 +194,20 @@ object QuarantineArg {
     fun isId(arg: String): Boolean = UUID.matches(arg)
 }
 
-/** Shows the current screen through [screen]; the system back gesture pops the stack (and leaves the app at Home). */
+/**
+ * Shows the current screen through [screen]; the system back gesture pops the stack (and leaves the app at Home).
+ * [open] is given all the screens of the stack, the current one and those under it.
+ */
 @Composable
-fun AppNavigation(screen: @Composable (screen: Screen, navigate: (Screen) -> Unit, back: () -> Unit) -> Unit) {
+fun AppNavigation(
+    open: @Composable (List<Screen>) -> Unit = {},
+    screen: @Composable (screen: Screen, navigate: (Screen) -> Unit, back: () -> Unit) -> Unit,
+) {
     var saved by rememberSaveable { mutableStateOf(BackStack().encode()) }
     val stack = BackStack.decode(saved)
     val back = { saved = BackStack.decode(saved).pop().encode() }
     BackHandler(enabled = stack.canGoBack, onBack = back)
+    open(stack.screens)
     screen(stack.current, { next -> saved = BackStack.decode(saved).push(next).encode() }, back)
 }
 

@@ -198,6 +198,8 @@ class AppContentTest {
                 read = { null },
                 lists = { null },
                 write = { _, _ -> Saved.NotTouched },
+                keep = {},
+                release = {},
                 resources = ApplicationProvider.getApplicationContext<Context>()::getResources,
                 clock = { now },
             ),
@@ -395,6 +397,27 @@ class AppContentTest {
         rule.waitForIdle()
         rule.onNodeWithText("Este archivo recoge lo que EgtKorin", substring = true).assertExists()
         rule.onNodeWithText("Paquete: $WATCHER").assertExists()
+    }
+
+    /** How a save ended stays while its screen is open, in front or not, and goes with it. */
+    @Test
+    fun the_result_of_a_report_goes_only_with_its_screen() {
+        show()
+        requests.request(stored.packageName)
+        rule.waitForIdle()
+        openAt(listOf(Screen(Route.Report, stored.packageName)))
+        rule.runOnIdle { reports.save(stored.packageName, Uri.parse("content://docs/1")) }
+        rule.waitForIdle()
+        val said = "Android dice que esta app ya no está instalada"
+        rule.onNodeWithText(said, substring = true).assertExists()
+        rule.onNodeWithText("Lo que se sigue viendo", substring = true).performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(said, substring = true).assertDoesNotExist()
+        tapBack()
+        rule.onNodeWithText(said, substring = true).assertExists()
+        tapBack()
+        rule.waitForIdle()
+        assertEquals(0, reports.state.value.ended.size)
     }
 
     /** The same from the card of a chosen file that EgtKorin cannot move: its result is kept, not made again. */

@@ -1222,9 +1222,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `MainActivity`, con las mismas piezas, porque ninguna pantalla lleva aún a él.
 - **`ReportEndToEndTest`** (`report/`). «Guardar un informe» como lo hace una persona: de la ficha de la app de prueba
   (`e2e-watch.apk`) al selector de Android y a un archivo en Descargas. Corre con esas dos apps instaladas, en todas las
-  versiones, y el script exige la línea de las tres:
-  - `report_is_saved_in_downloads_whole_and_with_its_fingerprint`: el archivo está entero y su SHA-256 es el que dice la
-    pantalla.
+  versiones, y el script exige la línea de las cuatro:
+  - `report_is_saved_in_downloads_whole_and_with_its_fingerprint`: el archivo está entero, lleva el nivel de un análisis
+    hecho para él y su SHA-256 es el que dice la pantalla.
+  - `leaving_the_app_while_it_saves_leaves_the_report_whole`: «Salir ya» mientras el informe espera al análisis de otras
+    apps, antes de que se escriba nada; el archivo acaba entero y no queda ningún permiso guardado.
   - `picker_left_without_choosing_leaves_nothing`: al volver del selector sin elegir no hay archivo nuevo y la pantalla
     no dice nada.
   - `recents_image_shows_nothing_of_the_report`. Mide además la imagen que queda con el selector delante, que no es de
@@ -1582,8 +1584,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   dice «Hecho» solo si se hizo. Cancelar la desinstalación → a los pocos segundos, «No se ha podido quitar esta app».
 - **Guardar un informe**: desde la ficha, el aviso antes de desinstalar y el asistente, en Descargas, en una memoria USB y
   en una nube → el archivo se abre entero en otro aparato y su SHA-256 es el de la pantalla. Elegir un archivo que ya
-  tenía algo y aceptar sobrescribirlo → no se toca, y se dice. Salir de la pantalla mientras guarda y volver → está el
-  resultado. Girar el móvil con el selector abierto → se guarda una vez.
+  tenía algo y aceptar sobrescribirlo → no se toca, y se dice. Salir de la pantalla, o pulsar «Salir ya»,
+  mientras guarda y volver → está el resultado, también en una memoria USB y en una nube. Girar el móvil con el selector
+  abierto → se guarda una vez.
 - **Compartir el informe**: la otra app recibe el archivo entero, también si se guardó en una nube y si se vuelve a abrir
   EgtKorin entre guardar y compartir. Mirar qué enseñan Recientes con el selector y con el menú de compartir delante: los
   pone Android, pueden enseñar el nombre del archivo y EgtKorin no los cubre.
@@ -2285,17 +2288,25 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     «Ver a quién llamar», y el asistente, hasta que la app ya no está. La pantalla dice qué es el archivo antes de guardarlo;
     el nombre propuesto es neutro (`datos-AAAA-MM-DD.txt`) y el sitio lo elige la persona en el selector de Android.
     - `ReportSaver` es uno para toda la app, como su `ReportFile`: guarda un informe cada vez, sigue aunque la pantalla se
-      cierre y tiene el resultado, solo en memoria, hasta que alguien lo ha visto y sale. Si Android acaba con el proceso
-      mientras guarda, el resultado se pierde. No se guarda ni se registra que se hizo un informe, tampoco un fallo.
+      cierre y tiene el resultado, solo en memoria, hasta que alguien lo ha visto y cierra la pantalla (`ForgetReport`);
+      otra pantalla encima no lo borra. Si Android acaba con el proceso mientras guarda, el resultado se pierde.
+    - El permiso del selector se va con la actividad, y «Salir ya» la cierra: mientras guarda se pide a Android uno que
+      dure (`KeptDocuments`) y se suelta al acabar, pase lo que pase. Si el proceso muere antes, se suelta al abrirse el
+      siguiente. Si el proveedor no lo da, se sigue con el del selector.
+    - No se guarda que se hizo un informe. Con el análisis de apps activado, la fila de la app se escribe otra vez, con
+      fecha nueva, igual que con «Volver a analizar»; con el análisis desactivado no cambia nada. Los fallos se registran
+      con las mismas frases que los del análisis y los de la copia de documentos.
     - Antes de leer nada se analiza la app otra vez, dos minutos como mucho si hay otro análisis delante. Solo si el
-      análisis es de ahora y de esa misma instalación (`sameVersion`) se escriben el nivel, los motivos y las listas, con
+      análisis es de ahora, no ha fallado, se comparó con las listas instaladas (si la app está en una) y es de esa misma
+      instalación (`sameVersion`) se escriben el nivel, los motivos y las listas, con
       las frases de la ficha, también las de lo que quedó pendiente, sin comparar o con una lista incompleta o antigua
-      (`ReportLevel.kt`). Si no, una frase los sustituye a los tres, y otra dice si el último análisis encontró una
-      coincidencia.
+      (`ReportLevel.kt`). Si no, una frase los sustituye a los tres, y otra dice si un análisis
+      anterior, el guardado al pulsar o el nuevo, encontró una coincidencia.
     - Cada lista en la que está la app sale con sus fuentes, la licencia de cada una y su fecha, del manifiesto firmado de
       esa misma lista (`licensedSources`). De una que ya no es la instalada solo se da la fecha.
     - Compartir solo se ofrece si se guardó, y avisa antes. Se comparte el mismo archivo, con permiso de lectura y nada más:
-      EgtKorin no hace otra copia. El selector y el menú de compartir son de Android: no son discretos ni llevan «Salir ya».
+      EgtKorin no hace otra copia. El aviso lleva su «Salir ya», separado de sus dos botones. El selector y el menú de
+      compartir son de Android: no son discretos ni lo llevan.
   - **Pantallas discretas y «Salir ya»** (`Discreet`, `Leavable`, `DiscreetScreen`): la lista de apps, la ficha, el
     informe, el asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una
     lista, la ficha de un archivo y el resultado de los elegidos o compartidos no dejan imagen en las apps recientes y

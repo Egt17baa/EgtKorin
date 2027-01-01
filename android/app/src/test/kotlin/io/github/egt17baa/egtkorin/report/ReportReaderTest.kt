@@ -327,7 +327,14 @@ class ReportReaderTest {
         apps.throwing[APP] = IllegalStateException(APP)
         read()
         val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-        assertTrue(log, "app read" in log)
+        // The words of the analysis, which reads the same and is no sign of a report.
+        val said =
+            ShadowLog
+                .getLogs()
+                .filter { it.tag == "EgtKorin" }
+                .map { it.msg }
+                .toSet()
+        assertEquals(setOf("app scan: package unreadable"), said)
         assertFalse(log, log.contains("report", ignoreCase = true) || APP in log)
     }
 

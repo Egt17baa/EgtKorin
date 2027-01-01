@@ -77,7 +77,7 @@ internal fun ReportScreen(
                 Body(stringResource(R.string.report_before))
                 Body(stringResource(R.string.report_photo))
                 notOpened?.let { Body(stringResource(it), modifier = said()) }
-                if (saving) Body(stringResource(R.string.apps_rescan_running), modifier = said())
+                if (saving) Body(stringResource(R.string.report_saving), modifier = said())
                 DetailButton(stringResource(R.string.report_save), enabled = !saving, onClick = actions.onSave)
             }
         }
@@ -100,7 +100,6 @@ private fun EndCard(
     onShare: () -> Unit,
 ) {
     GlassCard(level = GlassLevel.Medium) {
-        if (end.gone) Body(stringResource(R.string.apps_detail_missing), GlassLevel.Medium)
         Body(endText(end.saved), GlassLevel.Medium, said())
         if (end.saved is Saved.Done) DetailButton(stringResource(R.string.report_share), onClick = onShare)
     }
@@ -120,24 +119,35 @@ private fun endText(saved: Saved): String =
         is Saved.Failed -> {
             stringResource(if (saved.leftBehind) R.string.report_maybe_left else R.string.report_nothing_left)
         }
+
+        Saved.NotMade -> {
+            stringResource(R.string.report_not_made)
+        }
+
+        Saved.AppGone -> {
+            stringResource(R.string.report_app_gone)
+        }
     }
 
 /**
  * Before the share menu: whoever holds the phone may see what is sent from it. The button that does not share goes
  * first; the other one is no more prominent, ignores obscured touches and does nothing until the warning has been on
- * screen for [GO_ON_AFTER_MS].
+ * screen for [GO_ON_AFTER_MS]. Apart from both, the one that leaves EgtKorin, since this window covers that of the
+ * screen below.
  */
 @Composable
 private fun ShareWarning(
     onClose: () -> Unit,
     goOn: () -> Unit,
 ) {
+    val activity = LocalActivity.current
     var blocked by remember { mutableStateOf(false) }
     val answers = rememberShownFor(GO_ON_AFTER_MS)
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = {
             Column(verticalArrangement = Arrangement.spacedBy(BUTTON_GAP)) {
+                DialogButton(R.string.action_leave_now) { activity?.finishAndRemoveTask() }
                 if (blocked) ObscuredTouchNote(MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(Modifier.align(Alignment.End), Arrangement.spacedBy(BUTTON_GAP, Alignment.End)) {
                     DialogButton(R.string.report_share_no, onClick = onClose)
@@ -156,8 +166,7 @@ private fun ShareWarning(
 }
 
 /**
- * The screen over [saver]. A result is forgotten once the person has had it in front and leaves, but not when the phone
- * turns; one that nobody saw waits. Nothing that Android does not open is logged: the line would say what it was.
+ * The screen over [saver]. A result that the person has had in front is forgotten by [ForgetReport]. Nothing that Android does not open is logged: the line would say what it was.
  */
 @Composable
 internal fun ReportRoute(
@@ -178,7 +187,7 @@ internal fun ReportRoute(
             if (name != null && document != null) saver.save(name, document)
         }
     val end = state.ended[packageName]
-    ForgetSeen(saver, packageName, end)
+    Seen(saver, packageName, end)
     val fileName = R.string.report_file_name
     val actions =
         ReportActions(
@@ -189,33 +198,44 @@ internal fun ReportRoute(
                     picking = packageName
                     // ISO, in the digits that any phone reads.
                     val name = activity?.getString(fileName, LocalDate.now().toString()).orEmpty()
-                    notOpened = R.string.system_screen_not_found.takeUnless { opened { picker.launch(name) } }
+                    notOpened = R.string.report_picker_not_opened.takeUnless { opened { picker.launch(name) } }
                     if (notOpened != null) picking = null
                 }
             },
             onShare = { document ->
                 val shared = opened { activity?.startActivity(Intent.createChooser(shareIntent(document), null)) }
-                notOpened = R.string.system_screen_not_found.takeUnless { shared }
+                notOpened = R.string.report_share_not_opened.takeUnless { shared }
             },
         )
     DiscreetScreen { ReportScreen(state, packageName, notOpened, actions) }
 }
 
-/** Takes [end] away from [saver] when the screen goes, if the person had it in front. */
+/** Tells [saver] that the person has [end] in front. */
 @Composable
-private fun ForgetSeen(
+private fun Seen(
     saver: ReportSaver,
     packageName: String,
     end: ReportEnd?,
 ) {
-    val activity: Activity? = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var seen by remember { mutableStateOf<ReportEnd?>(null) }
     LaunchedEffect(lifecycle, end) {
-        if (end != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { seen = end }
+        if (end != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { saver.seen(packageName, end) }
     }
+}
+
+/**
+ * For as long as the screen of the report of [packageName] is open, in front or under another one: when it is closed,
+ * with the app or not, the result that the person saw is forgotten, but not when the phone turns. One that nobody saw
+ * waits.
+ */
+@Composable
+internal fun ForgetReport(
+    saver: ReportSaver,
+    packageName: String,
+) {
+    val activity = LocalActivity.current
     DisposableEffect(saver, packageName) {
-        onDispose { if (activity?.isChangingConfigurations != true) seen?.let { saver.forget(packageName, it) } }
+        onDispose { if (activity?.isChangingConfigurations != true) saver.forgetSeen(packageName) }
     }
 }
 

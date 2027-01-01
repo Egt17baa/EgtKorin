@@ -152,6 +152,8 @@ class ReportSaverTest {
                 },
                 resources = context::getResources,
                 clock = { now },
+                keep = { order += "keep $it" },
+                release = { order += "release $it" },
             ),
             this,
         )
@@ -191,9 +193,10 @@ class ReportSaverTest {
     @Test
     fun the_app_is_analysed_again_before_anything_is_read() {
         val text = report(hiddenRow())
-        assertEquals(listOf("scan [$WATCHED] true", "row", "read", "write"), order)
+        val steps = listOf("row", "scan [$WATCHED] true", "row", "read", "write")
+        assertEquals(listOf("keep $document") + steps + "release $document", order)
         assertTrue(text, text.startsWith("Datos técnicos leídos por EgtKorin 1.0"))
-        assertTrue(text, "Nivel en EgtKorin, según su análisis del " in text)
+        assertTrue(text, "Nivel en EgtKorin tras su análisis del " in text)
         assertEquals(document, written.single().first)
     }
 
@@ -202,7 +205,7 @@ class ReportSaverTest {
     fun an_analysis_of_before_gives_no_level() {
         stored = listedRow().copy(firstInstallTime = 1, scannedAtMs = now - 1)
         val earlier = report(null)
-        assertTrue(earlier, words(ReportLine.LEVEL_OTHER_VERSION) in earlier)
+        assertTrue(earlier, words(ReportLine.LEVEL_NOT_GIVEN) in earlier)
         assertTrue(earlier, words(ReportLine.EARLIER_MATCH) in earlier)
         assertFalse(earlier, "Spy source" in earlier)
         assertFalse(earlier, "Nivel en EgtKorin" in earlier)
@@ -210,8 +213,54 @@ class ReportSaverTest {
         for (none in listOf(hiddenRow().copy(firstInstallTime = 1, scannedAtMs = now - 1), null)) {
             stored = none
             val text = report(null)
-            assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+            assertTrue(text, words(ReportLine.LEVEL_NOT_GIVEN) in text)
             assertFalse(text, words(ReportLine.EARLIER_MATCH) in text)
+        }
+    }
+
+    /**
+     * The analysis made now failed, or the list went away: the match that its row keeps is of before, and is not given
+     * as of this one beside the fingerprint of a file that nobody compared.
+     */
+    @Test
+    fun a_match_kept_from_an_earlier_analysis_is_never_of_this_one() {
+        val kept =
+            mapOf(
+                "failed" to listedRow().copy(status = ScanStatus.FAILED, failure = ScanFailure.FILE_TOO_LARGE),
+                "with an earlier list" to listedRow().copy(stalkerwareListAtUnix = LIST_AT - 1),
+                "with a list of no date" to listedRow().copy(stalkerwareListAtUnix = null),
+                "known, with an earlier list" to malwareRow().copy(hashesListAtUnix = LIST_AT - 1),
+            )
+        for ((why, row) in kept) onlyTheEarlierMatch(why, report(row))
+        active = null
+        onlyTheEarlierMatch("with no list now", report(listedRow()))
+        onlyTheEarlierMatch("with no date nor list", report(listedRow().copy(stalkerwareListAtUnix = null)))
+    }
+
+    /** The row is written again by the analysis that the report asks for, and may lose what it said. */
+    @Test
+    fun a_match_that_the_new_analysis_lost_is_said() {
+        val failed = scanRow(WATCHED, AppVerdict.UNSCANNED, ScanStatus.FAILED, failure = ScanFailure.TIME_LIMIT)
+        for (before in listOf(malwareRow(), listedRow())) {
+            stored = before
+            onlyTheEarlierMatch("$before", report(failed))
+        }
+        stored = hiddenRow()
+        assertFalse("none before", words(ReportLine.EARLIER_MATCH) in report(failed))
+        // Updated again before it was read.
+        stored = malwareRow()
+        installed = reportData().copy(versionCode = Read.Value(13))
+        onlyTheEarlierMatch("updated", report(hiddenRow()))
+    }
+
+    private fun onlyTheEarlierMatch(
+        why: String,
+        text: String,
+    ) {
+        assertTrue("$why: $text", words(ReportLine.LEVEL_NOT_GIVEN) in text)
+        assertTrue("$why: $text", words(ReportLine.EARLIER_MATCH) in text)
+        for (never in listOf("Nivel en EgtKorin", words(ReportLine.REASONS), "Datos de la lista", "Spy source")) {
+            assertFalse("$why, $never: $text", never in text)
         }
     }
 
@@ -220,7 +269,7 @@ class ReportSaverTest {
     fun an_analysis_of_another_version_gives_no_level() {
         installed = reportData().copy(versionCode = Read.Value(13))
         val text = report(listedRow())
-        assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+        assertTrue(text, words(ReportLine.LEVEL_NOT_GIVEN) in text)
         assertTrue(text, words(ReportLine.EARLIER_MATCH) in text)
         assertFalse(text, "Nivel en EgtKorin" in text)
     }
@@ -232,7 +281,7 @@ class ReportSaverTest {
             scanning = ends
             stored = null
             val text = report(hiddenRow())
-            assertTrue(text, words(ReportLine.LEVEL_OTHER_VERSION) in text)
+            assertTrue(text, words(ReportLine.LEVEL_NOT_GIVEN) in text)
         }
         assertEquals("nothing logged", emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
     }
@@ -261,7 +310,7 @@ class ReportSaverTest {
         val failed = scanRow(WATCHED, AppVerdict.HIGH, ScanStatus.FAILED, failure = ScanFailure.TIME_LIMIT)
         val none = report(failed.copy(reasons = hiddenRow().reasons))
         assertFalse(none, words(ReportLine.REASONS) + ":" in none)
-        assertTrue(none, "No se pudo analizar: " in none)
+        assertTrue(none, words(ReportLine.LEVEL_NOT_GIVEN) in none)
         assertFalse(none, "Riesgo alto" in none)
     }
 
@@ -323,15 +372,13 @@ class ReportSaverTest {
         assertEquals("no match, no list", emptyList<String>(), lists(hiddenRow()))
 
         val unread = words(ReportLine.NOT_READ)
-        val unknown = words(ReportLine.LIST_DATE_UNKNOWN)
         active = generation(LIST_AT + 1)
-        assertEquals(listOf(listLine(unread, unread, day)), lists(listedRow()))
-        assertEquals(listOf(listLine(unread, unread, day)), lists(malwareRow()))
-        active = null
-        assertEquals(listOf(listLine(unread, unread, day)), lists(listedRow()))
-        assertEquals(listOf(listLine(unread, unread, unknown)), lists(listedRow().copy(stalkerwareListAtUnix = null)))
+        assertEquals("that of another", emptyList<String>(), lists(both))
         active = generation(LIST_AT, spyLicence = "")
         assertEquals(listOf(listLine("Spy source", unread, day)), lists(listedRow()))
+        File(lists.files.getValue(HASHES_KIND).parentFile, ListFileNames.MANIFEST).writeText("{")
+        active = lists
+        assertEquals("no manifest", listOf(listLine(unread, unread, day)), lists(malwareRow()))
     }
 
     @Test
@@ -355,9 +402,11 @@ class ReportSaverTest {
             advanceUntilIdle()
             val end = ReportEnd(Saved.Failed(leftBehind = true), document)
             assertEquals(ReportSaves(ended = mapOf(WATCHED to end)), saver.state.value)
-            saver.forget(WATCHED, ReportEnd(Saved.NotTouched, document))
+            saver.seen(WATCHED, ReportEnd(Saved.NotTouched, document))
+            saver.forgetSeen(WATCHED)
             assertEquals("another result", end, saver.state.value.ended[WATCHED])
-            saver.forget(WATCHED, end)
+            saver.seen(WATCHED, end)
+            saver.forgetSeen(WATCHED)
             assertEquals(ReportSaves(), saver.state.value)
         }
 
@@ -373,7 +422,7 @@ class ReportSaverTest {
             saver.save("com.example.other", other)
             advanceUntilIdle()
             assertEquals(listOf(document), written.map { it.first })
-            assertEquals(ReportEnd(Saved.NotTouched, other), saver.state.value.ended["com.example.other"])
+            assertEquals(ReportEnd(Saved.NotMade, other), saver.state.value.ended["com.example.other"])
             gate.complete(Saved.Done(SHA))
             advanceUntilIdle()
             assertEquals(ReportEnd(Saved.Done(SHA), document), saver.state.value.ended[WATCHED])
@@ -390,7 +439,7 @@ class ReportSaverTest {
             installed = null
             saver.save(WATCHED, document)
             advanceUntilIdle()
-            val gone = ReportEnd(Saved.NotTouched, document, gone = true)
+            val gone = ReportEnd(Saved.AppGone, document)
             assertEquals(ReportSaves(ended = mapOf(WATCHED to gone)), saver.state.value)
             assertEquals(emptyList<Any>(), written)
         }
@@ -408,8 +457,53 @@ class ReportSaverTest {
             val broken = ReportSaver(failing(), this)
             broken.save(WATCHED, document)
             advanceUntilIdle()
-            assertEquals(ReportEnd(Saved.NotTouched, document), broken.state.value.ended[WATCHED])
+            assertEquals(ReportEnd(Saved.NotMade, document), broken.state.value.ended[WATCHED])
             assertEquals(emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
+        }
+
+    /** The permission goes with the activity that chose the place, which may close before anything is written. */
+    @Test
+    fun the_document_is_kept_while_it_is_saved_and_let_go_whatever_happens() =
+        runTest {
+            val saver = saver()
+            val gate = CompletableDeferred<Saved>()
+            writing = { gate.await() }
+            saver.save(WATCHED, document)
+            assertEquals("before anything else, at once", listOf("keep $document"), order)
+            advanceUntilIdle()
+            saver.save("com.example.other", other)
+            assertEquals("not written yet", "write", order.last())
+            gate.complete(Saved.Done(SHA))
+            advanceUntilIdle()
+            assertEquals("release $document", order.last())
+
+            order.clear()
+            ReportSaver(failing(), this).save(WATCHED, document)
+            advanceUntilIdle()
+            assertEquals(listOf("keep $document", "release $document"), order)
+        }
+
+    /** «Salir ya» and the result: what the person saw is forgotten with the screen, and not what they did not. */
+    @Test
+    fun only_a_result_that_was_seen_is_forgotten() =
+        runTest {
+            val saver = saver()
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            val end = ReportEnd(Saved.Done(SHA), document)
+            saver.forgetSeen(WATCHED)
+            assertEquals(end, saver.state.value.ended[WATCHED])
+            saver.seen(WATCHED, end)
+            assertEquals(end, saver.state.value.ended[WATCHED])
+            saver.forgetSeen("com.example.other")
+            assertEquals(end, saver.state.value.ended[WATCHED])
+            saver.forgetSeen(WATCHED)
+            assertEquals(ReportSaves(), saver.state.value)
+            // Another one of the same app, which nobody saw.
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            saver.forgetSeen(WATCHED)
+            assertEquals(end, saver.state.value.ended[WATCHED])
         }
 
     private fun failing() =
@@ -421,6 +515,8 @@ class ReportSaverTest {
             write = { _, _ -> error("not written") },
             resources = context::getResources,
             clock = { now },
+            keep = { order += "keep $it" },
+            release = { order += "release $it" },
         )
 
     private companion object {

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where a report comes from and goes to. */
 @Suppress("LongParameterList") // One per thing that is read or written.
@@ -38,13 +39,15 @@ class ReportSources(
     val write: suspend (Uri, ByteArray) -> Saved,
     val resources: () -> Resources,
     val clock: () -> Long,
+    /** Asks Android to let the app write in the document after the activity that chose it is gone, until [release]. */
+    val keep: (Uri) -> Unit,
+    val release: (Uri) -> Unit,
 )
 
-/** How the save of a report in [document] ended. [gone]: the app was not installed any more, so nothing was written. */
+/** How the save of a report in [document] ended. */
 data class ReportEnd(
     val saved: Saved,
     val document: Uri,
-    val gone: Boolean = false,
 )
 
 /** The app whose report is being made or saved now ([saving]; null: none), and how the ones not seen yet ended. */
@@ -55,7 +58,7 @@ data class ReportSaves(
 
 /**
  * Makes the report of an app and saves it, one at a time. It outlives the screen that asks for it: what it began goes
- * on, and the result waits in [state], in memory only, until the screen has shown it ([forget]). Nothing else says that
+ * on, and the result waits in [state], in memory only, until it was [seen] and its screen is closed ([forgetSeen]). Nothing else says that
  * a report was made: it is not stored nor logged, not even what fails.
  *
  * One for the whole app, as its [ReportFile].
@@ -66,6 +69,9 @@ class ReportSaver(
 ) {
     private val current = MutableStateFlow(ReportSaves())
     val state: StateFlow<ReportSaves> = current.asStateFlow()
+
+    /** The results that somebody had in front. */
+    private val shown = ConcurrentHashMap<String, ReportEnd>()
 
     /**
      * Saves the report of [packageName] in [document], which the person has just chosen. While another one goes on it
@@ -80,28 +86,43 @@ class ReportSaver(
                 if (it.saving == null) {
                     ReportSaves(packageName, it.ended - packageName)
                 } else {
-                    it.copy(ended = it.ended + (packageName to ReportEnd(Saved.NotTouched, document)))
+                    it.copy(ended = it.ended + (packageName to ReportEnd(Saved.NotMade, document)))
                 }
             }
         if (before.saving != null) return
+        // Here and not later: the permission that the picker gave goes with the activity.
+        sources.keep(document)
         scope.launch {
-            val end = endOf(packageName, document)
+            val end =
+                try {
+                    endOf(packageName, document)
+                } finally {
+                    sources.release(document)
+                }
             current.update { ReportSaves(ended = it.ended + (packageName to end)) }
         }
     }
 
-    /** The screen has shown [end]: nothing of it stays. */
-    fun forget(
+    /** The person has had [end] in front. */
+    fun seen(
         packageName: String,
         end: ReportEnd,
-    ) = current.update { if (it.ended[packageName] == end) it.copy(ended = it.ended - packageName) else it }
+    ) {
+        shown[packageName] = end
+    }
+
+    /** The screen of the report of [packageName] is closed: of a result that was [seen] nothing stays. */
+    fun forgetSeen(packageName: String) {
+        val end = shown.remove(packageName) ?: return
+        current.update { if (it.ended[packageName] == end) it.copy(ended = it.ended - packageName) else it }
+    }
 
     private suspend fun endOf(
         packageName: String,
         document: Uri,
     ): ReportEnd {
         val made = contained(Made(text = null, gone = false)) { textOf(packageName) }
-        val text = made.text ?: return ReportEnd(Saved.NotTouched, document, made.gone)
+        val text = made.text ?: return ReportEnd(if (made.gone) Saved.AppGone else Saved.NotMade, document)
         // It may have begun to write: nobody knows what there is.
         val saved = contained(Saved.Failed(leftBehind = true)) { sources.write(document, text.toByteArray()) }
         return ReportEnd(saved, document)
@@ -115,10 +136,12 @@ class ReportSaver(
 
     /**
      * The app is analysed first: what is stored may be of before. An analysis that fails, that stores nothing, or that
-     * waits too long behind another one leaves the report without a level, and the report says so.
+     * waits too long behind another one leaves the report without a level, and the report says so. It may also take
+     * away a match that was stored, which is read before.
      */
     private suspend fun textOf(packageName: String): Made {
         val started = sources.clock()
+        val before = contained(null) { sources.row(packageName) }
         contained(null) { withTimeoutOrNull(SCAN_MS) { sources.scan(listOf(packageName), true) } }
         val row = contained(null) { sources.row(packageName) }
         val now = sources.clock()
@@ -126,7 +149,9 @@ class ReportSaver(
         val res = sources.resources()
         val lists = contained(null) { sources.lists() }
         val fresh = row != null && row.scannedAtMs in started..now
-        return Made(reportText(data.withAnalysis(row, fresh, lists, res, now), reportWords(res)), gone = false)
+        val earlier = matches(before) || matches(row)
+        val whole = data.withAnalysis(row.takeIf { fresh }, lists, res, now).copy(earlierMatch = earlier)
+        return Made(reportText(whole, reportWords(res)), gone = false)
     }
 
     /** [step], or [other] when it fails. What it cancels of itself is a failure too: a save always has an end. */
@@ -164,6 +189,7 @@ class ReportSaver(
             val permissions = AndroidGrantedPermissions(context.packageManager)
             val reader = ReportReader(apps, permissions, System::currentTimeMillis)
             val file = ReportFile(providers)
+            val documents = KeptDocuments(context.contentResolver)
             val sources =
                 ReportSources(
                     scan = scanner::scanPackages,
@@ -173,6 +199,8 @@ class ReportSaver(
                     write = file::save,
                     resources = context::getResources,
                     clock = System::currentTimeMillis,
+                    keep = documents::keep,
+                    release = documents::release,
                 )
             return ReportSaver(sources, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         }

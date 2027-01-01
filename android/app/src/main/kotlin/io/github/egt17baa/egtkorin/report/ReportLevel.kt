@@ -24,7 +24,6 @@ import io.github.egt17baa.egtkorin.lists.wholeness
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailState
 import io.github.egt17baa.egtkorin.ui.apps.AppRow
 import io.github.egt17baa.egtkorin.ui.apps.appRow
-import io.github.egt17baa.egtkorin.ui.apps.failureText
 import io.github.egt17baa.egtkorin.ui.apps.gravity
 import io.github.egt17baa.egtkorin.ui.apps.incomplete
 import io.github.egt17baa.egtkorin.ui.apps.listGapText
@@ -35,20 +34,38 @@ import io.github.egt17baa.egtkorin.ui.apps.spyListGapText
 import io.github.egt17baa.egtkorin.ui.apps.verdictTitle
 import io.github.egt17baa.egtkorin.ui.apps.watchText
 
+/** Whether the analysis [row] found the app in a list. */
+internal fun matches(row: AppScanResultEntity?): Boolean = row != null && (isListed(row) || row.verdict == AppVerdict.KNOWN_MALWARE)
+
 /**
- * [this] with what the stored analysis [row] says of the app, in the words of its page at [nowMs], with the lists
- * [installed] now. [fresh]: that analysis was made for this report. Without one nothing of it is given, only that it
- * found the app in a list, if it did. That it is of the very install that was read is asked by [reportText].
+ * Whether all that [row] says of the lists is of its own analysis, with the ones [installed]: one that fails, or that
+ * finds no list to compare with, keeps the match of an earlier one.
+ */
+private fun isOfNow(
+    row: AppScanResultEntity,
+    installed: ActiveLists?,
+): Boolean {
+    fun same(
+        matchedAt: Long?,
+        installedAt: Long?,
+    ) = matchedAt != null && matchedAt == installedAt
+    return row.status != ScanStatus.FAILED &&
+        (!isListed(row) || same(row.stalkerwareListAtUnix, stalkerwareList(installed).listAt)) &&
+        (row.verdict != AppVerdict.KNOWN_MALWARE || same(row.hashesListAtUnix, installed.hashesListAt()))
+}
+
+/**
+ * [this] with what the analysis [row], made for this report, says of the app, in the words of its page at [nowMs], with
+ * the lists [installed] now. Without one, or when part of it is of an earlier one ([isOfNow]), nothing of it is given.
+ * That it is of the very install that was read is asked by [reportText].
  */
 internal fun ReportData.withAnalysis(
     row: AppScanResultEntity?,
-    fresh: Boolean,
     installed: ActiveLists?,
     res: Resources,
     nowMs: Long,
 ): ReportData {
-    val lists = row?.let { listsWith(it, installed) }.orEmpty()
-    if (row == null || !fresh) return copy(lists = lists)
+    if (row == null || !isOfNow(row, installed)) return this
     val sheet =
         AppDetailState(
             packageName = row.packageName,
@@ -68,13 +85,13 @@ internal fun ReportData.withAnalysis(
             Read.Value(ReportAnalysis(row.versionCode, row.firstInstallTime, row.lastUpdateTime, row.scannedAtMs)),
         level = Read.Value(Level(res, sheet, row).lines()),
         reasons = Read.Value(reasonsOf(res, row)),
-        lists = lists,
+        lists = listsWith(row, installed),
     )
 }
 
 /**
- * Each source of the lists that [row] matches, the one of apps used to watch somebody first. Of a list that is not the
- * installed one only the date of the match is known: its source and licence are then not read, never those of another.
+ * Each source of the lists that [row] matches, the one of apps used to watch somebody first. When the manifest of a
+ * list cannot be read, neither its source nor its licence is.
  */
 private fun listsWith(
     row: AppScanResultEntity,
@@ -83,31 +100,22 @@ private fun listsWith(
     fun of(
         kind: String,
         matchedAt: Long?,
-        installedAt: Long?,
-    ): List<ReportList> {
-        val same = matchedAt != null && matchedAt == installedAt
-        val sources = if (same) licensedSources(installed, kind) else emptyList()
-        return sources
+    ): List<ReportList> =
+        licensedSources(installed, kind)
             .map { ReportList(it.name, it.licence, matchedAt) }
             .ifEmpty { listOf(ReportList(source = "", licence = null, listAtUnix = matchedAt)) }
-    }
     return buildList {
-        if (isListed(row)) {
-            addAll(of(STALKERWARE_KIND, row.stalkerwareListAtUnix, stalkerwareList(installed).listAt))
-        }
-        if (row.verdict == AppVerdict.KNOWN_MALWARE) {
-            addAll(of(HASHES_KIND, row.hashesListAtUnix, installed.hashesListAt()))
-        }
+        if (isListed(row)) addAll(of(STALKERWARE_KIND, row.stalkerwareListAtUnix))
+        if (row.verdict == AppVerdict.KNOWN_MALWARE) addAll(of(HASHES_KIND, row.hashesListAtUnix))
     }
 }
 
-/** The reasons that have a text; a failed analysis gives none. */
+/** The reasons that have a text. */
 private fun reasonsOf(
     res: Resources,
     row: AppScanResultEntity,
 ): List<String> =
     row.reasons
-        .filter { row.status != ScanStatus.FAILED }
         .mapNotNull { name -> RiskReason.entries.firstOrNull { it.name == name } }
         .mapNotNull { reasonText(it) }
         .map { res.getString(it) }
@@ -120,7 +128,6 @@ private class Level(
 ) {
     private val shown: AppRow = appRow(row, null)
     private val malware = row.verdict == AppVerdict.KNOWN_MALWARE
-    private val failed = row.status == ScanStatus.FAILED
 
     /** Empty: it was all read and compared, and it has none. */
     fun lines(): List<String> {
@@ -141,11 +148,6 @@ private class Level(
                         sheet.matchSources.forMatchAt(row.hashesListAtUnix),
                     )
                 listOf(res.getString(R.string.apps_verdict_known_malware), match)
-            }
-
-            failed -> {
-                val why = row.failure?.let { failureText(it) } ?: R.string.apps_failure_unknown
-                listOf(res.getString(R.string.apps_verdict_failed, res.getString(why)))
             }
 
             shown.level != null && !riskBesideLevel(shown) -> {

@@ -22,6 +22,9 @@ fun interface GrantedPermissions {
     fun of(packageName: String): Granted?
 }
 
+/** What the analysis of an app logs of one that it cannot read: a line of another kind would say who was reading. */
+internal const val UNREADABLE = "app scan: package unreadable"
+
 /** [GrantedPermissions] over `PackageManager`. */
 class AndroidGrantedPermissions(
     private val pm: PackageManager,
@@ -30,8 +33,8 @@ class AndroidGrantedPermissions(
         try {
             val flag = PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
             grantedIn(pm.getPackageInfo(packageName, flag))
-        } catch (_: Exception) {
-            safeLog("app read: permissions unreadable")
+        } catch (e: Exception) {
+            safeLog(UNREADABLE, e)
             null
         }
 
@@ -52,8 +55,8 @@ class AndroidGrantedPermissions(
     private fun isDangerous(permission: String): Boolean? =
         try {
             pm.getPermissionInfo(permission, 0).protection == PermissionInfo.PROTECTION_DANGEROUS
-        } catch (_: Exception) {
-            safeLog("app read: a permission unreadable")
+        } catch (e: Exception) {
+            safeLog(UNREADABLE, e)
             null
         }
 }

@@ -79,7 +79,7 @@ class GrantedPermissionsTest {
         ShadowLog.clear()
         assertNull("not installed", permissions.of("com.example.absent"))
         val log = ShadowLog.getLogs().joinToString { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-        assertTrue(log, "app read" in log)
+        assertTrue(log, "app scan: package unreadable" in log)
         assertFalse(log, log.contains("report", ignoreCase = true) || "com.example" in log)
         // It names one and does not say whether it is granted.
         val odd = PackageInfo().apply { packageName = APP }

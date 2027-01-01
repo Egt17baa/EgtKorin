@@ -48,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
@@ -79,11 +80,16 @@ class ReportScreenTest {
                 },
                 resources = { rule.activity.resources },
                 clock = { 1L },
+                keep = {},
+                release = {},
             ),
             CoroutineScope(Dispatchers.Unconfined),
         )
     private var gone = false
     private var shown by mutableStateOf(true)
+
+    /** The screen is among those that «Atrás» leads to, in front or not. */
+    private var open by mutableStateOf(true)
     private val calls = mutableListOf<String>()
 
     /** What the picker was asked for, and the code to answer it with. */
@@ -149,6 +155,7 @@ class ReportScreenTest {
                     LocalLifecycleOwner provides owner,
                 ) {
                     AuroraTheme {
+                        if (open) ForgetReport(saver, PKG)
                         if (shown) ReportRoute(saver, PKG, { calls += "back" }, { calls += "still visible" })
                     }
                 }
@@ -188,7 +195,7 @@ class ReportScreenTest {
     private fun nextLaunched(): Intent? = shadowOf(rule.activity).nextStartedActivity
 
     @Test
-    fun before_saving_shows_counsels_text_and_the_photo_option() {
+    fun before_saving_shows_what_the_file_is_and_the_photo_option() {
         show()
         val before = texts()
         for (text in listOf(string(R.string.report_before), string(R.string.report_photo), "Paquete: $PKG")) {
@@ -249,6 +256,7 @@ class ReportScreenTest {
         val cases =
             mapOf(
                 Saved.NotTouched to R.string.report_not_touched,
+                Saved.NotMade to R.string.report_not_made,
                 Saved.Failed(leftBehind = true) to R.string.report_maybe_left,
                 Saved.Failed(leftBehind = false) to R.string.report_nothing_left,
             )
@@ -271,8 +279,10 @@ class ReportScreenTest {
         button(R.string.report_save).performClick()
         pick(document)
         val said = texts()
-        assertTrue("$said", string(R.string.report_not_touched) in said)
-        assertTrue("$said", string(R.string.apps_detail_missing) in said)
+        assertEquals("$said", 1, said.count { it == string(R.string.report_app_gone) })
+        for (never in listOf(R.string.report_not_touched, R.string.apps_detail_missing)) {
+            assertFalse("$said", string(never) in said)
+        }
         assertEquals(0, writes)
     }
 
@@ -282,10 +292,22 @@ class ReportScreenTest {
         button(R.string.report_save).performClick()
         pick(document)
         button(R.string.report_save).assertIsNotEnabled()
-        rule.assertSaid(1, string(R.string.apps_rescan_running))
+        rule.assertSaid(1, string(R.string.report_saving))
         end(Saved.Done("ab"))
         button(R.string.report_save).assertIsEnabled()
-        rule.assertSaid(0, string(R.string.apps_rescan_running))
+        rule.assertSaid(0, string(R.string.report_saving))
+    }
+
+    /** The fingerprint has to be written down: another screen over this one does not take it away. */
+    @Test
+    fun a_result_is_still_there_after_another_screen_over_it() {
+        saved(Saved.Done("ab"))
+        shown = false
+        rule.waitForIdle()
+        shown = true
+        rule.waitForIdle()
+        rule.assertSaid(1, string(R.string.report_saved, "ab"))
+        button(R.string.report_share).assertExists()
     }
 
     /** It ended while the person was in another screen: it is said on coming back, and once. */
@@ -300,8 +322,10 @@ class ReportScreenTest {
         rule.waitForIdle()
         rule.assertSaid(1, string(R.string.report_saved, "ab"))
         shown = false
+        open = false
         rule.waitForIdle()
         assertEquals(ReportSaves(), saver.state.value)
+        open = true
         shown = true
         rule.waitForIdle()
         rule.assertSaid(0, string(R.string.report_saved, "ab"))
@@ -322,6 +346,7 @@ class ReportScreenTest {
         rule.runOnIdle { owner.registry.currentState = state }
         end(Saved.Failed(leftBehind = true))
         shown = false
+        open = false
         rule.waitForIdle()
         assertEquals(1, saver.state.value.ended.size)
     }
@@ -331,11 +356,11 @@ class ReportScreenTest {
         noPicker = true
         show()
         button(R.string.report_save).performClick()
-        rule.assertSaid(1, string(R.string.system_screen_not_found))
+        rule.assertSaid(1, string(R.string.report_picker_not_opened))
         assertEquals(0, writes)
         noPicker = false
         button(R.string.report_save).performClick()
-        rule.assertSaid(0, string(R.string.system_screen_not_found))
+        rule.assertSaid(0, string(R.string.report_picker_not_opened))
         assertEquals("nothing logged", emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
     }
 
@@ -352,11 +377,35 @@ class ReportScreenTest {
         val window = inDialog(R.string.report_share_no).fetchSemanticsNode().root as ViewRootForTest
         assertTrue("kept for accessibility tools", window.view.isAccessibilityDataSensitive)
 
+        // Apart from the two, and with no wait.
+        val leave = inDialog(R.string.action_leave_now).fetchSemanticsNode().boundsInRoot
+        assertTrue("$leave, $no, $anyway", leave.bottom <= minOf(no.top, anyway.top))
+
         inDialog(R.string.report_share_anyway).performClick()
         assertNull("the second tap of a double one", nextLaunched())
         inDialog(R.string.report_share_no).performClick()
         assertEquals(0, dialogs())
         assertNull(nextLaunched())
+    }
+
+    @Test
+    fun the_app_can_be_left_from_the_warning_and_nothing_is_shared() {
+        saved(Saved.Done("ab"))
+        button(R.string.report_share).performClick()
+        inDialog(R.string.action_leave_now).performClick()
+        assertTrue(rule.activity.isFinishing)
+        assertNull(nextLaunched())
+    }
+
+    @Test
+    fun a_share_menu_that_does_not_open_is_said() {
+        saved(Saved.Done("ab"))
+        button(R.string.report_share).performClick()
+        rule.mainClock.advanceTimeBy(700)
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true)
+        inDialog(R.string.report_share_anyway).performClick()
+        rule.assertSaid(1, string(R.string.report_share_not_opened))
+        rule.assertSaid(1, string(R.string.report_saved, "ab"))
     }
 
     /** What is shared is the document that was saved: no copy of it, and no other word. */

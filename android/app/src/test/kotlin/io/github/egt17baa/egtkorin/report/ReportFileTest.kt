@@ -567,7 +567,7 @@ class ReportFileTest {
             }
             assertEquals(step, step == "size", save() is Saved.Done)
             val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-            assertTrue("$step: the failure is logged", "provider call: no answer of use" in log)
+            assertTrue("$step: the failure is logged", "save as: document not looked at" in log)
             assertFalse(log, NAME in log || "content://" in log || "Made Up" in log)
             assertFalse(log, log.contains("report", ignoreCase = true))
         }

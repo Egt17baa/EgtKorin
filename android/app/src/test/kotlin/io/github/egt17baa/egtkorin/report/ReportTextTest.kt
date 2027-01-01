@@ -60,10 +60,12 @@ class ReportTextTest {
     @Test
     fun golden_report_es() {
         val head =
-            "Datos técnicos leídos por EgtKorin 9.8.7 el 2025-12-27 02:46:40 +01:00 (según el reloj del móvil). El " +
-                "nivel, sus motivos y la lista son de un análisis de EgtKorin, que lleva su propia fecha. Este " +
-                "archivo no dice quién puso la app en el móvil ni afirma que alguien haya vigilado a nadie. No es un " +
-                "informe pericial. Lo que no se pudo leer se indica."
+            "Datos técnicos leídos por EgtKorin 9.8.7 el 2025-12-27 02:46:40 +01:00 (según el reloj del móvil). " +
+                "El nivel, sus motivos y la lista, si se indican, son los que EgtKorin tenía guardados tras su último " +
+                "análisis, que lleva su propia fecha. Si en ese análisis Android no dejó leer algo, el nivel y los " +
+                "motivos pueden venir, en todo o en parte, de uno anterior. Los demás datos de la app se han leído al " +
+                "hacer este archivo. Este archivo no dice quién puso la app en el móvil ni afirma que alguien haya " +
+                "vigilado a nadie. No es un informe pericial. Lo que no se pudo leer se indica."
         val quotes =
             "Lo que va entre «» no lo escribe EgtKorin: lo eligió quien hizo la app o lo da Android, y puede no ser " +
                 "cierto. Si era muy largo, está cortado y acaba en puntos suspensivos; si llevaba comillas de ese " +
@@ -105,10 +107,10 @@ class ReportTextTest {
             $accesses
             Acceso especial activado (según Android): $active
             La app declara una función de VPN. Este informe no dice si está en marcha.
-            Nivel en EgtKorin, según su análisis del 2025-12-25 23:00:00 +01:00: Level line one.
-            Nivel en EgtKorin, según su análisis del 2025-12-25 23:00:00 +01:00: Level line two.
-            Motivo (del mismo análisis): Reason one
-            Motivo (del mismo análisis): Reason two
+            Nivel en EgtKorin tras su análisis del 2025-12-25 23:00:00 +01:00: Level line one.
+            Nivel en EgtKorin tras su análisis del 2025-12-25 23:00:00 +01:00: Level line two.
+            Motivo (de ese análisis o de uno anterior): Reason one
+            Motivo (de ese análisis o de uno anterior): Reason two
             $list
             Modelo del móvil y versión de Android: Model X, Android 15
 
@@ -122,9 +124,12 @@ class ReportTextTest {
     fun golden_report_en() {
         val head =
             "Technical data read by EgtKorin 9.8.7 on 2025-12-27 02:46:40 +01:00 (according to the clock of the " +
-                "phone). The level, its reasons and the list come from an EgtKorin analysis, which has its own date. " +
-                "This file does not say who put the app on the phone, and it does not state that anyone has watched " +
-                "anyone. It is not an expert report. What could not be read is marked."
+                "phone). The level, its reasons and the list, if given, are those EgtKorin had stored after its last " +
+                "analysis, which has its own date. If Android did not let it read something in that analysis, the " +
+                "level and the reasons may come, in whole or in part, from an earlier one. The other data about the " +
+                "app was read when this file was made. This file does not say who put the app on the phone, and it " +
+                "does not state that anyone has watched anyone. It is not an expert report. What could not be read is " +
+                "marked."
         val quotes =
             "What is between «» was not written by EgtKorin: whoever made the app chose it, or Android gives it, and " +
                 "it may not be true. If it was very long, it has been cut and ends in an ellipsis; if it had " +
@@ -166,10 +171,10 @@ class ReportTextTest {
             $accesses
             Special access switched on (according to Android): $active
             The app declares a VPN function. This report does not say whether it is running.
-            Level in EgtKorin, from its analysis of 2025-12-25 23:00:00 +01:00: Level line one.
-            Level in EgtKorin, from its analysis of 2025-12-25 23:00:00 +01:00: Level line two.
-            Reason (from the same analysis): Reason one
-            Reason (from the same analysis): Reason two
+            Level in EgtKorin after its analysis of 2025-12-25 23:00:00 +01:00: Level line one.
+            Level in EgtKorin after its analysis of 2025-12-25 23:00:00 +01:00: Level line two.
+            Reason (from that analysis or an earlier one): Reason one
+            Reason (from that analysis or an earlier one): Reason two
             $list
             Phone model and Android version: Model X, Android 15
 
@@ -180,7 +185,7 @@ class ReportTextTest {
     }
 
     @Test
-    fun the_first_two_lines_are_counsels_whatever_the_rest_is() {
+    fun the_first_two_lines_are_the_fixed_ones_whatever_the_rest_is() {
         val first = lines(data.copy(label = Read.Failed))
         assertTrue(first[0], first[0].startsWith("Datos técnicos leídos por EgtKorin 9.8.7 el 2025-12-27 02:46:40 +01"))
         assertTrue(first[1], first[1].startsWith("Lo que va entre «» no lo escribe EgtKorin"))
@@ -191,7 +196,7 @@ class ReportTextTest {
     @Test
     fun what_was_not_read_says_so() {
         val whole = lines(data)
-        val level = "Nivel en EgtKorin, según su análisis del 2025-12-25 23:00:00 +01:00"
+        val level = "Nivel en EgtKorin tras su análisis del 2025-12-25 23:00:00 +01:00"
         val cases =
             mapOf(
                 NAME to data.copy(label = Read.Failed),
@@ -404,11 +409,11 @@ class ReportTextTest {
         val rest = lines(data).filterNot { line -> dropped.any(line::startsWith) }
         for ((why, other) in others) {
             val without = lines(data.copy(analysedAt = other, lists = emptyList()))
-            assertEquals(why, listOf(OTHER_VERSION), without - rest.toSet())
-            assertEquals(why, rest, without - OTHER_VERSION)
-            // That one found it in a list: this is not left unsaid.
-            val match = "El análisis anterior sí encontró una coincidencia con una lista."
-            assertEquals(why, listOf(OTHER_VERSION, match), lines(data.copy(analysedAt = other)) - rest.toSet())
+            assertEquals(why, listOf(NOT_GIVEN), without - rest.toSet())
+            assertEquals(why, rest, without - NOT_GIVEN)
+            // One found it in a list: this is not left unsaid.
+            val found = lines(data.copy(analysedAt = other, earlierMatch = true))
+            assertEquals(why, listOf(NOT_GIVEN, MATCH), found - rest.toSet())
         }
     }
 
@@ -423,10 +428,25 @@ class ReportTextTest {
         assertFalse(sameVersion(analysis, data.copy(lastUpdate = Read.Failed)))
     }
 
+    /** What is given is of its own analysis: an earlier match would be taken for one of it. */
+    @Test
+    fun an_earlier_match_is_not_said_beside_a_level() = assertEquals(lines(data), lines(data.copy(earlierMatch = true)))
+
+    /** A reason may be kept from before, and what is left out may be so for many causes. */
+    @Test
+    fun nothing_promises_the_same_analysis_nor_says_why_it_is_missing() {
+        for (words in listOf(ReportWordsForTests.ES, ReportWordsForTests.EN)) {
+            val all = text(data, words) + text(data.copy(analysedAt = Read.Failed, earlierMatch = true), words)
+            for (never in listOf("del mismo análisis", "from the same analysis", "no corresponde", "does not match")) {
+                assertFalse(never, never in all)
+            }
+        }
+    }
+
     @Test
     fun an_app_without_level_guarantees_nothing() {
         val lines = lines(data.copy(level = Read.Value(emptyList()), reasons = Read.Value(emptyList())))
-        val level = "Nivel en EgtKorin, según su análisis del 2025-12-25 23:00:00 +01:00"
+        val level = "Nivel en EgtKorin tras su análisis del 2025-12-25 23:00:00 +01:00"
         assertTrue("$level: ninguno; eso no garantiza nada sobre la app" in lines)
         assertFalse(lines.any { it.startsWith(REASON) })
     }
@@ -556,14 +576,19 @@ class ReportTextTest {
         const val INSTALLER = "Tienda o app que la instaló (según Android)"
         const val GRANTED = "Permiso concedido (según Android)"
         const val ACTIVE = "Acceso especial activado (según Android)"
-        const val REASON = "Motivo (del mismo análisis)"
+        const val REASON = "Motivo (de ese análisis o de uno anterior)"
         const val NOT_READ = "EgtKorin no lo ha podido leer"
         const val NONE = "Android no indica ninguno"
         const val CHANGED = "(EgtKorin ha quitado caracteres que no se ven o que deforman el texto)"
         const val NO_CLASS =
             "(EgtKorin no ha podido saber de qué clase es; se indica por si Android lo clasifica como “dangerous”)"
-        const val OTHER_VERSION =
-            "Nivel, motivos y listas: no se indican. El último análisis guardado no corresponde a la app tal como " +
-                "está instalada ahora, o no se sabe de qué fecha es."
+        const val MATCH =
+            "Un análisis anterior sí encontró una coincidencia con una lista. Puede ser de otra versión o de otra " +
+                "instalación de la app."
+        const val NOT_GIVEN =
+            "Nivel, motivos y listas: no se indican. EgtKorin no ha podido confirmar un análisis hecho para este " +
+                "informe y que sea de la app tal como está instalada ahora. Puede pasar, por ejemplo, si el antivirus " +
+                "de apps está desactivado, si el análisis no terminó a tiempo o si la app cambió mientras tanto. Que " +
+                "no se indiquen no dice nada, ni bueno ni malo, sobre la app."
     }
 }

@@ -95,6 +95,8 @@ data class ReportData(
     val reasons: Read<List<String>>,
     /** Each source whose list has it; empty: none has. */
     val lists: List<ReportList>,
+    /** An analysis that is not [analysedAt] found it in a list. */
+    val earlierMatch: Boolean = false,
     val phoneModel: String,
     val androidVersion: String,
     val appVersion: String,
@@ -164,10 +166,10 @@ enum class ReportLine {
     VPN_NOT_READ,
     LEVEL,
 
-    /** The sentence in the place of level, reasons and lists when their analysis is not of this install. */
-    LEVEL_OTHER_VERSION,
+    /** The sentence in the place of level, reasons and lists without an analysis of now and of this install. */
+    LEVEL_NOT_GIVEN,
 
-    /** After it, when that analysis did find the app in a list: that is never left unsaid. */
+    /** After it, when an earlier analysis did find the app in a list: that is never left unsaid. */
     EARLIER_MATCH,
     REASONS,
     LIST,
@@ -289,8 +291,8 @@ private class Report(
         val analysis = (data.analysedAt as? Read.Value)?.value?.takeIf { sameVersion(it, data) }
         val date = analysis?.let { date(it.atMs) }
         if (date == null) {
-            sentence(ReportLine.LEVEL_OTHER_VERSION)
-            if (data.lists.isNotEmpty()) sentence(ReportLine.EARLIER_MATCH)
+            sentence(ReportLine.LEVEL_NOT_GIVEN)
+            if (data.earlierMatch) sentence(ReportLine.EARLIER_MATCH)
             return
         }
         val label = filled(ReportLine.LEVEL, date)

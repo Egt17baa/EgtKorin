@@ -35,7 +35,7 @@ private fun textOf(line: ReportLine): Int =
         ReportLine.NO_VPN -> R.string.report_no_vpn
         ReportLine.VPN_NOT_READ -> R.string.report_vpn_not_read
         ReportLine.LEVEL -> R.string.report_level
-        ReportLine.LEVEL_OTHER_VERSION -> R.string.report_level_other_version
+        ReportLine.LEVEL_NOT_GIVEN -> R.string.report_level_not_given
         ReportLine.EARLIER_MATCH -> R.string.report_earlier_match
         ReportLine.REASONS -> R.string.report_reasons
         ReportLine.LIST -> R.string.report_list

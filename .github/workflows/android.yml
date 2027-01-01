@@ -1472,6 +1472,7 @@ jobs:
           # they go: it is the report of one of them.
           e2e_run "report of an app" "$report_test"
           require_passed ReportEndToEndTest report_is_saved_in_downloads_whole_and_with_its_fingerprint \
+            leaving_the_app_while_it_saves_leaves_the_report_whole \
             picker_left_without_choosing_leaves_nothing recents_image_shows_nothing_of_the_report
           for app in io.github.egt17baa.e2ewatch io.github.egt17baa.e2ewatch.other; do
             adb uninstall "$app" || fail_check "uninstall of $app"

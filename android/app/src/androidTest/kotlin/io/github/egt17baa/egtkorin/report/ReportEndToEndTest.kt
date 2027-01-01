@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.report
 
+import android.content.pm.PackageManager.PackageInfoFlags
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
@@ -14,7 +16,10 @@ import io.github.egt17baa.egtkorin.check.ForeignApp
 import io.github.egt17baa.egtkorin.check.RecentsThumbnail
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -109,9 +114,47 @@ class ReportEndToEndTest {
             assertEquals("the fingerprint of the file", first + sha + rest, said)
             val lines = String(bytes).lines()
             assertTrue("the app: $lines", lines.any { "«$APP»" in it })
+            val level = ui.string(R.string.report_level).substringBefore(PLACE)
+            assertTrue("a level, of an analysis made for it: $lines", lines.any { it.startsWith(level) })
+            assertTrue("$lines", ui.string(R.string.report_level_not_given) !in lines)
             assertEquals("its last line", listOf(ui.string(R.string.report_share_warning), ""), lines.takeLast(2))
         }
         passed("${report.length()} bytes, whole, with its fingerprint on the screen${ui.note()}")
+    }
+
+    /**
+     * «Salir ya» while the report waits for the analysis of other apps: the activity that chose the place is gone
+     * before anything is written, and the file is saved whole all the same.
+     */
+    @Test
+    fun leaving_the_app_while_it_saves_leaves_the_report_whole() {
+        val names = context.packageManager.getInstalledPackages(PackageInfoFlags.of(0)).map { it.packageName }
+        val others = CoroutineScope(Dispatchers.IO).launch { graph.appScanner.scanPackages(names, force = true) }
+        try {
+            ui.flow("leave while it saves") {
+                report.delete()
+                openReport()
+                openPicker()
+                ui.click("the picker's own button") { it.id == PICKER_SAVE }
+                ui.find("the report going on") { it.text == ui.string(R.string.report_saving) }
+                ui.click(R.string.action_leave_now)
+                E2e.waitUntil("the app closed", CheckUi.STEP_MS) { screens.front()?.packageName != context.packageName }
+                SystemClock.sleep(CLOSED_MS)
+                assertEquals("still not written", APP, graph.reports.state.value.saving)
+                assertEquals("still empty", 0L, report.length())
+            }
+        } finally {
+            others.cancel()
+        }
+        E2e.waitUntil("the end of the save", SAVED_MS) { graph.reports.state.value.saving == null }
+        val end =
+            graph.reports.state.value.ended[APP]
+                ?.saved
+        val sha = MessageDigest.getInstance("SHA-256").digest(report.readBytes()).toHexString()
+        assertEquals("saved whole", Saved.Done(sha), end)
+        assertTrue("its last line", report.readText().trimEnd().endsWith(ui.string(R.string.report_share_warning)))
+        assertEquals("no permission is left", 0, context.contentResolver.persistedUriPermissions.size)
+        passed("${report.length()} bytes after the app was left${ui.note()}")
     }
 
     @Test
@@ -160,6 +203,9 @@ class ReportEndToEndTest {
         const val PICKER_SAVE = "android:id/button1"
         const val PLACE = "%1\$s"
         const val PICKER_MS = 30_000L
+
+        /** For Android to end the activity after it is no longer in front. */
+        const val CLOSED_MS = 3_000L
 
         /** The analysis that goes before it included. */
         const val SAVED_MS = 180_000L

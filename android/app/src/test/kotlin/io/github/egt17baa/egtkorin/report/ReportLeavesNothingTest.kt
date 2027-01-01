@@ -3,8 +3,11 @@
 package io.github.egt17baa.egtkorin.report
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
@@ -35,6 +39,9 @@ class ReportLeavesNothingTest {
     val tmp = TemporaryFolder()
 
     private val app get() = RuntimeEnvironment.getApplication() as EgtKorinApplication
+
+    /** The app whose report is saved. */
+    private var name = ""
 
     /** Every row of every table. */
     private fun rows(): Map<String, List<String>> {
@@ -58,6 +65,44 @@ class ReportLeavesNothingTest {
 
     @Test
     fun nothing_records_that_a_report_was_made() {
+        name = app.packageName
+        val changed = changedBySaving()
+        assertEquals("the database", emptySet<String>(), changed.keys)
+    }
+
+    /** With the analysis of apps on, its row is written again, as by «Volver a analizar», and nothing else is. */
+    @Test
+    fun with_the_analysis_on_only_its_row_is_written_again() {
+        val apk = tmp.newFile("base.apk").apply { writeText("made up") }
+        val info = PackageInfo().apply { packageName = OTHER_APP }
+        info.applicationInfo =
+            ApplicationInfo().apply {
+                packageName = OTHER_APP
+                sourceDir = apk.path
+            }
+        shadowOf(app.packageManager).installPackage(info)
+        name = OTHER_APP
+
+        fun analyse() = runBlocking { app.graph.appScanner.scanPackages(listOf(OTHER_APP), force = true) }
+        runBlocking { app.graph.settings.update { it.copy(appScanEnabled = true) } }
+        analyse()
+        val again = changes { analyse() }
+        val saved = changedBySaving()
+        assertEquals("its row, by an analysis", mapOf("app_scan_results" to 1), again.mapValues { it.value.size })
+        assertEquals("the same by a report", mapOf("app_scan_results" to 1), saved.mapValues { it.value.size })
+    }
+
+    /** What [step] changes of the database: of each table, the rows that were not there. */
+    private fun changes(step: () -> Unit): Map<String, List<String>> {
+        val before = rows()
+        step()
+        return rows().mapValues { (table, now) -> now - before[table].orEmpty().toSet() }.filterValues { it.isNotEmpty() }
+    }
+
+    private fun changedBySaving(): Map<String, List<String>> = changes(::saves)
+
+    /** Saves a report, and nothing but the database may have changed. */
+    private fun saves() {
         val document = tmp.newFile()
         Documents.file = document
         Robolectric.buildContentProvider(Documents::class.java).create(AUTHORITY)
@@ -66,25 +111,23 @@ class ReportLeavesNothingTest {
                 app.graph.settings.settings
                     .first()
             }
-        val before = rows()
         val files = files(app)
         ShadowLog.clear()
 
         val uri = Uri.parse("content://$AUTHORITY/1")
-        app.graph.reports.save(app.packageName, uri)
+        app.graph.reports.save(name, uri)
         val end =
             runBlocking {
                 withTimeout(WAIT_MS) {
                     app.graph.reports.state
                         .first { it.saving == null }
-                }.ended.getValue(app.packageName)
+                }.ended.getValue(name)
             }
         assertTrue("$end", end.saved is Saved.Done)
         val text = document.readText()
-        assertTrue(text, "«${app.packageName}»" in text)
+        assertTrue(text, "«$name»" in text)
         assertTrue(text, text.startsWith("Datos técnicos leídos por EgtKorin "))
 
-        assertEquals("the database", before, rows())
         assertEquals(
             "the settings",
             settings,
@@ -95,9 +138,42 @@ class ReportLeavesNothingTest {
         )
         assertEquals("the files of the app", files, files(app))
         val logged = ShadowLog.getLogs().filter { it.tag == "EgtKorin" }
-        val telling = listOf("report", "$uri", app.packageName)
+        assertTrue("the permission goes with the activity", Documents.kept)
+        assertEquals("none is left", emptyList<Any>(), app.contentResolver.persistedUriPermissions)
+        val telling = listOf("report", "$uri", name)
         val told = logged.filter { line -> telling.any { it in line.msg.lowercase() } }
         assertEquals("the log", emptyList<Any>(), told)
+    }
+
+    /** A process that died while it saved: what Android keeps of it goes at the next start, before any screen. */
+    @Test
+    fun a_permission_left_by_a_dead_process_goes_at_the_start() {
+        val documents = KeptDocuments(app.contentResolver)
+        documents.keep(Uri.parse("content://$AUTHORITY/1"))
+        documents.keep(Uri.parse("content://$AUTHORITY/2"))
+        assertEquals(2, app.contentResolver.persistedUriPermissions.size)
+        app.onCreate()
+        assertEquals(emptyList<Any>(), app.contentResolver.persistedUriPermissions)
+    }
+
+    /** Some providers give none that lasts: the save goes on with the one it has. */
+    @Test
+    fun a_provider_that_keeps_no_permission_stops_nothing() {
+        val none =
+            object : ContentResolver(app) {
+                override fun takePersistableUriPermission(
+                    uri: Uri,
+                    modeFlags: Int,
+                ) = throw SecurityException()
+
+                override fun releasePersistableUriPermission(
+                    uri: Uri,
+                    modeFlags: Int,
+                ) = throw SecurityException()
+            }
+        ShadowLog.clear()
+        KeptDocuments(none).apply { keep(Uri.EMPTY) }.release(Uri.EMPTY)
+        assertEquals(emptyList<Any>(), ShadowLog.getLogs().filter { it.tag == "EgtKorin" })
     }
 
     /** A provider of documents with one, [file]. */
@@ -115,7 +191,14 @@ class ReportLeavesNothingTest {
         override fun openFile(
             uri: Uri,
             mode: String,
-        ): ParcelFileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        ): ParcelFileDescriptor {
+            kept =
+                RuntimeEnvironment
+                    .getApplication()
+                    .contentResolver.persistedUriPermissions
+                    .any { it.uri == uri }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+        }
 
         override fun getType(uri: Uri) = "text/plain"
 
@@ -139,11 +222,15 @@ class ReportLeavesNothingTest {
 
         companion object {
             lateinit var file: File
+
+            /** The app had a permission over it that lasts when it was last opened. */
+            var kept = false
         }
     }
 
     private companion object {
         const val AUTHORITY = "io.example.documents"
+        const val OTHER_APP = "com.example.madeup"
         const val WAIT_MS = 60_000L
     }
 }

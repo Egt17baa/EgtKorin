@@ -40,6 +40,12 @@ sealed interface Saved {
     data class Failed(
         val leftBehind: Boolean,
     ) : Saved
+
+    /** There was no report to save, or another one was going on: the document was not looked at. */
+    data object NotMade : Saved
+
+    /** The same, because the app is not installed any more. */
+    data object AppGone : Saved
 }
 
 /**
@@ -160,8 +166,8 @@ class ReportFile(
         val size =
             try {
                 sizeOf(uri, signal)
-            } catch (_: Exception) {
-                safeLog(NO_ANSWER)
+            } catch (e: Exception) {
+                safeLog(NO_ANSWER, e)
                 null
             }
         return (size == null || size <= 0) && beginning(uri, 1, signal).isEmpty()
@@ -248,16 +254,16 @@ class ReportFile(
     private suspend fun <T> asked(work: (CancellationSignal) -> T?): T? =
         try {
             calls.call(budgetMs, work = work)
-        } catch (_: Exception) {
-            safeLog(NO_ANSWER)
+        } catch (e: Exception) {
+            safeLog(NO_ANSWER, e)
             null
         }
 
     private companion object {
         const val CALL_THREADS = 2
 
-        /** Words that would do for any other call to a provider. */
-        const val NO_ANSWER = "provider call: no answer of use"
+        /** What is logged of a document that a file is copied to: a line of another kind would say what was saved. */
+        const val NO_ANSWER = "save as: document not looked at"
         const val LEFT_MAX = 16
         const val CALL_BUDGET_MS = 30_000L
     }

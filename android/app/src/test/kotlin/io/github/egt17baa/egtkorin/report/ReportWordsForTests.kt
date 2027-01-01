@@ -9,9 +9,12 @@ internal object ReportWordsForTests {
             mapOf(
                 ReportLine.HEAD to
                     "Datos técnicos leídos por EgtKorin %1\$s el %2\$s (según el reloj del móvil). El nivel, sus " +
-                    "motivos y la lista son de un análisis de EgtKorin, que lleva su propia fecha. Este archivo no " +
-                    "dice quién puso la app en el móvil ni afirma que alguien haya vigilado a nadie. No es un " +
-                    "informe pericial. Lo que no se pudo leer se indica.",
+                    "motivos y la lista, si se indican, son los que EgtKorin tenía guardados tras su último " +
+                    "análisis, que lleva su propia fecha. Si en ese análisis Android no dejó leer algo, el nivel " +
+                    "y los motivos pueden venir, en todo o en parte, de uno anterior. Los demás datos de la app " +
+                    "se han leído al hacer este archivo. Este archivo no dice quién puso la app en el móvil ni " +
+                    "afirma que alguien haya vigilado a nadie. No es un informe pericial. Lo que no se pudo leer " +
+                    "se indica.",
                 ReportLine.HEAD_QUOTES to
                     "Lo que va entre «» no lo escribe EgtKorin: lo eligió quien hizo la app o lo da Android, y " +
                     "puede no ser cierto. Si era muy largo, está cortado y acaba en puntos suspensivos; si llevaba " +
@@ -47,12 +50,19 @@ internal object ReportWordsForTests {
                     "EgtKorin ha mirado si la app declara una función de VPN y no la ha encontrado. Eso no " +
                     "garantiza nada sobre la app.",
                 ReportLine.VPN_NOT_READ to "EgtKorin no ha podido leer si la app declara una función de VPN.",
-                ReportLine.LEVEL to "Nivel en EgtKorin, según su análisis del %1\$s",
-                ReportLine.LEVEL_OTHER_VERSION to
-                    "Nivel, motivos y listas: no se indican. El último análisis guardado no corresponde a la app " +
-                    "tal como está instalada ahora, o no se sabe de qué fecha es.",
-                ReportLine.EARLIER_MATCH to "El análisis anterior sí encontró una coincidencia con una lista.",
-                ReportLine.REASONS to "Motivo (del mismo análisis)",
+                ReportLine.LEVEL to
+                    "Nivel en EgtKorin tras su análisis del %1\$s",
+                ReportLine.LEVEL_NOT_GIVEN to
+                    "Nivel, motivos y listas: no se indican. EgtKorin no ha podido confirmar un análisis hecho " +
+                    "para este informe y que sea de la app tal como está instalada ahora. Puede pasar, por " +
+                    "ejemplo, si el antivirus de apps está desactivado, si el análisis no terminó a tiempo o si " +
+                    "la app cambió mientras tanto. Que no se indiquen no dice nada, ni bueno ni malo, sobre la " +
+                    "app.",
+                ReportLine.EARLIER_MATCH to
+                    "Un análisis anterior sí encontró una coincidencia con una lista. Puede ser de otra versión o " +
+                    "de otra instalación de la app.",
+                ReportLine.REASONS to
+                    "Motivo (de ese análisis o de uno anterior)",
                 ReportLine.LIST to
                     "Datos de la lista: %1\$s, licencia %2\$s, modificados por EgtKorin. Fecha de la lista: %3\$s.",
                 ReportLine.PHONE to "Modelo del móvil y versión de Android",
@@ -82,9 +92,12 @@ internal object ReportWordsForTests {
             mapOf(
                 ReportLine.HEAD to
                     "Technical data read by EgtKorin %1\$s on %2\$s (according to the clock of the phone). The " +
-                    "level, its reasons and the list come from an EgtKorin analysis, which has its own date. This " +
-                    "file does not say who put the app on the phone, and it does not state that anyone has watched " +
-                    "anyone. It is not an expert report. What could not be read is marked.",
+                    "level, its reasons and the list, if given, are those EgtKorin had stored after its last " +
+                    "analysis, which has its own date. If Android did not let it read something in that analysis, " +
+                    "the level and the reasons may come, in whole or in part, from an earlier one. The other data " +
+                    "about the app was read when this file was made. This file does not say who put the app on " +
+                    "the phone, and it does not state that anyone has watched anyone. It is not an expert report. " +
+                    "What could not be read is marked.",
                 ReportLine.HEAD_QUOTES to
                     "What is between «» was not written by EgtKorin: whoever made the app chose it, or Android " +
                     "gives it, and it may not be true. If it was very long, it has been cut and ends in an " +
@@ -120,12 +133,18 @@ internal object ReportWordsForTests {
                     "EgtKorin checked whether the app declares a VPN function and did not find one. That " +
                     "guarantees nothing about the app.",
                 ReportLine.VPN_NOT_READ to "EgtKorin could not read whether the app declares a VPN function.",
-                ReportLine.LEVEL to "Level in EgtKorin, from its analysis of %1\$s",
-                ReportLine.LEVEL_OTHER_VERSION to
-                    "Level, reasons and lists: not given. The last stored analysis does not match the app as it is " +
-                    "installed now, or its date is not known.",
-                ReportLine.EARLIER_MATCH to "The earlier analysis did find a match with a list.",
-                ReportLine.REASONS to "Reason (from the same analysis)",
+                ReportLine.LEVEL to
+                    "Level in EgtKorin after its analysis of %1\$s",
+                ReportLine.LEVEL_NOT_GIVEN to
+                    "Level, reasons and lists: not given. EgtKorin could not confirm an analysis made for this " +
+                    "report and of the app as it is installed now. This can happen, for example, if the app " +
+                    "antivirus is off, if the analysis did not finish in time or if the app changed meanwhile. " +
+                    "That they are not given says nothing, good or bad, about the app.",
+                ReportLine.EARLIER_MATCH to
+                    "An earlier analysis did find a match with a list. It may be of another version or another " +
+                    "installation of the app.",
+                ReportLine.REASONS to
+                    "Reason (from that analysis or an earlier one)",
                 ReportLine.LIST to "List data: %1\$s, licence %2\$s, modified by EgtKorin. List date: %3\$s.",
                 ReportLine.PHONE to "Phone model and Android version",
                 ReportLine.SHARE_WARNING to
