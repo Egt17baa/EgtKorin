@@ -56,6 +56,9 @@ const START_BYTES: usize = 256;
 /// Bytes that are enough to see that a value is no address, all its `%XX` read.
 const DEEP_START_BYTES: usize = 32;
 
+/// More bytes than an escape read up to [`MAX_READ`] times has before its last one is there: `%2%3%3`.
+const ESCAPE_BYTES: usize = 8;
+
 /// The addresses inside one link, cut to their hosts.
 #[derive(Debug)]
 pub(crate) struct Inside {
@@ -127,6 +130,7 @@ pub(crate) fn inside(
         limits: *limits,
         is_glued: false,
         is_start: false,
+        is_late: false,
     };
     let read_on = (!after.glued.is_empty()).then(|| format!("{link}{}", after.glued));
     if !out.doubt {
@@ -135,6 +139,8 @@ pub(crate) fn inside(
         let mut late = HashSet::new();
         // Where the last address starts: it is there once.
         let mut last = None;
+        // Where the last blanks end: an escape of one of them starts the same value again.
+        let mut after_blanks = 0;
         // The values of the link start at the same places in the longer one, in the same order.
         let mut read_on = read_on.iter().flat_map(|link| values_of(link));
         for Value {
@@ -145,16 +151,21 @@ pub(crate) fn inside(
             is_in_text,
         } in values_of(link)
         {
-            let longer = read_on.next().map(|longer| without_blanks(longer.text));
+            let longer = read_on.next();
             if clock.step() {
                 break;
             }
+            if at < after_blanks {
+                continue;
+            }
+            let longer = longer.map(|longer| without_blanks(longer.text));
             let base = after_equals.then_some(if secure { "https" } else { "http" });
             let at = at + value.len();
             let value = without_blanks(value);
             let at = at - value.len();
+            after_blanks = at;
             let start = cut(value, START_BYTES);
-            if last == Some(at) {
+            if last == Some(at) || !may_start(value) {
                 continue;
             }
             // Whether it is a short one each time that it is an address.
@@ -184,10 +195,20 @@ pub(crate) fn inside(
                 // The start of both is the same one if it does not get to the end of the link.
                 let longer = longer.filter(|_| start.len() == value.len());
                 let longer = longer.map(|longer| (longer, reader.glued()));
+                let is_late = true;
                 for (text, reader) in [(value, reader)].into_iter().chain(longer) {
                     let start = cut(text, START_BYTES);
                     let is_start = start.len() < text.len();
-                    let sites = sites_of(start, base, in_query, &Reader { is_start, ..reader });
+                    let sites = sites_of(
+                        start,
+                        base,
+                        in_query,
+                        &Reader {
+                            is_start,
+                            is_late,
+                            ..reader
+                        },
+                    );
                     let found = sites.found.into_iter().chain(sites.around);
                     out.late.extend(found.filter(|url| {
                         late.insert(url.host.as_ref().map(|host| host.ascii.clone()))
@@ -274,6 +295,8 @@ struct Reader<'a> {
     is_glued: bool,
     /// Only the start of it is there, so a host that goes up to the end of the text may be a piece of another one.
     is_start: bool,
+    /// Only its hosts are looked at, and not its doubts ([`Inside::late`]).
+    is_late: bool,
 }
 
 impl Reader<'_> {
@@ -281,13 +304,12 @@ impl Reader<'_> {
     /// only its host has a limit.
     fn glued(&self) -> Self {
         Reader {
-            psl: self.psl,
             limits: CheckLimits {
                 link_bytes: usize::MAX,
                 ..self.limits
             },
             is_glued: true,
-            is_start: self.is_start,
+            ..*self
         }
     }
 
@@ -474,7 +496,12 @@ fn read_with_blanks(text: &str, times: usize, in_query: bool) -> String {
 /// The sites that `value` says, each time it is read.
 fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) -> Sites {
     let mut sites = Sites::default();
-    for (times, text) in readings(value).enumerate() {
+    let mut texts: Vec<String> = readings(value).collect();
+    if reader.is_late {
+        // With nothing more to read it says the same hosts again.
+        texts.dedup();
+    }
+    for (times, text) in texts.into_iter().enumerate() {
         let Some(Address {
             scheme,
             authority,
@@ -833,6 +860,19 @@ fn readings(text: &str) -> impl Iterator<Item = String> {
     let read = |text: &String| text.contains('%').then(|| decoded_host(text));
     let all = std::iter::successors(Some(text.to_string()), read).take(MAX_READ + 1);
     all.map(|text| text.trim_start_matches(is_blank).to_string())
+}
+
+/// `value` may start as an address, all its `%XX` read. Most are none from their first letters.
+fn may_start(value: &str) -> bool {
+    let (text, _) = read_to_the_end(value, DEEP_START_BYTES);
+    // Where it is cut, an escape may have only a piece there.
+    let is_cut = text.len() >= DEEP_START_BYTES;
+    let text = cut(&text, text.len() - if is_cut { ESCAPE_BYTES } else { 0 });
+    let mut text = text.chars().filter(|c| !is_break(*c)).peekable();
+    text.peek().is_some_and(|c| is_slash(*c))
+        || text
+            .zip("http".chars())
+            .all(|(c, sign)| c.eq_ignore_ascii_case(&sign))
 }
 
 /// `value`, which is no address in the times that it is read ([`MAX_READ`]), is one if somebody goes on.

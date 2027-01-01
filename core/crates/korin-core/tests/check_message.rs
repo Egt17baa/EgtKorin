@@ -852,6 +852,64 @@ fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
         assert!(!report.items.is_empty(), "{piece:?}");
         assert!(took < Duration::from_millis(200), "{took:?} for {piece:?}");
     }
+
+    // Sixteen links full of what may be an address inside them, as they are and with a text after them.
+    for piece in [
+        "/",
+        "=",
+        "=%",
+        "/https://",
+        "=https%3A%2F%2F",
+        "=%2568",
+        "=//b.test/",
+        "=//b.es&",
+        "/https://b.es",
+        "/%2F%2F",
+        "h",
+        "h%",
+        "https://%",
+        "%68",
+        "%2568",
+        "%",
+        "%25",
+        "%2525252525",
+        "https:",
+        "https:%2F",
+        "https:%",
+        "=//a@%2%",
+        "https%3A%2F%2Fa.test%20",
+        "https%3A%2F%2Fb.es%20",
+        "+",
+        "%20",
+        "%2B",
+        "+%2B",
+        "%0A",
+        "%09",
+        "%00",
+        "%2520",
+        "%252B",
+        "%25252B",
+        "%252520",
+        "%2525252520",
+        "=%20",
+        "=http:%20",
+        "%E2%80%8B",
+    ] {
+        for after in ["", "中hola"] {
+            let all = piece.repeat((4_000 - after.len()) / piece.len());
+            let links = (10..26).map(|n| format!("https://a.test/{n}?u={all}{after} "));
+            let text: String = links.collect();
+            assert!(text.len() <= limits.text_bytes);
+            let start = Instant::now();
+            let report = check(&text, &lists);
+            let took = start.elapsed();
+            assert!(!report.items.is_empty(), "{piece:?}");
+            assert!(
+                took < Duration::from_millis(200),
+                "{took:?} for {piece:?} and {after:?}"
+            );
+        }
+    }
 }
 
 /// The committed seeds of the `check_message` fuzz target (`core/fuzz/seeds/check_message`):

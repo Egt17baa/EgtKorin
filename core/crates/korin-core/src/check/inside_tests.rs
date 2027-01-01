@@ -1623,36 +1623,67 @@ fn a_card_inside_makes_nothing_complete() {
     assert_eq!((unread.level, unread.items.len()), (Level::Unchecked, 1));
 }
 
+/// What may be written without end in a link.
+const PIECES: [&str; 39] = [
+    "/",
+    "=",
+    "=%",
+    "/https://",
+    "=https%3A%2F%2F",
+    "=%2568",
+    "=//b.test/",
+    "=//b.es&",
+    "/https://b.es",
+    "/%2F%2F",
+    "h",
+    "h%",
+    "https://%",
+    "%68",
+    "%2568",
+    "%",
+    "%25",
+    "%2525252525",
+    "https:",
+    "https:%2F",
+    "https:%",
+    "=//a@%2%",
+    "https%3A%2F%2Fa.test%20",
+    "https%3A%2F%2Fb.es%20",
+    "+",
+    "%20",
+    "%2B",
+    "+%2B",
+    "%0A",
+    "%09",
+    "%00",
+    "%2520",
+    "%252B",
+    "%25252B",
+    "%252520",
+    "%2525252520",
+    "=%20",
+    "=http:%20",
+    "%E2%80%8B",
+];
+
+/// A message with 16 links full of `piece`, each with this after it.
+fn full_of(piece: &str, after: &str) -> String {
+    let all = piece.repeat((4_000 - after.len()) / piece.len());
+    let links = (10..26).map(|n| format!("https://a.test/{n}?u={all}{after} "));
+    links.collect()
+}
+
 #[test]
 fn a_link_full_of_addresses_takes_little_work() {
     let clean = lists(&[], MatchKind::Exact);
-    for piece in [
-        "/",
-        "=",
-        "=%",
-        "/https://",
-        "=https%3A%2F%2F",
-        "=%2568",
-        "=//b.test/",
-        "/%2F%2F",
-        "h",
-        "%68",
-        "%2568",
-        "%",
-        "%25",
-        "%2525252525",
-        "https:",
-        "https%3A%2F%2Fa.test%20",
-    ] {
-        let link = format!("https://a.test/{}", piece.repeat(4_000 / piece.len()));
-        let text = format!("{link} ").repeat(15);
-        let start = std::time::Instant::now();
-        let _ = pasted(&clean, &text);
-        assert!(
-            start.elapsed().as_secs() < 20,
-            "{piece:?}: {:?}",
-            start.elapsed()
-        );
+    for piece in PIECES {
+        for after in ["", "中hola"] {
+            let text = full_of(piece, after);
+            let start = std::time::Instant::now();
+            let _ = pasted(&clean, &text);
+            let took = start.elapsed();
+            assert!(took.as_secs() < 5, "{piece:?} {after:?}: {took:?}");
+        }
     }
 }
 
