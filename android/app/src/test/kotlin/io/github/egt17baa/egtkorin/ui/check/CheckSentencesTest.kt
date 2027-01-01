@@ -37,7 +37,7 @@ private val SPANISH =
     CheckSentences(
         contentRead = "Contenido leído",
         honestLimit = "EgtKorin solo reconoce los enlaces que ya figuran en sus listas",
-        phishingScope = "Hoy la lista de phishing viene de una fuente",
+        phishingScope = "La lista de phishing se centra sobre todo en estafas",
         messages =
             "En un mensaje, EgtKorin solo entiende las peticiones escritas en español, y un mensaje sin enlaces " +
                 "también puede ser una estafa.",
@@ -55,7 +55,7 @@ private val ENGLISH =
     CheckSentences(
         contentRead = "Content read",
         honestLimit = "EgtKorin only recognises links that are already in its lists",
-        phishingScope = "Today the phishing list comes from a source",
+        phishingScope = "The phishing list focuses mainly on scams",
         messages =
             "In a message, EgtKorin only understands requests written in Spanish, and a message without links can " +
                 "also be a scam.",

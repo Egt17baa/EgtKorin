@@ -320,7 +320,11 @@ class FileScanWorkerTest {
         FileWorkerDouble.gate = CompletableDeferred()
         FileScanScheduler.look(context)
         FileScanScheduler.disable(context)
-        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.RUNNING }
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.RUNNING && FileWorkerDouble.calls.get() == 2 }
+
+        // Ended here: a run left behind would still be reporting in the next test.
+        FileScanScheduler.cancelLook(context)
+        await(FileScanScheduler.LOOK_WORK) { it.state == WorkInfo.State.CANCELLED && FileWorkerDouble.told.get() == 2 }
     }
 
     @Test
