@@ -423,6 +423,57 @@ class AppWatchEndToEndTest {
         passed("settings opened and stayed; no change: still active; another service: done${screens.ui.note()}")
     }
 
+    /**
+     * The steps of accessibility and of the notifications, each by its own access: back with both still there, neither
+     * is «Hecho»; without the first, only the first is; without both, the two.
+     */
+    @Test
+    fun steps_of_accessibility_and_notifications_say_done_only_without_their_access() {
+        val screens = assistantUi()
+        val service = component(WATCH, "WatchAccessibilityService")
+        val listener = component(WATCH, "WatchListenerService")
+        val (done, active) = R.string.removal_done to R.string.removal_still_active
+        val unknown = R.string.removal_unknown
+        val (reading, hearing) = R.string.removal_step_accessibility to R.string.removal_step_notifications
+        choices.switchOnAccessibility(service)
+        choices.allowListener(listener)
+        awaitBothAccesses(accessibility = true, notifications = true)
+        // Once: what it takes away is not given back for a second try.
+        screens.openAssistant(WATCH)
+        screens.assertStepSays(reading, null, done, active, unknown)
+
+        screens.openStep(R.string.apps_action_accessibility_settings)
+        screens.back()
+        screens.assertStepSays(reading, active, done, unknown)
+        screens.assertStepSays(hearing, null, done, active, unknown)
+
+        screens.openStep(R.string.apps_action_accessibility_settings)
+        choices.switchOffAccessibility(service)
+        awaitBothAccesses(accessibility = false, notifications = true)
+        screens.back()
+        screens.assertStepSays(reading, done, active, unknown)
+        screens.assertStepSays(hearing, null, done, active, unknown)
+
+        screens.openStep(R.string.removal_open_notifications)
+        screens.back()
+        screens.assertStepSays(hearing, active, done, unknown)
+
+        screens.openStep(R.string.removal_open_notifications)
+        choices.disallowListener(listener)
+        awaitBothAccesses(accessibility = false, notifications = false)
+        screens.back()
+        screens.assertStepSays(reading, done, active, unknown)
+        screens.assertStepSays(hearing, done, active, unknown)
+        passed("each done only without its own access${screens.ui.note()}")
+    }
+
+    private fun awaitBothAccesses(
+        accessibility: Boolean,
+        notifications: Boolean,
+    ) = E2e.waitUntil("accessibility $accessibility, notifications $notifications", DeviceChoices.STEP_MS) {
+        watch().run { accessibilityEnabled == accessibility && notificationListenerEnabled == notifications }
+    }
+
     /** Which screens open for one app's access to the notifications and for the keyboards: logged, and Android's. */
     @Test
     fun screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay() {
@@ -541,6 +592,40 @@ class AppWatchEndToEndTest {
             ui.find("the details again") { it.text == title }
         }
         passed("home, apps, details, assistant and back to the details${ui.note()}")
+    }
+
+    /**
+     * The first app's accessibility service, which does not say that it is a tool for accessibility, is given nothing
+     * of home with something to review, the details of an app, the assistant and the report, while the tool of the test
+     * reads each. The settings of the app, before and after, are given to both: it is on, and it reads.
+     */
+    @Test
+    fun service_that_is_not_a_tool_reads_none_of_the_discreet_screens_and_reads_another() {
+        val screens = assistantUi()
+        val ui = screens.ui
+        reviewNeeded()
+        ui.flow("home open") {
+            screens.openApp()
+            ui.find("the button to the apps") { it.text == ui.string(R.string.apps_shield_open_list) }
+        }
+        val reader = OtherReader(context, ui)
+        reader.whileConnected {
+            reader.assertReadsTheSettings("settings_before")
+            ui.click("the way back") { it.text == "‹ " + ui.string(R.string.navigate_back) }
+            reader.assertReadsNothing("home", ui.string(R.string.shield_review))
+            ui.click(R.string.apps_shield_open_list)
+            ui.click("the app in the list") { it.text == WATCH_LABEL }
+            reader.assertReadsNothing("details", ui.string(R.string.apps_detail_title))
+            ui.click(R.string.removal_title)
+            reader.assertReadsNothing("assistant", ui.string(R.string.removal_first_step))
+            ui.click(R.string.report_save)
+            reader.assertReadsNothing("report", ui.string(R.string.report_before))
+            val again = Intent(context, MainActivity::class.java)
+            again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            ui.track(instrumentation.startActivitySync(again))
+            reader.assertReadsTheSettings("settings_after")
+        }
+        passed("nothing of four screens, and the settings before and after${ui.note()}")
     }
 
     /** The first app, read by the app's own scanner with its service and its listener on: one to review. */

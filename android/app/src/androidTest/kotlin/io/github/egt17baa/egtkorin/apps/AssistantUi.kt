@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckUi
+import io.github.egt17baa.egtkorin.check.ScreenNode
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.ui.SystemIntents
 import io.github.egt17baa.egtkorin.ui.SystemScreenNotFound
@@ -96,8 +97,11 @@ internal class AssistantUi(
     }
 
     /** Taps the button of the step of autofill, and the one that goes on in its warning when there is one. */
-    fun openAutofillStep() {
-        ui.click(R.string.removal_open_autofill)
+    fun openAutofillStep() = openStep(R.string.removal_open_autofill)
+
+    /** The same for the step whose button says [button]. */
+    fun openStep(button: Int) {
+        ui.click(button)
         val goOn = ui.string(R.string.apps_settings_safety_confirm)
         // Asked again while it is there: for its first moments on screen it does nothing.
         awaitAndroid { ui.nodes().firstOrNull { it.text == goOn }?.let(ui::clickNow) }
@@ -177,6 +181,35 @@ internal class AssistantUi(
         assertEquals("not said now", emptyList<String>(), wrong)
     }
 
+    /**
+     * The card of the step [title] says [result], or nothing of how it stands with null, and none of [never]. Each step
+     * is a card, and its title is the last one above its words.
+     */
+    fun assertStepSays(
+        title: Int,
+        result: Int?,
+        vararg never: Int,
+    ) {
+        val step = ui.string(title)
+        val what = result?.let(ui::string)
+        ui.find("the step «$step» with «$what»") { node ->
+            if (what == null) node.text == step else node.text == what && stepOver(node, ui.nodes()) == step
+        }
+        val nodes = ui.nodes()
+        val said = nodes.filter { it.text != null && stepOver(it, nodes) == step }.map { it.text }
+        val wrong = never.map(ui::string).filter { it in said }
+        assertEquals("the step «$step» says $said", emptyList<String>(), wrong)
+    }
+
+    private fun stepOver(
+        node: ScreenNode,
+        among: List<ScreenNode>,
+    ): String? {
+        val titles = STEP_TITLES.map(ui::string)
+        val above = among.filter { it.text in titles && it.bounds.top <= node.bounds.top }
+        return above.maxByOrNull { it.bounds.top }?.text
+    }
+
     fun front(): Front? {
         val lines = E2e.resumedActivities().lines()
         val line = lines.firstOrNull { "topResumedActivity" in it } ?: lines.firstOrNull { "ActivityRecord{" in it }
@@ -203,6 +236,15 @@ internal class AssistantUi(
         const val BACK_MS = 5_000L
         const val POLL_MS = 250L
         const val MAX_BACKS = 5
+        val STEP_TITLES =
+            listOf(
+                R.string.removal_step_admin,
+                R.string.removal_step_accessibility,
+                R.string.removal_step_notifications,
+                R.string.removal_step_keyboard,
+                R.string.removal_step_autofill,
+                R.string.apps_action_uninstall,
+            )
         val COMPONENT = Regex("""ActivityRecord\{[^}]* ([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)""")
     }
 }

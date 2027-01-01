@@ -35,6 +35,13 @@ internal class DeviceChoices(
         put(key, listOfNotNull(before, service).joinToString(":"))
     }
 
+    /** Takes [service] out of them, as a person who turns it off. */
+    fun switchOffAccessibility(service: String) {
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val left = keep(key).orEmpty().split(':').filter { it.isNotEmpty() && it != service }
+        if (left.isEmpty()) E2e.shell("settings delete secure $key") else put(key, left.joinToString(":"))
+    }
+
     fun chooseAutofill(service: String) {
         keep(AUTOFILL)
         put(AUTOFILL, service)
@@ -82,13 +89,15 @@ internal class DeviceChoices(
 
     fun allowListener(service: String) {
         undo +=
-            Undo("the listener $service") {
-                E2e.shellWithErrors("cmd notification disallow_listener $service")
-                E2e.waitUntil("$service without access", STEP_MS, diagnose = { "${secure(LISTENERS)}" }) {
-                    service.substringBefore('/') !in secure(LISTENERS).orEmpty()
-                }
-            }
+            Undo("the listener $service") { disallowListener(service) }
         E2e.shellWithErrors("cmd notification allow_listener $service")
+    }
+
+    fun disallowListener(service: String) {
+        E2e.shellWithErrors("cmd notification disallow_listener $service")
+        E2e.waitUntil("$service without access", STEP_MS, diagnose = { "${secure(LISTENERS)}" }) {
+            service.substringBefore('/') !in secure(LISTENERS).orEmpty()
+        }
     }
 
     /** Puts everything back, the last change first; one that fails does not stop the others, and fails the test. */
