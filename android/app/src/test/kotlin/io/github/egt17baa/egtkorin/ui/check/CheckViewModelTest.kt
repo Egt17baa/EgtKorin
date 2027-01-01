@@ -152,6 +152,18 @@ class CheckViewModelTest {
         assertEquals(ListSources(emptyMap(), 1_000L), sources(none))
     }
 
+    /** A list of an earlier publication names its own date, and the result ages with the oldest list. */
+    @Test
+    fun danger_from_a_carried_list_names_its_own_date() {
+        val active = lists(tmp.newFolder("g1"), 2_000L).copy(carriedAt = mapOf("phishing" to 1_500L))
+        val signals = listOf(CheckSignal("list_phishing", Severity.DANGER, ""))
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER, signals = signals), active)
+        fakes.installed = active
+        val vm = fakes.vm().also { it.checkText("x") }
+        assertEquals(1_500L, sources(vm).dateOf("phishing"))
+        assertEquals(1_500L, (vm.state.value.view as CheckView.Result).listsAtUnix)
+    }
+
     /**
      * FP-7 round 2: a «Peligro» from the copy kept for a withheld kind takes the sources and the date
      * of that copy's own signed manifest, never the active generation's (which has another date and other sources).

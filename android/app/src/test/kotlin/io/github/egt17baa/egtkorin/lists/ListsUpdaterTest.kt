@@ -1016,6 +1016,7 @@ class ListsUpdaterTest {
                     named: Set<String>?,
                     withheld: Set<String>,
                     incomplete: Set<String>?,
+                    carried: Map<String, Long>,
                 ) {
                     // Everything is in place and verified before the switch is asked for.
                     val names = stage.list().orEmpty().toSet()
@@ -1024,7 +1025,7 @@ class ListsUpdaterTest {
                     assertActiveIs(release1)
                     events += "commit"
                     assertEquals(release2.lists.map { it.kind }.toSet(), named)
-                    store.commit(stage, generatedAtUnix, verifiedWithKeys, named, withheld, incomplete)
+                    store.commit(stage, generatedAtUnix, verifiedWithKeys, named, withheld, incomplete, carried)
                 }
             }
 

@@ -193,7 +193,7 @@ class LinkChecker(
             } finally {
                 native.nativeCheckClose(handle)
             }
-        val age = ListsAge.state(active?.generatedAtUnix, clock())
+        val age = ListsAge.state(active?.oldestOf(CheckConfig.KINDS), clock())
         val outcome = CheckReportParser.parse(report, age, config.missing)
         // Review of point 9, I-1: a kept copy the engine could not read was not checked with.
         val unreadable = (outcome.issues + outcome.links.flatMap { it.issues }).toSet()

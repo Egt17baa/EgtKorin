@@ -77,6 +77,8 @@ internal class TestRelease(
     withheld: List<String> = emptyList(),
     /** The kinds of [lists] that came out incomplete: written only when not empty, as `korin` does. */
     incomplete: List<String> = emptyList(),
+    /** The kinds of [lists] of an earlier publication, with its date: written only when not empty, as `korin` does. */
+    carried: Map<String, String> = emptyMap(),
 ) {
     val manifest: ByteArray =
         buildString {
@@ -94,6 +96,10 @@ internal class TestRelease(
             }
             if (incomplete.isNotEmpty()) {
                 append(",\"incomplete\":").append(incomplete.joinToString(",", "[", "]") { "\"$it\"" })
+            }
+            if (carried.isNotEmpty()) {
+                val entries = carried.map { (kind, at) -> """{"kind":"$kind","generated_at":"$at"}""" }
+                append(",\"carried\":").append(entries.joinToString(",", "[", "]"))
             }
             append("}")
         }.toByteArray()
@@ -241,7 +247,13 @@ internal open class FakeEngine(
             }
         // As the engine (FP-7): the known withheld kinds, always written; then the incomplete ones, the same.
         val counted = """"ignored":${unknown.size},"withheld":${kinds(root["withheld"])}"""
-        return """{"generated_at_unix":$unix,"lists":[$lists],$counted,"incomplete":${kinds(root["incomplete"])}}"""
+        val carried =
+            (root["carried"] as? List<*>).orEmpty().map { it as Map<*, *> }.joinToString(",", "[", "]") {
+                val at = Instant.parse(it["generated_at"] as String).epochSecond
+                """{"kind":"${it["kind"]}","generated_at_unix":$at}"""
+            }
+        val marks = """"incomplete":${kinds(root["incomplete"])},"carried":$carried"""
+        return """{"generated_at_unix":$unix,"lists":[$lists],$counted,$marks}"""
     }
 
     private fun kinds(raw: Any?): String =

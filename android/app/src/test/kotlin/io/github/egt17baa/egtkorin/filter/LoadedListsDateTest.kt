@@ -35,9 +35,15 @@ class LoadedListsDateTest {
         runner.apply(inputs(lists = newer))
         assertEquals(newer.generatedAtUnix, status.listsLoadedAtUnix.value)
 
+        // One of them may be of an earlier publication: the date is the oldest.
+        val mixed = first.copy(carriedAt = mapOf("phishing" to first.generatedAtUnix - 60))
+        runner.apply(inputs(lists = mixed))
+        assertEquals(first.generatedAtUnix - 60, status.listsLoadedAtUnix.value)
+        runner.apply(inputs(lists = newer))
+
         scope.cancel()
-        val active = seen.filter { it.second is FilterState.Active }.map { it.first }
-        assertEquals(listOf(first.generatedAtUnix, newer.generatedAtUnix), active)
+        val dates = seen.filter { it.second is FilterState.Active }.map { it.first }
+        assertEquals(listOf(first.generatedAtUnix, newer.generatedAtUnix), dates.take(2))
 
         // An instance that no longer owns the status writes nothing.
         FilterRunner(native, FakeHost(), status, clock).claim()

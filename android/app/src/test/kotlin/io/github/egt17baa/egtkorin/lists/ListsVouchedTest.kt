@@ -57,10 +57,11 @@ class ListsVouchedTest {
                 named: Set<String>?,
                 withheld: Set<String>,
                 incomplete: Set<String>?,
+                carried: Map<String, Long>,
             ) = if (full) {
                 throw IOException("full")
             } else {
-                disk.repoint(generation, generatedAtUnix, lists, verifiedWithKeys, named, withheld, incomplete)
+                disk.repoint(generation, generatedAtUnix, lists, verifiedWithKeys, named, withheld, incomplete, carried)
             }
         }
     }
@@ -172,9 +173,11 @@ class ListsVouchedTest {
                     named: Set<String>?,
                     withheld: Set<String>,
                     incomplete: Set<String>?,
+                    carried: Map<String, Long>,
                 ) {
                     if (writes++ == 0) throw IOException("full")
-                    disk.repoint(generation, generatedAtUnix, lists, verifiedWithKeys, named, withheld, incomplete)
+                    val at = generatedAtUnix
+                    disk.repoint(generation, at, lists, verifiedWithKeys, named, withheld, incomplete, carried)
                 }
             }
         runBlocking { updater(once, FakeEngine(signer, both), both).installBundled() }

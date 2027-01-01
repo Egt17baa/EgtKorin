@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.check.CheckConfig
 import io.github.egt17baa.egtkorin.check.CheckOutcome
 import io.github.egt17baa.egtkorin.check.CheckReportParser
 import io.github.egt17baa.egtkorin.check.CheckResult
@@ -50,7 +51,8 @@ import kotlinx.coroutines.withContext
  *
  * FP-7 round 2: a kind whose list was the copy kept for a withheld kind is in [keptDates], with the
  * `generated_at` of that copy's own signed manifest (null: not known, and no line is written); its [names] come from
- * that manifest too (`listOrigin`). Never the active generation's date or sources for it.
+ * that manifest too (`listOrigin`). Never the active generation's date or sources for it. A list that the generation
+ * has from an earlier publication is there too, with its own date (`ActiveLists.carriedAt`).
  */
 data class ListSources(
     val names: Map<String, List<String>> = emptyMap(),
@@ -283,7 +285,7 @@ class CheckViewModel internal constructor(
         done: CheckResult.Done,
         input: String,
         content: String?,
-    ) = CheckView.Result(done.outcome, sources(done), content, input, done.lists?.generatedAtUnix)
+    ) = CheckView.Result(done.outcome, sources(done), content, input, done.lists?.oldestOf(CheckConfig.KINDS))
 
     /** The names of the lists a «Peligro» came from, through [listsForSources] only (never the installed ones). */
     private suspend fun sources(done: CheckResult.Done): ListSources {
@@ -301,7 +303,9 @@ class CheckViewModel internal constructor(
                     .associateWith { kind -> named?.let { listOrigin(it, kind) }?.names.orEmpty() }
                     .filterValues { it.isNotEmpty() }
             // FP-7 round 2: a kept copy's line has its own manifest's date, whatever is installed now.
-            val keptDates = kinds.filter { it in checked?.kept.orEmpty() }.associateWith { checked?.keptAt?.get(it) }
+            val ofEarlier = checked?.carriedAt.orEmpty().filterKeys { it in kinds }
+            val keptDates =
+                ofEarlier + kinds.filter { it in checked?.kept.orEmpty() }.associateWith { checked?.keptAt?.get(it) }
             ListSources(names, checked?.generatedAtUnix, keptDates)
         }
     }

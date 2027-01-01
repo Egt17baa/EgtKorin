@@ -30,7 +30,7 @@ private class FakeLists(
     var updates = 0
     var updateThrows = false
 
-    override fun installedGeneratedAtUnix(): Long? = installed
+    override fun installedListsAtUnix(): Long? = installed
 
     override fun updateNow() {
         check(!updateThrows) { "WorkManager not initialised" }

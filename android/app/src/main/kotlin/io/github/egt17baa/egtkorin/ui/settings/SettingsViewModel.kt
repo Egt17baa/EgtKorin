@@ -37,8 +37,8 @@ interface ListsStatus {
     /** Emits after every switch to new lists, the bundled install at first start included. */
     val installs: Flow<Any?>
 
-    /** `generated_at` of the installed lists (seconds), null if none; reads a small file. */
-    fun installedGeneratedAtUnix(): Long?
+    /** The date of the oldest installed list (seconds), null if none; reads a small file. */
+    fun installedListsAtUnix(): Long?
 
     /** Enqueues one update as soon as a network is connected (unique work, a pending one is kept). */
     fun updateNow()
@@ -92,7 +92,7 @@ class SettingsViewModel(
         scope.launch {
             // The installed date changes with every switch (bundled install or update): read it after each.
             combine(lists.lastResult, lists.installs) { last, _ -> last }.collect { last ->
-                val installed = contained("lists date unreadable") { lists.installedGeneratedAtUnix() }
+                val installed = contained("lists date unreadable") { lists.installedListsAtUnix() }
                 mutableState.update { it.copy(lastUpdate = last, listsInstalledAtUnix = installed, nowMs = clock()) }
             }
         }

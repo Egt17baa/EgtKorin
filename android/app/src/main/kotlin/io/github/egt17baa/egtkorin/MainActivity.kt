@@ -89,7 +89,7 @@ class MainActivity :
                 settings = graph.settings.settings,
                 stored = graph.settings.stored,
                 listsChanged = combine(graph.listsUpdater.lastResult, graph.listsUpdater.installs) { r, n -> r to n },
-                listsInstalledAtUnix = graph.listsStore::installedGeneratedAtUnix,
+                listsInstalledAtUnix = graph.listsStore::installedListsAtUnix,
                 clock = System::currentTimeMillis,
                 appScan =
                     AppScanAccess(
@@ -430,7 +430,7 @@ private class AppListsStatus(
 
     override val installs: Flow<Any?> get() = graph.listsUpdater.installs
 
-    override fun installedGeneratedAtUnix(): Long? = graph.listsStore.installedGeneratedAtUnix()
+    override fun installedListsAtUnix(): Long? = graph.listsStore.installedListsAtUnix()
 
     override fun updateNow() = UpdateScheduler.runNow(graph.appContext)
 }

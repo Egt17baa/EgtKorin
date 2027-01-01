@@ -201,10 +201,10 @@ data class HomeState(
     val privateDnsBypass: StrictPrivateDns = StrictPrivateDns.NO,
     val operatorFallback: Boolean = false,
     val settings: Settings = Settings(),
-    /** `generated_at` of the installed lists (seconds), null while none are installed or it is unknown. */
+    /** The date of the oldest installed list (seconds), null while none are installed or it is unknown. */
     val listsInstalledAtUnix: Long? = null,
     /**
-     * `generated_at` of the lists the filter's engine has loaded (seconds), null while none are: not always the
+     * The same of the lists the filter's engine has loaded (seconds), null while none are: not always the
      * installed ones, since a reload may fail.
      */
     val listsLoadedAtUnix: Long? = null,

@@ -87,7 +87,8 @@ internal fun ListsStore.recoverPointer(
             val kept = manifest.withheld.mapNotNull { keptCopyIn(native, publicKeys, best.dir, it, read) }
             val files = manifest.lists.map { it.file } + kept.map { it.name }
             val at = manifest.generatedAtUnix
-            repoint(best.dir, at, files, keys, manifest.named, manifest.withheld, manifest.incomplete)
+            val (named, withheld) = manifest.named to manifest.withheld
+            repoint(best.dir, at, files, keys, named, withheld, manifest.incomplete, manifest.carried)
             PointerRecovery.Repointed(at)
         }
 

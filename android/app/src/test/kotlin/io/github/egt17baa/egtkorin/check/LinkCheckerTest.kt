@@ -330,6 +330,21 @@ class LinkCheckerTest {
         assertTrue("lists_old" in outcome(result).issues)
     }
 
+    /** A list of an earlier publication is as old as itself, in the middle of lists of today. */
+    @Test
+    fun one_old_list_among_new_ones_turns_no_match_into_unchecked() {
+        val old = nowMs / 1000 - 8 * 24 * 3600
+        for (kind in CheckConfig.KINDS) {
+            val mixed = lists().copy(carriedAt = mapOf(kind to old))
+            val outcome = outcome(runBlocking { checker(active = { mixed }).checkText("x.test") })
+            assertEquals(kind, CheckLevel.UNCHECKED, outcome.level)
+            assertTrue(kind, "lists_old" in outcome.issues)
+        }
+        val ofOthers = lists(ALL_KINDS + "ads").copy(carriedAt = mapOf("ads" to old))
+        val outcome = outcome(runBlocking { checker(active = { ofOthers }).checkText("x.test") })
+        assertEquals("a list the check does not read", CheckLevel.NO_MATCH, outcome.level)
+    }
+
     @Test
     fun current_complete_lists_give_no_match() {
         val result = runBlocking { checker().checkText("x.test") }

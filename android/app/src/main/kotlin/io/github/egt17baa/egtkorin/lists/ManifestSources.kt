@@ -64,7 +64,7 @@ data class ListOrigin(
  * [ActiveLists.keptAt]), never those of the active generation; null if that date is not known (then no line is
  * written: the active generation's date would be another list's). A withheld kind without its copy (dropped, stale
  * or never there; review m-r2-1): null too, for the same reason. Otherwise, the active generation's own
- * ([manifestSources], with [ActiveLists.generatedAtUnix]), as before. Reads a file: off the main thread.
+ * ([manifestSources], with [ActiveLists.dateOf]). Reads a file: off the main thread.
  */
 fun listOrigin(
     installed: ActiveLists,
@@ -74,7 +74,8 @@ fun listOrigin(
     return if (kind != null && copy == null && kind in installed.withheld.orEmpty()) {
         null
     } else if (kind == null || copy == null) {
-        ListOrigin(kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
+        val date = kind?.let(installed::dateOf) ?: installed.generatedAtUnix
+        ListOrigin(kind?.let { manifestSources(installed, it) }.orEmpty(), date)
     } else {
         installed.keptAt[kind]?.let { at ->
             val kept = sourcesIn(File(copy.parentFile, ListFileNames.keptManifest(kind)), kind, copy)
@@ -104,14 +105,14 @@ private fun sourcesIn(
  */
 fun ActiveLists?.hashesFile(): File? = this?.files?.get(HASHES_KIND)
 
-/** The `generated_at` of [hashesFile]'s generation: the date a hash match is made with. Null without one. */
-fun ActiveLists?.hashesListAt(): Long? = this?.takeIf { HASHES_KIND in it.files }?.generatedAtUnix
+/** The date of [hashesFile] ([ActiveLists.dateOf]): the one a hash match is made with. Null without one. */
+fun ActiveLists?.hashesListAt(): Long? = this?.takeIf { HASHES_KIND in it.files }?.dateOf(HASHES_KIND)
 
 /** The installed `stalkerware` list, with the rule of [hashesFile]: never the copy kept for a withheld kind. */
 fun ActiveLists?.stalkerwareFile(): File? = this?.files?.get(STALKERWARE_KIND)
 
-/** The `generated_at` of [stalkerwareFile]'s generation: the date a comparison is made with. Null without one. */
-fun ActiveLists?.stalkerwareListAt(): Long? = this?.takeIf { STALKERWARE_KIND in it.files }?.generatedAtUnix
+/** The date of [stalkerwareFile] ([ActiveLists.dateOf]): the one a comparison is made with. Null without one. */
+fun ActiveLists?.stalkerwareListAt(): Long? = this?.takeIf { STALKERWARE_KIND in it.files }?.dateOf(STALKERWARE_KIND)
 
 /**
  * The stalkerware list as far as it is known now: the date of the one installed ([listAt]; null: none), whether that

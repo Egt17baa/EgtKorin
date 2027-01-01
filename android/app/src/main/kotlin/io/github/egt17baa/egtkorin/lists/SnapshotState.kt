@@ -29,6 +29,8 @@ sealed interface SnapshotState {
         val withheld: Set<String> = emptySet(),
         /** The kinds of [lists] that came out with considerably less than usual ([SignedManifest.incomplete]). */
         val incomplete: Set<String> = emptySet(),
+        /** The kinds of [lists] that are of an earlier publication, with its date ([SignedManifest.carried]). */
+        val carried: Map<String, Long> = emptyMap(),
     ) : SnapshotState
 
     /** The snapshot is missing, malformed or fails verification. */

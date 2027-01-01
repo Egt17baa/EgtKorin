@@ -50,7 +50,7 @@ class HomeSources(
     val settings: Flow<Settings>,
     /** Emits after every update attempt and every switch to new lists (the bundled install too). */
     val listsChanged: Flow<Any?>,
-    /** [io.github.egt17baa.egtkorin.lists.ListsStore.installedGeneratedAtUnix]: a small file read. */
+    /** [io.github.egt17baa.egtkorin.lists.ListsStore.installedListsAtUnix]: a small file read. */
     val listsInstalledAtUnix: () -> Long?,
     val clock: () -> Long,
     /** The app scanner: its state ([appsModule]) and its controls. */

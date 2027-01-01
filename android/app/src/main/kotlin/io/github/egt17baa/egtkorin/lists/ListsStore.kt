@@ -63,7 +63,21 @@ data class ActiveLists(
      * read as «none».
      */
     val incomplete: Set<String>? = null,
-)
+    /**
+     * For a kind of [files] whose list is that of an earlier publication, the date of the first one that had it
+     * ([SignedManifest.carried]): the age of that list, never [generatedAtUnix]. Any other is of [generatedAtUnix].
+     */
+    val carriedAt: Map<String, Long> = emptyMap(),
+) {
+    /** The date of the list of [kind] in [files] (not of a [kept] copy). */
+    fun dateOf(kind: String): Long = carriedAt[kind] ?: generatedAtUnix
+
+    /** The date of the oldest list of [kinds] in [files]; with none of them, [generatedAtUnix]. */
+    fun oldestOf(kinds: Collection<String> = files.keys): Long {
+        val dates = kinds.filter { it in files }.map(::dateOf)
+        return dates.minOrNull() ?: generatedAtUnix
+    }
+}
 
 /**
  * FP-7 round 2: the [ActiveLists.kept] copies whose own date ([ActiveLists.keptAt]) is current at
@@ -103,6 +117,7 @@ internal fun ActiveLists.directory(): File? = (files + kept).values.firstOrNull(
  * committed; a pointer file names the active one and is the only thing that changes when switching.
  * Callers serialise all writes (one [ListsUpdater] per process does).
  */
+@Suppress("TooManyFunctions") // What is installed, and the steps that change it.
 interface ListsStore {
     /** The active generation, or null before any has been committed (or if its files are gone). */
     fun active(): ActiveLists?
@@ -132,7 +147,8 @@ interface ListsStore {
      * [ListFileNames.keptManifest] and [ListFileNames.keptSignature] (fix round 1, I-1). The two never share a kind.
      *
      * [incomplete]: the [named] kinds the signed manifest says came out incomplete, or null if the caller does not
-     * know ([ActiveLists.incomplete] is then null too).
+     * know ([ActiveLists.incomplete] is then null too). [carried]: the [named] kinds whose list is that of an earlier
+     * publication, with its date ([ActiveLists.carriedAt]).
      */
     @Suppress("LongParameterList") // One argument per line of the pointer it writes.
     fun commit(
@@ -142,6 +158,7 @@ interface ListsStore {
         named: Set<String>? = null,
         withheld: Set<String> = emptySet(),
         incomplete: Set<String>? = null,
+        carried: Map<String, Long> = emptyMap(),
     )
 
     /**
@@ -151,6 +168,12 @@ interface ListsStore {
      * if a pointer exists but cannot be read or is corrupt: that is not "nothing installed" (CRY-008).
      */
     fun installedGeneratedAtUnix(): Long?
+
+    /**
+     * The date to show for the installed lists and to tell their age by: that of the oldest of them
+     * ([ActiveLists.carriedAt]), never a newer one. Null and throws as [installedGeneratedAtUnix].
+     */
+    fun installedListsAtUnix(): Long? = installedGeneratedAtUnix()
 
     /**
      * Fingerprint of the key set the pointer's generation was verified with, or null if nothing is
@@ -184,7 +207,7 @@ interface ListsStore {
     /**
      * Rewrites the pointer (temporary file, fsync, atomic rename) to name [generation], one of
      * [generations], with its [generatedAtUnix], its list file names [lists], [verifiedWithKeys] and, as in [commit],
-     * the [named], [withheld] and [incomplete] kinds of its signed manifest.
+     * the [named], [withheld], [incomplete] and [carried] kinds of its signed manifest.
      * Replaces whatever is in the pointer's place, an unreadable file or even a directory. Only for the
      * recovery of an unreadable pointer, after the generation verified ([recoverPointer]). Throws
      * [IOException].
@@ -198,6 +221,7 @@ interface ListsStore {
         named: Set<String>? = null,
         withheld: Set<String> = emptySet(),
         incomplete: Set<String>? = null,
+        carried: Map<String, Long> = emptyMap(),
     )
 }
 
@@ -288,6 +312,7 @@ class FileListsStore(
                 kept.associate { it.toPair() },
                 kept.mapNotNull { (kind, copy) -> keptGeneratedAt(copy, kind)?.let { kind to it } }.toMap(),
                 pointer.scope?.incomplete,
+                pointer.scope?.carried.orEmpty(),
             )
         } else {
             null
@@ -295,6 +320,16 @@ class FileListsStore(
     }
 
     override fun installedGeneratedAtUnix(): Long? = pointerOrNull()?.generatedAtUnix
+
+    override fun installedListsAtUnix(): Long? =
+        pointerOrNull()?.let {
+            (
+                it.scope
+                    ?.carried
+                    .orEmpty()
+                    .values + it.generatedAtUnix
+            ).min()
+        }
 
     override fun verifiedWithKeys(): String? = pointerOrNull()?.keys
 
@@ -331,10 +366,11 @@ class FileListsStore(
         named: Set<String>?,
         withheld: Set<String>,
         incomplete: Set<String>?,
+        carried: Map<String, Long>,
     ) {
         val ours = generation.parentFile?.canonicalFile == root.canonicalFile && Pointer.isGeneration(generation.name)
         if (!ours) fail("not a generation of this store")
-        val scope = Scope.of(lists, named, withheld, incomplete)
+        val scope = Scope.of(lists, named, withheld, incomplete, carried)
         val pointer = Pointer(generation.name, generatedAtUnix, lists.sorted(), verifiedWithKeys, scope)
         val encoded = pointer.encode()
         if (Pointer.decode(encoded) != pointer || lists.any { !File(generation, it).isFile }) fail("invalid generation")
@@ -375,10 +411,11 @@ class FileListsStore(
         named: Set<String>?,
         withheld: Set<String>,
         incomplete: Set<String>?,
+        carried: Map<String, Long>,
     ) {
         val names = checkedStage(stage)
         val lists = names.filter { ListFileNames.kindOf(it) != null }
-        val scope = Scope.of(lists, named, withheld, incomplete)
+        val scope = Scope.of(lists, named, withheld, incomplete, carried)
         checkKept(names, lists, scope.withheld)
         names.forEach { syncFile(File(stage, it)) }
         val generation = File(root, GEN_PREFIX + token())
@@ -391,22 +428,26 @@ class FileListsStore(
     /**
      * What the generation's signed manifest names and withholds (FP-7). Refused ([IOException]) unless every list is
      * of a kind in one of them, they share no kind, and all are kinds this version knows. [incomplete]: the named kinds
-     * that came out incomplete, all of them in [named]; null while that is not known.
+     * that came out incomplete, all of them in [named]; null while that is not known. [carried]: the named kinds whose
+     * list is of an earlier publication, with its date.
      */
     private data class Scope(
         val named: Set<String>,
         val withheld: Set<String>,
         val incomplete: Set<String>?,
+        val carried: Map<String, Long> = emptyMap(),
     ) {
         companion object {
+            @Suppress("LongParameterList") // One argument per line of the pointer.
             fun of(
                 lists: List<String>,
                 named: Set<String>?,
                 withheld: Set<String>,
                 incomplete: Set<String>?,
+                carried: Map<String, Long>,
             ): Scope {
                 val kinds = lists.map { ListFileNames.kindOf(it) ?: fail("not a list file: $it") }.toSet()
-                val scope = Scope(named ?: (kinds - withheld), withheld, incomplete)
+                val scope = Scope(named ?: (kinds - withheld), withheld, incomplete, carried)
                 if (!scope.valid(kinds)) fail("the lists do not match the manifest's kinds")
                 return scope
             }
@@ -417,7 +458,8 @@ class FileListsStore(
                 withheld.all { it in ListFileNames.KINDS } &&
                 (named intersect withheld).isEmpty() &&
                 kinds.all { it in named || it in withheld } &&
-                named.containsAll(incomplete.orEmpty())
+                named.containsAll(incomplete.orEmpty()) &&
+                named.containsAll(carried.keys)
     }
 
     /**
@@ -502,7 +544,7 @@ class FileListsStore(
         val keys: String?,
         /**
          * What the signed manifest names and withholds (FP-7, format 3), and which lists came out incomplete (format
-         * 4, null in format 3); null in formats 1 and 2.
+         * 4, null in format 3) or are of an earlier date (format 5, only if some is); null in formats 1 and 2.
          */
         val scope: Scope? = null,
     ) {
@@ -515,6 +557,7 @@ class FileListsStore(
                     when {
                         keys == null -> MAGIC_V1
                         scope == null -> MAGIC_V2
+                        scope.carried.isNotEmpty() -> MAGIC_V5
                         scope.incomplete == null -> MAGIC_V3
                         else -> MAGIC
                     }
@@ -529,6 +572,7 @@ class FileListsStore(
                     it.incomplete?.let { kinds ->
                         append("incomplete=").append(kinds.sorted().joinToString(",")).append('\n')
                     }
+                    it.carried.toSortedMap().forEach { (kind, at) -> append("carried=$kind:$at\n") }
                 }
             }
 
@@ -539,7 +583,16 @@ class FileListsStore(
 
             private val KEY_SET = Regex("^[0-9a-f]{64}$")
 
-            private val NAMES = setOf("generation", "generated_at", "list", "keys", "named", "withheld", "incomplete")
+            private val NAMES =
+                setOf("generation", "generated_at", "list", "keys", "named", "withheld", "incomplete", "carried")
+            private val CARRIED = Regex("^([a-z]+):(0|-?[1-9][0-9]{0,17})$")
+
+            /** The `carried` lines, each a kind of its own with its date; null if one is not. */
+            private fun carriedOf(fields: List<Pair<String, String>>): Map<String, Long>? {
+                val lines = fields.filter { it.first == "carried" }.map { CARRIED.matchEntire(it.second) }
+                val read = lines.mapNotNull { line -> line?.let { it.groupValues[1] to it.groupValues[2].toLong() } }
+                return read.toMap().takeIf { it.size == lines.size }
+            }
 
             /** The value of a line of kinds: known ones, comma-separated, each once; empty is none. */
             private fun kindSet(value: String?): Set<String>? {
@@ -550,13 +603,15 @@ class FileListsStore(
 
             /**
              * The `named` and `withheld` lines, each exactly once and readable, with the `incomplete` one if it is
-             * there and readable; null otherwise.
+             * there and readable, and the `carried` ones; null otherwise.
              */
             private fun scopeOf(fields: List<Pair<String, String>>): Scope? {
                 val named = kindSet(fields.singleOrNull { it.first == "named" }?.second)
                 val withheld = kindSet(fields.singleOrNull { it.first == "withheld" }?.second)
                 val incomplete = kindSet(fields.singleOrNull { it.first == "incomplete" }?.second)
-                return if (named != null && withheld != null) Scope(named, withheld, incomplete) else null
+                val carried = carriedOf(fields)
+                val readable = named != null && withheld != null && carried != null
+                return if (readable) Scope(named, withheld, incomplete, carried) else null
             }
 
             /**
@@ -584,6 +639,20 @@ class FileListsStore(
                 }
             }
 
+            /** Format 5 is format 3 or 4 with one `carried` line or more: which one. Null: no other has any. */
+            private fun withoutCarried(
+                magic: String?,
+                fields: List<Pair<String, String>>,
+            ): String? {
+                val lines = fields.map { it.first }
+                return when {
+                    ("carried" in lines) != (magic == MAGIC_V5) -> null
+                    magic != MAGIC_V5 -> magic
+                    "incomplete" in lines -> MAGIC
+                    else -> MAGIC_V3
+                }
+            }
+
             /** Strict: anything unexpected means "no valid pointer". */
             fun decode(text: String): Pointer? {
                 val lines = text.split('\n').dropLastWhile { it.isEmpty() }
@@ -595,12 +664,14 @@ class FileListsStore(
                 val kinds = lists.map(ListFileNames::kindOf)
                 val scope = scopeOf(fields)
                 val valid =
-                    formatOk(lines.firstOrNull(), fields, kinds.filterNotNull().toSet()) &&
+                    formatOk(withoutCarried(lines.firstOrNull(), fields), fields, kinds.filterNotNull().toSet()) &&
                         fields.all { it.first in NAMES } &&
                         null !in kinds &&
                         kinds.toSet().size == kinds.size &&
                         GENERATION.matches(generation.orEmpty())
-                return if (valid && generation != null && generatedAt != null) {
+                val newest = scope?.carried.orEmpty().maxOfOrNull { it.value }
+                val dated = generatedAt != null && (newest == null || newest < generatedAt)
+                return if (valid && generation != null && dated) {
                     Pointer(generation, generatedAt, lists, keys, scope)
                 } else {
                     null
@@ -618,6 +689,7 @@ class FileListsStore(
         const val MAGIC_V2 = "egtkorin-lists 2"
         const val MAGIC_V3 = "egtkorin-lists 3"
         const val MAGIC = "egtkorin-lists 4"
+        const val MAGIC_V5 = "egtkorin-lists 5"
         const val TOKEN_BYTES = 8
         const val MAX_POINTER_BYTES = 4096
 
@@ -646,9 +718,10 @@ class FileListsStore(
 }
 
 /**
- * FP-7 round 2: the `generated_at` (Unix seconds) of the signed manifest kept beside [copy] for
- * [kind] ([ListFileNames.keptManifest]), the one it was verified against at its switch; null if it cannot be read or is
- * not exactly `YYYY-MM-DDTHH:MM:SSZ` (docs/formats.md, «Manifiesto firmado»). Reads a file.
+ * FP-7 round 2: the date (Unix seconds) that the signed manifest kept beside [copy] gives to its list of
+ * [kind] ([ListFileNames.keptManifest], the one it was verified against at its switch): the one in `carried` if that
+ * list was already an earlier publication's, else its `generated_at`; null if it cannot be read or is not exactly
+ * `YYYY-MM-DDTHH:MM:SSZ` (docs/formats.md, «Manifiesto firmado»). Reads a file.
  */
 internal fun keptGeneratedAt(
     copy: File,
@@ -657,7 +730,9 @@ internal fun keptGeneratedAt(
     try {
         val manifest = File(copy.parentFile, ListFileNames.keptManifest(kind))
         val root = MiniJson.parse(String(readFileBounded(manifest, MAX_KEPT_MANIFEST_BYTES), Charsets.UTF_8))
-        val at = (root as? Map<*, *>)?.get("generated_at") as? String
+        val carried = ((root as? Map<*, *>)?.get("carried") as? List<*>).orEmpty().map { it as? Map<*, *> }
+        val own = carried.firstOrNull { it?.get("kind") == kind }
+        val at = (own ?: root as? Map<*, *>)?.get("generated_at") as? String
         at?.takeIf { GENERATED_AT.matches(it) }?.let { Instant.parse(it).epochSecond }
     } catch (_: IOException) {
         null

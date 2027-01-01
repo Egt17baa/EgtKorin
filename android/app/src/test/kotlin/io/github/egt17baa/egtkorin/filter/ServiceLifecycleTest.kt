@@ -197,6 +197,7 @@ class ServiceLifecycleTest {
                     named: Set<String>?,
                     withheld: Set<String>,
                     incomplete: Set<String>?,
+                    carried: Map<String, Long>,
                 ): Unit = error("not used")
 
                 override fun installedGeneratedAtUnix(): Long? = null
@@ -221,6 +222,7 @@ class ServiceLifecycleTest {
                     named: Set<String>?,
                     withheld: Set<String>,
                     incomplete: Set<String>?,
+                    carried: Map<String, Long>,
                 ): Unit = error("not used")
             }
 

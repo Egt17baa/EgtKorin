@@ -79,7 +79,8 @@ private fun ListsStore.learnIncomplete(
             val named = active.named.orEmpty() + (manifest.named intersect second)
             val withheld = active.withheld.orEmpty() + (manifest.withheld intersect second)
             val incomplete = manifest.incomplete intersect named
-            repoint(dir, at, lists.map { it.name }, current, named, withheld, incomplete)
+            val carried = manifest.carried.filterKeys { it in named }
+            repoint(dir, at, lists.map { it.name }, current, named, withheld, incomplete, carried)
         }
     } catch (_: IOException) {
         // Not read or not written now: still not known.
@@ -117,7 +118,8 @@ private fun ListsStore.keepVerifiedCopies(
         } else {
             val lists = (active.files + kept).values.map { it.name }
             val withheld = active.withheld.orEmpty()
-            repoint(dir, active.generatedAtUnix, lists, current, active.named, withheld, active.incomplete)
+            val (at, carried) = active.generatedAtUnix to active.carriedAt
+            repoint(dir, at, lists, current, active.named, withheld, active.incomplete, carried)
         }
     } catch (e: IOException) {
         safeLog("lists verified, but their pointer was not written", e)

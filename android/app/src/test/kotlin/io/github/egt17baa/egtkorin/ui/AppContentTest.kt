@@ -811,7 +811,7 @@ private object NoLists : ListsStatus {
     override val lastResult = MutableStateFlow<Pair<Long, UpdateResult>?>(null)
     override val installs = flowOf<Any?>(null)
 
-    override fun installedGeneratedAtUnix(): Long? = null
+    override fun installedListsAtUnix(): Long? = null
 
     override fun updateNow() = Unit
 }

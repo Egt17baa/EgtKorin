@@ -429,7 +429,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   que quien aún lea sus ficheros (el filtro de la tarea 9, hasta que recargue) nunca los ve desaparecer. El
   suelo anti-retroceso es el `generated_at` del puntero aunque falten los ficheros: entonces se puede volver a
   instalar esa misma generación (descargada o de la APK), nunca una anterior.
-- Conjunto de claves y puntero ilegible (revisión de seguridad, CRY-007 y CRY-008): el puntero (`egtkorin-lists 4`;
+- Conjunto de claves y puntero ilegible (revisión de seguridad, CRY-007 y CRY-008): el puntero (`egtkorin-lists 4`, o 5;
   los formatos 1 a 3 se siguen leyendo) guarda también `keys=`, la huella (SHA-256) del conjunto de claves con el que se
   verificó la generación. Si no coincide con el de la app (una clave se retiró) o falta (puntero 1), la app
   vuelve a verificar el manifiesto guardado con las claves actuales antes de cualquier descarga o instalación
@@ -491,6 +491,15 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
     hasta esa relectura, tiene su texto (`check_issue_lists_not_known`).
   - Una coincidencia vale igual en una lista incompleta, y la marca no cambia ningún resultado guardado: es de la lista,
     no de la app ni del archivo.
+- Listas de una publicación anterior (`carried` del manifiesto firmado, `ActiveLists.carriedAt`): su edad es la de la
+  primera publicación que las llevó, nunca la del manifiesto. El puntero las guarda (`carried=<lista>:<fecha>`, formato 5,
+  que solo se escribe si hay alguna); el suelo anti-retroceso sigue siendo el `generated_at` del manifiesto.
+  - Archivos y apps se comparan con la fecha de su propia lista (`hashesListAt`, `stalkerwareListAt`): la misma lista otra
+    vez no obliga a comparar de nuevo, y a los 7 días es antigua aunque el manifiesto sea de hoy.
+  - El comprobador de enlaces usa la más antigua de las listas que lee, y la línea de las fuentes, la de la suya.
+  - Inicio y Ajustes enseñan la más antigua de las instaladas, y con ella se decide el aviso de los 7 días.
+  - Si después esa lista se retiene, la copia que se guarda conserva esa misma fecha.
+  - Sin el campo, todas son de la fecha del manifiesto, como antes.
 - Autoridades de certificación vetadas (revisión final I4, `DistrustedCas`, `PlatformChainCheck`): tras la
   validación TLS normal, la cadena que Android validó (`X509TrustManagerExtensions.checkServerTrusted`) más la que
   envió el servidor se rechaza si algún certificado lleva una de las 113 claves públicas (SHA-256 del SPKI) de
