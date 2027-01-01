@@ -2544,8 +2544,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     coincidencia de los mismos bytes se conserva con su fecha hasta una comparación entera con una lista no anterior;
     esta quita solo ese hallazgo (`FileScanRules.carried`, `withdraw`).
   - Aviso (`FileAlertKind.STALKERWARE_LIST`): el mismo que el de cualquier otro riesgo de un archivo (ver «Avisos de
-    archivos»), uno por archivo. Si el archivo ya tenía un aviso de riesgo con el mismo contenido y sigue a la vista o
-    contado en el resumen, no se publica nada y solo cambia la marca; si ya no está, sale uno nuevo, con otra etiqueta.
+    archivos»), uno por archivo. Si el archivo ya tenía un aviso de riesgo con el mismo contenido y sigue a la vista,
+    o contado en un resumen que sigue a la vista, no se publica nada y solo cambia la marca; si ya no está, sale uno
+    nuevo, con otra etiqueta. Lo que contaba un resumen que se borró no lo cuenta el siguiente.
     Si la lista retira la coincidencia y quedan otros riesgos, no avisa otra vez.
   - Pantallas: la frase del hallazgo con la fuente (si la lista instalada es la de la coincidencia) y la fecha, «EgtKorin
     no lo ha movido.» y, en un instalador, «No comparado con la lista de apps espía» cuando `comparedWith` no puede decir

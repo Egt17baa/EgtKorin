@@ -58,6 +58,7 @@ class FileStalkerwareTest {
     /** Alerts told outside a pass: each of those sounds. */
     private var loose = 0
     private var inBatch = false
+    private var posting = Published.POSTED
     private val engine = Engine()
     private var version = 7
     private var malwareAt: Long? = 1L
@@ -189,7 +190,7 @@ class FileStalkerwareTest {
                     ): Published {
                         row?.let { published += it }
                         if (!inBatch) loose++
-                        return if (row != null && FileAlertKind.of(row) == null) Published.RETIRED else Published.POSTED
+                        return if (row != null && FileAlertKind.of(row) == null) Published.RETIRED else posting
                     }
 
                     override suspend fun <T> batch(block: suspend () -> T): T {
@@ -297,6 +298,27 @@ class FileStalkerwareTest {
         scan(other)
         assertEquals("another content", listOf(null), published.map { it.alertedKind })
         assertEquals("STALKERWARE_LIST", row(other).alertedKind)
+    }
+
+    /** Until the alert of another content is up the mark is none, in the list or not: the next sweep asks the same. */
+    @Test
+    fun the_mark_of_what_was_there_before_does_not_stay_while_another_content_is_told() {
+        val marks =
+            listOf("a.docm", "b.docm").map { name ->
+                val f = file(name)
+                engine.findings[name] = listOf(FileFinding("office_macro", null))
+                install(5)
+                posting = Published.POSTED
+                scan(f)
+                assertEquals("RISK", row(f).alertedKind)
+                f.writeText("another content of $name")
+                if (name == "b.docm") engine.listed += sha(f)
+                posting = Published.NOTHING
+                scan(f)
+                assertEquals(name == "b.docm", FileAlertKind.of(row(f)) == FileAlertKind.STALKERWARE_LIST)
+                row(f).alertedKind
+            }
+        assertEquals(listOf(null, null), marks)
     }
 
     @Test

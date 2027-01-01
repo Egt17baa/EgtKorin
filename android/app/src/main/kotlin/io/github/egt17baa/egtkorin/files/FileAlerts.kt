@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPort
@@ -103,8 +104,11 @@ class FileAlerts internal constructor(
         val quiet: Boolean = false,
     )
 
-    /** Risk alerts taken off the shade to keep room ([foldOldest]); the summary still counts them. */
+    /** Risk alerts taken off the shade to keep room ([foldOldest]); the summary counts them while it is shown. */
     private val folded: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** When a summary was posted that the system did not list yet; 0: none is waited for. */
+    private val summaryPostedAt = AtomicLong()
 
     /** Per live risk tag, the order it was posted in (older first when folding). */
     private val riskOrder = ConcurrentHashMap<String, Long>()
@@ -286,6 +290,7 @@ class FileAlerts internal constructor(
         kind: FileAlertKind,
         quiet: Boolean,
     ): Published {
+        forgetCounted()
         val old = FileAlertTags.oldTag(row.path)
         val version = versionOf(row)
         val oldUp = isOldUp(old)
@@ -325,7 +330,7 @@ class FileAlerts internal constructor(
                 false
             }
 
-            tag in folded || isFileUp(row.path) -> {
+            (tag in folded && isSummaryUp()) || isFileUp(row.path) -> {
                 forget(tag)
                 true
             }
@@ -338,6 +343,7 @@ class FileAlerts internal constructor(
 
             else -> {
                 forget(tag)
+                folded.remove(tag)
                 riskOrder.remove(tag)
                 port.cancel(tag, ID)
                 tags.remove(row.path)
@@ -352,6 +358,7 @@ class FileAlerts internal constructor(
     ): Boolean = token.startsWith(kind.token + TOKEN_SEPARATOR) && this.version == version
 
     private fun publishHeld(q: QuarantineEntity): Published {
+        forgetCounted()
         val tag = quarantineTag(q.id)
         return when {
             FileAlertKind.of(q) == null -> {
@@ -602,6 +609,7 @@ class FileAlerts internal constructor(
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(tag: String) {
+        forgetCounted()
         forget(tag)
         folded.remove(tag)
         riskOrder.remove(tag)
@@ -617,9 +625,24 @@ class FileAlerts internal constructor(
         changed: Set<String>,
         risks: Int = 0,
     ) {
-        val others = port.active().count { it.id == ID && it.tag !in changed && it.isRisk() }
+        val active = port.active()
+        val others = active.count { it.id == ID && it.tag !in changed && it.isRisk() }
         val count = others + folded.count { it !in changed } + risks
+        val waits = count >= 2 && active.none { it.id == SUMMARY_ID }
+        summaryPostedAt.set(if (waits) SystemClock.elapsedRealtime() else 0)
         if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
+    }
+
+    private fun isSummaryUp(): Boolean = port.active().any { it.id == SUMMARY_ID }
+
+    /**
+     * Before anything is posted or cancelled: once the summary is gone (the user cleared it), nothing shown counts the
+     * [folded] alerts, so they are over. One just posted may not be listed yet: it is given [SUMMARY_WAIT_MS].
+     */
+    private fun forgetCounted() {
+        if (folded.isEmpty() || isSummaryUp()) return
+        val posted = summaryPostedAt.get()
+        if (posted == 0L || SystemClock.elapsedRealtime() - posted >= SUMMARY_WAIT_MS) folded.clear()
     }
 
     private fun StatusBarNotification.isRisk(): Boolean = notification.group == GROUP_RISK
@@ -776,6 +799,9 @@ class FileAlerts internal constructor(
 
         /** When a pending alert is looked for again, off the queue's path: about 0.3 s, 1 s and 3 s after `notify`. */
         private val CONFIRM_STEPS_MS = longArrayOf(300, 700, 2_000)
+
+        /** How long the system may take to list a summary: as the alerts ([CONFIRM_STEPS_MS]). */
+        private val SUMMARY_WAIT_MS = CONFIRM_STEPS_MS.sum()
 
         private const val QUARANTINE_PREFIX = "q:"
         private const val MAX_NAME = 40

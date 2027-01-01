@@ -36,7 +36,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.Base64
 
 /**
@@ -348,6 +350,114 @@ class FileAlertNeutralTest {
         first.sweep()
         assertEquals(before, tags())
         assertEquals("STALKERWARE_LIST", results.rows.value[PATH]!!.alertedKind)
+    }
+
+    /** The first of more risks than the shade keeps: only counted in the summary. */
+    private fun counted(port: AlertPort = this.port): Process {
+        store(macro(PATH))
+        val first = process(port = port)
+        first.sweep()
+        store(*(1..FileAlerts.MAX_LIVE_RISK).map { macro("$DIR/$it.docm") }.toTypedArray())
+        first.sweep()
+        assertEquals("6 files with risk", summary())
+        assertFalse(FileAlertTags(context).get(PATH) in tags())
+        return first
+    }
+
+    /** [PATH] enters the list: it has an alert, and its tag is not [earlier]. */
+    private fun assertToldAnew(
+        app: Process,
+        earlier: String?,
+    ) {
+        enters(PATH)
+        assertEquals(1, app.sweep())
+        val tag = FileAlertTags(context).get(PATH)
+        assertTrue(tag in tags())
+        assertFalse(tag == earlier)
+        assertEquals("once", 0, app.sweep())
+    }
+
+    /** The user took everything off the shade, the summary too: what it counted is not shown any more. */
+    @Test
+    fun a_file_only_counted_that_enters_the_list_after_all_was_cleared_is_told() {
+        val app = counted()
+        val earlier = FileAlertTags(context).get(PATH)
+        manager.cancelAll()
+        assertToldAnew(app, earlier)
+        assertEquals(1, up().size)
+        assertNull(summary())
+    }
+
+    /** Also when it was cleared before the app saw the summary listed: one alert more is better than none. */
+    @Test
+    fun a_file_counted_in_a_summary_never_seen_is_told_when_it_enters_the_list() {
+        val late =
+            object : AlertPort by port {
+                override fun active() = port.active().filter { it.id != FileAlerts.SUMMARY_ID }
+            }
+        val app = counted(late)
+        val earlier = FileAlertTags(context).get(PATH)
+        up().forEach { manager.cancel(it.tag, it.id) }
+        assertToldAnew(app, earlier)
+        store(macro(OTHER))
+        app.sweep()
+        assertEquals("not counted twice", "2 files with risk", summary())
+    }
+
+    /** A summary posted after that counts only what came after. */
+    @Test
+    fun a_later_summary_does_not_count_what_was_cleared() {
+        val app = counted()
+        val earlier = FileAlertTags(context).get(PATH)
+        manager.cancelAll()
+        store(macro(OTHER))
+        app.sweep()
+        assertNull("one alert", summary())
+        store(macro(THIRD))
+        app.sweep()
+        assertEquals("2 files with risk", summary())
+        assertToldAnew(app, earlier)
+        assertEquals("3 files with risk", summary())
+    }
+
+    /** Only the summary goes, and the next risk brings another one: it has what is on the shade, and what it folds. */
+    @Test
+    fun what_a_cleared_summary_counted_is_told_when_it_enters_the_list() {
+        val app = counted()
+        val earlier = FileAlertTags(context).get(PATH)
+        manager.cancel(null, FileAlerts.SUMMARY_ID)
+        store(macro(OTHER))
+        app.sweep()
+        assertEquals("6 files with risk", summary())
+        assertToldAnew(app, earlier)
+    }
+
+    /** The system lists a summary a moment after it is posted: meanwhile what it counts is not lost. */
+    @Test
+    fun a_summary_not_listed_yet_still_counts() {
+        var listed = false
+        val late =
+            object : AlertPort by port {
+                override fun active() = port.active().filter { listed || it.id != FileAlerts.SUMMARY_ID }
+            }
+        val app = process(port = late)
+        store(*(1..FileAlerts.MAX_LIVE_RISK + 3).map { macro("$DIR/$it.docm") }.toTypedArray())
+        app.sweep()
+        assertEquals("8 files with risk", summary())
+        listed = true
+        store(macro(OTHER))
+        app.sweep()
+        assertEquals("9 files with risk", summary())
+        // Never listed, for as long as the system may take: it is not there.
+        listed = false
+        manager.cancel(null, FileAlerts.SUMMARY_ID)
+        store(macro(PATH))
+        app.sweep()
+        assertEquals("6 files with risk", summary())
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+        store(macro(THIRD))
+        app.sweep()
+        assertEquals("6 files with risk", summary())
     }
 
     /** Other content at the same path is posted in its place, in the list or not. */

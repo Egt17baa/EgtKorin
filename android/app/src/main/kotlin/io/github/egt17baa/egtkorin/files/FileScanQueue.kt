@@ -1458,9 +1458,9 @@ class FileScanQueue(
      * Stores [row], with [entries] (the hex entry hashes of the analysis [row] holds, null for none: route S; kept only
      * for a complete list, [FileRows.write]), and, if [alert], tells [alerts] what it merits and writes the mark (spec
      * §5.2 point 3). Every write of a row that holds an analysis passes its entries again: a write drops the old list
-     * (lane D step 0, concern 1). The row carries the stored mark of now (what is posted for its path); the sink is
-     * told when what the row merits is not that mark, or when the row is about [newContent] and merits an alert
-     * (posted again for the new content). To the end once started, alone with the sweeps.
+     * (lane D step 0, concern 1). The row carries the stored mark of now (what is posted for its path), or none
+     * when it is about [newContent] and merits an alert (posted again for the new content); the sink is told when what
+     * the row merits is not that mark. To the end once started, alone with the sweeps.
      */
     private suspend fun store(
         row: FileScanResultEntity,
@@ -1469,18 +1469,17 @@ class FileScanQueue(
         entries: Collection<String>? = null,
     ) = withContext(NonCancellable) {
         alone {
-            val marked = row.copy(alertedKind = results.get(row.path)?.alertedKind)
+            val merited = FileAlertKind.of(row)
+            val repost = alert && newContent && merited != null
+            // Of another content nothing was told yet.
+            val marked = row.copy(alertedKind = if (repost) null else results.get(row.path)?.alertedKind)
             rows.write(marked, entries)
             // Emulator fault point (debug only): the verdict is stored and its alert not yet told; the startup
             // sweep must post it when the app comes back (Plan 5b Task 27).
             if (alert) TestHooks.point("after-file-verdict-write")
-            val merited = FileAlertKind.of(marked)
             val known = merited?.let { FileAlertKind.told(marked.alertedKind, it) } ?: (marked.alertedKind == null)
-            val repost = newContent && merited != null
-            if (alert && (!known || repost)) {
-                // Of another content nothing was told yet.
-                val told = if (repost) marked.copy(alertedKind = null) else marked
-                when (tell { alerts.publish(told, null) }) {
+            if (alert && !known) {
+                when (tell { alerts.publish(marked, null) }) {
                     Published.POSTED -> if (merited != null) results.setAlerted(marked.path, merited.name)
                     Published.RETIRED -> if (merited == null) results.setAlerted(marked.path, null)
                     Published.NOT_PERMITTED, Published.NOTHING -> Unit
