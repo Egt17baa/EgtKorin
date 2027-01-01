@@ -157,6 +157,21 @@ sealed interface QuarantineMessage {
         val name: String,
     ) : QuarantineMessage
 
+    /** The copy of a move that did not end was deleted, and the original was seen in its place. */
+    data class DeletedInPlace(
+        val name: String,
+    ) : QuarantineMessage
+
+    /** Nothing was deleted: the original is gone by now, and the copy may be the only one. */
+    data class OnlyCopy(
+        val name: String,
+    ) : QuarantineMessage
+
+    /** It has no row, and it is not known what took it off. */
+    data class NotHeld(
+        val name: String,
+    ) : QuarantineMessage
+
     /** It may not be held as any other file: the move may still be half way, or the original may be in its place. */
     data class KeepUnknown(
         val name: String,
@@ -377,18 +392,25 @@ class QuarantineViewModel(
     /** «Quedarme la copia» of a move that did not end, confirmed on this screen. */
     fun keepStuck(id: String) =
         call("keep", id) { name ->
-            if (sources.keepStuck(id) == StuckEnd.HELD) {
-                QuarantineMessage.CopyKept(name)
-            } else {
-                QuarantineMessage.KeepUnknown(name)
+            when (sources.keepStuck(id)) {
+                StuckEnd.HELD -> QuarantineMessage.CopyKept(name)
+
+                StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
+
+                // The last three are no answer to it.
+                StuckEnd.WAITS, StuckEnd.DELETED, StuckEnd.DELETED_IN_PLACE, StuckEnd.ONLY_COPY,
+                -> QuarantineMessage.KeepUnknown(name)
             }
         }
 
-    /** «Borrar» of a move that did not end, confirmed on this screen: held or waiting, its copy was not deleted. */
+    /** «Borrar» of a move that did not end, confirmed on this screen. */
     fun deleteStuck(id: String) =
         call("delete", id) { name ->
             when (sources.deleteStuck(id)) {
-                StuckEnd.DELETED, StuckEnd.GONE -> QuarantineMessage.Deleted(name)
+                StuckEnd.DELETED -> QuarantineMessage.Deleted(name)
+                StuckEnd.DELETED_IN_PLACE -> QuarantineMessage.DeletedInPlace(name)
+                StuckEnd.ONLY_COPY -> QuarantineMessage.OnlyCopy(name)
+                StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
                 StuckEnd.HELD, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
             }
         }

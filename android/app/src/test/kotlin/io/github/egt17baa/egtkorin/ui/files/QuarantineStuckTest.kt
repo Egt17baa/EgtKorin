@@ -181,7 +181,7 @@ class QuarantineStuckTest {
         show(vm)
         reach("Operación sin terminar: ")
         tap("Borrar")
-        inDialog("esta copia es la única que queda", substring = true).assertExists()
+        inDialog("esta puede ser la única copia", substring = true).assertExists()
         assertEquals(emptyList<String>(), calls)
         confirm("Borrar")
         assertEquals(listOf("deleteStuck:stuck"), calls)
@@ -206,17 +206,20 @@ class QuarantineStuckTest {
             listOf<Pair<(QuarantineViewModel) -> Unit, (StuckEnd?) -> QuarantineMessage>>(
                 { vm: QuarantineViewModel -> vm.keepStuck("stuck") } to
                     { end ->
-                        if (end == StuckEnd.HELD) {
-                            QuarantineMessage.CopyKept(name)
-                        } else {
-                            QuarantineMessage.KeepUnknown(name)
+                        when (end) {
+                            StuckEnd.HELD -> QuarantineMessage.CopyKept(name)
+                            StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
+                            else -> QuarantineMessage.KeepUnknown(name)
                         }
                     },
                 { vm: QuarantineViewModel -> vm.deleteStuck("stuck") } to
                     { end ->
                         when (end) {
                             null -> QuarantineMessage.DeleteUnknown(name)
-                            StuckEnd.DELETED, StuckEnd.GONE -> QuarantineMessage.Deleted(name)
+                            StuckEnd.DELETED -> QuarantineMessage.Deleted(name)
+                            StuckEnd.DELETED_IN_PLACE -> QuarantineMessage.DeletedInPlace(name)
+                            StuckEnd.ONLY_COPY -> QuarantineMessage.OnlyCopy(name)
+                            StuckEnd.GONE -> QuarantineMessage.NotHeld(name)
                             StuckEnd.HELD, StuckEnd.WAITS -> QuarantineMessage.DeleteFailed(name)
                         }
                     },
@@ -229,6 +232,18 @@ class QuarantineStuckTest {
                 assertEquals("$end", listOf(answer(end)), vm.state.value.messages)
             }
         }
+    }
+
+    /** What was asked and came out otherwise stays until it is dismissed. */
+    @Test
+    fun what_came_out_otherwise_is_no_success() {
+        val otherwise =
+            listOf(
+                QuarantineMessage.DeletedInPlace(name),
+                QuarantineMessage.OnlyCopy(name),
+                QuarantineMessage.NotHeld(name),
+            )
+        assertEquals(emptyList<QuarantineMessage>(), otherwise.filter { it.isSuccess })
     }
 
     @Test

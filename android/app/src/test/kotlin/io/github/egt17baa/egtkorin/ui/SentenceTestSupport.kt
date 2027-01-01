@@ -34,9 +34,11 @@ internal fun ComposeTestRule.reach(text: String): SemanticsNodeInteraction {
     return if (lazy) node else node.performScrollTo()
 }
 
-/** [text] is on the screen once, and all its lines are drawn: none cut at the end, at the side or by its node. */
-internal fun ComposeTestRule.assertWhole(text: String): SemanticsNodeInteraction {
-    val node = reach(text)
+/** [text], in [node], is on the screen once, and all its lines are drawn: none cut at its end, side or node. */
+internal fun ComposeTestRule.assertWhole(
+    text: String,
+    node: SemanticsNodeInteraction = reach(text),
+): SemanticsNodeInteraction {
     val results = mutableListOf<TextLayoutResult>()
     node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
     val layout = results.single()

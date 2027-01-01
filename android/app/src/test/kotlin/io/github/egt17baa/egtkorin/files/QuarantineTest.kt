@@ -1463,22 +1463,92 @@ class QuarantineTest {
             }
         }
 
-    /** The original can be seen by then: it is settled as the recovery does, and no only copy is deleted. */
+    /** The original is known to be gone by then: what is left is the only copy, and the warning did not say so. */
     @Test
-    fun a_stuck_move_that_can_be_settled_by_then_is_settled() =
+    fun a_stuck_move_whose_original_is_gone_by_then_keeps_its_copy() =
         runBlocking {
             for (delete in listOf(true, false)) {
-                // The original went meanwhile: what is left is the only copy, and the warning did not say so.
                 val (q, row) = stuck { f -> fs.blind = { it == f } }
                 mend()
                 assertTrue(File(row.originalDir!!, row.originalName).delete())
-                assertEquals(StuckEnd.HELD, if (delete) q.deleteStuck(row.id) else q.keepStuck(row.id))
+                val end = if (delete) q.deleteStuck(row.id) else q.keepStuck(row.id)
+                assertEquals(if (delete) StuckEnd.ONLY_COPY else StuckEnd.HELD, end)
                 assertHeldOnce("settled, delete $delete")
                 // No longer stuck: neither takes a row that is held, nor one that is gone.
                 assertEquals(StuckEnd.HELD, q.deleteStuck(row.id))
                 assertEquals(1, copiesInQuarantine())
                 assertEquals(StuckEnd.GONE, q.deleteStuck("none"))
                 assertEquals(StuckEnd.GONE, q.keepStuck("none"))
+            }
+        }
+
+    /**
+     * The original can be read again by then, in its place: what the person asked is done with the copy, and the
+     * original is never deleted nor the copy given up for it. Both said so before they confirmed.
+     */
+    @Test
+    fun what_the_person_asks_of_a_stuck_move_never_touches_the_original() =
+        runBlocking {
+            for (copy in listOf("good", "damaged", "a part that was cut")) {
+                for (delete in listOf(true, false)) {
+                    val at = "the copy is $copy, delete $delete"
+                    val (q, row) = stuck { f -> fs.blind = { it == f } }
+                    mend()
+                    val f = File(row.originalDir!!, row.originalName)
+                    val other = CONTENT.dropLast(1)
+                    if (copy != "good") stored(row).writeText(other)
+                    if (copy == "a part that was cut") stored(row).renameTo(File(qdir, row.id + ".part"))
+                    val end = if (delete) q.deleteStuck(row.id) else q.keepStuck(row.id)
+                    assertEquals(at, CONTENT, f.readText())
+                    if (delete) {
+                        assertEquals(at, StuckEnd.DELETED_IN_PLACE, end)
+                        assertNothingInQuarantine()
+                    } else {
+                        assertEquals(at, StuckEnd.HELD, end)
+                        assertEquals(at, if (copy == "good") CONTENT else other, stored(rows().single()).readText())
+                        assertEquals(at, QuarantineState.HELD, rows().single().state)
+                    }
+                    assertEquals("$at: the answer says it", emptyList<String>(), notices().read().stillInPlace.names)
+                    // Nor later: it is a held file as any other.
+                    quarantine().recover()
+                    assertEquals(at, CONTENT, f.readText())
+                }
+            }
+        }
+
+    /** Nothing to keep: neither a copy nor a part, or one that is empty or cannot be read. */
+    @Test
+    fun a_stuck_move_with_no_copy_has_nothing_to_keep() =
+        runBlocking {
+            for (left in listOf(null, "", CONTENT)) {
+                val (q, row) = stuck { f -> fs.blind = { it == f } }
+                assertTrue(stored(row).delete())
+                val part = File(qdir, row.id + ".part")
+                left?.let(part::writeText)
+                val before = fs.blind
+                if (left == CONTENT) fs.blind = { before(it) || it == part }
+                assertEquals("$left", StuckEnd.WAITS, q.keepStuck(row.id))
+                assertEquals(QuarantineState.MOVING, dao.get(row.id)!!.state)
+            }
+        }
+
+    /** Of a picked file, its document may still be in its app: kept, it is told; deleted, there is nothing to tell. */
+    @Test
+    fun a_stuck_picked_file_is_kept_or_deleted_with_its_notice() =
+        runBlocking {
+            for (delete in listOf(true, false)) {
+                fresh()
+                val id = (movePicked().first as MoveResult.Moved).id
+                dao.upsert(dao.get(id)!!.copy(state = QuarantineState.MOVING))
+                fs.blind = { it.name.endsWith(".q") }
+                val q = quarantine()
+                q.recover()
+                assertEquals(1, q.stuck().size)
+                mend()
+                val end = if (delete) q.deleteStuck(id) else q.keepStuck(id)
+                assertEquals(if (delete) StuckEnd.DELETED else StuckEnd.HELD, end)
+                assertEquals(if (delete) 0 else 1, copiesInQuarantine())
+                assertEquals(if (delete) 0 else 1, notices().read().originalMaybeLeft.count)
             }
         }
 
@@ -1581,12 +1651,29 @@ class QuarantineTest {
             q.recover()
             assertFalse("opened", f in read)
             assertWaits("the gate says no", q)
-            val row = rows().single()
-            assertEquals("nor is its copy given up meanwhile", StuckEnd.WAITS, q.deleteStuck(row.id))
-            assertEquals(StuckEnd.WAITS, q.keepStuck(row.id))
-            assertWaits("still", q)
             quarantine().recover()
             assertHeldOnce("the gate says yes")
+        }
+
+    /** However long it is being written: what the person asks of the copy needs no look at the original. */
+    @Test
+    fun a_stuck_move_ends_as_asked_while_its_original_is_being_written() =
+        runBlocking {
+            for (delete in listOf(true, false)) {
+                fresh()
+                val f = diedBeforeTheDelete()
+                val read = mutableListOf<File>()
+                fs.afterHash = { read += it }
+                val q = quarantine(mayLook = { it != f.path })
+                q.recover()
+                val row = q.stuck().single()
+                val end = if (delete) q.deleteStuck(row.id) else q.keepStuck(row.id)
+                assertEquals(if (delete) StuckEnd.DELETED else StuckEnd.HELD, end)
+                assertFalse("opened", f in read)
+                assertEquals(CONTENT, f.readText())
+                assertEquals(if (delete) 0 else 1, copiesInQuarantine())
+                assertEquals(0, q.unfinished())
+            }
         }
 
     /** A move never leaves the phone with its storage low, by Android's own measure. */

@@ -99,7 +99,13 @@ enum class StuckEnd {
     /** Its copy was deleted, as asked. */
     DELETED,
 
-    /** It has no row any more: the original was seen in its place ([NoticeKind.STILL_IN_PLACE]), or it ended before. */
+    /** The same, and the original was seen in its place then. */
+    DELETED_IN_PLACE,
+
+    /** Its copy is held and was not deleted: the original is known to be gone by now, so it may be the only one. */
+    ONLY_COPY,
+
+    /** It has no row any more. */
     GONE,
 
     /** As it was: it could not be done now. */
@@ -401,16 +407,18 @@ class Quarantine(
     suspend fun stuck(): List<QuarantineEntity> = guardedOperation { dao.inState(listOf(QuarantineState.MOVING)) }
 
     /**
-     * Ends the move [id] with its copy held, as the person asked: the original is not touched, and may still be where
-     * it was (its result stays). One that can be settled by now is settled as [recover] does.
+     * Ends the move [id] with its copy held, as the person asked, whether the original is in its place or not: it is
+     * not touched, and its result stays. With no copy yet, the part is it, whatever its bytes ([onlyPart]).
      */
     suspend fun keepStuck(id: String): StuckEnd =
         guardedOperation {
-            endStuck(id) { row ->
+            endStuck(id, { StuckEnd.HELD }) { row, _ ->
                 if (fs.missing(stored(row))) {
-                    if (!sameHash(fs.hash(partOf(row)), row.sha256)) return@endStuck StuckEnd.WAITS
-                    fs.rename(partOf(row), stored(row))
+                    val part = partOf(row)
+                    if (fs.hash(part) == null || isEmpty(part)) return@endStuck StuckEnd.WAITS
+                    fs.rename(part, stored(row))
                 }
+                if (row.origin == QuarantineOrigin.PICKED) tellOriginal(row)
                 hold(row)
                 StuckEnd.HELD
             }
@@ -418,19 +426,19 @@ class Quarantine(
 
     /**
      * Ends the move [id] by deleting its copy: call only after the user confirmed, warned that the original may still
-     * be where it was and that, if it is not, the copy is the only one. The original is not touched. One that can be
-     * settled by now is settled as [recover] does and nothing is deleted: of a copy known to be the only one the
-     * person was not told.
+     * be where it was and that, if it is not, the copy may be the only one. The original is not touched. If it is known
+     * to be gone by now, nothing is deleted: the person was not told that.
      */
     suspend fun deleteStuck(id: String): StuckEnd =
         guardedOperation {
-            endStuck(id) { row ->
+            endStuck(id, { StuckEnd.ONLY_COPY }) { row, original ->
                 dao.upsert(row.copy(state = QuarantineState.DELETING))
                 try {
                     fs.delete(partOf(row))
                     fs.delete(stored(row))
+                    if (row.origin == QuarantineOrigin.PICKED) withdrawOriginal(row)
                     dao.delete(row.id)
-                    StuckEnd.DELETED
+                    if (original?.inPlace == true) StuckEnd.DELETED_IN_PLACE else StuckEnd.DELETED
                 } catch (e: IOException) {
                     safeLog("quarantine: copy of a stuck move not deleted", e)
                     dao.upsert(row)
@@ -439,22 +447,25 @@ class Quarantine(
             }
         }
 
-    /** Settles the move [id] if it can be by now; else [end], of a row that still waits. */
+    /**
+     * Ends the move [id] with [end], given what is at its original's path; or, if the original is known to be gone by
+     * now, as [recover] does, and [settled] then says how. The original is only looked at: nothing here deletes it. If
+     * somebody may be writing it, it is not even looked at, and what the person asked is done all the same.
+     */
     @Suppress("ReturnCount") // One early exit per way in which there is nothing left to end.
     private suspend fun endStuck(
         id: String,
-        end: suspend (QuarantineEntity) -> StuckEnd,
+        settled: () -> StuckEnd,
+        end: suspend (QuarantineEntity, Original?) -> StuckEnd,
     ): StuckEnd {
-        dao.get(id)?.takeIf { it.state == QuarantineState.MOVING }?.let { row ->
-            if (!mayLookAt(row)) return StuckEnd.WAITS
-            contained("move") { recoverMove(row, answered = false) }
+        val before = dao.get(id) ?: return StuckEnd.GONE
+        if (before.state != QuarantineState.MOVING) {
+            return if (before.state == QuarantineState.HELD) StuckEnd.HELD else StuckEnd.WAITS
         }
+        val original = if (mayLookAt(before)) originalOf(before) else null
+        if (original?.left == true) contained("move") { settleBy(before, original, answered = true) }
         val row = dao.get(id) ?: return StuckEnd.GONE
-        return when (row.state) {
-            QuarantineState.MOVING -> end(row)
-            QuarantineState.HELD -> StuckEnd.HELD
-            else -> StuckEnd.WAITS
-        }
+        return if (row.state == QuarantineState.MOVING) end(row, original) else settled()
     }
 
     /**
@@ -506,10 +517,10 @@ class Quarantine(
      * Finishes or undoes every `MOVING`, `RESTORING` and `DELETING` row (spec §5.6), and every `.part` that none of
      * them needs ([settleParts]): at start-up, and each time the quarantine is opened (a process may live for days).
      * Returns how many rows and files it settled. A row that cannot be settled now is left for the next time. What the
-     * user is to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds [lock],
-     * but for a «Guardar como» writing its document, whose row is in [savingAs]. The first [move] of a process runs it
-     * too if it has not run yet (Task 16 m6: a pass that moves a file before the start-up recovery would leave two
-     * `HELD` rows for it). With nothing pending it is one query and one folder read.
+     * user is to be told is stored first ([notices]): it needs no screen. Never an operation in flight: each one holds
+     * [lock], but for a «Guardar como» writing its document, whose row is in [savingAs]. The first [move] of a process
+     * runs it too if it has not run yet (Task 16 m6: a pass that moves a file before the start-up recovery would leave
+     * two `HELD` rows for it). With nothing pending it is one query and one folder read.
      */
     suspend fun recover(): Int = guardedOperation { recoverLocked() }
 
@@ -1258,15 +1269,23 @@ class Quarantine(
      * ([answered]: [undoMove]). That the document of a picked file may still be in its app is kept before its row is
      * `HELD` (once: by its id), and goes with a row without a copy.
      */
-    @Suppress("ReturnCount") // Each state of the files found settles the row at once.
     private suspend fun recoverMove(
         row: QuarantineEntity,
         answered: Boolean,
     ): Boolean {
         // Somebody may be writing the original right now: it is not opened, and the row waits.
         if (!mayLookAt(row)) return false
+        return settleBy(row, originalOf(row), answered)
+    }
+
+    /** [recoverMove] of a row whose [original] was just looked at. Only one that is in its place is ever deleted. */
+    @Suppress("ReturnCount") // Each state of the files found settles the row at once.
+    private suspend fun settleBy(
+        row: QuarantineEntity,
+        original: Original?,
+        answered: Boolean,
+    ): Boolean {
         val q = stored(row)
-        val original = originalOf(row)
         if (gone(q)) return if (original?.whole == true) undoMove(row, answered) else withoutStored(row, original)
         fs.delete(partOf(row))
         if (original != null && !original.left && !original.inPlace) return false

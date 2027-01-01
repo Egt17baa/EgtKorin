@@ -2975,8 +2975,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     una operación en curso. Un movimiento que el repaso no puede terminar, porque no se sabe si el original sigue en su
     sitio, sale debajo con su nombre y dos botones, cada uno con su confirmación: «Quedarme la copia» (`keepStuck`: la
     fila pasa a `HELD`) y «Borrar» (`deleteStuck`: se borra la copia, con el aviso de que puede ser la única; un archivo
-    de la lista de stalkerware pide además el aviso de siempre). Antes se prueba el repaso otra vez: si entonces se
-    sabe que el original ya no está, la copia se guarda y no se borra. Ninguno toca el original. Cuando el repaso
+    de la lista de stalkerware pide además el aviso de siempre). Ninguno borra
+    el original, tampoco si entonces se ve en su sitio: la copia se guarda o se borra como se pidió, y si se borró se
+    dice que el original sigue ahí. Si otra app lo está escribiendo, ni se mira. Solo si entonces se sabe que ya no
+    está, «Borrar» no borra: la copia puede ser la única, y se dice. Cuando el repaso
     termina un movimiento, se retiran el resultado de esa ruta con ese hash y su aviso de «no se pudo mover». Una fila
     `HELD` cuya copia ya no está no ofrece «Restaurar», solo «Borrar», y lo dice. Un corte entre crear el destino y guardar su identidad deja un archivo **vacío** que nadie
     borra, y se dice (aceptado, [S8]).
