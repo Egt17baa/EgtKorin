@@ -10,6 +10,7 @@
 //! - **QR** ([`check_qr`]): [`classify_qr`] says what the content is; its fields, signals and
 //!   issues go to the report, and each of its [`QrSummary::values`](super::QrSummary) is read alone:
 //!   as a text, or as one address.
+//!   A code that is only a text and asks to call a premium-rate number (`check::calls`) has that signal too.
 //! - **Each item.** A link goes through [`parse_url`]; a bare domain or an e-mail domain through
 //!   [`parse_host`] and is analyzed with no scheme of its own (never as an `http://` link, which
 //!   would always raise [`SignalCode::Http`](super::SignalCode::Http)). One that does not parse is
@@ -255,10 +256,23 @@ pub fn check_qr(
     for issue in summary.issues {
         scan.doubts.note(issue);
     }
+    let mut signals = summary.signals;
+    // Past the deadline nothing more is read.
+    if summary.kind == QrKind::Text && !clock.is_late() {
+        let found = extract_with_spans(payload, lists.psl(), limits, &mut clock);
+        for call in premium_calls(&mask(payload, &found.spans), limits.signals_per_item) {
+            // What may be a wifi password is not said.
+            let part = if summary.redacted { "" } else { &call.part };
+            let call = Signal::new(call.code, part);
+            if signals.len() < limits.signals_per_item && !signals.contains(&call) {
+                signals.push(call);
+            }
+        }
+    }
     let qr = QrReport {
         kind: summary.kind,
         fields: group(summary.fields),
-        signals: summary.signals,
+        signals,
         redacted: summary.redacted,
     };
     // The whole content too, so that nothing that was left out goes without the net.
@@ -275,7 +289,7 @@ pub fn check_qr(
         declared: declared_addresses(payload),
         linked: linked_addresses(payload),
     };
-    // No message analyzer runs.
+    // No message analyzer runs, and its signals are of the code.
     let own = Own {
         signals: Vec::new(),
         qr: Some(qr),
