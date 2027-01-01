@@ -126,6 +126,9 @@ class LargeFileLaneTest {
         /** Whether it can compare hashes that it is given. */
         var answers = true
 
+        /** How long the hash of any other file takes. */
+        var hashTakesMs = 0L
+
         /** Runs while a file of over 4 GiB is hashed. */
         var hashing: () -> Unit = {}
 
@@ -161,6 +164,7 @@ class LargeFileLaneTest {
 
         override suspend fun hash(file: OpenedFile): FileHash {
             hashes += file.displayName
+            elapsed += hashTakesMs
             if (file.identity!!.size > FOUR_GIB) return told(file, null, "too_large")
             return told(file, sha(paths.getValue(file.pfd).readBytes()), null)
         }
@@ -866,6 +870,25 @@ class LargeFileLaneTest {
         assertEquals(listOf("", "1", "2"), cursors("a.zip"))
         assertEquals(FileStatus.COMPLETE, row(f)!!.status)
         assertEquals(3, row(f)!!.entries)
+    }
+
+    /** Each time its date changes it is hashed again, and that is time of this file too: it ends, and never complete. */
+    @Test
+    fun a_file_whose_date_never_stays_ends() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        only(1)
+        turn()
+        allows = { true }
+        engine.hashTakesMs = 5 * 60_000L
+        repeat(6) {
+            write(f, "content of a.zip")
+            turn()
+        }
+        assertEquals(listOf("time_limit") to FileStatus.PARTIAL, row(f)!!.issues to row(f)!!.status)
+        assertEquals(FileVerdict.NO_MATCH, row(f)!!.verdict)
+        assertEquals("three times of five minutes", 4, engine.hashes.size)
+        assertEquals(listOf(""), cursors("a.zip"))
+        assertNull(place(f))
     }
 
     @Test

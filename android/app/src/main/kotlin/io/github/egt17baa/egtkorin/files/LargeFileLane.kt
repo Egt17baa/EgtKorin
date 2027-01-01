@@ -227,7 +227,7 @@ class LargeFileLane(
 
     /**
      * The file is not the one of [row] any more, or may not be; [sure]: nothing read of it holds, whatever its bytes.
-     * It is read again, and then waits for the next run: somebody may be writing it.
+     * It is read again, which takes of its time too, and then waits for the next run: somebody may be writing it.
      */
     private suspend fun changed(
         row: FileScanResultEntity,
@@ -236,14 +236,18 @@ class LargeFileLane(
     ): Step =
         queue.largeTurn {
             if (!isAt(place)) return@largeTurn Step.PASS
+            val start = elapsedMs()
             reread(row)
+            val took = elapsedMs() - start
             val now = results.get(row.path)?.takeIf(FileLimits::waits)
-            val at = rows.progressOf(row.path)
-            if (now == null || at == null) return@largeTurn Step.PASS
+            val stored = rows.progressOf(row.path)
+            if (now == null || stored == null) return@largeTurn Step.PASS
+            val at = stored.copy(spentMs = stored.spentMs + took.coerceIn(0, LargeFileRules.FILE_BUDGET_MS))
+            if (!rows.setProgress(stored, at)) return@largeTurn Step.PASS
             if (!sure && now.sha256 == row.sha256) return@largeTurn Step.PASS
             if (place.restarts < LargeFileRules.RESTARTS) {
-                val start = at.copy(cursor = if (sure) "" else at.cursor, deaths = 0, restarts = place.restarts + 1)
-                rows.setProgress(at, start)
+                val again = at.copy(cursor = if (sure) "" else at.cursor, deaths = 0, restarts = place.restarts + 1)
+                rows.setProgress(at, again)
             } else {
                 store(LargeFileRules.ended(now, CHANGED).copy(scannedAtMs = clock()), kept(now), null)
             }
