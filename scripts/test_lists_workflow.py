@@ -566,6 +566,20 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertEqual(sorted(order, key=build.index), order)
         self.assertIn('if [ "$rc" -eq 0 ]; then\n            before=()', build)
 
+    def test_the_build_takes_out_the_hashes_of_good_files(self):
+        # The list of data/hashes-allow.txt (what it does is tested with korin: core/crates/korin-cli/tests/cli.rs). Without
+        # the option the build would be as green, and a good file would be called malware.
+        for workflow in (LISTS, DRY):
+            korin = [c for n, c in run_commands(workflow) if n == "build lists" and c.startswith('"$KORIN" lists build ')]
+            self.assertEqual(len(korin), 1, workflow)
+            args = korin[0].split()
+            self.assertEqual(args.count("--hashes-allow"), 1, workflow)
+            file = args[args.index("--hashes-allow") + 1]
+            self.assertEqual(file, "data/hashes-allow.txt")
+            self.assertTrue((WORKFLOWS.parent.parent / file).is_file())
+            # Nothing else gives it, or takes its place.
+            self.assertEqual(sum("hashes-allow" in c for _, c in run_commands(workflow)), 1, workflow)
+
     def test_dry_run_workflow_expressions_are_allowlisted(self):
         # Review M2: no pusher-controlled value (branch name, commit message, github.event.*) in a script.
         in_run, other = expressions(DRY)
