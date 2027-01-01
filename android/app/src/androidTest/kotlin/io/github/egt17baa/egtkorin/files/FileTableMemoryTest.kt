@@ -72,14 +72,16 @@ class FileTableMemoryTest {
         val few = peak(FEW)
         fill(FEW, MANY)
         val many = peak(MANY)
-        // What it would look like with the rows held at once: not judged, it says whether the measure would see it.
+        // What it would look like with the rows held at once: it must go over the bar, or the bar would see nothing.
         val held = peakOf { runBlocking { assertEquals(FEW, rowsHeld(FEW)) } }
         val line = "fewKb=${few.kb} manyKb=${many.kb} heldKb=${held.kb} samples=${few.samples}/${many.samples}"
         E2e.log("file table memory $line sdk=${Build.VERSION.SDK_INT}")
         assertTrue("too few samples to speak of a peak: $line", minOf(few.samples, many.samples) >= MIN_SAMPLES)
+        val bar = few.kb * (100 + PERCENT_MORE)
+        assertTrue("$FEW rows held at once would pass too, so this proves nothing: $line", held.kb * 100 > bar)
         assertTrue(
             "the peak with $MANY rows is over ${100 + PERCENT_MORE} % of that with $FEW: $line",
-            many.kb * 100 <= few.kb * (100 + PERCENT_MORE),
+            many.kb * 100 <= bar,
         )
         E2e.log("$TEST passed peak_with_200000_rows_is_that_of_50000: $line")
     }
