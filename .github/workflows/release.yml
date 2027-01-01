@@ -392,6 +392,10 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] || { echo "::error::expected exactly one signed APK"; exit 1; }
           unzip -p "${apks[0]}" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
           python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
+      # The APK that is published carries NOTICE, LICENSE and LICENSES/ byte for byte and none of the test hooks of the
+      # analyzer or of the app. That the markers are the ones of this code is checked in android.yml, green on this commit.
+      - name: legal texts byte for byte and no test hooks (signed APK)
+        run: python3 -I scripts/check_apk_contents.py "$RUNNER_TEMP"/signed/*.apk
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
         run: |
@@ -544,6 +548,10 @@ jobs:
           [ "${#apks[@]}" -eq 1 ] || { echo "::error::expected exactly one signed APK"; exit 1; }
           unzip -p "${apks[0]}" assets/lists/manifest.json > "$RUNNER_TEMP/bundled-manifest.json"
           python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/bundled-manifest.json" --notice NOTICE
+      # The APK that is published carries NOTICE, LICENSE and LICENSES/ byte for byte and none of the test hooks of the
+      # analyzer or of the app. That the markers are the ones of this code is checked in android.yml, green on this commit.
+      - name: legal texts byte for byte and no test hooks (signed APK)
+        run: python3 -I scripts/check_apk_contents.py "$RUNNER_TEMP"/signed/*.apk
       # Signing and alignment must not change the engine that "engine variant" checked in the build job.
       - name: engine unchanged by signing (signed APK)
         run: |

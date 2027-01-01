@@ -300,58 +300,13 @@ jobs:
             fi
             echo "ok $apk: $(echo $abis)"
           done
-      # [S3] The analyzer's crash and hang hooks (cargo feature test-hooks, Plan 5b) exist only in the debug APK's
-      # libkorin_jni.so, for the end-to-end tests of the isolated process. Their entry-name marker must be in every
-      # debug library (so that this check can see it at all) and in no release library; the prueba job checks its
-      # own APK the same way.
-      - name: analyzer test hooks only in the debug library
+      # scripts/check_apk_contents.py, here and in release.yml: NOTICE, LICENSE and every file of LICENSES/ are in the
+      # APK byte for byte (the "Licencias" screen shows them whole), and the test hooks of the analyzer and of the app
+      # are in no library and in no DEX of it. The debug APK is the control: every marker must be seen there.
+      - name: legal texts byte for byte and no test hooks (release APK)
         run: |
-          set -euo pipefail
-          marker='egtkorin-test-hook'
-          x="$(mktemp -d)"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -p android/app/build/outputs/apk/debug/app-debug.apk "lib/$abi/libkorin_jni.so" > "$x/debug.so"
-            grep -aqF "$marker" "$x/debug.so" \
-              || { echo "::error::debug APK: lib/$abi/libkorin_jni.so lacks the test hooks (the check would be blind)"; exit 1; }
-            unzip -p android/app/build/outputs/apk/release/app-release-unsigned.apk "lib/$abi/libkorin_jni.so" > "$x/release.so"
-            if grep -aqF "$marker" "$x/release.so"; then
-              echo "::error::release APK: lib/$abi/libkorin_jni.so contains the analyzer test hooks"; exit 1
-            fi
-            echo "ok $abi: hooks in debug only"
-          done
-          rm -rf "$x"
-      # Plan 5b Task 7: the app's fault points (TestHooks, filesDir/test-hooks/<name>) exist only in the debug build's
-      # source set. Their directory name must be in the debug APK's DEX (so that this check can see it at all) and in
-      # no DEX of the release APK; the prueba job checks its own APK the same way. Since round 4 of Tasks 27+28 also
-      # the app scan's hold flag, the worker's foreground trace and the debug-only E2eAppScanReceiver: their code is
-      # inert in release (TestHooks.flag is false, trace does nothing), and this checks that R8 also left out its text.
-      # Since CI cycle 8 also the boot receiver's and the boot watch's traces (the emulator's boot evidence); since R15 the
-      # watch's offer trace (`watch offer: trigger=… accepted=… path=…`), which names the real-time matrix's triggers.
-      - name: app test hooks only in the debug DEX
-        run: |
-          set -euo pipefail
-          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ' 'watch offer: ')
-          x="$(mktemp -d)"
-          for kind in debug release; do
-            case "$kind" in
-              debug) apk=android/app/build/outputs/apk/debug/app-debug.apk ;;
-              release) apk=android/app/build/outputs/apk/release/app-release-unsigned.apk ;;
-            esac
-            mkdir "$x/$kind"
-            unzip -q "$apk" 'classes*.dex' -d "$x/$kind"
-            ls "$x/$kind"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-            for marker in "${markers[@]}"; do
-              if grep -aqF "$marker" "$x/$kind"/classes*.dex; then found=yes; else found=no; fi
-              if [ "$kind" = debug ] && [ "$found" = no ]; then
-                echo "::error::$apk: no DEX names $marker (the check would be blind)"; exit 1
-              fi
-              if [ "$kind" = release ] && [ "$found" = yes ]; then
-                echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
-              fi
-            done
-            echo "ok $kind: markers checked (${#markers[@]})"
-          done
-          rm -rf "$x"
+          python3 -I scripts/check_apk_contents.py --control android/app/build/outputs/apk/debug/app-debug.apk \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
       # Plan 5b Task 7: the debug APK's trackers.json is data/trackers.json plus the e2e target's signature
       # (Gradle task mergeDebugTrackers); the release APK's is checked byte for byte below.
       - name: trackers.json asset of the debug APK adds only the e2e signature
@@ -379,20 +334,6 @@ jobs:
           unzip -p "$apk" assets/trackers.json | cmp - data/trackers.json \
             || { echo "::error::$apk: assets/trackers.json differs from data/trackers.json"; exit 1; }
           echo "ok assets/trackers.json"
-      # NOTICE ships as the asset NOTICE, byte for byte: the "Licencias" screen shows it whole (BSD-2-Clause asks
-      # for the full licence text with the app). So do LICENSE and LICENSES/.
-      - name: legal text assets are the repository's (release APK)
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          # NOTICE, the GPL text (LICENSE), the Apache-2.0 text and the third-party licence texts, byte for byte
-          # (dictamen 2026-12-11-cambio-a-gpl-3.0-only, sections 4.6 and 4.8).
-          for f in NOTICE LICENSE LICENSES/Apache-2.0.txt LICENSES/third-party-rust.txt \
-            LICENSES/third-party-android.txt; do
-            unzip -p "$apk" "assets/$f" | cmp - "$f" \
-              || { echo "::error::$apk: assets/$f differs from $f"; exit 1; }
-            echo "ok assets/$f"
-          done
       # Every source of the bundled lists snapshot under an attribution licence (CC-BY-4.0) has its repository in
       # NOTICE (Plan 5b Task 7c): pins every build from 7c on, also against a later removal of the block.
       - name: NOTICE covers the bundled lists snapshot (release APK)
@@ -2311,18 +2252,6 @@ jobs:
           (cd android && ./gradlew --no-daemon --offline :app:assemblePrueba \
             -Pegtkorin.versionCode="$RUN_NUMBER" -Pegtkorin.versionName="0.0.0-prueba.$short_sha")
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-      - name: legal text assets are the repository's (prueba APK)
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
-          # NOTICE, the GPL text (LICENSE), the Apache-2.0 text and the third-party licence texts, byte for byte
-          # (dictamen 2026-12-11-cambio-a-gpl-3.0-only, sections 4.6 and 4.8).
-          for f in NOTICE LICENSE LICENSES/Apache-2.0.txt LICENSES/third-party-rust.txt \
-            LICENSES/third-party-android.txt; do
-            unzip -p "$apk" "assets/$f" | cmp - "$f" \
-              || { echo "::error::$apk: assets/$f differs from $f"; exit 1; }
-            echo "ok assets/$f"
-          done
       # Its own package (never the published app's), not debuggable, and the
       # name "EgtKorin (prueba)" in every locale the APK declares.
       - name: prueba APK identity (aapt2 dump badging)
@@ -2354,37 +2283,9 @@ jobs:
             fail=1
           fi
           exit "$fail"
-      # Same test-hook gate as the release APK in the build job: the prueba library has no analyzer test hooks.
-      - name: no analyzer test hooks (prueba APK)
-        run: |
-          set -euo pipefail
-          marker='egtkorin-test-hook'
-          x="$(mktemp -d)"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -p android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk "lib/$abi/libkorin_jni.so" > "$x/prueba.so"
-            [ -s "$x/prueba.so" ] || { echo "::error::prueba APK has no lib/$abi/libkorin_jni.so"; exit 1; }
-            if grep -aqF "$marker" "$x/prueba.so"; then
-              echo "::error::prueba APK: lib/$abi/libkorin_jni.so contains the analyzer test hooks"; exit 1
-            fi
-            echo "ok $abi: no test hooks"
-          done
-          rm -rf "$x"
-      # Same DEX gate as the release APK in the build job: no DEX of the prueba APK names the app's test hooks, the
-      # app scan's hold flag, the worker's foreground trace, the debug-only E2eAppScanReceiver or the boot traces.
-      - name: no app test hooks in the DEX (prueba APK)
-        run: |
-          set -euo pipefail
-          apk=android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
-          x="$(mktemp -d)"
-          unzip -q "$apk" 'classes*.dex' -d "$x"
-          ls "$x"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ' 'watch offer: '; do
-            if grep -aqF "$marker" "$x"/classes*.dex; then
-              echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
-            fi
-          done
-          echo "ok prueba: no test hooks in DEX"
-          rm -rf "$x"
+      # Same gate as the release APK in the build job, which also checks the markers against the debug APK.
+      - name: legal texts byte for byte and no test hooks (prueba APK)
+        run: python3 -I scripts/check_apk_contents.py android/app/build/outputs/apk/prueba/app-prueba-unsigned.apk
       # Same permission and manifest gate as the release APK in the build job.
       - name: pinned permissions and manifest (prueba APK)
         run: |

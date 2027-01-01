@@ -1442,9 +1442,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   `TestHooks.flag(name)` (tarea 28) es un interruptor: activo mientras exista el fichero, nunca se gasta ni mata; en
   release y prueba siempre es falso. Banderas: `watch-only-file-observer` y `watch-only-media-store`
   (`AppGraph.newWatchHost`), y `force-realtime` y `force-no-realtime` (`AppGraph.fileWatch`). Las pruebas JVM de
-  `FileWatchServiceTest` arman `force-realtime` (corren en la variante debug). El job **build** comprueba que las cadenas `test-hooks`, `app-scan-hold` (la espera del escaneo de apps), `foreground
-  entered` (la línea del worker) y `E2eAppScanReceiver` están en algún `classes*.dex` de la APK debug (si no, la
-  comprobación estaría ciega) y en ninguno de la de release, y el job de la APK de prueba, en ninguno de la suya.
+  `FileWatchServiceTest` arman `force-realtime` (corren en la variante debug). `scripts/check_apk_contents.py` (jobs **build** y de la APK de
+  prueba, y `release.yml` sobre la APK firmada) comprueba que sus cadenas, las de `DEX_MARKERS`, no están en ningún
+  `classes*.dex`; en **build**, además, que la APK debug las tiene todas (si no, la comprobación estaría ciega).
 
 #### Comprobación de fallos de cada paso y estrés de primer plano
 
@@ -3588,6 +3588,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   repite en la APK firmada las comprobaciones de 16 KB y de ABI de la CI (`scripts/check_apk_native.sh`), la
   puerta de permisos y manifiesto de la CI (`scripts/check_apk_manifest.py` con `android/expected-permissions.txt`) y
   comprueba que las `.so` son byte a byte las de la APK sin firmar (`scripts/check_apk_engine.py --same-libs-as`).
+  Comprueba también con `scripts/check_apk_contents.py`, el mismo guion que `android.yml`, que `NOTICE`, `LICENSE` y
+  todo `LICENSES/` van en la APK byte a byte y que no lleva ningún gancho de prueba, ni del analizador ni de la app.
   El job **build** comprueba antes, en la APK sin firmar, que el motor empaquetado es la compilación normal y no
   la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
   `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats`, `jvm-test` ni `test-hooks`
@@ -3609,7 +3611,7 @@ cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `s
 referencia ningún secreto: el job **sign-dry-run** (mismas herramientas que `sign`) crea con `keytool` un
 keystore desechable, firma con él, exige que la comprobación acepte la huella de esa clave (calculada en el propio
 job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
-16 KB, ABI, permisos y manifiesto y motor sin cambios sobre esa APK.
+16 KB, ABI, permisos y manifiesto, textos legales, ganchos de prueba y motor sin cambios sobre esa APK.
 `dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
 
 **Primera publicación desde las restricciones de AGP** («Restricciones sobre módulos de AGP 9.5.3»): compare la
@@ -3618,12 +3620,9 @@ salida del paso de firma con la de la publicación anterior (`release.yml` no se
 **Ninguna release desde un commit anterior a la tarea 7c (Plan 5b).** La APK lleva la última instantánea publicada de
 las listas; desde que se publique Echap (CC-BY-4.0), esa instantánea exige su atribución en `NOTICE` y la pantalla
 «Licencias». Esas comprobaciones (`check_notice_covers.py` y la comparación de los activos legales con los del repositorio) las
-ejecuta `android.yml`, sobre su propia compilación y la instantánea de su ejecución; `release.yml` ejecuta
-`check_notice_covers.py` sobre la instantánea de la APK firmada (auditoría general M1), pero **no la comparación de
-los activos legales** sobre la APK que publica. Un commit anterior a la 7c ni siquiera las tiene en `android.yml`, ni,
-antes de la 7b, la pantalla «Licencias». Añadirlas a `release.yml` y al job de prueba es trabajo del Plan 6 (id P6-01
-de `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`) y debe estar hecho antes de la primera etiqueta `v*` con
-Echap publicada. Residuo razonado: Echap solo se publica desde
+ejecuta `android.yml`, sobre su propia compilación y la instantánea de su ejecución, y `release.yml` las repite sobre
+la APK firmada que publica (`check_notice_covers.py` y `check_apk_contents.py`). Un commit anterior a la 7c ni siquiera
+las tiene en `android.yml`, ni, antes de la 7b, la pantalla «Licencias». Residuo razonado: Echap solo se publica desde
 `main` (`lists.yml`, jobs `sign` y `publish`), es decir, tras la fusión de la V1, y no hay ninguna release de la app
 (solo `lists-current`). Queda en las «Condiciones abiertas» de la ficha de Echap
 (`docs/legal/fuentes-de-datos.md`, §9) para el procedimiento de release del Plan 6.
@@ -3679,11 +3678,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   segmentos `LOAD` alineados a 0x4000 o más, y que las ABI empaquetadas sean exactamente `arm64-v8a`, `armeabi-v7a` y
   `x86_64`, cada una con `libkorin_jni.so`); los permisos y el manifiesto de la APK de release («Permisos»); que
   `assets/trackers.json` de esa APK sea idéntico a `data/trackers.json` («Antivirus de apps (Plan 5a)»); que los
-  ganchos de prueba del analizador estén en la `.so` de depuración de cada ABI y en ninguna de release (la marca
-  `egtkorin-test-hook`; el job de la APK de prueba comprueba lo mismo en la suya); que las cadenas `test-hooks` (los
-  puntos de fallo de la app, `TestHooks`), `app-scan-hold`, `foreground entered` y `E2eAppScanReceiver` estén en un
-  `classes*.dex` de la APK debug y en ninguna de la de release
-  (también en la de prueba, en su job); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
+  textos legales sean los del repositorio byte a byte y que los ganchos de prueba, los del analizador en la `.so` de
+  cada ABI y los de la app en los `classes*.dex`, estén en la APK debug y en ninguna parte de la de release
+  (`scripts/check_apk_contents.py`; el job de la APK de prueba lo ejecuta sobre la suya); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
   firma `e2e-test`, ordenado por id; que `NOTICE` atribuya cada fuente con licencia de atribución del
   `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); la
   reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
