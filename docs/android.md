@@ -227,8 +227,9 @@ fijado no puede cambiar sin cambiar su huella, así que volver a mirar su firma 
 - **Cómo avanza `SIGNATURES_BASE`:** lo mueve el titular, a mano, en un commit que solo cambie esa línea. El nuevo valor es
   el identificador completo de un commit de `main` con el trabajo `signatures` en verde y las claves y excepciones de su
   resumen ya miradas. Conviene moverlo después de cada cambio de dependencias, para que no se vuelva a pedir lo mismo en
-  cada ejecución. El commit tiene que seguir existiendo en GitHub: la rama que lo trae se une con un *merge* que conserve
-  sus commits.
+  cada ejecución. Cuando no es el que tenía `main`, el trabajo lo dice en su resumen, rehace la tabla del commit nuevo
+  desde la del anterior y exige la misma. El commit tiene que seguir existiendo en GitHub: la rama que lo trae se une con
+  un *merge* que conserve sus commits.
 
 #### Regeneración en CI y commits base (`verification-metadata.yml`)
 

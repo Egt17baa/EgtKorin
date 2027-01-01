@@ -344,6 +344,8 @@ jobs:
       - name: checkout (sha256 repository)
         env:
           TOKEN: ${{ github.token }}
+          # What main had before: this push to it, or main itself for any other run.
+          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'refs/heads/main' }}
         run: |
           set -euo pipefail
           git init -q --object-format=sha256 .
@@ -351,6 +353,9 @@ jobs:
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           echo "::add-mask::$AUTH"
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$SIGNATURES_BASE"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "+$BEFORE:refs/reviewed/before"
+          old=$(git show refs/reviewed/before:.github/workflows/core.yml | sed -nE 's/^      SIGNATURES_BASE: ([0-9a-f]{64})$/\1/p')
+          if [ -n "$old" ]; then git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$old"; fi
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
@@ -362,6 +367,24 @@ jobs:
           { echo "### Dependencies: new keys and exceptions since ${SIGNATURES_BASE:0:12}"; echo; } >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/check_dependency_signatures.py news --old-keys "$RUNNER_TEMP/keys.toml" > "$RUNNER_TEMP/news.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/news.md"
+      # A person moves it. The table of the new commit has to come out of that of the old one, with the files of the
+      # new commit: if not, its rows would be compared with themselves.
+      - name: the reviewed commit is the one of main, or its table is made again
+        run: |
+          set -euo pipefail
+          old=$(git show refs/reviewed/before:.github/workflows/core.yml | sed -nE 's/^      SIGNATURES_BASE: ([0-9a-f]{64})$/\1/p')
+          if [ "$old" = "$SIGNATURES_BASE" ]; then exit 0; fi
+          said="SIGNATURES_BASE is $SIGNATURES_BASE here and ${old:-not set} in main: a person has to have reviewed that commit"
+          echo "::warning::$said"
+          { echo "### $said"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$old" ]; then exit 0; fi
+          git show "$old:android/gradle/dependency-signatures.txt" > "$RUNNER_TEMP/moved.txt"
+          git show "$SIGNATURES_BASE:android/gradle/dependency-signatures.txt" > "$RUNNER_TEMP/base-rows.txt"
+          git show "$SIGNATURES_BASE:android/gradle/dependency-keys.toml" > "$RUNNER_TEMP/base-keys.toml"
+          git show "$SIGNATURES_BASE:android/gradle/verification-metadata.xml" > "$RUNNER_TEMP/base-metadata.xml"
+          python3 scripts/check_dependency_signatures.py verify --write --rows "$RUNNER_TEMP/moved.txt" \
+            --metadata "$RUNNER_TEMP/base-metadata.xml" --keys "$RUNNER_TEMP/base-keys.toml"
+          cmp "$RUNNER_TEMP/moved.txt" "$RUNNER_TEMP/base-rows.txt"
       - name: the same rows, made again
         run: |
           set -euo pipefail
