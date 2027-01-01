@@ -1413,7 +1413,9 @@ jobs:
             screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay \
             leaving_the_assistant_leaves_nothing_in_the_recents recents_image_of_the_assistant_shows_nothing_of_it \
             home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents \
-            the_details_of_an_app_to_review_lead_to_the_assistant_and_back
+            the_details_of_an_app_to_review_lead_to_the_assistant_and_back \
+            service_that_is_not_a_tool_reads_none_of_the_discreet_screens_and_reads_another \
+            steps_of_accessibility_and_notifications_say_done_only_without_their_access
           # Which screen of the settings each button opened and whether it names the test's app, on every version,
           # whatever they are: names of components and a yes or no, never the texts of the screen.
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
@@ -1450,7 +1452,8 @@ jobs:
             shell_write_media_store_measured unsupported_versions_match_measurements \
             filter_on_one_ongoing_notification filter_off_watch_service_notification \
             realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy \
-            stat_reads_back_a_known_mtime_on_shared_storage
+            stat_reads_back_a_known_mtime_on_shared_storage \
+            media_store_tells_of_a_file_in_downloads
           # What each trigger saw decides RealtimeSupport.MEASURED_SDKS; in the job
           # summary on every API (the measurement once kept by the 35/36 measure-only runs).
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
