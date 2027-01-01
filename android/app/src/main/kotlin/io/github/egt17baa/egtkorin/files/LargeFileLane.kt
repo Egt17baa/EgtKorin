@@ -51,6 +51,9 @@ class LargeFileLane(
 ) {
     private val one = Mutex()
 
+    /** Whether this run has read something already. */
+    private var busied = false
+
     private enum class Step { ON, PASS, STOP }
 
     /** Whether a file waits for the lane. */
@@ -68,9 +71,11 @@ class LargeFileLane(
 
     private suspend fun work(until: Long) {
         val passed = HashSet<String>()
+        busied = false
         while (elapsedMs() < until && mayRun()) {
             currentCoroutineContext().ensureActive()
-            val path = rows.halfRead().firstOrNull { it !in passed } ?: return
+            val waiting = rows.halfRead().filterNot { it in passed }
+            val path = waiting.firstOrNull { !busied && notHashed(it) } ?: waiting.firstOrNull() ?: return
             when (step(path)) {
                 Step.ON -> Unit
                 Step.PASS -> passed += path
@@ -78,6 +83,9 @@ class LargeFileLane(
             }
         }
     }
+
+    /** The ones of over 4 GiB, which go before the rest: they have no other moment. */
+    private suspend fun notHashed(path: String): Boolean = results.get(path)?.let { it.sha256 == null } ?: false
 
     /** One step of the file at [path]: its hash, a page, or its end. */
     @Suppress("ReturnCount") // One exit per reason to do nothing.
@@ -93,7 +101,9 @@ class LargeFileLane(
         }
         val ended = endOf(row, place)
         if (ended != null) return end(row, place, ended)
+        if (row.sha256 == null && busied) return Step.PASS
         val file = openOrNull(path) ?: return Step.PASS
+        busied = true
         return file.use {
             when {
                 row.sha256 == null -> hash(it, row, place)
@@ -121,8 +131,8 @@ class LargeFileLane(
         }
 
     /**
-     * The hash of a file of over 4 GiB, which once begun runs to its end (10 minutes at most): each start is counted
-     * first. Then the queue goes on with it as with any other file.
+     * The hash of a file of over 4 GiB, which once begun runs to its end (10 minutes at most, as a whole run, so it
+     * is the first thing in one): each start is counted first. Then the queue goes on with it as with any other file.
      */
     private suspend fun hash(
         file: OpenedFile,

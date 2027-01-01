@@ -684,6 +684,31 @@ class LargeFileLaneTest {
         assertEquals("once", 1, engine.largeHashes.size)
     }
 
+    /**
+     * It may take the 10 minutes that Android gives to a turn, so it is never begun after something else: one goes
+     * first in each turn, and the rest after it.
+     */
+    @Test
+    fun over_4_gib_a_hash_only_begins_with_a_turn() {
+        val half = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        only(1)
+        turn()
+        val (f, g) = listOf("v.iso", "w.iso").map { large(it, FOUR_GIB) }
+        for (name in listOf("v.iso", "w.iso")) engine.looks[name] = look("structure_too_large")
+        allows = { true }
+        turn()
+        assertEquals("one, and the first", listOf("v.iso"), engine.largeHashes)
+        assertEquals("the rest does not wait for the other", FileStatus.COMPLETE, row(half)!!.status)
+        assertNotNull(row(f)!!.sha256)
+        assertEquals("not begun", 0, place(g)?.deaths)
+
+        val next = zip("b.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        only(1)
+        turn()
+        assertEquals("nothing before it", listOf("v.iso", "w.iso"), engine.largeHashes)
+        assertEquals(0, place(next)?.pages)
+    }
+
     @Test
     fun over_4_gib_a_known_file_is_moved() {
         engine.known += sha("content of v.iso".toByteArray())
