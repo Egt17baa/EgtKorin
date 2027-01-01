@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.check.ForeignApp
 import io.github.egt17baa.egtkorin.check.RecentsThumbnail
+import io.github.egt17baa.egtkorin.check.ScreenNode
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.AppDatabase
@@ -557,7 +558,7 @@ class AppWatchEndToEndTest {
             screens.openApp()
             ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
             ui.click(R.string.apps_shield_open_list)
-            ui.find("the app in the list") { it.text == WATCH_LABEL }
+            ui.find("the app in the list", wanted = ::isWatchRow)
         }
         ui.flow("home open") {
             screens.openApp()
@@ -582,7 +583,7 @@ class AppWatchEndToEndTest {
         ui.flow("from home to the assistant and back") {
             screens.openApp()
             ui.click(R.string.apps_shield_open_list)
-            ui.click("the app in the list") { it.text == WATCH_LABEL }
+            ui.click("the app in the list", ::isWatchRow)
             ui.find("the details") { it.text == title }
             ui.click(R.string.removal_title)
             ui.find("the assistant") { it.text == firstStep }
@@ -616,7 +617,7 @@ class AppWatchEndToEndTest {
             reader.assertReadsNothing("home", ui.string(R.string.shield_review))
             ui.click(R.string.apps_shield_open_list)
             reader.assertReadsNothing("list", WATCH_LABEL)
-            ui.click("the app in the list") { it.text == WATCH_LABEL }
+            ui.click("the app in the list", ::isWatchRow)
             reader.assertReadsNothing("details", ui.string(R.string.apps_detail_title))
             ui.click(R.string.removal_title)
             reader.assertReadsNothing("assistant", ui.string(R.string.removal_first_step))
@@ -657,6 +658,9 @@ class AppWatchEndToEndTest {
     private fun facts(name: String): AppFacts = checkNotNull(apps.facts(name, apps.capabilities())) { "no $name" }
 
     private fun watch(): AppFacts = facts(WATCH)
+
+    private fun isWatchRow(node: ScreenNode): Boolean =
+        isAppRow(context.getString(R.string.apps_label_named, WATCH_LABEL), node.description)
 
     private fun choicesRead(): String =
         apps.capabilities().run { "keyboard=$keyboard autofill=$autofill sms=$smsApp; ${choices.secure(AUTOFILL)}" }

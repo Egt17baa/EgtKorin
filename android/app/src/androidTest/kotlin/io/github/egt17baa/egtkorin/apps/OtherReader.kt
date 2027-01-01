@@ -82,7 +82,8 @@ internal class OtherReader(
         } while (SystemClock.elapsedRealtime() < until)
         given += seen("events")
         given -= ofSettings
-        val told = screen.filter { words -> given.any { words in it } }
+        // A node whole, or [marker] alone: a part of what a node says is told too.
+        val told = screen.filter { words -> given.any { words in it } } + given.filter { marker in it }
         E2e.log(
             "other_reader what=$what sdk=$SDK tool=${screen.size} service=${told.size} " +
                 "else=${given.size}",
