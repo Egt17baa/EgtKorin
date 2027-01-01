@@ -11,14 +11,14 @@
 # Modes (decided by the `build` job, output `mode`):
 # - release: a pushed tag v*, or a manual run with dry_run=false started on a v* tag. Only then do
 #   `sign` (the ONLY job that references the APK_* secrets, held in the `release` environment,
-#   restricted to v* tags), `verify-signed` and `publish` (write token, no secrets) run.
+#   restricted to v* tags), `verify-signed`, `run-signed` and `publish` (write token, no secrets) run.
 # - dry-run: a manual run with dry_run=true (the default), and every branch push that changes this
 #   file. workflow_dispatch only exists for workflows on the default branch, so the paths-filtered
 #   push is what lets this workflow be exercised from a branch; a push to a branch is ALWAYS a
 #   dry run. The dry run never references APK_* secrets: `sign-dry-run` mirrors `sign` with a
 #   throwaway keystore created by keytool in the job, accepts only that key's own fingerprint
 #   (computed in the job) and checks that the release fingerprint is rejected;
-#   `verify-signed-dry-run` mirrors `verify-signed`. Nothing is published.
+#   `verify-signed-dry-run` and `run-signed-dry-run` mirror `verify-signed` and `run-signed`. Nothing is published.
 #
 # Every job that runs Java installs the JDK pinned by version and SHA-256 (scripts/jdk.sh), never
 # the one of the runner. Besides it, the signing jobs install only the pinned build-tools zip
@@ -561,10 +561,137 @@ jobs:
         run: |
           echo "### release (dry run): signed with a throwaway key and verified; nothing published (job status $STATUS)" >> "$GITHUB_STEP_SUMMARY"
 
+  # The very APK that `publish` uploads, run as a person would (scripts/check_release_runs.py): filter on, a file analysed,
+  # a QR read, no crash. Without it nothing is published. No secret, no write token.
+  run-signed:
+    needs: [build, sign]
+    if: needs.build.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: download signed APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-signed
+          path: ${{ runner.temp }}/signed
+      - name: the APK is the one that was signed
+        run: cd "$RUNNER_TEMP/signed" && sha256sum -c ./*.sha256
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: signed APK runs (API 34)
+        id: run
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: date > ${{ runner.temp }}/started-run && python3 scripts/check_release_runs.py --package io.github.egt17baa.egtkorin --apk ${{ runner.temp }}/signed/EgtKorin-${{ needs.build.outputs.version_name }}.apk
+      - name: start of the emulator (signed APK runs)
+        id: run_start
+        if: ${{ !cancelled() && steps.run.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-run" "signed APK runs"
+      - name: signed APK runs, second try (API 34)
+        if: ${{ !cancelled() && steps.run_start.outputs.again == 'true' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: python3 scripts/check_release_runs.py --package io.github.egt17baa.egtkorin --apk ${{ runner.temp }}/signed/EgtKorin-${{ needs.build.outputs.version_name }}.apk
+
+  # Dry run of `run-signed`, on the APK signed with the throwaway key.
+  run-signed-dry-run:
+    needs: [build, sign-dry-run]
+    if: needs.build.outputs.mode == 'dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
+      - name: download throwaway-signed APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-signed-dry-run
+          path: ${{ runner.temp }}/signed
+      - name: the APK is the one that was signed
+        run: cd "$RUNNER_TEMP/signed" && sha256sum -c ./*.sha256
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: signed APK runs (API 34)
+        id: run
+        # Read by the next step: a failure on the device is red there.
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: date > ${{ runner.temp }}/started-run && python3 scripts/check_release_runs.py --package io.github.egt17baa.egtkorin --apk ${{ runner.temp }}/signed/EgtKorin-${{ needs.build.outputs.version_name }}.apk
+      - name: start of the emulator (signed APK runs)
+        id: run_start
+        if: ${{ !cancelled() && steps.run.outcome == 'failure' }}
+        run: scripts/emulator_boot.sh "$RUNNER_TEMP/started-run" "signed APK runs"
+      - name: signed APK runs, second try (API 34)
+        if: ${{ !cancelled() && steps.run_start.outputs.again == 'true' }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: "34"
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: python3 scripts/check_release_runs.py --package io.github.egt17baa.egtkorin --apk ${{ runner.temp }}/signed/EgtKorin-${{ needs.build.outputs.version_name }}.apk
+
   # The only job with a write token. It receives no secret and only runs in release mode, after the
-  # signed APK passed verify-signed. The tag must still name the commit that was built.
+  # signed APK passed verify-signed and run-signed. The tag must still name the commit that was built.
   publish:
-    needs: [build, gate, sign, verify-signed]
+    needs: [build, gate, sign, verify-signed, run-signed]
     if: needs.build.outputs.mode == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15

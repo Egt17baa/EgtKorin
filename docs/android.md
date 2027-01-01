@@ -799,6 +799,14 @@ Ese guion lee el código; el resultado se mira aparte, al final del paso de prue
 `/proc/net/{tcp,tcp6,udp,udp6}` durante 30 s. Es rojo un puerto a la escucha con el uid de la app o de un proceso aislado,
 no poder leer las tablas, que el filtro no siga activo y no ver un puerto abierto a propósito con ese mismo uid.
 
+Hay fallos que solo salen en la APK pasada por R8, así que esa APK también se arranca, sin instrumentación, en un
+emulador con API 34: `scripts/check_release_runs.py` la instala, enciende la protección, acepta la VPN, espera a que el
+filtro esté activo, comparte con la app un documento inventado con la entrada de las macros de Office y la imagen de un
+QR inventado, y espera en la pantalla la respuesta correcta de cada uno. Al final el filtro tiene que seguir activo y el registro no
+puede tener cierres de ningún proceso de la app. Corre en `android.yml` con la APK de prueba (`prueba-run`) y en
+`release.yml` con la misma APK firmada que se publica (`run-signed`): si falla, `publish` no se ejecuta. El ensayo lo
+repite con la APK de la clave desechable (`run-signed-dry-run`).
+
 ### Interfaz y pruebas de interfaz
 
 - Desenfoque de cristal: Haze (`haze` + `haze-blur`, Apache-2.0), siempre (Android 14+ es el mínimo, desde 2026-12-11; la
@@ -3599,7 +3607,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   la variante `heap-stats` (mismas secciones `.text` y `.rodata` que `app/build/generated/jniLibs` y distintas de
   `jniLibsHeapStats`) y que `cargo tree` del motor no activa `test-tuning`, `heap-stats`, `jvm-test` ni `test-hooks`
   (CRY-012).
-- **publish** (`contents: write`, `actions: read`, sin secretos; necesita `gate`, `sign` y `verify-signed`):
+- **run-signed** (`contents: read`, sin secretos): arranca en un emulador la misma APK firmada que se publica
+  (`scripts/check_release_runs.py`).
+- **publish** (`contents: write`, `actions: read`, sin secretos; necesita `gate`, `sign`, `verify-signed` y `run-signed`):
   descarga el commit etiquetado y vuelve a ejecutar `scripts/release_gate.py` (si una ejecución de CI falló después
   de `gate`, o se relanza solo este job, no publica); resuelve la etiqueta con la
   API REST (pelando etiquetas anotadas) y exige que apunte al commit compilado (`github.sha`); después crea la
@@ -3616,7 +3626,7 @@ cambie `release.yml` lanza también un ensayo. En el ensayo no se ejecutan ni `s
 referencia ningún secreto: el job **sign-dry-run** (mismas herramientas que `sign`) crea con `keytool` un
 keystore desechable, firma con él, exige que la comprobación acepte la huella de esa clave (calculada en el propio
 job) y que la comprobación de publicación la **rechace**; **verify-signed-dry-run** repite las comprobaciones de
-16 KB, ABI, permisos y manifiesto, textos legales, ganchos de prueba y motor sin cambios sobre esa APK.
+16 KB, ABI, permisos y manifiesto, textos legales, ganchos de prueba y motor sin cambios sobre esa APK, y **run-signed-dry-run** la arranca.
 `dry_run` desmarcado solo se acepta lanzando el flujo sobre una etiqueta `v*`; sobre una rama, falla.
 
 **Primera publicación desde las restricciones de AGP** («Restricciones sobre módulos de AGP 9.5.3»): compare la
@@ -3758,9 +3768,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
     Keystore desde base64 con `umask 077` en `$RUNNER_TEMP`, contraseñas por variables de entorno, borrado en
     un paso `if: always()`.
   - **prueba APK signing (throwaway key)** (`prueba-sign-throwaway`): en todo lo demás (ramas, PR); clave EC
-    P-256 creada con `keytool` en el job y borrada; no referencia ningún secreto.
+    P-256 creada con `keytool` y borrada dentro de `scripts/sign_throwaway.sh`; no referencia ningún secreto.
+  - **prueba APK on an emulator** (`prueba-run`): siempre; la firma con otra clave desechable y la arranca en un emulador
+    (`scripts/check_release_runs.py`).
 
-  Ambos firman con `apksigner` (v2 + v3, sin v1) y comprueban con `scripts/check_apk_cert.py` que la APK lleva
+  Los dos primeros firman con `apksigner` (v2 + v3, sin v1) y comprueban con `scripts/check_apk_cert.py` que la APK lleva
   un único firmante con el certificado de esa clave y que la comprobación de publicación la **rechaza** (la
   clave de prueba nunca es la de publicación), la alineación de 16 KB (`zipalign -c -P 16`) y
   `apksigner verify --print-certs`. Suben `egtkorin-prueba-<12 primeros caracteres del commit>.apk` con
