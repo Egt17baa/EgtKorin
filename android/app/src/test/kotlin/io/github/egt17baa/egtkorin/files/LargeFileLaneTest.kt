@@ -118,6 +118,9 @@ class LargeFileLaneTest {
         var during: suspend (Asked) -> Unit = {}
         var releases = 0
 
+        /** Runs while a file of over 4 GiB is hashed. */
+        var hashing: () -> Unit = {}
+
         /** The hashes in the stalkerware list. */
         val listed = mutableSetOf<String>()
 
@@ -162,6 +165,7 @@ class LargeFileLaneTest {
         override suspend fun hashLarge(file: OpenedFile): FileHash {
             largeHashes += file.displayName
             elapsed += 1_000
+            hashing()
             val issue = largeIssue[file.displayName]
             return told(file, if (issue == null) sha(paths.getValue(file.pfd).readBytes()) else null, issue)
         }
@@ -170,7 +174,7 @@ class LargeFileLaneTest {
             file: OpenedFile,
             hash: FileHash,
         ): FileScanOutcome {
-            val look = looks[file.displayName]
+            val look = looks[file.displayName]?.takeIf { hash.sha256 != null }
             return when {
                 look != null -> look.copy(hash = hash)
                 file.identity!!.size > EntryHashes.LARGE_FILE_BYTES -> waits(hash)
@@ -666,6 +670,114 @@ class LargeFileLaneTest {
         engine.largeIssue["w.iso"] = "engine_unavailable"
         repeat(5) { turn() }
         assertTrue("that is not the file's", FileLimits.waits(row(g)!!))
+    }
+
+    // --- The file it began ---
+
+    private fun write(
+        file: File,
+        text: String,
+    ) {
+        file.writeText(text)
+        // Two writes within the same tick have the same dates.
+        file.setLastModified(file.lastModified() + 1_000 * ++writes)
+    }
+
+    private var writes = 0
+
+    /** Another content before a page: nothing of it is read as if it were the old one; it is read from its start. */
+    @Test
+    fun a_file_that_changed_is_begun_again_once() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2, next = "2"), "2" to Said(3..3))
+        only(1)
+        turn()
+        write(f, "other bytes")
+        allows = { true }
+        turn()
+        assertEquals("looked at again", listOf(""), cursors("a.zip"))
+        only(1)
+        turn()
+        assertEquals("from its start", listOf("", ""), cursors("a.zip"))
+        assertEquals(sha("other bytes".toByteArray()), row(f)!!.sha256)
+        assertEquals(1, place(f)?.restarts)
+        assertEquals("only what this one has", setOf(entry(1)), stored(f))
+
+        write(f, "and others")
+        only(1)
+        turn()
+        assertEquals("no page more", 2, cursors("a.zip").size)
+        val end = row(f)!!
+        assertEquals(FileVerdict.NO_MATCH to FileStatus.PARTIAL, end.verdict to end.status)
+        assertEquals(listOf("changed"), end.issues)
+        assertEquals(sha("and others".toByteArray()), end.sha256)
+        assertNull(place(f))
+        allows = { true }
+        turn()
+        offer(f)
+        assertEquals(2, cursors("a.zip").size)
+    }
+
+    /** It changed while the page was read: what that page says is of no file, not even bad news. */
+    @Test
+    fun a_page_of_a_file_that_changed_meanwhile_says_nothing() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1", findings = listOf("embedded_executable")))
+        engine.during = { write(f, "other bytes ${engine.asked.size}") }
+        turn()
+        val seen = row(f)!!
+        assertEquals(FileVerdict.NO_MATCH, seen.verdict)
+        assertEquals(0, seen.entries)
+        turn()
+        assertEquals(listOf("changed"), row(f)!!.issues)
+        assertEquals(listOf("", ""), cursors("a.zip"))
+        assertTrue(alerted.isEmpty())
+    }
+
+    /** The same when it is the analyzer that says so, whatever the dates say. */
+    @Test
+    fun a_page_that_says_that_the_file_changed_begins_it_again_once() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(changed = true))
+        turn()
+        assertEquals(listOf("", "1"), cursors("a.zip"))
+        assertEquals(1 to "", place(f)?.let { it.restarts to it.cursor })
+        turn()
+        assertEquals(listOf("", "1", "", "1"), cursors("a.zip"))
+        assertEquals(listOf("changed"), row(f)!!.issues)
+        assertEquals(FileStatus.PARTIAL, row(f)!!.status)
+        assertNull(place(f))
+    }
+
+    /** Another date, or another number, with the same bytes: it goes on where it was, however many times. */
+    @Test
+    fun the_same_bytes_go_on_at_their_page() {
+        val f =
+            zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2, next = "2"), "2" to Said(3..3))
+        repeat(3) {
+            only(1)
+            turn()
+            if (it < 2) write(f, "content of a.zip")
+            turn()
+            allows = { true }
+            if (it < 2) turn()
+        }
+        assertEquals(listOf("", "1", "2"), cursors("a.zip"))
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+        assertEquals(3, row(f)!!.entries)
+    }
+
+    @Test
+    fun over_4_gib_a_file_that_changes_while_it_is_hashed_is_begun_again_once() {
+        val f = large("v.iso", FOUR_GIB)
+        engine.looks["v.iso"] = look("structure_too_large")
+        engine.hashing = { write(f, "other bytes ${engine.largeHashes.size}") }
+        turn()
+        assertNull("the hash of no file", row(f)!!.sha256)
+        assertEquals(1, place(f)?.restarts)
+        turn()
+        assertEquals(listOf("changed"), row(f)!!.issues)
+        assertNull(row(f)!!.sha256)
+        assertEquals(2, engine.largeHashes.size)
+        turn()
+        assertEquals(2, engine.largeHashes.size)
     }
 
     // --- With the rest of the app ---

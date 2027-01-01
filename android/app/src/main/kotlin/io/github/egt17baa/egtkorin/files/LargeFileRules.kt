@@ -26,6 +26,9 @@ internal object LargeFileRules {
     /** The same for the hash of a file of over 4 GiB, which nothing can cut short. */
     const val HASH_STARTS = 3
 
+    /** How many times a file that changed is begun again. */
+    const val RESTARTS = 1
+
     private const val NO_HASH_LIST = "no_hash_list"
 
     /** What the hash step said, which stays when the file is read from its first page again. */

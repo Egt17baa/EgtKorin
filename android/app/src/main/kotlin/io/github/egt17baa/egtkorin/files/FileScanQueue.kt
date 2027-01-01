@@ -1232,7 +1232,7 @@ class FileScanQueue(
      * file's scan ends; the scan state passed on; the last complexity point is the debug-only row-8 trace branch
      * (TestHooks.TRACING is a const, false in release).
      */
-    @Suppress("ReturnCount", "LongParameterList", "CyclomaticComplexMethod")
+    @Suppress("ReturnCount", "LongParameterList", "CyclomaticComplexMethod", "LongMethod")
     private suspend fun scanOpened(
         pass: Pass,
         path: String,
@@ -1260,13 +1260,17 @@ class FileScanQueue(
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
         val stored = previous?.takeUnless { another }
         val unchanged = stored != null && !emulated(path) && sameContent(pass, stored, hash)
-        if (unchanged && path !in pass.unlisted) return Outcome.UNCHANGED
+        if (unchanged && path !in pass.unlisted && !FileLimits.waits(stored)) return Outcome.UNCHANGED
         val newContent = FileScanRules.newContent(previous, hash.sha256, another)
         // Read before step 1 drops them: a final row kept as it was ([keepFinal]) stores its own list again.
         val previousEntries = carried ?: entriesKept(path, previous, hash.sha256)
         // GAP-1: step 1 keeps [previous]'s bad news about these bytes: a death before the final row loses none.
         val stepOne = FileScanRules.carried(previous, hashedRow(pass, path, file, hash, listAt))
         val hashed = stepOne.copy(shortReads = FileScanRules.counted(stored, stepOne))
+        if (previous != null && path !in pass.unlisted && FileScanRules.samePages(previous, hash, pass.version)) {
+            val read = Same(previous, hashed, hash, another, previousEntries)
+            keepPages(pass, file, read, readStart, retryChanged)?.let { return it }
+        }
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
         val known = hash.known && hash.sha256 != null
@@ -1317,6 +1321,50 @@ class FileScanQueue(
         // The reason of a failed move at this same content, if any: the same reason is not alerted twice.
         val failedBefore = previous?.takeIf { it.sha256 == sha }?.moveFailure
         return moveKnown(pass, file, row, Known(sha, newContent, failedBefore, entries), retryChanged)
+    }
+
+    /** A large file read now with the same bytes as its row [was]: [hashed] is what step 1 says of it. */
+    private class Same(
+        val was: FileScanResultEntity,
+        val hashed: FileScanResultEntity,
+        val hash: FileHash,
+        val another: Boolean,
+        /** The entry hashes stored with [was]; null: none. */
+        val entries: List<String>?,
+    )
+
+    /**
+     * What was already read inside a large file is not read again while its bytes are the same, whatever its dates say:
+     * its row stays, now about the file opened, and so does its page. What it has read is compared with the list of
+     * now; one in it, and the file is a known match, as any other. Null: it has to be read from its start.
+     */
+    @Suppress("ReturnCount") // One exit per way it ends.
+    private suspend fun keepPages(
+        pass: Pass,
+        file: OpenedFile,
+        read: Same,
+        readStart: Long,
+        retryChanged: Boolean,
+    ): Outcome? {
+        val was = read.was
+        val entries = if (was.entries > 0) read.entries ?: return null else emptyList()
+        val asked = if (read.hash.hashesLoaded && entries.isNotEmpty()) engine.knownHashes(entries) else emptyList()
+        val answered = read.hash.hashesLoaded && asked?.size == entries.size
+        val match = answered && asked.any { it }
+        val after = engine.identity(file)
+        if (!match && !FileIdentities.steady(file.identity, after)) {
+            if (retryChanged) return rescanChanged(pass, was.path, was, read.entries)
+            return keepFinal(pass, was, read.hashed, read.another, read.entries)
+        }
+        val clean = FileIdentities.skippable(file.identity, after, readStart) != null
+        val row = FileScanRules.withPages(was, read.hashed, answered, match, read.hash.nameRuleRan, clean)
+        val sha = checkNotNull(row.sha256)
+        if (match && !restoredAs(row.path, sha)) {
+            return moveKnown(pass, file, row, Known(sha, newContent = true, null, entries), retryChanged)
+        }
+        store(row, alert = true, newContent = read.another, entries = entries)
+        count(pass, row)
+        return Outcome.WRITTEN
     }
 
     /**
@@ -1679,10 +1727,13 @@ class FileScanQueue(
             moveKnown(newPass(), file, row, known, retryChanged = true)
         }
 
-        /** The file at [path], which is not what its row says any more, looked at again as any file. */
+        /** The file at [path], whose row is of another analyzer, looked at again as any file. */
         suspend fun again(path: String) {
             if (mayLook(path)) scanOne(newPass(), path, full = true)
         }
+
+        /** The file of [row], which may not be what the row says any more, read and hashed again as any file. */
+        suspend fun reread(row: FileScanResultEntity) = rescan(newPass(), row.path, row)
 
         /** The large [file] at [path], with its [hash] just read by the lane, goes on as any file does. */
         suspend fun hashed(
@@ -1942,6 +1993,64 @@ internal object FileScanRules {
     }
 
     /**
+     * Whether [was], the row of a large file, was read by the analyzer of now ([version]) as far as it goes, and [hash]
+     * says that the file still has the same bytes, so none of it is read again. Not one that could be read better now,
+     * nor one of a known match, which has its own way.
+     */
+    fun samePages(
+        was: FileScanResultEntity,
+        hash: FileHash,
+        version: Int?,
+    ): Boolean {
+        val same = hash.sha256 != null && hash.sha256 == was.sha256 && hash.size == was.size && !hash.known
+        val final = was.status == FileStatus.COMPLETE || was.status == FileStatus.PARTIAL
+        val better = STRUCTURE_TOO_LARGE in was.issues || (was.issues.any { it in ALWAYS_RETRIED } && !waits(was))
+        return same && final && !better && EntryHashes.isLarge(was) &&
+            was.verdict != FileVerdict.KNOWN_MALWARE && was.analyzerVersion == version
+    }
+
+    private fun waits(row: FileScanResultEntity) = FileLimits.waits(row)
+
+    /**
+     * [was], of a large file with the same bytes ([samePages]), about the file that was opened now ([hashed]).
+     * [compared]: its hash and its entries were all looked up in the list of [hashed], and [match]: one is in it.
+     * [named]: the name rule ran. What was missing only for want of that is not missing any more.
+     */
+    @Suppress("LongParameterList") // What the read says, each by its name.
+    fun withPages(
+        was: FileScanResultEntity,
+        hashed: FileScanResultEntity,
+        compared: Boolean,
+        match: Boolean,
+        named: Boolean,
+        skippable: Boolean,
+    ): FileScanResultEntity {
+        val gone = setOfNotNull(NO_HASH_LIST.takeIf { compared }, ENGINE_UNAVAILABLE.takeIf { named })
+        val issues = was.issues.filterNot { it in gone }
+        val whole = issues.isEmpty() && (was.status == FileStatus.COMPLETE || was.issues.isNotEmpty())
+        val findings = (was.findings + hashed.findings).distinct()
+        return was.copy(
+            dev = hashed.dev,
+            ino = hashed.ino,
+            mtimeMs = hashed.mtimeMs,
+            mtimeNs = hashed.mtimeNs,
+            ctimeNs = hashed.ctimeNs,
+            skippable = skippable,
+            verdict =
+                when {
+                    match -> FileVerdict.KNOWN_MALWARE
+                    findings.isNotEmpty() -> FileVerdict.RISK
+                    else -> was.verdict
+                },
+            status = if (whole) FileStatus.COMPLETE else FileStatus.PARTIAL,
+            findings = findings,
+            issues = issues,
+            hashesListAtUnix = if (compared) hashed.hashesListAtUnix else was.hashesListAtUnix,
+            scannedAtMs = hashed.scannedAtMs,
+        )
+    }
+
+    /**
      * R14 GAP-1: [row], a read of a file that is not COMPLETE (step 1's HASHED row, or a
      * final row of any other status), with the bad news of [previous] (a risk: its verdict or findings) carried over
      * when both are about the same content (sha256): the findings of both, RISK (a known match stays one), the higher
@@ -2052,7 +2161,9 @@ internal object FileScanRules {
      * Failures that may pass: retried whatever else holds. Not `unreadable`: only a short hash ([shortRead]) is read
      * again, and bounded ([mustRetry]); an analysis that says it of a file hashed whole keeps its result.
      */
-    private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable")
+    private val ALWAYS_RETRIED = setOf(ENGINE_UNAVAILABLE, "analyzer_unavailable")
+    private const val ENGINE_UNAVAILABLE = "engine_unavailable"
+    private const val STRUCTURE_TOO_LARGE = "structure_too_large"
     private const val NO_HASH_LIST = "no_hash_list"
     private const val UNREADABLE = "unreadable"
 

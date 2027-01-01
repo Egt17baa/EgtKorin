@@ -3919,6 +3919,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `large_waiting` | cola de la app | Un archivo de más de 256 MiB cuyo hash entero ya se ha comparado y que espera su turno para leerse por páginas (o para la siguiente). No dice que el análisis se cortara: sigue después. Retiene el módulo, contado aparte de los fallos. |
 | `large_not_compared` | cola de la app | Un archivo de más de 4 GiB que espera su turno incluso para calcular su hash: aún no se ha comparado con nada. Retiene el módulo como `large_waiting`. |
 | `large_media_hash_only` | cola de la app | `hash_only_format` de una foto, un vídeo, un sonido o una fuente de más de 256 MiB: el mismo límite declarado, con su propio texto. |
+| `changed` | cola de la app | Un archivo de más de 256 MiB cambió dos veces mientras se leía por páginas (su identidad, su tamaño, sus fechas o lo que dice la propia página) y sus bytes ya no eran los mismos. La primera vez se empieza de nuevo; la segunda acaba parcial con este código. |
 
 #### Códigos de hallazgos
 

@@ -282,6 +282,7 @@ object FileTexts {
             LARGE_WAITING -> R.string.files_large_waiting
             LARGE_NOT_COMPARED -> R.string.files_large_not_compared_yet
             LARGE_MEDIA_HASH_ONLY -> R.string.files_large_media_hash_only
+            "changed" -> R.string.files_issue_changed
             else -> null
         }
 

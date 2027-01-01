@@ -27,6 +27,9 @@ import java.io.IOException
  *   new file, or a QR, waits for one page at most; one huge entry may make that page longer.
  * - **Nothing is lost.** Each page's findings, entry hashes and the next cursor are stored together. The time of a page
  *   is counted before it is asked for, so a phone that is switched off half way has counted it too.
+ * - **Of one file.** Before and after each page, the file is the one its row was made from (device, number, size and
+ *   dates). If not, it is read and hashed again as any file: with the same bytes it goes on where it was; with others,
+ *   or if the analyzer itself says that it changed, it begins again, once. The second time it ends, partial.
  * - **It ends.** 15 minutes a file; a page whose analyzer dies twice, a file that cannot be hashed in 10 minutes, or
  *   any page that says it cannot go on, leave it partial with that reason, and it waits no more. Only the last page,
  *   with no reason against it in any, makes it complete ([LargeFileRules.joined]).
@@ -90,7 +93,13 @@ class LargeFileLane(
         val ended = endOf(row, place)
         if (ended != null) return end(row, place, ended)
         val file = openOrNull(path) ?: return Step.PASS
-        return file.use { if (row.sha256 == null) hash(it, place) else page(it, row, place) }
+        return file.use {
+            when {
+                row.sha256 == null -> hash(it, row, place)
+                isOf(row, it.identity) -> page(it, row, place)
+                else -> changed(row, place, sure = false)
+            }
+        }
     }
 
     private class At(
@@ -116,6 +125,7 @@ class LargeFileLane(
      */
     private suspend fun hash(
         file: OpenedFile,
+        row: FileScanResultEntity,
         place: LargeFileProgressEntity,
     ): Step =
         withContext(NonCancellable) {
@@ -123,18 +133,20 @@ class LargeFileLane(
             if (!rows.setProgress(place, begun)) return@withContext Step.PASS
             val hash = engine.hashLarge(file)
             when {
+                hash.sha256 != null && !FileIdentities.steady(file.identity, engine.identity(file)) -> {
+                    changed(row, begun, sure = true)
+                }
+
                 hash.sha256 != null -> {
                     queue.largeTurn { if (isAt(begun)) hashed(place.path, file, hash) }
                     Step.PASS
                 }
 
                 hash.hashIssue == TIME_LIMIT -> {
-                    val row = results.get(place.path) ?: return@withContext Step.PASS
                     end(row, begun, TOO_LARGE)
                 }
 
                 hash.hashIssue == FileScanRules.NOT_READ && begun.deaths >= LargeFileRules.HASH_STARTS -> {
-                    val row = results.get(place.path) ?: return@withContext Step.PASS
                     end(row, begun, FileScanRules.NOT_READ)
                 }
 
@@ -174,12 +186,58 @@ class LargeFileLane(
         val now = spent()
         if (!rows.setProgress(begun, now)) return Step.PASS
         return when (val failure = page.scan.analyzerFailure) {
-            null -> if (page.changed) Step.STOP else joined(file, now, page, listAt)
-            ANALYZER_DIED -> died(row, now)
-            ANALYZER_TIMEOUT, INVALID_REPLY -> end(row, now, failure)
-            else -> Step.STOP
+            null -> {
+                when {
+                    page.changed -> changed(row, now, sure = true)
+                    isOf(row, engine.identity(file)) -> joined(file, now, page, listAt)
+                    else -> changed(row, now, sure = false)
+                }
+            }
+
+            ANALYZER_DIED -> {
+                died(row, now)
+            }
+
+            ANALYZER_TIMEOUT, INVALID_REPLY -> {
+                end(row, now, failure)
+            }
+
+            else -> {
+                Step.STOP
+            }
         }
     }
+
+    /** Whether [now] names the file that [row] was made from. Anything not known: no. */
+    private fun isOf(
+        row: FileScanResultEntity,
+        now: FileIdentity?,
+    ): Boolean = FileIdentities.sameFile(row.copy(skippable = true), now)
+
+    /**
+     * The file is not the one of [row] any more, or may not be; [sure]: nothing read of it holds, whatever its bytes.
+     * It is read again, and then waits for the next run: somebody may be writing it.
+     */
+    private suspend fun changed(
+        row: FileScanResultEntity,
+        place: LargeFileProgressEntity,
+        sure: Boolean,
+    ): Step =
+        queue.largeTurn {
+            if (!isAt(place)) return@largeTurn Step.PASS
+            reread(row)
+            val now = results.get(row.path)?.takeIf(FileLimits::waits)
+            val at = rows.progressOf(row.path)
+            if (now == null || at == null) return@largeTurn Step.PASS
+            if (!sure && now.sha256 == row.sha256) return@largeTurn Step.PASS
+            if (place.restarts < LargeFileRules.RESTARTS) {
+                val start = at.copy(cursor = if (sure) "" else at.cursor, deaths = 0, restarts = place.restarts + 1)
+                rows.setProgress(at, start)
+            } else {
+                store(LargeFileRules.ended(now, CHANGED).copy(scannedAtMs = clock()), kept(now), null)
+            }
+            Step.PASS
+        } ?: Step.STOP
 
     /** The next window tries the same page again, once. */
     private suspend fun died(
@@ -271,5 +329,6 @@ class LargeFileLane(
         const val INVALID_REPLY = "invalid_reply"
         const val TIME_LIMIT = "time_limit"
         const val TOO_LARGE = "too_large"
+        const val CHANGED = "changed"
     }
 }

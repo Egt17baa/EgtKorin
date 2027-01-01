@@ -358,6 +358,7 @@ class FileStringsTest {
     }
 
     /** Word for word: what a large file waits for, and how it ends. */
+    @Suppress("LongMethod") // Fixed texts, one after another.
     @Test
     fun the_texts_of_the_large_files_are_these() {
         val spanish = all("values-es")
@@ -398,6 +399,11 @@ class FileStringsTest {
                     (
                         "Su contenido descomprimido supera el límite de EgtKorin; la revisión se ha detenido" to
                             "Its unpacked content exceeds EgtKorin's limit; the examination stopped"
+                    ),
+                "files_issue_changed" to
+                    (
+                        "El archivo ha cambiado mientras EgtKorin lo miraba; no se ha revisado entero" to
+                            "The file changed while EgtKorin was examining it; not all of it was examined"
                     ),
                 "files_issue_too_large" to
                     (

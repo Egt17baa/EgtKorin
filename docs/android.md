@@ -3473,6 +3473,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
       retener la cola y al acabar se suelta el analizador: un archivo nuevo o un QR espera como mucho una página. Una
       sola entrada enorme puede alargarla. Hallazgos, hashes de las entradas y cursor se guardan juntos, así que una
       muerte del proceso sigue donde iba; una versión nueva del analizador empieza de nuevo.
+    - **El mismo archivo:** antes y después de cada página (y de calcular el hash de uno de más de 4 GiB) se comparan
+      dispositivo, número, tamaño y fechas con los de su fila. Si algo cambia se vuelve a hashear: con los mismos bytes
+      sigue en su página; con otros, o si lo dice el motor, empieza de nuevo una vez y la segunda acaba parcial
+      (`changed`). Lo que dijo una página de un archivo que cambió no cuenta.
     - **Cómo acaba:** completo solo con la última página y sin ningún motivo en ninguna. Parcial con su motivo a los 15
       minutos por archivo (`time_limit`; el tiempo de una página se apunta antes de pedirla), con dos muertes del
       analizador en la misma página (`analyzer_died`), con una página que no contesta o contesta mal, o con un hash de
