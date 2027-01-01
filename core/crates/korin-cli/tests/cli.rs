@@ -6525,6 +6525,38 @@ fn manifest_check_takes_incomplete_kinds_it_knows_only() {
     }
 }
 
+/// The same for a list published again with its date: a name this version would drop is not signed,
+/// nor one with a date that is not true of it.
+#[test]
+fn manifest_check_takes_carried_kinds_it_knows_only() {
+    let lists = list_json("hashes", "hashes", "hashes-275a021bbfb6489e.khs");
+    let now = now_unix();
+    let check = |kind: &str, at: i64| {
+        let json = format!(
+            r#"{{"format":1,"generated_at":"{}","lists":[{lists}],"carried":[{{"kind":"{kind}","generated_at":"{}"}}]}}"#,
+            timestamp(now),
+            timestamp(at)
+        );
+        let res = check_manifest("carried", &json, &["--max-future-hours", "48"]);
+        let said = [res.stdout, res.stderr].concat();
+        (
+            res.status.code(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+    let day = 24 * 3600;
+    assert_eq!(check("hashes", now - day).0, Some(0));
+    for (kind, at, want) in [
+        ("futuro", now - day, "1 carried kind(s) of an unknown name"),
+        ("ads", now - day, "a carried kind that is not listed"),
+        ("hashes", now - 8 * day, "a carried kind over 7 days old"),
+    ] {
+        let (code, said) = check(kind, at);
+        assert_eq!(code, Some(2), "{kind}: {said}");
+        assert!(said.contains(want), "{kind}: {said}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Kind `stalkerware`
 // ---------------------------------------------------------------------------

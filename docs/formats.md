@@ -1854,6 +1854,19 @@ el JSON.
   antes de «Not included in this publication:», y al final la frase fija de las retenciones), `fetch_snapshot.py` (lo acepta y avisa: la app compilada con esa copia la da
   por parcial hasta su primera actualización) y `fp_triage.py` (con una lista de nombres incompleta no responde que un
   nombre no figura).
+- `carried` (opcional): los tipos de `lists` cuya lista no se generó en esta publicación, sino que se vuelve a
+  publicar tal como salió en una anterior, cada uno con la fecha de aquella:
+  `"carried":[{"kind":"ads","generated_at":"2026-12-07T06:00:00Z"}]`. `generated_at` es el del **primer** manifiesto
+  que llevó esa lista, en la misma forma que el de arriba: si se conserva dos días seguidos, la fecha no cambia. La
+  edad de esa lista es la de esa fecha, nunca la del manifiesto. Reglas: cada tipo una vez (`duplicate carried kind`) y
+  también en `lists` (`a carried kind that is not listed`, y por tanto nunca uno de `withheld`; sí puede estar en
+  `incomplete`); fecha válida (`carried generated_at must be YYYY-MM-DDTHH:MM:SSZ`), anterior a la del manifiesto
+  (`a carried kind not older than the manifest`) y como mucho 7 días (604 800 s) más antigua (`a carried kind over 7
+  days old`). Si una no se cumple, el manifiesto entero no vale. Un elemento es un objeto con un `kind` de tipo cadena;
+  el de un tipo conocido lleva esos dos campos y ninguno más, y el de uno desconocido se descarta entero y se cuenta
+  aparte (`Manifest::carried_ignored`); `korin manifest check` lo rechaza antes de firmar. Solo se escribe si no está
+  vacío: un manifiesto sin él dice lo mismo que hasta ahora, que todas sus listas son de su fecha. Como `incomplete`,
+  es un campo de primer nivel y el lector tiene que estar en la primera versión. Hoy `korin lists build` no lo escribe.
 
 ### Claves
 
@@ -1874,7 +1887,7 @@ el JSON.
   conocidos, `format` 1, `kind` publicado: nunca `exclude`), tiene al menos una lista, cada lista
   tiene `id` = `kind` y `file` = `<kind>-<16 primeros hex de su sha256>.kfl` (`.khs` para
   `hashes`), y `generated_at` no pasa de la hora actual más `n` horas. Si no, o ante un error de
-  uso o de lectura, sale con 2 y no se firma nada. Un nombre desconocido en `incomplete` tampoco se firma.
+  uso o de lectura, sale con 2 y no se firma nada. Un nombre desconocido en `incomplete` o en `carried` tampoco se firma.
 
 ## sources.json
 
@@ -3349,11 +3362,14 @@ tipos que esta versión conoce (los tres de «Precaución» incluidos); `ignored
 tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»);
 `withheld` (Tarea FP-7), siempre escrito (`[]` si no hay ninguno), los tipos conocidos que el canal
 retuvo en esa publicación, e `incomplete`, también siempre escrito, los tipos conocidos de `lists` cuya
-lista salió incompleta («Manifiesto firmado»):
+lista salió incompleta («Manifiesto firmado»). `carried`, también siempre escrito, lleva los tipos conocidos
+de `lists` cuya lista es la de una publicación anterior, con su fecha en segundos Unix
+(`{"kind":"ads","generated_at_unix":1796256000}`), siempre anterior a la del manifiesto: la app tiene que
+usarla como edad de esa lista:
 
 ```json
 {"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
- "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[],"incomplete":[]}
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[],"incomplete":[],"carried":[]}
 ```
 
 La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la

@@ -78,6 +78,7 @@ fn valid_manifest_is_summarised() {
             }],
             ignored: 0,
             withheld: Vec::new(),
+            carried: Vec::new(),
             incomplete: Vec::new(),
         }
     );
@@ -91,7 +92,7 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[]}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[],"carried":[]}}"#
         )
     );
 }
@@ -110,7 +111,9 @@ fn manifest_info_names_withheld_kinds() {
     assert_eq!(info.withheld, [ListKind::Malware, ListKind::Phishing]);
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":0,"withheld":["malware","phishing"],"incomplete":[]}"#),
+        json.ends_with(
+            r#","ignored":0,"withheld":["malware","phishing"],"incomplete":[],"carried":[]}"#
+        ),
         "{json}"
     );
 }
@@ -128,7 +131,27 @@ fn manifest_info_names_incomplete_kinds() {
     assert_eq!(info.incomplete, [ListKind::Hashes]);
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":0,"withheld":["phishing"],"incomplete":["hashes"]}"#),
+        json.ends_with(
+            r#","ignored":0,"withheld":["phishing"],"incomplete":["hashes"],"carried":[]}"#
+        ),
+        "{json}"
+    );
+}
+
+/// A list published again from an earlier publication reaches the app with the date of that one.
+#[test]
+fn manifest_info_says_the_date_of_carried_lists() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[]}}],"carried":[{{"kind":"future"}},{{"kind":"ads","generated_at":"2026-12-03T00:00:00Z"}}]}}"#
+    )
+    .into_bytes();
+    let (public, sig) = signed(&m);
+    let info = verify_manifest(&[&public], &sig, &m).expect("valid");
+    let json = serde_json::to_string(&info).expect("json");
+    assert!(
+        json.ends_with(
+            r#","incomplete":[],"carried":[{"kind":"ads","generated_at_unix":1796256000}]}"#
+        ),
         "{json}"
     );
 }
@@ -161,7 +184,7 @@ fn manifest_info_has_known_kinds_and_counts_ignored() {
     );
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":2,"withheld":[],"incomplete":[]}"#),
+        json.ends_with(r#","ignored":2,"withheld":[],"incomplete":[],"carried":[]}"#),
         "{json}"
     );
     assert!(

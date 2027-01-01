@@ -202,6 +202,18 @@ pub struct ManifestInfo {
     /// The kinds of `lists` whose list came out incomplete: a partial list for the app, never a
     /// whole one. Always written, empty when none.
     pub incomplete: Vec<ListKind>,
+    /// The kinds of `lists` whose list is the one of an earlier publication, with its date: the
+    /// age of that list, which is not the manifest's. Always written, empty when none.
+    pub carried: Vec<CarriedInfo>,
+}
+
+/// One element of [`ManifestInfo::carried`].
+#[derive(Serialize, Debug, PartialEq)]
+pub struct CarriedInfo {
+    /// Which list.
+    pub kind: ListKind,
+    /// The date of the list as Unix seconds, always before the manifest's.
+    pub generated_at_unix: i64,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -372,6 +384,15 @@ pub fn verify_manifest(
     let generated_at_unix = m
         .generated_at_unix()
         .ok_or_else(|| ApiError::content("invalid manifest: generated_at"))?;
+    let carried = m.carried.iter().map(|c| {
+        Some(CarriedInfo {
+            kind: c.kind,
+            generated_at_unix: c.generated_at_unix()?,
+        })
+    });
+    let carried = carried
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| ApiError::content("invalid manifest: carried generated_at"))?;
     let lists = m
         .lists
         .into_iter()
@@ -390,6 +411,7 @@ pub fn verify_manifest(
         ignored: m.ignored,
         withheld: m.withheld,
         incomplete: m.incomplete,
+        carried,
     })
 }
 
