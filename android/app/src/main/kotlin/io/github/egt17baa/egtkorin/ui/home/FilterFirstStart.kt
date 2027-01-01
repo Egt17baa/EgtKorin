@@ -20,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
@@ -33,13 +32,13 @@ import io.github.egt17baa.egtkorin.ui.settings.upstreamText
  */
 @Composable
 fun askingFilterNotice(
-    settings: Settings,
+    state: HomeState,
     actions: HomeActions,
 ): (Boolean) -> Unit {
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) {
         FilterFirstStartDialog(
-            settings.upstream,
+            state.settings.upstream.takeIf { state.upstreamKnown },
             onConfirm = {
                 asking = false
                 actions.onFilterNoticeAccepted()
@@ -48,17 +47,18 @@ fun askingFilterNotice(
             onDismiss = { asking = false },
         )
     }
-    return { on -> if (on && !settings.filterNoticeAccepted) asking = true else actions.onToggle(on) }
+    return { on -> if (on && !state.settings.filterNoticeAccepted) asking = true else actions.onToggle(on) }
 }
 
 /**
  * Before the filter is turned on for the first time, and before Android asks for the VPN: what the filter sees, and
- * that what it lets through goes to [upstream] without encryption. Only the first button goes on, and neither takes a
- * touch through another app's window. The text scrolls: the buttons stay in sight with the largest letter.
+ * that what it lets through goes to [upstream] without encryption (null: the chosen one could not be read).
+ * Only the first button goes on, and neither takes a touch through another app's window. The text scrolls: the
+ * buttons stay in sight with the largest letter.
  */
 @Composable
 private fun FilterFirstStartDialog(
-    upstream: Upstream,
+    upstream: Upstream?,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -78,7 +78,13 @@ private fun FilterFirstStartDialog(
         title = { Text(stringResource(R.string.filter_first_start_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.filter_first_start_text, stringResource(upstreamText(upstream))))
+                Text(
+                    if (upstream == null) {
+                        stringResource(R.string.filter_first_start_text_unknown_dns)
+                    } else {
+                        stringResource(R.string.filter_first_start_text, stringResource(upstreamText(upstream)))
+                    },
+                )
                 if (guard.blocked) ObscuredTouchNote(Color.Unspecified)
             }
         },

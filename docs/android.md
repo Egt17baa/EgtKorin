@@ -888,6 +888,8 @@ repite con la APK de la clave desechable (`run-signed-dry-run`).
   `FilterFirstStartDialog`: qué recibe el filtro, que lo que no bloquea va sin cifrar y a qué DNS de salida. Solo
   «Activar el filtro» guarda la aceptación y sigue (ahí Android pide la VPN); «Ahora no» no hace nada y se vuelve a
   preguntar la próxima vez. Con los ajustes ilegibles, o si la aceptación no se pudo guardar, se pregunta otra vez.
+  Si el DNS que se muestra no es el leído sino el que se pone en su lugar (`HomeState.upstreamKnown`), no nombra
+  ninguno: dice que no ha podido leer cuál es.
   Apagar es directo. Los dos botones ignoran un toque tapado por otra ventana.
   Hasta esa aceptación, Inicio lleva también, bajo el escudo, al aviso legal y a la política de privacidad, en el
   navegador y solo si se tocan; después siguen en Ajustes.

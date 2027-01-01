@@ -87,6 +87,7 @@ class MainActivity :
             HomeSources(
                 filter = graph.filter,
                 settings = graph.settings.settings,
+                stored = graph.settings.stored,
                 listsChanged = combine(graph.listsUpdater.lastResult, graph.listsUpdater.installs) { r, n -> r to n },
                 listsInstalledAtUnix = graph.listsStore::installedGeneratedAtUnix,
                 clock = System::currentTimeMillis,

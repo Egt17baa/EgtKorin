@@ -220,6 +220,8 @@ data class HomeState(
     val settingsFailed: Boolean = false,
     /** [settings] are the stored ones. False only until the view model's first read. */
     val settingsRead: Boolean = true,
+    /** [settings] stand for stored ones that cannot be read: their outgoing DNS may not be the chosen one. */
+    val settingsAssumed: Boolean = false,
     /** Following the filter state failed (logged). */
     val filterFailed: Boolean = false,
     /** The app scanner (the Antivirus card, the Apps tab, the scan button). */
@@ -245,6 +247,9 @@ data class HomeState(
      * are read, or they would show for a moment at each opening to who accepted it long ago.
      */
     val firstStart: Boolean get() = (settingsRead || settingsFailed) && !settings.filterNoticeAccepted
+
+    /** The outgoing DNS of [settings] is the chosen one. */
+    val upstreamKnown: Boolean get() = settingsRead && !settingsFailed && !settingsAssumed
 
     /** Part of the state is unknown: the module cards then claim nothing (fail-safe). */
     val failed: Boolean get() = settingsFailed || filterFailed || apps.unreadable || files.stateUnknown

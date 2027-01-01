@@ -60,12 +60,33 @@ private const val ENGLISH_TEXT =
         "also see them. You can change the outgoing DNS in Settings, where you can also see what the " +
         "filter does not cover."
 
+private const val SPANISH_UNKNOWN =
+    "El filtro usa la función VPN de Android solo para recibir las consultas DNS, las que hace el " +
+        "móvil para encontrar cada web o servicio; el resto de tu tráfico no pasa por EgtKorin. Mientras" +
+        " esté activado, Android deja de usar «DNS privado: Automático» y envía esas consultas a " +
+        "EgtKorin. EgtKorin bloquea las que están en sus listas y reenvía las demás, sin cifrar, al DNS " +
+        "de salida elegido en Ajustes; ahora no ha podido leer cuál es. Ese servicio las recibe junto " +
+        "con la dirección IP de tu red, y, como van sin cifrar, también puede verlas quien controle la " +
+        "red que usas, por ejemplo la wifi. Puedes cambiar el DNS de salida en Ajustes, donde también " +
+        "está lo que el filtro no cubre."
+
+private const val ENGLISH_UNKNOWN =
+    "The filter uses Android's VPN feature only to receive DNS queries, the ones the phone makes to " +
+        "find each site or service; the rest of your traffic does not go through EgtKorin. While it is " +
+        "on, Android stops using “Private DNS: Automatic” and sends those queries to EgtKorin. EgtKorin " +
+        "blocks the ones in its lists and forwards the rest, unencrypted, to the outgoing DNS chosen in " +
+        "Settings; it could not read which one that is now. That service receives them together with " +
+        "your network's IP address and, as they are unencrypted, whoever controls the network you use, " +
+        "such as the Wi-Fi, can also see them. You can change the outgoing DNS in Settings, where you " +
+        "can also see what the filter does not cover."
+
 /** The notice before the filter is turned on for the first time, on a small phone with the largest letter. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Suppress("AbstractClassCanBeConcreteClass") // JUnit runs only the languages.
 abstract class FilterFirstStartTest(
     private val text: String,
+    private val unknown: String,
 ) {
     @get:Rule
     val rule = createComposeRule()
@@ -155,6 +176,25 @@ abstract class FilterFirstStartTest(
         }
     }
 
+    /** Settings that were not read name no outgoing DNS: what is shown instead of them is not what was chosen. */
+    @Test
+    fun with_settings_not_read_it_names_no_dns() {
+        val read = state
+        show()
+        for (unread in listOf(read.copy(settingsAssumed = true), read.copy(settingsFailed = true))) {
+            state = unread
+            rule.waitForIdle()
+            flip()
+            rule.assertWhole(unknown, inDialog(unknown).performScrollTo())
+            // Read meanwhile: it says which one.
+            state = read
+            rule.waitForIdle()
+            inDialog(text.replace("%1\$s", str(R.string.upstream_quad9))).assertExists()
+            inDialog(str(R.string.filter_first_start_cancel)).performClick()
+            rule.waitForIdle()
+        }
+    }
+
     /** The two documents of the app, from the first start and not only in the settings. */
     @Test
     fun the_legal_documents_are_on_home_until_the_notice_is_accepted() {
@@ -233,7 +273,7 @@ abstract class FilterFirstStartTest(
 }
 
 @Config(sdk = [35], qualifiers = "es-$SMALL_PHONE", fontScale = LARGEST_LETTER)
-class FilterFirstStartSpanishTest : FilterFirstStartTest(SPANISH_TEXT)
+class FilterFirstStartSpanishTest : FilterFirstStartTest(SPANISH_TEXT, SPANISH_UNKNOWN)
 
 @Config(sdk = [35], qualifiers = "en-$SMALL_PHONE", fontScale = LARGEST_LETTER)
-class FilterFirstStartEnglishTest : FilterFirstStartTest(ENGLISH_TEXT)
+class FilterFirstStartEnglishTest : FilterFirstStartTest(ENGLISH_TEXT, ENGLISH_UNKNOWN)

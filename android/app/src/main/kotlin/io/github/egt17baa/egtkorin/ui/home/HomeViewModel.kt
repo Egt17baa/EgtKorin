@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanControls
@@ -36,7 +37,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -58,6 +61,11 @@ class HomeSources(
     val listsIncomplete: () -> Set<String>? = { null },
     /** Writes `Settings.filterNoticeAccepted`. */
     val acceptFilterNotice: suspend () -> Unit = {},
+    /**
+     * `SettingsRepository.stored`: only what was read, while [settings] gives the defaults when they cannot be. Null:
+     * [settings] is never anything else than what was read.
+     */
+    val stored: Flow<Settings>? = null,
 )
 
 /**
@@ -97,12 +105,14 @@ class HomeViewModel(
         scope.launch { followFilter() }
         scope.launch {
             // A failure marks the state (fail-safe shield: never Protected on stale settings) and is retried.
-            sources.settings
+            read(sources)
                 .retryWithBackoff { e ->
                     log("home screen settings failed", e)
                     mutableState.update { it.copy(settingsFailed = true) }
-                }.collect { s ->
-                    mutableState.update { it.copy(settings = s, settingsRead = true, settingsFailed = false) }
+                }.collect { (s, assumed) ->
+                    mutableState.update {
+                        it.copy(settings = s, settingsRead = true, settingsAssumed = assumed, settingsFailed = false)
+                    }
                 }
         }
         scope.launch {
@@ -323,6 +333,13 @@ class HomeViewModel(
             sources: () -> HomeSources,
         ): ViewModelProvider.Factory = viewModelFactory { initializer { HomeViewModel(loader, sources()) } }
     }
+}
+
+/** The settings, and whether their outgoing DNS is not the last one that was read: the defaults in its place. */
+private fun read(sources: HomeSources): Flow<Pair<Settings, Boolean>> {
+    val stored = sources.stored ?: return sources.settings.map { it to false }
+    val upstream = stored.map<Settings, Upstream?> { it.upstream }.onStart { emit(null) }
+    return combine(sources.settings, upstream) { s, known -> s to (s.upstream != known) }
 }
 
 // Any failure of the engine means "not available"; the screen never crashes because of it.

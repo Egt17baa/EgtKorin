@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.DAY_MS
 import io.github.egt17baa.egtkorin.ui.FakeFilterControls
 import io.github.egt17baa.egtkorin.ui.RecordingLog
@@ -17,6 +18,7 @@ import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -46,6 +48,7 @@ class HomeViewModelTest {
         settingsFlow: Flow<Settings> = settings,
         installed: () -> Long? = { installedAt },
         incomplete: () -> Set<String>? = { emptySet() },
+        stored: Flow<Settings>? = null,
     ) = HomeSources(
         controls,
         settingsFlow,
@@ -53,6 +56,7 @@ class HomeViewModelTest {
         installed,
         { now },
         listsIncomplete = incomplete,
+        stored = stored,
         acceptFilterNotice = {
             check(!writeFails) { "datastore" }
             settings.value = settings.value.copy(filterNoticeAccepted = true)
@@ -85,10 +89,11 @@ class HomeViewModelTest {
     private fun TestScope.viewModel(
         loader: NativeLoader = NativeLoader {},
         settingsFlow: Flow<Settings> = settings,
+        stored: Flow<Settings>? = null,
         version: () -> String = { "0.1.0" },
     ) = HomeViewModel(
         loader = loader,
-        sources = sources(settingsFlow),
+        sources = sources(settingsFlow, stored = stored),
         dispatcher = StandardTestDispatcher(testScheduler),
         engineVersion = version,
         log = log,
@@ -139,6 +144,32 @@ class HomeViewModelTest {
             testScheduler.runCurrent()
             assertFalse(fresh.state.value.firstStart)
             fresh.close()
+            failing.close()
+        }
+
+    /** The defaults that stand for settings that cannot be read arrive like any others: they are not taken for read. */
+    @Test
+    fun `the outgoing DNS is known only once it was read`() =
+        runTest {
+            val stored = MutableSharedFlow<Settings>(replay = 1)
+            val vm = viewModel(stored = stored)
+            assertFalse(vm.state.value.upstreamKnown)
+            testScheduler.runCurrent()
+            assertTrue(vm.state.value.firstStart)
+            assertFalse("the defaults", vm.state.value.upstreamKnown)
+
+            val chosen = Settings(upstream = Upstream.CLOUDFLARE)
+            stored.emit(chosen)
+            testScheduler.runCurrent()
+            assertFalse("still the defaults", vm.state.value.upstreamKnown)
+            settings.value = chosen
+            testScheduler.runCurrent()
+            assertTrue(vm.state.value.upstreamKnown)
+            vm.close()
+
+            val failing = viewModel(settingsFlow = flow { error("datastore") })
+            testScheduler.runCurrent()
+            assertFalse(failing.state.value.upstreamKnown)
             failing.close()
         }
 

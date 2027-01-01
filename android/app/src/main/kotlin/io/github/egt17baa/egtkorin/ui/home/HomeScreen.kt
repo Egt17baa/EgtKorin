@@ -113,7 +113,7 @@ fun HomeScreen(
     // Legal opinion C3: the file module is switched on (tile or tab) only after `files_access_explainer`;
     // switching it off is direct.
     var consent by rememberSaveable { mutableStateOf(false) }
-    val consented = withConsents(actions, askingFilterNotice(state.settings, actions)) { consent = true }
+    val consented = withConsents(actions, askingFilterNotice(state, actions)) { consent = true }
     if (consent) {
         FilesConsentDialog(
             onConfirm = {
