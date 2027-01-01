@@ -555,7 +555,13 @@ fn cards_inside(
     let found = inside.found.iter().map(|url| (url, is_read));
     // A piece of a host that the text cuts.
     let cut = inside.cut.iter().map(|url| (url, false));
-    for (url, may_be_clean) in found.chain(cut) {
+    // Of the ones that are not read whole, a listed one.
+    let is_listed = |url: &&ParsedUrl| {
+        let host = url.host.as_ref();
+        host.is_some_and(|host| !list_signals(&host.ascii, "", lists).is_empty())
+    };
+    let late = inside.late.iter().filter(is_listed).map(|url| (url, false));
+    for (url, may_be_clean) in found.chain(cut).chain(late) {
         let item = CheckedItem::new(url.clone(), lists);
         let is_own_site = link.as_ref().is_some_and(|link| {
             host_of(&item) == own

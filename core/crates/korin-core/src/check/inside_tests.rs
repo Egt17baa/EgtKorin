@@ -1399,6 +1399,121 @@ fn the_worst_four_addresses_are_shown_and_all_count() {
     }
 }
 
+/// However many addresses are in a link, a listed one is said wherever it is.
+#[test]
+fn many_addresses_hide_no_listed_one() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let signs = |host: &str| format!("&u=https%3A%2F%2F{host}%2Fx");
+    let words = |host: &str| format!("%20https%3A%2F%2F{host}%2Fx");
+    let places: [&dyn Fn(&str) -> String; 2] = [&signs, &words];
+    for count in [0, 3, 4, 5, 31, 32, 33, 64, 65, 200] {
+        for many in places {
+            for same in [false, true] {
+                let other = |n: usize| {
+                    many(&if same {
+                        "b.es".into()
+                    } else {
+                        format!("b{n}.es")
+                    })
+                };
+                for listed in places {
+                    let listed = listed("phish.test");
+                    for before in [count, count / 2, 0] {
+                        let first: String = (0..before).map(other).collect();
+                        let last: String = (before..count).map(other).collect();
+                        let link = format!("https://a.test/r?t=Mira{first}{listed}{last}");
+                        if link.len() > CheckLimits::default().link_bytes {
+                            continue;
+                        }
+                        for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                            assert_eq!(report.level, Level::Danger, "{link:?}");
+                            let mut cards = report.items.iter();
+                            let is_said = cards.any(|card| card.text == "https://phish.test");
+                            assert!(is_said, "{link:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The ones in a text take no place from the ones after a sign of the link, which are read whole.
+#[test]
+fn addresses_in_a_text_take_no_place_from_the_others() {
+    let clean = lists(&[], MatchKind::Exact);
+    let words = "%20https%3A%2F%2Fa.test".repeat(MAX_VALUES);
+    let signs = "&u=https%3A%2F%2Fa.test".repeat(MAX_VALUES - 1);
+    let link = format!("https://a.test/r?t=Mira{words}{signs}&u=https%3A%2F%2F1.2.3.4%2Fx");
+    for report in [pasted(&clean, &link), qr(&clean, &link)] {
+        assert_eq!(report.level, Level::Caution);
+        assert!(report.complete());
+    }
+}
+
+/// Of the ones after the first 32 only the start is read, and a host that ends there is no piece of another one.
+#[test]
+fn the_start_of_a_late_address_accuses_no_other_site() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let many = "u=%2F%2Fb.test&".repeat(MAX_VALUES);
+    let start = "https://ana:";
+    // The cut is right after `end` and a value of `START_BYTES` bytes.
+    let cut_after = |end: &str, rest: &str| {
+        let pad = "x".repeat(START_BYTES - start.len() - end.len());
+        format!("{start}{pad}{end}{rest}")
+    };
+    let late = |link: &str, after: After| -> Vec<String> {
+        let (limits, mut clock) = (CheckLimits::default(), Clock::endless());
+        let found = inside(link, after, 0, lists.psl(), &limits, &mut clock);
+        let late = found.map(|found| found.late).unwrap_or_default();
+        let hosts = late.into_iter().filter_map(|url| url.host);
+        hosts.map(|host| host.ascii).collect()
+    };
+    for (value, is_said) in [
+        (cut_after("@phish.test", ".tienda.example/"), false),
+        (cut_after("@phish.test", "%2Etienda.example/"), false),
+        (cut_after("@phish.test.", "tienda.example/"), false),
+        (cut_after("@phish.test:", "80@b.example/"), false),
+        (cut_after("@phish.test/", "x"), true),
+        (cut_after("@phish.test%2F", "x"), true),
+        (cut_after("@phish.test", ""), true),
+        (format!("https://phish.test{}", "%20hola".repeat(50)), true),
+    ] {
+        let link = format!("https://a.test/r?{many}v={value}");
+        let late = late(&link, After::default());
+        assert_eq!(late.contains(&"phish.test".into()), is_said, "{link:?}");
+    }
+    for (rest, level) in [
+        ("/x", Level::Danger),
+        (".tienda.example/", Level::Unchecked),
+    ] {
+        let link = format!(
+            "https://a.test/r?{many}v={}",
+            cut_after("@phish.test", rest)
+        );
+        let link = if rest == "/x" {
+            link.replace("xx@", "@")
+        } else {
+            link
+        };
+        for report in [pasted(&lists, &link), qr(&lists, &link)] {
+            assert_eq!(report.level, level, "{link:?}");
+            assert!(!report.complete(), "{link:?}");
+        }
+    }
+    // With the text after the link.
+    let link = format!("https://a.test/r?{many}v=https%3A%2F%2Fc.test");
+    let after = After {
+        glued: "中.phish.test",
+        ..After::default()
+    };
+    assert!(
+        late(&link, after)
+            .iter()
+            .any(|host| host.ends_with(".phish.test"))
+    );
+}
+
 /// A break inside the address of a code is not there for who opens it, and in a message it ends the
 /// link.
 #[test]

@@ -33,7 +33,7 @@
 //!   host is no whole name (`…b.exam⏎ple`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::clock::Clock;
 use super::extract::{has_known_suffix, is_dot, is_ignored, is_mark, leading_name_end};
@@ -47,7 +47,8 @@ use super::url::{
 
 /// Times that the `%XX` of a value are read.
 const MAX_READ: usize = 3;
-/// Values of one link that are read whole, at most: more is a doubt.
+/// Values of one link that are read whole, at most, of each kind ([`Value::is_in_text`]): more is a doubt, and of
+/// the others only a listed host counts ([`Inside::late`]).
 const MAX_VALUES: usize = 32;
 /// Bytes of a value that are looked at to know if it starts as an address: `https://` with every
 /// character escaped three times is 216.
@@ -68,6 +69,8 @@ pub(crate) struct Inside {
     /// The addresses whose host the end of the link cuts in the text: they are a piece of another one, or may be
     /// one, so nothing good is said of them.
     pub(crate) cut: Vec<ParsedUrl>,
+    /// The hosts that the start of each address after the first [`MAX_VALUES`] says: only a listed one counts.
+    pub(crate) late: Vec<ParsedUrl>,
     /// The end of the link cuts one of its addresses.
     pub(crate) is_cut: bool,
     /// Something in it could not be read, or was not.
@@ -116,16 +119,20 @@ pub(crate) fn inside(
         item,
         found: Vec::new(),
         cut: Vec::new(),
+        late: Vec::new(),
         is_cut: false,
     };
     let reader = Reader {
         psl,
         limits: *limits,
         is_glued: false,
+        is_start: false,
     };
     let read_on = (!after.glued.is_empty()).then(|| format!("{link}{}", after.glued));
     if !out.doubt {
-        let mut values = 0;
+        // After a sign of the link, and in a text.
+        let (mut signs, mut texts) = (0, 0);
+        let mut late = HashSet::new();
         // Where the last address starts: it is there once.
         let mut last = None;
         // The values of the link start at the same places in the longer one, in the same order.
@@ -135,6 +142,7 @@ pub(crate) fn inside(
             at,
             after_equals,
             in_query,
+            is_in_text,
         } in values_of(link)
         {
             let longer = read_on.next().map(|longer| without_blanks(longer.text));
@@ -154,13 +162,26 @@ pub(crate) fn inside(
                 continue;
             }
             last = Some(at);
-            values += 1;
-            if values > MAX_VALUES {
+            let longer = longer.filter(|longer| longer.len() > value.len());
+            let values = if is_in_text { &mut texts } else { &mut signs };
+            *values += 1;
+            if *values > MAX_VALUES {
                 out.doubt = true;
-                break;
+                // The start of both is the same one if it does not get to the end of the link.
+                let longer = longer.filter(|_| start.len() == value.len());
+                let longer = longer.map(|longer| (longer, reader.glued()));
+                for (text, reader) in [(value, reader)].into_iter().chain(longer) {
+                    let start = cut(text, START_BYTES);
+                    let is_start = start.len() < text.len();
+                    let sites = sites_of(start, base, in_query, &Reader { is_start, ..reader });
+                    let found = sites.found.into_iter().chain(sites.around);
+                    out.late.extend(found.filter(|url| {
+                        late.insert(url.host.as_ref().map(|host| host.ascii.clone()))
+                    }));
+                }
+                continue;
             }
             let sites = sites_of(value, base, in_query, &reader);
-            let longer = longer.filter(|longer| longer.len() > value.len());
             match longer.map(|longer| sites_of(longer, base, in_query, &reader.glued())) {
                 Some(longer) if longer.are_of_another(&sites, psl) => out.add_cut(sites, longer),
                 _ if after.next_line != NextLine::Nothing && is_open(link, value, base) => {
@@ -231,11 +252,14 @@ fn is_open(link: &str, value: &str, base: Option<&str>) -> bool {
 }
 
 /// How an address is read.
+#[derive(Clone, Copy)]
 struct Reader<'a> {
     psl: Option<&'a PublicSuffixes>,
     limits: CheckLimits,
     /// It goes on with what is glued to the link in a text, which may be any text, and long.
     is_glued: bool,
+    /// Only the start of it is there, so a host that goes up to the end of the text may be a piece of another one.
+    is_start: bool,
 }
 
 impl Reader<'_> {
@@ -249,6 +273,7 @@ impl Reader<'_> {
                 ..self.limits
             },
             is_glued: true,
+            is_start: self.is_start,
         }
     }
 
@@ -440,9 +465,20 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
             scheme,
             authority,
             is_short,
+            is_open,
         }) = address_of(&text, base)
         else {
             continue;
+        };
+        // A host that the cut ends is none, unless it ends before, at a blank of the text.
+        let authority = if reader.is_start && is_open {
+            let short = up_to_a_blank(authority);
+            if short.len() == authority.len() {
+                continue;
+            }
+            short
+        } else {
+            authority
         };
         if is_short && !has_a_known_name(scheme, authority, reader) {
             // Somebody may go on reading it, and find the name.
@@ -654,6 +690,8 @@ struct Value<'a> {
     after_equals: bool,
     /// It starts in the query, where a `+` is a blank.
     in_query: bool,
+    /// It starts where a scheme may be, and not after a sign of the link.
+    is_in_text: bool,
 }
 
 /// The values of `link` that may be an address: what is after a sign of the link, and each place where the `h` of a
@@ -708,6 +746,7 @@ fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
             at: start,
             after_equals,
             in_query,
+            is_in_text: start == at,
         })
     })
 }
@@ -838,6 +877,8 @@ struct Address<'a> {
     authority: &'a str,
     /// It has one slash or none after its scheme. A browser reads it the same, and a text may have it.
     is_short: bool,
+    /// Nothing ends the authority.
+    is_open: bool,
 }
 
 /// What `text` is if it is an address: with its own scheme, or with `base` when it starts with two slashes.
@@ -851,10 +892,12 @@ fn address_of<'a>(text: &'a str, base: Option<&'a str>) -> Option<Address<'a>> {
     let is_short = after.is_none();
     let after = after.or_else(|| own.map(|(_, rest)| rest))?;
     let authority = after.trim_start_matches(|c| is_slash(c) || is_break(c));
+    let end = authority.find(is_end);
     Some(Address {
         scheme,
-        authority: authority.split(is_end).next().unwrap_or_default(),
+        authority: end.map_or(authority, |end| authority.get(..end).unwrap_or(authority)),
         is_short,
+        is_open: end.is_none(),
     })
 }
 
