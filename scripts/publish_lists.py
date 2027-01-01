@@ -752,6 +752,24 @@ class GitHubApi:
                 return out
             page += 1
 
+    def sources_of_apks(self):
+        """The names of the source assets that the releases with an APK have attached. ApiError if they cannot all be
+        read."""
+        out = set()
+        for page in range(1, MAX_RELEASE_PAGES + 1):
+            status, body = self._request("GET", "%s/repos/%s/releases?per_page=100&page=%d" % (self._api, self.repo, page))
+            items = self._json(status, body, "list releases")
+            try:
+                for release in items if isinstance(items, list) else [None]:
+                    names = {a["name"] for a in release["assets"]}
+                    if any(n.endswith(".apk") for n in names):
+                        out |= {n for n in names if SOURCE_RE.match(n)}
+            except (TypeError, KeyError, AttributeError):
+                raise ApiError("list releases: unexpected response")
+            if len(items) < 100:
+                return out
+        raise ApiError("list releases: too many")
+
     def upload_asset(self, release_id, name, data):
         url = "%s/repos/%s/releases/%d/assets?name=%s" % (self._up, self.repo, release_id,
                                                           urllib.parse.quote(name, safe=""))
@@ -1037,6 +1055,7 @@ def load_notice(path):
     return data
 
 
+MAX_RELEASE_PAGES = 10  # of 100 releases each
 EXPECT_RE = re.compile(r"^([0-9a-f]{64}|none)$")
 
 
@@ -1252,7 +1271,16 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             api.update_release_body(rid, body)
     # Step 4: only list files neither manifest references, and the source assets of those list files; anything else
     # is left alone.
-    for name in stale_files(by_name, new_names, prev, withheld) + stale_sources(by_name, new_names, prev, withheld):
+    # The source of a list that the APK of a release carries stays while that release is there.
+    sources = stale_sources(by_name, new_names, prev, withheld)
+    if sources:
+        try:
+            in_an_apk = api.sources_of_apks()
+        except ApiError:
+            in_an_apk = set(sources)
+            out("old source assets kept: cannot read which ones the published APKs need")
+        sources = [n for n in sources if n not in in_an_apk]
+    for name in stale_files(by_name, new_names, prev, withheld) + sources:
         delete(name)
     # The release listed again; a file of a withheld kind still served, or a file the new
     # manifest names that is missing, is a red run (the next run's start check names it too).

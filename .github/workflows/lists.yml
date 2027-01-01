@@ -105,6 +105,8 @@ jobs:
       sign: ${{ steps.plan.outputs.sign }}
       publish: ${{ steps.plan.outputs.publish }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      unsigned_sha256: ${{ steps.unsigned.outputs.unsigned_sha256 }}
+      previous_sha256: ${{ steps.previous.outputs.previous_sha256 }}
     env:
       KORIN: ${{ github.workspace }}/core/target/release/korin
     steps:
@@ -539,6 +541,15 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true
+      # For the publish job: the signature covers the manifest and its lists, and not the rest (the source assets,
+      # build.out, upstream.json), nor what this build saw published (`expected-live`, below).
+      - name: sum of the unsigned lists
+        id: unsigned
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          sum="$(scripts/artifact_sum.sh "$RUNNER_TEMP/out/")"
+          echo "unsigned_sha256=$sum" >> "$GITHUB_OUTPUT"
       - name: upload unsigned lists (for the publish job)
         if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -565,6 +576,13 @@ jobs:
           else
             echo none > "$d/none"
           fi
+      - name: sum of the previous manifest
+        id: previous
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          sum="$(scripts/artifact_sum.sh "$RUNNER_TEMP/previous/")"
+          echo "previous_sha256=$sum" >> "$GITHUB_OUTPUT"
       - name: upload the verified previous manifest (for the publish job)
         if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -780,6 +798,14 @@ jobs:
         with:
           name: lists-previous
           path: ${{ runner.temp }}/previous
+      - name: what comes from the build is what it made
+        env:
+          UNSIGNED: ${{ needs.build.outputs.unsigned_sha256 }}
+          PREVIOUS: ${{ needs.build.outputs.previous_sha256 }}
+        run: |
+          set -euo pipefail
+          scripts/artifact_sum.sh "$RUNNER_TEMP/out" "$UNSIGNED"
+          scripts/artifact_sum.sh "$RUNNER_TEMP/previous" "$PREVIOUS"
       # Only the expected names reach the release.
       - name: join and check contents
         run: |

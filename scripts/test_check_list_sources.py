@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""The release of an APK carries the licences of its lists and the sources of the copyleft ones
+(scripts/check_list_sources.py and the steps of release.yml). Made-up lists."""
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_list_sources as cls  # noqa: E402
+import publish_lists as pl  # noqa: E402
+from test_jdk import steps  # noqa: E402
+from test_workflow_needs import job_block  # noqa: E402
+
+MIT = {"name": "a", "url": "https://listas.example/a", "license": "MIT"}
+GPL = {"name": "g", "url": "https://listas.example/g", "license": "GPL-3.0-only"}
+ADS, TRACKERS = "ads-aaaaaaaaaaaaaaaa.kfl", "trackers-bbbbbbbbbbbbbbbb.kfl"
+SOURCE = "source-trackers-bbbbbbbbbbbbbbbb.tar.gz"
+
+
+def manifest():
+    return {"format": 1, "generated_at": "2026-01-02T04:00:00Z", "lists": [
+        {"id": k, "kind": k, "file": f, "sha256": "0" * 64, "size": 1, "sources": [s]}
+        for k, f, s in (("ads", ADS, MIT), ("trackers", TRACKERS, GPL))]}
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.dir = self.root / "legal"
+        self.dir.mkdir()
+        self.write(SOURCE, b"its source")
+        self.write(pl.LIST_LICENCES, pl.list_licences_json(pl.list_rows(manifest()), {SOURCE: b"its source"}))
+
+    def write(self, name, data):
+        (self.dir / name).write_bytes(data)
+
+    def check(self, doc=None):
+        apk = self.root / "a.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("assets/lists/manifest.json", json.dumps(manifest() if doc is None else doc))
+        return cls.main(["--apk", str(apk), "--dir", str(self.dir)], out=lambda _: None)
+
+    def test_whole(self):
+        self.assertEqual(self.check(), 0)
+
+    def test_the_licences_are_always_there(self):
+        (self.dir / pl.LIST_LICENCES).unlink()
+        self.assertEqual(self.check(), 1)
+        # Also when no list is copyleft.
+        (self.dir / SOURCE).unlink()
+        doc = manifest()
+        doc["lists"].pop()
+        self.assertEqual(self.check(doc), 1)
+        self.write(pl.LIST_LICENCES, pl.list_licences_json(pl.list_rows(doc), {}))
+        self.assertEqual(self.check(doc), 0)
+
+    def test_a_source_missing_or_other(self):
+        self.write(SOURCE, b"another")
+        self.assertEqual(self.check(), 1)
+        (self.dir / SOURCE).unlink()
+        self.assertEqual(self.check(), 1)
+
+    def test_the_lists_are_those_of_the_apk(self):
+        doc = manifest()
+        doc["lists"][0]["file"] = "ads-cccccccccccccccc.kfl"
+        self.assertEqual(self.check(doc), 1)
+        self.assertEqual(self.check({"lists": 3}), 1)
+
+    def test_nothing_else_is_there(self):
+        self.write("nota.txt", b"x")
+        self.assertEqual(self.check(), 1)
+
+    def test_no_folder(self):
+        self.assertEqual(cls.main(["--apk", "/none", "--dir", str(self.dir)], out=lambda _: None), 1)
+        self.dir = self.root / "other"
+        self.assertEqual(self.check(), 1)
+
+
+class Release(unittest.TestCase):
+    def step(self, job, name):
+        return next("\n".join(s) for s in steps(job_block("release.yml", job)) if "- name: " + name in s[0])
+
+    def test_the_rehearsal_takes_them_too_and_the_release_stops_without_them(self):
+        made = self.step("build", "licences and sources of the bundled lists")
+        self.assertIn("continue-on-error: ${{ steps.plan.outputs.mode != 'release' }}", made)
+        self.assertLess(made.index("check_list_sources.py --apk"), made.index("artifact_sum.sh"))
+        up = self.step("build", "upload the licences and sources of the bundled lists")
+        self.assertIn("if: steps.lists.outcome == 'success'", up)
+
+    def test_they_are_attached(self):
+        names = [l.split("name: ", 1)[1] for s in steps(job_block("release.yml", "publish")) for l in s[:1]]
+        check = "licences and sources of the lists of the signed APK"
+        self.assertLess(names.index("the APK is the one that was signed"), names.index(check))
+        self.assertIn('--apk "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"', self.step("publish", check))
+        create = self.step("publish", "create release")
+        self.assertIn('"$RUNNER_TEMP/lists-legal"/*', create[create.index("gh release create"):])
+
+
+if __name__ == "__main__":
+    unittest.main()

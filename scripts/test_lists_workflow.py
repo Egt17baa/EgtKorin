@@ -28,6 +28,8 @@ NOT_IN_A_DRY_RUN = {
     "sum of the manifest": "if: env.SIGN == 'true'",
     "keep the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     "upload the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
+    "sum of the unsigned lists": "if: env.PUBLISH == 'true'",
+    "sum of the previous manifest": "if: env.PUBLISH == 'true'",
     # Plan 5c Task 18: the licence watch's state is kept in the Actions cache by the daily build
     # and the weekly watch only; a dry run uses no action and nothing leaves it, so its state is always missing
     # (every source never checked, test_licence_watch.test_lost_state_and_failed_check_holds_today).
