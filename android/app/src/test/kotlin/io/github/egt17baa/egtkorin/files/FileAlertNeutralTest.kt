@@ -463,7 +463,7 @@ class FileAlertNeutralTest {
         assertEquals("6 files with risk", summary())
     }
 
-    /** The list of what is shown cannot be read once, with some only counted: what was asked for is done all the same. */
+    /** The list of what is shown cannot be read once, with some only counted: what was asked for is done. */
     @Test
     fun a_read_of_the_alerts_that_fails_stops_no_cancel_and_no_alert() {
         var fails = false
