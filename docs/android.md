@@ -106,8 +106,9 @@ Desde `android/` (con `ANDROID_HOME` y `ANDROID_NDK_HOME` como arriba, o `androi
   nombres por los que `safeLog` quita líneas del registro (la lista `UNSAID` de `SafeLog.kt`; `SafeLogTest` las compara).
   Una lambda que no es una clase propia, o un método integrado en quien lo llama, acaba en una clase con cualquier
   nombre: `scripts/check_r8_names.py` mira el `mapping.txt` de release (job **build**) y falla si pasa con algo de las
-  clases de `report` que llaman a un proveedor o con una lambda de otra, salvo las de su lista, o si el mapa no está
-  entero (su SHA-256 va en la cabecera). `ReportFileTest` mira lo mismo en las clases compiladas, con la misma lista.
+  clases de `report` que llaman a un proveedor o con una lambda de otra, salvo las que nombra
+  `scripts/report_lambdas.txt`, o si el mapa no está entero (su SHA-256 va en la cabecera). `ReportFileTest` exige que
+  las lambdas compiladas de `report` sean justo las de esa lista.
 - Maven Central puede responder 429 (límite de peticiones): vuelva a lanzar la orden tras una pausa, o exporte
   `GRADLE_OPTS="-Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=500"`
   (lo que hace el job `gradle-deps` de la CI) para que Gradle reintente. No hay espejos configurados en el repositorio.
@@ -2543,8 +2544,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     coincidencia de los mismos bytes se conserva con su fecha hasta una comparación entera con una lista no anterior;
     esta quita solo ese hallazgo (`FileScanRules.carried`, `withdraw`).
   - Aviso (`FileAlertKind.STALKERWARE_LIST`): el mismo que el de cualquier otro riesgo de un archivo (ver «Avisos de
-    archivos»), uno por archivo. Si la lista retira la coincidencia
-    y quedan otros riesgos, no avisa otra vez.
+    archivos»), uno por archivo. Si el archivo ya tenía un aviso de riesgo con el mismo contenido y sigue a la vista o
+    contado en el resumen, no se publica nada y solo cambia la marca; si ya no está, sale uno nuevo, con otra etiqueta.
+    Si la lista retira la coincidencia y quedan otros riesgos, no avisa otra vez.
   - Pantallas: la frase del hallazgo con la fuente (si la lista instalada es la de la coincidencia) y la fecha, «EgtKorin
     no lo ha movido.» y, en un instalador, «No comparado con la lista de apps espía» cuando `comparedWith` no puede decir
     otra cosa. Moverlo o borrarlo pide antes el aviso de seguridad (`FileSafetyWarning`), cada vez.
@@ -3042,7 +3044,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Avisos de una versión anterior** (`FileAlertLedger.replaceOld`): al arrancar, también con el módulo apagado, y en
     cada barrido, cada uno se cambia en silencio por uno de ahora, o se retira si su archivo ya no lo merece. Su marca
     se borra antes y vuelve cuando el sistema lista el nuevo. Uno cuyo registro se perdió abre la lista de archivos;
-    quedan como mucho tantos como archivos con marca y sin aviso conocido (`trimStrays`).
+    quedan como mucho tantos como archivos con marca y sin aviso conocido (`trimStrays`). Los de coincidencias no
+    movidas se cuentan aparte: si sobran, se retiran todos y cada archivo que queda vuelve a avisar una vez.
   - **Libro** (`FileAlertLedger`, gobernado por `filesEnabled`): marcas de `file_scan_results` y de las filas `HELD`
     de la cuarentena. Nunca da por pendiente una ruta restaurada con ese hash (`restored_files`, [S10]; la misma ruta
     con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la

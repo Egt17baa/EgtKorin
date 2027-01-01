@@ -130,18 +130,32 @@ class FileAlertLedger(
     /**
      * Forgets the files that have no row any more, with their alerts. An alert whose file is not known (its record was
      * lost) cannot be told from another's: as many are left as files have a mark and no alert known to be up, and the
-     * oldest ones over that go.
+     * oldest ones over that go. Known matches are counted apart, and none of theirs is only taken down: when there are
+     * too many, all go and each file left is alerted again.
      */
     override suspend fun trimStrays() {
         // Before the rows: an alert is only posted once its row is stored.
         val files = alerts.taggedFiles()
-        val strays = alerts.strays()
-        if (files.isEmpty() && strays.isEmpty()) return
+        val risks = alerts.strays(risk = true)
+        val matches = alerts.strays(risk = false)
+        if (files.isEmpty() && risks.isEmpty() && matches.isEmpty()) return
         val rows = results.all()
         (files - rows.mapTo(HashSet()) { it.path }).forEach(alerts::cancelFile)
-        if (strays.isEmpty()) return
-        val marked = rows.count { it.alertedKind != null && !alerts.isFileUp(it.path) }
-        strays.drop(marked).forEach(alerts::cancel)
+        if (risks.isEmpty() && matches.isEmpty()) return
+        val marked = rows.filter { it.alertedKind != null && !alerts.isFileUp(it.path) }
+        val (notMoved, others) = marked.partition { it.alertedKind == FileAlertKind.NOT_MOVED.name }
+        risks.drop(others.size).forEach(alerts::cancel)
+        if (matches.size > notMoved.size) {
+            // The marks first: what is not posted now is left for the next sweep.
+            notMoved.forEach { results.setAlerted(it.path, null) }
+            matches.forEach(alerts::cancel)
+            notMoved.forEach { alertAgain(it.copy(alertedKind = null)) }
+        }
+    }
+
+    private suspend fun alertAgain(row: FileScanResultEntity) {
+        val action = actionOf(row) as? AlertAction.Post ?: return
+        if (alerts.publish(row, null, quiet = false) == Published.POSTED) results.setAlerted(row.path, action.kind)
     }
 
     private suspend fun publishFile(

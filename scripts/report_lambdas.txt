@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# The lambdas of the package `report` that are no class of their own, as compiled: one in each line, and before those of
+# each class why none of them runs inside a call to a provider. ReportFileTest compares it with the classes of the app,
+# and check_r8_names.py with the map of the release build. A lambda that a provider runs does not go here: it is marked
+# as a class of its own, as those of ReportFile.
+# A name after a `+` is no lambda: it reads or writes a value that Compose keeps, and the compiler names it as one.
+
+# Parts of the screen that Compose draws; N is a number of Compose's.
+ComposableSingletons$ReportScreenKt._get_lambda_N_$lambda$0
+ComposableSingletons$ReportScreenKt._get_lambda_N_$lambda$0
+
+# Looks at the characters of a text already read.
+ForeignText$Companion.of$lambda$0
+
+# Run by Compose when a screen closes.
+ForgetReportsKt.ForgetReport$lambda$0$0
+ForgetReportsKt.ForgetReport$lambda$1
+ForgetReportsKt.ForgetReports$lambda$2
+
+# Writes the text of the report from data already read.
+Report.accesses$lambda$0
+Report.analysis$lambda$2
+Report.facts$lambda$0
+Report.facts$lambda$1
+Report.facts$lambda$2
+Report.facts$lambda$3
+Report.facts$lambda$4
+Report.filled$lambda$0
+Report.installer$lambda$0
+Report.of$lambda$0
+Report.version$lambda$0
+
+# The defaults of what the screen asks for: they do nothing.
+ReportActions._init_$lambda$0
+ReportActions._init_$lambda$1
+ReportActions._init_$lambda$2
+ReportActions._init_$lambda$3
+
+# Writes a digest in hexadecimal, once it is made.
+ReportReaderKt.toHex$lambda$0
+
+# Parts of the screen that Compose draws, and its taps.
+ReportScreenKt.EndCard$lambda$0
+ReportScreenKt.EndCard$lambda$1
+ReportScreenKt.ReportRoute$lambda$1$0
+ReportScreenKt.ReportRoute$lambda$10
+ReportScreenKt.ReportRoute$lambda$11
+ReportScreenKt.ReportRoute$lambda$4$0
+ReportScreenKt.ReportRoute$lambda$7$0
+ReportScreenKt.ReportRoute$lambda$8$0
+ReportScreenKt.ReportRoute$lambda$9$0
+ReportScreenKt.ReportScreen$lambda$1$0
+ReportScreenKt.ReportScreen$lambda$4$0
+ReportScreenKt.ReportScreen$lambda$4$0$0$0
+ReportScreenKt.ReportScreen$lambda$4$0$0$0$0$0
+ReportScreenKt.ReportScreen$lambda$4$0$1
+ReportScreenKt.ReportScreen$lambda$4$0$1$0
+ReportScreenKt.ReportScreen$lambda$4$0$2
+ReportScreenKt.ReportScreen$lambda$5$0
+ReportScreenKt.ReportScreen$lambda$6$0
+ReportScreenKt.ReportScreen$lambda$7
+ReportScreenKt.Seen$lambda$1
+ReportScreenKt.ShareWarning$lambda$3
+ReportScreenKt.ShareWarning$lambda$3$0$0$0
+ReportScreenKt.ShareWarning$lambda$3$0$1
+ReportScreenKt.ShareWarning$lambda$3$0$1$0$0
+ReportScreenKt.ShareWarning$lambda$3$0$1$1$0
+ReportScreenKt.ShareWarning$lambda$4
+ReportScreenKt.said$lambda$0
++ ReportScreenKt.ReportRoute$lambda$0
++ ReportScreenKt.ReportRoute$lambda$2
++ ReportScreenKt.ReportRoute$lambda$3
++ ReportScreenKt.ReportRoute$lambda$5
++ ReportScreenKt.ReportRoute$lambda$6
++ ReportScreenKt.ReportScreen$lambda$2
++ ReportScreenKt.ReportScreen$lambda$3
++ ReportScreenKt.ShareWarning$lambda$1
++ ReportScreenKt.ShareWarning$lambda$2

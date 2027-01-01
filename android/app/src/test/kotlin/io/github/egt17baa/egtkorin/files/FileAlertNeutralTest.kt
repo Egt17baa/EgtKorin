@@ -169,6 +169,210 @@ class FileAlertNeutralTest {
         assertFalse("not worked out from the path", up().single().tag == first)
     }
 
+    // ---- a file already alerted that enters the list ----
+
+    /** What an app that reads notifications gets while [block] runs: every alert posted or taken down, in order. */
+    private fun told(block: (AlertPort) -> Unit): List<String> {
+        val all = mutableListOf<String>()
+        block(
+            object : AlertPort by port {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) {
+                    all += "posted $tag ${notification.groupAlertBehavior}"
+                    port.notify(tag, id, notification)
+                }
+
+                override fun cancel(
+                    tag: String?,
+                    id: Int,
+                ) {
+                    if (port.active().any { it.tag == tag && it.id == id }) all += "down $tag"
+                    port.cancel(tag, id)
+                }
+            },
+        )
+        return all
+    }
+
+    private fun enters(
+        path: String,
+        row: FileScanResultEntity = listed(path),
+    ) = store(row.copy(alertedKind = results.rows.value[path]?.alertedKind))
+
+    /** The other risk, [OTHER], goes through the same steps, and nothing is told of either. */
+    @Test
+    fun a_file_that_enters_the_list_with_its_alert_up_tells_nothing() {
+        store(macro(PATH), macro(OTHER))
+        process().sweep()
+        val before = up().associate { it.tag to masked(walk(it)) to it.postTime }
+        enters(PATH)
+
+        val told = told { process(port = it).sweep() }
+
+        assertEquals("the same as the other risk", emptyList<String>(), told)
+        assertEquals(before, up().associate { it.tag to masked(walk(it)) to it.postTime })
+        assertEquals("STALKERWARE_LIST", results.rows.value[PATH]!!.alertedKind)
+        assertEquals("once", emptyList<String>(), told { process(port = it).sweep() })
+    }
+
+    /** What is told is what a file seen for the first time tells: no tag is posted twice. */
+    @Test
+    fun a_file_that_enters_the_list_with_its_alert_dismissed_is_as_one_never_seen() {
+        store(macro("$DIR/a.docm"), macro("$DIR/b.docm"))
+        process().sweep()
+        val others = tags()
+
+        fun dismiss() = up().filter { it.tag !in others }.forEach { manager.cancel(it.tag, it.id) }
+        store(macro(PATH), macro(OTHER))
+        process().sweep()
+        val earlier = tags() - others
+        dismiss()
+        val late =
+            told {
+                enters(PATH)
+                process(port = it).sweep()
+            }
+        assertEquals("$late", 3, up().size)
+        assertTrue("$late", late.none { said -> earlier.any { it in said } })
+        dismiss()
+
+        val first =
+            told {
+                store(macro(THIRD))
+                process(port = it).sweep()
+            }
+
+        fun form(said: List<String>) = said.map { it.replace(Regex("[0-9a-f]{32}"), "tag") }
+        assertEquals(form(first), form(late))
+        assertEquals("STALKERWARE_LIST", results.rows.value[PATH]!!.alertedKind)
+        assertEquals("once", emptyList<String>(), told { process(port = it).sweep() })
+    }
+
+    /** One that the system dropped, or the user took away, before its mark was stored. */
+    @Test
+    fun a_file_that_enters_the_list_before_its_mark_is_stored_tells_no_more_than_another_risk() {
+        val silent =
+            object : AlertPort by port {
+                override fun active() = emptyList<StatusBarNotification>()
+            }
+        val seen =
+            listOf(false, true).map { inList ->
+                val path = if (inList) PATH else OTHER
+                store(macro(path))
+                process(port = silent).sweep()
+                assertNull("not listed yet", results.rows.value[path]!!.alertedKind)
+                if (inList) enters(path)
+                val shown = told { process(port = it).sweep() }
+                up().forEach { manager.cancel(it.tag, it.id) }
+                store(macro(path))
+                process(port = silent).sweep()
+                val tag = checkNotNull(FileAlertTags(context).get(path))
+                manager.cancel(tag, FileAlerts.ID)
+                if (inList) enters(path)
+                val dropped = told { process(port = it).sweep() }
+                up().forEach { manager.cancel(it.tag, it.id) }
+                results.rows.value = emptyMap()
+                process().sweep()
+                (shown + dropped).map { it.replace(tag, "same") }
+            }
+        assertEquals(seen[0], seen[1])
+    }
+
+    /** One not listed yet when the app closed is posted again in silence, in the list or not. */
+    @Test
+    fun an_alert_left_waiting_is_posted_again_in_silence_in_the_list_or_not() {
+        val silent =
+            object : AlertPort by port {
+                override fun active() = emptyList<StatusBarNotification>()
+            }
+        for (row in listOf(listed(PATH), macro(OTHER))) {
+            assertEquals(Published.NOTHING, process(port = silent).alerts.publish(macro(row.path), null))
+            val tag = FileAlertTags(context).get(row.path)
+            manager.cancel(tag, FileAlerts.ID)
+            assertEquals(Published.POSTED, process().alerts.publish(row, null))
+            val posted = up().single { it.tag == tag }.notification
+            assertEquals(row.path, Notification.GROUP_ALERT_SUMMARY, posted.groupAlertBehavior)
+        }
+    }
+
+    /** The user took it away and then the app learnt that it is in the list: a new one, not the same one again. */
+    @Test
+    fun an_alert_seen_before_its_mark_is_stored_is_not_posted_twice() {
+        store(macro(PATH))
+        val tag = FileAlertTags(context).getOrCreate(PATH)
+        val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
+        disk.edit().putString(tag, "RISK:$POST|${FileAlerts.versionOf(macro(PATH))}|seen").commit()
+        enters(PATH)
+        process().sweep()
+        assertEquals(1, up().size)
+        assertFalse(tag in tags())
+    }
+
+    /** A new one that the system does not list yet is the same one until it is up, as any other's. */
+    @Test
+    fun the_new_alert_of_a_file_in_the_list_keeps_its_tag_until_it_is_up() {
+        store(macro(PATH))
+        process().sweep()
+        val earlier = tags().single()
+        manager.cancel(earlier, FileAlerts.ID)
+        enters(PATH)
+        val dropping =
+            object : AlertPort by port {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) = Unit
+            }
+        process(port = dropping).sweep()
+        val tag = FileAlertTags(context).get(PATH)
+        assertFalse(tag == earlier)
+        process().sweep()
+        assertEquals(setOf(tag), tags())
+    }
+
+    /** One taken off the shade to keep room is still counted in the summary: nothing is told of it either. */
+    @Test
+    fun a_file_that_enters_the_list_with_its_alert_only_counted_tells_nothing() {
+        store(macro(PATH))
+        val first = process()
+        first.sweep()
+        store(*(1..FileAlerts.MAX_LIVE_RISK).map { macro("$DIR/$it.docm") }.toTypedArray())
+        first.sweep()
+        assertFalse(FileAlertTags(context).get(PATH) in tags())
+        val before = tags()
+        enters(PATH)
+        first.sweep()
+        assertEquals(before, tags())
+        assertEquals("STALKERWARE_LIST", results.rows.value[PATH]!!.alertedKind)
+    }
+
+    /** Other content at the same path is posted in its place, in the list or not. */
+    @Test
+    fun new_content_is_posted_in_place_in_the_list_or_not() {
+        for (row in listOf(listed(PATH), macro(OTHER))) {
+            val alerts = process().alerts
+            alerts.publish(macro(row.path), null)
+            val tag = FileAlertTags(context).get(row.path)
+            val post =
+                up()
+                    .single { it.tag == tag }
+                    .notification.extras
+                    .getString(EXTRA_POST)
+            assertEquals(Published.POSTED, alerts.publish(row.copy(sha256 = "b".repeat(64)), null))
+            assertFalse(
+                post ==
+                    up()
+                        .single { it.tag == tag }
+                        .notification.extras
+                        .getString(EXTRA_POST),
+            )
+        }
+    }
+
     // ---- what a new process still knows ----
 
     @Test
@@ -220,6 +424,45 @@ class FileAlertNeutralTest {
         runBlocking { results.setAlerted(OTHER, null) }
         assertEquals(1, process().sweep())
         assertEquals(setOf(FileAlertTags(context).get(OTHER)), tags())
+    }
+
+    /** An alert that cannot be told whose it is never takes that of a known match away. */
+    @Test
+    fun a_match_not_moved_keeps_its_alert_when_the_record_is_lost() {
+        for (order in listOf(listOf(notMoved(THIRD), macro(OTHER)), listOf(macro(OTHER), notMoved(THIRD)))) {
+            order.forEach {
+                store(it)
+                process().sweep()
+            }
+            listOf(THIRD, OTHER).forEach(FileAlertTags(context)::remove)
+            runBlocking { results.delete(listOf(OTHER)) }
+
+            process().sweep()
+
+            assertEquals(1, up().size)
+            assertTrue("red-elk" in up().single().title())
+            runBlocking { results.delete(listOf(THIRD)) }
+            process().sweep()
+            assertTrue(up().isEmpty())
+        }
+    }
+
+    /** Of two matches one is gone: which alert was its is not known, so the one left is posted again, once. */
+    @Test
+    fun a_match_not_moved_is_posted_again_when_its_alert_cannot_be_told() {
+        store(macro(PATH, mark = "RISK"), notMoved(THIRD))
+        process().sweep()
+        store(notMoved(OTHER))
+        process().sweep()
+        listOf(THIRD, OTHER).forEach(FileAlertTags(context)::remove)
+        runBlocking { results.delete(listOf(OTHER)) }
+
+        process().sweep()
+
+        assertEquals(setOf(FileAlertTags(context).get(THIRD)), tags())
+        assertTrue("red-elk" in up().single().title())
+        assertEquals("NOT_MOVED", results.rows.value[THIRD]!!.alertedKind)
+        assertEquals("once", emptyList<String>(), told { process(port = it).sweep() })
     }
 
     // ---- alerts an earlier version left ----
@@ -341,6 +584,11 @@ class FileAlertNeutralTest {
 
     private fun up(): List<StatusBarNotification> = port.active().filter { it.id == FileAlerts.ID }
 
+    private fun StatusBarNotification.title(): String {
+        val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)
+        return title.toString()
+    }
+
     private fun tags(): Set<String> = up().mapTo(HashSet()) { it.tag }
 
     private fun summary(): String? =
@@ -359,10 +607,10 @@ class FileAlertNeutralTest {
             Notification
                 .Builder(context, FileAlerts.CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("$kind $path")
+                .setContentTitle("File alert")
                 .setGroup(FileAlerts.GROUP_RISK.takeIf { kind == "RISK" })
                 .addExtras(
-                    Bundle().apply { putString("io.github.egt17baa.egtkorin.file_alert_post", "$kind:$POST") },
+                    Bundle().apply { putString(EXTRA_POST, "$kind:$POST") },
                 )
         manager.notify(FileAlertTags.oldTag(path), FileAlerts.ID, old.build())
         assertNotNull(port.active().firstOrNull { it.tag == FileAlertTags.oldTag(path) })
@@ -419,6 +667,7 @@ class FileAlertNeutralTest {
         const val PATH = "$DIR/$NAME.apk"
         const val OTHER = "$DIR/brown-owl.docm"
         const val THIRD = "$DIR/red-elk.apk"
+        const val EXTRA_POST = "io.github.egt17baa.egtkorin.file_alert_post"
         const val POST = "0b6a1c7e-1111-4c1a-9e7a-000000000001"
         val BOTH = listOf("office_macro", "stalkerware_list_match")
         val SHA = "ab".repeat(32)

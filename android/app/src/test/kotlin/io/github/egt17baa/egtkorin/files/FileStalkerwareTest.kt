@@ -274,6 +274,31 @@ class FileStalkerwareTest {
         assertInPlace(f)
     }
 
+    /** The alerts are told with the mark what was told of this content: nothing, when it is another. */
+    @Test
+    fun alerts_are_told_whether_this_content_was_alerted() {
+        val macro = FileFinding("office_macro", null)
+        val f = file("a.docm")
+        engine.findings["a.docm"] = listOf(macro)
+        install(5)
+        scan(f)
+        assertEquals("RISK", row(f).alertedKind)
+        install(6, sha(f))
+        newList()
+        assertEquals("the same content", listOf("RISK"), published.map { it.alertedKind })
+        assertEquals("STALKERWARE_LIST", row(f).alertedKind)
+
+        val other = file("b.docm")
+        engine.findings["b.docm"] = listOf(macro)
+        scan(other)
+        published.clear()
+        other.writeText("another content")
+        engine.listed += sha(other)
+        scan(other)
+        assertEquals("another content", listOf(null), published.map { it.alertedKind })
+        assertEquals("STALKERWARE_LIST", row(other).alertedKind)
+    }
+
     @Test
     fun match_of_an_entry_says_which() {
         val f = file("a.zip")

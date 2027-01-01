@@ -3,7 +3,6 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for check_r8_names.py."""
 import hashlib
-import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,6 @@ import check_r8_names as cr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/check_r8_names.py"
-NAMES_TEST = ROOT / "android/app/src/test/kotlin/io/github/egt17baa/egtkorin/report/ReportFileTest.kt"
 APP = "io.github.egt17baa.egtkorin."
 REPORT = APP + "report."
 THERE = ("ComposableSingletons", "ForeignText", "ForgetReportsKt", "KeptDocuments", "Report", "ReportActions",
@@ -93,11 +91,19 @@ class NamesTest(unittest.TestCase):
             self.assertEqual(cr.findings(text[:-cut]), ["the map is not whole"], cut)
         self.assertEqual(cr.findings(KEPT), ["the map is not whole"])
 
-    def test_the_list_of_what_is_not_looked_at_is_the_one_of_the_unit_test(self):
-        code = NAMES_TEST.read_text(encoding="utf-8")
-        entries = code[code.index("val LAMBDAS_ELSEWHERE"):]
-        names = re.findall(r'^ +"(\w+)" to', entries[:entries.index("\n            )")], re.M)
-        self.assertEqual(sorted(cr.OTHERS), sorted(names))
+    def test_a_new_lambda_of_the_classes_of_the_list_fails(self):
+        for method in ("ReportReaderKt.z$lambda$9", "ReportActions.q$lambda$9", "ReportScreenKt.ReportScreen$lambda$99",
+                       "ReportScreenKt$Seen$1$1.invokeSuspend$lambda$0"):
+            self.assertEqual(len(found(KEPT + MERGED % method)), 1, method)
+        # Compose numbers these, so they are counted.
+        one = "ComposableSingletons$ReportScreenKt._get_lambda_%d_$lambda$0"
+        for count, lines in ((2, 0), (3, 1)):
+            body = "".join(MERGED % (one % number) for number in (7, 88, 999)[:count])
+            self.assertEqual(len(found(KEPT + body + MERGED % (one % 7))), lines, count)
+
+    def test_only_what_r8_makes_for_a_lambda_of_the_list_may_lose_its_name(self):
+        for name in ("ReportScreenKt$Seen$1$1", "ReportReaderKt", "ReportActions$new$1"):
+            self.assertEqual(len(found(KEPT + "%s%s -> e5:\n" % (REPORT, name))), 1, name)
 
     def test_exit_codes(self):
         for text, code in ((a_map(KEPT), 0), (a_map(KEPT + MERGED % "ReportFileKt.sizeIn$lambda$0"), 1), ("", 1)):

@@ -243,11 +243,12 @@ class FileAlerts internal constructor(
         return done
     }
 
-    /** The alerts up whose file is not known any more (the record of their tag was lost). */
-    internal fun strays(): List<String> =
+    /** The alerts up whose file is not known any more (the record of their tag was lost): those of a [risk], or not. */
+    internal fun strays(risk: Boolean): List<String> =
         port
             .active()
-            .filter { it.id == ID && it.tag?.let(AppAlertTags::isTag) == true && tags.pathOf(it.tag) == null }
+            .filter { it.id == ID && it.isRisk() == risk }
+            .filter { it.tag?.let(AppAlertTags::isTag) == true && tags.pathOf(it.tag) == null }
             .sortedByDescending { it.postTime }
             .map { it.tag }
 
@@ -289,7 +290,9 @@ class FileAlerts internal constructor(
         val version = versionOf(row)
         val oldUp = isOldUp(old)
         val seen = forget(old)?.let { it.settled && it.standsFor(kind, version) } == true
-        if (seen && !oldUp) return Published.POSTED
+        val listed = kind == FileAlertKind.STALKERWARE_LIST
+        val told = if (oldUp) false else seen || (listed && standsForRisk(row))
+        if (told) return Published.POSTED
         val tag = tags.getOrCreate(row.path)
         val post = { silent: Boolean -> postRow(row, kind, tag, quiet, silent) }
         val done = postOrConfirm(tag, kind, version, hushed = oldUp, post)
@@ -300,6 +303,47 @@ class FileAlerts internal constructor(
             contained("summary") { updateSummary(setOf(old, tag), risks = if (kind.isRisk) 1 else 0) }
         }
         return done
+    }
+
+    /**
+     * The alert posted for [row] as another risk, with this same content, stands for it in the list too: true when it
+     * is still shown, or counted in the summary, and then nothing is posted. One that is not shown any more is over:
+     * its tag goes, and [row]'s alert is as that of a file never alerted.
+     */
+    private fun standsForRisk(row: FileScanResultEntity): Boolean {
+        val tag = tags.get(row.path) ?: return false
+        val waiting = pending[tag]
+        val version = versionOf(row)
+        val sameContent = waiting?.version == contentOf(row)
+        return when {
+            // Already about the list.
+            waiting?.version == version -> {
+                false
+            }
+
+            row.alertedKind != FileAlertKind.RISK.name && !sameContent -> {
+                false
+            }
+
+            tag in folded || isFileUp(row.path) -> {
+                forget(tag)
+                true
+            }
+
+            // Not listed by the system yet, nor taken away: it is confirmed or posted again as any other.
+            row.alertedKind != FileAlertKind.RISK.name && waiting?.settled == false -> {
+                pending.computeIfPresent(tag) { _, w -> w.copy(version = version).also { keep(tag, it) } }
+                false
+            }
+
+            else -> {
+                forget(tag)
+                riskOrder.remove(tag)
+                port.cancel(tag, ID)
+                tags.remove(row.path)
+                false
+            }
+        }
     }
 
     private fun Waiting.standsFor(
@@ -717,9 +761,14 @@ class FileAlerts internal constructor(
          * move failed (another reason is alerted again), and
          * whether it is in the stalkerware list.
          */
-        internal fun versionOf(row: FileScanResultEntity): String =
+        internal fun versionOf(row: FileScanResultEntity): String {
+            val content = contentOf(row)
+            return if (row.findings.sayListed()) "$content,$LISTED" else content
+        }
+
+        /** [versionOf], whatever the list says. */
+        private fun contentOf(row: FileScanResultEntity): String =
             listOf(row.sha256, row.size, row.mtimeMs, row.dev, row.ino, row.mtimeNs, row.ctimeNs, row.moveFailure)
-                .plus(listOfNotNull(LISTED.takeIf { row.findings.sayListed() }))
                 .joinToString(",")
 
         /** The content a «moved» alert is about: its quarantine entry and hash. */

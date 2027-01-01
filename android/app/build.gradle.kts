@@ -309,6 +309,8 @@ tasks.withType<Test>().configureEach {
     inputs.files(buildHostKorinJni).withPropertyName("hostKorinJni")
     // SafeLogTest compares it with the list of SafeLog.kt.
     inputs.file("proguard-rules.pro").withPropertyName("r8Rules").withPathSensitivity(PathSensitivity.NONE)
+    // ReportFileTest compares it with the lambdas of the report, as scripts/check_r8_names.py does.
+    inputs.file("../../scripts/report_lambdas.txt").withPropertyName("reportLambdas").withPathSensitivity(PathSensitivity.NONE)
     inputs.dir(robolectricDepsDir).withPropertyName("robolectricDeps").withPathSensitivity(PathSensitivity.NONE)
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.path)

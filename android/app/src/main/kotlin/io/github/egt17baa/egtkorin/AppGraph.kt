@@ -1099,7 +1099,6 @@ class AppGraph(
         const val SAVE_AS_DIR = "saveas"
         const val QUARANTINE_NOTICES = "quarantine-notices"
 
-        /** How long a notification action's broadcast waits for its move (`goAsync` allows about 10 s). */
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
     }

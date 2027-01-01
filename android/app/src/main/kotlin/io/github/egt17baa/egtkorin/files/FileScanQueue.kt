@@ -1475,10 +1475,12 @@ class FileScanQueue(
             // sweep must post it when the app comes back (Plan 5b Task 27).
             if (alert) TestHooks.point("after-file-verdict-write")
             val merited = FileAlertKind.of(marked)
-            val told = merited?.let { FileAlertKind.told(marked.alertedKind, it) } ?: (marked.alertedKind == null)
+            val known = merited?.let { FileAlertKind.told(marked.alertedKind, it) } ?: (marked.alertedKind == null)
             val repost = newContent && merited != null
-            if (alert && (!told || repost)) {
-                when (tell { alerts.publish(marked, null) }) {
+            if (alert && (!known || repost)) {
+                // Of another content nothing was told yet.
+                val told = if (repost) marked.copy(alertedKind = null) else marked
+                when (tell { alerts.publish(told, null) }) {
                     Published.POSTED -> if (merited != null) results.setAlerted(marked.path, merited.name)
                     Published.RETIRED -> if (merited == null) results.setAlerted(marked.path, null)
                     Published.NOT_PERMITTED, Published.NOTHING -> Unit

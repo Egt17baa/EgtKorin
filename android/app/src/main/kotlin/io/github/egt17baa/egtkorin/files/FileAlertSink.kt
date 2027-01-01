@@ -69,7 +69,7 @@ enum class FileAlertKind {
  * on [Published.RETIRED], null.
  *
  * - `publish(row, null)`: the alert [row] merits ([FileAlertKind.of]); if it merits none, its path's alert is
- *   cancelled ([Published.RETIRED]).
+ *   cancelled ([Published.RETIRED]). Its `alertedKind` is what was already told of this content.
  * - `publish(row, quarantined)`: the file of [row] went to the quarantine as [quarantined] (its file row is gone): the
  *   path's alert is cancelled, and the quarantine row's alert is posted if it merits one ([Published.POSTED]), else
  *   [Published.RETIRED].

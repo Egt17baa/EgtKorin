@@ -32,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
@@ -125,8 +126,8 @@ class ReportFileTest {
     /**
      * What is run inside a call to a provider, whose failures are logged, has a name of this package: R8 keeps it, and
      * the log leaves its lines out. A lambda without a class of its own would go to one of any name, and it can be made
-     * in one class and run by another. So no class of the package has one but those of [LAMBDAS_ELSEWHERE]: read as
-     * compiled. `scripts/check_r8_names.py` looks at the same classes in the release build.
+     * in one class and run by another. So the package has none but those of [LAMBDAS], by name and with the reason of
+     * each class: read as compiled. `scripts/check_r8_names.py` looks for the same ones in the release build.
      */
     @Test
     fun what_runs_inside_a_provider_call_keeps_a_name_of_the_report() {
@@ -138,22 +139,57 @@ class ReportFileTest {
                 val entries = jar.entries().toList().filter { it.name.startsWith(folder) && it.name.endsWith(".class") }
                 entries.associate { entry ->
                     val name = entry.name.removePrefix(folder).removeSuffix(".class")
-                    name to jar.getInputStream(entry).readBytes().toString(Charsets.ISO_8859_1)
+                    name to jar.getInputStream(entry).readBytes()
                 }
             }
-        val calling = compiled.filterValues { code -> PROVIDER_CALLS.any { it in code } }
+        val calling =
+            compiled.filterValues { code ->
+                val text = code.toString(Charsets.ISO_8859_1)
+                PROVIDER_CALLS.any { it in text }
+            }
         val callers = calling.keys.map(::outermost).toSet()
         assertEquals(setOf("ReportFile", "KeptDocuments", "ReportSaver"), callers)
-        val withLambdas =
-            compiled
-                .filterValues { LAMBDA in it }
-                .keys
-                .map(::outermost)
-                .toSet()
-        assertEquals(LAMBDAS_ELSEWHERE.keys, withLambdas)
+        val lambdas = compiled.values.flatMap(::lambdasOf)
+        val listed = LAMBDAS.readLines().filterNot { it.isBlank() || it[0] in "#+" }
+        assertEquals(listed.sorted().joinToString("\n"), lambdas.sorted().joinToString("\n"))
     }
 
     private fun outermost(className: String) = className.substringBefore('$')
+
+    /**
+     * `Class.method` of each lambda of the class file [code] that is no class of its own: what the method handles of
+     * its constants name, but for the JDK's. The number that Compose puts in some names is of where they are in the
+     * file.
+     */
+    private fun lambdasOf(code: ByteArray): List<String> {
+        val data = DataInputStream(code.inputStream())
+        data.skipBytes(CLASS_HEADER)
+        val size = data.readUnsignedShort()
+        val texts = HashMap<Int, String>()
+        val refs = HashMap<Int, List<Int>>()
+        val handles = mutableListOf<Int>()
+        var at = 1
+        while (at < size) {
+            val kind = data.readUnsignedByte()
+            when (kind) {
+                1 -> texts[at] = data.readUTF()
+                7, 8, 16, 19, 20 -> refs[at] = listOf(data.readUnsignedShort())
+                9, 10, 11, 12, 17, 18 -> refs[at] = listOf(data.readUnsignedShort(), data.readUnsignedShort())
+                15 -> data.readUnsignedByte().also { handles += data.readUnsignedShort() }
+                3, 4 -> data.readInt()
+                5, 6 -> data.readLong().also { at++ }
+                else -> error("constant $kind")
+            }
+            at++
+        }
+
+        fun text(ref: Int) = texts.getValue(refs.getValue(ref)[0])
+        return handles
+            .map { refs.getValue(it) }
+            .map { (owner, name) -> text(owner) to text(name) }
+            .filterNot { (owner, _) -> owner.startsWith("java/") }
+            .map { (owner, name) -> owner.substringAfterLast('/') + "." + name.replace(COMPOSE_NUMBER, "_N_") }
+    }
 
     @Test
     fun saved_file_is_read_back_and_its_fingerprint_matches() {
@@ -615,19 +651,11 @@ class ReportFileTest {
         /** What a compiled class names if it calls a provider or may. */
         val PROVIDER_CALLS = listOf("egtkorin/files/ForeignProviders", "android/content/ContentResolver")
 
-        /** What a compiled class names if it has a lambda that is no class of its own. */
-        const val LAMBDA = "java/lang/invoke/LambdaMetafactory"
+        /** The lambdas of the package that are no class of their own; `+`: named as one, and is not. */
+        val LAMBDAS = File("../../scripts/report_lambdas.txt")
+        val COMPOSE_NUMBER = Regex("(?<=get_lambda)_\\d+_")
 
-        /** The classes of the package with such a lambda, and why none of theirs runs inside a call to a provider. */
-        val LAMBDAS_ELSEWHERE =
-            mapOf(
-                "ComposableSingletons" to "parts of the screen that Compose draws",
-                "ForeignText" to "looks at the characters of a text already read",
-                "ForgetReportsKt" to "run by Compose when a screen closes",
-                "Report" to "writes the text of the report from data already read",
-                "ReportActions" to "the defaults of what the screen asks for: they do nothing",
-                "ReportReaderKt" to "writes a digest in hexadecimal, once it is made",
-                "ReportScreenKt" to "parts of the screen that Compose draws, and its taps",
-            )
+        /** The mark and the version, before the constants. */
+        const val CLASS_HEADER = 8
     }
 }
