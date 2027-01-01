@@ -157,6 +157,30 @@ class ListsVouchedTest {
         assertEquals(emptyMap<String, File>(), trusted.kept)
         assertEquals(emptyMap<String, Long>(), trusted.keptAt)
         assertEquals(setOf("malware"), trusted.withheld)
+
+        // A pointer of before, that does not say what came out incomplete: learning it brings no such copy back.
+        File(root, "active").apply { writeText(toPointerV3(readText())) }
+        var writes = 0
+        val once =
+            object : ListsStore by disk {
+                @Suppress("LongParameterList")
+                override fun repoint(
+                    generation: File,
+                    generatedAtUnix: Long,
+                    lists: List<String>,
+                    verifiedWithKeys: String,
+                    named: Set<String>?,
+                    withheld: Set<String>,
+                    incomplete: Set<String>?,
+                ) {
+                    if (writes++ == 0) throw IOException("full")
+                    disk.repoint(generation, generatedAtUnix, lists, verifiedWithKeys, named, withheld, incomplete)
+                }
+            }
+        runBlocking { updater(once, FakeEngine(signer, both), both).installBundled() }
+        assertEquals(2, writes)
+        assertEquals(ListsKeys.fingerprint(both), disk.verifiedWithKeys())
+        assertEquals(emptyMap<String, File>(), checkNotNull(disk.active()).kept)
     }
 
     /** What was noted is of one generation: another one has to verify by itself. */
