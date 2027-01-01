@@ -615,6 +615,33 @@ fn pdf_javascript_in_compressed_stream_not_found() {
     assert!(a.issues.is_empty(), "a stated limit, not an issue");
 }
 
+/// The two first bytes of gzip with another method than 8 are not gzip: no
+/// reader opens them. With any flag, reserved ones too, common readers do.
+#[test]
+fn gzip_is_told_by_its_method_whatever_its_flags() {
+    for method in (0..=255u8).filter(|m| *m != 8) {
+        let bytes = [b"\x1f\x8b", &[method, 0][..], b"rest"].concat();
+        let a = analyze(&bytes);
+        assert_eq!(a.format, FileFormat::Other, "method {method}");
+        assert!(a.issues.is_empty(), "method {method}: {:?}", a.issues);
+    }
+    for flags in 0..=255u8 {
+        let bytes = [b"\x1f\x8b\x08", &[flags][..], b"rest"].concat();
+        let a = analyze(&bytes);
+        assert_eq!(a.format, FileFormat::Gzip, "flags {flags}");
+        assert_eq!(a.issues, ["hash_only_format"], "flags {flags}");
+    }
+    // Cut before its method: it is not known not to be gzip.
+    let a = analyze(b"\x1f\x8b");
+    assert_eq!(a.format, FileFormat::Gzip);
+    assert_eq!(a.issues, ["hash_only_format"]);
+    // What is looked at after gzip still is: a tar whose first name starts so.
+    let mut tar = vec![0u8; 1024];
+    tar[..3].copy_from_slice(b"\x1f\x8ba");
+    tar[257..262].copy_from_slice(b"ustar");
+    assert_eq!(analyze(&tar).format, FileFormat::Tar);
+}
+
 #[test]
 fn rar_7z_gzip_tar_ole2_are_hash_only_format() {
     let mut tar = vec![0u8; 1024];

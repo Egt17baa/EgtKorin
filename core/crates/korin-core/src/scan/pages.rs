@@ -245,9 +245,16 @@ impl PageCursor {
         stage
             && !self.format.is_media()
             && self.findings <= MAX_FILE_FINDINGS as u64
-            && self.recorded <= MAX_FILE_ENTRIES as u64
             && (is_zip || (self.next <= self.size && self.recorded == 0))
-            && (!is_zip || self.skip <= MAX_FILE_ENTRIES as u64)
+            && self.told().is_some_and(|n| n <= MAX_FILE_ENTRIES as u64)
+    }
+
+    /// Entries that the pages before brought.
+    fn told(&self) -> Option<u64> {
+        match self.stage {
+            Stage::Zip => self.recorded.checked_add(self.skip),
+            Stage::Pdf(_) | Stage::Raw => Some(0),
+        }
     }
 
     /// It is after `before`, of the same file: a chain of pages always ends.
@@ -359,8 +366,10 @@ crate::strict_json!(object RawPage);
 /// Validates the reply to the page asked with `cursor` (`None`: the first),
 /// as [`parse_reply`](super::parse_reply) does with a file's. Besides, a page
 /// that is not the first has the format of its cursor and no `apk`;
-/// [`CHANGED`] comes alone, and not in the first page; and `next` is a cursor
-/// of the same file further on, so a chain of pages always ends.
+/// [`CHANGED`] comes alone, and not in the first page; `next` is a cursor of
+/// the same file further on, so a chain of pages always ends; and the page
+/// brings as many entries and findings as both cursors count, or, if it is the
+/// last, no more than are left: never more in all than a file may have.
 ///
 /// # Errors
 ///
@@ -412,11 +421,21 @@ pub fn parse_page(bytes: &[u8], cursor: Option<&str>) -> Result<PageReply, Reply
     if asked.is_none() {
         check_consistent(&raw.format, apk.as_ref(), &seen)?;
     }
-    if let Some(next) = &next {
+    let count = |c: &PageCursor| (c.told().unwrap_or(u64::MAX), c.findings);
+    let (told, found) = asked.as_ref().map_or((0, 0), count);
+    let told = told.saturating_add(raw.entries.0.len() as u64);
+    let found = found.saturating_add(raw.findings.0.len() as u64);
+    let agrees = if let Some(next) = &next {
         let next = PageCursor::parse(next)?;
         if next.format.code() != raw.format || asked.as_ref().is_some_and(|c| !next.follows(c)) {
             return Err(ReplyError::Cursor);
         }
+        count(&next) == (told, found)
+    } else {
+        told <= MAX_FILE_ENTRIES as u64 && found <= MAX_FILE_FINDINGS as u64
+    };
+    if !agrees {
+        return Err(ReplyError::Inconsistent);
     }
     Ok(PageReply {
         file: FileReply {
@@ -891,7 +910,7 @@ impl PageVisitor for Facts {
         }
     }
 
-    fn index(&mut self, sha256: &Sha256) -> bool {
+    fn index(&mut self, sha256: &Sha256, _entries: usize) -> bool {
         self.index = Some(*sha256);
         true
     }
@@ -938,6 +957,14 @@ impl Entries<'_> {
         let entries = std::mem::take(&mut walk.entries);
         // Those with too long a name are only hashed.
         let unrecorded = std::mem::take(&mut walk.unrecorded);
+        if skip > 0
+            && skip >= entries.len() + unrecorded.len()
+            && !walk.issues.contains(&WalkIssue::TimeLimit)
+        {
+            // The page before left some of them: it was another entry.
+            self.changed = true;
+            return false;
+        }
         let seen = seen
             .into_iter()
             .map(Some)
@@ -992,8 +1019,9 @@ impl PageVisitor for Entries<'_> {
         self.seen.push(Seen::of_stream(names, look));
     }
 
-    fn index(&mut self, sha256: &Sha256) -> bool {
-        self.changed = self.expected.is_some_and(|e| e != *sha256);
+    fn index(&mut self, sha256: &Sha256, entries: usize) -> bool {
+        // No page starts after the last entry.
+        self.changed = self.expected.is_some_and(|e| e != *sha256) || self.unit.next > entries;
         self.index = Some(*sha256);
         !self.changed
     }

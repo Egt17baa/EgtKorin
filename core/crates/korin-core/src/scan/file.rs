@@ -1315,7 +1315,9 @@ pub(super) fn sniff(head: &[u8]) -> FileFormat {
         FileFormat::Rar
     } else if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
         FileFormat::SevenZip
-    } else if head.starts_with(b"\x1f\x8b") {
+    } else if head.starts_with(b"\x1f\x8b") && head.get(2).is_none_or(|method| *method == 8) {
+        // No reader opens another method. Its flags are not looked at:
+        // common readers open it with the reserved ones set.
         FileFormat::Gzip
     } else if head.get(257..262) == Some(b"ustar") {
         FileFormat::Tar

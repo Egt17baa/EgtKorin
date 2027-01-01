@@ -365,6 +365,12 @@ fn corpus() -> Vec<(&'static str, Vec<u8>)> {
         }
     }
     out.push(("a name twice", z));
+    // Only the hash of an entry with too long a name is told, after the others.
+    let inner = stored(&[("a", b"1"), (&"n".repeat(5_000), b"2"), ("c", b"3")]);
+    out.push((
+        "a long name inside",
+        stored(&[("in.zip", &inner), ("b", b"4")]),
+    ));
     let z = zip_of_two_names(&[
         ("a", "b", b"a"),
         ("x", "AndroidManifest.xml", b"x"),
@@ -1018,6 +1024,124 @@ fn a_page_that_does_not_agree_is_refused() {
     assert_eq!(parse(&long, None), Err(ReplyError::TooLarge));
 }
 
+/// A page brings as many entries and findings as its cursor and the next one
+/// count, and those of all the pages are never more than the limits of a
+/// file, whoever writes them.
+#[test]
+fn a_page_brings_what_its_cursors_count() {
+    let limits = same_as(FileLimits::default(), 2, Duration::from_secs(60));
+    let zip = stored(&[
+        ("a.pdf.exe", b"1"),
+        ("b.pdf.exe", b"2"),
+        ("c.pdf.exe", b"3"),
+        ("d.pdf.exe", b"4"),
+        ("e", b"5"),
+    ]);
+    let size = zip.len() as u64;
+    let first = page(&mut Cursor::new(&zip), size, &limits, None);
+    let at = first.next.clone().unwrap();
+    let second = page(&mut Cursor::new(&zip), size, &limits, Some(&at));
+    let next = second.next.clone().unwrap();
+    assert_eq!(
+        (first.file.entries.len(), first.file.findings.len()),
+        (2, 2)
+    );
+    assert_eq!(
+        (second.file.entries.len(), second.file.findings.len()),
+        (2, 2)
+    );
+    let parse = |p: &PageReply, at: Option<&str>| parse_page(p.to_json().as_bytes(), at);
+    let inconsistent = Err(ReplyError::Inconsistent);
+    for (honest, at) in [(&first, None), (&second, Some(&at[..]))] {
+        assert_eq!(parse(honest, at).as_ref(), Ok(honest));
+        for (entries, findings) in [(1, 2), (3, 2), (900, 2), (0, 0), (2, 1), (2, 3), (2, 0)] {
+            let mut p = honest.clone();
+            p.file.entries = vec![p.file.entries[0].clone(); entries];
+            p.file.findings = vec![p.file.findings[0].clone(); findings];
+            assert_eq!(parse(&p, at), inconsistent, "{entries} {findings}");
+        }
+    }
+    // A chain that only moves one place on, with entries in each page.
+    let with = |text: &str, changes: &[(usize, &str)]| {
+        let mut f: Vec<&str> = text.split('.').collect();
+        for (at, with) in changes {
+            f[*at] = with;
+        }
+        f.join(".")
+    };
+    let mut p = second.clone();
+    p.file.entries = vec![p.file.entries[0].clone(); 2_500];
+    p.next = Some(with(&at, &[(6, "3")]));
+    p.file.findings.clear();
+    assert_eq!(parse(&p, Some(&at)), inconsistent);
+    // The last page has no next one: what is left of the limits.
+    let (recorded, findings) = (with(&next, &[(8, "9999")]), with(&next, &[(11, "999")]));
+    for (at, entries, found, agrees) in [
+        (&recorded, 1, 0, true),
+        (&recorded, 2, 0, false),
+        (&findings, 1, 1, true),
+        (&findings, 1, 2, false),
+    ] {
+        let mut p = second.clone();
+        p.next = None;
+        p.file.entries = vec![p.file.entries[0].clone(); entries];
+        p.file.findings = vec![p.file.findings[0].clone(); found];
+        let want = if agrees {
+            Ok(p.clone())
+        } else {
+            inconsistent.clone()
+        };
+        assert_eq!(parse(&p, Some(at)), want, "{at} {entries} {found}");
+    }
+    // Nor does a cursor count more than a file may have.
+    for (skip, agrees) in [("1", true), ("2", false)] {
+        let text = with(&next, &[(7, skip), (8, "9999")]);
+        assert_eq!(PageCursor::parse(&text).is_ok(), agrees, "{text}");
+    }
+    // The pages that search what is not a ZIP bring no entries.
+    let mut long = b"%PDF-1.4 ".to_vec();
+    long.resize(3 << 20, b' ');
+    let limits = same_as(FileLimits::default(), 1, Duration::ZERO);
+    let mut p = page(&mut Cursor::new(&long), long.len() as u64, &limits, None);
+    assert!(p.next.is_some());
+    p.file.entries = first.file.entries;
+    assert_eq!(parse(&p, None), inconsistent);
+}
+
+/// A cursor after the last entry of a ZIP, or after the last record of an
+/// entry, is not of this file: there is nothing to say of it.
+#[test]
+fn a_cursor_after_the_last_entry_is_changed() {
+    let limits = same_as(FileLimits::default(), 1, Duration::ZERO);
+    let inner = stored(&[("in/a", b"4"), ("in/b", b"5")]);
+    let zip = stored(&[("a", b"1"), ("b", b"2"), ("c.zip", &inner)]);
+    let size = zip.len() as u64;
+    let first = page(&mut Cursor::new(&zip), size, &limits, None);
+    let at = first.next.expect("a next page");
+    let told = |next: &str, skip: &str| {
+        let mut f: Vec<&str> = at.split('.').collect();
+        (f[6], f[7]) = (next, skip);
+        let p = page(&mut Cursor::new(&zip), size, &limits, Some(&f.join(".")));
+        (p.file.issues, p.file.entries.len())
+    };
+    let changed = || (vec![CHANGED.to_string()], 0);
+    for (next, skip) in [
+        ("4", "0"),
+        ("1000", "0"),
+        ("18446744073709551615", "0"),
+        ("3", "1"),
+        ("1", "1"),
+        ("2", "3"),
+        ("2", "9000"),
+    ] {
+        assert_eq!(told(next, skip), changed(), "{next} {skip}");
+    }
+    // The ones that a page gives: the next record, the end.
+    assert_eq!(told("1", "0"), (vec![], 1));
+    assert_eq!(told("2", "2"), (vec![], 1));
+    assert_eq!(told("3", "0"), (vec![], 0));
+}
+
 // ------------------------------------------------ very large files
 
 /// A file that is not on a disk: bytes, and runs of zeros.
@@ -1155,6 +1279,74 @@ impl Seek for Parts {
         };
         self.at = at.ok_or(std::io::ErrorKind::InvalidInput)?;
         Ok(self.at)
+    }
+}
+
+/// How long the first page of an APK takes when it has as many DEX as are
+/// read (8 of 64 MiB): they are all read before the page can end. It says the
+/// time; what it checks is that the pages end and nothing is left out.
+#[test]
+#[ignore = "large: run in release"]
+fn the_first_page_of_an_apk_with_the_most_dex() {
+    const DEX: usize = 64 << 20;
+    // As many types as a DEX can have, with names as long as are read in all.
+    let names: Vec<String> = (0..65_535)
+        .map(|n| format!("Lcom/made/{n:x}/{}/up;", "x".repeat(220)))
+        .collect();
+    let mut dex = dex::build_dex(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let named = dex.len();
+    assert!(named < DEX, "{named}");
+    dex.resize(DEX, 0);
+    dex[0x20..0x24].copy_from_slice(&(DEX as u32).to_le_bytes()); // file_size
+    // What is after the names compresses badly.
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for b in dex[named..].as_chunks_mut::<8>().0 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *b = (x & 0x7F3F_7F3F_7F3F_7F3F).to_le_bytes();
+    }
+    let method = SimpleFileOptions::default();
+    for (case, method) in [
+        (
+            "stored",
+            method.compression_method(CompressionMethod::Stored),
+        ),
+        ("deflated", method),
+    ] {
+        let mut one = ZipWriter::new(Cursor::new(Vec::new()));
+        one.start_file("0", method).unwrap();
+        one.write_all(&dex).unwrap();
+        let mut one = one.finish_into_readable().unwrap();
+        let mut all = ZipWriter::new(Cursor::new(Vec::new()));
+        all.start_file("AndroidManifest.xml", SimpleFileOptions::default())
+            .unwrap();
+        all.write_all(&app_manifest(true, vec![])).unwrap();
+        for n in 1..=8 {
+            let name = match n {
+                1 => "classes.dex".to_string(),
+                n => format!("classes{n}.dex"),
+            };
+            let entry = one.by_index_raw(0).unwrap();
+            all.raw_copy_file_rename(entry, name).unwrap();
+        }
+        let bytes = all.finish().unwrap().into_inner();
+        let size = bytes.len() as u64;
+        let mut file = Cursor::new(&bytes);
+        let mut limits = PageLimits::default();
+        let began = Instant::now();
+        page(&mut file, size, &limits, None);
+        println!("8 DEX of 64 MiB, {case}: first page {:?}", began.elapsed());
+        // The shortest page: what the DEX alone take.
+        limits.page_time = Duration::ZERO;
+        let began = Instant::now();
+        let first = page(&mut file, size, &limits, None);
+        println!("{case}, the shortest: {:?}", began.elapsed());
+        assert!(first.file.apk.is_some());
+        let (said, pages) = all_pages(&mut file, size, &limits);
+        println!("{case}: {pages} pages, {:?}", began.elapsed());
+        assert_eq!(said.issues, BTreeSet::new(), "{case}");
+        assert_eq!(said.entries.len(), 9, "{case}");
     }
 }
 

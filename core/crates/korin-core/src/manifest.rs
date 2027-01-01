@@ -45,6 +45,11 @@ pub struct Manifest {
     /// Always also in [`Manifest::lists`]; written only when not empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incomplete: Vec<ListKind>,
+    /// Published kinds whose list is the one of an earlier publication, each with the date of that
+    /// one: what the app takes as the age of the list. Always also in [`Manifest::lists`], and at
+    /// most [`MAX_CARRIED_SECONDS`] older than the manifest; written only when not empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<CarriedList>,
     /// Entries of `lists` of a kind this version does not know: a count only, never a list (not
     /// written). A `withheld` kind this version does not know is dropped: it names nothing the
     /// app could install.
@@ -54,6 +59,30 @@ pub struct Manifest {
     /// check before signing, never written.
     #[serde(skip)]
     pub incomplete_ignored: usize,
+    /// Elements of `carried` of a kind this version does not know, which are dropped: as
+    /// [`Manifest::incomplete_ignored`].
+    #[serde(skip)]
+    pub carried_ignored: usize,
+}
+
+/// The oldest a list may be when it is published again: 7 days before its manifest.
+pub const MAX_CARRIED_SECONDS: i64 = 7 * 86_400;
+
+/// A list published again as it was in an earlier publication.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct CarriedList {
+    /// Which list.
+    pub kind: ListKind,
+    /// The `generated_at` of the first manifest with this list, in the same form.
+    pub generated_at: String,
+}
+
+impl CarriedList {
+    /// `generated_at` as seconds since the Unix epoch, as [`Manifest::generated_at_unix`].
+    pub fn generated_at_unix(&self) -> Option<i64> {
+        parse_timestamp(&self.generated_at)
+    }
 }
 
 /// One downloadable list.
@@ -158,6 +187,8 @@ pub struct SourceInfo {
 crate::strict_json!(serialize Manifest);
 crate::strict_json!(object ListEntry);
 crate::strict_json!(serialize ListEntry);
+crate::strict_json!(object CarriedList);
+crate::strict_json!(serialize CarriedList);
 crate::strict_json!(name ListKind);
 crate::strict_json!(serialize ListKind);
 crate::strict_json!(object SourceInfo);
@@ -169,11 +200,13 @@ crate::strict_json!(serialize SourceInfo);
 struct RawManifest {
     format: u32,
     generated_at: String,
-    lists: Vec<RawItem>,
+    lists: Vec<RawItem<ListEntry>>,
     #[serde(default)]
     withheld: Vec<RawKind>,
     #[serde(default)]
     incomplete: Vec<RawKind>,
+    #[serde(default)]
+    carried: Vec<RawItem<CarriedList>>,
 }
 
 /// One element of `withheld` or `incomplete`: a kind this version knows, or a string it does not
@@ -207,16 +240,30 @@ impl<'de> Deserialize<'de> for RawKind {
     }
 }
 
-/// One element of `lists`: an entry of a known kind (strict [`ListEntry`]), or one whose `kind`
-/// is a string this version does not know, ignored whole (any other fields,
-/// nothing else required, never read). Either way the element is a JSON object with no repeated
-/// key (at any depth) and a string `kind`.
-enum RawItem {
-    Known(ListEntry),
+/// One element of `lists` or `carried`: one of a known kind (a strict [`ListEntry`] or
+/// [`CarriedList`]), or one whose `kind` is a string this version does not know, ignored whole
+/// (any other fields, nothing else required, never read). Either way the element is a JSON object
+/// with no repeated key (at any depth) and a string `kind`.
+enum RawItem<T> {
+    Known(T),
     Unknown,
 }
 
-impl<'de> Deserialize<'de> for RawItem {
+/// The elements of a known kind, in order, and how many were not.
+fn known_items<T>(raw: Vec<RawItem<T>>) -> (Vec<T>, usize) {
+    let all = raw.len();
+    let known: Vec<T> = raw
+        .into_iter()
+        .filter_map(|item| match item {
+            RawItem::Known(item) => Some(item),
+            RawItem::Unknown => None,
+        })
+        .collect();
+    let ignored = all - known.len();
+    (known, ignored)
+}
+
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for RawItem<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as _;
         let crate::strict_json::Unique(value) = crate::strict_json::Unique::deserialize(d)?;
@@ -234,8 +281,8 @@ impl<'de> Deserialize<'de> for RawItem {
         if !known {
             return Ok(RawItem::Unknown);
         }
-        // The strict `Deserialize` of `ListEntry` (`strict_json!(object ...)`).
-        <ListEntry as Deserialize>::deserialize(value)
+        // The strict `Deserialize` of `T` (`strict_json!(object ...)`).
+        <T as Deserialize>::deserialize(value)
             .map(RawItem::Known)
             .map_err(D::Error::custom)
     }
@@ -334,18 +381,8 @@ pub fn verify_manifest(
 pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, ManifestError> {
     let raw: RawManifest =
         serde_json::from_slice(manifest_bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
-    let mut ignored = 0;
-    let lists = raw
-        .lists
-        .into_iter()
-        .filter_map(|item| match item {
-            RawItem::Known(entry) => Some(entry),
-            RawItem::Unknown => {
-                ignored += 1;
-                None
-            }
-        })
-        .collect();
+    let (lists, ignored) = known_items(raw.lists);
+    let (carried, carried_ignored) = known_items(raw.carried);
     let incomplete_names = raw.incomplete.len();
     let incomplete = known_kinds(raw.incomplete);
     let manifest = Manifest {
@@ -355,6 +392,8 @@ pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, Manifes
         withheld: known_kinds(raw.withheld),
         incomplete_ignored: incomplete_names - incomplete.len(),
         incomplete,
+        carried,
+        carried_ignored,
         ignored,
     };
     validate(&manifest)?;
@@ -435,11 +474,11 @@ fn validate(m: &Manifest) -> Result<(), ManifestError> {
     if m.format != 1 {
         return Err(ManifestError::Invalid("unsupported format"));
     }
-    if parse_timestamp(&m.generated_at).is_none() {
+    let Some(generated_at) = m.generated_at_unix() else {
         return Err(ManifestError::Invalid(
             "generated_at must be YYYY-MM-DDTHH:MM:SSZ",
         ));
-    }
+    };
     let mut ids = std::collections::HashSet::new();
     let mut files = std::collections::HashSet::new();
     for l in &m.lists {
@@ -485,6 +524,29 @@ fn validate(m: &Manifest) -> Result<(), ManifestError> {
             return Err(ManifestError::Invalid(
                 "an incomplete kind that is not listed",
             ));
+        }
+    }
+    let mut carried = std::collections::HashSet::new();
+    for list in &m.carried {
+        if !carried.insert(list.kind) {
+            return Err(ManifestError::Invalid("duplicate carried kind"));
+        }
+        // So never a withheld one either.
+        if !m.lists.iter().any(|l| l.kind == list.kind) {
+            return Err(ManifestError::Invalid("a carried kind that is not listed"));
+        }
+        let Some(at) = list.generated_at_unix() else {
+            return Err(ManifestError::Invalid(
+                "carried generated_at must be YYYY-MM-DDTHH:MM:SSZ",
+            ));
+        };
+        if at >= generated_at {
+            return Err(ManifestError::Invalid(
+                "a carried kind not older than the manifest",
+            ));
+        }
+        if generated_at - at > MAX_CARRIED_SECONDS {
+            return Err(ManifestError::Invalid("a carried kind over 7 days old"));
         }
     }
     Ok(())

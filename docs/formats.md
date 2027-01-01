@@ -1362,11 +1362,13 @@ Siempre estas claves, en este orden, y ninguna más:
   wifi nunca está en el informe. `version` sigue en `1` con esta clave obligatoria: el motor y la app se
   compilan juntos y la app no lee informes de otra compilación.
 - **`signals`** (`check::calls`): un `qr_premium_number` por cada número de tarificación adicional al que el texto pide
-  llamar o escribir, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
+  llamar o escribir, o que da como teléfono, una vez cada uno, con o sin enlaces. `part` es el número sin separadores, con su prefijo si lo
   lleva (`+34806123456`). Con una, el nivel es como poco `caution`, también sin ningún elemento.
   - **El número** tiene nueve cifras y empieza por 803, 806, 807 o 905, con `+34` o `0034` delante o sin él, y con
     blancos, guiones, puntos o paréntesis entre sus cifras.
-  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Un pedido o una
+  - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Sin
+    ella, el número cuenta también si el texto lo da como teléfono: una palabra como «tel.» justo antes, un trozo que
+    empieza por una como «teléfono» o «línea», o «en el» justo antes. Un pedido o una
     cuenta con esas cifras puede dar un aviso de más, y que no haya aviso no quiere decir que llamar sea seguro.
   - **Lo que hay junto al número** dice si es un teléfono o una referencia (un pedido, un expediente, una póliza).
   - **En un QR** de clase `text` se busca igual en su contenido, y la señal va en `qr.signals`. Si `redacted` es `true`,
@@ -1854,6 +1856,19 @@ el JSON.
   antes de «Not included in this publication:», y al final la frase fija de las retenciones), `fetch_snapshot.py` (lo acepta y avisa: la app compilada con esa copia la da
   por parcial hasta su primera actualización) y `fp_triage.py` (con una lista de nombres incompleta no responde que un
   nombre no figura).
+- `carried` (opcional): los tipos de `lists` cuya lista no se generó en esta publicación, sino que se vuelve a
+  publicar tal como salió en una anterior, cada uno con la fecha de aquella:
+  `"carried":[{"kind":"ads","generated_at":"2026-12-07T06:00:00Z"}]`. `generated_at` es el del **primer** manifiesto
+  que llevó esa lista, en la misma forma que el de arriba: si se conserva dos días seguidos, la fecha no cambia. La
+  edad de esa lista es la de esa fecha, nunca la del manifiesto. Reglas: cada tipo una vez (`duplicate carried kind`) y
+  también en `lists` (`a carried kind that is not listed`, y por tanto nunca uno de `withheld`; sí puede estar en
+  `incomplete`); fecha válida (`carried generated_at must be YYYY-MM-DDTHH:MM:SSZ`), anterior a la del manifiesto
+  (`a carried kind not older than the manifest`) y como mucho 7 días (604 800 s) más antigua (`a carried kind over 7
+  days old`). Si una no se cumple, el manifiesto entero no vale. Un elemento es un objeto con un `kind` de tipo cadena;
+  el de un tipo conocido lleva esos dos campos y ninguno más, y el de uno desconocido se descarta entero y se cuenta
+  aparte (`Manifest::carried_ignored`); `korin manifest check` lo rechaza antes de firmar. Solo se escribe si no está
+  vacío: un manifiesto sin él dice lo mismo que hasta ahora, que todas sus listas son de su fecha. Como `incomplete`,
+  es un campo de primer nivel y el lector tiene que estar en la primera versión. Hoy `korin lists build` no lo escribe.
 
 ### Claves
 
@@ -1874,7 +1889,7 @@ el JSON.
   conocidos, `format` 1, `kind` publicado: nunca `exclude`), tiene al menos una lista, cada lista
   tiene `id` = `kind` y `file` = `<kind>-<16 primeros hex de su sha256>.kfl` (`.khs` para
   `hashes`), y `generated_at` no pasa de la hora actual más `n` horas. Si no, o ante un error de
-  uso o de lectura, sale con 2 y no se firma nada. Un nombre desconocido en `incomplete` tampoco se firma.
+  uso o de lectura, sale con 2 y no se firma nada. Un nombre desconocido en `incomplete` o en `carried` tampoco se firma.
 
 ## sources.json
 
@@ -2917,9 +2932,9 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 | `Depth` | `depth` | Un ZIP anidado más hondo que `max_depth`. |
 | `Entries` | `entries` | Más entradas que `max_entries` (el recorrido para), o un ZIP anidado cuyo directorio declara más de las que quedan (no se abre). |
 | `Total` | `total` | Se agotó `max_total_uncompressed`; el recorrido para. |
-| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada). |
+| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada), o sin memoria para leerla. |
 | `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
-| `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
+| `Directory` | `directory` | Un directorio central por encima de su tope de bytes, de búsqueda o de memoria. |
 | `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
 | `Unreadable` | `unreadable` | No es un ZIP que el lector acepte, o una entrada no se puede leer: cifrada, método no admitido, cabecera o nombre ilegibles, tamaños declarados fuera del archivo, error de lectura; o la cabecera local de una entrada no coincide con su registro del directorio central, o hay entradas locales que el directorio no nombra (ver abajo). |
 | `TimeLimit` | `time_limit` | Venció el plazo; el recorrido para. |
@@ -3334,6 +3349,8 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeHashLargeFd(scan: Long, fd: Int, budgetMs: Long): String` | `(JIJ)Ljava/lang/String;` | Lo mismo que `nativeHashFd`, sin límite de tamaño. |
 | `nativeAnalyzeFilePage(scan: Long, fd: Int, cursor: String, pageMs: Long, budgetMs: Long): ByteArray` | `(JILjava/lang/String;JJ)[B` | Una página del análisis de un archivo grande, en el proceso aislado. |
 | `nativeParsePage(reply: ByteArray, cursor: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La página validada, como JSON canónico. |
+| `nativeListNames(dirFd: Int, all: Boolean, budgetMs: Long): String` | `(IZJ)Ljava/lang/String;` | Las entradas de una carpeta cuyo nombre no es UTF-8 válido (o todas), por sus bytes, como JSON. |
+| `nativeOpenName(dirFd: Int, name: String, dir: Boolean): Int` | `(ILjava/lang/String;Z)I` | Un descriptor nuevo, del llamante, de una de esas entradas. |
 | `nativeNameFindings(name: String): Int` | `(Ljava/lang/String;)I` | La regla del nombre: bit 0 doble extensión, bit 1 caracteres de dirección. |
 | `nativeParseAnalysis(reply: ByteArray, kind: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La respuesta del analizador validada, como JSON canónico. |
 | `nativeAnalyzerVersion(): Int` | `()I` | `ANALYZER_VERSION` del motor. |
@@ -3349,11 +3366,14 @@ tipos que esta versión conoce (los tres de «Precaución» incluidos); `ignored
 tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»);
 `withheld` (Tarea FP-7), siempre escrito (`[]` si no hay ninguno), los tipos conocidos que el canal
 retuvo en esa publicación, e `incomplete`, también siempre escrito, los tipos conocidos de `lists` cuya
-lista salió incompleta («Manifiesto firmado»):
+lista salió incompleta («Manifiesto firmado»). `carried`, también siempre escrito, lleva los tipos conocidos
+de `lists` cuya lista es la de una publicación anterior, con su fecha en segundos Unix
+(`{"kind":"ads","generated_at_unix":1796256000}`), siempre anterior a la del manifiesto: la app tiene que
+usarla como edad de esa lista:
 
 ```json
 {"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
- "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[],"incomplete":[]}
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[],"incomplete":[],"carried":[]}
 ```
 
 La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la
@@ -3652,6 +3672,27 @@ agota es la última y lleva `time_limit`. Errores, por este orden: `invalid fd`;
 devuelve como JSON canónico. Errores: `null argument: reply`; `reply too large` (antes de copiar nada); `null
 argument: cursor`; `invalid cursor`; y los de «Páginas de un archivo grande».
 
+**Nombres que no son UTF-8.** Un archivo puede tener un nombre que no es texto válido, y entonces la app no
+puede nombrarlo por su ruta. Estas dos funciones, en el proceso de la app, lo nombran por sus bytes, a partir
+de un descriptor abierto de su carpeta (`Os.open(carpeta, O_RDONLY | O_DIRECTORY)`), que solo se toma prestado:
+
+- `nativeListNames(dirFd, all, budgetMs)` da `{"entries":[{"name":"61ff2e61706b","shown":"a�.apk","kind":"file"}],"complete":true}`.
+  Con `all` = `false`, solo las entradas cuyo nombre no es UTF-8 válido; con `true`, todas (dentro de una
+  carpeta abierta así, ninguna ruta llega a sus archivos). `name` son los bytes en hexadecimal; `shown`, el
+  mismo nombre como texto con U+FFFD donde no lo es, **solo para mostrarlo** y para la regla del nombre: dos
+  archivos pueden tener el mismo `shown`. `kind` es `file`, `dir` u `other` (enlace, tubería…; un enlace no se
+  sigue). Como mucho **1024** entradas y `budgetMs` (de 1 a 600 000 ms). Con `complete` = `false` puede haber más: lo que
+  la app diga de esa carpeta es parcial.
+- `nativeOpenName(dirFd, name, dir)` abre para leer la entrada de ese `name`, un archivo normal o, con `dir`, una
+  carpeta, y devuelve su descriptor, que **la app cierra** (`ParcelFileDescriptor.adoptFd`). No sigue enlaces ni
+  se bloquea en una tubería, y solo abre entradas de esa carpeta. Ese descriptor sirve para `nativeHashFd` y para
+  el analizador como cualquier otro.
+
+Errores de la primera: `invalid fd`; `budget out of range`; `cannot read the folder` (`IO`). De la segunda:
+`invalid fd`; `null argument: name`; `invalid name` (no son de 1 a 255 bytes en hexadecimal en minúsculas, o es
+`.`, `..` o lleva `/` o un cero); `not an entry of that kind`; `no such entry` y `cannot open the entry` (`IO`; un
+enlace da el último). Un error no dice que el archivo no exista, salvo `no such entry`.
+
 `nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
 control de dirección. Lee el nombre entero. `name` como mucho **4096 unidades UTF-16** (revisión I3),
@@ -3667,16 +3708,46 @@ partir un par sustituto, donde están las extensiones) y el resultado es parcial
 no se ha mirado.
 
 **Memoria del analizador.** El análisis de un archivo tiene en memoria a la vez, como mucho, una
-entrada de primer nivel (64 MiB) y la cadena de anidados abierta (32 MiB por nivel), más las rutas y
-los directorios centrales de los niveles abiertos: el pico medido es de **128 MiB** (una entrada de
-64 MiB → un ZIP anidado de 32 MiB → una entrada de 32 MiB) y de unos 118 MiB con un directorio de
-32 MiB (Tarea 10). El proceso aislado debe poder reservar **al menos 256 MiB** de montón nativo;
-`tests/alloc_caps.rs` fija los picos (`analyze_fd_sparse_zip_with_64mib_entry_peak_bounded`, por
-debajo de 100 MiB; `analyze_fd_nested_chain_peak_under_256mib`). Si una reserva falla, el proceso
-aislado aborta y la app lo ve como `analyzer_died`: el hash del archivo, ya guardado, sigue contando.
-Las páginas de un archivo grande no pasan de esos picos, mida lo que mida
-(`the_pages_hold_the_same_whatever_the_size`): los mismos 128 MiB en esa cadena de ZIP, unos 60 MiB con
-entradas de 60 MiB y 0,2 MiB con una sola entrada de 1 GiB, que se lee en flujo.
+entrada de primer nivel (64 MiB), la cadena de anidados abierta (32 MiB por nivel) y los directorios
+centrales de los niveles abiertos. Un directorio puede ocupar en memoria muchas veces lo que ocupa en el archivo.
+Por eso, antes de abrirlo se recorre una vez, sin guardar nada, y se cuenta lo que el lector ZIP va a tener de él:
+
+| Qué guarda el lector | En el archivo | En memoria (x86-64) | Coste contado |
+|---|---|---|---|
+| Un registro, con su nombre | 46 bytes y el nombre | unos 200 bytes | sus bytes y 210; 420 si el lector no reserva la tabla de una vez |
+| Un campo extra vacío, o de un tipo que no tiene datos sueltos | desde 4 bytes | 48 | 48 |
+| Un campo extra con datos | desde 5 bytes | 48, los datos y su reserva | 48 y 32 |
+| Un nombre o un comentario Unicode | desde 9 bytes | el campo y otra copia | además, sus bytes y 32 |
+| Un comentario ASCII | sus bytes | sus bytes | 32 |
+| Un comentario con otros bytes | sus bytes | hasta 4 veces | además, 3 veces sus bytes y 32 |
+| Los registros anteriores a uno que no se puede leer, solo al abrir | 46 bytes | hasta 190 | 88 por hueco de una tabla de potencia de dos, y la mitad más |
+| El sector extensible de ZIP64 | sus bytes | sus bytes | sus bytes |
+
+Si el lector puede pasar de un registro de fin a otro, ese directorio se cuenta como el peor de su tamaño (16 veces).
+De las cabeceras locales no queda nada. Topes:
+
+- **El de fuera**, 148 MiB, y 212 MiB con lo que solo ocupa al abrirlo. Vale también para el APK del paso de
+  rastreadores (`zip_limit`). Por debajo, sus primeras 10 000 entradas se leen siempre.
+- **Un ZIP de dentro**, 64 MiB entre el suyo y los de los que lo contienen.
+
+Si pasa, `directory`: resultado parcial, y su hash se compara igual. Montón medido (x86-64, de una lectura y por
+páginas, lo mismo), que fija `tests/alloc_caps.rs`:
+
+| Archivo | Pico | Límite de la prueba |
+|---|---|---|
+| Una cadena corriente: 64 MiB → un ZIP de 32 MiB → una entrada de 32 MiB | 128 MiB | 130 MiB |
+| La misma con los directorios tan grandes como caben | 191 MiB | 224 MiB |
+| Un directorio de cualquiera de las clases de arriba, lo más grande que se abre, con una entrada de 64 MiB | 189 MiB | 224 MiB |
+| Tres niveles de comentarios que no son ASCII (31, 20 y 10 MiB de directorio) | 154 MiB | 224 MiB |
+| 458 750 registros y el último roto | 129 MiB | 224 MiB |
+| 200 000 registros con los campos de las herramientas corrientes | 67 MiB | Se abre |
+| Un APK con 8 DEX de 64 MiB | 81 MiB | 224 MiB |
+| Entradas de 60 MiB, en archivos de 120 MiB, 1 GiB y 4 GiB | 60 MiB | El mismo en los tres (64 KiB) |
+| Una sola entrada de 1 GiB, leída en flujo | 0,2 MiB | 2 MiB |
+
+El proceso aislado debe poder reservar **al menos 256 MiB** de montón nativo. Un DEX o una entrada sin sitio en
+la memoria es un motivo de parcial (`dex_too_large`, `entry_size`); si falla otra reserva, el proceso aislado
+aborta y la app lo ve como `analyzer_died`: el hash del archivo, ya guardado, sigue contando.
 
 `nativeParseAnalysis(reply, kind)` valida en el proceso de la app una respuesta del analizador del
 tipo `kind` (`app` o `file`) y devuelve el **mismo JSON re-serializado por Rust** (canónico: los
@@ -3708,7 +3779,7 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 5`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 6`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
   La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
   archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
@@ -3723,12 +3794,17 @@ Dos versiones, cuya única copia está en Rust:
   se sube porque la app ya no da «Sin coincidencias» a una lectura de 0 bytes (`read_empty`), y las filas
   completas de tamaño 0 que guardó la versión 3 tienen que leerse otra vez. El 5: las imágenes de disco (tabla
   MBR o GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS y HFS+) dejan el resultado parcial.
+  El 6: las imágenes, el vídeo, el sonido y los tipos de letra tienen formato propio y solo se compara su hash; un
+  archivo de más de 256 MiB se analiza por páginas; un GZIP con otro método que deflate no lo es; y un ZIP de dentro
+  solo se abre si su directorio cabe en memoria con los de los que lo contienen, y el de fuera, si cabe el suyo. Una prueba
+  (`tests/analyzer_codes.rs`) guarda la huella de las reglas de esta versión, con los datos que llevan dentro (`tests/data/analyzer_rules.txt`), y falla si
+  cambia una cosa sin la otra.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":6,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -3744,7 +3820,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":5,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":6,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
@@ -3829,7 +3905,7 @@ límites (`tests/pages.rs` y el objetivo de fuzz `file_pages` lo comparan).
 Una página es una respuesta de archivo con `kind` `page` y un campo más al final:
 
 ```json
-{"v":1,"kind":"page","analyzer":5,"format":"zip","findings":[],"entries":[{"path":"a.txt","sha256":"<64 hex>"}],
+{"v":1,"kind":"page","analyzer":6,"format":"zip","findings":[],"entries":[{"path":"a.txt","sha256":"<64 hex>"}],
  "apk":null,"issues":[],"next":null}
 ```
 
@@ -3841,10 +3917,12 @@ Una página es una respuesta de archivo con `kind` `page` y un campo más al fin
   con los límites de siempre: puede pasar de `pageMs`.
   Las demás llevan `apk` `null`, el mismo `format` y las entradas y hallazgos que siguen.
 - **El resultado es el de todas las páginas**: sus listas y sus motivos juntos. Está completo solo cuando ha
-  llegado la que tiene `next` `null` y **ninguna** lleva motivos. Con una página que falta, es parcial.
+  llegado la que tiene `next` `null`, **ninguna** lleva motivos y el archivo ha tenido en todas la misma
+  identidad, el mismo tamaño y la misma fecha. Las tres cosas las comprueba la app; si falta una, es parcial.
 - **`changed`** es un motivo que solo existe en una página, solo y sin nada más: el archivo no es el de la
   página anterior. En un ZIP se compara el SHA-256 de su índice (desde su primer registro hasta el final del
-  archivo); en los demás, el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
+  archivo), y un cursor después de su última entrada, o de lo último que hay en una, también es de otro; en los
+  demás se compara el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
   los datos: que sea el mismo archivo (su identidad, tamaño y fecha) lo comprueba la app en cada página.
   Ese análisis no sigue: se empieza de nuevo, o queda parcial.
 
@@ -3869,7 +3947,9 @@ en la primera página, quedan fuera los últimos que no son `android.permission.
 `parse_page(bytes, cursor)` exige lo mismo que `parse_reply` y, además: que `cursor` sea uno; en una página
 que no es la primera, `apk` `null` y el formato de su cursor; `changed` solo y nunca en la primera
 (`inconsistent reply`); y que `next` sea un cursor del mismo archivo y **más adelante** que `cursor`
-(`invalid cursor`): una cadena de páginas siempre termina.
+(`invalid cursor`): una cadena de páginas siempre termina. Una página trae **tantas** entradas y hallazgos como
+cuentan su cursor y `next` entre los dos, y la última, como mucho los que quedan (`inconsistent reply`): todas las
+páginas juntas nunca pasan de 10 000 entradas y 1000 hallazgos.
 
 #### Códigos de `issues`
 
@@ -3882,7 +3962,15 @@ orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_sc
 es la copia de la app de **esta tabla entera** (`ISSUES`, todos los códigos en este orden; `APP_QUEUE`,
 los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk` y
 `stalkerware_list_match`, que añade la app: `APP_FINDINGS`); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
-de textos exige un texto por código. Los `probe_*` del gancho de prueba no están aquí: solo existen con
+de textos exige un texto por código.
+
+El fichero común de códigos es `core/crates/korin-core/tests/data/analyzer_codes.tsv`: la cabecera `set` y `code`, y
+una línea por código, separada por un tabulador y en el orden de su tabla. Conjuntos: `reply_kind`, `file_format`,
+`file_finding` y `app_finding` (hallazgos), `file_issue` y `queue_issue` (motivos), `page_issue` (`changed`) y
+`app_issue` (el paso de rastreadores de una app). `tests/analyzer_codes.rs` lo compara con el motor y con este
+documento: un código nuevo en uno solo de los tres sitios es un fallo.
+
+Los `probe_*` del gancho de prueba no están aquí: solo existen con
 `test-hooks`.
 
 | Código | Origen | Significado |
@@ -3892,9 +3980,9 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
-| `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada). |
+| `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada), o sin memoria para leerla: el análisis sigue con las demás. |
 | `ratio` | `scan::file` | Una entrada que se expande más de 100 veces (un DEX también). |
-| `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda. |
+| `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda; o que pasa de 148 MiB en memoria o, en un ZIP de dentro, de 64 MiB con los de los que lo contienen. |
 | `zip64_locator` | `scan::file` | Un localizador ZIP64 que no apunta a su registro. |
 | `unicode_path` | `scan::file` | Los lectores no coinciden en el nombre de una entrada («Unicode Path» o cabecera local). |
 | `duplicate_names` | `scan::file` | Un comprimido repite un nombre de entrada. |

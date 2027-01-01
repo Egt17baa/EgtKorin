@@ -1,0 +1,1 @@
+{"format":1,"generated_at":"2026-01-02T00:00:00Z","lists":[{"id":"hashes","kind":"hashes","file":"hashes-275a021bbfb6489e.khs","sha256":"275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f","size":12,"sources":[]}],"withheld":["phishing"],"incomplete":["hashes","future"],"carried":[{"kind":"future","since":1},{"kind":"hashes","generated_at":"2026-01-01T00:00:00Z"}]}

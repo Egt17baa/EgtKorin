@@ -78,6 +78,7 @@ fn valid_manifest_is_summarised() {
             }],
             ignored: 0,
             withheld: Vec::new(),
+            carried: Vec::new(),
             incomplete: Vec::new(),
         }
     );
@@ -91,7 +92,7 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[]}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[],"incomplete":[],"carried":[]}}"#
         )
     );
 }
@@ -110,7 +111,9 @@ fn manifest_info_names_withheld_kinds() {
     assert_eq!(info.withheld, [ListKind::Malware, ListKind::Phishing]);
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":0,"withheld":["malware","phishing"],"incomplete":[]}"#),
+        json.ends_with(
+            r#","ignored":0,"withheld":["malware","phishing"],"incomplete":[],"carried":[]}"#
+        ),
         "{json}"
     );
 }
@@ -128,7 +131,27 @@ fn manifest_info_names_incomplete_kinds() {
     assert_eq!(info.incomplete, [ListKind::Hashes]);
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":0,"withheld":["phishing"],"incomplete":["hashes"]}"#),
+        json.ends_with(
+            r#","ignored":0,"withheld":["phishing"],"incomplete":["hashes"],"carried":[]}"#
+        ),
+        "{json}"
+    );
+}
+
+/// A list published again from an earlier publication reaches the app with the date of that one.
+#[test]
+fn manifest_info_says_the_date_of_carried_lists() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[]}}],"carried":[{{"kind":"future"}},{{"kind":"ads","generated_at":"2026-12-03T00:00:00Z"}}]}}"#
+    )
+    .into_bytes();
+    let (public, sig) = signed(&m);
+    let info = verify_manifest(&[&public], &sig, &m).expect("valid");
+    let json = serde_json::to_string(&info).expect("json");
+    assert!(
+        json.ends_with(
+            r#","incomplete":[],"carried":[{"kind":"ads","generated_at_unix":1796256000}]}"#
+        ),
         "{json}"
     );
 }
@@ -161,7 +184,7 @@ fn manifest_info_has_known_kinds_and_counts_ignored() {
     );
     let json = serde_json::to_string(&info).expect("json");
     assert!(
-        json.ends_with(r#","ignored":2,"withheld":[],"incomplete":[]}"#),
+        json.ends_with(r#","ignored":2,"withheld":[],"incomplete":[],"carried":[]}"#),
         "{json}"
     );
     assert!(
@@ -1214,7 +1237,7 @@ fn analyze_app_fds_reply_parses() {
     assert_eq!(
         text,
         format!(
-            r#"{{"v":1,"kind":"app","analyzer":5,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
+            r#"{{"v":1,"kind":"app","analyzer":6,"trackers":["fake"],"issues":[],"dex_bytes":{dex_len}}}"#
         )
     );
     assert_eq!(
@@ -1268,7 +1291,7 @@ fn test_hooks_absent_without_feature() {
 fn analyzer_version_getter_equals_const() {
     assert_eq!(i64::from(analyzer_version()), i64::from(ANALYZER_VERSION));
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(ANALYZER_VERSION, 5);
+    assert_eq!(ANALYZER_VERSION, 6);
 }
 
 // ---------------------------------------------------------------------------
@@ -1280,7 +1303,7 @@ fn app_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""app""#),
-        ("analyzer", "5"),
+        ("analyzer", "6"),
         ("trackers", r#"["fake","other-2"]"#),
         ("issues", r#"["not_zip"]"#),
         ("dex_bytes", "10"),
@@ -1317,7 +1340,7 @@ fn parse_accepts_a_valid_reply() {
     );
     // Canonical: whitespace and field order are not kept.
     let spaced = br#" { "dex_bytes" : 10 , "issues":["not_zip"], "trackers":["fake","other-2"],
-        "analyzer":5, "kind":"app", "v":1 } "#;
+        "analyzer":6, "kind":"app", "v":1 } "#;
     assert_eq!(
         parse_analysis(spaced, "app"),
         Ok(String::from_utf8(app_reply(&[])).expect("utf-8"))
@@ -1333,7 +1356,7 @@ fn parse_rejects_unknown_field() {
         "{e}"
     );
     // A missing field, a repeated one, a wrong type.
-    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":5,"trackers":[],"issues":[]}"#);
+    let e = parse_err(br#"{"v":1,"kind":"app","analyzer":6,"trackers":[],"issues":[]}"#);
     assert!(e.contains("missing field `dex_bytes`"), "{e}");
     let mut twice = app_reply(&[]);
     twice.pop();
@@ -1400,8 +1423,9 @@ fn parse_rejects_wrong_analyzer_version() {
     // "1": a reply of the analyzer before Task 29 (Rust audit I2); "2": one
     // before the final wave's fail-closed rules (engine audit F1–F4); "3":
     // one before the floor for a read of 0 bytes (the app's `read_empty`);
-    // "4": one that took a disk image for a file read whole.
-    for v in ["0", "1", "2", "3", "4", "6", "4294967295"] {
+    // "4": one that took a disk image for a file read whole;
+    // "5": one with no pages and no formats of pictures, video, sound and fonts.
+    for v in ["0", "1", "2", "3", "4", "5", "7", "4294967295"] {
         assert_eq!(
             parse_err(&app_reply(&[("analyzer", v)])),
             "analyzer version mismatch"
@@ -2222,7 +2246,7 @@ fn file_reply(fields: &[(&str, &str)]) -> Vec<u8> {
     let mut all: Vec<(String, String)> = [
         ("v", "1"),
         ("kind", r#""file""#),
-        ("analyzer", "5"),
+        ("analyzer", "6"),
         ("format", r#""apk""#),
         ("findings", r#"[{"code":"embedded_executable","path":"a.zip!/b"},{"code":"double_extension","path":""}]"#),
         ("entries", entries.as_str()),
@@ -2424,7 +2448,7 @@ fn a_page_of_a_pipe_is_unreadable() {
     for (cursor, format) in [("", "other"), (next, "apk")] {
         let reply = analyze_file_page(id, reader.as_fd(), cursor, 1, 1).expect("page");
         let want = format!(
-            r#"{{"v":1,"kind":"page","analyzer":5,"format":"{format}","findings":[],"entries":[],"apk":null,"issues":["unreadable"],"next":null}}"#
+            r#"{{"v":1,"kind":"page","analyzer":6,"format":"{format}","findings":[],"entries":[],"apk":null,"issues":["unreadable"],"next":null}}"#
         );
         assert_eq!(reply, want.as_bytes());
         assert_eq!(parse_page_reply(&reply, cursor).as_deref(), Ok(&want[..]));
@@ -2477,7 +2501,7 @@ fn analyze_fd_of_pipe_is_unreadable() {
     let reply = analyze_file_fd(id, reader.as_fd(), FILE_BUDGET_MS).expect("analyze");
     assert_eq!(
         String::from_utf8(reply.clone()).expect("utf-8"),
-        r#"{"v":1,"kind":"file","analyzer":5,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
+        r#"{"v":1,"kind":"file","analyzer":6,"format":"other","findings":[],"entries":[],"apk":null,"issues":["unreadable"]}"#
     );
     let Ok(Reply::File(r)) = parse_reply(&reply, ReplyKind::File) else {
         panic!("{}", String::from_utf8_lossy(&reply));
@@ -2973,11 +2997,11 @@ fn parse_file_rejects_unknown_code() {
         assert!(e.starts_with("invalid reply JSON: "), "{k}={v}: {e}");
     }
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":5,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":6,"findings":[],"entries":[],"apk":null,"issues":[]}"#,
     );
     assert!(e.contains("missing field `format`"), "{e}");
     let e = parse_file_err(
-        br#"{"v":1,"kind":"file","analyzer":5,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
+        br#"{"v":1,"kind":"file","analyzer":6,"format":"zip","findings":[],"entries":[],"issues":[]}"#,
     );
     assert!(e.contains("missing field `apk`"), "{e}");
     // An app reply may not carry file fields.

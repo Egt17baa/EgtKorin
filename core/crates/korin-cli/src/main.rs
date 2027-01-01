@@ -488,6 +488,12 @@ fn manifest_check(args: &[String]) -> Result<Verdict, String> {
             m.incomplete_ignored
         )));
     }
+    if m.carried_ignored > 0 {
+        return Ok(Verdict::Rejected(format!(
+            "{input}: {} carried kind(s) of an unknown name",
+            m.carried_ignored
+        )));
+    }
     for l in &m.lists {
         let kind = build::kind_name(l.kind);
         let ext = match l.kind {

@@ -568,6 +568,16 @@ impl DexPhase<'_> {
         {
             return Err(ScanIssue::ZipLimit);
         }
+        let cost = bound.cost(&mut reader, self.clock).map_err(|e| {
+            if e.kind() == ErrorKind::TimedOut {
+                ScanIssue::TimeLimit
+            } else {
+                ScanIssue::Unreadable
+            }
+        })?;
+        if !cost.fits_at_the_top() {
+            return Err(ScanIssue::ZipLimit);
+        }
         let file_len = reader
             .seek(SeekFrom::End(0))
             .map_err(|_| ScanIssue::Unreadable)?;
@@ -608,7 +618,12 @@ impl DexPhase<'_> {
                 continue;
             };
             let names = match entry.name() {
-                Ok(shown) => entry_names(&shown, headers.get(&entry.central_header_start())),
+                Ok(shown) => {
+                    let header = headers
+                        .names(&mut reader, entry.central_header_start())
+                        .map_err(|_| ScanIssue::Unreadable)?;
+                    entry_names(&shown, header.as_ref())
+                }
                 // An unreadable name might be a DEX.
                 Err(_) => {
                     self.report(ScanIssue::DexInvalid);

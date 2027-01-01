@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! A message that asks to call or to write to a Spanish premium-rate number, with no link needed: a number of nine
-//! digits of the `803`, `806`, `807` or `905` ranges and, in the same sentence, a word of calling or writing.
+//! digits of the `803`, `806`, `807` or `905` ranges and, in the same sentence, a word of calling or writing, or words
+//! that give the number as a telephone.
 //!
 //! - **The number** may have `+34` or `0034` before, and blanks, `-`, `.` and brackets between its digits.
 //! - **The word** is one of a closed list in Spanish, folded as the other words of a message.
@@ -78,6 +79,10 @@ static CALLS: Words = LazyLock::new(|| {
     ])
 });
 
+/// `me llama la atención`, `nos llama el jefe`: after one of [`US`] it asks for nothing.
+static CALLS_US: Words = LazyLock::new(|| folded(&["llama"]));
+static US: Words = LazyLock::new(|| folded(&["me", "nos"]));
+
 /// The ones that say other things too.
 static MAY_BE_CALLS: Words = LazyLock::new(|| {
     folded(&[
@@ -125,6 +130,16 @@ static PHONES: Words = LazyLock::new(|| {
         "telf",
         "tfno",
         "tlf",
+    ])
+});
+
+/// The short ones, which before a number are of nothing but it.
+static PHONE_SHORT: Words = LazyLock::new(|| folded(&["tel", "telf", "tfno", "tlf"]));
+
+/// Before `en el 806…`, what says where something is, and not where to call.
+static IS_WRITTEN: Words = LazyLock::new(|| {
+    folded(&[
+        "aparece", "aparecen", "consta", "constan", "esta", "estan", "figura", "figuran",
     ])
 });
 
@@ -249,6 +264,14 @@ static REFERENCES: Words = LazyLock::new(|| {
     ])
 });
 
+/// Several of them: `de sus pedidos, en el 806…`.
+static MANY_REFERENCES: Words = LazyLock::new(|| {
+    let many = REFERENCES
+        .iter()
+        .flat_map(|word| [format!("{word}s"), format!("{word}es")]);
+    many.filter(|word| !REFERENCES.contains(word)).collect()
+});
+
 /// What makes a number an amount of something.
 static UNITS: Words = LazyLock::new(|| {
     folded(&[
@@ -299,6 +322,8 @@ struct Said<'a> {
     may_be_calls: Vec<usize>,
     /// Of the ones of both lists that do not say whom to call.
     open_calls: Vec<usize>,
+    /// Of those of [`MANY_REFERENCES`].
+    many_references: Vec<usize>,
 }
 
 impl Said<'_> {
@@ -332,21 +357,26 @@ impl Said<'_> {
             _ => false,
         };
         let is_in = |list: &HashSet<String>, at: usize| word(at).is_some_and(|w| list.contains(w));
+        let calls_us = |at: usize| {
+            is_in(&CALLS_US, at)
+                && same_sentence(at).is_some()
+                && at.checked_sub(1).is_some_and(|before| is_in(&US, before))
+        };
+        let is_call = |at: usize| is_in(&CALLS, at) && !calls_us(at);
         let places =
             |is_one: &dyn Fn(usize) -> bool| (0..all.len()).filter(|at| is_one(*at)).collect();
         Said {
             text,
-            calls: places(&|at| is_in(&CALLS, at) || in_contact(at)),
+            calls: places(&|at| is_call(at) || in_contact(at)),
             may_be_calls: places(&|at| is_in(&MAY_BE_CALLS, at)),
-            open_calls: places(&|at| {
-                (is_in(&CALLS, at) || is_in(&MAY_BE_CALLS, at)) && !says_whom(at)
-            }),
+            open_calls: places(&|at| (is_call(at) || is_in(&MAY_BE_CALLS, at)) && !says_whom(at)),
+            many_references: places(&|at| is_in(&MANY_REFERENCES, at)),
             ends,
             words: all,
         }
     }
 
-    /// The sentence of the number at `range` asks to call it or to write to it.
+    /// The sentence of the number at `range` asks to call it or to write to it, or gives it as a telephone.
     fn asks_for(&self, range: &Range<usize>) -> bool {
         let first = self
             .words
@@ -369,6 +399,9 @@ impl Said<'_> {
         let end = end.map_or(self.words.len(), |end| {
             self.words.partition_point(|(word, _)| word.start < *end)
         });
+        if self.is_given_as_a_phone(start..first, range.start) {
+            return true;
+        }
         let near = |words: Range<usize>| {
             let words = self.words.get(words).unwrap_or_default().iter();
             words.map(|(_, word)| word.as_str())
@@ -407,10 +440,6 @@ impl Said<'_> {
         if after.next() == Some("es") && after.any(|word| is_reference((word, None))) {
             return false;
         }
-        let is_one_in = |places: &[usize], words: Range<usize>| {
-            let place = places.get(places.partition_point(|place| *place < words.start));
-            place.is_some_and(|place| *place < words.end)
-        };
         if !is_phone {
             // `806…, llame ya`, `806… (1,21 €/min), llame ya`, and not `806…, llame al 900…`.
             let is_price = |(range, word): &&(Range<usize>, String)| {
@@ -426,16 +455,15 @@ impl Said<'_> {
             {
                 return true;
             }
-            let is_call = |(word, before): &(&str, Option<&str>)| {
-                CALLS.contains(*word)
-                    || (is_to && MAY_BE_CALLS.contains(*word))
-                    || (*word == "contacto" && *before == Some("en"))
+            let is_call = |at: usize| {
+                is_one_in(&self.calls, at..at + 1)
+                    || (is_to && is_one_in(&self.may_be_calls, at..at + 1))
             };
-            let mut before = pairs().take(NEAR_WORDS);
+            let mut before = pairs().zip((start..first).rev()).take(NEAR_WORDS);
             if before
                 .by_ref()
-                .take_while(|pair| !is_call(pair))
-                .any(is_reference)
+                .take_while(|(_, at)| !is_call(*at))
+                .any(|(pair, _)| is_reference(pair))
             {
                 return false;
             }
@@ -453,6 +481,51 @@ impl Said<'_> {
         } else {
             (is_to || start == first) && is_one_in(&self.open_calls, after)
         }
+    }
+
+    /// `words`, the ones before the number at `number`, give it as a telephone, with no word of calling: `tel. 806…`,
+    /// `infórmese en el 806…`, `Teléfono de pagos: 806…`.
+    fn is_given_as_a_phone(&self, words: Range<usize>, number: usize) -> bool {
+        let word = |back: usize| {
+            let at = words.end.checked_sub(back + 1)?;
+            let (range, word) = self.words.get(at).filter(|_| at >= words.start)?;
+            Some((range.clone(), word.as_str()))
+        };
+        let is_in =
+            |list: &HashSet<String>, back| word(back).is_some_and(|(_, w)| list.contains(w));
+        // What is written from the word to the number, or to the last word before it.
+        let between = |back: usize, end: usize| {
+            let start = word(back).map_or(end, |(range, _)| range.end);
+            self.text.get(start..end).unwrap_or_default()
+        };
+        let to = (0..words.len())
+            .take_while(|back| is_in(&NUMBER, *back))
+            .count();
+        if is_in(&PHONE_SHORT, to) {
+            return true;
+        }
+        let el = to + usize::from(is_in(&PHONES, to));
+        if word(el).is_some_and(|(_, word)| word == "el")
+            && word(el + 1).is_some_and(|(_, word)| word == "en")
+            && !between(el, number).contains([',', ';', ':'])
+        {
+            return !is_in(&IS_WRITTEN, el + 2) && !is_one_in(&self.many_references, words);
+        }
+        let Some(phone) = (0..to + NEAR_WORDS).find(|back| is_in(&PHONES, *back)) else {
+            return false;
+        };
+        let last = word(0).map_or(number, |(range, _)| range.start);
+        let is_first = word(phone + 1).is_none_or(|(range, _)| {
+            let end = word(phone).map_or(number, |(range, _)| range.start);
+            let before = self.text.get(range.end..end).unwrap_or_default();
+            before.contains([
+                '.', ',', ';', ':', '!', '?', '(', ')', '\n', '-', '\u{2013}', '\u{2014}',
+            ])
+        });
+        is_first
+            && !between(phone, number).contains(|c| matches!(c, ',' | ';') || is_digit(c))
+            && (phone == 0 || !between(phone, last).contains(':'))
+            && !(0..phone).any(|back| is_in(&REFERENCES, back))
     }
 
     /// One of [`PHONES`], or what says it of a number, among `words`, the ones before the number at `number`, is of it: nothing but words is between
@@ -480,6 +553,12 @@ impl Said<'_> {
         }
         false
     }
+}
+
+/// One of `places`, in order, is among `words`.
+fn is_one_in(places: &[usize], words: Range<usize>) -> bool {
+    let place = places.get(places.partition_point(|place| *place < words.start));
+    place.is_some_and(|place| *place < words.end)
 }
 
 /// `al recibir` is when to call, and not whom.
@@ -766,6 +845,13 @@ mod tests {
                 false,
             ),
             ("Llama: el pedido es 806112233, llama ya", false),
+            // `me` is of the sentence before.
+            ("Dice que no me. Llama 806112233", true),
+            ("Dice que no me llama 806112233", false),
+            ("806112233 es donde me llama Ana", false),
+            // It is not right after `en el`.
+            ("Hay m\u{E1}s en el: 806112233", false),
+            ("Hay m\u{E1}s en el 806112233", true),
         ] {
             assert_eq!(numbers(text).len(), usize::from(is_one), "{text:?}");
         }

@@ -62,7 +62,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 ///
 /// 5: disk images (MBR, GPT, FAT, exFAT, NTFS, LUKS, XFS, APFS, HFS+) are
 /// only hashed (`hash_only_format`); under 4 they were complete.
-pub const ANALYZER_VERSION: u32 = 5;
+///
+/// 6: pictures, video, sound and fonts have a format of their own, and only
+/// their hash is compared. A file over 256 MiB is analysed, in pages. A GZIP
+/// of another method than deflate is no GZIP. An archive is opened only if
+/// its directory fits in memory, with those of the ones around it.
+pub const ANALYZER_VERSION: u32 = 6;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Most tracker ids in an app reply.
@@ -298,7 +303,7 @@ pub fn check_reply_len(len: usize) -> Result<(), ReplyError> {
 }
 
 /// The reply of the tracker step (`nativeAnalyzeAppFds`): compact JSON
-/// `{"v":1,"kind":"app","analyzer":5,"trackers":[…],"issues":[…],"dex_bytes":n}`.
+/// `{"v":1,"kind":"app","analyzer":6,"trackers":[…],"issues":[…],"dex_bytes":n}`.
 pub fn encode_app_reply(t: &AppTrackers) -> Vec<u8> {
     let issues: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
     app_json(&t.trackers, &issues, t.dex_bytes_read).into_bytes()
@@ -383,7 +388,7 @@ pub(super) fn json_len(value: &impl Serialize) -> usize {
 const RESULT_LIMIT: &str = "result_limit";
 
 /// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
-/// JSON `{"v":1,"kind":"file","analyzer":5,"format":…,"findings":[…],
+/// JSON `{"v":1,"kind":"file","analyzer":6,"format":…,"findings":[…],
 /// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
 /// always one that [`parse_reply`] accepts.
 ///

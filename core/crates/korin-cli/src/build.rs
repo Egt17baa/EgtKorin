@@ -641,8 +641,10 @@ fn manifest_at(generated_at: &str) -> Manifest {
         lists: Vec::new(),
         withheld: Vec::new(),
         incomplete: Vec::new(),
+        carried: Vec::new(),
         ignored: 0,
         incomplete_ignored: 0,
+        carried_ignored: 0,
     }
 }
 

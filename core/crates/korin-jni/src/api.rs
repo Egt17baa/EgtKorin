@@ -202,6 +202,18 @@ pub struct ManifestInfo {
     /// The kinds of `lists` whose list came out incomplete: a partial list for the app, never a
     /// whole one. Always written, empty when none.
     pub incomplete: Vec<ListKind>,
+    /// The kinds of `lists` whose list is the one of an earlier publication, with its date: the
+    /// age of that list, which is not the manifest's. Always written, empty when none.
+    pub carried: Vec<CarriedInfo>,
+}
+
+/// One element of [`ManifestInfo::carried`].
+#[derive(Serialize, Debug, PartialEq)]
+pub struct CarriedInfo {
+    /// Which list.
+    pub kind: ListKind,
+    /// The date of the list as Unix seconds, always before the manifest's.
+    pub generated_at_unix: i64,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -372,6 +384,15 @@ pub fn verify_manifest(
     let generated_at_unix = m
         .generated_at_unix()
         .ok_or_else(|| ApiError::content("invalid manifest: generated_at"))?;
+    let carried = m.carried.iter().map(|c| {
+        Some(CarriedInfo {
+            kind: c.kind,
+            generated_at_unix: c.generated_at_unix()?,
+        })
+    });
+    let carried = carried
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| ApiError::content("invalid manifest: carried generated_at"))?;
     let lists = m
         .lists
         .into_iter()
@@ -390,6 +411,7 @@ pub fn verify_manifest(
         ignored: m.ignored,
         withheld: m.withheld,
         incomplete: m.incomplete,
+        carried,
     })
 }
 
@@ -1308,6 +1330,8 @@ mod registry {
 // ---------------------------------------------------------------------------
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub use names::{list_names, open_name};
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use scans::{analyze_app_fds, analyze_file_fd, analyze_file_page, hash_fd, hash_large_fd};
 pub use scans::{check_fd_count, check_raw_fds, hash_app, match_hashes, scan_close, scan_open};
 pub(crate) use scans::{check_hash_count, check_path_count};
@@ -1915,6 +1939,95 @@ mod scans {
             .as_ref()
             .ok_or_else(|| ApiError::argument("scan has no hash list"))?;
         Ok(parsed.iter().map(|h| set.contains(h)).collect())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Names that are not valid UTF-8
+// ---------------------------------------------------------------------------
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod names {
+    use super::ApiError;
+    use korin_core::fs::{EntryKind, MAX_NAME_BYTES};
+    use serde::Serialize;
+    use std::io::ErrorKind;
+    use std::os::fd::{BorrowedFd, OwnedFd};
+    use std::time::Instant;
+
+    #[derive(Serialize)]
+    struct NamesJson {
+        entries: Vec<NameJson>,
+        complete: bool,
+    }
+
+    #[derive(Serialize)]
+    struct NameJson {
+        name: String,
+        shown: String,
+        kind: &'static str,
+    }
+
+    /// The entries of a folder whose name is not valid UTF-8, or all of them
+    /// (`nativeListNames`, in the app's process), as JSON: `name` is the
+    /// bytes in hexadecimal, what [`open_name`] takes; `shown`, the same as
+    /// text with U+FFFD for what is not, only to be shown; `kind`, `file`,
+    /// `dir` or `other`. `complete` is `false` if there may be more.
+    ///
+    /// # Errors
+    ///
+    /// `budget out of range`, or `cannot read the folder` (kind `Io`).
+    pub fn list_names(dir: BorrowedFd<'_>, all: bool, budget_ms: i64) -> Result<String, ApiError> {
+        let budget = super::scans::check_budget_ms(budget_ms)?;
+        let start = Instant::now();
+        let list = korin_core::fs::list_names(dir, all, &|| start.elapsed() >= budget)
+            .map_err(|_| ApiError::io("cannot read the folder"))?;
+        let entries = list.entries.into_iter().map(|e| NameJson {
+            name: hex::encode(&e.name),
+            shown: String::from_utf8_lossy(&e.name).into_owned(),
+            kind: match e.kind {
+                EntryKind::File => "file",
+                EntryKind::Dir => "dir",
+                EntryKind::Other => "other",
+            },
+        });
+        let out = NamesJson {
+            entries: entries.collect(),
+            complete: list.complete,
+        };
+        serde_json::to_string(&out).map_err(|e| ApiError::internal(e.to_string()))
+    }
+
+    /// Opens for reading an entry of a folder by the `name` that
+    /// [`list_names`] gave (`nativeOpenName`): a regular file, or a folder
+    /// with `is_dir`. The descriptor is the caller's.
+    ///
+    /// # Errors
+    ///
+    /// `invalid name`; `not an entry of that kind`; `no such entry` or
+    /// `cannot open the entry` (kind `Io`; a link is one of these).
+    pub fn open_name(dir: BorrowedFd<'_>, name: &str, is_dir: bool) -> Result<OwnedFd, ApiError> {
+        let invalid = || ApiError::argument("invalid name");
+        if name.is_empty()
+            || name.len() > 2 * MAX_NAME_BYTES
+            || !super::is_lower_hex(name, name.len())
+        {
+            return Err(invalid());
+        }
+        let name = hex::decode(name).map_err(|_| invalid())?;
+        if matches!(&name[..], b"." | b"..") || name.iter().any(|b| matches!(b, b'/' | 0)) {
+            return Err(invalid());
+        }
+        let kind = if is_dir {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        korin_core::fs::open_name(dir, &name, kind).map_err(|e| match e.kind() {
+            ErrorKind::InvalidInput => ApiError::argument("not an entry of that kind"),
+            ErrorKind::NotFound => ApiError::io("no such entry"),
+            _ => ApiError::io("cannot open the entry"),
+        })
     }
 }
 

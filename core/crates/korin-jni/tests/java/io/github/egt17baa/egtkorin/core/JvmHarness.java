@@ -153,6 +153,22 @@ public final class JvmHarness {
         }
     }
 
+    public static String listNames(int dirFd, int all, long budgetMs) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeListNames(dirFd, all != 0, budgetMs);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String openName(int dirFd, String name, int dir) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeOpenName(dirFd, name, dir != 0);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
     public static String nameFindings(String name) {
         try {
             return "OK " + KorinNative.INSTANCE.nativeNameFindings(name);
