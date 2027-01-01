@@ -88,7 +88,9 @@ class LargeFilePower(
         }
 
     private fun plugged(): Boolean {
-        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val battery = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        // No receiver: it only answers the last state of the battery.
+        val now = context.registerReceiver(null, battery, Context.RECEIVER_NOT_EXPORTED)
+        return (now?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }
 }
