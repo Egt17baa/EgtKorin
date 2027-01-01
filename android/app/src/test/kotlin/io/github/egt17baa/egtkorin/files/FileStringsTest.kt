@@ -398,6 +398,7 @@ class FileStringsTest {
                 "quarantine_confirm_restore_match",
                 "quarantine_confirm_restore_match_picked",
                 "quarantine_confirm_delete",
+                "quarantine_delete_evidence",
                 "files_access_explainer",
                 "watch_notification_text",
                 "watch_filter_notification_suffix",
@@ -443,6 +444,14 @@ class FileStringsTest {
         assertEquals("Aviso de EgtKorin sobre un archivo", spanish["files_alert_public"])
         assertEquals("¿Restaurar este archivo?", spanish["quarantine_confirm_restore_title"])
         assertEquals("¿Borrar este archivo?", spanish["quarantine_confirm_delete_title"])
+        assertEquals(
+            "Si puede servirte como prueba, no lo borres todavía: antes pide consejo sobre cómo guardarlo.",
+            spanish["quarantine_delete_evidence"],
+        )
+        assertEquals(
+            "If it could be useful to you as evidence, do not delete it yet: first ask for advice on how to keep it.",
+            english["quarantine_delete_evidence"],
+        )
         assertEquals("restaurado", spanish["files_restored_name_suffix"])
         assertEquals("restored", english["files_restored_name_suffix"])
         val limit = spanish.getValue("files_honest_limit")

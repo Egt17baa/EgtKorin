@@ -480,6 +480,7 @@
     <string name="quarantine_confirm_restore">Volverá a su carpeta. Un archivo que ya exista con ese nombre no se sobrescribe.</string>
     <string name="quarantine_confirm_delete_title">¿Borrar este archivo?</string>
     <string name="quarantine_confirm_delete">Se borrará de la cuarentena para siempre y no se podrá recuperar. EgtKorin solo borra archivos que ya están en su cuarentena y solo si lo confirmas.</string>
+    <string name="quarantine_delete_evidence">Si puede servirte como prueba, no lo borres todavía: antes pide consejo sobre cómo guardarlo.</string>
     <string name="quarantine_action_restore">Restaurar</string>
     <string name="quarantine_action_delete">Borrar</string>
     <!-- Vigilancia y tarjeta del inicio. Nunca se dice «tiempo real» si no lo hay, y una vigilancia detenida dice qué sigue funcionando. -->

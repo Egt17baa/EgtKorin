@@ -308,6 +308,7 @@ private fun RestoreButton(
     )
 }
 
+/** Every delete asks with the same words, and with the same advice after them: none tells what a file is held for. */
 @Composable
 private fun DeleteButton(
     item: QuarantineItem,
@@ -316,10 +317,11 @@ private fun DeleteButton(
     actions: QuarantineActions,
 ) {
     val delete = stringResource(R.string.quarantine_action_delete)
+    val question = stringResource(confirmation) + "\n\n" + stringResource(R.string.quarantine_delete_evidence)
     ConfirmedButton(
         label = delete,
         title = stringResource(title),
-        text = naming(item, stringResource(confirmation)),
+        text = naming(item, question),
         confirmLabel = delete,
         onConfirm = { actions.onDelete(item.id) },
     )

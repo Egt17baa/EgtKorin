@@ -179,6 +179,8 @@ class ObscuredTouchTest {
             )
         val restore = string(R.string.quarantine_action_restore)
         val delete = string(R.string.quarantine_action_delete)
+        val deleteQuestion =
+            string(R.string.quarantine_confirm_delete) + "\n\n" + string(R.string.quarantine_delete_evidence)
         val grant = string(R.string.files_action_grant_access)
         val page = mutableIntStateOf(0)
         rule.setContent {
@@ -197,7 +199,7 @@ class ObscuredTouchTest {
                         ConfirmedButton(
                             label = delete,
                             title = string(R.string.quarantine_confirm_delete_title),
-                            text = string(R.string.quarantine_confirm_delete),
+                            text = deleteQuestion,
                             confirmLabel = delete,
                             onConfirm = { deleted++ },
                         )
@@ -214,7 +216,7 @@ class ObscuredTouchTest {
         page.intValue = 1
         rule.waitForIdle()
         checkProtected(restore, restore, string(R.string.quarantine_confirm_restore_match)) { restored }
-        checkProtected(delete, delete, string(R.string.quarantine_confirm_delete)) { deleted }
+        checkProtected(delete, delete, deleteQuestion) { deleted }
         // Legal opinion C3: the explainer is shown before the permission screen is opened.
         checkProtected(grant, grant, string(R.string.files_access_explainer)) { granted }
     }

@@ -479,6 +479,7 @@
     <string name="quarantine_confirm_restore">It goes back to its folder. A file that already exists with that name is not overwritten.</string>
     <string name="quarantine_confirm_delete_title">Delete this file?</string>
     <string name="quarantine_confirm_delete">It will be deleted from the quarantine for good and cannot be recovered. EgtKorin only deletes files that are already in its quarantine, and only if you confirm.</string>
+    <string name="quarantine_delete_evidence">If it could be useful to you as evidence, do not delete it yet: first ask for advice on how to keep it.</string>
     <string name="quarantine_action_restore">Restore</string>
     <string name="quarantine_action_delete">Delete</string>
     <!-- Vigilancia y tarjeta del inicio. Nunca se dice «tiempo real» si no lo hay, y una vigilancia detenida dice qué sigue funcionando. -->

@@ -38,6 +38,9 @@ class QuarantineSentences(
     val deleteTitle: String,
     val confirmKeep: String,
     val confirmDelete: String,
+    val deleteHeldTitle: String,
+    val confirmDeleteHeld: String,
+    val evidence: String,
     val stuck: String,
     val copyGone: String,
     val deletedInPlace: String,
@@ -60,6 +63,12 @@ private val SPANISH =
         confirmDelete =
             "Se borrará para siempre la copia que guarda EgtKorin. El original no se toca, pero EgtKorin no sabe si " +
                 "sigue donde estaba. Si ya no está, esta puede ser la única copia, y al borrarla perderías el archivo.",
+        deleteHeldTitle = "¿Borrar este archivo?",
+        confirmDeleteHeld =
+            "Se borrará de la cuarentena para siempre y no se podrá recuperar. EgtKorin solo borra archivos que ya " +
+                "están en su cuarentena y solo si lo confirmas.",
+        evidence =
+            "Si puede servirte como prueba, no lo borres todavía: antes pide consejo sobre cómo guardarlo.",
         stuck = "Operación sin terminar: EgtKorin no ha podido saber si el original sigue donde estaba.",
         copyGone =
             "EgtKorin no encuentra su copia de este archivo, así que no se puede restaurar. «Borrar» solo lo quita " +
@@ -95,6 +104,12 @@ private val ENGLISH =
             "The copy that EgtKorin keeps will be deleted for good. The original is not touched, but EgtKorin does " +
                 "not know whether it is still where it was. If it is gone, this may be the only copy, and deleting " +
                 "it would mean losing the file.",
+        deleteHeldTitle = "Delete this file?",
+        confirmDeleteHeld =
+            "It will be deleted from the quarantine for good and cannot be recovered. EgtKorin only deletes files " +
+                "that are already in its quarantine, and only if you confirm.",
+        evidence =
+            "If it could be useful to you as evidence, do not delete it yet: first ask for advice on how to keep it.",
         stuck = "Unfinished operation: EgtKorin could not find out whether the original is still where it was.",
         copyGone =
             "EgtKorin cannot find its copy of this file, so it cannot be restored. «Delete» only takes it off " +
@@ -162,7 +177,20 @@ abstract class QuarantineSentencesTest(
     fun a_stuck_move_asks_before_its_copy_is_deleted() {
         show(QuarantineScreenState(loaded = true, pending = true, unfinished = 1, stuck = listOf(item)))
         rule.assertWhole(say.stuck)
-        asks(say.delete, say.deleteTitle, say.confirmDelete)
+        asks(say.delete, say.deleteTitle, say.confirmDelete + "\n\n" + say.evidence)
+    }
+
+    /** The same of any file, whatever it is held for: the question never tells one kind from another. */
+    @Test
+    fun each_delete_says_to_ask_for_advice_first() {
+        show(QuarantineScreenState(loaded = true))
+        for (reason in QuarantineReason.entries) {
+            state = QuarantineScreenState(loaded = true, items = listOf(item.copy(id = reason.name, reason = reason)))
+            rule.waitForIdle()
+            asks(say.delete, say.deleteHeldTitle, say.confirmDeleteHeld + "\n\n" + say.evidence)
+            rule.onNode(hasText(say.delete) and hasAnyAncestor(isDialog())).performClick()
+            rule.waitForIdle()
+        }
     }
 
     @Test
