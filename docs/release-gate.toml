@@ -191,7 +191,7 @@ evidence = ""
 
 [[item]]
 id = "FP6-SHRINK-FLOOR"
-what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de merma y de suelo contra la última publicación (la prueba en seco compila sin --previous: el manifiesto publicado no tiene un build.out utilizable), así que la primera publicación real tras la V1 es su primera ejecución. Sigue en la lista hasta que el proyecto la cierre"
+what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de merma y de suelo contra la última publicación (la prueba en seco compila sin --previous: el manifiesto publicado no tiene un build.out utilizable), así que la primera publicación real tras la V1 es su primera ejecución. En ese caso el ensayo compara al menos cada lista con la publicada (`plan_publish.py compare`): dice lo que pararía y no para; la merma por fuente sigue sin ensayarse. Sigue en la lista hasta que el proyecto la cierre"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-47)"
 closed = false
 evidence = ""

@@ -7,6 +7,7 @@ import hashlib
 import io
 import sys
 import tempfile
+import json
 import unittest
 from pathlib import Path
 
@@ -289,6 +290,61 @@ class CliTest(unittest.TestCase):
     def test_bad_arguments_exit_1(self):
         code, _, _ = self.run_main(["nope"])
         self.assertEqual(code, 1)
+
+
+
+class Compare(unittest.TestCase):
+    """What the build would have said of the last publication, when its counts by source cannot be used."""
+
+    @staticmethod
+    def doc(day, sizes, **extra):
+        return dict({"format": 1, "generated_at": "2026-01-%02dT04:00:00Z" % day,
+                     "lists": [{"id": k, "kind": k, "size": n} for k, n in sizes.items()]}, **extra)
+
+    def test_half_of_it_at_least_as_the_build_asks(self):
+        last = self.doc(1, {"ads": 1000, "phishing": 1000})
+        lines, bad = pp.compare(last, self.doc(2, {"ads": 500, "phishing": 499, "malware": 1}))
+        self.assertEqual(lines, ["list ads: 1000 -> 500 bytes", "list phishing: 1000 -> 499 bytes"])
+        self.assertEqual(bad, ["list phishing shrank to less than half"])
+
+    def test_one_that_is_gone_or_withheld(self):
+        last = self.doc(1, {"ads": 1000, "phishing": 1000})
+        lines, bad = pp.compare(last, self.doc(2, {}, withheld=["ads"]))
+        self.assertEqual(lines, ["list ads: 1000 bytes -> withheld", "list phishing: 1000 bytes -> not built"])
+        self.assertEqual(bad, ["list phishing was published and is not built"])
+
+    def test_the_last_one_is_older(self):
+        self.assertEqual(pp.compare(self.doc(2, {}), self.doc(2, {}))[1], ["the last publication is not older than this one"])
+
+    def test_the_command_says_it_and_never_stops_the_run_but_for_what_it_cannot_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            last, new = Path(d) / "last", Path(d) / "new"
+            last.write_text(json.dumps(self.doc(1, {"ads": 1000})))
+            new.write_text(json.dumps(self.doc(2, {"ads": 1})))
+
+            def run():
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    return pp.main(["compare", "--last", str(last), "--manifest", str(new)]), out.getvalue()
+            code, said = run()
+            self.assertEqual(code, 0)
+            self.assertIn("- Against the last publication: list ads: 1000 -> 1 bytes\n", said)
+            self.assertIn("::warning::against the last publication: list ads shrank to less than half\n", said)
+            new.write_text("{")
+            self.assertEqual(run()[0], 1)
+
+    def test_the_rehearsal_compares_with_the_last_publication_in_every_case(self):
+        for workflow in ("lists.yml", "lists-dry-run.yml"):
+            text = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+            # With its counts, the build does (--previous); without them, this step, from the same verified manifest.
+            verified = text.index('if [ "$ok" != true ]; then')
+            said = text.index('echo "LAST_MANIFEST=$prev/manifest.json" >> "$GITHUB_ENV"')
+            self.assertTrue(verified < said < text.index("decide nosources"), workflow)
+            step = text[text.index("- name: against the last publication"):]
+            step = step[:step.index("\n      - name:", 10)]
+            self.assertIn("if: env.PREVIOUS == '' && env.LAST_MANIFEST != ''\n", step)
+            self.assertIn('plan_publish.py compare --last "$LAST_MANIFEST" --manifest "$RUNNER_TEMP/out/manifest.json"', step)
+            self.assertLess(text.index("- name: build lists"), text.index("- name: against the last publication"))
 
 
 if __name__ == "__main__":

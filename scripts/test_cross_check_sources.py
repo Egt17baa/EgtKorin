@@ -711,8 +711,9 @@ class Workflows(unittest.TestCase):
             given = tuple(re.findall(r"--popularity(?:-top)?[ =](\S+)", step))
             return pending, given
         for wf in ("lists.yml", "lists-dry-run.yml"):
-            build = form(step_text(wf, "build lists"))
-            self.assertEqual(build, (False, ('"$POPULARITY"', "1000000")), wf)
+            build = (False, ('"$POPULARITY"', "1000000"))
+            # Twice in the build: for korin, and for the lists that are kept from before (carry_lists.py).
+            self.assertEqual(form(step_text(wf, "build lists")), (False, build[1] * 2), wf)
             for other in (GATE_STEP, LIVE_STEP):
                 self.assertEqual(form(step_text(wf, other)), build, (wf, other))
             # The file is the one the fetch named, from the same run, before all three.
@@ -725,7 +726,7 @@ class Workflows(unittest.TestCase):
                              ("--popularity-top 1000000", "--popularity-top 10000"),
                              ('--popularity "$POPULARITY" --popularity-top 1000000', "--popularity-pending")):
                 bad = step_text("lists.yml", other).replace(old, new)
-                self.assertNotEqual(form(step_text("lists.yml", "build lists")), form(bad), (other, new))
+                self.assertNotEqual((False, ('"$POPULARITY"', "1000000")), form(bad), (other, new))
 
     def test_recovery_publish_still_runs_the_fp_gate(self):
         # `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.

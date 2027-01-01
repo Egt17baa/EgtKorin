@@ -157,6 +157,9 @@ FILE_READERS = [
      'python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" --out "$out/build.out"'),
     ('build lists',
      'ls -l "$out"'),
+    # Kinds and sizes of the lists published and built.
+    ('against the last publication',
+     'python3 -I scripts/plan_publish.py compare --last "$LAST_MANIFEST" --manifest "$RUNNER_TEMP/out/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"'),
     # Plan 5c Task FP-4: the exit gate reads the dumps of korin (outside out/) and prints only kind, rule and truncated
     # SHA-256 per problem, a missing must-have shortener by name, the kind of a missing or unexpected dump (it reads
     # the kinds of out/manifest.json, review of FP-4 I-2), and its totals; the notes step prints a count.
@@ -535,7 +538,7 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertFalse({"if", "needs", "environment", "env"} & set(settings))
         for name, ls in steps(LISTS, AGAIN):
             self.assertEqual(step_if(ls), "if: github.event.schedule == '41 16 * * *'", name)
-        look = "\n".join(dict(steps(LISTS, AGAIN))["look at what is published"])
+        look = "\n".join(dict(steps(LISTS, AGAIN))["look at the lists of today"])
         self.assertIn("whole=whole=false", look)
         self.assertLess(look.index("manifest verify --public data/keys/lists.pub"), look.index("carry_lists.py whole"))
         for job in (AGAIN,):
