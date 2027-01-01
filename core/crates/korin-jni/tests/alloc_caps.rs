@@ -674,8 +674,9 @@ fn analyze_fd_sparse_zip_with_64mib_entry_peak_bounded() {
 
 /// Task 10 carry: the worst chain of the walk, a 64 MiB top-level archive
 /// holding a 32 MiB archive holding a 32 MiB entry, peaks near 128 MiB
-/// (measured 128.1 MiB): the analyzer process must be able to hold 256 MiB
-/// (`docs/formats.md`, «Memoria del analizador»).
+/// (measured 128.1 MiB). With directories made to be large it is more
+/// ([`the_directories_open_at_once_have_a_limit`]): the analyzer process must
+/// be able to hold 256 MiB (`docs/formats.md`, «Memoria del analizador»).
 #[test]
 fn analyze_fd_nested_chain_peak_under_256mib() {
     let _m = measuring();
@@ -707,7 +708,7 @@ fn analyze_fd_nested_chain_peak_under_256mib() {
                 && e["sha256"] == zeros_sha(deepest).as_str()),
         "{v}"
     );
-    assert!(peak < (256 * MIB) as usize, "peak {peak} bytes");
+    assert!(peak < (130 * MIB) as usize, "peak {peak} bytes");
 }
 
 /// The pages of a file, all of them: how many, and the entries they told.
@@ -768,8 +769,14 @@ fn the_pages_hold_the_same_whatever_the_size() {
         println!("an entry of {mib} MiB: {peak} bytes, {n} pages");
         peaks.push(peak);
     }
-    // And with entries of 60 MiB, which are held one at a time.
-    for n in [4, 16] {
+    // And with entries of 60 MiB, which are held one at a time. In release, up
+    // to the largest file that is read.
+    let counts: &[usize] = if cfg!(debug_assertions) {
+        &[4, 16]
+    } else {
+        &[2, 17, 68]
+    };
+    for &n in counts {
         let names: Vec<String> = (0..n).map(|i| format!("{i}.bin")).collect();
         let files = names
             .iter()
@@ -791,7 +798,10 @@ fn the_pages_hold_the_same_whatever_the_size() {
         peaks[3..].iter().all(|p| *p < (96 * MIB) as usize),
         "{peaks:?}"
     );
-    assert!(peaks[4] < peaks[3] + 64 * 1024, "{peaks:?}");
+    assert!(
+        peaks[4..].iter().all(|p| *p < peaks[3] + 64 * 1024),
+        "{peaks:?}"
+    );
 }
 
 /// An entry whose buffer cannot be reserved (an address space without room
@@ -828,6 +838,256 @@ fn unreservable_entry_buffer_is_entry_size() {
     let told = at_once["entries"].as_array().expect("entries").iter();
     let told: Vec<_> = told.map(|e| e["path"].as_str().expect("path")).collect();
     assert_eq!(told, ["first.txt", "last.txt"], "{at_once}");
+}
+
+/// A ZIP whose directory is as large as wanted, in memory.
+#[derive(Default)]
+struct WideZip {
+    body: Vec<u8>,
+    directory: Vec<u8>,
+    records: u64,
+}
+
+impl WideZip {
+    fn record(&mut self, method: u16, crc: u32, sizes: [usize; 2], at: usize, names: [&[u8]; 2]) {
+        let [name, comment] = names;
+        let d = &mut self.directory;
+        d.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0");
+        d.extend_from_slice(&method.to_le_bytes());
+        d.extend_from_slice(&[0, 0, 0x21, 0]);
+        d.extend_from_slice(&crc.to_le_bytes());
+        for n in sizes {
+            d.extend_from_slice(&u32::try_from(n).expect("u32").to_le_bytes());
+        }
+        for n in [name.len(), 0, comment.len()] {
+            d.extend_from_slice(&u16::try_from(n).expect("u16").to_le_bytes());
+        }
+        d.extend_from_slice(&[0; 8]);
+        d.extend_from_slice(&u32::try_from(at).expect("u32").to_le_bytes());
+        d.extend_from_slice(name);
+        d.extend_from_slice(comment);
+        self.records += 1;
+    }
+
+    /// An entry of `size` bytes whose stored or deflated form is `data`.
+    fn entry(mut self, name: &str, method: u16, crc: u32, size: usize, data: &[u8]) -> WideZip {
+        let at = self.body.len();
+        let b = &mut self.body;
+        b.extend_from_slice(b"PK\x03\x04\x14\0\0\0");
+        b.extend_from_slice(&method.to_le_bytes());
+        b.extend_from_slice(&[0, 0, 0x21, 0]);
+        b.extend_from_slice(&crc.to_le_bytes());
+        for n in [data.len(), size] {
+            b.extend_from_slice(&u32::try_from(n).expect("u32").to_le_bytes());
+        }
+        b.extend_from_slice(&u16::try_from(name.len()).expect("u16").to_le_bytes());
+        b.extend_from_slice(&[0, 0]);
+        b.extend_from_slice(name.as_bytes());
+        b.extend_from_slice(data);
+        self.record(method, crc, [data.len(), size], at, [name.as_bytes(), b""]);
+        self
+    }
+
+    fn stored(self, name: &str, data: &[u8]) -> WideZip {
+        let crc = !crc_update(!0, data.iter().copied());
+        self.entry(name, 0, crc, data.len(), data)
+    }
+
+    /// Records up to `bytes` of directory, each with a comment of this size.
+    fn widened(mut self, bytes: usize, comment: usize) -> WideZip {
+        let comment = vec![b'c'; comment];
+        while self.directory.len() + 50 + comment.len() <= bytes {
+            let n = u32::try_from(self.records).expect("u32");
+            // Four bytes of a name of its own.
+            let name = [0, 6, 12, 18].map(|by| b'0' + (n >> by & 0x3F) as u8);
+            self.record(0, 0, [0, 0], 0, [&name, &comment]);
+        }
+        self
+    }
+
+    fn done(self) -> Vec<u8> {
+        let (at, len) = (self.body.len() as u64, self.directory.len() as u64);
+        let mut out = self.body;
+        out.extend_from_slice(&self.directory);
+        let end = out.len() as u64;
+        out.extend_from_slice(b"PK\x06\x06\x2c\0\0\0\0\0\0\0\x2d\0\x2d\0");
+        out.extend_from_slice(&[0; 8]);
+        for n in [self.records, self.records, len, at] {
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        out.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+        out.extend_from_slice(&end.to_le_bytes());
+        out.extend_from_slice(&[1, 0, 0, 0]);
+        out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        out.extend_from_slice(&[0xFF; 12]);
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+}
+
+/// So many zeros, deflated just under 100 times.
+fn deflated_zeros(n: usize) -> Vec<u8> {
+    let (mut out, mut bits, mut held) = (Vec::new(), 0u32, 0);
+    // The bits of a fixed code, from the first one.
+    let mut put = |code: u32, len: u32| {
+        for at in (0..len).rev() {
+            bits |= (code >> at & 1) << held;
+            held += 1;
+            if held == 8 {
+                out.push(bits as u8);
+                (bits, held) = (0, 0);
+            }
+        }
+    };
+    put(0b110, 3);
+    let mut left = n;
+    while left > 0 {
+        put(0x30, 8);
+        left -= 1;
+        if left >= 258 {
+            // 258 bytes as the one before.
+            put(0b1100_0101, 8);
+            put(0, 5);
+            left -= 258;
+        }
+    }
+    put(0, 7);
+    put(0, 7);
+    out
+}
+
+/// The most that is held at once, whatever the file: archives one inside
+/// another whose directories are as large as one may be, and an archive with
+/// as many records as fit in one. Read at once and in pages.
+#[test]
+fn the_directories_open_at_once_have_a_limit() {
+    const M: usize = MIB as usize;
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-wide-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("wide.zip");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let deepest = 32 * M - 4096;
+    let crc = !crc_update(!0, std::iter::repeat_n(0, deepest));
+    let c = deflated_zeros(deepest);
+    let wide = 32 * M - 300_000;
+    // An archive of 32 MiB with one entry of 32 MiB, in one of 64 MiB.
+    let chain = |wide: usize| {
+        let room = wide.saturating_sub(c.len());
+        let middle = WideZip::default().entry("c.bin", 8, crc, deepest, &c);
+        // What the directories leave is another entry: as large in all.
+        let pad = vec![b'x'; 32 * M - 300_000 - room - c.len()];
+        let middle = middle.stored("pad", &pad).widened(room, 65_000).done();
+        let pad = vec![b'x'; 64 * M - 400_000 - wide - middle.len()];
+        let top = WideZip::default().stored("m.zip", &middle);
+        top.stored("pad", &pad).widened(wide, 65_000).done()
+    };
+    let (narrow, full) = (chain(0), chain(wide));
+    let mut peaks = Vec::new();
+    // One after another they are not open at once.
+    let alone = WideZip::default().stored("a", b"1").widened(31 * M, 65_000);
+    let alone = alone.done();
+    for (case, inside, records) in [
+        ("a chain", vec![&narrow], false),
+        ("a chain of wide directories", vec![&full], false),
+        ("three in a row", vec![&alone; 3], false),
+        ("many records", vec![], true),
+        ("many records and the wide chain", vec![&full], true),
+    ] {
+        let mut outer = WideZip::default();
+        for (n, inside) in inside.into_iter().enumerate() {
+            outer = outer.stored(&format!("{n}.zip"), inside);
+        }
+        if records {
+            outer = outer.widened(32 * M - 200_000, 0);
+        }
+        std::fs::write(&path, outer.done()).expect("write");
+        let (v, at_once) = peak_above_start(|| analyze_file_json(id, &path));
+        let (issues, paged) = peak_above_start(|| page_issues(id, &path));
+        println!(
+            "{case}: at once {at_once} bytes, in pages {paged}, {}",
+            v["issues"]
+        );
+        let said: Vec<&str> = v["issues"]
+            .as_array()
+            .expect("issues")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let refused = said.contains(&"directory");
+        let refused_in_pages = issues.iter().any(|i| i == "directory");
+        peaks.push((case, at_once, paged, refused, refused_in_pages));
+    }
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    for (case, at_once, paged, refused, refused_in_pages) in peaks {
+        let bound = if case == "a chain" { 130 } else { 224 } * M;
+        assert!(
+            at_once <= bound && paged <= bound,
+            "{case}: {at_once} {paged}"
+        );
+        // What is not opened is said.
+        let want = case.starts_with("many records and");
+        assert_eq!((refused, refused_in_pages), (want, want), "{case}");
+    }
+}
+
+/// The first page of an APK with the most DEX that are read: one of 64 MiB at
+/// a time, each with as many types as one may have.
+#[test]
+fn the_first_page_of_an_apk_holds_one_dex_at_a_time() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-dexes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("many.apk");
+    let names: Vec<String> = (0..65_535)
+        .map(|n| format!("Lcom/made/{n:x}/{}/up;", "x".repeat(220)))
+        .collect();
+    let mut dex = dex::build_dex(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let size = u32::try_from(64 * MIB).expect("u32");
+    dex[0x20..0x24].copy_from_slice(&size.to_le_bytes());
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    // All eight in release: in a debug build their sums take minutes.
+    let last = if cfg!(debug_assertions) { 2 } else { 8 };
+    let mut entries = vec![(
+        "AndroidManifest.xml".to_string(),
+        vec![Part::Bytes(vec![0; 8])],
+    )];
+    entries.extend((1..=last).map(|n| {
+        let name = if n == 1 { String::new() } else { n.to_string() };
+        let zeros = Part::Zeros(64 * MIB - dex.len() as u64);
+        (
+            format!("classes{name}.dex"),
+            vec![Part::Bytes(dex.clone()), zeros],
+        )
+    }));
+    let entries = entries.iter_mut();
+    let entries = entries.map(|(name, parts)| (name.as_str(), std::mem::take(parts)));
+    write_sparse(&path, &sparse_zip(entries.collect()));
+    let (issues, peak) = peak_above_start(|| page_issues(id, &path));
+    println!("{last} DEX of 64 MiB: {peak} bytes");
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    // The manifest is not one: nothing else is wrong.
+    assert_eq!(issues, ["manifest"]);
+    assert!(peak <= (224 * MIB) as usize, "{peak}");
+}
+
+/// The issues of all the pages of a file.
+fn page_issues(id: i64, path: &std::path::Path) -> Vec<String> {
+    use korin_jni::api::analyze_file_page;
+    let file = std::fs::File::open(path).expect("open");
+    let (mut cursor, mut issues) = (None::<String>, Vec::new());
+    loop {
+        let at = cursor.as_deref();
+        let reply = analyze_file_page(id, file.as_fd(), at.unwrap_or(""), 3_000, 900_000);
+        let page = korin_core::scan::parse_page(&reply.expect("page"), at).expect("valid");
+        issues.extend(page.file.issues);
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return issues,
+        }
+    }
 }
 
 /// Over 256 MiB the structure is not read at all: `structure_too_large`,

@@ -365,6 +365,12 @@ fn corpus() -> Vec<(&'static str, Vec<u8>)> {
         }
     }
     out.push(("a name twice", z));
+    // Only the hash of an entry with too long a name is told, after the others.
+    let inner = stored(&[("a", b"1"), (&"n".repeat(5_000), b"2"), ("c", b"3")]);
+    out.push((
+        "a long name inside",
+        stored(&[("in.zip", &inner), ("b", b"4")]),
+    ));
     let z = zip_of_two_names(&[
         ("a", "b", b"a"),
         ("x", "AndroidManifest.xml", b"x"),

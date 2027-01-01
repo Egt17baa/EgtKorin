@@ -122,6 +122,11 @@ impl Default for TopLevel {
 const NESTED_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
 /// Search bound of a nested archive (and default of the top level).
 const NESTED_SEARCHED_BYTES: u64 = 256 * 1024;
+/// Most that the directories of all the archives open at once may cost in
+/// memory ([`DirectoryBound::cost`]) for one more, inside them, to be opened.
+const OPEN_DIRECTORIES_BYTES: u64 = 64 * 1024 * 1024;
+/// Heap that the ZIP reader needs for each record, besides its bytes.
+const RECORD_COST: u64 = 210;
 /// Uncompressed bytes read between two deadline checks inside an entry.
 const READ_BLOCK: u64 = 64 * 1024;
 
@@ -331,6 +336,8 @@ struct State<'a> {
     total_read: u64,
     /// Entries recorded in the whole archive, those of earlier pages too.
     recorded: u64,
+    /// What the directories of the archives open now cost in memory.
+    open_directories: u64,
     /// Largest top-level entry read as a stream; 0: none is.
     max_streamed: u64,
     /// `Some`: a page of the top level, from there.
@@ -355,6 +362,7 @@ impl<'a> State<'a> {
             walk: Walk::default(),
             total_read: 0,
             recorded: 0,
+            open_directories: 0,
             max_streamed: 0,
             page: None,
             paused: false,
@@ -601,6 +609,12 @@ pub(crate) struct DirectoryBound {
 }
 
 impl DirectoryBound {
+    /// What it costs in memory while the archive is open.
+    fn cost(&self) -> u64 {
+        self.bytes
+            .saturating_add(self.entries.saturating_mul(RECORD_COST))
+    }
+
     /// Counts a candidate the crate may use: `entries` records read from at
     /// the earliest `start` of a source of `len` bytes, or searched for from
     /// `start` on.
@@ -1036,12 +1050,12 @@ fn read_streamed(
 }
 
 /// Bounds the central directory of the archive in `r` before the ZIP
-/// reader parses it; the issue that refuses it, if any.
-fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Option<WalkIssue> {
+/// reader parses it: what it costs in memory, or the issue that refuses it.
+fn directory_cost<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Result<u64, WalkIssue> {
     let bound = match declared_directory_bound(r) {
         Ok(Some(b)) => b,
-        Ok(None) => return Some(WalkIssue::Zip64Locator),
-        Err(_) => return Some(WalkIssue::Unreadable),
+        Ok(None) => return Err(WalkIssue::Zip64Locator),
+        Err(_) => return Err(WalkIssue::Unreadable),
     };
     let (max_bytes, max_searched) = if depth >= 2 {
         (
@@ -1057,7 +1071,7 @@ fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Opt
         )
     };
     if bound.bytes > max_bytes || bound.searched > max_searched {
-        return Some(WalkIssue::Directory);
+        return Err(WalkIssue::Directory);
     }
     // Parsing the central directory costs about 210 B of heap per record
     // before any entry is read. A nested archive is inflated data, so its
@@ -1070,10 +1084,14 @@ fn directory_issue<R: Read + Seek>(r: &mut R, depth: u32, st: &State<'_>) -> Opt
     if depth >= 2 {
         let budget = u64::from(st.limits.max_entries).saturating_sub(st.recorded);
         if bound.entries > budget {
-            return Some(WalkIssue::Entries);
+            return Err(WalkIssue::Entries);
+        }
+        // The directories of the archives around it are still held.
+        if st.open_directories.saturating_add(bound.cost()) > OPEN_DIRECTORIES_BYTES {
+            return Err(WalkIssue::Directory);
         }
     }
-    None
+    Ok(bound.cost())
 }
 
 /// Positions `r` at `at`, relative to where it is, so that a buffered
@@ -1891,10 +1909,20 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
     if st.expired() {
         return;
     }
-    if let Some(issue) = directory_issue(r, depth, st) {
-        st.walk.flag(issue);
-        return;
-    }
+    let cost = match directory_cost(r, depth, st) {
+        Ok(cost) => cost,
+        Err(issue) => {
+            st.walk.flag(issue);
+            return;
+        }
+    };
+    st.open_directories = st.open_directories.saturating_add(cost);
+    walk_open_level(r, prefix, depth, st);
+    st.open_directories = st.open_directories.saturating_sub(cost);
+}
+
+/// [`walk_level`] once its directory may be parsed.
+fn walk_open_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut State<'_>) {
     let Ok(buffer_len) = r.seek(SeekFrom::End(0)) else {
         st.walk.flag(WalkIssue::Unreadable);
         return;
