@@ -25,12 +25,12 @@ import java.nio.file.Files
  * One owner's real-time watch (spec Plan 5b §5.4), started by the [WatchCoordinator] inside the service that owns it
  * (the filter's VPN service or `FileWatchService`): the folders' [watcher] hands written files to the [debouncer],
  * whose stable files go to the [queue]; a change the MediaStore [observer] sees (when [mediaStore] says), or a path
- * the queue cannot take now (too many waiting), asks for a [recovery] scan, which lists the folders. [start] starts the watchers and the
- * MediaStore observer at once and, in the background, [prepare] (the access read again, `StorageAccessMonitor.check`)
- * and then a recovery scan: what came while nobody watched (a handover, a service the system killed) is found. Requests
- * for a recovery are coalesced: one runs at a time, at most one waits, [recoveryQuietMs] after the request (a download
- * raises many MediaStore changes). [stop] stops everything, a waiting file or recovery included. One start per host:
- * the coordinator makes a new host for each owner.
+ * the queue cannot take now (too many waiting), asks for a [recovery] scan, which lists the folders. [start] starts
+ * the watchers and the MediaStore observer at once and, in the background, [prepare] (the access read again,
+ * `StorageAccessMonitor.check`) and then a recovery scan: what came while nobody watched (a handover, a service the
+ * system killed) is found. Requests for a recovery are coalesced: one runs at a time, at most one waits,
+ * [recoveryQuietMs] after the request (a download raises many MediaStore changes). [stop] stops everything, a waiting
+ * file or recovery included. One start per host: the coordinator makes a new host for each owner.
  */
 @Suppress("LongParameterList") // The plan's five parts, the host's scope and its two settings.
 class FileWatchHost(
@@ -221,7 +221,7 @@ class FileWatchHost(
             }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
-            val mark = mediaStore.mark()
+            val mark = mediaStore.before(onlyThis = runCauses == CAUSE_MEDIA_STORE)
             // Taken right before the scan starts: a loss counted up to here, the walk's included, is covered.
             val (before, lossesBefore) = synchronized(lock) { refusals to losses }
             val result = contained("recovery") { recovery.run() }

@@ -724,16 +724,32 @@ class FileScanQueue(
             results
                 .groups()
                 .filter { FileScanRules.mayBeDue(it.sample(), pass.listAt != null) }
-                .flatMap { group -> results.ofGroup(group) { row -> row.takeIf { due(it, pass, now, atOnce) } } }
+                .flatMap { group -> results.ofGroup(group) { dueOf(it, pass, now, atOnce) } }
                 .sortedBy { it.scannedAtMs }
-        for (row in due) {
+        for (one in due) {
             currentCoroutineContext().ensureActive()
             if (stopForDeaths(pass)) return
-            // A move does not need the analyzer: a known match's hash is its verdict.
-            val move = pendingMove(row) || retryMove(row)
-            val skip = row.path in pass.scanned || (!move && (pass.analyzerAway || offersWaiting()))
-            if (!skip) rescan(pass, row.path, row)
+            val skip = one.path in pass.scanned || (!one.move && (pass.analyzerAway || offersWaiting()))
+            if (!skip) results.get(one.path)?.let { rescan(pass, it.path, it) }
         }
+    }
+
+    /** A row that [retryStored] takes up: there may be as many as files, so nothing else of it is kept meanwhile. */
+    private class Due(
+        val path: String,
+        val scannedAtMs: Long,
+        /** A move does not need the analyzer: a known match's hash is its verdict. */
+        val move: Boolean,
+    )
+
+    private suspend fun dueOf(
+        row: FileScanResultEntity,
+        pass: Pass,
+        now: Long,
+        atOnce: Boolean,
+    ): Due? {
+        if (!due(row, pass, now, atOnce)) return null
+        return Due(row.path, row.scannedAtMs, move = pendingMove(row) || retryMove(row))
     }
 
     /** Whether [retryStored] takes [row] up now ([atOnce]: this queue's first take-up). */

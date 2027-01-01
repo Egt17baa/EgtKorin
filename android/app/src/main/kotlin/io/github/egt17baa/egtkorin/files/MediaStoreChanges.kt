@@ -51,9 +51,15 @@ class MediaStoreChanges(
         some()
     }
 
+    /**
+     * The mark for the walk that is about to begin; null if it is not only for a change that MediaStore told of: that
+     * walk waits for no answer, and the next change is compared with the walk before it.
+     */
+    suspend fun before(onlyThis: Boolean): MediaStoreMark? = if (onlyThis) mark() else null
+
     /** The mark of now; null: not known. */
     @Suppress("TooGenericExceptionCaught") // Whatever a provider throws: then each change is walked for.
-    suspend fun mark(): MediaStoreMark? =
+    private suspend fun mark(): MediaStoreMark? =
         try {
             look(coverage().watched)
         } catch (e: CancellationException) {
@@ -63,9 +69,9 @@ class MediaStoreChanges(
             null
         }
 
-    /** A walk that began after the mark [before] was taken read everything. */
+    /** A walk that began after the mark [before] was taken read everything; null: none was taken. */
     fun walked(before: MediaStoreMark?) {
-        walked = before
+        if (before != null) walked = before
     }
 
     @Synchronized

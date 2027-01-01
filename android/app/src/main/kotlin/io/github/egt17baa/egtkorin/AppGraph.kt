@@ -857,7 +857,7 @@ class AppGraph(
             mediaStoreMark = mediaStoreLook::mark,
         )
 
-    private val mediaStoreLook by lazy {
+    internal val mediaStoreLook by lazy {
         MediaStoreLook(foreignProviders, { WatchedFolders.possible(Environment.getExternalStorageDirectory()) })
     }
 

@@ -9,11 +9,13 @@ import android.content.ContentValues
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
+import android.media.MediaScannerConnection
 import android.net.VpnService
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,6 +86,7 @@ import java.io.File
  * line, which CI requires.
  */
 @RunWith(AndroidJUnit4::class)
+@Suppress("LargeClass") // One test per end-to-end claim and the steps they share; split, they would share less.
 class WatchEndToEndTest {
     @get:Rule
     val testName = TestName()
@@ -192,6 +195,48 @@ class WatchEndToEndTest {
         assertEquals("st_mtim read back to the millisecond", KNOWN_MTIME_MS, stamp.mtimeMs)
         assertEquals("st_size", bytes.size.toLong(), stamp.size)
         passed("stat_reads_back_a_known_mtime_on_shared_storage", "mtimeMs=${stamp.mtimeMs} size=${stamp.size}")
+    }
+
+    /**
+     * The query of the real MediaStore ([MediaStoreLook]) answers, with the version that Android gives for the volume;
+     * a file of another app in `Download` moves its generation and its count, and the count goes down without it.
+     */
+    @Test
+    fun media_store_tells_of_a_file_in_downloads() {
+        assumeTrue("the run without a phase", phase() == null)
+        requireAccess()
+        val before = mark()
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        assertEquals("the version", MediaStore.getVersion(context, volume), before.version)
+        val file = shellWrite("egtkorin-e2e-mark-${System.nanoTime()}.txt")
+        val told = awaitMark(file) { it.rows > before.rows && it.generation > before.generation }
+        E2e.shell("rm -f ${file.path}")
+        val gone = awaitMark(file) { it.rows < told.rows }
+        val dates = gone.folders.count { it.value != null }
+        assertTrue("the date of Download: ${gone.folders}", gone.folders[downloads.path] != null)
+        passed(
+            "media_store_tells_of_a_file_in_downloads",
+            "rows ${before.rows}, ${told.rows}, ${gone.rows}; generation ${before.generation}, ${told.generation}; " +
+                "$dates folders with a date",
+        )
+    }
+
+    /** What the app would compare now: its query must be answered. */
+    private fun mark(): MediaStoreMark =
+        checkNotNull(runBlocking { graph.mediaStoreLook.mark(emptyList()) }) { "MediaStore gave no answer" }
+
+    /** [file], written by the shell, is indexed again until the mark is as [wanted]. */
+    private fun awaitMark(
+        file: File,
+        wanted: (MediaStoreMark) -> Boolean,
+    ): MediaStoreMark {
+        MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+        var last = mark()
+        E2e.waitUntil("MediaStore tells of ${file.name}", STEP_TIMEOUT_MS, diagnose = { "$last" }) {
+            last = mark()
+            wanted(last)
+        }
+        return last
     }
 
     // ---- the notifications of each owner, and the watch without real time ----
@@ -408,7 +453,7 @@ class WatchEndToEndTest {
             E2e.shell("input keyevent KEYCODE_WAKEUP")
             FileScanScheduler.disable(context)
             runBlocking {
-                val rows = graph.db.fileScans().under(dir.path)
+                val rows = graph.db.fileScans().under(dir.path, "", MOST_ROWS)
                 graph.db.fileScans().delete(rows.map { it.path })
             }
             dir.deleteRecursively()

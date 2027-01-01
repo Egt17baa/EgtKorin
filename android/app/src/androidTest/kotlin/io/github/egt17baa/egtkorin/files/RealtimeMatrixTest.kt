@@ -127,7 +127,7 @@ class RealtimeMatrixTest {
                         listOf(top.path) +
                             graph.db
                                 .fileScans()
-                                .under(top.path)
+                                .under(top.path, "", MOST_ROWS)
                                 .map { it.path }
                     paths.chunked(DELETE_CHUNK).forEach { graph.db.fileScans().delete(it) }
                     paths.take(DELETE_CHUNK).forEach { graph.fileAlerts.cancelFile(it) }
@@ -372,7 +372,7 @@ class RealtimeMatrixTest {
         val claim = claimNow()
         val waiting = graph.fileQueue.waiting.value
         val progress = graph.fileQueue.progress.value
-        val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+        val rows = runBlocking { graph.db.fileScans().under(dir.path, "", MOST_ROWS) }
         val others = rows.filter { it.path != last.path }
         val lastReached = rows.any { it.path == last.path } || held(last) != null
         val present = others.size + (if (lastReached) 1 else 0)
@@ -393,7 +393,7 @@ class RealtimeMatrixTest {
         last: File,
         expectedBy: Map<String, Expected>,
     ): String {
-        val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+        val rows = runBlocking { graph.db.fileScans().under(dir.path, "", MOST_ROWS) }
         val off =
             rows.filter { r ->
                 if (r.path == last.path) {
@@ -426,7 +426,8 @@ class RealtimeMatrixTest {
         expectedBy: Map<String, Expected>,
     ): String? =
         try {
-            val rows = runBlocking { graph.db.fileScans().under(dir.path) }.filter { it.path != last.path }
+            val all = runBlocking { graph.db.fileScans().under(dir.path, "", MOST_ROWS) }
+            val rows = all.filter { it.path != last.path }
             val (whole, off) = rows.partition { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true }
             val control = whole.take(PROBE_CONTROLS).map { File(it.path) }
             Row8Probe(context, writer).probe("row8", off.map { File(it.path) }, control)

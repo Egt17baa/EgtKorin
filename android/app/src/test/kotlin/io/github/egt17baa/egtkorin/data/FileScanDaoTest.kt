@@ -106,11 +106,13 @@ class FileScanDaoTest {
                 )
             paths.forEach { dao.upsert(fileRow(it)) }
 
-            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b").map { it.path }.sorted())
-            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b/").map { it.path }.sorted())
-            assertEquals(listOf("/s/a%b/4"), dao.under("/s/a%b").map { it.path })
-            assertEquals(emptyList<String>(), dao.under("/s/a_").map { it.path })
-            assertEquals(paths.sorted(), dao.under("/").map { it.path }.sorted())
+            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b", "", 9).map { it.path }.sorted())
+            assertEquals(listOf("/s/a_b/1", "/s/a_b/deep/2"), dao.under("/s/a_b/", "", 9).map { it.path }.sorted())
+            assertEquals(listOf("/s/a%b/4"), dao.under("/s/a%b", "", 9).map { it.path })
+            assertEquals(emptyList<String>(), dao.under("/s/a_", "", 9).map { it.path })
+            assertEquals("a page", listOf("/s/a_b/1"), dao.under("/s/a_b", "", 1).map { it.path })
+            assertEquals("the next", listOf("/s/a_b/deep/2"), dao.under("/s/a_b", "/s/a_b/1", 1).map { it.path })
+            assertEquals(paths.sorted(), dao.under("/", "", 9).map { it.path }.sorted())
         }
 
     @Test

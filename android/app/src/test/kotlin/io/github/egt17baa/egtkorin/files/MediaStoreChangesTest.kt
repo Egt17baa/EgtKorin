@@ -95,6 +95,11 @@ class MediaStoreChangesTest {
         try {
             host.start()
             advanceTimeBy(60_000)
+            assertEquals("the walk of the start", 1, walks.size)
+            assertEquals("waited for MediaStore at the start", 0, store.asked.size)
+            // The first change has no earlier one to be compared with.
+            changed()
+            advanceTimeBy(60_000)
             walks.clear()
             block()
         } finally {
@@ -171,6 +176,20 @@ class MediaStoreChangesTest {
 
     @Test
     fun what_the_watch_may_have_lost_is_walked_for_at_once() = atOnce { host.loss(FileWatchHost.CAUSE_WATCHER) }
+
+    /** Nor one heard with it: a file may be waiting. */
+    @Test
+    fun the_walk_for_a_loss_waits_for_no_answer() =
+        runTest {
+            watched {
+                val before = store.asked.size
+                changed()
+                host.loss(FileWatchHost.CAUSE_WATCHER)
+                advanceTimeBy(60_000)
+                assertEquals("$walks", 1, walks.size)
+                assertEquals("asked MediaStore", before, store.asked.size)
+            }
+        }
 
     /** Nobody tells of it: the walks of a burst are one every five minutes, and one when it ends. */
     @Test

@@ -97,13 +97,17 @@ interface FileScanDao {
      * its index and never `LIKE`: `_` and `%` in a folder name are plain characters. The comparison keeps case
      * (`a_b/` never finds `A_B/`) although shared storage and SD cards are case-insensitive: a path written in
      * another case is only missed here, which is safe for this query's callers (Task 4 review M1): a row not listed is
-     * never forgotten, it is only looked at again.
+     * never forgotten, it is only looked at again. By path, the [limit] that come after [after] ([eachPage]).
      */
     @Query(
-        "SELECT * FROM file_scan_results " +
-            "WHERE path >= rtrim(:dir, '/') || '/' AND path < rtrim(:dir, '/') || '0'",
+        "SELECT * FROM file_scan_results WHERE path >= rtrim(:dir, '/') || '/' " +
+            "AND path < rtrim(:dir, '/') || '0' AND path > :after ORDER BY path LIMIT :limit",
     )
-    suspend fun under(dir: String): List<FileScanResultEntity>
+    suspend fun under(
+        dir: String,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity>
 
     /**
      * The rows with a hash that were not compared with the `hashes` list of [at] (`generated_at`): compared with

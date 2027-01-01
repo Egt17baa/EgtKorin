@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
+import io.github.egt17baa.egtkorin.data.eachPage
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -418,7 +419,11 @@ class RecoveryScan(
         if (!TestHooks.TRACING) return
         for (root in lastRoots) {
             // The trace looks up no name of a folder that changed within X (it is skipped, not awaited).
-            val zero = results.under(root.dir.path).filter { it.size == 0L && mayTrace(File(it.path)) }
+            val zero = mutableListOf<FileScanResultEntity>()
+            eachPage({ after, limit -> results.under(root.dir.path, after, limit) }) { rows ->
+                zero += rows.filter { it.size == 0L && mayTrace(File(it.path)) }
+                true
+            }
             for (row in zero) {
                 val file = File(row.path)
                 val stat = contained("stamp") { followStamp(file) }
@@ -464,17 +469,22 @@ class RecoveryScan(
     ): Int {
         val listings = HashMap<File, List<String>?>()
         val fresh: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
-        val gone =
-            results
-                .under(root.dir.path)
-                .filter { it.path !in seen && Absence.stampedBefore(it.scannedAtMs, startedAt) }
-                .map { it.path }
-                .filter { Absence.established(File(it), access, fresh, root.dir) }
-        // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
-        if (gone.isEmpty() || !Absence.granted(access)) return 0
-        results.delete(gone)
-        restored.delete(gone)
-        return gone.size
+        var forgotten = 0
+        eachPage({ after, limit -> results.under(root.dir.path, after, limit) }) { rows ->
+            val gone =
+                rows
+                    .filter { it.path !in seen && Absence.stampedBefore(it.scannedAtMs, startedAt) }
+                    .map { it.path }
+                    .filter { Absence.established(File(it), access, fresh, root.dir) }
+            // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
+            if (gone.isNotEmpty() && Absence.granted(access)) {
+                results.delete(gone)
+                restored.delete(gone)
+                forgotten += gone.size
+            }
+            true
+        }
+        return forgotten
     }
 
     @Suppress("TooGenericExceptionCaught") // A failed read is an unknown: the file is not offered, nothing forgotten.

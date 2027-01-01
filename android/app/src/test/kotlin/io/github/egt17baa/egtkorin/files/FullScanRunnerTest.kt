@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -341,6 +342,20 @@ class FullScanRunnerTest {
         assertTrue(outcome.completed)
         assertFalse(left.exists())
         assertEquals(QuarantineState.HELD, held.rows.value["moved"]?.state)
+    }
+
+    /** The rows are looked at by pages: those of every page go with their files, and only those. */
+    @Test
+    fun every_file_that_is_gone_is_forgotten_however_many() {
+        file("a.txt")
+        val many = 2 * FileScanDao.ROWS_A_PAGE + 1
+        val like = row("${root.path}/gone.txt")
+        results.rows.value = List(many) { like.copy(path = "${root.path}/gone-$it.txt") }.associateBy { it.path }
+
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertEquals(many, outcome.forgotten)
+        assertEquals(setOf("${root.path}/a.txt"), results.rows.value.keys)
     }
 
     /** A temporary name is skipped by rule: it is not counted as a file that was looked at. */

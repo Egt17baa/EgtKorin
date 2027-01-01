@@ -882,7 +882,7 @@ class LookOracleTest {
             val stored =
                 runCatching {
                     E2e.waitUntil("the twin's row", STEP_TIMEOUT_MS, POLL_MS) {
-                        runBlocking { graph.db.fileScans().under(tw.path) }.any { it.path == twin }
+                        runBlocking { graph.db.fileScans().under(tw.path, "", MOST_ROWS) }.any { it.path == twin }
                     }
                 }
             if (stored.isFailure) return TwinFirst("no_row")
@@ -1249,7 +1249,7 @@ class LookOracleTest {
      */
     private fun dumpRows(relative: String): List<FileScanResultEntity> {
         if (!settled) settle()
-        val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path) }
+        val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path, "", MOST_ROWS) }
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         File(out, "rows.txt").writeText(
             rows.joinToString("") { r ->

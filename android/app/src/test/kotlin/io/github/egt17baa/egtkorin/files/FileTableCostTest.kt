@@ -113,6 +113,7 @@ class FileTableCostTest {
             log(total, "list", cost(::list))
             log(total, "catch_up", cost(::catchUp))
             newLists(total)
+            forgotten(total)
         }
     }
 
@@ -164,7 +165,7 @@ class FileTableCostTest {
             host.stop()
             scope.cancel()
             println("file_table photos=$PHOTOS what=burst walks=${walks - before}")
-            assertEquals("one every five minutes, and one at the end", BURST_WALKS, walks - before)
+            assertEquals("the first, one every five minutes and one at the end", BURST_WALKS, walks - before)
         }
 
     private fun sizes() = System.getenv("EGTKORIN_TABLE_ROWS")?.split(",")?.map(String::toInt) ?: listOf(300, 3_000)
@@ -289,6 +290,49 @@ class FileTableCostTest {
             .execSQL("UPDATE file_scan_results SET hashesListAtUnix = $LIST, stalkerwareListAtUnix = NULL")
     }
 
+    /** The end of a full scan and that of a walk look at every row under their folders, a page of them at a time. */
+    private fun forgotten(total: Int) {
+        val dao = db.fileScans()
+        val access = StorageAccess { true }
+        val walker = FullScanWalker({ listOf(File(DIR)) }, { emptyList() }, listDir = { emptyArray() })
+        val cursors =
+            object : FullScanCursorStore {
+                var value = FullScanCursor()
+
+                override suspend fun read() = value
+
+                override suspend fun write(c: FullScanCursor) {
+                    value = c
+                }
+            }
+        // No folder can be listed any more when a file is looked for: none is known to be gone.
+        val full = FullScanRunner(walker, queue(), dao, db.restoredFiles(), access, cursors, { SCANNED + 1 }, { null })
+        var listed = false
+        val walk =
+            RecoveryScan(
+                roots = { listOf(WatchedRoot(File(DIR), 0)) },
+                results = dao,
+                restored = db.restoredFiles(),
+                queue = { true },
+                access = access,
+                clock = { SCANNED + 1 },
+                listDir = { emptyList<String>().takeIf { !listed }.also { listed = true } },
+                looks = quietLooks { 0 },
+            )
+        val passes =
+            mapOf<String, suspend () -> Unit>(
+                "full_scan" to { check(full.run(FullScanKind.WEEKLY).completed) },
+                "walk" to { walk.run() },
+            )
+        for ((what, pass) in passes) {
+            longest.set(0)
+            val cost = cost { runBlocking { pass() } }
+            println("file_table rows=$total what=$what handed=${cost.rows} longest=${longest.get()} ms=${cost.ms}")
+            assertTrue("$what held ${longest.get()} rows at once", longest.get() <= FileScanDao.ROWS_A_PAGE)
+            assertTrue("$what looked at ${cost.rows}", cost.rows >= total)
+        }
+    }
+
     private fun module() =
         filesModule(
             FilesSources(
@@ -369,7 +413,7 @@ class FileTableCostTest {
         /** What any may be handed, whatever the size of the table: the groups, and the rows with something to say. */
         const val ENOUGH = 200L
         const val PHOTOS_A_SECOND = 5
-        const val BURST_WALKS = 4
+        const val BURST_WALKS = 5
 
         fun failed(path: String) =
             fileRow(path).copy(

@@ -1337,6 +1337,9 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `stat_reads_back_a_known_mtime_on_shared_storage` (tareas 17 y 18): un archivo de `Download` con una hora de
     modificación conocida (con milisegundos, `setLastModified`) la devuelve por el mismo `stat` de la vigilancia
     (`FileStamps.read`, `st_mtim`), y su tamaño;
+  - `media_store_tells_of_a_file_in_downloads`: la consulta de `MediaStoreLook` al MediaStore de verdad contesta, con la
+    versión que da `MediaStore.getVersion`; un archivo de otra app en `Download` le sube la generación y el número de
+    archivos, y al borrarlo el número baja;
   - `filter_on_one_ongoing_notification` (el filtro aloja la vigilancia: una sola notificación continua, nunca la de
     `FileWatchService`), `filter_off_watch_service_notification` (`FileWatchService` con su notificación en
     `file_watch`, la única), `realtime_off_no_ongoing_and_periodic_finds_new_file` (ninguna continua; la comprobación
@@ -3133,6 +3136,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - **Cola** (`retryStored`): solo mira las filas de los grupos que pueden tener algo pendiente
     (`FileScanRules.mayBeDue`), y de cada fila decide la regla de siempre. Con una lista nueva, de las dos que hay, las
     filas por comparar se leen en páginas de 500 por ruta (`eachPage`): todas se comparan y nunca hay más en memoria.
+    Un archivo por retomar se vuelve a leer de la tabla cuando le toca: mientras tanto solo se guarda su ruta.
+  - **Filas de archivos que ya no están** (`FullScanRunner.forget`, `RecoveryScan.forget`): también por páginas, y se
+    olvidan página a página.
   - **Pasada adelantada** (`FullScanCatchUp`): si queda algo de otra versión del analizador lo dicen los grupos, y solo
     se cuentan mientras ninguna pasada haya acabado con la de ahora.
   - **Avisos** (`FileAlertLedger`): las filas con marca y las de un veredicto que avisa, por índice, y si tienen fila las
@@ -3286,7 +3292,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     igual que antes del último recorrido completo, se recorren en ese momento. También si no se sabe: la consulta falla,
     no contesta en 2 s o no está el volumen, la versión de MediaStore es otra, o la vigilancia no está completa. Si todo
     es igual, se recorren al acabar los cambios y, como mucho, cada 5 min mientras duren. Las demás causas de una
-    revisión no esperan a nada de esto. `MediaStoreChangesTest` prueba cada caso.
+    revisión (el arranque, una pérdida) no preguntan nada a MediaStore ni lo esperan: por eso el primer cambio después
+    de arrancar, que no tiene con qué compararse, siempre las recorre. `MediaStoreChangesTest` prueba cada caso.
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
     archivo cuyo sello no se puede leer cuenta como pérdida salvo que el kernel avisara de su borrado.
@@ -3523,8 +3530,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     «no hacer daño» I-2, DNH-I2; coste). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
     cierre del 5b (se arregla o se mide como seguro antes de la V1). **Arreglado:** durante una ráfaga de cambios de
     MediaStore las carpetas solo se recorren al momento si algo es de ellas; si no, al acabar y como mucho cada 5 min
-    (arriba, `MediaStoreChanges`). Con 5 000 fotos en 17 minutos, 4 recorridos en vez de 313, medido sin móvil. Falta
-    medir la batería en un móvil.
+    (arriba, `MediaStoreChanges`). Un cambio suelto, el de una foto, las recorre a los 3 s, como antes; varios seguidos,
+    una vez cuando paran. Con 5 000 fotos en 17 minutos, 5 recorridos en vez de 313, medido sin móvil. Falta medir la
+    batería en un móvil.
 23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8;
     clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
     frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); la ficha del

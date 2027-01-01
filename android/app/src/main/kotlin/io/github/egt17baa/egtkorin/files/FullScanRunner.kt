@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
+import io.github.egt17baa.egtkorin.data.eachPage
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -192,17 +193,19 @@ class FullScanRunner(
         val fresh: (File) -> List<String>? = { d -> listings.getOrPut(d) { listDir(d) } }
         var forgotten = 0
         for (root in walker.rootsNow()) {
-            val gone =
-                results
-                    .under(root.path)
-                    .filter { Absence.stampedBefore(it.scannedAtMs, startedAt) && !walker.excludes(it.path) }
-                    .map { it.path }
-                    .filter { Absence.established(File(it), access, fresh, root) }
-            // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
-            if (gone.isNotEmpty() && Absence.granted(access)) {
-                results.delete(gone)
-                restored.delete(gone)
-                forgotten += gone.size
+            eachPage({ after, limit -> results.under(root.path, after, limit) }) { rows ->
+                val gone =
+                    rows
+                        .filter { Absence.stampedBefore(it.scannedAtMs, startedAt) && !walker.excludes(it.path) }
+                        .map { it.path }
+                        .filter { Absence.established(File(it), access, fresh, root) }
+                // The access is read again right before the delete: withdrawn meanwhile, nothing is forgotten.
+                if (gone.isNotEmpty() && Absence.granted(access)) {
+                    results.delete(gone)
+                    restored.delete(gone)
+                    forgotten += gone.size
+                }
+                true
             }
         }
         return forgotten

@@ -551,9 +551,16 @@ class FakeFileScanDao(
 
     override suspend fun withRow(paths: List<String>): List<String> = paths.filter { it in rows.value }
 
-    override suspend fun under(dir: String): List<FileScanResultEntity> {
+    override suspend fun under(
+        dir: String,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity> {
         val prefix = dir.trimEnd('/') + "/"
-        return rows.value.values.filter { it.path.startsWith(prefix) }
+        return rows.value.values
+            .filter { it.path.startsWith(prefix) && it.path > after }
+            .sortedBy { it.path }
+            .take(limit)
     }
 
     override suspend fun notComparedWith(
