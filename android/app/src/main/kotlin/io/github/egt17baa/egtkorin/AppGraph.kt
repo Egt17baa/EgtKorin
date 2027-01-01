@@ -48,6 +48,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.data.BlockLogScheduler
 import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AnalyzerVersionReader
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
@@ -956,12 +957,12 @@ class AppGraph(
     }
 
     /**
-     * Once per process, in the background: installs the bundled snapshot if it is newer than the stored
-     * lists, purges the block log past its 7 days, and keeps the periodic update scheduled with the network
-     * setting the user chose (the default, unmetered only, if the settings cannot be read). It also starts
-     * handing [packageEvents] to the app scanner, and keeps the app scan work in step with
-     * `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]), and
-     * creates the «Avisos de apps» and «Avisos de archivos» channels.
+     * Once per process, in the background: installs the bundled snapshot if it is newer than the stored lists, purges
+     * the block log past its 7 days and keeps its daily cleaning scheduled ([BlockLogScheduler]), and keeps the
+     * periodic update scheduled with the network setting the user chose (the default, unmetered only, if the settings
+     * cannot be read). It also starts handing [packageEvents] to the app scanner, and keeps the app scan work in step
+     * with `Settings.appScanEnabled` (the only caller of [AppScanScheduler.enable] and [AppScanScheduler.disable]),
+     * and creates the «Avisos de apps» and «Avisos de archivos» channels.
      */
     fun startListsMaintenance() {
         if (!started.compareAndSet(false, true)) return
@@ -969,6 +970,7 @@ class AppGraph(
         background.launch { createAlertChannels() }
         // The block log's 7 days hold even if the filter is never turned on again (CRY-010).
         background.launch { db.blockEvents().purgeExpired(System.currentTimeMillis()) }
+        background.launch { BlockLogScheduler.schedule(appContext) }
         background.launch {
             settings.settings
                 .map { it.updateOnlyUnmetered }

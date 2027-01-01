@@ -842,9 +842,12 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   categoría del filtro (Webs de malware, Antiphishing, Anuncios y Rastreadores).
 - **Registro**: los 500 bloqueos más recientes (la base de datos guarda 7 días), filtro por categoría, «App
   desconocida» si Android no dijo qué app preguntó, «Permitir este dominio» y «Borrar registro» (borra todos los
-  eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado (CRY-010): al abrir
-  la app (`AppGraph.startListsMaintenance`) y en el trabajo diario de listas (`UpdateWorker`), además de
-  `EventPump` con el filtro en marcha (`BlockEventDao.purgeExpired`).
+  eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado y no haya red
+  (CRY-010): los limpia una vez al día un trabajo propio (`BlockLogWorker`, `block-log-clean`) que no espera a la red, a
+  la batería, al cargador ni al reposo y que no hace otra cosa; Android puede retrasarlo un poco. Se programa al abrir la
+  app y al arrancar el filtro (`AppGraph.startListsMaintenance`), es uno solo y una actualización de la app lo conserva.
+  También se limpia en ese arranque, en el trabajo diario de listas (`UpdateWorker`) y con el filtro en marcha
+  (`EventPump`); todos con `BlockEventDao.purgeExpired`, que no dice en el registro del móvil qué ni cuánto borró.
 - **Excepciones**: se normalizan con `DomainNames`; la parte del usuario deja sitio a never-block (256 entradas y
   96 KiB de JSON menos que los topes del motor, 10 000 y 768 KiB), así que todo lo que se guarda llega al motor.
   El tope se aplica en la única vía de escritura (`FilterCommands.allow`, que usan las pantallas y la acción de la

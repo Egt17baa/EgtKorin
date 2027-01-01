@@ -41,8 +41,8 @@ interface BlockEventDao {
 }
 
 /**
- * Deletes the events past [BLOCK_EVENT_RETENTION_MS]. Called at app start and by the daily list update, so
- * the 7 days hold even when the filter is off and nothing else runs (CRY-010). A failure is passed to [log]
+ * Deletes the events past [BLOCK_EVENT_RETENTION_MS]. Called once a day by [BlockLogWorker], at app start, by the daily
+ * list update and by the filter, so the 7 days hold even when the filter is off and there is no network (CRY-010). A failure is passed to [log]
  * and gives null (cancellation is not swallowed).
  */
 @Suppress("TooGenericExceptionCaught") // Database housekeeping must never crash a worker or the app start.

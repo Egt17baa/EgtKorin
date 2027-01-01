@@ -23,7 +23,7 @@ class UpdateWorker(
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val graph = (applicationContext as EgtKorinApplication).graph
-        // Every 24 h, filter on or off: the 7-day retention of the block log does not depend on the filter.
+        // Filter on or off. Not the only one that cleans: this work waits for its network, BlockLogWorker for nothing.
         graph.db.blockEvents().purgeExpired(System.currentTimeMillis())
         return when (val result = graph.listsUpdater.runOnce()) {
             UpdateResult.UpToDate, is UpdateResult.Updated -> Result.success()
