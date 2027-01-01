@@ -14,7 +14,7 @@ import java.io.File
  * runs the migrations. Shared by [MigrationTest] and the alert sweep's first run after an upgrade (Plan 5b Task 5).
  */
 internal object OldDatabases {
-    /** Version [version] (1 to 7) as its DDL left it, with one block event and one exception. */
+    /** Version [version] (1 to 8) as its DDL left it, with one block event and one exception. */
     fun create(
         context: Context,
         version: Int,
@@ -64,6 +64,7 @@ internal object OldDatabases {
             if (version >= 5) createVersion5Columns(it)
             if (version >= 6) createVersion6Changes(it)
             if (version >= 7) createVersion7Columns(it)
+            if (version >= 8) createVersion8Indices(it)
             it.version = version
         }
     }
@@ -147,6 +148,16 @@ internal object OldDatabases {
         sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareMatch` TEXT")
         sqlite.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
         sqlite.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `stalkerwareListAtUnix` INTEGER")
+    }
+
+    private fun createVersion8Indices(sqlite: SQLiteDatabase) {
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `file_scan_results_groups` ON `file_scan_results` " +
+                "(`verdict`, `status`, `issues`, `apkReasons`, `analyzerVersion`, `hashesListAtUnix`, `path`)",
+        )
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `file_scan_results_alerted` ON `file_scan_results` (`alertedKind`)",
+        )
     }
 
     /** What the 5 to 6 migration added, as its DDL wrote it (the exception takes ads and trackers by default). */

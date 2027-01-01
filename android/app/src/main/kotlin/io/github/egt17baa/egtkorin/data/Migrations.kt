@@ -191,3 +191,14 @@ val MIGRATION_7_8: Migration =
             )
         }
     }
+
+/**
+ * Version 8 to 9: the analyzer version that gave each app its trackers (`trackersVersion`). No row knows it yet (null):
+ * the trackers of each one are looked for again once. Every other column of every row is kept as it was.
+ */
+val MIGRATION_8_9: Migration =
+    object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `trackersVersion` INTEGER")
+        }
+    }

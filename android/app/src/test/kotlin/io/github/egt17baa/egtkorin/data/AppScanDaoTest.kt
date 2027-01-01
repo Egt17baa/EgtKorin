@@ -94,13 +94,14 @@ class AppScanDaoTest {
             dao.upsert(stored)
             dao.upsert(result("b.app"))
 
-            dao.setTrackers(AppTrackerColumns("a.app", listOf("ads"), listOf("analyzer_died"), ScanStatus.PARTIAL))
+            dao.setTrackers(AppTrackerColumns("a.app", listOf("ads"), listOf("analyzer_died"), ScanStatus.PARTIAL, 4))
 
             val expected =
                 stored.copy(
                     trackers = listOf("ads"),
                     trackerIssues = listOf("analyzer_died"),
                     status = ScanStatus.PARTIAL,
+                    trackersVersion = 4,
                 )
             assertEquals("every other column as stored", expected, dao.get("a.app"))
             assertEquals("another row untouched", result("b.app"), dao.get("b.app"))

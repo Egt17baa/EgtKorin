@@ -294,4 +294,102 @@ class AppScannerAnalyzerFailuresTest : AppScannerFixture() {
             scanner(this).reconcile()
             assertEquals("no loop", listOf("a"), analyzedApps())
         }
+
+    // ---- A newer analyzer looks at the complete rows again, once ----
+
+    private fun storeComplete(
+        vararg names: String,
+        version: Int? = 1,
+    ) = names.forEach {
+        apps.install(appFacts(it))
+        store(row(it).copy(trackers = listOf("old"), trackersVersion = version))
+    }
+
+    @Test
+    fun a_new_analyzer_version_looks_at_complete_rows_again_once() =
+        runTest {
+            storeComplete("a", "b")
+            storeComplete("c", version = null)
+            store(row("b").copy(trackersVersion = 2, trackers = listOf("new")))
+            cursor.state.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 1)
+            analyzerVersion = 2
+            trackerStep.outcome = { TrackerOutcome.Done(listOf("new"), emptyList()) }
+
+            scanner(this).reconcile()
+
+            assertEquals("the rows of another version, or of none known", listOf("a", "c"), analyzedApps())
+            assertEquals("nothing hashed again", emptyList<List<String>>(), engine.scans)
+            listOf("a", "b", "c").forEach { name ->
+                val r = results.rows.getValue(name)
+                assertEquals(ScanStatus.COMPLETE to listOf("new"), r.status to r.trackers)
+                assertEquals(2, r.trackersVersion)
+            }
+            assertEquals("no alert told", emptyList<Alert>(), alerts)
+
+            scanner(this).reconcile()
+            assertEquals("once", listOf("a", "c"), analyzedApps())
+        }
+
+    /** An app compared only by its hash has no trackers to look for, and an unknown version asks for nothing. */
+    @Test
+    fun a_hash_only_row_or_an_unknown_version_looks_at_nothing_again() =
+        runTest {
+            apps.install(appFacts("s", system = true))
+            store(row("s", system = true, fullAnalysis = false))
+            analyzerVersion = 2
+            scanner(this).reconcile()
+            storeComplete("a")
+            analyzerVersion = null
+            scanner(this).reconcile()
+            assertEquals(emptyList<String>(), analyzedApps())
+        }
+
+    /** A pass that is cut goes on where it was: the apps it did are not looked at again. */
+    @Test
+    fun a_cut_pass_does_not_look_at_the_same_app_twice() =
+        runTest {
+            storeComplete("a", "b")
+            cursor.state.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 1)
+            analyzerVersion = 2
+            val s = scanner(this)
+            val job = launch { s.reconcile() }
+            trackerStep.beforeAnalyze = { if (analyzedApps().size > 1) job.cancel() }
+            job.join()
+            assertTrue(job.isCancelled)
+            val done = analyzedApps().first()
+            val left = (listOf("a", "b") - done).single()
+            assertEquals(2, results.rows.getValue(done).trackersVersion)
+            assertEquals("cut: as it was", listOf("old"), results.rows.getValue(left).trackers)
+            trackerStep.beforeAnalyze = {}
+            trackerStep.analyzed.clear()
+
+            scanner(this).reconcile()
+
+            assertEquals(listOf(left), analyzedApps())
+        }
+
+    /** A newer analyzer that fails, or reads only a part, takes away nothing that was found before. */
+    @Test
+    fun a_second_look_that_fails_keeps_the_trackers_found_before() =
+        runTest {
+            storeComplete("a", "b", "c")
+            cursor.state.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 1)
+            analyzerVersion = 2
+            trackerStep.outcome = { paths ->
+                when (paths.single()) {
+                    path("a") -> TrackerOutcome.Failed(TrackerIssue.ANALYZER_DIED)
+                    path("b") -> TrackerOutcome.Done(listOf("new"), listOf("time_limit"))
+                    else -> TrackerOutcome.Failed(TrackerIssue.ANALYZER_UNAVAILABLE)
+                }
+            }
+
+            scanner(this).reconcile()
+
+            val a = results.rows.getValue("a")
+            assertEquals(ScanStatus.PARTIAL to listOf("old"), a.status to a.trackers)
+            val b = results.rows.getValue("b")
+            assertEquals(ScanStatus.PARTIAL to listOf("new", "old"), b.status to b.trackers)
+            val c = results.rows.getValue("c")
+            assertEquals("not looked at: as it was", ScanStatus.COMPLETE to 1, c.status to c.trackersVersion)
+        }
 }

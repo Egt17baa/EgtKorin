@@ -32,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
             RestoredFileEntity::class,
             FileEntryHashesEntity::class,
         ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(ScanConverters::class, EnumConverters::class)
@@ -60,7 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
             return builder
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
-                .addMigrations(MIGRATION_7_8)
+                .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
                 .addCallback(WritesToTheDisk)
                 .build()
         }

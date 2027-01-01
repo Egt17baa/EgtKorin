@@ -1982,6 +1982,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     dos cosas. Si en una llamada la versión es otra (o no hay ninguna guardada), las filas sin cambios PARTIAL con
     `analyzer_died` o `analyzer_timeout` repiten solo el paso 2; no hay otro reintento automático (una app que mata al
     analizador lo mataría en cada pasada). Veredictos y avisos no cambian.
+  - **Un analizador nuevo mira otra vez las apps completas.** Cada fila guarda la versión del analizador que dio sus
+    rastreadores (`trackersVersion`). Una fila COMPLETE sin cambios con otra versión, o sin ninguna guardada, repite una
+    vez solo el paso 2: sin volver a calcular el hash y sin avisar. Como la versión está en la fila, una pasada cortada
+    sigue por las que faltan. Si esa segunda lectura falla o queda a medias, la fila pasa a PARTIAL y conserva los
+    rastreadores de antes; si el analizador no estaba disponible, queda como estaba y se intenta en la pasada siguiente.
   - **Repuntuación (`rescore`)**: la puntuación depende de lo que está activo ahora (accesibilidad, administrador,
     acceso a notificaciones), no solo del APK. `rescore(names)` lee los hechos y recalcula riesgo y veredicto sobre los
     datos de archivo guardados, sin sesión nativa ni lectura de APK, para filas sin cambios con análisis completo que no
@@ -2770,6 +2775,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     cuenta como nunca leída corta: se lee otra vez y se cuenta desde ahí (`MigrationTest`).
   - **Esquema 8:** `MIGRATION_7_8` añade a `file_scan_results` dos índices, el de sus grupos y el de la marca de aviso.
     No cambia ninguna fila ni ninguna columna.
+  - **Esquema 9:** `MIGRATION_8_9` añade a `app_scan_results` la versión del analizador que dio los rastreadores
+    (`trackersVersion`); ninguna fila la conoce, así que cada app completa se mira otra vez una vez.
 - **Una fila con un veredicto que no se leyó** (spec §5.6, §5.12; revisión T4-M3): un veredicto guardado desconocido
   se lee como `UNSCANNED` y toda escritura válida empareja `UNSCANNED` con `FAILED`; una fila `UNSCANNED` con otro
   estado (`verdictUnread`) se vuelve a analizar desde sus APK en la siguiente pasada: nunca se salta, ni se vuelve a

@@ -178,7 +178,7 @@ class MigrationTest {
             database.fileScans().setAlerted("/s/b", "KNOWN_MALWARE")
             assertEquals("KNOWN_MALWARE", database.fileScans().get("/s/b")?.alertedKind)
             assertEquals(0, database.fileScans().get("/s/b")?.shortReads)
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -202,7 +202,7 @@ class MigrationTest {
             database.fileScans().upsert(expected.copy(shortReads = 3))
             assertEquals(3, database.fileScans().get("/s/short")?.shortReads)
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -223,7 +223,7 @@ class MigrationTest {
             database.fileScans().upsert(identified)
             assertEquals(identified, database.fileScans().get("/s/risk"))
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -240,7 +240,7 @@ class MigrationTest {
             assertNull(migrated?.firstInstallTime)
             database.appScans().upsert(migrated!!.copy(firstInstallTime = 7))
             assertEquals(7L, database.appScans().get("com.x")?.firstInstallTime)
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -256,7 +256,7 @@ class MigrationTest {
             val risk = database.restoredFiles().get("/s/risk")
             assertEquals(RestoredFileEntity("/s/risk", "AB".repeat(32), 3, QuarantineReason.RISK_BY_USER), risk)
             assertNull(database.restoredFiles().get("/s/other")?.reason)
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -295,7 +295,7 @@ class MigrationTest {
             assertNull(migrated?.ino)
             assertNull(migrated?.mtimeNs)
             assertNull(migrated?.ctimeNs)
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -358,7 +358,7 @@ class MigrationTest {
             )
             assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
             assertNull(database.fileEntryHashes().hashesOf("/s/c.zip", "cd".repeat(32)))
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     /** The migrated table and column work as on a fresh install (the DAO tests): stored, read back, cascaded. */
@@ -397,7 +397,7 @@ class MigrationTest {
                     .categories,
             )
             assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -415,7 +415,7 @@ class MigrationTest {
             val database = AppDatabase.build(context).also { db = it }
             val app = checkNotNull(database.appScans().get("com.example.x"))
             val file = checkNotNull(database.fileScans().get("/s/a.apk"))
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
             database.close()
 
             val nothingYet =
@@ -426,6 +426,7 @@ class MigrationTest {
                     "pairValues" to null,
                     "stalkerwareMatch" to null,
                     "stalkerwareListAtUnix" to null,
+                    "trackersVersion" to null,
                 )
             val added =
                 mapOf("app_scan_results" to nothingYet, "file_scan_results" to mapOf("stalkerwareListAtUnix" to null))
@@ -454,17 +455,38 @@ class MigrationTest {
             assertTrue(OldDatabases.indices(context, "file_scan_results").isEmpty())
 
             val database = AppDatabase.build(context).also { db = it }
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
             database.close()
 
-            assertEquals(before, OldDatabases.dump(context))
+            val versionUnknown = mapOf("app_scan_results" to mapOf("trackersVersion" to null))
+            val expected = before.mapValues { (table, rows) -> rows.map { it + versionUnknown[table].orEmpty() } }
+            assertEquals(expected, OldDatabases.dump(context))
             val groups = "verdict,status,issues,apkReasons,analyzerVersion,hashesListAtUnix,path"
             val added = mapOf("file_scan_results_groups" to groups, "file_scan_results_alerted" to "alertedKind")
             assertEquals(added, OldDatabases.indices(context, "file_scan_results"))
         }
 
+    /** Version 8 to 9: one row in every table; the new column says «not known», and nothing else changes. */
     @Test
-    fun `migration_1_8_runs_all`() =
+    fun `migration_8_9_keeps_every_row - no app row knows its trackers' analyzer`() =
+        runBlocking {
+            createVersion(8)
+            OldDatabases.fillVersion6(context)
+            val before = OldDatabases.dump(context)
+            before.forEach { (table, rows) -> assertEquals(table, 1, rows.size) }
+
+            val database = AppDatabase.build(context).also { db = it }
+            assertNull(checkNotNull(database.appScans().get("com.example.x")).trackersVersion)
+            assertEquals(9, database.openHelper.readableDatabase.version)
+            database.close()
+
+            val added = mapOf("app_scan_results" to mapOf("trackersVersion" to null))
+            val expected = before.mapValues { (table, rows) -> rows.map { it + added[table].orEmpty() } }
+            assertEquals(expected, OldDatabases.dump(context))
+        }
+
+    @Test
+    fun `migration_1_9_runs_all`() =
         runBlocking {
             createVersion1()
 
@@ -476,6 +498,6 @@ class MigrationTest {
             val listed = fileRow("/s/a").copy(stalkerwareListAtUnix = 100)
             database.fileScans().upsert(listed)
             assertEquals(listed, database.fileScans().get("/s/a"))
-            assertEquals(8, database.openHelper.readableDatabase.version)
+            assertEquals(9, database.openHelper.readableDatabase.version)
         }
 }

@@ -94,7 +94,9 @@ internal fun shuffled(apps: List<AppSummary>): List<AppSummary> = apps.shuffled(
  * [TrackerIssue.ANALYZER_DIED] or [TrackerIssue.ANALYZER_TIMEOUT] stop step 2 for the rest of the call: the apps after
  * them are left HASHED (pending, never marked), and the stop is recorded in the scan cursor. An unchanged row left
  * PARTIAL by such a failure gets step 2 again only once [analyzerVersion] differs from the one the cursor stored at
- * the end of the last healthy full pass, which also clears the stop (Minor 8).
+ * the end of the last healthy full pass, which also clears the stop (Minor 8). An unchanged COMPLETE row whose trackers
+ * another analyzer version gave gets step 2 again too, once: the version is in the row, so a pass that was cut does not
+ * start over.
  * Every public method takes the queue, first runs
  * [sweeper]'s sweep (Plan 5b §5.2: «al empezar cada pasada»), lets the analyzer go when it ends
  * ([AppTrackerAnalyzer.release]), runs on [dispatcher] (I/O), checks cancellation between apps, opens at most one
@@ -559,14 +561,28 @@ class AppScanner(
             else -> Plan.SKIP
         }
 
-    /** A row left PARTIAL by a dead or timed-out analyzer, and the analyzer's version changed since the last pass. */
+    /**
+     * A row left PARTIAL by a dead or timed-out analyzer, and the analyzer's version changed since the last pass; or a
+     * COMPLETE one whose trackers are not of the version of now (one that cannot be read asks for nothing).
+     */
     private fun retriesTrackerStep(
         batch: Batch,
         stored: AppScanResultEntity,
     ): Boolean =
-        batch.start.retriesAnalyzerFailures &&
-            stored.status == ScanStatus.PARTIAL &&
-            stored.trackerIssues.any { it in ANALYZER_FAILURES }
+        when (stored.status) {
+            ScanStatus.PARTIAL -> {
+                batch.start.retriesAnalyzerFailures && stored.trackerIssues.any { it in ANALYZER_FAILURES }
+            }
+
+            ScanStatus.COMPLETE -> {
+                val version = batch.start.analyzerVersion
+                stored.fullAnalysis && version != null && stored.trackersVersion != version
+            }
+
+            else -> {
+                false
+            }
+        }
 
     private fun needsRematch(
         batch: Batch,
@@ -574,8 +590,8 @@ class AppScanner(
     ): Boolean = batch.hashesAt != null && stored.hashesListAtUnix != batch.hashesAt
 
     /**
-     * An unchanged HASHED row (the process died, or step 2 could not run, between the steps), or a PARTIAL one that a
-     * new analyzer version retries: only step 2 runs again, on [summary]'s paths and a fresh budget; the hash step is
+     * An unchanged HASHED row (the process died, or step 2 could not run, between the steps), or one that a new
+     * analyzer version looks at again ([retriesTrackerStep]): only step 2 runs again, on [summary]'s paths and a fresh budget; the hash step is
      * not repeated. A row of an older hash list is re-matched
      * first (it stays HASHED [S20]); one that needs its APKs for that is scanned in full (null).
      */
@@ -788,19 +804,22 @@ class AppScanner(
             }
             return null
         }
-        val (found, issues) =
+        val (now, issues) =
             when (outcome) {
                 is TrackerOutcome.Done -> outcome.trackers to outcome.issues
                 is TrackerOutcome.Failed -> emptyList<String>() to listOf(outcome.issue)
             }
+        // A second look that did not see everything takes away nothing that the first one found in the same files.
+        val found = if (issues.isEmpty()) now else (now + hashed.trackers).distinct()
+        val version = batch.start.analyzerVersion
         val scan = storedScan(hashed).copy(trackers = found, trackerIssues = issues)
         // A risk fact that step 1 could not read keeps the row PARTIAL (general audit A-I3).
         val factsUnknown = hashed.verdict != AppVerdict.KNOWN_MALWARE && unknownFacts(hashed.reasons).isNotEmpty()
         val status = Verdicts.completeness(scan, hashed.failure, factsUnknown)
         // Only these columns: the verdict and its alert were settled by step 1 (no alert is told again).
-        results.setTrackers(AppTrackerColumns(hashed.packageName, found, issues, status))
+        results.setTrackers(AppTrackerColumns(hashed.packageName, found, issues, status, version))
         countAnalyzerFailure(batch, outcome)
-        return hashed.copy(trackers = found, trackerIssues = issues, status = status)
+        return hashed.copy(trackers = found, trackerIssues = issues, status = status, trackersVersion = version)
     }
 
     /**

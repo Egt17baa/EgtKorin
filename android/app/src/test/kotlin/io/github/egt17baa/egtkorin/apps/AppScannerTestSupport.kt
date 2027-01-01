@@ -248,7 +248,12 @@ internal class FakeResults : AppScanDao {
         writes += "trackers ${columns.packageName}"
         rows[columns.packageName]?.let {
             rows[columns.packageName] =
-                it.copy(trackers = columns.trackers, trackerIssues = columns.trackerIssues, status = columns.status)
+                it.copy(
+                    trackers = columns.trackers,
+                    trackerIssues = columns.trackerIssues,
+                    status = columns.status,
+                    trackersVersion = columns.trackersVersion,
+                )
         }
     }
 

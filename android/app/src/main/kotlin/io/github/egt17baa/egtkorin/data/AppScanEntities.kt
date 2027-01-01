@@ -82,6 +82,8 @@ data class AppScanResultEntity(
     val stalkerwareMatch: StalkerwareMatch? = null,
     /** `generated_at` of the list of that comparison; null: not compared. */
     val stalkerwareListAtUnix: Long? = null,
+    /** The analyzer version that gave [trackers] and [trackerIssues] (version 9); null: not known. */
+    val trackersVersion: Int? = null,
 )
 
 /**
@@ -93,6 +95,7 @@ data class AppTrackerColumns(
     val trackers: List<String>,
     val trackerIssues: List<String>,
     val status: ScanStatus,
+    val trackersVersion: Int? = null,
 )
 
 /** An app the user trusts: its findings are hidden while the signing certificate stays [signingDigest]. */
