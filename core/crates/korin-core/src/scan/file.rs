@@ -40,7 +40,7 @@ use crate::hashset::Sha256;
 
 const MIB: u64 = 1024 * 1024;
 /// Bytes read first to tell the format.
-const HEAD_LEN: u64 = 4096;
+pub(crate) const HEAD_LEN: u64 = 4096;
 /// Bytes of a PDF read between two deadline checks.
 const PDF_BLOCK: u64 = 64 * 1024;
 /// The longest raw name the JavaScript rule reads (with `#xx` escapes, and
@@ -111,12 +111,19 @@ pub enum FileFormat {
     Tar,
     /// OLE2 compound file (`.doc`, `.xls`, `.ppt`).
     Ole2,
+    /// A picture, video, sound or font of the closed list of `scan::media`:
+    /// told only of a file over the size that is read whole, whose insides
+    /// are not looked at ([`FileIssue::HashOnlyFormat`]).
+    Image,
+    Video,
+    Sound,
+    Font,
     Other,
 }
 
 impl FileFormat {
     /// Every format, in declaration order.
-    pub const ALL: [FileFormat; 12] = [
+    pub const ALL: [FileFormat; 16] = [
         FileFormat::Zip,
         FileFormat::Apk,
         FileFormat::OfficeOpenXml,
@@ -128,6 +135,10 @@ impl FileFormat {
         FileFormat::Gzip,
         FileFormat::Tar,
         FileFormat::Ole2,
+        FileFormat::Image,
+        FileFormat::Video,
+        FileFormat::Sound,
+        FileFormat::Font,
         FileFormat::Other,
     ];
 
@@ -145,6 +156,10 @@ impl FileFormat {
             FileFormat::Gzip => "gzip",
             FileFormat::Tar => "tar",
             FileFormat::Ole2 => "ole2",
+            FileFormat::Image => "image",
+            FileFormat::Video => "video",
+            FileFormat::Sound => "sound",
+            FileFormat::Font => "font",
             FileFormat::Other => "other",
         }
     }
@@ -786,6 +801,14 @@ fn internal(path: &str) -> &str {
 }
 
 impl FileFormat {
+    /// The closed list of `scan::media`.
+    pub fn is_media(self) -> bool {
+        matches!(
+            self,
+            FileFormat::Image | FileFormat::Video | FileFormat::Sound | FileFormat::Font
+        )
+    }
+
     /// RAR, 7z, gzip, tar or OLE2: formats without a reader here, whose
     /// contents are never read (only their hash counts).
     pub fn is_hash_only(self) -> bool {

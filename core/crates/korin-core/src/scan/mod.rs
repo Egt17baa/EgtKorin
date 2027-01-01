@@ -7,6 +7,7 @@ pub mod archive;
 pub mod axml;
 pub mod dex;
 pub mod file;
+pub mod media;
 pub mod names;
 pub mod positional;
 pub mod reply;
@@ -26,6 +27,7 @@ pub use file::{
     ApkFacts, FileAnalysis, FileFinding, FileFormat, FileIssue, FileLimits, FindingCode,
     analyze_file,
 };
+pub use media::{media_format, media_without_zip};
 pub use names::{MAX_NAME_BYTES, NameFindings, TAIL_NAME_BYTES, name_findings};
 pub use positional::PositionalFile;
 pub use reply::{

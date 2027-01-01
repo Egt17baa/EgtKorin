@@ -663,6 +663,10 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
         FileFormat::Gzip,
         FileFormat::Tar,
         FileFormat::Ole2,
+        FileFormat::Image,
+        FileFormat::Video,
+        FileFormat::Sound,
+        FileFormat::Font,
         FileFormat::Other,
     ];
     let finding = (
@@ -711,8 +715,9 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
     )
         .prop_map(|(format, findings, entries, apk, mut issues, executable)| {
             // What `scan::file` guarantees (and the validator checks): APK
-            // facts with the `apk` format only, and an unknown launcher
-            // with the issue that says why.
+            // facts with the `apk` format only, an unknown launcher with
+            // the issue that says why, and the formats told only by their
+            // first bytes with the one that says that.
             let format = match (&apk, format) {
                 (Some(_), _) => FileFormat::Apk,
                 (None, FileFormat::Apk) => FileFormat::Zip,
@@ -722,6 +727,9 @@ fn file_analysis() -> impl Strategy<Value = korin_core::scan::FileAnalysis> {
                 || issues.contains(&FileIssue::Manifest);
             if apk.as_ref().is_some_and(|a| a.launcher.is_none()) && !explained {
                 issues.push(FileIssue::LauncherUnknown);
+            }
+            if format.is_media() && !issues.contains(&FileIssue::HashOnlyFormat) {
+                issues.push(FileIssue::HashOnlyFormat);
             }
             FileAnalysis {
                 format,

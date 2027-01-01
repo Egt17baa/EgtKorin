@@ -3004,7 +3004,8 @@ está en `issues`. Ninguna entrada lo hace entrar en pánico. Devuelve un `FileA
   (`ustar` en el byte 257), `ole2` (`D0CF11E0A1B11AE1`) u `other`, por sus primeros bytes; salvo
   `apk`, que gana a todos: un ZIP con manifiesto de primer nivel detrás de otros datos es un APK (el
   instalador encuentra el ZIP por su registro de fin), y `apk` viene con el formato `apk` y solo con
-  él (revisión de la Tarea 11, m1);
+  él (revisión de la Tarea 11, m1). `image`, `video`, `sound` y `font` solo los dice el análisis por páginas
+  (`scan::media`, una lista cerrada de firmas, cada una comprobada con el campo que la sigue);
 - `findings`: `{code, path}` con los códigos de «Códigos de hallazgos»; `path` es la ruta interna
   (`a.zip!/b/c`, sin el nombre del archivo) y `""` es el propio archivo [N5]. En el orden de las
   entradas y, dentro de una entrada, en el de la tabla; como mucho 1000 (`findings_cap`);
@@ -3728,7 +3729,7 @@ compacto, con los campos en este orden:
 
 | Campo | Significado |
 |-------|-------------|
-| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `other`). |
+| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `image`, `video`, `sound`, `font`, `other`); los cuatro de medios no salen de `nativeAnalyzeFileFd`. |
 | `findings` | `{code, path}`: un código de «Códigos de hallazgos» y la ruta interna (`""`: el propio archivo). Como mucho 1000. |
 | `entries` | `{path, sha256}` de cada entrada leída entera, hash en hexadecimal en minúsculas. Como mucho 10 000. |
 | `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**: ni «oculta» ni «no oculta», y siempre con `launcher_unknown` o `manifest`) y `trackers`. Con el formato `apk` y solo con él. |
@@ -3786,9 +3787,10 @@ Una respuesta lleva como mucho unos 2 900 hashes distintos. Lo que aun así no c
    uno de `ISSUE_CODES` (los `probe_*` del gancho de prueba solo con `test-hooks`; `unknown issue
    code`) y sin repetidos (`duplicate issue`);
 6. y, por último, que los campos de una respuesta de archivo casen entre sí (`inconsistent reply`;
-   revisión de la Tarea 11, I1 y m1): `apk` no nulo con `format` `apk` y solo con él, y un `launcher`
-   nulo solo con `launcher_unknown` o `manifest` en `issues`. Así un dato desconocido nunca llega en
-   una respuesta completa, aunque el analizador mienta.
+   revisión de la Tarea 11, I1 y m1): `apk` no nulo con `format` `apk` y solo con él, un `launcher`
+   nulo solo con `launcher_unknown` o `manifest` en `issues`, y los formatos `image`, `video`, `sound`
+   y `font`, que solo se conocen por los primeros bytes, solo con `hash_only_format`. Así un dato
+   desconocido nunca llega en una respuesta completa, aunque el analizador mienta.
 
 Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en las firmas de la app es
 cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6); en una respuesta de archivo, que cada

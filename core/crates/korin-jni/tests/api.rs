@@ -2705,6 +2705,30 @@ fn parse_file_accepts_a_valid_reply() {
     assert!(parse_reply(&file_reply(&[("findings", &findings)]), ReplyKind::File).is_ok());
 }
 
+/// A picture, video, sound or font is only told by its first bytes: a reply
+/// that gives one of those formats and does not say that only its hash was
+/// compared is refused, whatever else it says.
+#[test]
+fn parse_file_rejects_a_media_format_that_does_not_say_hash_only() {
+    for format in ["image", "video", "sound", "font"] {
+        let f = format!(r#""{format}""#);
+        for (issues, fine) in [
+            (r#"[]"#, false),
+            (r#"["unreadable"]"#, false),
+            (r#"["result_limit","time_limit"]"#, false),
+            (r#"["hash_only_format"]"#, true),
+            (r#"["unreadable","hash_only_format"]"#, true),
+        ] {
+            let reply = file_reply(&[("format", &f), ("apk", "null"), ("issues", issues)]);
+            if fine {
+                assert!(parse_reply(&reply, ReplyKind::File).is_ok(), "{format}");
+            } else {
+                assert_eq!(parse_file_err(&reply), "inconsistent reply", "{format}");
+            }
+        }
+    }
+}
+
 /// Review I1 (Task 11): an unknown launcher is never a complete result. A
 /// reply whose `apk.launcher` is null must say why (`launcher_unknown`, or
 /// `manifest` when the manifest was not read), so the file stays partial
