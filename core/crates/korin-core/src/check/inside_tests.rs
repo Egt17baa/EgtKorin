@@ -972,6 +972,80 @@ fn a_blank_after_what_is_no_site_stays() {
     }
 }
 
+/// The address is read also up to its first blank, as a page that makes links of a text does, and a sign after a name
+/// with an emoji is no part of it.
+#[test]
+fn an_address_is_read_up_to_its_first_blank() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    for (value, host) in [
+        ("x.c.test%F0%9F%91%9F.{}%20Mira", "x.c.xn--test-el63c.{}"),
+        ("x.c.test%F0%9F%91%9F.{}+Mira+esto", "x.c.xn--test-el63c.{}"),
+        ("%E2%98%83.{}%21%20Mira", "xn--n3h.{}"),
+        ("%E2%98%83.{}%22%29%20Mira", "xn--n3h.{}"),
+        ("%E2%98%83.{}%21", "xn--n3h.{}"),
+    ] {
+        for (name, level) in [("d.test", Level::NoMatch), ("phish.test", Level::Danger)] {
+            let host = host.replace("{}", name);
+            for link in links_with(&value.replace("{}", name), &["r?u="]) {
+                for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                    let own = report.items.iter().skip(1);
+                    let own = own.filter(|item| item.host.as_ref() == Some(&host));
+                    let levels: Vec<Level> = own.map(|item| item.level).collect();
+                    assert_eq!(levels, [level], "{link:?}: {report:#?}");
+                }
+            }
+        }
+    }
+    // An emoji glued to a whole name makes no other one, if what they make is under no suffix.
+    for value in [
+        "b.test%F0%9F%91%9F%20Mira",
+        "b.test%F0%9F%91%9F%21%20Mira",
+        "b.test%20Mira%F0%9F%91%9F.Ya",
+        "b.test%21%20Mira",
+        "b.test%20%40tienda",
+    ] {
+        for link in links_with(value, &["r?u="]) {
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                assert_eq!(cards(&report), [("https://b.test", Level::NoMatch, vec![])]);
+                assert!(report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
+}
+
+/// A reader of a code may end the link at a line break, and another one may go on: both addresses inside it are told.
+#[test]
+fn a_break_after_a_code_hides_no_address_inside() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let link = |host: &str| format!("https://a.test/r?u=https%3A%2F%2F{host}");
+    for head in ["URL:", "", "SMSTO:600111222:"] {
+        for (host, level) in [
+            ("b.test", Level::NoMatch),
+            ("93.184.216.34", Level::Caution),
+            ("phish.test", Level::Danger),
+        ] {
+            let report = qr(&lists, &format!("{head}{}\nGracias", link(host)));
+            let mut own = report
+                .items
+                .iter()
+                .filter(|item| item.host.as_deref() == Some(host));
+            assert!(
+                own.any(|item| item.level == level),
+                "{head:?} {host:?}: {report:#?}"
+            );
+        }
+        // A piece of a name has no card, nor has the name if it goes on in the next line.
+        for (first, next, piece) in [("b.te", "st", "b.te"), ("b.test", ".c.test", "b.test")] {
+            let report = qr(&lists, &format!("{head}{}\n{next}", link(first)));
+            let mut hosts = report.items.iter().map(|item| item.host.as_deref());
+            assert!(
+                !hosts.any(|host| host == Some(piece)),
+                "{head:?}: {report:#?}"
+            );
+        }
+    }
+}
+
 /// Reading an address also without the blanks at its end takes nothing away: a listed name under a suffix that the list
 /// has not keeps its card.
 #[test]

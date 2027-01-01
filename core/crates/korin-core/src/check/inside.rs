@@ -13,7 +13,8 @@
 //! - **A sign after the name** (`https://b.example,x.c.example`) is a part of the host for a browser, and
 //!   where the text around the address starts for who reads it (`https://b.example hola`). So both hosts are
 //!   looked at: the one that a browser opens, if it may be a site ([`is_site`]), and the one that ends
-//!   before the sign ([`up_to_a_sign`]).
+//!   before the sign ([`up_to_a_sign`]). The address is read also up to its first blank ([`first_word`]), as who
+//!   makes links of a text does.
 //! - **It is a doubt** if those two are not the same; if the host changes with the times that the value is
 //!   read (`https://b.example%2F@a.example`), since nobody knows how many times a site reads its own; if
 //!   nobody can read the host that a browser would open; and if it has an escape that is still there after
@@ -470,6 +471,12 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
         {
             sites.read(scheme, short, is_text, |_| false, reader);
         }
+        // Who makes links of a text ends one at the first blank, and leaves out the signs after the name:
+        // `https://b.example👟.c.example! hola`.
+        let first = first_word(authority);
+        if first.len() < authority.len() && may_open_a_site(scheme, first, reader) {
+            sites.read(scheme, first, is_text, is_around, reader);
+        }
     }
     sites.settle();
     sites
@@ -678,9 +685,21 @@ fn without_end_blanks<'a>(
     let short = authority.trim_end_matches(is_blank);
     let host = blanks.get(..short.len()).unwrap_or_default();
     let is_of_the_text = host.contains(|c| c <= ' ' && !is_break(c));
-    let url = || parse_url(&format!("{scheme}://{short}"), &reader.limits);
-    let may_open = || url().map_or(true, |url| is_site(&url, reader.psl));
-    (!is_of_the_text && may_open()).then_some(short)
+    (!is_of_the_text && may_open_a_site(scheme, short, reader)).then_some(short)
+}
+
+/// `authority` up to its first blank, without the signs at its end that no name has there.
+fn first_word(authority: &str) -> &str {
+    let end = authority.find(|c: char| c.is_whitespace() || c == '+');
+    let word = end.map_or(authority, |end| authority.get(..end).unwrap_or(authority));
+    let is_sign = |c: char| c.is_ascii_punctuation() && !matches!(c, '.' | '-' | '_' | ']');
+    word.trim_end_matches(is_sign)
+}
+
+/// `authority` says a site, or cannot be read.
+fn may_open_a_site(scheme: &str, authority: &str, reader: &Reader) -> bool {
+    let url = parse_url(&format!("{scheme}://{authority}"), &reader.limits);
+    url.map_or(true, |url| is_site(&url, reader.psl))
 }
 
 /// `value` without the blanks before it, however many, escaped up to [`MAX_READ`] times.

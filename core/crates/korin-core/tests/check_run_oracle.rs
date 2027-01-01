@@ -859,7 +859,18 @@ fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> 
         let mut items = report.items.iter();
         items.any(|item| item.text != link && item.host.as_ref() == Some(host))
     };
-    readings_of(value).iter().find_map(|text| {
+    // Who makes links of a text ends one at the first blank, and leaves out the signs after the name.
+    let up_to_a_blank = |text: &String| {
+        let text = text.trim_start_matches(|c| c <= ' ' || c == '+');
+        let word = text
+            .split([' ', '+', '\t', '\n', '\r'])
+            .next()
+            .unwrap_or_default();
+        word.trim_end_matches(['!', ')', '"']).to_string()
+    };
+    let readings = readings_of(value);
+    let words: Vec<String> = readings.iter().map(up_to_a_blank).collect();
+    readings.iter().chain(&words).find_map(|text| {
         let host = opened_by(text)?;
         let Some(ascii) = known(&host) else {
             // No host has a blank, a bracket or an `@` that is escaped.
@@ -878,7 +889,7 @@ fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> 
 /// another host, that host, and blanks at the end, escaped one to three times. Gives the hosts that open and that a complete report hides.
 fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
     const SITES: [&str; 5] = ["", "b.test", "www.b.test", "1.2.3.5", "tienda"];
-    const BETWEEN: [&str; 15] = [
+    const BETWEEN: [&str; 16] = [
         "+@",
         "%20@",
         "+ana%40",
@@ -891,6 +902,7 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         ":80@",
         "%0A",
         "%F0%9F%91%9F",
+        "%F0%9F%91%9F.",
         ",",
         "+hola+",
         "+con+tu+",
@@ -907,7 +919,7 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         "%C3%B1u.test",
         "x.c.test%0Awww.d.test",
     ];
-    const ENDS: [&str; 13] = [
+    const ENDS: [&str; 17] = [
         "",
         "+",
         "+++",
@@ -921,6 +933,10 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         "%E2%80%8B+",
         ":+",
         ".+",
+        "%20Mira",
+        "%21%20Mira",
+        "+Mira+esto",
+        "%22%29",
     ];
     // An address with no scheme is one only just after a `=`.
     const HEADS: [&str; 3] = ["https%3A%2F%2F", "http%3A%2F%2F", "%2F%2F"];
@@ -953,7 +969,15 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
             Instant::now() + Duration::from_secs(600),
             &CheckLimits::default(),
         );
-        for report in [check(&clean, &link), as_code.expect("a short code")] {
+        // A reader of a code may end the link at the break.
+        let with_a_line = check_qr(
+            &clean,
+            &format!("{link}\nGracias"),
+            Instant::now() + Duration::from_secs(600),
+            &CheckLimits::default(),
+        );
+        let codes = [as_code, with_a_line].map(|report| report.expect("a short code"));
+        for report in std::iter::once(check(&clean, &link)).chain(codes) {
             if let Some(host) = hidden_host(&link, &value, &report) {
                 found.push(format!("{host} in {link:?}"));
             }

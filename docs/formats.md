@@ -1397,6 +1397,12 @@ Siempre estas claves, en este orden, y ninguna más:
     `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`. Sin ninguna `@`, la dirección se lee
     con ellos y también sin ellos, si no queda otro blanco dentro del host (los saltos y los tabuladores no cuentan) y lo
     que queda es un sitio o no se puede leer: una lectura añade tarjetas o dudas, y no quita ninguna.
+    También se lee solo hasta el primer blanco, sin los signos del final de esa palabra, con la misma condición: en
+    `https://b.test👟.c.test! Mira` tiene su tarjeta el host de `b.test👟.c.test`. Un emoji pegado a un nombre no cuenta
+    si lo que forman no acaba en un sufijo de la lista (`https://b.test👟 Mira`).
+  - **Un salto de línea en un código.** Si el contenido de un QR es una sola dirección con un salto, lo que lleva dentro
+    se lee como un navegador, que quita el salto, y también solo hasta él, donde la acaban otros lectores. Cada lectura
+    tiene sus tarjetas; la parte de un nombre que sigue en la línea siguiente no tiene una con `nomatch`.
   - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
     un usuario ni una duda. Los dos sitios tienen su
     tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.
