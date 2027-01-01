@@ -3530,9 +3530,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     «no hacer daño» I-2, DNH-I2; coste). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
     cierre del 5b (se arregla o se mide como seguro antes de la V1). **Arreglado:** durante una ráfaga de cambios de
     MediaStore las carpetas solo se recorren al momento si algo es de ellas; si no, al acabar y como mucho cada 5 min
-    (arriba, `MediaStoreChanges`). Un cambio suelto, el de una foto, las recorre a los 3 s, como antes; varios seguidos,
-    una vez cuando paran. Con 5 000 fotos en 17 minutos, 5 recorridos en vez de 313, medido sin móvil. Falta medir la
-    batería en un móvil.
+    (arriba, `MediaStoreChanges`). Un cambio suelto, el de una foto, las recorre a los 3 s, como antes, y si llegan con
+    más de 3 s entre uno y otro, una vez por cada uno; más seguidos, una vez cuando paran. Con 5 000 fotos en 17
+    minutos, 5 recorridos en vez de 313, medido sin móvil. Falta medir la batería en un móvil.
 23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8;
     clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
     frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); la ficha del
