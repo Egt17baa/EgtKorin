@@ -17,6 +17,7 @@ import publish_lists as pl  # noqa: E402
 from test_jdk import steps  # noqa: E402
 from test_workflow_needs import job_block  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
 MIT = {"name": "a", "url": "https://listas.example/a", "license": "MIT"}
 GPL = {"name": "g", "url": "https://listas.example/g", "license": "GPL-3.0-only"}
 ADS, TRACKERS = "ads-aaaaaaaaaaaaaaaa.kfl", "trackers-bbbbbbbbbbbbbbbb.kfl"
@@ -102,6 +103,35 @@ class Release(unittest.TestCase):
         self.assertIn('--apk "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"', self.step("publish", check))
         create = self.step("publish", "create release")
         self.assertIn('"$RUNNER_TEMP/lists-legal"/*', create[create.index("gh release create"):])
+
+    def test_the_apk_takes_a_copyleft_list_only_while_the_release_attaches_its_source(self):
+        # The Licences screen says that the source of such a list is attached: one of the two has to make it true.
+        gradle = (ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+        publish = "\n".join(l for s in steps(job_block("release.yml", "publish")) for l in s)
+        self.assertEqual(problems(publish, gradle), [])
+        refuses = gradle.replace(
+            'addAll(listOf("--lock"', 'add("--refuse-copyleft")\n                    addAll(listOf("--lock"')
+        self.assertNotEqual(refuses, gradle)
+        for gone in ('"$RUNNER_TEMP/lists-legal"/*', 'check_list_sources.py --apk "$RUNNER_TEMP/signed/'):
+            bad = publish.replace(gone, "")
+            self.assertNotEqual(bad, publish)
+            self.assertEqual(problems(bad, gradle), ["the APK takes copyleft lists and the release does not attach their sources"])
+            self.assertEqual(problems(bad, refuses), [])
+            self.assertEqual(problems(bad, refuses.replace('add("--refuse', '// add("--refuse')), problems(bad, gradle))
+        self.assertEqual(problems(publish, refuses), ["the APK refuses copyleft lists, which the release could attach: "
+                                                      "it cannot be built with the published ones"])
+
+
+def problems(publish, gradle):
+    """Of the text of the publish job of release.yml and of android/app/build.gradle.kts."""
+    create = publish[publish.index("gh release create"):]
+    attaches = '"$RUNNER_TEMP/lists-legal"/*' in create and 'check_list_sources.py --apk "$RUNNER_TEMP/signed/' in publish
+    refuses = any('"--refuse-copyleft"' in l and not l.strip().startswith(("//", "*")) for l in gradle.split("\n"))
+    if refuses and attaches:
+        return ["the APK refuses copyleft lists, which the release could attach: it cannot be built with the published ones"]
+    if not refuses and not attaches:
+        return ["the APK takes copyleft lists and the release does not attach their sources"]
+    return []
 
 
 if __name__ == "__main__":

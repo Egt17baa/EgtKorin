@@ -439,9 +439,8 @@ abstract class FetchListsSnapshot : DefaultTask() {
                         ),
                     )
                     addAll(listOf("--legal-out", legalDir.get().asFile.path))
-                    // Until the APK release attaches the source assets (Plan 5c Task 25 Step 4), a copyleft list
-                    // fails the build: «su fuente se adjunta» on the Licencias screen is never false.
-                    add("--refuse-copyleft")
+                    // release.yml attaches the sources of the copyleft lists, as the Licencias screen says. If it ever
+                    // stops doing it, `--refuse-copyleft` goes here (scripts/test_check_list_sources.py).
                     if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))
                 },
             )

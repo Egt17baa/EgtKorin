@@ -446,9 +446,7 @@ def run(args):
         if args.refuse_copyleft:
             copyleft = sorted(k for k, (_, _, src) in _expected_licences(doc).items() if src is not None)
             if copyleft:
-                raise SnapshotError("copyleft list(s) %s: the APK release does not attach their source assets yet "
-                                    "(Plan 5c Task 25 Step 4), so the APK cannot bundle them; nothing "
-                                    "written" % ", ".join(copyleft))
+                raise SnapshotError("copyleft list(s) %s, refused as asked (--refuse-copyleft); nothing written" % ", ".join(copyleft))
         legal = []
         if legal_out is not None:
             legal_dir = work / "legal"
@@ -505,8 +503,8 @@ def main(argv=None):
     p.add_argument("--legal-out", help="also write list-licences.json and the source assets of the snapshot's "
                    "copyleft lists, checked, to this directory (next to the snapshot, never inside it)")
     p.add_argument("--refuse-copyleft", action="store_true",
-                   help="fail if a list of the snapshot is copyleft: the APK release does not attach their source "
-                        "assets yet (Plan 5c Task 25 Step 4)")
+                   help="fail if a list of the snapshot is copyleft: for a build whose release would not attach their "
+                        "sources")
     p.add_argument("--base-url", help=argparse.SUPPRESS)  # tests only: http is accepted for 127.0.0.1
     args = p.parse_args(argv)
     if not REPO_RE.match(args.repo):

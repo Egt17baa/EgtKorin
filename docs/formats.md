@@ -2636,8 +2636,8 @@ entradas y de ficheros, nunca una entrada.
 ninguna otra, cada una con su fichero y con la licencia de salida que implican las licencias de sus fuentes
 (`output_licence`); cada lista copyleft nombra la fuente adjunta de su fichero, y esta casa con su SHA-256. Si la
 release no lo tiene, solo se acepta cuando ninguna lista de la instantánea es copyleft. Con `--refuse-copyleft`,
-que pasa la compilación del APK, una lista copyleft en la instantánea es un error mientras la release del APK no
-adjunte las fuentes (Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella. `release.yml`
+una lista copyleft en la instantánea es un error: la compilación del APK lo pasaría si `release.yml` dejara de adjuntar
+las fuentes, y una prueba ata las dos cosas. Deja ambos en `<dir>`, junto a la instantánea y fuera de ella. `release.yml`
 los adjunta a la release del APK, `list-licences.json` siempre: `scripts/check_list_sources.py` exige que sean los de la
 instantánea de esa APK, al compilarla y otra vez antes de publicar, y sin ellos no hay release (un ensayo lo dice y
 sigue). En `lists-current`, la fuente adjunta de una lista que lleva la APK de alguna release no se borra al cambiar la

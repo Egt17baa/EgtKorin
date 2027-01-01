@@ -3960,7 +3960,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   `-PlistsSnapshotDir`; `data/keys/lists.pub` se sustituye solo en la copia de trabajo de ese job. Ninguna prueba depende
   así de una publicación ni de los días pasados, y la app no tiene reloj falso. Lo que afirma «Sin coincidencias» llama
   antes a `assertTestListsCurrent()` (`E2eCheckLists.kt`), que exige la clave de prueba (`-e e2eListsKey <hex>`) y listas
-  al día. La lista de sufijos de prueba se añade en el dispositivo: la compilación rechaza datos copyleft.
+  al día. La lista de sufijos de prueba se añade en el dispositivo: las de prueba no llevan fuente que adjuntar, y esos datos son copyleft.
 - **Listas grandes.** `scripts/make_big_test_lists.py --entries 636906` (1,5 × la mayor lista real) escribe listas
   sintéticas que se copian al emulador (`-e e2eBigLists <carpeta>`) para `CheckCostTest` y `FilterCostTest`. Una cota
   superada no se afloja: va a revisión, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).

@@ -205,7 +205,7 @@ evidence = ""
 
 [[item]]
 id = "P5C-SOURCE-OFFER"
-what = "La release del APK adjunta el list-licences.json y los paquetes de fuente (source-<kind>-<16 hex>.tar.gz) de las listas copyleft de su instantánea (release.yml los adjunta y los comprueba con scripts/check_list_sources.py; falta que la compilación de la APK admita una lista copyleft, que hoy rechaza, y la ejecución que lo demuestre)"
+what = "La release del APK adjunta el list-licences.json y los paquetes de fuente (source-<kind>-<16 hex>.tar.gz) de las listas copyleft de su instantánea (release.yml los adjunta y los comprueba con scripts/check_list_sources.py; falta la ejecución que lo demuestre)"
 source = "docs/superpowers/plans/2026-12-19-pendientes-plan-5c.md (5CP-02)"
 closed = false
 evidence = ""
