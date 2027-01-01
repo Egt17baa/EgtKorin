@@ -93,11 +93,11 @@ class ReportFile(
             }
 
             // What it holds may be what an earlier save left.
-            asked { isEmpty(uri, it) } != true -> {
+            asked(@JvmSerializableLambda { isEmpty(uri, it) }) != true -> {
                 notWritten(uri)
             }
 
-            asked { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } } == true -> {
+            asked(@JvmSerializableLambda { signal -> holding(uri) { writtenWhole(uri, bytes, opened, signal) } }) == true -> {
                 Saved.Done(MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
             }
 
@@ -107,7 +107,7 @@ class ReportFile(
             }
 
             else -> {
-                asked { signal -> holding(uri) { takenBack(uri, bytes, opened.get(), signal) } }
+                asked(@JvmSerializableLambda { signal -> holding(uri) { takenBack(uri, bytes, opened.get(), signal) } })
                     ?: Saved.Failed(leftBehind = true)
             }
         }
@@ -238,7 +238,11 @@ class ReportFile(
             true
         }
 
-    /** [work] on a thread of [calls]; null if it threw (a provider may throw anything) or did not answer in time. */
+    /**
+     * [work] on a thread of [calls]; null if it threw (a provider may throw anything) or did not answer in time. Each
+     * one is a class of this package ([JvmSerializableLambda]), never serialised: [ForeignProviders] logs failures with
+     * their stack, where only the names of this package are left out.
+     */
     private suspend fun <T> asked(work: (CancellationSignal) -> T?): T? =
         try {
             calls.call(budgetMs, work = work)

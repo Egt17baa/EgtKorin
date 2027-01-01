@@ -121,6 +121,19 @@ class ReportFileTest {
         before = { if (it == on) throw IOException("$URI $NAME") }
     }
 
+    /**
+     * What is run inside a call to a provider, whose failures are logged, has a name of this package: R8 keeps it, and
+     * the log leaves its lines out. A lambda without a class of its own would go to one of any name.
+     */
+    @Test
+    fun what_runs_inside_a_provider_call_keeps_a_name_of_the_report() {
+        val nameless =
+            ReportFile::class.java.declaredMethods
+                .map { it.name }
+                .filter { it.startsWith("saved\$lambda") }
+        assertEquals(emptyList<String>(), nameless)
+    }
+
     @Test
     fun saved_file_is_read_back_and_its_fingerprint_matches() {
         val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
