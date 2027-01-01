@@ -124,8 +124,9 @@ class ReportFileTest {
 
     /**
      * What is run inside a call to a provider, whose failures are logged, has a name of this package: R8 keeps it, and
-     * the log leaves its lines out. A lambda without a class of its own would go to one of any name. So no class of
-     * the package that calls a provider, or is given the door to them, has one, nor those inside it: read as compiled.
+     * the log leaves its lines out. A lambda without a class of its own would go to one of any name, and it can be made
+     * in one class and run by another. So no class of the package has one but those of [LAMBDAS_ELSEWHERE]: read as
+     * compiled. `scripts/check_r8_names.py` looks at the same classes in the release build.
      */
     @Test
     fun what_runs_inside_a_provider_call_keeps_a_name_of_the_report() {
@@ -143,8 +144,13 @@ class ReportFileTest {
         val calling = compiled.filterValues { code -> PROVIDER_CALLS.any { it in code } }
         val callers = calling.keys.map(::outermost).toSet()
         assertEquals(setOf("ReportFile", "KeptDocuments", "ReportSaver"), callers)
-        val theirs = compiled.filterKeys { outermost(it) in callers }
-        assertEquals(emptySet<String>(), theirs.filterValues { LAMBDA in it }.keys)
+        val withLambdas =
+            compiled
+                .filterValues { LAMBDA in it }
+                .keys
+                .map(::outermost)
+                .toSet()
+        assertEquals(LAMBDAS_ELSEWHERE.keys, withLambdas)
     }
 
     private fun outermost(className: String) = className.substringBefore('$')
@@ -611,5 +617,17 @@ class ReportFileTest {
 
         /** What a compiled class names if it has a lambda that is no class of its own. */
         const val LAMBDA = "java/lang/invoke/LambdaMetafactory"
+
+        /** The classes of the package with such a lambda, and why none of theirs runs inside a call to a provider. */
+        val LAMBDAS_ELSEWHERE =
+            mapOf(
+                "ComposableSingletons" to "parts of the screen that Compose draws",
+                "ForeignText" to "looks at the characters of a text already read",
+                "ForgetReportsKt" to "run by Compose when a screen closes",
+                "Report" to "writes the text of the report from data already read",
+                "ReportActions" to "the defaults of what the screen asks for: they do nothing",
+                "ReportReaderKt" to "writes a digest in hexadecimal, once it is made",
+                "ReportScreenKt" to "parts of the screen that Compose draws, and its taps",
+            )
     }
 }

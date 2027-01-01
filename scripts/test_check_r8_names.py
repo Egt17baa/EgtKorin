@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for check_r8_names.py."""
+import hashlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,50 +13,94 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_r8_names as cr  # noqa: E402
 
-SCRIPT = Path(__file__).resolve().parent / "check_r8_names.py"
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts/check_r8_names.py"
+NAMES_TEST = ROOT / "android/app/src/test/kotlin/io/github/egt17baa/egtkorin/report/ReportFileTest.kt"
 APP = "io.github.egt17baa.egtkorin."
-KEPT = "".join("%s -> %s:\n    1:2:void step():7:7 -> a\n" % (c, c) for c in cr.CLASSES)
-# A lambda of the class inside a class of any name, as R8 writes it.
+REPORT = APP + "report."
+THERE = ("ComposableSingletons", "ForeignText", "ForgetReportsKt", "KeptDocuments", "Report", "ReportActions",
+         "ReportFile", "ReportFileKt", "ReportReaderKt", "ReportSaver", "ReportScreenKt")
+KEPT = "".join("%s%s -> %s%s:\n    1:2:void step():7:7 -> a\n" % (REPORT, c, REPORT, c) for c in THERE)
+# A method of the package inside a class of any name, as R8 writes it.
 MERGED = ("%sui.Other$$ExternalSyntheticLambda0 -> e5:\n"
           "# {\"id\":\"sourceFile\",\"fileName\":\"R8$$SyntheticClass\"}\n"
           "    byte $r8$classId -> d\n"
-          "    1:4:kotlin.Unit %%s(java.lang.Object):0:0 -> g\n" % APP)
+          "    1:4:kotlin.Unit %s%%s(java.lang.Object):0:0 -> g\n" % (APP, REPORT))
 
 
-def found(text):
-    return cr.findings(text.splitlines())
+def a_map(body):
+    """[body] under the heading that R8 gives a map."""
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    return "# compiler: R8\n# pg_map_id: %s\n# pg_map_hash: SHA-256 %s\n%s" % (digest, digest, body)
+
+
+def found(body):
+    return cr.findings(a_map(body))
 
 
 class NamesTest(unittest.TestCase):
     def test_classes_with_their_names_are_clean(self):
-        own = "%sreport.ReportFile$step$1 -> %sreport.ReportFile$step$1:\n" % (APP, APP)
-        inside = "    1:2:void %sreport.ReportFile.step$lambda$0():7:7 -> a\n" % APP
+        own = "%sReportFile$step$1 -> %sReportFile$step$1:\n" % (REPORT, REPORT)
+        inside = "    1:2:void %sReportFile.step$lambda$0():7:7 -> a\n" % REPORT
         self.assertEqual(found(KEPT + own + inside), [])
 
     def test_a_lambda_in_a_class_of_any_name_fails(self):
-        for name in cr.CLASSES:
-            for method in (name + ".step$lambda$0", name + "$Companion.of$lambda$1$0"):
-                self.assertEqual(len(found(KEPT + MERGED % method)), 1, method)
+        for name in ("ReportFile", "KeptDocuments", "ReportSaver", "ReportFileHash", "ReportReader", "NewOne"):
+            for method in (".step$lambda$0", "$Companion.of$lambda$1$0", "Kt.step$lambda$0"):
+                if name + method == "ReportReaderKt.step$lambda$0":
+                    continue
+                self.assertEqual(len(found(KEPT + MERGED % (name + method))), 1, name + method)
+
+    def test_any_method_of_a_class_that_calls_a_provider_fails(self):
+        for method in ("ReportFile.sizeOf", "ReportFile$sizeOf$1.invoke", "ReportFileKt.syncUnlessPipe",
+                       "KeptDocuments.releaseAll", "ReportSaver.<init>"):
+            self.assertEqual(len(found(KEPT + MERGED % method)), 1, method)
+
+    def test_what_the_start_of_the_app_has_inside_is_allowed_by_name(self):
+        start = "%sEgtKorinApplication -> %sEgtKorinApplication:\n" % (APP, APP)
+        line = "    1:4:void %s%s(android.net.Uri):35:35 -> onCreate\n"
+        for method, lines in (("<init>", 0), ("release", 0), ("releaseAll", 0), ("keep", 1), ("release$lambda$0", 1)):
+            self.assertEqual(len(found(KEPT + start + line % (REPORT, "KeptDocuments." + method))), lines, method)
+        self.assertEqual(len(found(KEPT + start + line % (REPORT, "ReportFile.release"))), 1)
 
     def test_a_class_that_lost_its_name_fails(self):
-        for inner in ("$step$1", "$$ExternalSyntheticLambda0"):
-            self.assertEqual(len(found(KEPT + "%s%s -> e5:\n" % (cr.CLASSES[0], inner))), 1, inner)
+        for name in ("ReportFile$step$1", "ReportFileKt$$ExternalSyntheticLambda0", "ReportReader$hash$1", "NewOne"):
+            self.assertEqual(len(found(KEPT + "%s%s -> e5:\n" % (REPORT, name))), 1, name)
 
     def test_a_removed_class_has_no_name_to_keep(self):
-        self.assertEqual(found(KEPT + cr.CLASSES[0] + "$step$1 -> R8$$REMOVED$$CLASS$$7:\n"), [])
+        self.assertEqual(found(KEPT + REPORT + "ReportFile$step$1 -> R8$$REMOVED$$CLASS$$7:\n"), [])
 
-    def test_what_is_not_theirs_is_not_looked_at(self):
-        for method in (APP + "report.ReportFileHash.step$lambda$0", APP + "files.Door.step$lambda$0",
-                       cr.CLASSES[1] + ".releaseAll"):
+    def test_what_never_runs_inside_a_provider_is_not_looked_at(self):
+        for method in ("ReportScreenKt.ReportScreen$lambda$3", "ForeignText$Companion.of$lambda$0", "ReportEnd.getSaved"):
             self.assertEqual(found(KEPT + MERGED % method), [], method)
+        self.assertEqual(found(KEPT + "%sReportScreenKt$$ExternalSyntheticLambda15 -> qr2:\n" % REPORT), [])
+        self.assertEqual(found(KEPT + (MERGED % "x").replace(REPORT + "x", APP + "files.Door.step$lambda$0")), [])
+
+    def test_members_are_read_whatever_their_indentation(self):
+        bad = MERGED % "ReportFile.step$lambda$0"
+        for indent in ("\t", " ", "  \t"):
+            self.assertEqual(len(found((KEPT + bad).replace("    ", indent))), 1, repr(indent))
 
     def test_a_map_without_one_of_the_classes_fails(self):
-        for name in cr.CLASSES:
-            lines = [line for line in KEPT.splitlines() if not line.startswith(name + " ")]
-            self.assertEqual(len(cr.findings(lines)), 1, name)
+        for name in THERE:
+            lines = [line for line in KEPT.splitlines(True) if not line.startswith(REPORT + name + " ")]
+            self.assertEqual(len(found("".join(lines))), 1, name)
+
+    def test_a_map_cut_short_fails(self):
+        text = a_map(KEPT + MERGED % "ReportEnd.getSaved")
+        self.assertEqual(cr.findings(text), [])
+        for cut in (1, 30, len(MERGED)):
+            self.assertEqual(cr.findings(text[:-cut]), ["the map is not whole"], cut)
+        self.assertEqual(cr.findings(KEPT), ["the map is not whole"])
+
+    def test_the_list_of_what_is_not_looked_at_is_the_one_of_the_unit_test(self):
+        code = NAMES_TEST.read_text(encoding="utf-8")
+        entries = code[code.index("val LAMBDAS_ELSEWHERE"):]
+        names = re.findall(r'^ +"(\w+)" to', entries[:entries.index("\n            )")], re.M)
+        self.assertEqual(sorted(cr.OTHERS), sorted(names))
 
     def test_exit_codes(self):
-        for text, code in ((KEPT, 0), (KEPT + MERGED % (cr.CLASSES[0] + ".step$lambda$0"), 1), ("", 1)):
+        for text, code in ((a_map(KEPT), 0), (a_map(KEPT + MERGED % "ReportFileKt.sizeIn$lambda$0"), 1), ("", 1)):
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / "mapping.txt"
                 path.write_text(text, encoding="utf-8")
