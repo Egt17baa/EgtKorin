@@ -128,6 +128,60 @@ class SameFile(unittest.TestCase):
             self.assertNotEqual(0, self.run_step(none), none)
 
 
+class SameSource(unittest.TestCase):
+    """The source and the licence texts that go next to the APK are those of the commit that was built."""
+
+    NAME = "EgtKorin-1.2.3-source.tar.gz"
+
+    def step(self):
+        block = ["\n".join(s) for s in steps(job_block("release.yml", "publish"))]
+        at = [i for i, s in enumerate(block) if "name: the source is the one that was built" in s]
+        self.assertEqual(1, len(at))
+        self.assertIn("          SOURCE: ${{ needs.build.outputs.source_sha256 }}", block[at[0]])
+        self.assertIn("name: release-source", block[at[0] - 1], "checked right after it comes")
+        self.assertLess(at[0], next(i for i, s in enumerate(block) if "gh release create" in s and "run: |" in s))
+        return block[at[0]].split("        run: |\n", 1)[1]
+
+    def test_the_sum_leaves_the_job_that_made_it(self):
+        block = job_block("release.yml", "build")
+        self.assertIn("      source_sha256: ${{ steps.source.outputs.source_sha256 }}", block)
+        made = "\n".join(next(s for s in steps(block) if "        id: source" in s))
+        self.assertLess(made.index("git archive"), made.index('>> "$GITHUB_OUTPUT"'))
+
+    def run_step(self, built=None, change=(), remove=(), resum=False):
+        with tempfile.TemporaryDirectory() as d:
+            folder, tree = Path(d) / "source", Path(d) / "tree"
+            folder.mkdir(), tree.mkdir()
+            files = {self.NAME: b"source", "LICENSE.txt": b"licence\n", "NOTICE.txt": b"notice\n"}
+            (tree / "LICENSE").write_bytes(files["LICENSE.txt"])
+            (tree / "NOTICE").write_bytes(files["NOTICE.txt"])
+            files[self.NAME + ".sha256"] = b"%s  %s\n" % (hashlib.sha256(b"source").hexdigest().encode(), self.NAME.encode())
+            files.update(change)
+            if resum:
+                files[self.NAME + ".sha256"] = b"%s  %s\n" % (hashlib.sha256(files[self.NAME]).hexdigest().encode(),
+                                                             self.NAME.encode())
+            for name, data in files.items():
+                if name not in remove:
+                    (folder / name).write_bytes(data)
+            return subprocess.run(["bash", "-e", "-c", self.step()], capture_output=True, text=True, cwd=tree,
+                                  env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": d, "GITHUB_WORKSPACE": str(tree),
+                                       "SOURCE": hashlib.sha256(b"source").hexdigest() if built is None else built,
+                                       "VERSION_NAME": "1.2.3"}).returncode
+
+    def test_another_source_or_another_licence_text_is_red(self):
+        self.assertEqual(0, self.run_step())
+        self.assertNotEqual(0, self.run_step(change={self.NAME: b"other"}, resum=True))
+        self.assertNotEqual(0, self.run_step(change={self.NAME + ".sha256": b"0" * 64 + b"  " + self.NAME.encode() + b"\n"}))
+        self.assertNotEqual(0, self.run_step(change={"extra.txt": b"x"}))
+        licence = b"%s  LICENSE.txt\n" % hashlib.sha256(b"licence\n").hexdigest().encode()
+        self.assertNotEqual(0, self.run_step(change={self.NAME + ".sha256": licence}), "the sum of another file")
+        for name in ("LICENSE.txt", "NOTICE.txt"):
+            self.assertNotEqual(0, self.run_step(change={name: b"notice."}), name)
+            self.assertNotEqual(0, self.run_step(remove=[name]), name)
+        for none in ("", "0" * 64):
+            self.assertNotEqual(0, self.run_step(built=none), none)
+
+
 class Cache(unittest.TestCase):
     def test_the_gradle_cache_is_of_one_jdk(self):
         block = job_block("android.yml", "gradle-deps")

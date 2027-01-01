@@ -3617,8 +3617,9 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   release `vX.Y.Z` (no prerelease; `gh release create` falla si ya existe, así que nunca reemplaza una publicada)
   con la APK, el `.sha256` y el texto «Huella del certificado: …». Desde el 2026-12-11 (GPL-3.0-only, §6(d)) adjunta
   también el código fuente correspondiente, `EgtKorin-X.Y.Z-source.tar.gz` (`git archive` del *commit* compilado, que
-  el job **build** genera y sube como artefacto `release-source`) con su `.sha256`, `LICENSE.txt` y `NOTICE.txt`, y
-  las notas dicen «Licencia: GPL-3.0-only … Código fuente correspondiente: https://github.com/<repo>/tree/vX.Y.Z y el
+  el job **build** genera y sube como artefacto `release-source`) con su `.sha256`, `LICENSE.txt` y `NOTICE.txt`.
+  Antes comprueba que esa fuente es la que hizo **build**, por la huella que da el propio trabajo, y que los dos textos son,
+  byte a byte, los del *commit*. Las notas dicen «Licencia: GPL-3.0-only … Código fuente correspondiente: https://github.com/<repo>/tree/vX.Y.Z y el
   archivo … adjunto». **No borre nunca** una etiqueta `v*` publicada: es la referencia del código fuente de su APK.
 
 **Ensayo (dry run), sin publicar nada:** **Actions → release → Run workflow** con `dry_run` marcado (es el valor

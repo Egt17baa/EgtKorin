@@ -58,6 +58,7 @@ jobs:
       contents: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      source_sha256: ${{ steps.source.outputs.source_sha256 }}
       version_name: ${{ steps.plan.outputs.version_name }}
       version_code: ${{ steps.plan.outputs.version_code }}
     steps:
@@ -172,6 +173,7 @@ jobs:
       # git archive of the commit this run built (publish checks that the tag still names it), plus the
       # licence texts as separate assets (dictamen 2026-12-11-cambio-a-gpl-3.0-only, section 4.6).
       - name: source archive and licence texts
+        id: source
         env:
           VERSION_NAME: ${{ steps.plan.outputs.version_name }}
         run: |
@@ -184,6 +186,7 @@ jobs:
           cp LICENSE "$out/LICENSE.txt"
           cp NOTICE "$out/NOTICE.txt"
           ls -l "$out"
+          echo "source_sha256=$(cut -d' ' -f1 "$out/$src.sha256")" >> "$GITHUB_OUTPUT"
       - name: upload source archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -797,6 +800,21 @@ jobs:
         with:
           name: release-source
           path: ${{ runner.temp }}/source
+      - name: the source is the one that was built
+        env:
+          # Like the APK: the output of the job that made it, and the licence texts of this commit.
+          SOURCE: ${{ needs.build.outputs.source_sha256 }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source"
+          src="EgtKorin-$VERSION_NAME-source.tar.gz"
+          files=(*)
+          [ "${#files[@]}" -eq 4 ] && [[ "$SOURCE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected the source, its sum and two texts"; exit 1; }
+          echo "$SOURCE  $src" | sha256sum -c -
+          echo "$SOURCE  $src" | cmp - "$src.sha256"
+          cmp LICENSE.txt "$GITHUB_WORKSPACE/LICENSE"
+          cmp NOTICE.txt "$GITHUB_WORKSPACE/NOTICE"
       # Resolves refs/tags/$TAG through the REST API, peeling annotated tags, and requires the commit
       # to be the one this run built: a tag moved during the run aborts the publish.
       - name: tag still points at the built commit
