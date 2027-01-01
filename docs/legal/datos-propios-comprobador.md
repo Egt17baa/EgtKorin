@@ -23,8 +23,8 @@
 ## Método
 
 1. **Cada entrada se comprueba con una prueba que depende del propio titular** (la marca, el servicio o el
-   proveedor): una página suya o, para un dominio de marca, uno de los registros públicos que se describen abajo. Sin
-   esa comprobación, la entrada no entra. El dato final es del proyecto.
+   proveedor) **o de una autoridad pública**: una página del titular o, para un dominio de marca, uno de los registros
+   públicos que se describen abajo. Sin esa comprobación, la entrada no entra. El dato final es del proyecto.
    - **Dominio oficial de una marca:** la fila dice cuál de estas pruebas se vio:
      - el dominio sirve la web de la propia marca;
      - una página o dirección del titular, bajo un dominio ya oficial, lleva al dominio: lo lista o lo enlaza como sitio
@@ -37,14 +37,19 @@
        No basta con que el registro del dominio delegue en los servidores del titular: tienen que responder por la zona,
        porque quien registra un dominio elige a qué servidores apunta. Si el dominio no tiene web propia, la página de la fila
        es la del titular, y la prueba es la respuesta de los servidores en la fecha indicada;
+     - un **registro o boletín oficial** de una autoridad pública que nombra a la entidad y da el dominio, o una
+       dirección bajo él, como su sitio. La fila dice qué registro es, enlaza a la página consultada y da la fecha. No
+       vale un directorio privado, ni un registro donde cualquiera escribe el dato sin que la autoridad lo publique
+       como suyo;
      - **verificación indirecta**, cuando la página de inicio pide una verificación anti-bots y no hay otra página
        legible: el dominio sirve en `/.well-known/security.txt` una línea que nombra al titular, que la fila cita
        literal. Cada dominio verificado así se contrasta además con una pasada de cobertura sobre la lista de
        popularidad, antes de la versión 1.
 
      Que el dominio redirija **hacia** la web de la marca es una prueba más débil, porque puede hacerlo cualquiera que
-     tenga el dominio: sostiene algunas de las primeras filas, que lo dicen, y no basta por sí sola para añadir una
-     fila nueva.
+     tenga el dominio. Sostiene algunas de las primeras filas, que lo dicen, y no basta para añadir una fila nueva.
+     Esas filas se han vuelto a mirar en busca de otra prueba. Las que siguen sin ella se quedan, porque nada de lo
+     leído las contradice y quitarlas haría que los enlaces auténticos de esa entidad salieran con una advertencia.
      Que el dominio sirva, por https y sin redirección a otro dominio, el mismo **fichero de asociación de
      aplicaciones** (`/.well-known/assetlinks.json` o `apple-app-site-association`) que un dominio oficial **no basta
      por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con uno de los registros
@@ -100,11 +105,11 @@
 | `correos` | `correosaduanas.es` | <https://www.correos.es/es/es/herramientas/correos-aduanas> | 2026-12-24 | la página del titular en www.correos.es, título «Realiza tus gestiones aduaneras con Correos Aduanas», enlaza a www.correosaduanas.es |
 | `correos-express` | `correosexpress.es` | <https://www.correosexpress.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `correos-express` | `correosexpress.com` | <https://www.correosexpress.es/> | 2026-12-22 | la página de inicio del titular en www.correosexpress.es declara la dirección https://s.correosexpress.com; además, www.correosexpress.com redirige a www.correosexpress.es |
-| `seur` | `seur.com` | <https://www.seur.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «Copyright © SEUR» |
+| `seur` | `seur.com` | <https://crt.sh/?id=28963574363> | 2027-01-01 | un certificado de los registros públicos (crt.sh, n.º 28963574363), emitido para «GEOPOST ESPAÑA SL», cubre seur.com; es un certificado de marca verificada, con el logotipo «SEUR» y la marca de la Unión Europea n.º 005511985 |
 | `mrw` | `mrw.es` | <https://www.mrw.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-22 | página de inicio servida por el dominio, título «Página de inicio - Logística global y envíos internacionales España»; declara «DHL» como nombre del sitio (`og:site_name`) |
 | `dhl` | `dhl.es` | <https://www.dhl.com/es-es/home.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a clientesparcel.dhl.es; además, www.dhl.es redirige a www.dhl.com/es-es/home.html |
-| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-22 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España») |
+| `dhl` | `dhlparcel.es` | <https://crt.sh/?id=29671424312> | 2027-01-01 | un certificado de los registros públicos (crt.sh, n.º 29671424312), emitido para «Deutsche Post AG», cubre dhlparcel.es y dhl.com |
 | `dhl` | `dhl.co.uk` | <https://www.dhl.com/gb-en/ecommerce/uk/international-parcel-delivery/international-shipping-faqs.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a parcel.dhl.co.uk |
 | `dhl` | `dhl.de` | <https://www.dhl.com/es-es/ecommerce/home.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a www.dhl.de |
 | `dhl` | `dhl.pl` | <https://www.dhl.com/pl-pl/ecommerce/dla-ciebie.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a narzedzia.dhl.pl |
@@ -170,7 +175,7 @@
 | `vinted` | `vinted.se` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.se como su edición de ese país (enlace alternativo por idioma) |
 | `vinted` | `vinted.si` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.si como su edición de ese país (enlace alternativo por idioma) |
 | `vinted` | `vinted.sk` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.sk como su edición de ese país (enlace alternativo por idioma) |
-| `bbva` | `bbva.es` | <https://www.bbva.es/personas.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bbva` | `bbva.es` | <https://www.bbva.com/en/contact/> | 2027-01-01 | la página del titular en www.bbva.com enlaza a www.bbva.es |
 | `bbva` | `bbva.com` | <https://www.bbva.com/en/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `bbva` | `bbva.com.ar` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.com.ar como el sitio de ese país |
 | `bbva` | `bbva.com.co` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.com.co como el sitio de ese país |
@@ -190,13 +195,13 @@
 | `caixabank` | `caixabankfactura.cat` | <https://www.caixabankfactura.cat/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» en el título |
 | `caixabank` | `caixabankfactura.net` | <https://www.caixabankfactura.net/> | 2026-12-24 | la zona la responden ns1 y ns2.lacaixa.com, los mismos que responden caixabank.com; sirve una página con «CaixaBank» en el título |
 | `sabadell` | `bancsabadell.com` | <https://www.bancsabadell.com/bsnacional/es/> | 2026-12-22 | página de inicio de la banca del titular |
-| `sabadell` | `bancosabadell.com` | <https://bancosabadell.com/> | 2026-12-22 | redirige a www.bancsabadell.com/bsnacional/es/ |
+| `sabadell` | `bancosabadell.com` | <https://crt.sh/?id=29186546849> | 2027-01-01 | un certificado de los registros públicos (crt.sh, n.º 29186546849), emitido para «BANCO DE SABADELL SA», cubre blog.bancosabadell.com y blog.bancsabadell.com |
 | `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `unicaja` | `unicaja.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | la página de inicio del titular en www.unicajabanco.es enlaza a store.unicaja.es; además, www.unicaja.es redirige a www.unicajabanco.es/es/particulares |
 | `unicaja` | `unicajabanco.com` | <https://www.unicajabanco.com/es> | 2026-12-22 | web corporativa, título «Unicaja - Web Corporativa» |
 | `kutxabank` | `kutxabank.es` | <https://crt.sh/?id=24593817924> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 24593817924), emitido para «KUTXABANK SOCIEDAD ANONIMA», cubre kutxabank.es y www.kutxabank.es |
 | `abanca` | `abanca.com` | <https://www.abanca.com/es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
-| `abanca` | `abanca.es` | <https://www.abanca.es/> | 2026-12-22 | redirige a www.abanca.com (a su página «pagina-no-disponible» desde la red de la consulta) |
+| `abanca` | `abanca.es` | <https://crt.sh/?q=abanca.es> | 2027-01-01 | un certificado de los registros públicos (crt.sh, n.º 24484930869, caducado el 2026-05-19), con chat.abanca.com como nombre principal, cubre abanca.es y www.abanca.es; además, www.abanca.es redirige a www.abanca.com |
 | `ibercaja` | `ibercaja.es` | <https://www.ibercaja.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `ibercaja` | `ibercaja.com` | <https://www.ibercaja.com/> | 2026-12-22 | web corporativa, título «Inicio - Web Corporativa \| Ibercaja Banco» |
 | `openbank` | `openbank.es` | <https://www.openbank.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -208,7 +213,7 @@
 | `cajamar` | `cajamar.es` | <https://www.cajamar.es/es/comun/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `cajamar` | `cajamar.com` | <https://crt.sh/?id=25596856277> | 2026-12-22 | un certificado de los registros públicos con nombre principal www.cajamar.es cubre cajamar.com (crt.sh, n.º 25596856277); además, cajamar.com redirige a www.cajamar.es/es/comun/ |
 | `bizum` | `bizum.com` | <https://bizum.com/es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
-| `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-22 | redirige a bizum.com/es/ |
+| `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-22 | redirige a bizum.com/es/; el 2027-01-01 se buscó otra prueba y no se encontró |
 | `redsys` | `redsys.es` | <https://redsys.es/aviso-legal> | 2026-12-24 | el aviso legal servido por el dominio nombra al titular, «REDSYS SERVICIOS DE PROCESAMIENTO, S.L.»; declara «Redsys» como nombre del sitio (`og:site_name`) |
 | `paypal` | `paypal.com` | <https://www.paypal.com/es/home> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `paypal` | `paypal.es` | <https://paypal.es/> | 2026-12-22 | la zona la responden, entre otros, ns1-pchnet y ns2-pchnet.paypal.com; además, redirige a www.paypal.com/es/home |
@@ -217,14 +222,14 @@
 | `apple` | `apple.com` | <https://www.apple.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `apple` | `icloud.com` | <https://www.icloud.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `apple` | `apple.es` | <https://www.apple.es/> | 2026-12-22 | la zona la responden a, b, c y d.ns.apple.com; además, redirige a www.apple.com/es/, título «Apple (España)» |
-| `microsoft` | `microsoft.com` | <https://www.microsoft.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `microsoft` | `live.com` | <https://outlook.live.com/mail/> | 2026-12-20 | live.com redirige a outlook.live.com, acceso a Outlook |
+| `microsoft` | `microsoft.com` | <https://crt.sh/?id=29841646390> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 29841646390), emitido para «Microsoft Corporation», cubre portal.microsoft.com y www.office.com |
+| `microsoft` | `live.com` | <https://crt.sh/?id=28777841057> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 28777841057), emitido para «Microsoft Corporation», cubre live.com y premium.outlook.com |
 | `microsoft` | `outlook.com` | <https://crt.sh/?id=27506432061> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 27506432061), emitido para «Microsoft Corporation», cubre outlook.com y *.live.com |
 | `microsoft` | `hotmail.com` | <https://crt.sh/?id=27506432061> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 27506432061), emitido para «Microsoft Corporation», cubre hotmail.com y *.live.com |
 | `microsoft` | `office.com` | <https://crt.sh/?id=29841646390> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 29841646390), emitido para «Microsoft Corporation», cubre www.office.com y admin.microsoft.com |
 | `microsoft` | `microsoft365.com` | <https://crt.sh/?id=29841646390> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 29841646390), emitido para «Microsoft Corporation», cubre microsoft365.com y admin.microsoft.com |
-| `microsoft` | `cloud.microsoft` | <https://m365.cloud.microsoft/> | 2026-12-20 | destino de office.com y microsoft365.com, inicio de sesión de Microsoft 365 |
-| `microsoft` | `microsoftonline.com` | <https://login.microsoftonline.com/> | 2026-12-20 | inicio de sesión de cuentas de Microsoft, con retorno a office.com |
+| `microsoft` | `cloud.microsoft` | <https://crt.sh/?id=29841646390> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 29841646390), emitido para «Microsoft Corporation», cubre admin.cloud.microsoft y www.office.com |
+| `microsoft` | `microsoftonline.com` | <https://crt.sh/?id=29841646390> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 29841646390), emitido para «Microsoft Corporation», cubre portal.microsoftonline.com y www.office.com |
 | `microsoft` | `office365.com` | <https://crt.sh/?id=27506432061> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 27506432061), emitido para «Microsoft Corporation», cubre office365.com y *.live.com |
 | `google` | `google.com` | <https://www.google.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `google` | `google.es` | <https://www.google.com/supported_domains> | 2026-12-22 | lista de dominios del titular servida por google.com; incluye «.google.es» |
@@ -294,7 +299,7 @@
 | `whatsapp` | `whatsapp.com` | <https://www.whatsapp.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título; «© WhatsApp LLC» |
 | `tiktok` | `tiktok.com` | <https://www.tiktok.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `x` | `x.com` | <https://x.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
-| `x` | `twitter.com` | <https://twitter.com/> | 2026-12-22 | redirige a x.com |
+| `x` | `twitter.com` | <https://x.com/> | 2026-12-22 | la cabecera de la página del titular en x.com declara direcciones bajo twitter.com y solo deja que la muestren x.com y twitter.com; además, twitter.com redirige a x.com |
 | `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `linkedin` | `linkedin.cn` | <https://www.linkedin.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.linkedin.com; además, un certificado de los registros públicos con nombre principal www.linkedin.com cubre linkedin.cn (crt.sh, n.º 28910652854), y los dos dominios tienen los mismos servidores de nombres |
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -312,7 +317,7 @@
 | `packlink` | `packlink.es` | <https://www.packlink.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Comparador de envío de paquetes por mensajería - Packlink» |
 | `caja-rural` | `grupocajarural.es` | <https://www.grupocajarural.es/> | 2026-12-22 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
 | `caja-rural` | `ruralvia.com` | <https://www.grupocajarural.es/> | 2026-12-22 | la página de inicio del titular en www.grupocajarural.es enlaza a bancadigital.ruralvia.com |
-| `caja-rural` | `cajarural.com` | <https://www.cajarural.com/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
+| `caja-rural` | `cajarural.com` | <https://www.grupocajarural.es/> | 2026-12-22 | la página del titular en www.grupocajarural.es enlaza a www.cajarural.com («RuralConfirming») |
 | `laboral-kutxa` | `laboralkutxa.com` | <https://www.laboralkutxa.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Laboral Kutxa» |
 | `banca-march` | `bancamarch.es` | <https://www.bancamarch.es/> | 2026-12-22 | redirige a www.bancamarch.es/es/, con la marca en el título («… - Banca March») |
 | `cetelem` | `cetelem.es` | <https://www.cetelem.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Préstamos, tarjetas y seguros con Banco Cetelem S.A.U» |
@@ -324,11 +329,11 @@
 | `deutsche-bank` | `deutsche-bank.es` | <https://www.deutsche-bank.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Servicios financieros para particulares y empresas – Deutsche Bank» |
 | `self-bank` | `selfbank.es` | <https://www.selfbank.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («Self Bank \| …») |
 | `agencia-tributaria` | `agenciatributaria.gob.es` | <https://www.agenciatributaria.gob.es/> | 2026-12-22 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
-| `agencia-tributaria` | `agenciatributaria.es` | <https://www.agenciatributaria.es/> | 2026-12-22 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
+| `agencia-tributaria` | `agenciatributaria.es` | <https://www.agenciatributaria.gob.es/> | 2026-12-22 | la página del titular en sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio», enlaza a www.agenciatributaria.es; además, www.agenciatributaria.es redirige a ella |
 | `seguridad-social` | `seg-social.gob.es` | <https://sede.seg-social.gob.es/> | 2026-12-22 | redirige a /wps/portal/sede/sede/Inicio, servido por sede.seg-social.gob.es, con «Sede electrónica de la Seguridad Social» en la página |
 | `seguridad-social` | `seg-social.es` | <https://sede.seg-social.gob.es/wps/portal/sede/sede/Inicio> | 2026-12-22 | la sede electrónica del titular (sede.seg-social.gob.es) enlaza a «https://www.seg-social.es/» como su portal; el inicio de www.seg-social.es pide una verificación anti-bots desde aquí |
 | `dgt` | `dgt.es` | <https://www.dgt.es/> | 2026-12-24 | redirige a www.dgt.es/inicio/, título «DGT - Inicio»; la página muestra «Descubre la APP de miDGT» |
-| `dgt` | `dgt.gob.es` | <https://sede.dgt.gob.es/> | 2026-12-20 | servido por sede.dgt.gob.es, título «Sede Electrónica DGT - Sede Electrónica de la DGT.» |
+| `dgt` | `dgt.gob.es` | <https://www.dgt.es/> | 2026-12-22 | la página del titular en www.dgt.es, título «DGT - Inicio», enlaza a sede.dgt.gob.es como «SEDE Electrónica» |
 | `sepe` | `sepe.es` | <https://www.sepe.es/> | 2026-12-22 | redirige a /HomeSepe, título «Servicio Publico de Empleo Estatal SEPE» |
 | `sepe` | `sepe.gob.es` | <https://sede.sepe.gob.es/> | 2026-12-22 | servido por sede.sepe.gob.es, con «Sede Electrónica del SEPE - Servicio Público de Empleo Estatal» en la página |
 | `incibe` | `incibe.es` | <https://www.incibe.es/ciudadania> | 2026-12-22 | página servida por el dominio, título «Ciudadanía \| INCIBE» |
@@ -369,7 +374,7 @@
 | `vodafone` | `vodafone.es` | <https://www.vodafone.es/> | 2026-12-22 | redirige a /c/particulares/es/, título «Vodafone España \| Fibra, 5G, telefonía móvil y TV» |
 | `vodafone` | `vodafone.com` | <https://www.vodafone.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Vodafone» |
 | `orange` | `orange.es` | <https://www.orange.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («Orange: …») |
-| `orange` | `orange.com` | <https://www.orange.com/> | 2026-12-20 | redirige a /en, título «Homepage \| Corporate Website of Orange» |
+| `orange` | `orange.com` | <https://newsroom.orange.com/?lang=fra> | 2027-01-01 | sala de prensa del grupo servida bajo el dominio, con la marca en el título («Newsroom Groupe Orange») |
 | `yoigo` | `yoigo.com` | <https://www.yoigo.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («Yoigo® …») |
 | `masmovil` | `masmovil.es` | <https://www.masmovil.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («MASMOVIL: …») |
 | `digi` | `digimobil.es` | <https://www.digimobil.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título («DIGI \| …») |
@@ -382,7 +387,7 @@
 | `renfe` | `renfe.com` | <https://www.renfe.com/es/es> | 2026-12-22 | página servida por el dominio, con la marca en el título («Renfe \| …»), «© Renfe - Todos los derechos reservados» |
 | `adif` | `adif.es` | <https://www.adif.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Administrador de Infraestructuras Ferroviarias - Adif» |
 | `ouigo` | `ouigo.com` | <https://www.ouigo.com/es> | 2026-12-22 | redirige a /es/, con la marca en el título («… \| Ouigo») |
-| `euskotren` | `euskotren.eus` | <https://www.euskotren.eus/> | 2026-12-22 | redirige a euskotren.euskadi.eus/hasiera/, título «Hasiera \| Euskotren» |
+| `euskotren` | `euskotren.eus` | <https://euskotren.euskadi.eus/> | 2026-12-22 | la página del titular en euskotren.euskadi.eus da direcciones de correo bajo euskotren.eus; además, www.euskotren.eus redirige a ella |
 | `euskotren` | `euskotren.euskadi.eus` | <https://euskotren.euskadi.eus/> | 2026-12-22 | redirige a /hasiera/, título «Hasiera \| Euskotren» |
 | `aena` | `aena.es` | <https://www.aena.es/> | 2026-12-22 | redirige a /es/pasajeros/pasajeros.html, título «Información para nuestros pasajeros \| Aena» |
 | `metro-de-madrid` | `metromadrid.es` | <https://www.metromadrid.es/> | 2026-12-22 | redirige a /es, título «Página principal \| Metro de Madrid» |
@@ -393,7 +398,7 @@
 | `metro-de-sevilla` | `metro-sevilla.es` | <https://www.metro-sevilla.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Metro de Sevilla» |
 | `metro-de-malaga` | `metromalaga.es` | <https://www.metromalaga.es/> | 2026-12-22 | redirige a metromalaga.es, título «Metro de Málaga - Metro de Málaga» |
 | `sermas` | `comunidad.madrid` | <https://www.comunidad.madrid/salud> | 2026-12-22 | página «Salud \| Comunidad de Madrid» servida por el dominio, con los servicios «ofrecidos por el Servicio Madrileño de Salud» |
-| `sas` | `juntadeandalucia.es` | <https://sspa.juntadeandalucia.es/> | 2026-12-20 | servido bajo juntadeandalucia.es, dominio de la Junta de Andalucía (en <https://www.juntadeandalucia.es/>, título «Junta de Andalucía - Portal oficial»); título «Página inicial \| Servicio Andaluz de Salud - Junta de Andalucia» |
+| `sas` | `juntadeandalucia.es` | <https://www.juntadeandalucia.es/> | 2026-12-22 | dominio de la Junta de Andalucía, título «Junta de Andalucía - Portal oficial»; la página enlaza a www.sspa.juntadeandalucia.es/servicioandaluzdesalud/, del Servicio Andaluz de Salud |
 | `catsalut` | `gencat.cat` | <https://catsalut.gencat.cat/> | 2026-12-22 | servido bajo gencat.cat, dominio de la Generalitat de Catalunya (en <https://gencat.cat/>, título «Inici. Generalitat de Catalunya»); redirige a /ca/inici/, título «Inici. CatSalut. Servei Català de la Salut» |
 | `gva-sanitat` | `gva.es` | <https://www.san.gva.es/> | 2026-12-22 | servido bajo gva.es, dominio de la Generalitat Valenciana (en <https://www.gva.es/>, redirige a /va/, título «Inici - Portal web de la Generalitat Valenciana - Generalitat Valenciana»); redirige a www.san.gva.es/va/web/sanidad, título «Inici - Sanitat - Conselleria de Sanitat» |
 | `sergas` | `sergas.es` | <https://www.sergas.gal/Aviso-legal> | 2026-12-22 | la página del titular en www.sergas.gal declara direcciones bajo sergas.es (xenomagalicia.sergas.es); además, www.sergas.es redirige a www.sergas.gal |
