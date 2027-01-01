@@ -93,7 +93,8 @@ data class HomeNotice(
 
 /**
  * Stateless home screen: header, shield and switch, lists, the app scanner's state and button, module grid, and the
- * glass bottom bar. The Apps tab is the app scanner ([AppsModuleCard]).
+ * glass bottom bar. The Apps tab is the app scanner ([AppsModuleCard]). That tab is [Discreet], and so is home while it
+ * says that there is something to review in the apps: a tool that reads the screen must not learn it there.
  */
 @Composable
 fun HomeScreen(
@@ -117,47 +118,51 @@ fun HomeScreen(
             onDismiss = { consent = false },
         )
     }
-    // The bar sits below the scrolling area, never on top of it: a node scrolled into view (a test's
-    // performScrollTo, TalkBack or the keyboard bringing it into view) is never hidden under the bar.
-    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        // Above what scrolls: always in sight, and the first that a screen reader finds.
-        if (tab == Tab.Apps) {
-            val leave = Modifier.align(Alignment.End).padding(horizontal = 8.dp)
-            LeaveButton(stringResource(R.string.action_leave_now), leave)
-        }
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Header { actions.onOpen(Route.Settings) }
-            when (tab) {
-                Tab.Home -> {
-                    HomeContent(state, consented, notice)
-                }
+    // One place for both tabs, so that what is kept stays so from one to the other. On home, by what there is to look
+    // at and not by the shield, which says other things for a moment.
+    Discreet(on = tab == Tab.Apps || (tab == Tab.Home && state.apps.reviewNeeded)) {
+        // The bar sits below the scrolling area, never on top of it: a node scrolled into view (a test's
+        // performScrollTo, TalkBack or the keyboard bringing it into view) is never hidden under the bar.
+        Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            // Above what scrolls: always in sight, and the first that a screen reader finds.
+            if (tab == Tab.Apps) {
+                val leave = Modifier.align(Alignment.End).padding(horizontal = 8.dp)
+                LeaveButton(stringResource(R.string.action_leave_now), leave)
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Header { actions.onOpen(Route.Settings) }
+                when (tab) {
+                    Tab.Home -> {
+                        HomeContent(state, consented, notice)
+                    }
 
-                Tab.Network -> {
-                    LinkCard(stringResource(R.string.open_log)) { actions.onOpen(Route.Log) }
-                    LinkCard(stringResource(R.string.open_allow_list)) { actions.onOpen(Route.AllowList) }
-                }
+                    Tab.Network -> {
+                        LinkCard(stringResource(R.string.open_log)) { actions.onOpen(Route.Log) }
+                        LinkCard(stringResource(R.string.open_allow_list)) { actions.onOpen(Route.AllowList) }
+                    }
 
-                Tab.Apps -> {
-                    Discreet { AppsTab(state, actions) }
-                }
+                    Tab.Apps -> {
+                        AppsTab(state, actions)
+                    }
 
-                Tab.Files -> {
-                    FilesModuleCard(filesTab(state), consented.files)
-                }
+                    Tab.Files -> {
+                        FilesModuleCard(filesTab(state), consented.files)
+                    }
 
-                Tab.Advanced -> {
-                    LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
+                    Tab.Advanced -> {
+                        LinkCard(stringResource(R.string.open_settings)) { actions.onOpen(Route.Settings) }
+                    }
                 }
             }
+            BottomBar(tab, { selected = it.ordinal })
         }
-        BottomBar(tab, { selected = it.ordinal })
     }
 }
 

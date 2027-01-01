@@ -1461,7 +1461,8 @@ jobs:
             app_listed_by_its_certificate_gives_one_neutral_alert app_listed_by_its_file_gives_one_neutral_alert \
             autofill_step_opens_the_settings_which_stay_and_says_what_changed \
             screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay \
-            leaving_the_assistant_leaves_nothing_in_the_recents recents_image_of_the_assistant_shows_nothing_of_it
+            leaving_the_assistant_leaves_nothing_in_the_recents recents_image_of_the_assistant_shows_nothing_of_it \
+            home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents
           # Which screen of the settings each button opened and whether it names the test's app, on every version,
           # whatever they are: names of components and a yes or no, never the texts of the screen.
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"

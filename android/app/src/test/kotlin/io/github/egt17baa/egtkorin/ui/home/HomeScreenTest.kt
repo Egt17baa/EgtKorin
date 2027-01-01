@@ -3,9 +3,12 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import android.content.Context
+import android.widget.FrameLayout
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -1004,6 +1007,73 @@ class HomeScreenTest {
             val found = rule.onAllNodesWithText("Ver las apps").fetchSemanticsNodes().size
             assertEquals("${home.shield}", buttons, found)
         }
+    }
+
+    /** The view of the screens, and every time that what is on it was kept for accessibility tools or given to all. */
+    private class WatchedView(
+        context: Context,
+    ) : FrameLayout(context) {
+        val told = mutableListOf<Boolean>()
+
+        override fun setAccessibilityDataSensitive(sensitive: Int) {
+            told += sensitive == ACCESSIBILITY_DATA_SENSITIVE_YES
+            super.setAccessibilityDataSensitive(sensitive)
+        }
+    }
+
+    /** A tool that is not for accessibility would read on home that something was found, whatever the shield says. */
+    @Test
+    fun home_is_kept_while_there_is_something_to_review() {
+        fun shields(apps: AppsModuleState) =
+            besideAnother(apps).values +
+                listOf(
+                    state(apps = apps),
+                    state(apps = apps).copy(checking = true),
+                    state(apps = apps).copy(filterFailed = true),
+                    state(apps = apps).copy(files = FILES_PROTECTING.copy(threats = 1)),
+                    state(apps = apps.copy(knownMalware = 1)),
+                )
+        val none = shields(PROTECTING) + shields(PROTECTING.copy(enabled = false, toReview = true))
+        val some = shields(PROTECTING.copy(toReview = true))
+        val kinds =
+            Shield::class.java.declaredClasses
+                .filter(Shield::class.java::isAssignableFrom)
+                .toSet()
+        assertEquals("every shield", kinds - Shield.Protected::class.java, some.map { it.shield.javaClass }.toSet())
+
+        val view = WatchedView(context)
+        var shown by mutableStateOf(none.first())
+        rule.setContent {
+            CompositionLocalProvider(LocalView provides view) { AuroraTheme { HomeScreen(shown) } }
+        }
+        for ((home, review) in none.map { it to false } + some.map { it to true }) {
+            for (tab in listOf("Inicio", "Red", "Apps", "Archivos", "Avanzado")) {
+                shown = home
+                rule.onNodeWithText(tab).performClick()
+                rule.waitForIdle()
+                val kept = tab == "Apps" || (tab == "Inicio" && review)
+                assertEquals("$tab, ${home.shield}, $review", kept, view.isAccessibilityDataSensitive)
+            }
+        }
+        // From one that is kept to the other, and back: not uncovered in between.
+        shown = some.first()
+        rule.onNodeWithText("Inicio").performClick()
+        rule.waitForIdle()
+        view.told.clear()
+        for (tab in listOf("Apps", "Inicio")) {
+            rule.onNodeWithText(tab).performClick()
+            rule.waitForIdle()
+        }
+        assertEquals(emptyList<Boolean>(), view.told)
+        // Nor while the shield says something else for a moment.
+        for (home in some) {
+            shown = home
+            rule.waitForIdle()
+        }
+        assertEquals(emptyList<Boolean>(), view.told)
+        shown = none.first()
+        rule.waitForIdle()
+        assertEquals(listOf(false), view.told)
     }
 
     /** The mark starts in the list of apps: on home it would tell what it is about. */

@@ -44,18 +44,27 @@ import java.util.WeakHashMap
  * As with the checker, leaving does not give the image back: Android could take it with the last frame of [content]
  * still on the screen. `RecentsImage`, over all the screens, gives it back at the next start; this one is inside it, so
  * at that same start it has the last word if it is still shown.
+ *
+ * [on]: a screen that needs it only at times always calls this, never one of two ways to [content]: that would make
+ * [content] again, and a screen reader and the dialogs would lose their place. Switched on over an open screen it takes
+ * the image for the recents away at once; switched off, the image comes back as on leaving.
  */
 @Composable
-fun Discreet(content: @Composable () -> Unit) {
+fun Discreet(
+    on: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val activity = LocalActivity.current
     val view = LocalView.current
-    // An observer added to a started screen is told of the start at once: this is also the first time.
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { activity?.keepOutOfRecentsThumbnail() }
-    DisposableEffect(view) {
-        ForToolsOnly.hold(view)
-        onDispose { ForToolsOnly.release(view) }
+    if (on) {
+        // An observer added to a started screen is told of the start at once: this is also the first time.
+        LifecycleEventEffect(Lifecycle.Event.ON_START) { activity?.keepOutOfRecentsThumbnail() }
+        DisposableEffect(view) {
+            ForToolsOnly.hold(view)
+            onDispose { ForToolsOnly.release(view) }
+        }
     }
-    CompositionLocalProvider(LocalDiscreet provides true, content)
+    CompositionLocalProvider(LocalDiscreet provides (on || LocalDiscreet.current), content)
 }
 
 /** Whether a [Discreet] is above, in this window or in the one that opened it. */
@@ -63,9 +72,7 @@ private val LocalDiscreet = compositionLocalOf { false }
 
 /** [content] of a dialog that any screen may open: [Discreet] when the screen that opens it is. */
 @Composable
-fun DiscreetAsBelow(content: @Composable () -> Unit) {
-    if (LocalDiscreet.current) Discreet(content) else content()
-}
+fun DiscreetAsBelow(content: @Composable () -> Unit) = Discreet(LocalDiscreet.current, content)
 
 /** A whole screen that is [Discreet] and [Leavable] with the words of the app. */
 @Composable

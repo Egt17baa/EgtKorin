@@ -11,7 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewRootForTest
@@ -184,6 +186,51 @@ class DiscreetTest {
         change { second = false }
         assertFalse(sensitive("plain"))
         assertFalse(sendsMarked("plain"))
+    }
+
+    /** A screen that is kept only at times is the same one throughout: nothing in it or in its dialog starts again. */
+    @Test
+    fun switching_it_keeps_what_is_inside() {
+        var on by mutableStateOf(false)
+        var made by mutableIntStateOf(0)
+        controller.setup()
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        rule.runOnUiThread {
+            activity.setContent {
+                AuroraTheme {
+                    RecentsImage(checker = false)
+                    Discreet(on) {
+                        Named("screen ${remember { ++made }}")
+                        Dialog({}) { DiscreetAsBelow { Named("dialog ${remember { ++made }}") } }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val names = views.keys.toList()
+        assertEquals("$names", 2, names.size)
+
+        fun assertKept(kept: Boolean) {
+            assertEquals("the same, not made again", names, views.keys.toList())
+            for (name in names) {
+                rule.onNodeWithText(name).assertExists()
+                assertEquals(name, kept, sensitive(name))
+                assertEquals(name, kept, sendsMarked(name))
+            }
+        }
+        assertKept(false)
+        assertEquals(true, activity.recentsImage)
+        change { on = true }
+        assertKept(true)
+        assertEquals("with the screen already open", false, activity.recentsImage)
+        change { on = false }
+        assertKept(false)
+        assertEquals("its last frame may still be on the screen", false, activity.recentsImage)
+        leaveAndComeBack()
+        assertEquals(true, activity.recentsImage)
+        change { on = true }
+        leaveAndComeBack()
+        assertEquals("on at the start", false, activity.recentsImage)
     }
 
     /** A button that asks first is on many screens: its question is as discreet as each. */

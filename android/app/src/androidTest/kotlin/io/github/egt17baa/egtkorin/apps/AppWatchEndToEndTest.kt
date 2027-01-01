@@ -45,6 +45,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -447,6 +448,49 @@ class AppWatchEndToEndTest {
         val look = RecentsThumbnail.take(task, RecentsThumbnail.frame(screens.ui))
         RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, mapOf("assistant" to look)))
         passed("$look${screens.ui.note()}")
+    }
+
+    // ---- home ----
+
+    /**
+     * Home with something to review: the first app has no icon, came from no store and has its accessibility service
+     * on. The tool of this test, which is one for accessibility, reads the sentence and its button takes it to the
+     * apps; the image that Android keeps for the recents shows nothing of it, and the other app's, its own.
+     */
+    @Test
+    fun home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents() {
+        val screens = assistantUi()
+        val ui = screens.ui
+        val control = ui.flow("the other app") { ForeignApp.controlLook(ui, "home") }
+        val before = runBlocking { graph.settings.settings.first() }
+        toRelease += {
+            runBlocking {
+                graph.settings.update { it.copy(appScanEnabled = before.appScanEnabled) }
+                graph.db.appScans().delete(listOf(WATCH))
+            }
+        }
+        choices.switchOnAccessibility(component(WATCH, "WatchAccessibilityService"))
+        E2e.waitUntil("the service read as on", DeviceChoices.STEP_MS) { watch().accessibilityEnabled == true }
+        runBlocking {
+            graph.settings.update { it.copy(appScanEnabled = true) }
+            graph.appScanner.scanPackages(listOf(WATCH), force = true)
+        }
+        val row = checkNotNull(runBlocking { graph.db.appScans().get(WATCH) }) { "no row for $WATCH" }
+        assertEquals("its level: ${row.reasons}", WatchLevel.HIDDEN_ACCESS, row.watchLevel)
+        val sentence = ui.string(R.string.shield_review)
+        ui.flow("home and the way to the apps") {
+            screens.openApp()
+            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
+            ui.click(R.string.apps_shield_open_list)
+            ui.find("the app in the list") { it.text == WATCH_LABEL }
+        }
+        ui.flow("home open") {
+            screens.openApp()
+            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
+        }
+        val look = RecentsThumbnail.take(RecentsThumbnail.taskOf("MainActivity"), RecentsThumbnail.frame(ui))
+        RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, mapOf("home" to look)))
+        passed("read, led to the apps, $look${ui.note()}")
     }
 
     // ---- the phone ----

@@ -1217,8 +1217,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     parte dice, con sí o no, si la pantalla nombra la app de prueba.
   - `leaving_the_assistant_leaves_nothing_in_the_recents` («Salir ya») y
     `recents_image_of_the_assistant_shows_nothing_of_it`.
+  - `home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents`: con algo que revisar, la
+    herramienta de accesibilidad de la prueba lee la frase de Inicio y «Ver las apps» lleva a la lista; la imagen de
+    recientes no enseña nada de Inicio.
 
-  Todas corren en todas las versiones y el script exige la línea de las once. El asistente se pone directamente sobre
+  Todas corren en todas las versiones y el script exige la línea de las doce. El asistente se pone directamente sobre
   `MainActivity`, con las mismas piezas, porque ninguna pantalla lleva aún a él.
 - **`ReportEndToEndTest`** (`report/`). «Guardar un informe» como lo hace una persona: de la ficha de la app de prueba
   (`e2e-watch.apk`) al selector de Android y a un archivo en Descargas. Corre con esas dos apps instaladas, en todas las
@@ -1593,6 +1596,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Recientes con las pantallas de apps**: desde la pestaña Apps, la lista, la ficha, el informe, el asistente y los
   contactos, con y sin un diálogo encima, ir a recientes → la tarjeta de EgtKorin no enseña lo que había. Volver a Inicio, salir y entrar →
   la tarjeta vuelve a tener imagen.
+- **Inicio con algo que revisar**: con TalkBack leyendo Inicio, hacer que aparezca la frase → TalkBack sigue leyendo Inicio
+  sin perder el sitio, y lee la frase y «Ver las apps». En recientes, la tarjeta no enseña Inicio. Si TalkBack no lo lee,
+  esta protección de Inicio no puede quedarse.
 - **«Salir ya»** en cada una de esas pantallas y en el aviso de seguridad, con el filtro encendido → la app se cierra y no
   queda en recientes, la VPN y su notificación siguen, y al abrirla otra vez sale Inicio.
 - **TalkBack en esas pantallas** → lee «Salir ya» lo primero, lee todos los textos y diálogos, y anuncia el resultado de
@@ -2308,10 +2314,13 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
       EgtKorin no hace otra copia. El aviso lleva su «Salir ya», separado de sus dos botones. El selector y el menú de
       compartir son de Android: no son discretos ni lo llevan.
   - **Pantallas discretas y «Salir ya»** (`Discreet`, `Leavable`, `DiscreetScreen`): la lista de apps, la ficha, el
-    informe, el asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps y, siempre, esté o no en una
-    lista, la ficha de un archivo y el resultado de los elegidos o compartidos no dejan imagen en las apps recientes y
-    piden a Android que reserve su contenido a las herramientas de accesibilidad. El de los compartidos no lleva
-    «Salir ya»: su pantalla vive en la tarea de la app que comparte. Cada diálogo es otra ventana y lleva el suyo: el
+    informe, el asistente, los contactos, «Lo que se sigue viendo», la pestaña Apps, Inicio mientras haya algo que
+    revisar en las apps (`AppsModuleState.reviewNeeded`) y, siempre, esté o no en una lista, la ficha de un archivo y el
+    resultado de los elegidos o compartidos no dejan imagen en las apps recientes y piden a Android que reserve su
+    contenido a las herramientas de accesibilidad. El de los compartidos no lleva
+    «Salir ya»: su pantalla vive en la tarea de la app que comparte. Inicio tampoco lo lleva. Como es una sola
+    protección que se pone y se quita (`Discreet(on)`), la pantalla no se rehace al cambiar. Límite: mientras dura, una
+    ayuda que no se declara herramienta de accesibilidad no lee Inicio. Cada diálogo es otra ventana y lleva el suyo: el
     aviso de seguridad, la confirmación de `ConfirmedButton` cuando la pantalla que la abre es discreta
     (`DiscreetAsBelow`) y el mensaje de una pantalla de Android que no se abrió. La imagen no vuelve al salir de la
     pantalla, sino en el siguiente arranque con otra (`RecentsImage`), igual que en el comprobador. Se pueden hacer
