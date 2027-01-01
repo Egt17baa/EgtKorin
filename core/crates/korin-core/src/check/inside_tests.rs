@@ -758,8 +758,7 @@ fn links_with(value: &str, places: &[&str]) -> Vec<String> {
     links.collect()
 }
 
-/// A `+` at the end of an address with a user is a blank, and a browser drops it: the host before it is the one that
-/// opens.
+/// A `+` at the end of an address is a blank, and a browser drops it: the host before it is the one that opens.
 #[test]
 fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
     let lists = lists(&["phish.test"], MatchKind::Suffix);
@@ -831,9 +830,26 @@ fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
             }
         }
     }
+    // Two names with no blank between them are one for a browser.
+    for (value, host) in [
+        ("x.c.test%0Awww.d.test+", "x.c.testwww.d.test"),
+        (
+            "x.c.test%F0%9F%91%9Fwww.d.test+",
+            "x.c.xn--testwww-zy94f.d.test",
+        ),
+    ] {
+        for link in links_with(value, &["r?u=", "#u="]) {
+            for report in report_of(&link) {
+                let mut items = report.items.iter();
+                let has_card = items.any(|item| item.host.as_deref() == Some(host));
+                assert!(has_card && !report.complete(), "{link:?}: {report:#?}");
+            }
+        }
+    }
     // A name with a `+` in it is a doubt, and has no card.
     for (value, of_text) in [
         ("b.test+@c%2Bx.{}+", Some("https://b.test")),
+        ("x.c.test%0Ay%2Bz.{}+", Some("https://x.c.test")),
         // Its `@` is there one time later.
         ("b.test%2540c%2Bx.{}+", None),
     ] {
@@ -852,7 +868,7 @@ fn a_blank_at_the_end_of_an_address_is_no_part_of_its_host() {
     }
 }
 
-/// With a blank at its end a value with a user says the same as without it.
+/// With a blank at its end a value says the same as without it, if its host has no other one.
 #[test]
 fn a_blank_at_the_end_of_an_address_changes_nothing() {
     let lists = lists(&["phish.test"], MatchKind::Suffix);
@@ -869,6 +885,7 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
     };
     let users = ["b.test+@", "b.test%20ana%40", "b.test%2B@", "b.test,ana@"];
     let others = ["b.test%2540", "b.test%2F@", "1.2.3.5+@", "b.test%0A@"];
+    let glued = ["", "b.test%0A", "b.test%F0%9F%91%9F", "b.test,"];
     let hosts = [
         "c.test",
         "c.test.",
@@ -880,8 +897,12 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
         "tienda",
         "c.nuevo",
     ];
-    let before = users.iter().chain(&others);
-    for value in before.flat_map(|before| hosts.map(|host| format!("{before}{host}"))) {
+    // What is left is no site for these two, and with no `@` the blank stays: `a_blank_after_what_is_no_site_stays`.
+    let is_no_site = |host: &str| matches!(host, "tienda" | "c.nuevo");
+    let before = users.iter().chain(&others).chain(&glued);
+    let values = before.flat_map(|before| hosts.map(|host| (before, host)));
+    let values = values.filter(|(before, host)| !(glued.contains(before) && is_no_site(host)));
+    for value in values.map(|(before, host)| format!("{before}{host}")) {
         // An escape at the end is read one time more, as the one of a space.
         for (end, same) in [("+", ""), ("+++", ""), ("%20+", "%20"), ("%2B", "%20")] {
             let places = ["r?u=", "#u=", ""];
@@ -897,10 +918,81 @@ fn a_blank_at_the_end_of_an_address_changes_nothing() {
     }
 }
 
-/// These are the words of a text, and a `+` at their end gives no doubt. The last three are two names with no blank
-/// between them, which a browser reads as one: with no `@` before it, that `+` hides it.
+/// With no `@`, a blank stays at the end if what is before it is no site: a name with no dot, or under a suffix that the
+/// list has not. Nobody opens one there.
 #[test]
-fn a_blank_at_the_end_of_a_text_with_no_user_is_no_doubt() {
+fn a_blank_after_what_is_no_site_stays() {
+    let lists = lists(&["phish.test"], MatchKind::Suffix);
+    let reports = |value: &str| {
+        let links =
+            ["r?u=", "#u=", ""].map(|at| format!("https://a.test/{at}https%3A%2F%2F{value}"));
+        links.map(|link| [pasted(&lists, &link), qr(&lists, &link)])
+    };
+    // The name under a suffix that the list has not is told, and the report is not complete.
+    for (value, names) in [
+        (
+            "corto.testf.g.c.test%25C2%25A1%2B",
+            [
+                "https://corto.testf.g.c.xn--test-3ea",
+                "https://corto.testf.g.c.test",
+            ],
+        ),
+        (
+            "S.L.%25C2%25A1%0D%0A%0A",
+            ["https://s.l.xn--7a", "https://s.l"],
+        ),
+        (
+            "www.b.test%25F0%259F%2591%259F%20%23S.L.%252F",
+            ["https://www.b.xn--test-el63c", "https://www.b.test"],
+        ),
+    ] {
+        for report in reports(value).iter().flatten() {
+            let expected = names.map(|name| (name, Level::NoMatch, vec![]));
+            assert_eq!(cards(report), expected, "{value:?}");
+            assert!(!report.complete(), "{value:?}: {report:#?}");
+        }
+    }
+    // A name with no dot has no card, with an `@` in another reading and with none.
+    let of_user = ("https://x.c.test", Level::Caution, vec!["userinfo"]);
+    let of_b = ("https://b.test", Level::NoMatch, vec![]);
+    let of_new = ("https://c.nuevo", Level::NoMatch, vec![]);
+    for (value, expected) in [
+        ("tienda%2B%252F%2B@x.c.test", Some(of_user)),
+        ("tienda%3A8443%20%20%2F%2F%26%40c.test", None),
+        ("tienda+", None),
+        ("tienda%3A8443+", None),
+        ("c.nuevo+", Some(of_new)),
+        ("b.test%0Atienda+", Some(of_b.clone())),
+        ("b.test%0Ac.nuevo+", Some(of_b)),
+    ] {
+        for report in reports(value).iter().flatten() {
+            assert_eq!(cards(report), Vec::from_iter(expected.clone()), "{value:?}");
+            assert!(report.complete(), "{value:?}: {report:#?}");
+        }
+    }
+}
+
+/// Reading an address also without the blanks at its end takes nothing away: a listed name under a suffix that the list
+/// has not keeps its card.
+#[test]
+fn a_blank_at_the_end_hides_no_listed_name() {
+    let lists = lists(&["phish.nuevo"], MatchKind::Suffix);
+    for value in ["phish.nuevo%0Ac.test+", "x.phish.nuevo%F0%9F%91%9Fc.test+"] {
+        for link in links_with(value, &["r?u=", "#u=", ""]) {
+            for report in [pasted(&lists, &link), qr(&lists, &link)] {
+                let of_list = |card: &(&str, Level, Vec<&str>)| card.2.contains(&"list_phishing");
+                assert!(cards(&report).iter().any(of_list), "{link:?}: {report:#?}");
+                assert_eq!(report.level, Level::Danger, "{link:?}");
+                assert!(!report.complete(), "{link:?}");
+            }
+        }
+    }
+}
+
+/// A host with a blank in it is opened by nobody: these are the words of a text, and a `+` at their end gives no
+/// doubt.
+#[test]
+fn a_blank_in_the_middle_of_a_host_is_of_the_text() {
     let clean = lists(&[], MatchKind::Exact);
     for value in [
         "b.test+",
@@ -912,9 +1004,6 @@ fn a_blank_at_the_end_of_a_text_with_no_user_is_no_doubt() {
         "b.test+Tel.+600.111.222+",
         "b.test+desde+12.50+",
         "b.test+hasta+el+12.09.2026+",
-        "b.test%0Awww.d.test+",
-        "b.test%F0%9F%91%9Fwww.d.test+",
-        "b.test%0Ay%2Bz.d.test+",
     ] {
         for link in links_with(value, &["r?u=", "#u=", ""]) {
             for report in [pasted(&clean, &link), qr(&clean, &link)] {

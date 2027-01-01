@@ -843,14 +843,6 @@ fn is_a_break(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r')
 }
 
-/// `value` has a `+` at the end of its host and no user.
-fn is_known_limit(value: &str) -> bool {
-    let signs = (0..3).fold(value.to_string(), |text, _| read_once(&text));
-    let authority = authority_of(&signs).unwrap_or_default();
-    let authority = authority.trim_end_matches(' ');
-    authority.ends_with('+') && !authority.contains('@')
-}
-
 /// A complete report about `link` does not say the host that opens for `value`, the one that `link` has inside. Only
 /// a host that somebody can have is asked: an IP address, or a name under a suffix of the list; also one that the
 /// check cannot read, if it only has a sign below that name.
@@ -863,9 +855,6 @@ fn hidden_host(link: &str, value: &str, report: &CheckReport) -> Option<String> 
         let has_suffix = host.ascii.trim_end_matches('.').ends_with(".test");
         (host.kind != HostKind::Domain || has_suffix).then_some(host.ascii)
     };
-    if is_known_limit(value) {
-        return None;
-    }
     let is_said = |host: &String| {
         let mut items = report.items.iter();
         items.any(|item| item.text != link && item.host.as_ref() == Some(host))

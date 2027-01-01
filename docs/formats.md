@@ -1394,7 +1394,9 @@ Siempre estas claves, en este orden, y ninguna más:
     tarjeta y es una duda. Si es el mismo, vale lo que dice el texto (`https://b.test o hola@b.test` no lleva
     `userinfo`). Sin la lista de sufijos cuenta cualquier nombre con un punto. Si la dirección lleva una `@`, los blancos
     de su final, el `+` entre ellos, no son del host, y se lee como sin ellos, también en un fragmento:
-    `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`.
+    `https://b.test+@c.test+` es la misma duda que `https://b.test+@c.test`. Sin ninguna `@`, la dirección se lee
+    con ellos y también sin ellos, si no queda otro blanco dentro del host (los saltos y los tabuladores no cuentan) y lo
+    que queda es un sitio o no se puede leer: una lectura añade tarjetas o dudas, y no quita ninguna.
   - **Un correo en el texto que sigue** (`https://b.test Pedidos: ana@c.test`, corriente en un botón de compartir) no es
     un usuario ni una duda. Los dos sitios tienen su
     tarjeta, y la de `c.test` no lleva `userinfo`; sus demás señales (listas, acortador, alojamiento, marca) se quedan.

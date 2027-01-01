@@ -30,6 +30,7 @@
 //!   break has no clean card if the next line starts with a dot or a hyphen (`…b.example⏎.a.example`), or if its
 //!   host is no whole name (`…b.exam⏎ple`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::clock::Clock;
@@ -398,15 +399,20 @@ fn is_around(text: &str, read: impl Fn(&str) -> String, reader: &Reader) -> bool
     words.is_some_and(|(_, words)| words.contains(char::is_alphanumeric))
 }
 
+/// `text`, with a blank for each `+` if it is in a query.
+fn in_blanks(text: &str, in_query: bool) -> Cow<'_, str> {
+    if in_query {
+        text.replace('+', " ").into()
+    } else {
+        text.into()
+    }
+}
+
 /// `text` with its escapes read `times` times. In a query each `+` that is there before one of them is a blank.
 fn read_with_blanks(text: &str, times: usize, in_query: bool) -> String {
     let read = |text: &String| {
-        let blanks = if in_query {
-            text.replace('+', " ")
-        } else {
-            text.clone()
-        };
-        text.contains('%').then(|| decoded_host(&blanks))
+        let is_escaped = text.contains('%');
+        is_escaped.then(|| decoded_host(&in_blanks(text, in_query)))
     };
     let all = std::iter::successors(Some(text.to_string()), read);
     all.take(times + 1).last().unwrap_or_default()
@@ -415,11 +421,6 @@ fn read_with_blanks(text: &str, times: usize, in_query: bool) -> String {
 /// The sites that `value` says, each time it is read.
 fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) -> Sites {
     let mut sites = Sites::default();
-    let raw = if in_query {
-        value.replace('+', " ")
-    } else {
-        value.to_string()
-    };
     for (times, text) in readings(value).enumerate() {
         let Some((scheme, authority)) = address_of(&text, base) else {
             continue;
@@ -428,8 +429,19 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
         let is_long = reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES;
         let short = is_long.then(|| without_dropped(authority));
         let authority = short.as_deref().unwrap_or(authority);
+        // `authority` with its blanks, so of the same length.
+        let with_blanks = |in_query: bool| {
+            let text = read_with_blanks(&in_blanks(value, in_query), times, in_query);
+            let address = address_of(text.trim_start_matches(is_blank), base);
+            let blanks = address.map_or("", |(_, authority)| authority);
+            if is_long {
+                without_dropped(blanks)
+            } else {
+                blanks.to_string()
+            }
+        };
         // The blanks at its end are no part of the host, and a `+` may be one also in a fragment, if a page reads it as
-        // a query: `https://b.example @c.example+`. With no `@` it stays: what is before is the text of who shares.
+        // a query: `https://b.example @c.example+`. With no `@` it is read with them, and below also without them.
         let authority = if authority.contains('@') {
             authority.trim_end_matches(is_blank)
         } else {
@@ -445,23 +457,19 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
         let user = read.rsplit_once('@').map_or("", |(user, _)| user);
         let is_text = is_escaped
             && (user.contains(char::is_whitespace) || !read.contains(['/', '\\', '?', '#']));
-        // `authority` with its blanks, so of the same length.
-        let blanks = authority.contains('@').then(|| {
-            let text = read_with_blanks(&raw, times, in_query);
-            let address = address_of(text.trim_start_matches(is_blank), base);
-            let blanks = address.map_or("", |(_, authority)| authority);
-            if is_long {
-                without_dropped(blanks)
-            } else {
-                blanks.to_string()
-            }
-        });
+        let blanks = authority.contains('@').then(|| with_blanks(in_query));
         let read_user = |user: &str| {
             let user = blanks.as_deref().and_then(|text| text.get(..user.len()));
             read_with_blanks(user.unwrap_or_default(), MAX_READ - times, in_query)
         };
         let is_around = |text: &str| is_around(text, read_user, reader);
         sites.read(scheme, authority, is_text, is_around, reader);
+        if !authority.contains('@')
+            && authority.ends_with(is_blank)
+            && let Some(short) = without_end_blanks(scheme, authority, &with_blanks(true), reader)
+        {
+            sites.read(scheme, short, is_text, |_| false, reader);
+        }
     }
     sites.settle();
     sites
@@ -656,6 +664,23 @@ fn is_blank(c: char) -> bool {
 /// What a browser drops from an address.
 fn is_break(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r')
+}
+
+/// `authority`, which has no user, without the blanks at its end, if a site may open there. With another blank in the
+/// host nobody opens it: it is all the text of who shares. Nor if it can be read and is no site: `https://tienda+`.
+/// `blanks` is `authority` with a blank for each `+` that may be one, and not for a `%2B` that has been read.
+fn without_end_blanks<'a>(
+    scheme: &str,
+    authority: &'a str,
+    blanks: &str,
+    reader: &Reader,
+) -> Option<&'a str> {
+    let short = authority.trim_end_matches(is_blank);
+    let host = blanks.get(..short.len()).unwrap_or_default();
+    let is_of_the_text = host.contains(|c| c <= ' ' && !is_break(c));
+    let url = || parse_url(&format!("{scheme}://{short}"), &reader.limits);
+    let may_open = || url().map_or(true, |url| is_site(&url, reader.psl));
+    (!is_of_the_text && may_open()).then_some(short)
 }
 
 /// `value` without the blanks before it, however many, escaped up to [`MAX_READ`] times.
