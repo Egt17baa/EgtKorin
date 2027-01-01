@@ -128,6 +128,31 @@ public final class JvmHarness {
         }
     }
 
+    public static String hashLargeFd(long scan, int fd, long budgetMs) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeHashLargeFd(scan, fd, budgetMs);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String analyzeFilePage(long scan, int fd, String cursor, long pageMs, long budgetMs) {
+        try {
+            byte[] reply = KorinNative.INSTANCE.nativeAnalyzeFilePage(scan, fd, cursor, pageMs, budgetMs);
+            return "OK " + new String(reply, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String parsePage(byte[] reply, String cursor) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeParsePage(reply, cursor);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
     public static String nameFindings(String name) {
         try {
             return "OK " + KorinNative.INSTANCE.nativeNameFindings(name);

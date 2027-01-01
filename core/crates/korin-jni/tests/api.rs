@@ -2166,6 +2166,11 @@ fn every_api_error_has_its_kind() {
             Content,
             "inconsistent reply",
         ),
+        (
+            e(korin_jni::api::parse_page_reply(b"{}", "x")),
+            Content,
+            "invalid cursor",
+        ),
         // One file.
         (e(hash_fd(scan, one_fd[0], 0)), Limit, "budget out of range"),
         (
@@ -2374,6 +2379,59 @@ fn hash_fd_over_4gib_is_too_large_without_hash() {
         started.elapsed() < std::time::Duration::from_secs(5),
         "nothing read"
     );
+    scan_close(id).expect("close");
+}
+
+/// The hash of a large file has no limit of size: a pipe stands for it.
+#[test]
+fn a_large_hash_has_only_a_limit_of_time() {
+    use korin_jni::api::hash_large_fd;
+    let _g = scan_lock();
+    let dir = TempDir::new("fd-large");
+    let big = dir.0.join("big.bin");
+    let file = std::fs::File::create(&big).expect("create");
+    file.set_len((4u64 << 30) + 1).expect("sparse");
+    let file = std::fs::File::open(&big).expect("open");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let json = hash_large_fd(id, file.as_fd(), 50).expect("hash");
+    assert_eq!(
+        json,
+        r#"{"hashes":false,"sha256":null,"size":0,"known":false,"issue":"time_limit"}"#
+    );
+    let (_dir, path, _) = tracker_apk("fd-large-small");
+    let small = std::fs::File::open(&path).expect("open");
+    assert_eq!(
+        hash_large_fd(id, small.as_fd(), HASH_BUDGET_MS),
+        hash_fd(id, small.as_fd(), HASH_BUDGET_MS)
+    );
+    let bad = hash_large_fd(id, small.as_fd(), 600_001).unwrap_err();
+    assert_eq!(bad, "budget out of range");
+    scan_close(id).expect("close");
+}
+
+/// A page of something that cannot be read is the last one, and says so.
+#[test]
+fn a_page_of_a_pipe_is_unreadable() {
+    use korin_jni::api::{analyze_file_page, parse_page_reply};
+    let _g = scan_lock();
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (reader, _writer) = std::io::pipe().expect("pipe");
+    let (_dir, path, _) = tracker_apk("fd-page");
+    let file = std::fs::File::open(&path).expect("open");
+    let first = analyze_file_page(id, file.as_fd(), "", 1, 900_000).expect("page");
+    let v: serde_json::Value = serde_json::from_slice(&first).expect("json");
+    let next = v["next"].as_str().unwrap_or_default();
+    for (cursor, format) in [("", "other"), (next, "apk")] {
+        let reply = analyze_file_page(id, reader.as_fd(), cursor, 1, 1).expect("page");
+        let want = format!(
+            r#"{{"v":1,"kind":"page","analyzer":5,"format":"{format}","findings":[],"entries":[],"apk":null,"issues":["unreadable"],"next":null}}"#
+        );
+        assert_eq!(reply, want.as_bytes());
+        assert_eq!(parse_page_reply(&reply, cursor).as_deref(), Ok(&want[..]));
+        if next.is_empty() {
+            break;
+        }
+    }
     scan_close(id).expect("close");
 }
 

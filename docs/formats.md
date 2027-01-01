@@ -3331,6 +3331,9 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeAnalyzeAppFds(scan: Long, fds: IntArray, budgetMs: Long, dexBudgetBytes: Long): ByteArray` | `(J[IJJ)[B` | Respuesta del paso de rastreadores (paso 2), en el proceso aislado. |
 | `nativeHashFd(scan: Long, fd: Int, budgetMs: Long): String` | `(JIJ)Ljava/lang/String;` | JSON con el hash de un archivo, en el proceso de la app. |
 | `nativeAnalyzeFileFd(scan: Long, fd: Int, budgetMs: Long): ByteArray` | `(JIJ)[B` | Respuesta del análisis de un archivo, en el proceso aislado. |
+| `nativeHashLargeFd(scan: Long, fd: Int, budgetMs: Long): String` | `(JIJ)Ljava/lang/String;` | Lo mismo que `nativeHashFd`, sin límite de tamaño. |
+| `nativeAnalyzeFilePage(scan: Long, fd: Int, cursor: String, pageMs: Long, budgetMs: Long): ByteArray` | `(JILjava/lang/String;JJ)[B` | Una página del análisis de un archivo grande, en el proceso aislado. |
+| `nativeParsePage(reply: ByteArray, cursor: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La página validada, como JSON canónico. |
 | `nativeNameFindings(name: String): Int` | `(Ljava/lang/String;)I` | La regla del nombre: bit 0 doble extensión, bit 1 caracteres de dirección. |
 | `nativeParseAnalysis(reply: ByteArray, kind: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La respuesta del analizador validada, como JSON canónico. |
 | `nativeAnalyzerVersion(): Int` | `()I` | `ANALYZER_VERSION` del motor. |
@@ -3632,6 +3635,23 @@ otro descriptor (una tubería, un directorio) o uno que no se puede duplicar da 
 la app valida con `nativeParseAnalysis(…, "file")`. Errores, por este orden: `invalid fd`; `budget out
 of range`; `unknown scan handle`.
 
+`nativeHashLargeFd(scan, fd, budgetMs)` es `nativeHashFd` para un archivo de **más de 4 GiB**: el mismo
+resultado y los mismos errores, sin límite de tamaño (nunca da `too_large`) y con un plazo de como mucho
+**10 minutos**.
+
+`nativeAnalyzeFilePage(scan, fd, cursor, pageMs, budgetMs)` es una **página** del análisis de un archivo
+grande (ver «Páginas de un archivo grande»), en el proceso aislado, con el descriptor prestado y solo de un
+archivo normal, como en `nativeAnalyzeFileFd`. `cursor` es el `next` de la página anterior, tal como llegó, o
+la cadena vacía para la primera; `pageMs` (de 1 a 600 000), el tiempo tras el que la página termina con la
+entrada que esté leyendo; `budgetMs` (de 1 a 900 000), lo que le queda al archivo entero: la página que lo
+agota es la última y lleva `time_limit`. Errores, por este orden: `invalid fd`; `null argument: cursor`;
+`invalid cursor` (con más de 400 bytes, medidos antes de copiarlo); `budget out of range`; `invalid cursor`;
+`unknown scan handle`.
+
+`nativeParsePage(reply, cursor)` valida en el proceso de la app la página que se pidió con `cursor` y la
+devuelve como JSON canónico. Errores: `null argument: reply`; `reply too large` (antes de copiar nada); `null
+argument: cursor`; `invalid cursor`; y los de «Páginas de un archivo grande».
+
 `nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de
 control de dirección. Lee el nombre entero. `name` como mucho **4096 unidades UTF-16** (revisión I3),
@@ -3654,6 +3674,9 @@ los directorios centrales de los niveles abiertos: el pico medido es de **128 Mi
 `tests/alloc_caps.rs` fija los picos (`analyze_fd_sparse_zip_with_64mib_entry_peak_bounded`, por
 debajo de 100 MiB; `analyze_fd_nested_chain_peak_under_256mib`). Si una reserva falla, el proceso
 aislado aborta y la app lo ve como `analyzer_died`: el hash del archivo, ya guardado, sigue contando.
+Las páginas de un archivo grande no pasan de esos picos, mida lo que mida
+(`the_pages_hold_the_same_whatever_the_size`): los mismos 128 MiB en esa cadena de ZIP, unos 60 MiB con
+entradas de 60 MiB y 0,2 MiB con una sola entrada de 1 GiB, que se lee en flujo.
 
 `nativeParseAnalysis(reply, kind)` valida en el proceso de la app una respuesta del analizador del
 tipo `kind` (`app` o `file`) y devuelve el **mismo JSON re-serializado por Rust** (canónico: los
@@ -3729,7 +3752,7 @@ compacto, con los campos en este orden:
 
 | Campo | Significado |
 |-------|-------------|
-| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `image`, `video`, `sound`, `font`, `other`); los cuatro de medios no salen de `nativeAnalyzeFileFd`. |
+| `format` | El `FileFormat` en minúsculas (`zip`, `apk`, `officeopenxml`, `pdf`, `elf`, `pe`, `rar`, `sevenzip`, `gzip`, `tar`, `ole2`, `image`, `video`, `sound`, `font`, `other`); los cuatro de medios solo salen de `nativeAnalyzeFilePage`. |
 | `findings` | `{code, path}`: un código de «Códigos de hallazgos» y la ruta interna (`""`: el propio archivo). Como mucho 1000. |
 | `entries` | `{path, sha256}` de cada entrada leída entera, hash en hexadecimal en minúsculas. Como mucho 10 000. |
 | `apk` | `null`, o los datos de un APK de primer nivel: `package` (`null` si no se leyó), `permissions`, los tres booleanos de componentes, `launcher` (`true`, `false` o `null`, que es **desconocido**: ni «oculta» ni «no oculta», y siempre con `launcher_unknown` o `manifest`) y `trackers`. Con el formato `apk` y solo con él. |
@@ -3796,6 +3819,57 @@ Comprobar que `dex_bytes` no pasa de lo que se pidió y que cada `id` está en l
 cosa de la app, que sabe qué pidió (Plan 5b, Tarea 6); en una respuesta de archivo, que cada
 rastreador esté en sus firmas lo comprueba la app (Tarea 14). Validar la respuesta más grande (256 KiB),
 de los dos tipos, usa menos de 4 MiB de memoria (`tests/alloc_caps.rs`).
+
+#### Páginas de un archivo grande
+
+`scan::pages` analiza un archivo de más de 256 MiB **con las mismas reglas** que `scan::file`, por partes de
+unos segundos y con otros límites. Todas las páginas juntas dicen lo mismo que una sola lectura con esos
+límites (`tests/pages.rs` y el objetivo de fuzz `file_pages` lo comparan).
+
+Una página es una respuesta de archivo con `kind` `page` y un campo más al final:
+
+```json
+{"v":1,"kind":"page","analyzer":5,"format":"zip","findings":[],"entries":[{"path":"a.txt","sha256":"<64 hex>"}],
+ "apk":null,"issues":[],"next":null}
+```
+
+- **`next`**: dónde empieza la página siguiente, o `null` en la última. Es un texto de como mucho 400 bytes
+  que la app guarda y devuelve **sin mirarlo**: no hay otro estado, así que se puede seguir en otro proceso.
+  Solo vale con la misma `ANALYZER_VERSION`; con otra (`invalid cursor`) se empieza de nuevo.
+- **La primera página** dice el formato y los datos de `apk`, enteros. Puede no llevar entradas.
+  Lee como mucho 512 MiB descomprimidos para saber el formato (si no basta, `total`), más los DEX de un APK
+  con los límites de siempre: puede pasar de `pageMs`.
+  Las demás llevan `apk` `null`, el mismo `format` y las entradas y hallazgos que siguen.
+- **El resultado es el de todas las páginas**: sus listas y sus motivos juntos. Está completo solo cuando ha
+  llegado la que tiene `next` `null` y **ninguna** lleva motivos. Con una página que falta, es parcial.
+- **`changed`** es un motivo que solo existe en una página, solo y sin nada más: el archivo no es el de la
+  página anterior. En un ZIP se compara el SHA-256 de su índice (desde su primer registro hasta el final del
+  archivo); en los demás, el del principio y el del final (64 KiB cada uno). Eso no ve un cambio en medio de
+  los datos: que sea el mismo archivo (su identidad, tamaño y fecha) lo comprueba la app en cada página.
+  Ese análisis no sigue: se empieza de nuevo, o queda parcial.
+
+**Límites**, del archivo entero y no de cada página (`next` lleva la cuenta): 4 GiB de archivo
+(`structure_too_large`), 10 000 entradas, 8 GiB descomprimidos, 1000 hallazgos; proporción, profundidad e
+índice, como en `scan::file`. Una página dura como mucho 15 minutos; los 15 minutos del archivo los suma la
+app, que da en `budgetMs` los que quedan. Una página termina con la entrada que esté leyendo, así que una
+sola entrada enorme puede pasar de `pageMs`. Tras `time_limit`, `entries` o `total` no hay página siguiente.
+
+**Una entrada de más de 64 MiB se lee en flujo** (hasta 8 GiB): su hash y lo que dicen sus bytes, las mismas
+reglas. Si puede ser un ZIP no se abre, y su motivo es `entry_size` (o `unreadable` si lo que tiene es una
+cabecera de ZIP que no está al final): su hash se compara y el resultado es parcial. Un manifiesto de más de
+64 MiB no se lee (`entry_size`).
+
+**Fotos, vídeo, sonido y fuentes** de más de 256 MiB, por sus primeros bytes y si el archivo no termina como
+un ZIP ni es un PDF: su formato, `hash_only_format` y nada más, también por encima de 4 GiB.
+
+Las rutas de una página se acortan como en la respuesta de archivo, sin motivo: las de las entradas a 64
+bytes (lo que las identifica es su hash) y las de los hallazgos a 1024. Si los permisos de un APK no caben
+en la primera página, quedan fuera los últimos que no son `android.permission.*`, con `result_limit`.
+
+`parse_page(bytes, cursor)` exige lo mismo que `parse_reply` y, además: que `cursor` sea uno; en una página
+que no es la primera, `apk` `null` y el formato de su cursor; `changed` solo y nunca en la primera
+(`inconsistent reply`); y que `next` sea un cursor del mismo archivo y **más adelante** que `cursor`
+(`invalid cursor`): una cadena de páginas siempre termina.
 
 #### Códigos de `issues`
 
@@ -3885,7 +3959,7 @@ de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `K
 | Código | `KorinErrorKind` | Cuándo | Mensajes |
 |---|---|---|---|
 | `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
-| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta y el tope de `allow`), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`, `inconsistent reply`…) |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta y el tope de `allow`), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`, `inconsistent reply`, `invalid cursor`…) |
 | `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `name too long`, `filter ids exhausted`, `scan ids exhausted`, `invalid filter config: allow has more than 10000 entries` (CORE-P09); los del comprobador, en § Comprobador: configuración, informe y errores, «Errores del comprobador» |
 | `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
 | `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |

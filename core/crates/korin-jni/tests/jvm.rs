@@ -1224,6 +1224,87 @@ fn analyze_file_fd(id: i64, fd: i32, budget_ms: i64) -> String {
     .expect("jvm")
 }
 
+/// The calls for a large file, as those for one of up to 256 MiB: the
+/// descriptor is borrowed, the cursor is text that goes back as it is, and
+/// what the app keeps is what `nativeParsePage` gives.
+#[test]
+fn a_file_is_read_in_pages_over_jni() {
+    use std::io::{Seek, SeekFrom};
+    use std::os::fd::AsRawFd;
+    let dir = TempDir::new("jvm-pages");
+    let bytes = apk::apk_with_dex(&dex::build_dex(&[apk::FAKE_TYPE]));
+    let base = dir.write("base.apk", &bytes);
+    let Some(out) = scan_open(&apk::trackers_json(), None) else {
+        return;
+    };
+    let id = ok_id(&out);
+    let mut file = std::fs::File::open(&base).expect("open");
+    file.seek(SeekFrom::Start(9)).expect("seek");
+    let fd = file.as_raw_fd();
+    let hash_large = |id, fd, budget| {
+        let args = [Arg::Long(id), Arg::Int(fd), Arg::Long(budget)];
+        harness_call("hashLargeFd", "(JIJ)Ljava/lang/String;", &args).expect("jvm")
+    };
+    let page = |id, fd, cursor: Option<&str>, page_ms, budget| {
+        let args = [
+            Arg::Long(id),
+            Arg::Int(fd),
+            Arg::Str(cursor),
+            Arg::Long(page_ms),
+            Arg::Long(budget),
+        ];
+        let sig = "(JILjava/lang/String;JJ)Ljava/lang/String;";
+        harness_call("analyzeFilePage", sig, &args).expect("jvm")
+    };
+    let parse = |reply: Option<&[u8]>, cursor: Option<&str>| {
+        let args = [Arg::Bytes(reply), Arg::Str(cursor)];
+        let sig = "([BLjava/lang/String;)Ljava/lang/String;";
+        harness_call("parsePage", sig, &args).expect("jvm")
+    };
+    assert_eq!(hash_large(id, fd, 600_000), hash_fd(id, fd, 120_000));
+    let (mut cursor, mut entries) = (String::new(), 0);
+    loop {
+        let out = page(id, fd, Some(&cursor), 1, 900_000);
+        let reply = out.strip_prefix("OK ").unwrap_or_else(|| panic!("{out}"));
+        assert_eq!(parse(Some(reply.as_bytes()), Some(&cursor)), out);
+        let v: serde_json::Value = serde_json::from_str(reply).expect("json");
+        assert_eq!((&v["kind"], &v["format"]), (&"page".into(), &"apk".into()));
+        // The manifest of this APK is made up: only the first page says so.
+        let issues = if cursor.is_empty() {
+            r#"["manifest"]"#
+        } else {
+            "[]"
+        };
+        assert_eq!(v["issues"].to_string(), issues);
+        entries += v["entries"].as_array().expect("entries").len();
+        match v["next"].as_str() {
+            Some(next) => cursor = next.to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(entries, 2);
+    let long = "1".repeat(401);
+    for (out, want) in [
+        (hash_large(id, -1, 1), "invalid fd"),
+        (hash_large(id, fd, 600_001), "budget out of range"),
+        (page(id, -1, Some(""), 1, 1), "invalid fd"),
+        (page(id, fd, None, 1, 1), "null argument: cursor"),
+        (page(id, fd, Some(&long), 1, 1), "invalid cursor"),
+        (page(id, fd, Some("x"), 1, 1), "invalid cursor"),
+        (page(id, fd, Some(""), 0, 1), "budget out of range"),
+        (page(id, fd, Some(""), 1, 900_001), "budget out of range"),
+        (page(0, fd, Some(""), 1, 1), "unknown scan handle"),
+        (parse(None, Some("")), "null argument: reply"),
+        (parse(Some(b"{}"), None), "null argument: cursor"),
+        (parse(Some(&[b' '; 262_145]), Some("")), "reply too large"),
+        (parse(Some(b"{}"), Some("x")), "invalid cursor"),
+    ] {
+        assert_eq!(out, format!("KorinException: {want}"));
+    }
+    assert_eq!(file.stream_position().expect("still open"), 9);
+    assert_eq!(scan_close(id), "OK");
+}
+
 /// Plan 5b Task 11: `nativeHashFd` and `nativeAnalyzeFileFd` borrow the
 /// caller's descriptor (`ParcelFileDescriptor.getFd()`) and never close it,
 /// whatever they return; its offset is neither used nor moved. Errors are

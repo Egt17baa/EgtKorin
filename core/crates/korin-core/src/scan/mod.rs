@@ -9,6 +9,7 @@ pub mod dex;
 pub mod file;
 pub mod media;
 pub mod names;
+pub mod pages;
 pub mod positional;
 pub mod reply;
 pub mod rules;
@@ -29,6 +30,7 @@ pub use file::{
 };
 pub use media::{media_format, media_without_zip};
 pub use names::{MAX_NAME_BYTES, NameFindings, TAIL_NAME_BYTES, name_findings};
+pub use pages::{PageCursor, PageLimits, PageReply, analyze_page, parse_page};
 pub use positional::PositionalFile;
 pub use reply::{
     ANALYZER_VERSION, AppReply, FileReply, PROTOCOL_VERSION, Reply, ReplyApk, ReplyEntry,

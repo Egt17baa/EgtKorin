@@ -15,8 +15,9 @@
 //! Java string before it is copied, which the `jni` crate does not expose;
 //! `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
 //! hands to the filter; `BorrowedFd::borrow_raw`, which borrows the
-//! descriptors of `nativeAnalyzeAppFds`, `nativeHashFd` and
-//! `nativeAnalyzeFileFd` only to duplicate them; and, only in
+//! descriptors of `nativeAnalyzeAppFds`, `nativeHashFd`, `nativeHashLargeFd`,
+//! `nativeAnalyzeFileFd` and `nativeAnalyzeFilePage` only to duplicate them;
+//! and, only in
 //! test builds (feature `heap-stats`, the debug APK; never release or
 //! prueba), the global allocator of `heap`, which forwards every call to the
 //! system allocator and counts the bytes. Everything else is done by the
@@ -731,8 +732,8 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeA
 }
 
 /// Borrows the descriptor `fd` that Kotlin passes as an `Int` for the
-/// duration of one call (`nativeHashFd`, `nativeAnalyzeFileFd`); a negative
-/// one is refused (`invalid fd`).
+/// duration of one call (`nativeHashFd`, `nativeAnalyzeFileFd` and their forms
+/// for a large file); a negative one is refused (`invalid fd`).
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn borrow_fd<'fd>(fd: jint) -> Result<BorrowedFd<'fd>, Failure> {
     if fd < 0 {
@@ -741,7 +742,8 @@ fn borrow_fd<'fd>(fd: jint) -> Result<BorrowedFd<'fd>, Failure> {
     // SAFETY: `BorrowedFd::borrow_raw` needs a descriptor that stays open for
     // the borrow's lifetime, which ends when the native call returns (the
     // borrow never leaves it), and is not -1 (negatives refused above). That
-    // is the documented contract of `nativeHashFd` and `nativeAnalyzeFileFd`
+    // is the documented contract of `nativeHashFd`, `nativeHashLargeFd`,
+    // `nativeAnalyzeFileFd` and `nativeAnalyzeFilePage`
     // (KorinNativeApi KDoc, docs/formats.md «Interfaz JNI»): the caller
     // passes a descriptor it owns (`ParcelFileDescriptor.getFd()`) and keeps
     // it open until the call returns. The borrow is only ever duplicated
@@ -794,6 +796,85 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeA
         let fd = borrow_fd(fd)?;
         let reply = api::analyze_file_fd(scan, fd, budget_ms)?;
         Ok(env.byte_array_from_slice(&reply)?)
+    })
+}
+
+/// `KorinNative.nativeHashLargeFd(scan: Long, fd: Int, budgetMs: Long):
+/// String`: [`api::hash_large_fd`], in the app's process. The descriptor is
+/// borrowed, as in `nativeHashFd`.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JIJ)Ljava/lang/String;` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeHashLargeFd<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    fd: jint,
+    budget_ms: jlong,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let fd = borrow_fd(fd)?;
+        let json = api::hash_large_fd(scan, fd, budget_ms)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeAnalyzeFilePage(scan: Long, fd: Int, cursor: String,
+/// pageMs: Long, budgetMs: Long): ByteArray`: [`api::analyze_file_page`], in
+/// the isolated analyzer. The descriptor is borrowed, as in
+/// `nativeAnalyzeFileFd`.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JILjava/lang/String;JJ)[B` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeAnalyzeFilePage<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    scan: jlong,
+    fd: jint,
+    cursor: JString<'local>,
+    page_ms: jlong,
+    budget_ms: jlong,
+) -> JByteArray<'local> {
+    entry(unowned, |env| {
+        let fd = borrow_fd(fd)?;
+        let cursor = read_cursor(env, &cursor)?;
+        let reply = api::analyze_file_page(scan, fd, &cursor, page_ms, budget_ms)?;
+        Ok(env.byte_array_from_slice(&reply)?)
+    })
+}
+
+/// The cursor of a page: its length is checked before it is copied.
+fn read_cursor(env: &Env<'_>, cursor: &JString<'_>) -> Result<String, Failure> {
+    let max = korin_core::scan::pages::MAX_CURSOR_BYTES;
+    read_string(env, cursor, "cursor", max, || {
+        ApiError::content("invalid cursor")
+    })
+}
+
+/// `KorinNative.nativeParsePage(reply: ByteArray, cursor: String): String`:
+/// [`api::parse_page_reply`], in the app's process. The array length is
+/// checked (at most 256 KiB) before anything is copied.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `([BLjava/lang/String;)Ljava/lang/String;` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeParsePage<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    reply: JByteArray<'local>,
+    cursor: JString<'local>,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        non_null(&reply, "reply")?;
+        api::check_reply_len(reply.len(env)?)?;
+        let cursor = read_cursor(env, &cursor)?;
+        let bytes = read_bytes(env, &reply, "reply", api::check_reply_len)?;
+        Ok(env.new_string(api::parse_page_reply(&bytes, &cursor)?)?)
     })
 }
 

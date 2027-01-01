@@ -195,6 +195,36 @@ pub(crate) fn pdf_has_javascript(bytes: &[u8]) -> bool {
     (0..bytes.len()).any(|i| bytes[i] == b'/' && pdf_name_is_javascript(&bytes[i..]))
 }
 
+/// The search of [`pdf_has_javascript`] on bytes that come in parts: the last
+/// [`PDF_NAME_RAW`] and one more are searched again with the next ones, so a
+/// name split by the edge of a part is found.
+#[derive(Default)]
+pub(crate) struct PdfSearch {
+    kept: Vec<u8>,
+}
+
+impl PdfSearch {
+    /// Whether the name is in what was fed so far; `end`: nothing follows.
+    pub(crate) fn feed(&mut self, part: &[u8], end: bool) -> bool {
+        self.kept.extend_from_slice(part);
+        // Positions before `decided` have every byte their match needs.
+        let decided = if end {
+            self.kept.len()
+        } else {
+            self.kept.len().saturating_sub(PDF_NAME_RAW + 1)
+        };
+        let found =
+            (0..decided).any(|i| self.kept[i] == b'/' && pdf_name_is_javascript(&self.kept[i..]));
+        self.kept.drain(..decided);
+        found
+    }
+
+    /// Bytes still to be searched.
+    pub(crate) fn pending(&self) -> u64 {
+        self.kept.len() as u64
+    }
+}
+
 /// Executable formats recognised by their headers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExecKind {
@@ -206,21 +236,16 @@ pub(crate) enum ExecKind {
 /// A PE file: the `MZ` DOS header whose `e_lfanew` (offset 0x3C) points, in
 /// bounds, at the `PE\0\0` signature. `MZ` alone also starts text and data.
 pub(crate) fn is_pe(b: &[u8]) -> bool {
-    if !b.starts_with(b"MZ") {
-        return false;
-    }
-    let Some(lfanew) = b
-        .get(0x3C..0x40)
-        .and_then(|s| <[u8; 4]>::try_from(s).ok())
-        .map(u32::from_le_bytes)
-        .and_then(|o| usize::try_from(o).ok())
-    else {
-        return false;
-    };
-    lfanew
-        .checked_add(4)
-        .and_then(|end| b.get(lfanew..end))
+    pe_header_at(b)
+        .and_then(|at| usize::try_from(at).ok())
+        .and_then(|at| b.get(at..at.checked_add(4)?))
         .is_some_and(|sig| sig == b"PE\0\0")
+}
+
+/// Where the `MZ` header that `b` starts with says the PE one is.
+pub(crate) fn pe_header_at(b: &[u8]) -> Option<u64> {
+    let at = b.starts_with(b"MZ").then(|| b.get(0x3C..0x40)).flatten()?;
+    Some(u64::from(u32::from_le_bytes(at.try_into().ok()?)))
 }
 
 pub(crate) fn exec_kind(b: &[u8]) -> Option<ExecKind> {
