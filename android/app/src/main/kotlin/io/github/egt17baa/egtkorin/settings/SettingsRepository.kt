@@ -45,6 +45,7 @@ internal object SettingsKeys {
     val SCAN_SYSTEM_APPS = booleanPreferencesKey("scan_system_apps")
     val FILES_ENABLED = booleanPreferencesKey("files_enabled")
     val REALTIME_WATCH = booleanPreferencesKey("realtime_watch")
+    val FILTER_NOTICE_ACCEPTED = booleanPreferencesKey("filter_notice_accepted")
 }
 
 /** [SettingsRepository] over a Preferences DataStore. DataStore allows one active store per file and process. */
@@ -100,6 +101,7 @@ class DataStoreSettingsRepository(
                 scanSystemApps = prefs[SettingsKeys.SCAN_SYSTEM_APPS] ?: defaults.scanSystemApps,
                 filesEnabled = prefs[SettingsKeys.FILES_ENABLED] ?: defaults.filesEnabled,
                 realtimeWatch = prefs[SettingsKeys.REALTIME_WATCH] ?: defaults.realtimeWatch,
+                filterNoticeAccepted = prefs[SettingsKeys.FILTER_NOTICE_ACCEPTED] ?: defaults.filterNoticeAccepted,
             )
 
         private fun upstreamNamed(name: String): Upstream? = Upstream.entries.firstOrNull { it.name == name }
@@ -120,6 +122,7 @@ class DataStoreSettingsRepository(
             prefs[SettingsKeys.SCAN_SYSTEM_APPS] = settings.scanSystemApps
             prefs[SettingsKeys.FILES_ENABLED] = settings.filesEnabled
             prefs[SettingsKeys.REALTIME_WATCH] = settings.realtimeWatch
+            prefs[SettingsKeys.FILTER_NOTICE_ACCEPTED] = settings.filterNoticeAccepted
         }
     }
 }

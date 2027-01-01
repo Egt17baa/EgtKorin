@@ -370,7 +370,8 @@ class HomeScreenTest {
     @Test
     fun `the protection switch reports the new value and is a 48 dp target`() {
         var toggled: Boolean? = null
-        show(state(FilterState.Off), HomeActions(onToggle = { toggled = it }))
+        val accepted = state(FilterState.Off).run { copy(settings = settings.copy(filterNoticeAccepted = true)) }
+        show(accepted, HomeActions(onToggle = { toggled = it }))
         rule
             .onNodeWithText("Protección")
             .assertIsOff()

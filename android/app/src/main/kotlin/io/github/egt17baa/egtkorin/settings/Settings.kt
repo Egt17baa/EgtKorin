@@ -31,6 +31,11 @@ data class Settings(
     val filesEnabled: Boolean = false,
     /** «Vigilancia en tiempo real» (spec §5.4): on; off, new files are checked every 15 minutes instead. */
     val realtimeWatch: Boolean = true,
+    /**
+     * The person has read, before the filter was turned on for the first time, where its queries go and that they are
+     * not encrypted, and has accepted it: asked again at each try until then, and never after.
+     */
+    val filterNoticeAccepted: Boolean = false,
 ) {
     companion object {
         const val PAUSED_UNTIL_REENABLED = Long.MAX_VALUE

@@ -63,6 +63,7 @@ class SettingsRepositoryTest {
         assertEquals(Upstream.QUAD9, settings.upstream)
         assertEquals(FilterCategory.entries.toSet(), settings.categories)
         assertEquals(true, settings.updateOnlyUnmetered)
+        assertEquals(false, settings.filterNoticeAccepted)
     }
 
     @Test
@@ -113,6 +114,7 @@ class SettingsRepositoryTest {
                 upstream = Upstream.OPERATOR,
                 categories = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE),
                 updateOnlyUnmetered = false,
+                filterNoticeAccepted = true,
             )
 
         withRepository { repo ->

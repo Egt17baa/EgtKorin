@@ -72,6 +72,8 @@ private enum class Tab(
 class HomeActions(
     /** The protection switch (the activity asks for the VPN and notification permissions first). */
     val onToggle: (Boolean) -> Unit = {},
+    /** The notice before the first start of the filter was accepted: called before [onToggle]. */
+    val onFilterNoticeAccepted: () -> Unit = {},
     /** A module card's switch: a filter category, or the app scanner for [ModuleKind.Antivirus]. */
     val onModule: (ModuleKind, Boolean) -> Unit = { _, _ -> },
     /** «Analizar ahora», «Pausar», «Reanudar» and the failure message of the app scanner. */
@@ -108,7 +110,7 @@ fun HomeScreen(
     // Legal opinion C3: the file module is switched on (tile or tab) only after `files_access_explainer`;
     // switching it off is direct.
     var consent by rememberSaveable { mutableStateOf(false) }
-    val consented = withFilesConsent(actions) { consent = true }
+    val consented = withConsents(actions, askingFilterNotice(state.settings, actions)) { consent = true }
     if (consent) {
         FilesConsentDialog(
             onConfirm = {
@@ -232,9 +234,10 @@ private fun filesTab(state: HomeState): FilesTabState {
     return FilesTabState(state.files, state.filesBusy, failed, state.filesJustEnabled, listsOld)
 }
 
-/** [actions] with the file module's «on» (tile and tab switch) asking for consent first through [ask]. */
-private fun withFilesConsent(
+/** [actions] with [onToggle], and the file module's «on» (tile and tab switch) asking for consent first with [ask]. */
+private fun withConsents(
     actions: HomeActions,
+    onToggle: (Boolean) -> Unit,
     ask: () -> Unit,
 ): HomeActions {
     val onModule: (ModuleKind, Boolean) -> Unit = { kind, on ->
@@ -242,7 +245,8 @@ private fun withFilesConsent(
     }
     val f = actions.files
     return HomeActions(
-        onToggle = actions.onToggle,
+        onToggle = onToggle,
+        onFilterNoticeAccepted = actions.onFilterNoticeAccepted,
         onModule = onModule,
         scan = actions.scan,
         onPause = actions.onPause,

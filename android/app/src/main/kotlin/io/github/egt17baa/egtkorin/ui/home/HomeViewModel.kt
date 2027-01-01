@@ -56,6 +56,8 @@ class HomeSources(
     val files: FilesAccess = FilesAccess(),
     /** The kinds of the installed lists that came out incomplete (`ActiveLists.incomplete`); null: not known. */
     val listsIncomplete: () -> Set<String>? = { null },
+    /** Writes `Settings.filterNoticeAccepted`. */
+    val acceptFilterNotice: suspend () -> Unit = {},
 )
 
 /**
@@ -126,6 +128,23 @@ class HomeViewModel(
         }
         scope.launch { controls.busy.collect { b -> mutableState.update { it.copy(appScanBusy = b) } } }
         scope.launch { controls.failed.collect { f -> mutableState.update { it.copy(appScanFailed = f) } } }
+    }
+
+    /**
+     * The notice before the first start was accepted. If that cannot be written the filter starts all the same, and the
+     * next time it asks again.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever fails is logged, and the notice comes again.
+    fun acceptFilterNotice() {
+        scope.launch {
+            try {
+                sources.acceptFilterNotice()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("filter notice not stored", e)
+            }
+        }
     }
 
     fun start() = sources.filter.start()

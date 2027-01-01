@@ -212,6 +212,7 @@ private fun HomeRoute(
     val actions =
         HomeActions(
             onToggle = protection::toggle,
+            onFilterNoticeAccepted = vm::acceptFilterNotice,
             onModule = { kind, on -> vm.setModule(kind, on, ask) },
             scan = ScanPanelActions(vm::scanNow, vm::pauseScan, vm::dismissScanMessage),
             onPause = vm::pause,

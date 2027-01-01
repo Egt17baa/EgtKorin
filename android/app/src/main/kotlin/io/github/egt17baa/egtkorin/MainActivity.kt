@@ -99,6 +99,7 @@ class MainActivity :
                     ),
                 files = filesAccess(graph),
                 listsIncomplete = { graph.listsStore.trusted()?.incomplete },
+                acceptFilterNotice = { graph.settings.update { it.copy(filterNoticeAccepted = true) } },
             )
         }
     }

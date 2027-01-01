@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -120,16 +121,18 @@ class AppContentTest {
     private var now = (LIST_AT + 6 * DAY) * 1000
     private val stored = scanRow("com.example.stored")
     private val watcher = hiddenRow().copy(packageName = WATCHER)
+    private val homeSettings = MemorySettings()
     private val home =
         HomeViewModel(
             NativeLoader {},
             HomeSources(
                 FakeFilterControls(),
-                MemorySettings().settings,
+                homeSettings.settings,
                 flowOf(null),
                 { null },
                 { 0L },
                 listsIncomplete = { emptySet() },
+                acceptFilterNotice = { homeSettings.update { it.copy(filterNoticeAccepted = true) } },
                 appScan = AppScanAccess(FakeAppsSources().sources(), {}, { true }, { true }),
             ),
             dispatcher = Dispatchers.Unconfined,
@@ -200,6 +203,7 @@ class AppContentTest {
         PickedResultViewModel(scans, Dispatchers.Unconfined)
     }
     private var launched = 0
+    private var starts = 0
     private val reports =
         ReportSaver(
             ReportSources(
@@ -256,7 +260,7 @@ class AppContentTest {
             CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalSaveableStateRegistry provides saved) {
                 val screens = SystemScreenUi({ launched++ }, missing)
                 val browser = SystemScreenUi({ pages += it }, refused = noBrowser)
-                AppContent(models, ProtectionSwitch(gate, {}, {}), {}, requests, screens, browser = browser)
+                AppContent(models, ProtectionSwitch(gate, { starts++ }, {}), {}, requests, screens, browser = browser)
             }
         }
         rule.waitForIdle()
@@ -661,6 +665,22 @@ class AppContentTest {
         noBrowser.value = true
         rule.waitForIdle()
         rule.onNodeWithText("No se ha podido abrir el navegador", substring = true).assertExists()
+    }
+
+    /** The switch of home, through the navigation: the notice comes before the VPN is asked for, and only once. */
+    @Test
+    fun the_filter_is_first_turned_on_after_its_notice() {
+        show()
+        val switch = rule.onNode(hasText("Protección") and isToggleable())
+        switch.performClick()
+        rule.onNodeWithText("Antes de activar el filtro").assertExists()
+        assertEquals(0, starts)
+        rule.onNodeWithText("Activar el filtro").performClick()
+        rule.waitForIdle()
+        assertEquals(1, starts)
+        switch.performClick()
+        rule.onNodeWithText("Antes de activar el filtro").assertDoesNotExist()
+        assertEquals(2, starts)
     }
 
     /** What Android could not open is said over any screen, so its window is as discreet as the one below may be. */

@@ -137,7 +137,11 @@
     <string name="filter_limits">The filter only sees the DNS queries that Android sends through the system. It does not filter apps or browsers that use their own encrypted DNS (such as the «secure DNS» of some browsers), apps that query a fixed DNS server directly, or DNS queries over TCP.</string>
     <string name="filter_limits_direct_ip">The filter also does not see connections that an app opens straight to an IP address, without asking for any name, so it does not block them.</string>
     <string name="filter_limits_cname">The filter looks at the name each app asks for, not at the aliases (CNAME) behind it. If a name that does not match the lists leads to one that does, it is not blocked.</string>
-    <string name="filter_limits_private_dns">While the filter is on, Android sends DNS queries to EgtKorin instead of using «Private DNS: Automatic», and EgtKorin forwards them unencrypted to the outgoing DNS you choose here.</string>
+    <string name="filter_limits_private_dns">While the filter is on, Android sends DNS queries to EgtKorin instead of using “Private DNS: Automatic”, and EgtKorin forwards them unencrypted to the outgoing DNS you choose here.</string>
+    <string name="filter_first_start_title">Before you turn on the filter</string>
+    <string name="filter_first_start_text">The filter uses Android\'s VPN feature only to receive DNS queries, the ones the phone makes to find each site or service; the rest of your traffic does not go through EgtKorin. While it is on, Android stops using “Private DNS: Automatic” and sends those queries to EgtKorin. EgtKorin blocks the ones in its lists and forwards the rest, unencrypted, to the chosen outgoing DNS (now, %1$s). That service receives them together with your network\'s IP address and, as they are unencrypted, whoever controls the network you use, such as the Wi-Fi, can also see them. You can change the outgoing DNS in Settings, where you can also see what the filter does not cover.</string>
+    <string name="filter_first_start_confirm">Turn on the filter</string>
+    <string name="filter_first_start_cancel">Not now</string>
     <string name="limits_profile">EgtKorin only covers the phone user or profile it is installed in. It does not filter the connections or scan the apps and files of the others: for example, a work profile, a private space or another user.</string>
     <string name="settings_updates">List updates</string>
     <string name="settings_wifi_only">Update only on Wi-Fi</string>
