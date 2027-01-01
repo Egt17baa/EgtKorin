@@ -886,7 +886,7 @@ La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
 | `long_host` | `caution` | una dirección muy larga |
 | `qr_wifi_open` | `caution` | QR: una red wifi abierta (Tarea 9) |
 | `qr_wifi_weak` | `caution` | QR: una red wifi con WEP (Tarea 9) |
-| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9); un texto que pide llamar o escribir a uno (§ Informe, `signals`) |
+| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9); un texto, también el de un QR, que pide llamar o escribir a uno (§ Informe, `signals`) |
 | `brand_named_elsewhere` | `caution` | el mensaje nombra una marca y el enlace no va a su web oficial (Tarea 10b) |
 | `brand_in_path` | `caution` | la ruta de un acortador o alojamiento es el nombre de una marca o se escribe como él (Tarea 10b) |
 | `asks_action` | `caution` | el mensaje pide una de cuatro cosas (tarjeta sanitaria, paquete, cuenta, dinero) y el enlace no va a la web oficial de una marca que nombra (Tarea 10b) |
@@ -1368,6 +1368,9 @@ Siempre estas claves, en este orden, y ninguna más:
     blancos, guiones, puntos o paréntesis entre sus cifras.
   - **En la misma frase** se busca una palabra de llamar o de escribir, de una lista cerrada en español. Un pedido o una
     cuenta con esas cifras puede dar un aviso de más, y que no haya aviso no quiere decir que llamar sea seguro.
+  - **Lo que hay junto al número** dice si es un teléfono o una referencia (un pedido, un expediente, una póliza).
+  - **En un QR** de clase `text` se busca igual en su contenido, y la señal va en `qr.signals`. Si `redacted` es `true`,
+    `part` va vacío. El texto de un SMS o de un correo que escribiría la persona no se mira.
   - La clave es obligatoria y `version` sigue en `1`, como con `qr.redacted`.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
@@ -1430,11 +1433,14 @@ Siempre estas claves, en este orden, y ninguna más:
     entero, solo sale el cortado, con la duda. Si no sale ninguno (`…b.test请看`, `…b.testです`, `…b.test».`), lo pegado
     es el texto que sigue al enlace, por largo que sea, y nada cambia. Dos direcciones escritas sin ningún blanco entre
     ellas (`…b.test请访问www.c.test`, o un correo) sí son una duda: para un navegador son una sola.
-  - **Solo añade** una tarjeta o una duda: el informe nunca es más completo por ella. Con un `://` escrito sin
+  - **Cuántas.** De cada enlace se enseñan las cuatro más graves (primero las de peligro, luego las de precaución y luego
+    las que no se pudieron comprobar), en el orden del enlace, y el nivel del informe cuenta todas.
+  - El informe **nunca es más completo** por lo que hay dentro de un enlace. Con un `://` escrito sin
     codificar en la ruta, la consulta o el fragmento el informe sigue sin ser completo, y con un nombre de una lista
     a la vista, también.
-  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno,
-    contadas también las del propio sitio del enlace; un host que nadie sabe leer pero que acaba como un nombre
+  - **Dudas** (`unparsable`): más de cuatro direcciones con tarjeta en un enlace; más de 32 direcciones en uno
+    con sus dos barras tras un signo del enlace, o más de 32 de las demás, contadas también las del propio sitio del
+    enlace (de las que pasan se lee el principio, y solo tienen tarjeta si su host está en una lista de peligro); un host que nadie sabe leer pero que acaba como un nombre
     (`https://b!.test`, `https://b.test,x.c.test`), y si hay un nombre delante, solo si acaba en uno con punto
     (`https://b.test+a+las+8+p.m.` no lo es: nadie puede tener un nombre con un signo justo bajo un sufijo); un host
     que cambia según las veces que se lea (`https://b.test%2F@c.test` da las dos tarjetas) o según se lea como un

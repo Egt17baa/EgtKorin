@@ -31,6 +31,8 @@
 //!   written in the next line like the rest of a name, so this is no doubt. But an address that goes up to the
 //!   break has no clean card if the next line starts with a dot or a hyphen (`…b.example⏎.a.example`), or if its
 //!   host is no whole name (`…b.exam⏎ple`).
+//! - **Many of them.** The four worst ones are shown, and the level counts all. After the first [`MAX_VALUES`] of each
+//!   kind the others are a doubt, and have a card if a danger list has the host that their start says ([`Inside::late`]).
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
