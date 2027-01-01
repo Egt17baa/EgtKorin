@@ -1757,6 +1757,33 @@ class QuarantineTest {
             assertTrue(movePath(f) is MoveResult.Moved)
         }
 
+    /** The original is gone, and whether the copy has its name cannot be told now: the part may be all there is. */
+    @Test
+    fun a_part_stays_while_it_is_not_known_that_its_copy_is_there() =
+        runBlocking {
+            val doubts =
+                mapOf<String, (File) -> Unit>(
+                    "the folder does not answer" to { _ ->
+                        fs.folderSync = { folder -> OsConstants.EIO.takeIf { folder == qdir } }
+                    },
+                    "its list was cut" to { _ -> fs.listed = { folder, names -> names.takeIf { folder != qdir } } },
+                    "the look at the copy fails" to { copy -> fs.unstatable += copy.path },
+                )
+            for ((what, way) in doubts) {
+                val (q, row) = stuck { f -> fs.blind = { it == f } }
+                mend()
+                assertTrue(File(row.originalDir!!, row.originalName).delete())
+                val part = File(qdir, row.id + ".part")
+                assertTrue(stored(row).renameTo(part))
+                way(stored(row))
+                q.recover()
+                assertEquals("$what: ${qFiles()}", CONTENT, part.takeIf { it.exists() }?.readText())
+                mend()
+                quarantine().recover()
+                assertHeldOnce(what)
+            }
+        }
+
     /** The copy's name was lost in a power cut and the original had gone: what the part holds is all there is. */
     @Test
     fun a_part_that_is_the_only_copy_is_held() =

@@ -1329,7 +1329,8 @@ class Quarantine(
     ): Boolean {
         val q = stored(row)
         if (gone(q)) return if (original?.whole == true) undoMove(row, answered) else withoutStored(row, original)
-        fs.delete(partOf(row))
+        // Only beside a copy that is seen there: in any doubt, the part may be all that is left.
+        if (fs.identity(q) != null) fs.delete(partOf(row))
         if (original != null && !original.left && !original.inPlace) return false
         val copyHash = fs.hash(q)
         return when {
