@@ -1966,7 +1966,23 @@ class FileScanQueueTest {
         assertEquals(2, engine.analyses.size)
         assertMatchKept(f)
         assertEquals(FileStatus.PARTIAL, row(f)?.status)
-        assertEquals("stamped with the list it was compared with", LIST_AT - DAY_MS / 1000, row(f)?.hashesListAtUnix)
+        // With the older list's date, its next read would take the match back.
+        assertEquals("the date of the list that matched", LIST_AT, row(f)?.hashesListAtUnix)
+
+        now += MINUTE_MS
+        engine.script[f.name] = mutableListOf(Answer.Clean)
+        // Its moves are spent: nothing but the list could ask for another read.
+        runBlocking { results.upsert(row(f)!!.copy(shortReads = FileScanRules.MOVE_RETRIES + 1)) }
+        scan(f)
+        assertMatchKept(f)
+        assertEquals("and nothing is read again for that list", 2, engine.analyses.size)
+
+        listAt = LIST_AT
+        runBlocking { results.upsert(row(f)!!.copy(hashesListAtUnix = LIST_AT - 1)) }
+        engine.script[f.name] = mutableListOf(Answer.Clean)
+        now += MINUTE_MS
+        scan(f)
+        assertEquals("one that is not older does", FileVerdict.NO_MATCH, row(f)?.verdict)
     }
 
     /** A restored known match (its row has no list date) yields to a loaded list that does not know it. */

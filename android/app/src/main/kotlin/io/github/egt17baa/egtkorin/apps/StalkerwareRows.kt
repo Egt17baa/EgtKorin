@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.apps
 
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.lists.takesNoMarkBack
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,8 +41,8 @@ internal class StalkerwareRows(
      * [row], about to be stored, with its comparison. One of its files in the list is enough; if none is, its package
      * together with one of its certificates. That it is not in the list is only said once every file and the signers
      * were looked up ([isWhole]). Short of that, a match that [previous], the row of the same app, had stays, with its
-     * own date unless it was of other files ([keepingMatch]): neither a failure nor a list that is gone takes back bad
-     * news.
+     * own date unless it was of other files ([keepingMatch]): neither a failure, nor a list that is gone, nor one older
+     * than the match's takes back bad news.
      */
     @Suppress("ReturnCount") // One early exit for each way of not being compared.
     suspend fun compared(
@@ -67,6 +68,8 @@ internal class StalkerwareRows(
                 isWhole(known, hashes, values) -> StalkerwareMatch.NONE
                 else -> return known
             }
+        val older = isListed(kept) && takesNoMarkBack(answer.listAt, kept.stalkerwareListAtUnix)
+        if (match == StalkerwareMatch.NONE && older) return known
         return known.copy(stalkerwareMatch = match, stalkerwareListAtUnix = answer.listAt)
     }
 

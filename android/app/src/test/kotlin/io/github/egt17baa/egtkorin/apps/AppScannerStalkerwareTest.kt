@@ -357,6 +357,35 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
             assertEquals("the signers were learnt", listOf(pair(spy)), stored(spy).pairValues)
         }
 
+    /** After a change of keys the phone may be back to an older list: what a newer one marked waits for the next. */
+    @Test
+    fun a_list_older_than_the_one_of_a_match_does_not_take_it_back() =
+        runTest {
+            answer = policyAnswer()
+            for (value in listOf(file(spy), pair(spy))) {
+                listAt = LIST
+                listed += value
+                apps.install(app(spy))
+                scan(spy)
+                val alerted = stored(spy)
+                val told = alerts.size
+                listed.clear()
+
+                listAt = LIST - 1
+                assertEquals(0, scanner(this).rematchStalkerware())
+                assertEquals(alerted, stored(spy))
+                assertEquals("nothing is told", told, alerts.size)
+                scan(spy)
+                assertEquals(alerted.stalkerwareMatch to LIST, match(spy))
+                assertEquals(alerted.alertedKind, stored(spy).alertedKind)
+
+                listAt = LIST
+                results.rows[spy] = stored(spy).copy(stalkerwareListAtUnix = LIST - 1)
+                scanner(this).rematchStalkerware()
+                assertEquals("one that is not older does", StalkerwareMatch.NONE to LIST, match(spy))
+            }
+        }
+
     /** Another analysis of the same app, of a new version too, does not lose the match while it cannot be compared. */
     @Test
     fun a_new_analysis_that_is_not_compared_keeps_the_match() =

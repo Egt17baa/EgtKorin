@@ -36,3 +36,14 @@ fun ListsStore.trusted(publicKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX): Ac
         lists.copy(kept = lists.kept.filterKeys { it in kept }, keptAt = lists.keptAt.filterKeys { it in kept })
     }
 }
+
+/**
+ * Whether the list of [listAt] is older than the one a mark (known malware, or a match with the stalkerware list) is
+ * of, [markedAt]: then that the list does not have it takes nothing back. After a change of keys the phone may go back
+ * to an older list; what a newer one marked waits for one that is not older ([OnListsRevoked]). False if either is not
+ * known.
+ */
+fun takesNoMarkBack(
+    listAt: Long?,
+    markedAt: Long?,
+): Boolean = listAt != null && markedAt != null && listAt < markedAt

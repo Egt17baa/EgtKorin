@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
+import io.github.egt17baa.egtkorin.lists.takesNoMarkBack
 import io.github.egt17baa.egtkorin.safeLog
 
 private const val SHA256_BYTES = 32
@@ -53,10 +54,7 @@ internal class ScanRows(
                 ?.issue
                 ?.let(::failureOf)
         val (status, decided) = Verdicts.decide(scan, risk, failure, full)
-        if (status == ScanStatus.FAILED && keepsValid(stored, summary)) {
-            safeLog("app scan: scan failed, valid result kept")
-            return null
-        }
+        if (staysAsStored(stored, summary, status, decided)) return null
         // With the unknown facts marked ([storedReasons]): the tracker step keeps such a row PARTIAL.
         val reasons = risk?.takeIf { status != ScanStatus.FAILED }?.let(::storedReasons).orEmpty()
         // Neither the risk nor the level of another install is held: it may be another app with the same name.
@@ -93,6 +91,25 @@ internal class ScanRows(
             monitoringMark = facts.monitoring,
             pairValues = facts.pairValues,
         ).withOldMatch(stored, summary.firstInstallTime)
+    }
+
+    /**
+     * The scan that [decided] this of [summary] does not replace [stored], of the very same app: it failed, or its list
+     * is older than the one that [stored] is a known match by.
+     */
+    private fun staysAsStored(
+        stored: AppScanResultEntity?,
+        summary: AppSummary,
+        status: ScanStatus,
+        decided: AppVerdict,
+    ): Boolean {
+        val failed = status == ScanStatus.FAILED && keepsValid(stored, summary)
+        val known = stored?.verdict == AppVerdict.KNOWN_MALWARE && sameApp(summary, stored)
+        val older =
+            known && decided != AppVerdict.KNOWN_MALWARE && takesNoMarkBack(hashesAt, stored?.hashesListAtUnix)
+        if (failed) safeLog("app scan: scan failed, valid result kept")
+        if (older) safeLog("app scan: compared with an older list, known match kept")
+        return failed || older
     }
 
     /**

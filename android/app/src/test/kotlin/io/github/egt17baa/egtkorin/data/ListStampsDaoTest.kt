@@ -95,10 +95,59 @@ class ListStampsDaoTest {
 
             db.listStamps().forget(AT)
 
+            // A second less: a list of the very date of the revoked one is still to be asked.
             assertEquals(match, files.get(match.path))
-            assertEquals(restored.copy(hashesListAtUnix = AT), files.get(restored.path))
-            assertEquals(future.copy(hashesListAtUnix = AT), files.get(future.path))
+            assertEquals(restored.copy(hashesListAtUnix = AT - 1), files.get(restored.path))
+            assertEquals(future.copy(hashesListAtUnix = AT - 1), files.get(future.path))
             assertEquals(AppVerdict.KNOWN_MALWARE, db.appScans().get("com.example.match")?.verdict)
+        }
+
+    /** The same rule for a file and an app, of either list; and telling it twice gives the same. */
+    @Test
+    fun every_mark_keeps_a_date_and_nothing_else_does() =
+        runBlocking {
+            val dates = mapOf(null to AT - 1, AT + 1_000_000 to AT - 1, AT to AT - 1, AT - 1 to AT - 1, 40L to 39L)
+            val listed = listOf(FileFinding("zip_bomb", "a"), FileFinding("stalkerware_list_match", null))
+            // An entry may have any name.
+            val named = listOf(FileFinding("zip_bomb", """"code":"stalkerware_list_match""""))
+            for ((i, before) in dates.keys.withIndex()) {
+                val file = fileRow("/s/$i").copy(hashesListAtUnix = before, stalkerwareListAtUnix = before)
+                db.fileScans().upsert(file.copy(verdict = FileVerdict.KNOWN_MALWARE, findings = named))
+                db.fileScans().upsert(file.copy(path = "/l/$i", verdict = FileVerdict.RISK, findings = listed))
+                val app = app("m$i", AppVerdict.KNOWN_MALWARE)
+                val dated = app.copy(hashesListAtUnix = before, stalkerwareListAtUnix = before)
+                db.appScans().upsert(dated)
+                for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
+                    val name = "$match$i"
+                    val spy = dated.copy(packageName = name, verdict = AppVerdict.LOW, stalkerwareMatch = match)
+                    db.appScans().upsert(spy)
+                }
+                db.appScans().upsert(dated.copy(packageName = "n$i", stalkerwareMatch = null))
+            }
+
+            db.listStamps().forget(AT)
+
+            fun of(row: FileScanResultEntity?) = row!!.hashesListAtUnix to row.stalkerwareListAtUnix
+
+            fun of(row: AppScanResultEntity?) = row!!.hashesListAtUnix to row.stalkerwareListAtUnix
+
+            suspend fun file(path: String) = of(db.fileScans().get(path))
+
+            suspend fun app(name: String) = of(db.appScans().get(name))
+            for ((i, after) in dates.values.withIndex()) {
+                assertEquals("malware $i", after to null, file("/s/$i"))
+                assertEquals("listed $i", null to after, file("/l/$i"))
+                assertEquals("malware app $i", after to null, app("m$i"))
+                assertEquals("identical app $i", null to after, app("FILE$i"))
+                assertEquals("package and signer $i", null to after, app("PAIR$i"))
+                assertEquals("not compared app $i", after to null, app("n$i"))
+            }
+
+            // What that date bounded is the same when it is told again.
+            suspend fun all() = (0..3).flatMap { listOf(file("/s/$it"), file("/l/$it"), app("m$it"), app("PAIR$it")) }
+            val once = all()
+            db.listStamps().forget(AT)
+            assertEquals(once, all())
         }
 
     private companion object {

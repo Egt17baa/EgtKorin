@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.apps
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.takesNoMarkBack
 
 /** [stored]'s hashes to match again, decoded; null when the row needs its APKs. */
 internal fun storedHashes(stored: AppScanResultEntity): List<ByteArray>? {
@@ -17,7 +18,8 @@ internal fun storedHashes(stored: AppScanResultEntity): List<ByteArray>? {
 /**
  * [stored] after [found], the match of its [hashes] against the list of [hashesAt], `known` recomputed for each file.
  * Becoming KNOWN_MALWARE (or staying it) is decided again from the stored files; leaving it needs the APKs. A match
- * that does not answer every hash keeps the row. A HASHED row keeps its status [S20].
+ * that does not answer every hash keeps the row, and so does a list older than the one the row is known by. A HASHED
+ * row keeps its status [S20].
  */
 internal fun rematched(
     stored: AppScanResultEntity,
@@ -49,7 +51,9 @@ private fun matched(
     val files = stored.files.map { f -> f.copy(known = f.sha256 != null && found[next++]) }
     val known = files.any { it.known }
     val wasKnown = stored.verdict == AppVerdict.KNOWN_MALWARE
-    if (wasKnown && !known) return Rematch.NeedsScan
+    if (wasKnown && !known) {
+        return if (takesNoMarkBack(hashesAt, stored.hashesListAtUnix)) Rematch.Kept else Rematch.NeedsScan
+    }
     var row = stored.copy(files = files, hashesListAtUnix = hashesAt)
     if (known) {
         val (status, verdict) = Verdicts.decide(storedScan(row), null, stored.failure, stored.fullAnalysis)

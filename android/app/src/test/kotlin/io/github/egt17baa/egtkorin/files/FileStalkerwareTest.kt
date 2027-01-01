@@ -483,6 +483,28 @@ class FileStalkerwareTest {
         assertEquals(FileStatus.PARTIAL, row(f).status)
     }
 
+    /** After a change of keys the phone may be back to an older list: what a newer one marked waits for the next. */
+    @Test
+    fun a_list_older_than_the_one_of_a_match_does_not_withdraw_it() {
+        val f = file("only.bin")
+        install(5, sha(f))
+        scan(f)
+        val marked = row(f)
+        install(4)
+        newList()
+        newList()
+        assertEquals(marked, row(f))
+        assertEquals("asked once for that list", 0, engine.asked.size)
+
+        scan(f)
+        assertEquals(marked.findings to 5L, row(f).findings to row(f).stalkerwareListAtUnix)
+
+        install(5)
+        change(f) { it.copy(stalkerwareListAtUnix = 4) }
+        newList()
+        assertEquals(FileVerdict.NO_MATCH, row(f).verdict)
+    }
+
     @Test
     fun withdrawn_match_leaves_the_other_findings() {
         val only = file("only.bin")

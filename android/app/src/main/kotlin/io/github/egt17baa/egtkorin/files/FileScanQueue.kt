@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.data.eachPage
+import io.github.egt17baa.egtkorin.lists.takesNoMarkBack
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -472,7 +473,7 @@ class FileScanQueue(
             currentCoroutineContext().ensureActive()
             when (if (known) Listed.MATCH else ofEntries(pass, row, at)) {
                 Listed.MATCH -> storeListed(pass, row, at)
-                Listed.NONE -> if (row.findings.sayListed()) withdraw(row, at) else none += row.key()
+                Listed.NONE -> notListed(row, at, none)
                 Listed.READ_IT -> askToRead(pass, row)
                 Listed.OWN_ONLY -> tried += row.key()
                 Listed.NO_ANSWER -> answers = false
@@ -482,6 +483,19 @@ class FileScanQueue(
         }
         stampListed(none, at)
         return answers
+    }
+
+    /** The list of [at] does not have [row]: to be stamped ([none]), or its mark goes, unless it is of a newer list. */
+    private suspend fun notListed(
+        row: FileScanResultEntity,
+        at: Long,
+        none: MutableList<Pair<String, String>>,
+    ) {
+        when {
+            !row.findings.sayListed() -> none += row.key()
+            takesNoMarkBack(at, row.stalkerwareListAtUnix) -> tried += row.key()
+            else -> withdraw(row, at)
+        }
     }
 
     /** [row]'s entries are not known: to be read, unless it was for this list, or nobody could analyse it now. */
@@ -1254,7 +1268,9 @@ class FileScanQueue(
         }
         // GAP-1: a read that is not COMPLETE never says less than [previous]'s bad news about the same bytes.
         val clean = FileIdentities.skippable(file.identity, after, readStart)
-        val row = FileScanRules.carried(previous, finalRow(hashed, outcome, clean))
+        // With the list that this read asked, which step 1's row does not say when it kept an older match.
+        val asked = hashed.copy(hashesListAtUnix = listAt.takeIf { hash.hashesLoaded })
+        val row = FileScanRules.carried(previous, finalRow(asked, outcome, clean))
         val sha = row.sha256
         // Analysed again: what its own hash alone said before is not all that there is to compare now.
         if (sha != null) tried -= path to sha
@@ -1629,12 +1645,19 @@ class FileScanQueue(
         row: FileScanResultEntity,
     ): Boolean {
         if (pass.version == null || row.analyzerVersion != pass.version) return false
-        if (row.entries != 0 && row.hashesListAtUnix != pass.listAt) return false
+        if (row.entries != 0 && row.hashesListAtUnix != pass.listAt && !isKnownByNewer(row, pass.listAt)) return false
         // Not compared with the list of now (its rematch did not run or could not): read again, never skipped (C1).
-        if (pass.listAt != null && row.sha256 != null && row.hashesListAtUnix != pass.listAt) return false
+        val compared = pass.listAt == null || row.sha256 == null || row.hashesListAtUnix == pass.listAt
+        if (!compared && !isKnownByNewer(row, pass.listAt)) return false
         if (FileScanRules.mustRetry(row, listNow = pass.listAt != null, nowMs = clock())) return false
         return !pendingMove(row) && !retryMove(row)
     }
+
+    /** A known match by a list newer than the one of [listAt], which then has nothing to say of it: not read for it. */
+    private fun isKnownByNewer(
+        row: FileScanResultEntity,
+        listAt: Long?,
+    ): Boolean = row.verdict == FileVerdict.KNOWN_MALWARE && takesNoMarkBack(listAt, row.hashesListAtUnix)
 
     /** A known match not moved yet [S9]: no `moveFailure`, and not the path and hash the user restored. */
     private suspend fun pendingMove(row: FileScanResultEntity): Boolean =
@@ -1846,6 +1869,9 @@ internal object FileScanRules {
                     apkRisk = apk.apkRisk,
                     apkReasons = apk.apkReasons,
                     apkTrackers = apk.apkTrackers,
+                    // The date of the list that matched: with that of the older one asked now, its next look would
+                    // take the match back.
+                    hashesListAtUnix = if (match) same.hashesListAtUnix else row.hashesListAtUnix,
                 )
             } else {
                 row

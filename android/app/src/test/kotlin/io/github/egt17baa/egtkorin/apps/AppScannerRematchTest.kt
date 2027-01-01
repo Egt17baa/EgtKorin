@@ -131,6 +131,44 @@ class AppScannerRematchTest : AppScannerFixture() {
             assertEquals(1, engine.opens)
         }
 
+    /** After a change of keys the phone may be back to an older list: what a newer one marked waits for the next. */
+    @Test
+    fun a_list_older_than_the_one_that_marked_an_app_takes_nothing_back() =
+        runTest {
+            val known = listOf(ScannedFile("base.apk", hashOf("/data/app/a/base.apk"), true, null))
+            val marked = row("a", files = known, hashesListAt = 300, verdict = AppVerdict.KNOWN_MALWARE)
+            store(marked)
+            apps.install(appFacts("a", accessibility = true))
+            hashesAt = 299
+
+            assertEquals(0, scanner(this).rematchHashes())
+            assertEquals("no APK is read for it", emptyList<List<String>>(), engine.scans)
+            scanner(this).reconcile()
+            assertEquals(1, scanner(this).scanPackages(listOf("a"), force = true).let { engine.scans.size })
+            assertEquals("whoever asks", marked, results.rows.getValue("a"))
+            assertEquals("and nothing is told", emptyList<Alert>(), alerts)
+
+            hashesAt = 300
+            store(marked.copy(hashesListAtUnix = 299))
+            scanner(this).rematchHashes()
+            assertEquals("one of that date does", AppVerdict.HIGH, results.rows.getValue("a").verdict)
+            store(marked)
+            scanner(this).scanPackages(listOf("a"), force = true)
+            assertEquals("read again with it", AppVerdict.HIGH, results.rows.getValue("a").verdict)
+        }
+
+    /** Other bytes: nobody marked them. */
+    @Test
+    fun an_updated_app_does_not_keep_the_mark_of_a_newer_list() =
+        runTest {
+            val known = listOf(ScannedFile("base.apk", hashOf("/data/app/a/base.apk"), true, null))
+            store(row("a", files = known, hashesListAt = 300, verdict = AppVerdict.KNOWN_MALWARE).copy(versionCode = 0))
+            apps.install(appFacts("a", accessibility = true))
+            hashesAt = 299
+            scanner(this).reconcile()
+            assertEquals(AppVerdict.HIGH, results.rows.getValue("a").verdict)
+        }
+
     @Test
     fun rematch_rescans_a_row_whose_stored_hash_does_not_decode() =
         runTest {
