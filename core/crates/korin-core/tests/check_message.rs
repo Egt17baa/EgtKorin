@@ -853,6 +853,21 @@ fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
         assert!(took < Duration::from_millis(200), "{took:?} for {piece:?}");
     }
 
+    // A sentence full of premium-rate numbers, with and without what is looked for around them.
+    for piece in [
+        "806112233, ",
+        "806112233 min ",
+        "numero 806112233, llame al ",
+        "contacto 806112233, en ",
+        "atencion ",
+    ] {
+        let text = piece.repeat(limits.text_bytes / piece.len());
+        let start = Instant::now();
+        check(&text, &lists);
+        let took = start.elapsed();
+        assert!(took < Duration::from_millis(200), "{took:?} for {piece:?}");
+    }
+
     // Sixteen links full of what may be an address inside them, as they are and with a text after them.
     for piece in [
         "/",

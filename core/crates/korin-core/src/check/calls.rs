@@ -23,6 +23,8 @@ const NATIONAL: usize = 9;
 const MAX_SEPARATORS: usize = 3;
 /// Words looked at before a number, and after it, to know if it is a reference.
 const NEAR_WORDS: usize = 5;
+/// Words of a price after a number, at most.
+const PRICE_WORDS: usize = 12;
 
 /// Words folded as those of a message are.
 type Words = LazyLock<HashSet<String>>;
@@ -132,8 +134,36 @@ static TO: Words = LazyLock::new(|| folded(&["a", "al"]));
 /// What may be right before a number that is where to call, and says other things too: `el 806…` may be an order.
 static MAY_BE_TO: Words = LazyLock::new(|| folded(&["del", "el"]));
 
+/// What ends as a verb and is whom to call, or where: `llame al taller`.
+static NO_VERBS: Words = LazyLock::new(|| {
+    folded(&[
+        "alquiler",
+        "auxiliar",
+        "escolar",
+        "familiar",
+        "hogar",
+        "lugar",
+        "militar",
+        "particular",
+        "primer",
+        "taller",
+        "titular",
+    ])
+});
+
+/// What a price is written with, between a number and what is said of it.
+static PRICE: Words = LazyLock::new(|| {
+    folded(&[
+        "cent", "centimos", "coste", "eur", "euro", "euros", "h", "horas", "incluido", "iva",
+        "max", "maximo", "min", "minuto", "minutos", "precio",
+    ])
+});
+
 /// What may be between one of those and the number.
 static NUMBER: Words = LazyLock::new(|| folded(&["n", "num", "numero"]));
+
+/// Of a telephone too, if what it is for is next: `el número para pedir cita es el 806…`.
+static NUMBER_FOR: Words = LazyLock::new(|| folded(&["numero", "numeros"]));
 
 /// What a number that is no telephone is.
 static REFERENCES: Words = LazyLock::new(|| {
@@ -263,10 +293,12 @@ struct Said<'a> {
     words: Vec<(Range<usize>, String)>,
     /// Where the sentences end.
     ends: Vec<usize>,
-    /// The places in `words` of those of [`CALLS`].
+    /// The places in `words` of those of [`CALLS`], and of `en contacto`.
     calls: Vec<usize>,
-    /// And of those of [`MAY_BE_CALLS`].
+    /// Of those of [`MAY_BE_CALLS`].
     may_be_calls: Vec<usize>,
+    /// Of the ones of both lists that do not say whom to call.
+    open_calls: Vec<usize>,
 }
 
 impl Said<'_> {
@@ -277,18 +309,39 @@ impl Said<'_> {
                 (range, fold_for_match(word))
             })
             .collect();
-        let places = |list: &HashSet<String>| {
-            let words = all.iter().enumerate();
-            words
-                .filter(|(_, (_, word))| list.contains(word))
-                .map(|(at, _)| at)
-                .collect()
+        let ends = sentence_ends(text, &all);
+        let word = |at: usize| all.get(at).map(|(_, word)| word.as_str());
+        // The word at `at` if it is in the sentence of the one before it.
+        let same_sentence = |at: usize| {
+            let (before, _) = all.get(at.checked_sub(1)?)?;
+            let (range, word) = all.get(at)?;
+            let end = ends.get(ends.partition_point(|end| *end < before.end));
+            end.is_none_or(|end| *end >= range.start)
+                .then_some(word.as_str())
         };
+        let in_contact = |at: usize| {
+            word(at) == Some("contacto")
+                && at.checked_sub(1).and_then(word) == Some("en")
+                && same_sentence(at).is_some()
+        };
+        // `llame al 900…`, `llama a tu madre`, `contacta con Ana`.
+        let says_whom = |at: usize| match same_sentence(at + 1) {
+            Some("a") => !matches!(same_sentence(at + 2), Some("este" | "esta" | "ese")),
+            Some("al") => !same_sentence(at + 2).is_some_and(is_infinitive),
+            Some("con") => word(at).is_some_and(|word| word.starts_with("contact")),
+            _ => false,
+        };
+        let is_in = |list: &HashSet<String>, at: usize| word(at).is_some_and(|w| list.contains(w));
+        let places =
+            |is_one: &dyn Fn(usize) -> bool| (0..all.len()).filter(|at| is_one(*at)).collect();
         Said {
             text,
-            ends: sentence_ends(text, &all),
-            calls: places(&CALLS),
-            may_be_calls: places(&MAY_BE_CALLS),
+            calls: places(&|at| is_in(&CALLS, at) || in_contact(at)),
+            may_be_calls: places(&|at| is_in(&MAY_BE_CALLS, at)),
+            open_calls: places(&|at| {
+                (is_in(&CALLS, at) || is_in(&MAY_BE_CALLS, at)) && !says_whom(at)
+            }),
+            ends,
             words: all,
         }
     }
@@ -334,23 +387,19 @@ impl Said<'_> {
 
         let is_phone = to.is_some_and(|word| PHONES.contains(word) || TO.contains(word))
             || self.is_told_as_a_phone(start..first, range.start);
-        // `su pedido es el 806…` says what it is, and not where to call.
-        let is_to = is_phone
-            || (to.is_some_and(|word| MAY_BE_TO.contains(word))
-                && before().nth(to_at + 1) != Some("es"));
+        let is_to = is_phone || to.is_some_and(|word| MAY_BE_TO.contains(word));
         if !is_phone {
-            // `pedido 806…`, `pedido es el 806…`.
-            let words: Vec<_> = pairs().skip(to_at).take(NEAR_WORDS).collect();
-            let skipped = match words.as_slice() {
-                [("el", Some("es")), ..] => 2,
-                [("es", _), ..] => 1,
-                _ => 0,
-            };
-            let mut named = words.into_iter().skip(skipped);
-            if named
-                .find(|(word, _)| !is_number(word))
-                .is_some_and(is_reference)
+            // `su pedido es el 806…` says what it is, and not where to call.
+            let mut words = before().skip(to_at);
+            let nearest = words.next();
+            if nearest == Some("es")
+                || (matches!(nearest, Some("el" | "la")) && words.next() == Some("es"))
             {
+                return false;
+            }
+            // `pedido 806…`.
+            let named = pairs().skip(to_at).take(NEAR_WORDS);
+            if named.take(1).any(is_reference) {
                 return false;
             }
         }
@@ -358,33 +407,55 @@ impl Said<'_> {
         if after.next() == Some("es") && after.any(|word| is_reference((word, None))) {
             return false;
         }
+        let is_one_in = |places: &[usize], words: Range<usize>| {
+            let place = places.get(places.partition_point(|place| *place < words.start));
+            place.is_some_and(|place| *place < words.end)
+        };
         if !is_phone {
-            // `806…, llame ya`, and not `806…, llame al 900…`.
-            let mut after = near(next..end);
-            if after.next().is_some_and(|word| CALLS.contains(word))
-                && !matches!(after.next(), Some("a" | "al" | "con"))
+            // `806…, llame ya`, `806… (1,21 €/min), llame ya`, and not `806…, llame al 900…`.
+            let is_price = |(range, word): &&(Range<usize>, String)| {
+                let written = self.text.get(range.clone()).unwrap_or_default();
+                PRICE.contains(word) || written.chars().all(is_digit)
+            };
+            let after = self.words.get(next..end).unwrap_or_default();
+            let price = after.iter().take(PRICE_WORDS).take_while(is_price).count();
+            let at = next + price;
+            if at < end
+                && is_one_in(&self.calls, at..at + 1)
+                && is_one_in(&self.open_calls, at..at + 1)
             {
                 return true;
             }
-            let is_call =
-                |word: &str| CALLS.contains(word) || (is_to && MAY_BE_CALLS.contains(word));
+            let is_call = |(word, before): &(&str, Option<&str>)| {
+                CALLS.contains(*word)
+                    || (is_to && MAY_BE_CALLS.contains(*word))
+                    || (*word == "contacto" && *before == Some("en"))
+            };
             let mut before = pairs().take(NEAR_WORDS);
             if before
                 .by_ref()
-                .take_while(|(word, _)| !is_call(word))
+                .take_while(|pair| !is_call(pair))
                 .any(is_reference)
             {
                 return false;
             }
         }
-        let is_there = |places: &[usize]| {
-            let place = places.get(places.partition_point(|place| *place < start));
-            place.is_some_and(|place| *place < end)
-        };
-        is_there(&self.calls) || (is_to && is_there(&self.may_be_calls))
+        // Before the number any of them counts. After it, in `su presupuesto 806…, llame a la tienda`, the number says
+        // what it is of, and it is not where to call.
+        if is_one_in(&self.calls, start..first)
+            || (is_to && is_one_in(&self.may_be_calls, start..first))
+        {
+            return true;
+        }
+        let after = next..end;
+        if is_phone {
+            is_one_in(&self.calls, after.clone()) || is_one_in(&self.may_be_calls, after)
+        } else {
+            (is_to || start == first) && is_one_in(&self.open_calls, after)
+        }
     }
 
-    /// One of [`PHONES`] among `words`, the ones before the number at `number`, is of it: nothing but words is between
+    /// One of [`PHONES`], or what says it of a number, among `words`, the ones before the number at `number`, is of it: nothing but words is between
     /// them (`el teléfono de su envío es el 806…`). In `llama por teléfono` it is how to call.
     fn is_told_as_a_phone(&self, words: Range<usize>, number: usize) -> bool {
         let words = self.words.get(words).unwrap_or_default();
@@ -394,6 +465,13 @@ impl Said<'_> {
             if between.contains(|c| matches!(c, ',' | ';' | ':') || is_digit(c)) {
                 return false;
             }
+            // `el número para dar de baja el cargo es el 806…`, and not `el número de su mesa`.
+            let next = words.get(at + 1).map(|(_, word)| word.as_str());
+            let is_number =
+                NUMBER_FOR.contains(word) && next.is_some_and(|next| !matches!(next, "de" | "del"));
+            if word == "atencion" || is_number {
+                return true;
+            }
             let before = at.checked_sub(1).and_then(|at| words.get(at));
             if PHONES.contains(word) && before.is_none_or(|(_, word)| word != "por") {
                 return true;
@@ -402,6 +480,13 @@ impl Said<'_> {
         }
         false
     }
+}
+
+/// `al recibir` is when to call, and not whom.
+fn is_infinitive(word: &str) -> bool {
+    word.len() > 4
+        && !NO_VERBS.contains(word)
+        && ["ar", "er", "ir"].iter().any(|end| word.ends_with(end))
 }
 
 /// Where the sentences of `text`, whose words are `all`, end.
@@ -654,7 +739,18 @@ mod tests {
             ("Llama y di tu pedido, 806112233", false),
             ("Llama por tu pedido al 806112233", true),
             ("Llama, 806112233 es tu pedido", false),
-            ("Por el pedido de Ana, 806112233, llama con tu DNI", false),
+            ("Por el pedido de Ana, 806112233, contacta con Luis", false),
+            ("Tu pedido: en contacto con Ana, 806112233", true),
+            ("Tu pedido: contacto de Ana, 806112233", false),
+            ("El tel\u{E9}fono es el 806112233, escribe ya", true),
+            ("El aviso es el 806112233, escribe ya", false),
+            (
+                "Por el pedido de Ana, 806112233, contacta al recibir el aviso",
+                true,
+            ),
+            ("Por el pedido de Ana, 806112233, llama al taller", false),
+            ("Por el pedido de Ana, 806112233, llama a este", true),
+            ("Por el pedido de Ana, 806112233, llama. A las 3", true),
             ("Por el pedido de Ana, 806112233, llama ya", true),
             // It is a telephone if the sentence says so of it.
             (
@@ -678,7 +774,10 @@ mod tests {
     /// The words that are looked for as they are.
     #[test]
     fn the_short_words_are_the_same_once_folded() {
-        for word in ["a", "al", "cliente", "con", "el", "es", "por"] {
+        for word in [
+            "a", "al", "ar", "atencion", "cliente", "con", "contact", "contacto", "de", "del",
+            "el", "en", "er", "es", "ese", "esta", "este", "ir", "la", "por",
+        ] {
             assert_eq!(fold_for_match(word), word);
         }
     }
