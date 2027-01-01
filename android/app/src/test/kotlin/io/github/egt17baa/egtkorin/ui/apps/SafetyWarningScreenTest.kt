@@ -221,7 +221,10 @@ class SafetyWarningScreenTest {
         }
     }
 
-    /** EgtKorin repeats what the app declares; a match with a list goes first, and so does any other declaration. */
+    /**
+     * EgtKorin repeats what the app declares; a match with a list goes first, and so does any other declaration. By the
+     * settings of the app, which every sheet has: those of a listed app leave uninstalling to the assistant.
+     */
     @Test
     fun declared_parental_control_has_its_own_first_sentence() {
         show(AppVerdict.MEDIUM)
@@ -241,7 +244,7 @@ class SafetyWarningScreenTest {
             )
         for ((row, first) in cases) {
             state = stateOf(row.verdict).copy(row = row)
-            tap(R.string.apps_action_uninstall)
+            tap(R.string.apps_action_app_settings)
             assertEquals("${row.monitoringMark}/${row.verdict}", string(first), paragraphs()[1])
             inDialog(R.string.apps_safety_keep).performClick()
         }
@@ -253,9 +256,9 @@ class SafetyWarningScreenTest {
         val row = scanRow(pkg, AppVerdict.KNOWN_MALWARE).copy(monitoringMark = MonitoringMark.CHILD)
         for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
             state = stateOf(row.verdict).copy(row = row.copy(stalkerwareMatch = match))
-            tap(R.string.apps_action_uninstall)
+            tap(R.string.apps_action_app_settings)
             val first = listOf(R.string.apps_safety_first_listed, R.string.apps_safety_first_malware)
-            val texts = listOf(R.string.apps_uninstall_safety_title) + first + common
+            val texts = listOf(R.string.apps_safety_title_settings) + first + common
             assertEquals(texts.map(::string), paragraphs().take(texts.size))
             inDialog(R.string.apps_safety_keep).performClick()
         }
@@ -285,7 +288,7 @@ class SafetyWarningScreenTest {
             )
         for ((row, now, first) in cases) {
             state = stateOf(row.verdict).copy(row = row, facts = liveFacts(pkg).copy(monitoring = now))
-            tap(R.string.apps_action_uninstall)
+            tap(R.string.apps_action_app_settings)
             assertEquals("${row.monitoringMark}/$now/${row.verdict}", string(first), paragraphs()[1])
             inDialog(R.string.apps_safety_keep).performClick()
         }

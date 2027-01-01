@@ -32,8 +32,8 @@ import org.junit.Assert.fail
 
 /**
  * The assistant that helps to remove an app, over the app's own activity and with the parts that `MainActivity` gives
- * it, and Android's screens that it opens. No screen of the app leads to the assistant yet: once one does, a test goes
- * in by it.
+ * it, and Android's screens that it opens. [openAssistant] puts it there for any app, whatever its level; the road from
+ * the details of an app has a test of its own.
  */
 internal class AssistantUi(
     test: String,

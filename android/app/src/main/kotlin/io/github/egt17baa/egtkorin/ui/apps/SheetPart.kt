@@ -27,7 +27,7 @@ enum class SheetPart {
     /** «Guardar un informe»: while the app is there, what it is can still be kept. */
     REPORT,
 
-    /** The way to take the app away, after what helps and is not noticed. */
+    /** «Quiero quitarla»: to the assistant that helps to take the app away, after what helps and is not noticed. */
     ASSISTANT,
 
     /** What the app is and the trackers that it has. */

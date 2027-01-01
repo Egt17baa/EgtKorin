@@ -34,8 +34,8 @@ import java.util.Base64
  * the file results (the Files tab is a tab of [Home]); [FileDetail] needs a path ([FileDetailArg]); [Quarantine] may
  * name the held file an alert asked for ([QuarantineArg]). [PickedResult] is the one-off result of «Analizar archivo»
  * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty. [Check] is «Comprobar
- * enlace, mensaje o QR» (Plan 5c Task 22), in memory only too. [RemovalAssistant] helps to remove one app and needs its
- * package, as [Report], which saves what EgtKorin reads of that app; [Contacts] is who to call, and [StillVisible]
+ * enlace, mensaje o QR» (Plan 5c Task 22), in memory only too. [RemovalAssistant] helps to remove one app, is
+ * opened from its details only and needs its package, as [Report], which saves what EgtKorin reads of that app; [Contacts] is who to call, and [StillVisible]
  * what the screens about apps do not hide.
  */
 enum class Route {

@@ -1225,9 +1225,12 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `home_with_something_to_review_is_read_by_the_tool_and_not_shown_in_the_recents`: con algo que revisar, la
     herramienta de accesibilidad de la prueba lee la frase de Inicio y «Ver las apps» lleva a la lista; la imagen de
     recientes no enseña nada de Inicio.
+  - `the_details_of_an_app_to_review_lead_to_the_assistant_and_back`: el camino de una persona, de Inicio a la lista, a la
+    ficha y, con «Quiero quitarla», al asistente, sin que se abra nada de Android; «Atrás» vuelve a la ficha.
 
-  Todas corren en todas las versiones y el script exige la línea de las doce. El asistente se pone directamente sobre
-  `MainActivity`, con las mismas piezas, porque ninguna pantalla lleva aún a él.
+  Todas corren en todas las versiones y el script exige la línea de las trece. En las demás el asistente se pone
+  directamente sobre `MainActivity`, con las mismas piezas: la app que quitan no tiene por qué tener un nivel cuya ficha
+  lleve a él.
 - **`ReportEndToEndTest`** (`report/`). «Guardar un informe» como lo hace una persona: de la ficha de la app de prueba
   (`e2e-watch.apk`) al selector de Android y a un archivo en Descargas. Corre con esas dos apps instaladas, en todas las
   versiones, y el script exige la línea de las cuatro:
@@ -1574,7 +1577,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
 - **«Ver detalles» de un aviso** → abre la ficha de esa app (el aviso ya no tiene «Desinstalar», Tarea 29). En la
-  ficha, «Desinstalar» → «Antes de eliminar»; «Mantener por ahora» no hace nada y «Desinstalar de todos
+  ficha de una app sin «Quiero quitarla», «Desinstalar» → «Antes de eliminar»; «Mantener por ahora» no hace nada y «Desinstalar de todos
   modos» abre el diálogo del sistema (con riesgo bajo, análisis completo e instalada por una tienda
   conocida, el diálogo del sistema sale ya); tras desinstalar, la ficha dice que la app ya no está. Un aviso publicado por
   una versión anterior, con su «Desinstalar», solo abre la ficha.
@@ -2300,8 +2303,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`DevicePolicyManager`). Android no distingue para EgtKorin entre un fallo y una persona que cancela.
     «Ver a quién llamar», aquí y al final del aviso de seguridad, abre los contactos (`Route.Contacts`). Sus textos
     están comparados enteros, línea a línea, con los comprobados (`ContactTextsTest`); los números no son enlaces. El aviso
-    tiene también «Salir ya», porque tapa el de la pantalla de debajo, y sus tres botones están siempre a la vista. Por
-    ahora ningún botón de la app abre el asistente.
+    tiene también «Salir ya», porque tapa el de la pantalla de debajo, y sus tres botones están siempre a la vista.
+    Al asistente solo se entra por «Quiero quitarla», en la ficha de una app de los dos niveles que muestran la ayuda
+    delante; ahí va la última, igual que los demás botones y sin aviso propio, porque el asistente lo da antes del primer
+    paso. Ningún aviso de Android lo abre. «Atrás», también desde el informe abierto en él, vuelve a la ficha. La ficha de
+    las demás apps sigue con «Desinstalar».
   - **Guardar un informe** (`Route.Report`, con el paquete; todo en el paquete `report`): lo ofrecen la ficha de cualquier
     app analizada (con ayuda delante, entre «Mantener por ahora» y quitarla), el aviso antes de desinstalar, después de
     «Ver a quién llamar», y el asistente, hasta que la app ya no está. La pantalla dice qué es el archivo antes de guardarlo;
@@ -2445,7 +2451,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     sigue al color elegido, llega a 3:1 sobre cualquier cristal y nunca es el de un texto. El título ya lo dice todo sin
     ellos, así que el icono no se lee en voz alta. Los demás niveles y el malware no los llevan.
   - En esos dos, la ficha ofrece primero ayuda, que no se nota («Ver a quién llamar», «Mantener por ahora», que solo
-    cierra la ficha), y al final quitar la app, sin destacar y con su aviso; después, los datos y el resto de botones.
+    cierra la ficha, «Guardar un informe»), y al final «Quiero quitarla», sin destacar, que abre el asistente; después, los datos y el resto de botones.
     Los otros niveles y el malware conservan el orden de siempre. En las dos listas a la vez va delante la de apps
     espía, también en el aviso de seguridad, que dice las dos frases.
   - Si la app es el teclado o el autorrelleno del móvil, la ficha avisa de que no se busque ayuda escribiendo en él; en

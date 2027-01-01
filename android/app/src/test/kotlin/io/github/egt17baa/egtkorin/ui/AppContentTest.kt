@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -68,6 +69,7 @@ import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.RemovalState
 import io.github.egt17baa.egtkorin.ui.apps.RemovalViewModel
 import io.github.egt17baa.egtkorin.ui.apps.WATCHER
+import io.github.egt17baa.egtkorin.ui.apps.hiddenRow
 import io.github.egt17baa.egtkorin.ui.apps.scanRow
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.check.RecentsScreenshotShadow
@@ -110,6 +112,7 @@ class AppContentTest {
     private val requests = AppDetailRequests()
     private var now = (LIST_AT + 6 * DAY) * 1000
     private val stored = scanRow("com.example.stored")
+    private val watcher = hiddenRow().copy(packageName = WATCHER)
     private val home =
         HomeViewModel(
             NativeLoader {},
@@ -128,7 +131,7 @@ class AppContentTest {
     private val detail =
         AppDetailViewModel(
             AppDetailSources(
-                row = { name -> flowOf(stored.takeIf { it.packageName == name }) },
+                row = { name -> flowOf(listOf(stored, watcher).firstOrNull { it.packageName == name }) },
                 trust = flowOf(emptyList()),
                 settings = flowOf(Settings(appScanEnabled = true)),
                 capabilities = { ActiveCapabilities(null, null, null) },
@@ -399,6 +402,60 @@ class AppContentTest {
         rule.onNodeWithText("Paquete: $WATCHER").assertExists()
     }
 
+    private fun tap(label: String) {
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
+        rule.onNode(hasText(label) and hasClickAction()).performClick()
+        rule.waitForIdle()
+    }
+
+    /** Which screen it is, kept out of the image of the recents and for accessibility tools all along. */
+    private fun assertOn(text: String) {
+        rule.onNodeWithText(text, substring = true).assertExists()
+        assertEquals(text, false, recentsImage())
+        assertTrue(text, sensitive())
+    }
+
+    /** «Quiero quitarla» on the sheet, and each «Atrás» one step back along the same road. */
+    @Test
+    fun the_sheet_leads_to_the_assistant_and_its_report_and_back_to_the_sheet() {
+        show()
+        requests.request(WATCHER)
+        rule.waitForIdle()
+        assertOn(ON_SHEET)
+        tap("Quiero quitarla")
+        assertOn(ON_ASSISTANT)
+        tap("Guardar un informe")
+        assertOn(ON_REPORT)
+        tapBack()
+        assertOn(ON_ASSISTANT)
+        tapBack()
+        assertOn(ON_SHEET)
+        assertEquals("nothing of the assistant is kept", RemovalState(), removal.state.value)
+        assertEquals(0, launched)
+    }
+
+    /** The three places that open the report: the sheet, the warning of the sheet, and the assistant above. */
+    @Test
+    fun the_report_opened_from_the_sheet_or_from_its_warning_goes_back_to_the_sheet() {
+        show()
+        for (fromWarning in listOf(false, true)) {
+            requests.request(stored.packageName)
+            rule.waitForIdle()
+            if (fromWarning) {
+                tap("Desinstalar")
+                val inDialog = hasText("Guardar un informe") and hasAnyAncestor(isDialog())
+                rule.onNode(inDialog).performScrollTo().performClick()
+                rule.waitForIdle()
+            } else {
+                tap("Guardar un informe")
+            }
+            assertOn(ON_REPORT)
+            tapBack()
+            assertOn(ON_SHEET)
+        }
+        assertEquals(0, launched)
+    }
+
     /** How a save ended stays while its screen is open, in front or not, and goes with it. */
     @Test
     fun the_result_of_a_report_goes_only_with_its_screen() {
@@ -445,7 +502,7 @@ class AppContentTest {
         assertEquals(0, launched)
     }
 
-    /** Nothing in the app leads to it yet: a state saved with it on top does. */
+    /** Opened by a state saved with it on top, as when Android closes the app behind it. */
     @Test
     fun the_assistant_opens_for_its_app_and_forgets_it_on_leaving() {
         show()
@@ -678,6 +735,9 @@ class AppContentTest {
 
     private companion object {
         const val DAY = 24L * 60 * 60
+        const val ON_SHEET = "Detalles"
+        const val ON_ASSISTANT = "La app puede enterarse desde el primer paso."
+        const val ON_REPORT = "Este archivo recoge lo que EgtKorin"
     }
 }
 

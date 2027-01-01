@@ -462,6 +462,51 @@ class AppWatchEndToEndTest {
         val screens = assistantUi()
         val ui = screens.ui
         val control = ui.flow("the other app") { ForeignApp.controlLook(ui, "home") }
+        reviewNeeded()
+        val sentence = ui.string(R.string.shield_review)
+        ui.flow("home and the way to the apps") {
+            screens.openApp()
+            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
+            ui.click(R.string.apps_shield_open_list)
+            ui.find("the app in the list") { it.text == WATCH_LABEL }
+        }
+        ui.flow("home open") {
+            screens.openApp()
+            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
+        }
+        val look = RecentsThumbnail.take(RecentsThumbnail.taskOf("MainActivity"), RecentsThumbnail.frame(ui))
+        RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, mapOf("home" to look)))
+        passed("read, led to the apps, $look${ui.note()}")
+    }
+
+    /**
+     * The road to the assistant as a person takes it: home, the apps, the details of the app, «Quiero quitarla». Back
+     * from the assistant are the details.
+     */
+    @Test
+    fun the_details_of_an_app_to_review_lead_to_the_assistant_and_back() {
+        val screens = assistantUi()
+        val ui = screens.ui
+        reviewNeeded()
+        val title = ui.string(R.string.apps_detail_title)
+        val firstStep = ui.string(R.string.removal_first_step)
+        ui.flow("from home to the assistant and back") {
+            screens.openApp()
+            ui.click(R.string.apps_shield_open_list)
+            ui.click("the app in the list") { it.text == WATCH_LABEL }
+            ui.find("the details") { it.text == title }
+            ui.click(R.string.removal_title)
+            ui.find("the assistant") { it.text == firstStep }
+            val inFront = screens.front()
+            assertEquals("nothing of Android opened: $inFront", context.packageName, inFront?.packageName)
+            ui.click("the assistant's way back") { it.text == "‹ " + ui.string(R.string.navigate_back) }
+            ui.find("the details again") { it.text == title }
+        }
+        passed("home, apps, details, assistant and back to the details${ui.note()}")
+    }
+
+    /** The first app, read by the app's own scanner with its accessibility service on: one to review. */
+    private fun reviewNeeded() {
         val before = runBlocking { graph.settings.settings.first() }
         toRelease += {
             runBlocking {
@@ -477,20 +522,6 @@ class AppWatchEndToEndTest {
         }
         val row = checkNotNull(runBlocking { graph.db.appScans().get(WATCH) }) { "no row for $WATCH" }
         assertEquals("its level: ${row.reasons}", WatchLevel.HIDDEN_ACCESS, row.watchLevel)
-        val sentence = ui.string(R.string.shield_review)
-        ui.flow("home and the way to the apps") {
-            screens.openApp()
-            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
-            ui.click(R.string.apps_shield_open_list)
-            ui.find("the app in the list") { it.text == WATCH_LABEL }
-        }
-        ui.flow("home open") {
-            screens.openApp()
-            ui.find("the sentence on home") { sentence in it.text.orEmpty() || sentence in it.description.orEmpty() }
-        }
-        val look = RecentsThumbnail.take(RecentsThumbnail.taskOf("MainActivity"), RecentsThumbnail.frame(ui))
-        RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, mapOf("home" to look)))
-        passed("read, led to the apps, $look${ui.note()}")
     }
 
     // ---- the phone ----

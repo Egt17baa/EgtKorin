@@ -74,6 +74,7 @@ class AppDetailWatchTest {
                 onBack = { calls += "back" },
                 onContacts = { calls += "contacts" },
                 onReport = { calls += "report" },
+                onRemove = { calls += "remove" },
                 launch = { launched += it },
             )
         rule.setContent { AuroraTheme { AppDetailScreen(state, WATCHED, actions) } }
@@ -115,9 +116,10 @@ class AppDetailWatchTest {
             assertTrue(order.indexOf(SheetPart.ASSISTANT) < order.indexOf(SheetPart.FACTS))
             assertEquals("each part once", order.distinct(), order)
             val title = if (row == hiddenRow()) HIDDEN else LISTED
-            assertOrder(texts(row), title, CONTACTS, KEEP, REPORT, REMOVE, "Nombre de la app")
-            rule.assertSaid(1, REMOVE)
-            for (label in listOf(CONTACTS, KEEP, REPORT, REMOVE)) {
+            assertOrder(texts(row), title, CONTACTS, KEEP, REPORT, ASSISTANT, "Nombre de la app")
+            rule.assertSaid(1, ASSISTANT)
+            rule.assertSaid(0, UNINSTALL)
+            for (label in listOf(CONTACTS, KEEP, REPORT, ASSISTANT)) {
                 rule.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
             }
         }
@@ -131,21 +133,23 @@ class AppDetailWatchTest {
         }
         start()
         val texts = texts(listedRow())
-        val before = texts.subList(0, texts.place(REMOVE))
+        val before = texts.subList(0, texts.place(ASSISTANT))
         assertTrue("$before", before.none { "ajustes" in it || "esinstalar" in it })
     }
 
     /** What the two buttons of help do: open who to call, and close the sheet. Nothing of Android is opened. */
     @Test
-    fun keeping_it_for_now_closes_the_sheet_and_the_removal_warns_first() {
+    fun keeping_it_for_now_closes_the_sheet_and_the_removal_opens_the_assistant() {
         start()
         texts(listedRow())
         rule.onNodeWithText(CONTACTS).performClick()
         rule.onNodeWithText(KEEP).performClick()
         rule.onNodeWithText(REPORT).performClick()
         assertEquals(listOf("contacts", "back", "report"), calls)
-        rule.onNodeWithText(REMOVE).performClick()
-        rule.assertSaid(1, "Antes de eliminar")
+        calls.clear()
+        rule.onNodeWithText(ASSISTANT).performClick()
+        assertEquals(listOf("remove"), calls)
+        rule.assertSaid(0, "Antes de eliminar") // The assistant warns before its first step.
         assertEquals(emptyList<Intent>(), launched)
     }
 
@@ -155,8 +159,10 @@ class AppDetailWatchTest {
         start()
         val high = scanRow(WATCHED, AppVerdict.HIGH)
         for (row in listOf(scanRow(WATCHED), high, malwareRow(), capableRow(), declaredRow())) {
-            assertOrder(texts(row), "Nombre de la app", REPORT, REMOVE)
+            assertOrder(texts(row), "Nombre de la app", REPORT, UNINSTALL)
             rule.assertSaid(1, REPORT)
+            rule.assertSaid(1, UNINSTALL)
+            rule.assertSaid(0, ASSISTANT)
         }
         rule.onNodeWithText(REPORT).performClick()
         assertEquals(listOf("report"), calls)
@@ -170,11 +176,12 @@ class AppDetailWatchTest {
             val found = if (row == malwareRow()) SheetPart.MALWARE else SheetPart.RISK
             assertEquals(listOf(found, SheetPart.FACTS, SheetPart.UNINSTALL), sheetOrder(row))
             val texts = texts(row)
-            assertOrder(texts, "Nombre de la app", "Abrir ajustes de accesibilidad", REMOVE, "Abrir ajustes de la app")
+            val settings = "Abrir ajustes de accesibilidad"
+            assertOrder(texts, "Nombre de la app", settings, UNINSTALL, "Abrir ajustes de la app")
             assertTrue(texts.none { it == CONTACTS || it == KEEP })
         }
         val declared = malwareRow().copy(watchLevel = declaredRow().watchLevel, monitoringMark = MonitoringMark.CHILD)
-        assertOrder(texts(declared), MALWARE, "Se declara app de control parental", REMOVE)
+        assertOrder(texts(declared), MALWARE, "Se declara app de control parental", UNINSTALL)
         for (row in listOf(declaredRow(), capableRow())) {
             val today = listOf(SheetPart.WATCH, SheetPart.RISK, SheetPart.FACTS, SheetPart.UNINSTALL)
             assertEquals(today, sheetOrder(row))
@@ -185,7 +192,7 @@ class AppDetailWatchTest {
     fun app_in_both_lists_shows_the_spy_part_first() {
         start()
         val texts = texts(both)
-        assertOrder(texts, LISTED, "es idéntico a una muestra", MALWARE, "malware conocido", CONTACTS, KEEP, REMOVE)
+        assertOrder(texts, LISTED, "es idéntico a una muestra", MALWARE, "malware conocido", CONTACTS, KEEP, ASSISTANT)
         assertEquals(listOf(LISTED, MALWARE), rule.headings().drop(1).take(2))
     }
 
@@ -418,7 +425,8 @@ class AppDetailWatchTest {
         const val CONTACTS = "Ver a quién llamar"
         const val KEEP = "Mantener por ahora"
         const val REPORT = "Guardar un informe"
-        const val REMOVE = "Desinstalar"
+        const val ASSISTANT = "Quiero quitarla"
+        const val UNINSTALL = "Desinstalar"
         const val UNKNOWN = "No se pudo comprobar si esta app puede vigilar"
         const val TYPES =
             "Puede leer lo que escribes. Si crees que alguien te vigila, no busques ayuda escribiendo en este móvil."

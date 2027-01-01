@@ -311,6 +311,7 @@ private fun AppDetailRoute(
             onContacts = { navigate(Screen(Route.Contacts)) },
             onStillVisible = { navigate(Screen(Route.StillVisible)) },
             onReport = { navigate(Screen(Route.Report, packageName)) },
+            onRemove = { navigate(Screen(Route.RemovalAssistant, packageName)) },
         ),
     )
 }

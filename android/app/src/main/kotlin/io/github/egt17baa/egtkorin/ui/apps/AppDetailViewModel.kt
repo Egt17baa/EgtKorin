@@ -258,6 +258,8 @@ class AppDetailActions(
     val onStillVisible: () -> Unit = {},
     /** «Guardar un informe». */
     val onReport: () -> Unit = {},
+    /** «Quiero quitarla»: the assistant that helps to remove the app. */
+    val onRemove: () -> Unit = {},
 )
 
 /**

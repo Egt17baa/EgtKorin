@@ -101,7 +101,7 @@ private fun LazyListScope.sheetPart(
         }
 
         HELP_THEN_REMOVAL.first() -> {
-            item { HelpCard(state, row.packageName, actions, ask) }
+            item { HelpCard(actions) }
         }
 
         SheetPart.CONTACTS, SheetPart.KEEP, SheetPart.REPORT, SheetPart.ASSISTANT -> {
@@ -143,28 +143,27 @@ private fun Missing(
     }
 }
 
-/** What helps and is not noticed, then the removal, each in the place of its [SheetPart]. */
+/**
+ * What helps and is not noticed, then the way to the assistant that removes the app, each in the place of its
+ * [SheetPart]. Opening the assistant changes nothing and no screen of Android: it warns by itself before its first
+ * step, so there is no warning here, and its button looks like the others.
+ */
 @Composable
-private fun HelpCard(
-    state: AppDetailState,
-    packageName: String,
-    actions: AppDetailActions,
-    ask: (NoticeableStep?) -> Unit,
-) {
+private fun HelpCard(actions: AppDetailActions) {
     GlassCard {
         HELP_THEN_REMOVAL.forEach { part ->
             when (part) {
                 SheetPart.CONTACTS -> DetailButton(stringResource(R.string.contacts_see), onClick = actions.onContacts)
                 SheetPart.KEEP -> DetailButton(stringResource(R.string.apps_safety_keep), onClick = actions.onBack)
                 SheetPart.REPORT -> DetailButton(stringResource(R.string.report_save), onClick = actions.onReport)
-                SheetPart.ASSISTANT -> Removal(state, packageName, actions, ask)
+                SheetPart.ASSISTANT -> DetailButton(stringResource(R.string.removal_title), onClick = actions.onRemove)
                 else -> Unit
             }
         }
     }
 }
 
-/** The way to take the app away. */
+/** The way to take the app away where nothing asks for the assistant. */
 @Composable
 private fun Removal(
     state: AppDetailState,
