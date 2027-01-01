@@ -30,15 +30,16 @@ internal object LargeFileRules {
     const val RESTARTS = 1
 
     private const val NO_HASH_LIST = "no_hash_list"
+    private const val ENGINE_UNAVAILABLE = "engine_unavailable"
 
     /** What the hash step said, which stays when the file is read from its first page again. */
-    private val OF_THE_HASH = setOf(NO_HASH_LIST, "result_limit", "engine_unavailable")
+    private val OF_THE_HASH = setOf(NO_HASH_LIST, "result_limit", ENGINE_UNAVAILABLE)
 
     /**
      * [row] with what one more page says, [page]: bad news is there at once, and the row is complete only with the last
      * page ([next] null) and no reason against it in any. [first]: it is the first one, so nothing that other pages
-     * counted stays. [listAt]: the list that the page was compared with; the row keeps the older of both, so a newer
-     * one still has to be matched with all of it.
+     * counted stays. [listAt]: the list that the page was compared with, if it could be; the row keeps the older of
+     * both, so a newer one still has to be matched with all of it.
      */
     fun joined(
         row: FileScanResultEntity,
@@ -64,7 +65,7 @@ internal object LargeFileRules {
             findings = findings,
             issues = issues,
             entries = (if (first) 0 else row.entries) + (page.analysis?.entries?.size ?: 0),
-            hashesListAtUnix = older(row.hashesListAtUnix, listAt),
+            hashesListAtUnix = older(row.hashesListAtUnix, listAt.takeIf { ENGINE_UNAVAILABLE !in said.issues }),
             stalkerwareListAtUnix = row.stalkerwareListAtUnix ?: page.stalkerware?.stamp,
             apkRisk = apk?.level?.name ?: row.apkRisk,
             apkReasons = apk?.reasons?.map { it.name } ?: row.apkReasons,

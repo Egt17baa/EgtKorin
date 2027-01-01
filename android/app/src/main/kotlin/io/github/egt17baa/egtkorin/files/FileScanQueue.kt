@@ -2059,7 +2059,8 @@ internal object FileScanRules {
     /**
      * [was], of a large file with the same bytes ([samePages]), about the file that was opened now ([hashed]).
      * [compared]: its hash and its entries were all looked up in the list of [hashed], and [match]: one is in it.
-     * [named]: the name rule ran. What was missing only for want of that is not missing any more.
+     * [named]: the name rule ran. What was missing only for want of that is not missing any more: «engine_unavailable»
+     * may have been any of the two, so it takes both.
      */
     @Suppress("LongParameterList") // What the read says, each by its name.
     fun withPages(
@@ -2070,7 +2071,7 @@ internal object FileScanRules {
         named: Boolean,
         skippable: Boolean,
     ): FileScanResultEntity {
-        val gone = setOfNotNull(NO_HASH_LIST.takeIf { compared }, ENGINE_UNAVAILABLE.takeIf { named })
+        val gone = setOfNotNull(NO_HASH_LIST.takeIf { compared }, ENGINE_UNAVAILABLE.takeIf { named && compared })
         val issues = was.issues.filterNot { it in gone }
         val whole = issues.isEmpty() && (was.status == FileStatus.COMPLETE || was.issues.isNotEmpty())
         val findings = (was.findings + hashed.findings).distinct()

@@ -901,6 +901,45 @@ class LargeFileLaneTest {
         assertNull(row(f)!!.hashesListAtUnix)
     }
 
+    /**
+     * A page was not compared, and then neither was it when the file, with another date, was hashed again: that its
+     * name could be looked at says nothing of what is inside.
+     */
+    @Test
+    fun what_a_page_could_not_compare_stays_until_it_is_compared() {
+        fun read(name: String): File {
+            val f =
+                zip(
+                    name,
+                    "" to Said(1..1, next = "1", issues = listOf("engine_unavailable")),
+                    "1" to Said(2..2),
+                )
+            only(1)
+            turn()
+            assertNull("compared with no list", row(f)!!.hashesListAtUnix)
+            write(f, "content of $name")
+            return f
+        }
+        val f = read("a.zip")
+        engine.answers = false
+        offer(f)
+        assertEquals("hashed again", 2, engine.hashes.count { it == "a.zip" })
+        engine.answers = true
+        allows = { true }
+        turn()
+        assertEquals(listOf("", "1"), cursors("a.zip"))
+        assertEquals(FileStatus.PARTIAL, row(f)!!.status)
+        assertEquals(listOf("engine_unavailable"), row(f)!!.issues)
+
+        // Compared now with all that was read: that reason goes.
+        val g = read("b.zip")
+        offer(g)
+        allows = { true }
+        turn()
+        assertEquals(listOf("", "1"), cursors("b.zip"))
+        assertEquals(FileStatus.COMPLETE to LIST_AT, row(g)!!.status to row(g)!!.hashesListAtUnix)
+    }
+
     /** What is inside a file read in part counts for the list of spy apps too, but its absence says nothing. */
     @Test
     fun the_other_list_looks_at_what_was_read() {
