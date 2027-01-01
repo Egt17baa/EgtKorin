@@ -66,13 +66,13 @@ class AppScannerAnalyzerFailuresTest : AppScannerFixture() {
             val recorded = cursor.state.value.analyzerVersion
             assertEquals("a stopped pass records no version: what it skipped keeps its retry", 3, recorded)
 
-            // The next pass (the analyzer recovered) runs step 2 of the pending apps, and of the failed ones: the
-            // version changed since the last pass that ended.
+            // The next pass (the analyzer recovered) runs step 2 of the pending apps. Not of the failed ones, which
+            // this version already tried: they would end every pass before the others.
             trackerStep.analyzed.clear()
             failing()
             scanner(this).reconcile()
 
-            assertEquals(listOf("a", "b", "c", "d", "e"), analyzedApps())
+            assertEquals(listOf("d", "e"), analyzedApps())
             val after = results.rows.getValue("d")
             assertEquals(ScanStatus.COMPLETE to AppVerdict.KNOWN_MALWARE, after.status to after.verdict)
             assertEquals("no alert told again", 1, alerts.count { it.current.packageName == "d" })
@@ -293,6 +293,28 @@ class AppScannerAnalyzerFailuresTest : AppScannerFixture() {
 
             scanner(this).reconcile()
             assertEquals("no loop", listOf("a"), analyzedApps())
+        }
+
+    /** Three in a row stop the pass, which then records no version: the same three are not tried for ever. */
+    @Test
+    fun rows_that_end_the_pass_are_not_tried_again_by_the_same_version() =
+        runTest {
+            val names = listOf("a", "b", "c")
+            storeIncomplete(*names.map { it to TrackerIssue.ANALYZER_DIED }.toTypedArray())
+            cursor.state.value = ScanCursor(initialScanDoneMs = 1, analyzerVersion = 1)
+            analyzerVersion = 2
+            failing(*names.map { it to TrackerIssue.ANALYZER_DIED }.toTypedArray())
+
+            scanner(this).reconcile()
+            assertEquals(names, analyzedApps())
+            assertEquals("not a healthy pass", 1, cursor.state.value.analyzerVersion)
+
+            scanner(this).reconcile()
+            assertEquals("once with this version", names, analyzedApps())
+
+            analyzerVersion = 3
+            scanner(this).reconcile()
+            assertEquals("and again with another", names + names, analyzedApps())
         }
 
     // ---- A newer analyzer looks at the complete rows again, once ----

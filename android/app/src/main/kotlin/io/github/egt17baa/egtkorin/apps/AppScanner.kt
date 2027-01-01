@@ -562,8 +562,9 @@ class AppScanner(
         }
 
     /**
-     * A row left PARTIAL by a dead or timed-out analyzer, and the analyzer's version changed since the last pass; or a
-     * COMPLETE one whose trackers are not of the version of now (one that cannot be read asks for nothing).
+     * A row left PARTIAL by a dead or timed-out analyzer of another version, and the version changed since the last
+     * healthy pass; or a COMPLETE one whose trackers are not of the version of now (one that cannot be read asks for
+     * nothing).
      */
     private fun retriesTrackerStep(
         batch: Batch,
@@ -571,7 +572,10 @@ class AppScanner(
     ): Boolean =
         when (stored.status) {
             ScanStatus.PARTIAL -> {
-                batch.start.retriesAnalyzerFailures && stored.trackerIssues.any { it in ANALYZER_FAILURES }
+                // The version in the row too: a pass that was not healthy records none, and the next would start over.
+                batch.start.retriesAnalyzerFailures &&
+                    stored.trackersVersion != batch.start.analyzerVersion &&
+                    stored.trackerIssues.any { it in ANALYZER_FAILURES }
             }
 
             ScanStatus.COMPLETE -> {
