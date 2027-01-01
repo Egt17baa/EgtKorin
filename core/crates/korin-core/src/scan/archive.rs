@@ -167,7 +167,8 @@ pub enum WalkIssue {
     /// [`Limits::max_total_uncompressed`] was reached; the walk stopped.
     Total,
     /// An entry larger than its cap ([`TopLevel::max_entry`] at the top,
-    /// [`Limits::max_entry_size`] and 32 MiB nested).
+    /// [`Limits::max_entry_size`] and 32 MiB nested), or without memory to
+    /// read it.
     EntrySize,
     /// An entry expanding beyond [`Limits::max_ratio`] times its size.
     Ratio,
@@ -910,7 +911,8 @@ fn unicode_path_fields(mut extra: &[u8]) -> Vec<Vec<u8>> {
 /// cap from one that fits exactly), in blocks of [`READ_BLOCK`] with a
 /// deadline check before each. Returns the bytes read, and whether the read
 /// failed (`Some(issue)`); the bytes count against the total budget either
-/// way.
+/// way. A buffer that cannot be reserved (a 32-bit address space without room
+/// for it) is an entry too large to read, never an abort.
 fn read_entry(
     entry: &mut impl Read,
     cap: u64,
@@ -918,7 +920,10 @@ fn read_entry(
     st: &mut State<'_>,
 ) -> (Vec<u8>, Option<WalkIssue>) {
     let limit = cap.saturating_add(1);
-    let mut data = Vec::with_capacity(hint.saturating_add(1));
+    let mut data = Vec::new();
+    if data.try_reserve_exact(hint.saturating_add(1)).is_err() {
+        return (data, Some(WalkIssue::EntrySize));
+    }
     loop {
         if st.expired() {
             return (data, Some(WalkIssue::TimeLimit));

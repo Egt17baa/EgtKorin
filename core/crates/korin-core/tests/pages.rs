@@ -1158,6 +1158,74 @@ impl Seek for Parts {
     }
 }
 
+/// How long the first page of an APK takes when it has as many DEX as are
+/// read (8 of 64 MiB): they are all read before the page can end. It says the
+/// time; what it checks is that the pages end and nothing is left out.
+#[test]
+#[ignore = "large: run in release"]
+fn the_first_page_of_an_apk_with_the_most_dex() {
+    const DEX: usize = 64 << 20;
+    // As many types as a DEX can have, with names as long as are read in all.
+    let names: Vec<String> = (0..65_535)
+        .map(|n| format!("Lcom/made/{n:x}/{}/up;", "x".repeat(220)))
+        .collect();
+    let mut dex = dex::build_dex(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let named = dex.len();
+    assert!(named < DEX, "{named}");
+    dex.resize(DEX, 0);
+    dex[0x20..0x24].copy_from_slice(&(DEX as u32).to_le_bytes()); // file_size
+    // What is after the names compresses badly.
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for b in dex[named..].as_chunks_mut::<8>().0 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *b = (x & 0x7F3F_7F3F_7F3F_7F3F).to_le_bytes();
+    }
+    let method = SimpleFileOptions::default();
+    for (case, method) in [
+        (
+            "stored",
+            method.compression_method(CompressionMethod::Stored),
+        ),
+        ("deflated", method),
+    ] {
+        let mut one = ZipWriter::new(Cursor::new(Vec::new()));
+        one.start_file("0", method).unwrap();
+        one.write_all(&dex).unwrap();
+        let mut one = one.finish_into_readable().unwrap();
+        let mut all = ZipWriter::new(Cursor::new(Vec::new()));
+        all.start_file("AndroidManifest.xml", SimpleFileOptions::default())
+            .unwrap();
+        all.write_all(&app_manifest(true, vec![])).unwrap();
+        for n in 1..=8 {
+            let name = match n {
+                1 => "classes.dex".to_string(),
+                n => format!("classes{n}.dex"),
+            };
+            let entry = one.by_index_raw(0).unwrap();
+            all.raw_copy_file_rename(entry, name).unwrap();
+        }
+        let bytes = all.finish().unwrap().into_inner();
+        let size = bytes.len() as u64;
+        let mut file = Cursor::new(&bytes);
+        let mut limits = PageLimits::default();
+        let began = Instant::now();
+        page(&mut file, size, &limits, None);
+        println!("8 DEX of 64 MiB, {case}: first page {:?}", began.elapsed());
+        // The shortest page: what the DEX alone take.
+        limits.page_time = Duration::ZERO;
+        let began = Instant::now();
+        let first = page(&mut file, size, &limits, None);
+        println!("{case}, the shortest: {:?}", began.elapsed());
+        assert!(first.file.apk.is_some());
+        let (said, pages) = all_pages(&mut file, size, &limits);
+        println!("{case}: {pages} pages, {:?}", began.elapsed());
+        assert_eq!(said.issues, BTreeSet::new(), "{case}");
+        assert_eq!(said.entries.len(), 9, "{case}");
+    }
+}
+
 /// The last entry of a ZIP of 4 GiB is told, and the result is complete.
 #[test]
 #[ignore = "large: run in release"]

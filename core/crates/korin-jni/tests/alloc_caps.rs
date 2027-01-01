@@ -794,6 +794,42 @@ fn the_pages_hold_the_same_whatever_the_size() {
     assert!(peaks[4] < peaks[3] + 64 * 1024, "{peaks:?}");
 }
 
+/// An entry whose buffer cannot be reserved (an address space without room
+/// for it) is `entry_size`: the process goes on, the other entries are told
+/// and the result is not complete. The same at once and in pages.
+#[test]
+fn unreservable_entry_buffer_is_entry_size() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-entry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("one-large.zip");
+    let parts = sparse_zip(vec![
+        ("first.txt", vec![Part::Bytes(b"first".to_vec())]),
+        ("large.bin", vec![Part::Zeros(8 * MIB)]),
+        ("last.txt", vec![Part::Bytes(b"last".to_vec())]),
+    ]);
+    write_sparse(&path, &parts);
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let file = std::fs::File::open(&path).expect("open");
+    let page =
+        || korin_jni::api::analyze_file_page(id, file.as_fd(), "", 3_000, 900_000).expect("page");
+    let normal = analyze_file_json(id, &path);
+    let at_once = failing_large(4 * MIB as usize, 0, || analyze_file_json(id, &path));
+    let paged = failing_large(4 * MIB as usize, 0, page);
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(normal["issues"], serde_json::json!([]), "{normal}");
+    let paged = korin_core::scan::parse_page(&paged, None).expect("a page that is valid");
+    assert_eq!(paged.next, None);
+    assert_eq!(paged.file.issues, ["entry_size"]);
+    let told: Vec<_> = paged.file.entries.iter().map(|e| &e.path[..]).collect();
+    assert_eq!(told, ["first.txt", "last.txt"]);
+    assert_eq!(at_once["issues"], serde_json::json!(["entry_size"]));
+    let told = at_once["entries"].as_array().expect("entries").iter();
+    let told: Vec<_> = told.map(|e| e["path"].as_str().expect("path")).collect();
+    assert_eq!(told, ["first.txt", "last.txt"], "{at_once}");
+}
+
 /// Over 256 MiB the structure is not read at all: `structure_too_large`,
 /// under 1 MiB of heap.
 #[test]

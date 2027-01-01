@@ -2917,7 +2917,7 @@ comprueba el plazo: está acotado antes por los dos topes del directorio.
 | `Depth` | `depth` | Un ZIP anidado más hondo que `max_depth`. |
 | `Entries` | `entries` | Más entradas que `max_entries` (el recorrido para), o un ZIP anidado cuyo directorio declara más de las que quedan (no se abre). |
 | `Total` | `total` | Se agotó `max_total_uncompressed`; el recorrido para. |
-| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada). |
+| `EntrySize` | `entry_size` | Una entrada mayor que su tope (`TopLevel::max_entry` arriba, `max_entry_size` y 32 MiB anidada), o sin memoria para leerla. |
 | `Ratio` | `ratio` | Una entrada que pasa `max_ratio` veces su tamaño comprimido (mínimo 1 MiB). |
 | `Directory` | `directory` | Un directorio central por encima de su tope de bytes o de búsqueda. |
 | `Zip64Locator` | `zip64_locator` | Un localizador ZIP64 que no apunta a su registro, en cualquier nivel. |
@@ -3892,7 +3892,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `depth` | `scan::file` | Un comprimido anidado a más de 3 niveles. |
 | `entries` | `scan::file` | Más de 10 000 entradas; el recorrido para. |
 | `total` | `scan::file` | Más de 512 MiB descomprimidos en total; el recorrido para. |
-| `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada). |
+| `entry_size` | `scan::file` | Una entrada de más de 64 MiB (primer nivel) o de 32 MiB (anidada), o sin memoria para leerla: el análisis sigue con las demás. |
 | `ratio` | `scan::file` | Una entrada que se expande más de 100 veces (un DEX también). |
 | `directory` | `scan::file` | Un directorio central de más de 32 MiB, o que necesita más de 256 KiB de búsqueda. |
 | `zip64_locator` | `scan::file` | Un localizador ZIP64 que no apunta a su registro. |
