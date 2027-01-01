@@ -3716,10 +3716,15 @@ páginas, lo mismo), que fija `tests/alloc_caps.rs`:
 |---|---|---|
 | Una cadena corriente: 64 MiB → un ZIP de 32 MiB → una entrada de 32 MiB | 128 MiB | 130 MiB |
 | La misma con los directorios tan grandes como caben | 191 MiB | 224 MiB |
-| El peor que se sabe hacer: además, 650 000 registros en el de fuera | 193 MiB | 224 MiB |
+| Además, 650 000 registros en el de fuera | 193 MiB | 224 MiB |
+| Lo mismo, con un nombre Unicode en cada registro | 204 MiB | 224 MiB |
 | Un APK con 8 DEX de 64 MiB | 81 MiB | 224 MiB |
 | Entradas de 60 MiB, en archivos de 120 MiB, 1 GiB y 4 GiB | 60 MiB | El mismo en los tres (64 KiB) |
 | Una sola entrada de 1 GiB, leída en flujo | 0,2 MiB | 2 MiB |
+
+**Lo que este límite no cuenta.** El lector ZIP guarda además unos 40 bytes por cada campo extra de un
+registro. Un archivo hecho a propósito con millones de ellos pasa de esos límites: medido hasta 507 MiB, y el
+proceso aislado puede morir (`analyzer_died`, nunca un resultado bueno).
 
 El proceso aislado debe poder reservar **al menos 256 MiB** de montón nativo. Un DEX o una entrada sin sitio en
 la memoria es un motivo de parcial (`dex_too_large`, `entry_size`); si falla otra reserva, el proceso aislado

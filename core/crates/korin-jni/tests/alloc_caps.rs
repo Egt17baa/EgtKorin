@@ -849,8 +849,8 @@ struct WideZip {
 }
 
 impl WideZip {
-    fn record(&mut self, method: u16, crc: u32, sizes: [usize; 2], at: usize, names: [&[u8]; 2]) {
-        let [name, comment] = names;
+    fn record(&mut self, method: u16, crc: u32, sizes: [usize; 2], at: usize, names: [&[u8]; 3]) {
+        let [name, extra, comment] = names;
         let d = &mut self.directory;
         d.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0");
         d.extend_from_slice(&method.to_le_bytes());
@@ -859,12 +859,13 @@ impl WideZip {
         for n in sizes {
             d.extend_from_slice(&u32::try_from(n).expect("u32").to_le_bytes());
         }
-        for n in [name.len(), 0, comment.len()] {
+        for n in [name.len(), extra.len(), comment.len()] {
             d.extend_from_slice(&u16::try_from(n).expect("u16").to_le_bytes());
         }
         d.extend_from_slice(&[0; 8]);
         d.extend_from_slice(&u32::try_from(at).expect("u32").to_le_bytes());
         d.extend_from_slice(name);
+        d.extend_from_slice(extra);
         d.extend_from_slice(comment);
         self.records += 1;
     }
@@ -884,7 +885,13 @@ impl WideZip {
         b.extend_from_slice(&[0, 0]);
         b.extend_from_slice(name.as_bytes());
         b.extend_from_slice(data);
-        self.record(method, crc, [data.len(), size], at, [name.as_bytes(), b""]);
+        self.record(
+            method,
+            crc,
+            [data.len(), size],
+            at,
+            [name.as_bytes(), b"", b""],
+        );
         self
     }
 
@@ -900,7 +907,20 @@ impl WideZip {
             let n = u32::try_from(self.records).expect("u32");
             // Four bytes of a name of its own.
             let name = [0, 6, 12, 18].map(|by| b'0' + (n >> by & 0x3F) as u8);
-            self.record(0, 0, [0, 0], 0, [&name, &comment]);
+            self.record(0, 0, [0, 0], 0, [&name, b"", &comment]);
+        }
+        self
+    }
+
+    /// Records up to `bytes` of directory, each with its name again in so many
+    /// Unicode Path fields.
+    fn renamed(mut self, bytes: usize, fields: usize) -> WideZip {
+        while self.directory.len() + 50 + 13 * fields <= bytes {
+            let n = u32::try_from(self.records).expect("u32");
+            let name = [0, 6, 12, 18].map(|by| b'0' + (n >> by & 0x3F) as u8);
+            let crc = !crc_update(!0, name);
+            let field = [&b"\x75\x70\x09\0\x01"[..], &crc.to_le_bytes(), &name].concat();
+            self.record(0, 0, [0, 0], 0, [&name, &field.repeat(fields), b""]);
         }
         self
     }
@@ -956,7 +976,31 @@ fn deflated_zeros(n: usize) -> Vec<u8> {
     out
 }
 
-/// The most that is held at once, whatever the file: archives one inside
+/// What a directory made of extra fields takes: the ZIP reader keeps each of
+/// them parsed, which no limit counts yet. It asks for what the other
+/// directories are held to, and is not met.
+#[test]
+#[ignore = "known: 380 MiB, over the 224 MiB it asks for"]
+fn a_directory_of_extra_fields_is_held_to_the_same() {
+    let _m = measuring();
+    let mut wide = WideZip::default();
+    // Empty fields of a kind nobody knows.
+    let fields = [0xFE, 0xCA, 0, 0].repeat(16_000);
+    for n in 0..500 {
+        let name = format!("{n:04}");
+        wide.record(0, 0, [0, 0], 0, [name.as_bytes(), &fields, b""]);
+    }
+    let name = format!("korin-jni-alloc-extra-{}.zip", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, wide.done()).expect("write");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let (_, peak) = peak_above_start(|| analyze_file_json(id, &path));
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_file(&path);
+    assert!(peak <= (224 * MIB) as usize, "{peak}");
+}
+
+/// The most that is held at once: archives one inside
 /// another whose directories are as large as one may be, and an archive with
 /// as many records as fit in one. Read at once and in pages.
 #[test]
@@ -988,19 +1032,27 @@ fn the_directories_open_at_once_have_a_limit() {
     let alone = WideZip::default().stored("a", b"1").widened(31 * M, 65_000);
     let alone = alone.done();
     for (case, inside, records) in [
-        ("a chain", vec![&narrow], false),
-        ("a chain of wide directories", vec![&full], false),
-        ("three in a row", vec![&alone; 3], false),
-        ("many records", vec![], true),
-        ("many records and the wide chain", vec![&full], true),
+        ("a chain", vec![&narrow], ""),
+        ("a chain of wide directories", vec![&full], ""),
+        ("three in a row", vec![&alone; 3], ""),
+        ("many records", vec![], "small"),
+        ("many records and the wide chain", vec![&full], "small"),
+        (
+            "many records, renamed, and the wide chain",
+            vec![&full],
+            "renamed",
+        ),
     ] {
         let mut outer = WideZip::default();
         for (n, inside) in inside.into_iter().enumerate() {
             outer = outer.stored(&format!("{n}.zip"), inside);
         }
-        if records {
-            outer = outer.widened(32 * M - 200_000, 0);
-        }
+        let bytes = 32 * M - 300_000;
+        outer = match records {
+            "small" => outer.widened(bytes, 0),
+            "renamed" => outer.renamed(bytes, 1),
+            _ => outer,
+        };
         std::fs::write(&path, outer.done()).expect("write");
         let (v, at_once) = peak_above_start(|| analyze_file_json(id, &path));
         let (issues, paged) = peak_above_start(|| page_issues(id, &path));
@@ -1027,7 +1079,7 @@ fn the_directories_open_at_once_have_a_limit() {
             "{case}: {at_once} {paged}"
         );
         // What is not opened is said.
-        let want = case.starts_with("many records and");
+        let want = case.starts_with("many") && case.ends_with("chain");
         assert_eq!((refused, refused_in_pages), (want, want), "{case}");
     }
 }

@@ -608,7 +608,12 @@ impl DexPhase<'_> {
                 continue;
             };
             let names = match entry.name() {
-                Ok(shown) => entry_names(&shown, headers.get(&entry.central_header_start())),
+                Ok(shown) => {
+                    let header = headers
+                        .names(&mut reader, entry.central_header_start())
+                        .map_err(|_| ScanIssue::Unreadable)?;
+                    entry_names(&shown, header.as_ref())
+                }
                 // An unreadable name might be a DEX.
                 Err(_) => {
                     self.report(ScanIssue::DexInvalid);
