@@ -10,11 +10,39 @@ import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
-/** Pre-flight ruling 6, the app's one rule of trust: a trust row, a known signer, and the same one. */
+/**
+ * Pre-flight ruling 6, the app's one rule of trust: a trust row, a known signer, and the same one; and not given to an
+ * install before this one ([ofEarlierInstall]).
+ */
 fun isTrusted(
     row: AppScanResultEntity,
     trust: TrustedAppEntity?,
-): Boolean = trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest
+): Boolean =
+    trust != null && row.signingDigest != null && trust.signingDigest == row.signingDigest &&
+        ofEarlierInstall(row, trust) != true
+
+/** [trust] was given before the app of [row] was installed; null: one of the two dates is not known. */
+internal fun ofEarlierInstall(
+    row: AppScanResultEntity,
+    trust: TrustedAppEntity,
+): Boolean? = row.firstInstallTime?.takeIf { trust.addedMs > 0 }?.let { trust.addedMs < it }
+
+/**
+ * [trust] is not of the install of [row]. With no other install seen, only if the dates say so ([ofEarlierInstall]).
+ * With [replaced], the stored result of another install, unless they say that it is: this install is not before that
+ * one, and the trust was given since, and not later than [nowMs]. A clock that was moved leaves them out of order.
+ */
+internal fun notOfInstall(
+    row: AppScanResultEntity,
+    trust: TrustedAppEntity,
+    replaced: AppScanResultEntity?,
+    nowMs: Long,
+): Boolean {
+    if (replaced == null) return ofEarlierInstall(row, trust) == true
+    val at = row.firstInstallTime
+    val before = replaced.firstInstallTime
+    return at == null || before == null || at < before || trust.addedMs !in at..nowMs
+}
 
 /**
  * «Ya no confío» (Plan 5a decision D9, kept by Plan 5b): the trust row goes and **no alert is posted**, now or by a
@@ -55,6 +83,19 @@ internal class TrustOfGone(
             val gone = contained(false) { trusted.get(name) != null && apps.isKnown(name) == false }
             if (gone) forget(name)
         }
+    }
+
+    /**
+     * Forgets the trust that is not of the install of [row] ([notOfInstall]), which takes the place of [replaced], of
+     * another install, if there is one. Read here and not before: the person may have trusted this one meanwhile.
+     */
+    suspend fun forgetEarlier(
+        row: AppScanResultEntity,
+        replaced: AppScanResultEntity?,
+        nowMs: Long,
+    ) {
+        val earlier = contained(false) { trusted.get(row.packageName)?.let { notOfInstall(row, it, replaced, nowMs) } }
+        if (earlier == true) forget(row.packageName)
     }
 
     suspend fun forget(name: String) = contained(Unit) { trusted.untrust(name) }

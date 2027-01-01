@@ -34,6 +34,13 @@ import kotlin.coroutines.CoroutineContext
 class AppScannerTrustTest : AppScannerFixture() {
     private fun trust(vararg names: String) = names.forEach { trusted.rows[it] = TrustedAppEntity(it, "sig-1", 1) }
 
+    private fun trustAt(
+        name: String,
+        at: Long,
+    ) {
+        trusted.rows[name] = TrustedAppEntity(name, "sig-1", at)
+    }
+
     private val kept: Set<String> get() = trusted.rows.keys.toSet()
 
     /** The two full passes, each from the same start. */
@@ -201,7 +208,7 @@ class AppScannerTrustTest : AppScannerFixture() {
     fun an_install_time_that_is_not_known_takes_no_trust_away() =
         runTest {
             store(row("a"))
-            trust("a")
+            trustAt("a", 30)
             apps.install(appFacts("a", version = 2, updated = 30, firstInstall = 30))
             val s = scanner(this)
             s.reconcile()
@@ -209,6 +216,137 @@ class AppScannerTrustTest : AppScannerFixture() {
             s.reconcile()
             assertEquals(setOf("a"), kept)
             assertTrue(alerts.all { it.trusted })
+        }
+
+    /** Its result may be gone, or never have been of the one before: the dates say it alone. */
+    @Test
+    fun a_trust_given_before_the_install_goes_without_a_result_of_before() =
+        runTest {
+            trust("a")
+            apps.install(appFacts("a", firstInstall = 30))
+            scanner(this).reconcile()
+            assertEquals(emptySet<String>(), kept)
+            assertFalse(alerts.single().trusted)
+        }
+
+    /** The person trusted the new one before its first analysis. */
+    @Test
+    fun a_trust_given_after_the_install_is_of_it() =
+        runTest {
+            store(row("a").copy(firstInstallTime = 1))
+            trustAt("a", 31)
+            apps.install(appFacts("a", version = 2, updated = 30, firstInstall = 30))
+            scanner(this).reconcile()
+            assertEquals(setOf("a"), kept)
+            assertTrue(alerts.single().trusted)
+        }
+
+    /** Another install was seen: the trust is of it only if it came after the stored one, and the trust in between. */
+    @Test
+    fun of_another_install_the_trust_stays_only_if_every_date_is_in_order() =
+        runTest {
+            val cases =
+                listOf(
+                    Triple(30L, 30L, true),
+                    Triple(30L, now, true),
+                    Triple(30L, 29L, false),
+                    Triple(30L, now + 1, false),
+                    // Installed again with a clock that had gone back.
+                    Triple(5L, 31L, false),
+                )
+            for ((installedAt, trustedAt, stays) in cases) {
+                val why = "installed $installedAt, trusted $trustedAt"
+                alerts.clear()
+                store(row("a").copy(firstInstallTime = 10))
+                trustAt("a", trustedAt)
+                apps.install(appFacts("a", version = 2, updated = 30, firstInstall = installedAt))
+                scanner(this).reconcile()
+                assertEquals(why, if (stays) setOf("a") else emptySet(), kept)
+                assertEquals(why, stays, alerts.single().trusted)
+            }
+        }
+
+    /** The same install, whatever its dates: a clock that goes back takes nothing away. */
+    @Test
+    fun of_the_same_install_a_trust_of_a_later_date_than_now_stays() =
+        everyFullPass { pass ->
+            apps.install(appFacts("a", firstInstall = 1))
+            trustAt("a", now + 1)
+            pass()
+            apps.install(appFacts("a", version = 2, updated = 20, firstInstall = 1))
+            pass()
+            assertEquals(setOf("a"), kept)
+            assertTrue(alerts.last().trusted)
+        }
+
+    /** Its result does not change, so it is not written: the trust that does not count goes all the same. */
+    @Test
+    fun a_trust_of_an_earlier_install_goes_in_a_full_pass_that_writes_nothing() =
+        everyFullPass { pass ->
+            apps.install(appFacts("a", firstInstall = 30))
+            apps.install(appFacts("counts", firstInstall = 30))
+            apps.install(appFacts("undated", firstInstall = 30))
+            apps.install(appFacts("unknown", firstInstall = null))
+            pass()
+            val written = alerts.size
+            trustAt("a", 29)
+            trustAt("counts", 30)
+            trustAt("undated", 0)
+            trustAt("unknown", 1)
+            pass()
+            assertEquals(setOf("counts", "undated", "unknown"), kept)
+            assertEquals("nothing written", written, alerts.size)
+            assertEquals("nobody is asked", emptyList<String>(), apps.asked)
+        }
+
+    /** Of a trust with no date, only another install between two analyses says something. */
+    @Test
+    fun a_trust_without_date_goes_only_with_another_install() =
+        runTest {
+            trustAt("a", 0)
+            apps.install(appFacts("a", firstInstall = 30))
+            val s = scanner(this)
+            s.reconcile()
+            assertEquals(setOf("a"), kept)
+            assertTrue(alerts.last().trusted)
+            apps.install(appFacts("a", version = 2, updated = 40, firstInstall = 40))
+            s.reconcile()
+            assertEquals(emptySet<String>(), kept)
+            assertFalse(alerts.last().trusted)
+        }
+
+    /** «Confío» tapped while the analysis is about to delete the earlier one. */
+    @Test
+    fun a_trust_given_meanwhile_is_not_deleted() =
+        runTest {
+            store(row("a").copy(firstInstallTime = 1))
+            trust("a")
+            apps.install(appFacts("a", version = 2, updated = 30, firstInstall = 30))
+            var reads = 0
+            trusted.beforeGet = { if (++reads == 2) trustAt("a", 31) }
+            scanner(this).reconcile()
+            assertEquals(31L, trusted.rows["a"]?.addedMs)
+        }
+
+    /** The one that could not be deleted never silences the alert, and goes with the next result that is written. */
+    @Test
+    fun a_trust_that_stays_by_a_failure_does_not_count_afterwards() =
+        runTest {
+            answer = policyAnswer()
+            store(row("a").copy(firstInstallTime = 1))
+            trust("a")
+            apps.install(appFacts("a", version = 2, updated = 30, firstInstall = 30, accessibility = true))
+            trusted.beforeUntrust = { throw IOException("locked") }
+            val s = scanner(this)
+            s.reconcile()
+            assertEquals(setOf("a"), kept)
+            val told = results.rows.getValue("a")
+            assertEquals(AppVerdict.HIGH to AlertKind.HIGH_RISK.name, told.verdict to told.alertedKind)
+            assertEquals(emptyList<LedgerEntry>(), AppAlertLedger(results, trusted, recordingSink).pending())
+            trusted.beforeUntrust = {}
+            s.scanPackages(listOf("a"), force = true)
+            assertEquals(emptySet<String>(), kept)
+            assertEquals("told once", AlertKind.HIGH_RISK.name, results.rows.getValue("a").alertedKind)
         }
 
     // ---- deleting ----

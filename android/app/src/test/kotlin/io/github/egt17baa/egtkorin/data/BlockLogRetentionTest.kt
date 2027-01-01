@@ -16,7 +16,7 @@ private class RecordingDao(
     private val failure: Throwable? = null,
     private val removed: Int = 3,
 ) : BlockEventDao {
-    var cutoff: Long? = null
+    var kept: LongRange? = null
     var cleared = 0
 
     override suspend fun insertAll(e: List<BlockEventEntity>) = Unit
@@ -25,9 +25,12 @@ private class RecordingDao(
 
     override suspend fun trimTo(keep: Int): Int = 0
 
-    override suspend fun deleteOlderThan(cutoffMs: Long): Int {
+    override suspend fun deleteOutside(
+        fromMs: Long,
+        toMs: Long,
+    ): Int {
         failure?.let { throw it }
-        cutoff = cutoffMs
+        kept = fromMs..toMs
         return removed
     }
 
@@ -43,13 +46,14 @@ class BlockLogRetentionTest {
     private val now = 1_800_000_000_000L
 
     @Test
-    fun purge_deletes_what_is_older_than_seven_days() {
+    fun purge_keeps_seven_days_and_one_ahead() {
         val dao = RecordingDao()
 
         val removed = runBlocking { dao.purgeExpired(now) }
 
         assertEquals(3, removed)
-        assertEquals(now - 7L * 24 * 60 * 60 * 1000, dao.cutoff)
+        val day = 24L * 60 * 60 * 1000
+        assertEquals(now - 7 * day..now + day, dao.kept)
     }
 
     @Test

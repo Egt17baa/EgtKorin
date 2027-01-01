@@ -41,34 +41,85 @@ internal fun matches(row: AppScanResultEntity?): Boolean {
 }
 
 /**
- * Whether all that [row] says of the lists is of its own analysis, with the ones [installed]: one that fails, or that
- * finds no list to compare with, keeps the match of an earlier one.
+ * Whether the match of [row] with the list of spy apps is of an analysis before its own. Its date says with which list
+ * the files of the row were compared: another one, or none, is not of this analysis.
  */
-private fun isOfNow(
+private fun spyMatchIsKept(
     row: AppScanResultEntity,
     installed: ActiveLists?,
 ): Boolean {
-    fun same(
-        matchedAt: Long?,
-        installedAt: Long?,
-    ) = matchedAt != null && matchedAt == installedAt
-    return row.status != ScanStatus.FAILED &&
-        (!isListed(row) || same(row.stalkerwareListAtUnix, stalkerwareList(installed).listAt)) &&
-        (row.verdict != AppVerdict.KNOWN_MALWARE || same(row.hashesListAtUnix, installed.hashesListAt()))
+    val at = row.stalkerwareListAtUnix
+    return isListed(row) && (at == null || at != stalkerwareList(installed).listAt)
 }
+
+/** The same of the list of known malware, whose date is that of the comparison. */
+private fun malwareIsKept(
+    row: AppScanResultEntity,
+    installed: ActiveLists?,
+): Boolean {
+    val at = row.hashesListAtUnix
+    return row.verdict == AppVerdict.KNOWN_MALWARE && (at == null || at != installed.hashesListAt())
+}
+
+/** Whether the app was updated, or installed again, between both. */
+private fun changed(
+    before: AppScanResultEntity,
+    row: AppScanResultEntity,
+): Boolean = before.versionCode != row.versionCode || before.lastUpdateTime != row.lastUpdateTime
+
+/** A list that had the app in [before] does not have it in [row]. */
+private fun lostOne(
+    before: AppScanResultEntity,
+    row: AppScanResultEntity,
+): Boolean {
+    val malware = AppVerdict.KNOWN_MALWARE
+    return (isListed(before) && !isListed(row)) || (before.verdict == malware && row.verdict != malware)
+}
+
+/** Without the matches that are not of its analysis: the page then says that it was not compared with that list. */
+private fun AppScanResultEntity.withoutKept(
+    spy: Boolean,
+    malware: Boolean,
+): AppScanResultEntity =
+    copy(
+        stalkerwareMatch = stalkerwareMatch.takeUnless { spy },
+        stalkerwareListAtUnix = stalkerwareListAtUnix.takeUnless { spy },
+        verdict = if (malware) AppVerdict.NOT_RATED else verdict,
+    )
 
 /**
  * [this] with what the analysis [row], made for this report, says of the app, in the words of its page at [nowMs], with
- * the lists [installed] now. Without one, or when part of it is of an earlier one ([isOfNow]), nothing of it is given.
- * That it is of the very install that was read is asked by [reportText].
+ * the lists [installed] now. [before] is what was stored until then. A match that is not of this analysis is not given:
+ * beside one that is, the report only says that there was an earlier one, and so it does when a list no longer has an
+ * app that changed. Without an analysis, or when it only has matches of before, nothing of it is given. That it is of
+ * the very install that was read is asked by [reportText].
  */
 internal fun ReportData.withAnalysis(
     row: AppScanResultEntity?,
+    before: AppScanResultEntity?,
     installed: ActiveLists?,
     res: Resources,
     nowMs: Long,
 ): ReportData {
-    if (row == null || !isOfNow(row, installed)) return this
+    if (row == null || row.status == ScanStatus.FAILED) return this
+    val spyKept = spyMatchIsKept(row, installed)
+    val malwareKept = malwareIsKept(row, installed)
+    val ofNow = row.withoutKept(spyKept, malwareKept)
+    val kept = spyKept || malwareKept
+    val lost = before != null && changed(before, row) && lostOne(before, row)
+    return if (kept && !matches(ofNow)) {
+        this
+    } else {
+        given(ofNow, installed, res, nowMs).copy(earlierMatchBeside = kept || lost)
+    }
+}
+
+private fun ReportData.given(
+    row: AppScanResultEntity,
+    installed: ActiveLists?,
+    res: Resources,
+    nowMs: Long,
+): ReportData {
     val sheet =
         AppDetailState(
             packageName = row.packageName,

@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -403,6 +404,31 @@ class AppsModuleStateTest {
         assertFalse(isTrusted(row.copy(signingDigest = null), trustOf("com.a")))
     }
 
+    /** Trust is of the install that there was; the tab, the list and the sheet ask the same. */
+    @Test
+    fun is_trusted_needs_a_trust_given_to_this_install() =
+        runTest {
+            val row = hiddenRow().copy(firstInstallTime = 100)
+
+            fun given(at: Long) = trustOf(row.packageName).copy(addedMs = at)
+            val cases =
+                listOf(
+                    Triple(row, 99L, false),
+                    Triple(row, 100L, true),
+                    Triple(row, 101L, true),
+                    Triple(row, 0L, true),
+                    Triple(row.copy(firstInstallTime = null), 99L, true),
+                )
+            for ((of, at, expected) in cases) {
+                val what = "${of.firstInstallTime} $at"
+                assertEquals(what, expected, isTrusted(of, given(at)))
+                assertEquals(what, expected, appRow(of, given(at)).trusted)
+                fake.rows.value = listOf(of)
+                fake.trust.value = listOf(given(at))
+                assertEquals(what, !expected, follow().last().reviewNeeded)
+            }
+        }
+
     @Test
     fun full_running_is_read_again_after_a_failure() =
         runTest {
@@ -529,6 +555,18 @@ class AppsModuleStateTest {
                 )
             fake.rows.value = rows
             assertEquals(4, follow().last().declared)
+        }
+
+    /** It counts as any other. */
+    @Test
+    fun a_match_without_date_is_one_to_review() =
+        runTest {
+            fake.rows.value = listOf(listedRow().copy(stalkerwareListAtUnix = null))
+            val list = flowOf(StalkerwareList(LIST_AT, whole = ListWhole.WHOLE))
+            val seen = follow(fake.sources(stalkerwareListFlow = list)).last()
+            assertEquals(1, seen.listed)
+            assertTrue(seen.reviewNeeded)
+            assertEquals(null, seen.spyListGap(LIST_AT * 1000))
         }
 
     /** Nothing is said of the list before it is read, and a failed read is not a comparison. */

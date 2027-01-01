@@ -95,8 +95,10 @@ data class ReportData(
     val reasons: Read<List<String>>,
     /** Each source whose list has it; empty: none has. */
     val lists: List<ReportList>,
-    /** An analysis that is not [analysedAt] found it in a list. */
+    /** An analysis of before, or the one made for this report, found it in a list. Said only when no level is given. */
     val earlierMatch: Boolean = false,
+    /** The one of [analysedAt] does not say so, and another one found it in a list: said after the level. */
+    val earlierMatchBeside: Boolean = false,
     val phoneModel: String,
     val androidVersion: String,
     val appVersion: String,
@@ -169,7 +171,7 @@ enum class ReportLine {
     /** The sentence in the place of level, reasons and lists without an analysis of now and of this install. */
     LEVEL_NOT_GIVEN,
 
-    /** After it, when an earlier analysis did find the app in a list: that is never left unsaid. */
+    /** After it, or after what is given, when an earlier analysis did find the app in a list that it does not say. */
     EARLIER_MATCH,
     REASONS,
     LIST,
@@ -307,6 +309,7 @@ private class Report(
             val day = list.listAtUnix?.let(::day) ?: words.texts.getValue(ReportLine.LIST_DATE_UNKNOWN)
             lines += filled(ReportLine.LIST, plain(list.source), plain(list.licence.orEmpty()), day)
         }
+        if (data.earlierMatchBeside) sentence(ReportLine.EARLIER_MATCH)
     }
 
     private fun sentence(what: ReportLine) {

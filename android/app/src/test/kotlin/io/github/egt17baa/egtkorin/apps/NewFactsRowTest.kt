@@ -84,7 +84,12 @@ class NewFactsRowTest {
                 same.flatMap { failures(stored, it) } +
                     rows.failed("a", null, null, stored, ScanFailure.PACKAGE_UNREADABLE) +
                     rows.failed("a", now("00", 5).summary, null, stored, ScanFailure.PACKAGE_UNREADABLE)
-            for (row in kept) assertEquals(match to 100L, row.stalkerwareMatch to row.stalkerwareListAtUnix)
+            for (row in kept) {
+                // A date is only of what was compared.
+                val vouched = match == StalkerwareMatch.PAIR || row.versionCode == stored.versionCode
+                assertEquals(match to 100L.takeIf { vouched }, row.stalkerwareMatch to row.stalkerwareListAtUnix)
+            }
+            assertEquals("both seen", 2, kept.map { it.versionCode }.toSet().size)
 
             val others = listOf(now("01", 5), now("00", 6), now("01", null), now(null, 6))
             val dropped =

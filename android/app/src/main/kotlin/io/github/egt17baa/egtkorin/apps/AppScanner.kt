@@ -442,21 +442,30 @@ class AppScanner(
 
     /**
      * Every installed app but this one, in [order]; rows of apps no longer installed are deleted first, and the trust
-     * of those that Android no longer knows, which may have no row. The scan's
-     * notification shows how many are done, and an alert goes out while its app is analysed: in a known order, whoever
-     * reads both could tell the app. Nothing depends on the order: a pass that was cut goes on from the stored rows.
+     * of those that Android no longer knows, which may have no row, or of an earlier install. The
+     * scan's notification shows how many are done, and an alert goes out while its app is analysed: in a known order,
+     * whoever reads both could tell the app. Nothing depends on the order: a pass that was cut goes on from the stored
+     * rows.
      */
     private suspend fun pass(batch: Batch): Pass {
         val installed = order(apps.summaries().filter { it.packageName != selfPackage })
         val stored = results.all().associateBy { it.packageName }
         val names = installed.mapTo(HashSet()) { it.packageName }
         delete((stored.keys + trustOfGone.names()).filter { it !in names })
+        forgetEarlierTrust(stored)
         var written = 0
         installed.forEachIndexed { i, summary ->
             step(i, installed.size, summary.packageName)
             if (process(batch, summary.packageName, summary, stored[summary.packageName]) != null) written++
         }
         return Pass(installed.size, written)
+    }
+
+    /** The trust of an earlier install goes too when the result in [stored] does not change, and so is not written. */
+    private suspend fun forgetEarlierTrust(stored: Map<String, AppScanResultEntity>) {
+        for (row in trustOfGone.names().mapNotNull(stored::get)) {
+            alone { trustOfGone.forgetEarlier(row, replaced = null, nowMs = clock()) }
+        }
     }
 
     /**
@@ -952,11 +961,12 @@ class AppScanner(
         // Before anything is stored: one write, and one alert for all that is known of the app.
         val row = batch.second.compared(previous, scanned)
         // Uninstalled and installed again since the last pass: whoever trusted the one before has not seen this one.
-        val another = previous != null && !sameInstall(previous, row)
-        val isTrusted = !another && isTrusted(row)
+        val replaced = previous?.takeUnless { sameInstall(it, row) }
+        val nowMs = clock()
+        val isTrusted = isTrusted(row, replaced, nowMs)
         return withContext(NonCancellable) {
             alone {
-                if (another) trustOfGone.forget(row.packageName)
+                trustOfGone.forgetEarlier(row, replaced, clock())
                 // The stored mark of now: a sweep may have written it since [previous] was read. Another install of
                 // the package (audit I2: uninstalled, its row kept, installed again) has no previous: alerted afresh.
                 val before =
@@ -1022,12 +1032,19 @@ class AppScanner(
             fallback
         }
 
-    /** Trusted only with a trust row and the same known signer; a trust row that cannot be read is no trust. */
+    /**
+     * The rule of trust, and not one that is of the install that was [replaced] ([notOfInstall]); a trust row that
+     * cannot be read is no trust.
+     */
     @Suppress("TooGenericExceptionCaught") // A trust row that cannot be read is no trust; cancellation is rethrown.
-    private suspend fun isTrusted(row: AppScanResultEntity): Boolean =
+    private suspend fun isTrusted(
+        row: AppScanResultEntity,
+        replaced: AppScanResultEntity?,
+        nowMs: Long,
+    ): Boolean =
         try {
             val trust = trusted.get(row.packageName)
-            isTrusted(row, trust)
+            isTrusted(row, trust) && trust != null && !notOfInstall(row, trust, replaced, nowMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

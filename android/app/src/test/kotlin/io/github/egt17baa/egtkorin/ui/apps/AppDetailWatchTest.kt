@@ -346,6 +346,10 @@ class AppDetailWatchTest {
             rule.assertSaid(1, NOT_COMPARED)
             texts(case.copy(row = case.row?.listed()))
             rule.assertSaid(0, NOT_COMPARED)
+            texts(case.copy(row = case.row?.listed()?.copy(stalkerwareListAtUnix = null)))
+            rule.assertSaid(0, NOT_COMPARED)
+            rule.assertSaid(0, "Lista de EgtKorin del")
+            rule.assertSaid(1, "Coincide con una lista pública de apps espía")
         }
         texts(with(none, installed))
         rule.assertSaid(0, NOT_COMPARED)

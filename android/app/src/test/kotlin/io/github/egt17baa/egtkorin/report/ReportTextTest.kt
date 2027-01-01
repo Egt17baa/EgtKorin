@@ -434,6 +434,17 @@ class ReportTextTest {
     @Test
     fun an_earlier_match_is_not_said_beside_a_level() = assertEquals(lines(data), lines(data.copy(earlierMatch = true)))
 
+    /** One that the analysis given does not have: after all that it says. Without an analysis it says nothing. */
+    @Test
+    fun a_match_that_is_not_of_the_level_goes_after_it() {
+        val beside = lines(data.copy(earlierMatchBeside = true))
+        assertEquals(listOf(MATCH), beside - lines(data).toSet())
+        val last = data.lists.size + lines(data).indexOfFirst { it.startsWith("Datos de la lista") }
+        assertEquals(last, beside.indexOf(MATCH))
+        val without = data.copy(analysedAt = Read.Failed)
+        assertEquals(lines(without), lines(without.copy(earlierMatchBeside = true)))
+    }
+
     /** A reason may be kept from before, and what is left out may be so for many causes. */
     @Test
     fun nothing_promises_the_same_analysis_nor_says_why_it_is_missing() {

@@ -325,7 +325,9 @@ internal class FakeAllowedDao : AllowedDomainDao() {
 
 internal class FakeBlockEventDao : BlockEventDao {
     val inserted = mutableListOf<List<BlockEventEntity>>()
-    val purges = mutableListOf<Long>()
+
+    /** What each cleaning kept. */
+    val purges = mutableListOf<LongRange>()
     var failInsert = false
 
     override suspend fun insertAll(e: List<BlockEventEntity>) {
@@ -342,8 +344,11 @@ internal class FakeBlockEventDao : BlockEventDao {
         return 0
     }
 
-    override suspend fun deleteOlderThan(cutoffMs: Long): Int {
-        purges += cutoffMs
+    override suspend fun deleteOutside(
+        fromMs: Long,
+        toMs: Long,
+    ): Int {
+        purges += fromMs..toMs
         return 0
     }
 

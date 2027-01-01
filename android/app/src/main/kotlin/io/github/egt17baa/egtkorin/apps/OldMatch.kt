@@ -6,29 +6,47 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScanStatus
 
 /**
- * This row with what a FAILED one keeps of the comparison of [stored] with the stalkerware list. A match stays with its
- * date, for a failure does not take back bad news, unless the app is known to be another one: by its signer, or by
- * [installedAt], its first install as read now (null: not read). That it was not in the list never stays: nobody looked
- * at the code of now. A row that did not fail is compared again: nothing is kept.
+ * This row with what a FAILED one keeps of the comparison of [stored] with the stalkerware list. A match stays
+ * ([takingMatch]), for a failure does not take back bad news, unless the app is known to be another one: by its signer,
+ * or by [installedAt], its first install as read now (null: not read). That it was not in the list never stays: nobody
+ * looked at the code of now. A row that did not fail is compared again: nothing is kept.
  */
 internal fun AppScanResultEntity.withOldMatch(
     stored: AppScanResultEntity?,
     installedAt: Long?,
-): AppScanResultEntity {
-    val old = stored?.takeIf { status == ScanStatus.FAILED && isMatchOf(it, installedAt) }
-    return copy(stalkerwareMatch = old?.stalkerwareMatch, stalkerwareListAtUnix = old?.stalkerwareListAtUnix)
-}
+): AppScanResultEntity =
+    if (stored != null && status == ScanStatus.FAILED && isMatchOf(stored, installedAt)) {
+        takingMatch(stored)
+    } else {
+        copy(stalkerwareMatch = null, stalkerwareListAtUnix = null)
+    }
 
 /**
- * This row, which nothing was compared with yet, with the match of [stored] and its date, unless the app is known to be
- * another one: it stays until a whole comparison says otherwise. That it was not in the list is not kept.
+ * This row, which nothing was compared with yet, with the match of [stored] ([takingMatch]), unless the app is known to
+ * be another one: it stays until a whole comparison says otherwise. That it was not in the list is not kept.
  */
 internal fun AppScanResultEntity.keepingMatch(stored: AppScanResultEntity?): AppScanResultEntity =
     if (stalkerwareMatch == null && stored != null && isMatchOf(stored, firstInstallTime)) {
-        copy(stalkerwareMatch = stored.stalkerwareMatch, stalkerwareListAtUnix = stored.stalkerwareListAtUnix)
+        takingMatch(stored)
     } else {
         this
     }
+
+/**
+ * This row with the match of [stored], and with the date of its list while it is of the same thing: a date says that
+ * what the row is of was compared with that list. Without it, the row waits for a comparison.
+ */
+private fun AppScanResultEntity.takingMatch(stored: AppScanResultEntity): AppScanResultEntity {
+    val sameFiles =
+        versionCode == stored.versionCode &&
+            lastUpdateTime == stored.lastUpdateTime &&
+            pathsKey == stored.pathsKey
+    val vouched = stored.stalkerwareMatch != StalkerwareMatch.FILE || sameFiles
+    return copy(
+        stalkerwareMatch = stored.stalkerwareMatch,
+        stalkerwareListAtUnix = stored.stalkerwareListAtUnix.takeIf { vouched },
+    )
+}
 
 /** [stored] has a match, and nothing says that its app, installed at [installedAt], is not the one of this row. */
 private fun AppScanResultEntity.isMatchOf(

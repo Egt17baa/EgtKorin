@@ -36,8 +36,9 @@ internal class StalkerwareRows(
     /**
      * [row], about to be stored, with its comparison. One of its files in the list is enough; if none is, its package
      * together with one of its certificates. That it is not in the list is only said once every file and the signers
-     * were looked up. Short of that, a match that [previous], the row of the same app, had stays with its own date:
-     * neither a failure nor a list that is gone takes back bad news.
+     * were looked up. Short of that, a match that [previous], the row of the same app, had stays, with its
+     * own date unless it was of other files ([keepingMatch]): neither a failure nor a list that is gone takes back bad
+     * news.
      */
     @Suppress("ReturnCount") // One early exit for each way of not being compared.
     suspend fun compared(

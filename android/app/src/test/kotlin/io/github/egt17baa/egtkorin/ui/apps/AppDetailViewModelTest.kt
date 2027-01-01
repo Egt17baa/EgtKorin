@@ -256,6 +256,49 @@ class AppDetailViewModelTest {
             vm.close()
         }
 
+    /** One given to an earlier install, with the same signer: nothing is said of it, and this one can be trusted. */
+    @Test
+    fun trust_of_an_earlier_install_does_not_count_and_is_not_explained_as_another_signer() =
+        runTest {
+            stored(scanRow(pkg, verdict = AppVerdict.HIGH).copy(firstInstallTime = 50))
+            trust.value = listOf(trustOf(pkg))
+            val vm = viewModel()
+            vm.show(pkg)
+            testScheduler.advanceUntilIdle()
+            val state = vm.state.value
+            assertFalse(state.trusted)
+            assertFalse(state.signerChanged)
+            assertFalse(state.canUntrust)
+            assertTrue(state.canTrust)
+            vm.close()
+        }
+
+    /** The clock may have been ahead when the app was installed: the trust given now is of it all the same. */
+    @Test
+    fun trust_is_never_dated_before_the_install() =
+        runTest {
+            val cases =
+                listOf(
+                    Triple(null, null, 77L),
+                    Triple(76L, 76L, 77L),
+                    Triple(100L, null, 100L),
+                    Triple(5L, 120L, 120L),
+                )
+            for ((ofRow, ofNow, expected) in cases) {
+                trust.value = emptyList()
+                facts = { name, _ -> liveFacts(name).run { copy(summary = summary.copy(firstInstallTime = ofNow)) } }
+                stored(scanRow(pkg, verdict = AppVerdict.HIGH).copy(firstInstallTime = ofRow))
+                val vm = viewModel()
+                vm.show(pkg)
+                testScheduler.advanceUntilIdle()
+                vm.trust()
+                testScheduler.advanceUntilIdle()
+                assertEquals("$ofRow $ofNow", expected, trust.value.single().addedMs)
+                assertTrue("$ofRow $ofNow", vm.state.value.trusted)
+                vm.close()
+            }
+        }
+
     @Test
     fun hashed_status_shown_as_incomplete() =
         runTest {

@@ -3,9 +3,9 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
-import io.github.egt17baa.egtkorin.data.BLOCK_EVENT_RETENTION_MS
 import io.github.egt17baa.egtkorin.data.BlockEventDao
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.data.deleteExpired
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
@@ -187,7 +187,7 @@ class EventPump(
     private suspend fun purgeIfDue(nowMs: Long) {
         if (lastPurgeMs != Long.MIN_VALUE && nowMs - lastPurgeMs in 0 until PURGE_EVERY_MS) return
         lastPurgeMs = nowMs
-        dao.deleteOlderThan(nowMs - BLOCK_EVENT_RETENTION_MS)
+        dao.deleteExpired(nowMs)
     }
 
     private class Event(

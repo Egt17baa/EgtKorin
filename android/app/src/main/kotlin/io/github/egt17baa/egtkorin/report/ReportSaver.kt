@@ -90,6 +90,8 @@ class ReportSaver(
                 }
             }
         if (before.saving != null) return
+        // What was seen of an earlier one says nothing of this one, even if it ends in the same way.
+        shown.remove(packageName)
         // Here and not later: the permission that the picker gave goes with the activity.
         sources.keep(document)
         scope.launch {
@@ -150,7 +152,7 @@ class ReportSaver(
         val lists = contained(null) { sources.lists() }
         val fresh = row != null && row.scannedAtMs in started..now
         val earlier = matches(before) || matches(row)
-        val whole = data.withAnalysis(row.takeIf { fresh }, lists, res, now).copy(earlierMatch = earlier)
+        val whole = data.withAnalysis(row.takeIf { fresh }, before, lists, res, now).copy(earlierMatch = earlier)
         return Made(reportText(whole, reportWords(res)), gone = false)
     }
 

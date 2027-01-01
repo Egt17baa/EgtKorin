@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -284,8 +285,12 @@ class AppListScreenTest {
 
             rows.value = compared.map { it.copy(stalkerwareListAtUnix = LIST_AT - 1) }
             assertEquals("once, not on each", 1, said(notCompared))
-            rows.value = compared.map { it.copy(stalkerwareMatch = StalkerwareMatch.FILE, stalkerwareListAtUnix = 1) }
-            assertEquals("a match stays", 0, said(notCompared))
+            for (at in listOf(1L, null)) {
+                rows.value = compared.map { it.listed().copy(stalkerwareListAtUnix = at) }
+                assertEquals("a match stays, $at", 0, said(notCompared))
+                val listed = hasContentDescription("Coincide con una lista pública de apps espía", substring = true)
+                assertEquals("on each, $at", compared.size, rule.onAllNodes(listed).fetchSemanticsNodes().size)
+            }
             rows.value = compared
             for (none in listOf(StalkerwareList(), StalkerwareList(unpublished = true))) {
                 list.value = none

@@ -31,19 +31,31 @@ interface BlockEventDao {
     )
     suspend fun trimTo(keep: Int): Int
 
-    /** Deletes the events strictly older than [cutoffMs] and returns how many went. */
-    @Query("DELETE FROM block_events WHERE timeMs < :cutoffMs")
-    suspend fun deleteOlderThan(cutoffMs: Long): Int
+    /** Deletes the events strictly older than [fromMs] or later than [toMs], and returns how many went. */
+    @Query("DELETE FROM block_events WHERE timeMs < :fromMs OR timeMs > :toMs")
+    suspend fun deleteOutside(
+        fromMs: Long,
+        toMs: Long,
+    ): Int
 
     /** Deletes the whole block log (the «Borrar registro» action) and returns how many events went. */
     @Query("DELETE FROM block_events")
     suspend fun deleteAll(): Int
 }
 
+/** An event dated later than this after now was stored while the clock was ahead: nobody can say how old it is. */
+private const val CLOCK_AHEAD_MS: Long = 24L * 60 * 60 * 1000
+
+/** What every cleaning deletes at [nowMs]: the events past [BLOCK_EVENT_RETENTION_MS] and of a clock ahead. */
+suspend fun BlockEventDao.deleteExpired(nowMs: Long): Int {
+    val oldest = nowMs - BLOCK_EVENT_RETENTION_MS
+    return deleteOutside(oldest, nowMs + CLOCK_AHEAD_MS)
+}
+
 /**
- * Deletes the events past [BLOCK_EVENT_RETENTION_MS]. Called once a day by [BlockLogWorker], at app start, by the daily
- * list update and by the filter, so the 7 days hold even when the filter is off and there is no network (CRY-010). A failure is passed to [log]
- * and gives null (cancellation is not swallowed).
+ * [deleteExpired]. Called once a day by [BlockLogWorker], at app start and by the daily list update, and the filter
+ * deletes the same: so the 7 days hold even when the filter is off and there is no network (CRY-010). A failure is
+ * passed to [log] and gives null (cancellation is not swallowed).
  */
 @Suppress("TooGenericExceptionCaught") // Database housekeeping must never crash a worker or the app start.
 suspend fun BlockEventDao.purgeExpired(
@@ -51,7 +63,7 @@ suspend fun BlockEventDao.purgeExpired(
     log: (String, Throwable?) -> Unit = ::safeLog,
 ): Int? =
     try {
-        deleteOlderThan(nowMs - BLOCK_EVENT_RETENTION_MS)
+        deleteExpired(nowMs)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

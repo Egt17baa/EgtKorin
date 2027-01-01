@@ -155,7 +155,7 @@ class SafetyWarningTest {
         }
         for (match in listOf(StalkerwareMatch.FILE, StalkerwareMatch.PAIR)) {
             for (list in listOf(installed, StalkerwareList(), StalkerwareList(unpublished = true))) {
-                assertWarns("$match $list", true, compared(match, LIST_AT, list))
+                for (at in listOf(LIST_AT, null)) assertWarns("$match $at $list", true, compared(match, at, list))
             }
         }
         assertWarns("none, and why is not known", true, compared(null, null, StalkerwareList()))

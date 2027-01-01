@@ -92,7 +92,7 @@ fun interface ListsDownloader {
 /** Where [HttpsListsDownloader] may go. Production uses [UrlPolicy.RELEASE] only. */
 internal class UrlPolicy(
     val base: String,
-    private val redirectHosts: Set<String>,
+    val redirectHosts: Set<String>,
     private val scheme: String = "https",
     private val ports: Set<Int> = setOf(-1, HTTPS_PORT),
 ) {

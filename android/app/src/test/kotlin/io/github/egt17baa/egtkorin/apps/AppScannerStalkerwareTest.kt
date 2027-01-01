@@ -331,6 +331,111 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
             assertTrue(alerts.none { it.current.packageName == spy && it.previous?.stalkerwareMatch == null })
         }
 
+    /** The three things that tell one set of files of [spy] from another, each by itself. */
+    private val updates =
+        mapOf(
+            "version" to appFacts(spy, version = 2),
+            "update time" to appFacts(spy, updated = 11),
+            "paths" to appFacts(spy, paths = listOf("/data/app/two/base.apk")),
+        ).mapValues { (_, facts) -> facts.copy(pairValues = listOf(pair(spy))) }
+
+    /** [spy], compared and alerted, and then with [facts] while the list does not answer. */
+    private suspend fun TestScope.updatedUnanswered(facts: AppFacts) {
+        answer = policyAnswer()
+        results.rows.clear()
+        results.writes.clear()
+        refused = null
+        listed.clear()
+        listed += file(spy)
+        apps.install(app(spy))
+        scan(spy)
+        assertEquals(StalkerwareMatch.FILE to LIST, match(spy))
+        refused = IOException("EIO")
+        apps.install(facts)
+        scanner(this).reconcile()
+        val now = facts.summary
+        assertEquals(now.versionCode to now.lastUpdateTime, stored(spy).run { versionCode to lastUpdateTime })
+    }
+
+    private fun marks() = results.writes.filter { it.startsWith("mark") }
+
+    /** The match stays without it, and is still to be compared. */
+    @Test
+    fun a_date_is_only_of_what_was_compared() =
+        runTest {
+            for ((what, facts) in updates) {
+                updatedUnanswered(facts)
+                assertEquals(what, StalkerwareMatch.FILE to null, match(spy))
+                assertEquals(what, WatchLevel.LISTED, shownLevel(stored(spy)))
+                // Analysed again, with the same files and no answer: nothing gives the date back.
+                scan(spy)
+                scanner(this).rematchStalkerware()
+                assertEquals("$what, twice", StalkerwareMatch.FILE to null, match(spy))
+
+                refused = null
+                listed += hashOf(facts.summary.apkPaths.single())
+                assertEquals(what, 1, scanner(this).rematchStalkerware())
+                assertEquals("$what, found", StalkerwareMatch.FILE to LIST, match(spy))
+                assertEquals("$what, told once", listOf("mark $spy STALKERWARE_LIST"), marks())
+
+                updatedUnanswered(facts)
+                refused = null
+                listed.clear()
+                assertEquals(what, 1, scanner(this).rematchStalkerware())
+                assertEquals("$what, not in it", StalkerwareMatch.NONE to LIST, match(spy))
+                assertNull("$what, and its alert goes", stored(spy).alertedKind)
+            }
+        }
+
+    /** Nor does a second one. */
+    @Test
+    fun a_failed_analysis_gives_no_date_either() =
+        runTest {
+            val facts = updates.getValue("version")
+            updatedUnanswered(facts.copy(summary = facts.summary.copy(versionCode = 1)))
+            // The same files: nothing is lost.
+            assertEquals(StalkerwareMatch.FILE to LIST, match(spy))
+            apps.install(facts)
+            engine.issues[facts.summary.apkPaths.single()] = "time_limit"
+            engine.scanError = IOException("EIO")
+            repeat(2) {
+                scan(spy)
+                assertEquals(ScanStatus.FAILED, stored(spy).status)
+                assertEquals("failure $it", StalkerwareMatch.FILE to null, match(spy))
+            }
+            // One that answers, but of whose files nothing is known, takes nothing back.
+            refused = null
+            listed.clear()
+            scanner(this).rematchStalkerware()
+            assertEquals(StalkerwareMatch.FILE to null, match(spy))
+            engine.issues.clear()
+            engine.scanError = null
+            scan(spy)
+            assertEquals(StalkerwareMatch.NONE to LIST, match(spy))
+            assertEquals("told once, and taken back", listOf("mark $spy STALKERWARE_LIST", "mark $spy null"), marks())
+        }
+
+    /** Of the same files, and of the same package and signer, the list still says what it said. */
+    @Test
+    fun a_match_that_is_still_of_the_app_keeps_its_date() =
+        runTest {
+            refused = IOException("EIO")
+            for (facts in updates.values) {
+                store(plain(spy).with(StalkerwareMatch.PAIR))
+                apps.install(facts)
+                scan(spy)
+                assertEquals(StalkerwareMatch.PAIR to LIST, match(spy))
+            }
+            store(plain(spy).with(StalkerwareMatch.FILE))
+            apps.install(app(spy))
+            scan(spy)
+            assertEquals(StalkerwareMatch.FILE to LIST, match(spy))
+            engine.scanError = IOException("EIO")
+            store(failedRow(spy).with(StalkerwareMatch.FILE))
+            scan(spy)
+            assertEquals(ScanStatus.FAILED to (StalkerwareMatch.FILE to LIST), stored(spy).status to match(spy))
+        }
+
     @Test
     fun list_uninstalled_keeps_the_match_with_its_date() =
         runTest {

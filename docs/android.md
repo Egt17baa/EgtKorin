@@ -611,9 +611,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
 - **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
   atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` siempre («app desconocida» solo si el sistema no da el dueño;
   la etiqueta de la app solo si el sistema deja ver el paquete; las etiquetas se guardan por UID, como mucho 64)
-  y borrado de eventos de más de 7 días una vez al día. La consulta del dueño se hace hasta ≈ 1 s después de la
-  pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar a menudo (se comprueba en
-  el E2E de la tarea 11).
+  y borrado de eventos de más de 7 días, o fechados más de un día en el futuro, una vez al día. La consulta del dueño se
+  hace hasta ≈ 1 s después de la pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar
+  a menudo (se comprueba en el E2E de la tarea 11).
 - **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar 1 h»,
   «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para phishing y
   malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con «Permitir este dominio».
@@ -842,12 +842,13 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
   categoría del filtro (Webs de malware, Antiphishing, Anuncios y Rastreadores).
 - **Registro**: los 500 bloqueos más recientes (la base de datos guarda 7 días), filtro por categoría, «App
   desconocida» si Android no dijo qué app preguntó, «Permitir este dominio» y «Borrar registro» (borra todos los
-  eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado y no haya red
-  (CRY-010): los limpia una vez al día un trabajo propio (`BlockLogWorker`, `block-log-clean`) que no espera a la red, a
-  la batería, al cargador ni al reposo y que no hace otra cosa; Android puede retrasarlo un poco. Se programa al abrir la
-  app y al arrancar el filtro (`AppGraph.startListsMaintenance`), es uno solo y una actualización de la app lo conserva.
-  También se limpia en ese arranque, en el trabajo diario de listas (`UpdateWorker`) y con el filtro en marcha
-  (`EventPump`); todos con `BlockEventDao.purgeExpired`, que no dice en el registro del móvil qué ni cuánto borró.
+  eventos; las excepciones se conservan). Los 7 días se aplican aunque el filtro esté apagado y no haya red (CRY-010):
+  los limpia una vez al día, junto con lo fechado más de un día en el futuro (un reloj que iba adelantado), un trabajo
+  propio (`BlockLogWorker`, `block-log-clean`) que no espera a la red, a la batería, al cargador ni al reposo y que no
+  hace otra cosa; Android puede retrasarlo un poco. Se programa al abrir la app y al arrancar el filtro
+  (`AppGraph.startListsMaintenance`), es uno solo y una actualización de la app lo conserva. También se limpia en ese
+  arranque, en el trabajo diario de listas (`UpdateWorker`) y con el filtro en marcha (`EventPump`); todos con
+  `BlockEventDao.deleteExpired`, que no dice en el registro del móvil qué ni cuánto borró.
 - **Excepciones**: se normalizan con `DomainNames`; la parte del usuario deja sitio a never-block (256 entradas y
   96 KiB de JSON menos que los topes del motor, 10 000 y 768 KiB), así que todo lo que se guarda llega al motor.
   El tope se aplica en la única vía de escritura (`FilterCommands.allow`, que usan las pantallas y la acción de la
@@ -1242,7 +1243,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `report_is_saved_in_downloads_whole_and_with_its_fingerprint`: el archivo está entero, lleva el nivel de un análisis
     hecho para él y su SHA-256 es el que dice la pantalla.
   - `leaving_the_app_while_it_saves_leaves_the_report_whole`: «Salir ya» mientras el informe espera al análisis de otras
-    apps, antes de que se escriba nada; el archivo acaba entero y no queda ningún permiso guardado.
+    apps, antes de que se escriba nada; el archivo acaba entero y no queda ningún permiso guardado. Si no es seguro que
+    se saliera antes de que acabase de guardar, su línea dice «NOT JUDGED» y no es un fallo.
   - `picker_left_without_choosing_leaves_nothing`: al volver del selector sin elegir no hay archivo nuevo y la pantalla
     no dice nada.
   - `recents_image_shows_nothing_of_the_report`. Mide además la imagen que queda con el selector delante, que no es de
@@ -2255,19 +2257,23 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     módulo. La pestaña Apps muestra un aviso con un botón a los ajustes de notificaciones mientras
     `AppAlerts.canPost()` sea falso (permiso denegado o canal «Avisos de apps» apagado).
   - **La confianza se va con la app** (`TrustOfGone`). En cada análisis completo se pregunta a Android por cada app de
-    confianza que no esté en la lista de instaladas, tenga o no resultado guardado, y al analizar una app suelta que ya no
-    está, por esa. Solo se borra si Android, preguntado también por las desinstaladas (`MATCH_UNINSTALLED_PACKAGES`),
-    contesta que no la conoce: una app actualizada, archivada, oculta o de fábrica la conserva, y si la lectura falla se
-    vuelve a preguntar en el análisis siguiente. Se borra lo último, tras el aviso y el resultado, sin que se cuele un
-    barrido ni lo corte una cancelación. Si la app se desinstaló y volvió entre dos análisis (otra fecha de instalación),
-    se borra antes de decidir su aviso: quien la reinstala lo ve otra vez. Límite: con el análisis de apps apagado no se
-    borra nada hasta que se enciende.
+    confianza que no esté en la lista de instaladas, tenga o no resultado guardado, y al analizar una app suelta que
+    ya no está, por esa. Solo se borra si Android, preguntado también por las desinstaladas
+    (`MATCH_UNINSTALLED_PACKAGES`), contesta que no la conoce: una app actualizada, archivada, oculta o de fábrica la
+    conserva, y si la lectura falla se vuelve a preguntar en el análisis siguiente. Se borra lo último, tras el aviso
+    y el resultado, sin que se cuele un barrido ni lo corte una cancelación. La confianza es de la instalación a la
+    que se dio: con fecha anterior a la de instalar la app no cuenta en ningún sitio (`isTrusted`), y se borra al
+    guardar el resultado, antes de decidir el aviso, y al empezar cada análisis completo, aunque el resultado no
+    cambie. Cuando el análisis ve otra instalación que la guardada, solo se queda si la nueva no es anterior a esa y la
+    confianza se dio entre la instalación nueva y ahora (`notOfInstall`). Si no se ve otra y falta una de las dos
+    fechas, no se toca. «Confío» guarda la fecha más tardía entre la de ahora y la de instalación, por si el reloj iba
+    adelantado. Límite: con el análisis de apps apagado no se borra nada hasta que se enciende.
   - **«Ya no confío»** solo borra la fila de confianza: no publica ningún aviso (el usuario está viendo la ficha con
     su riesgo). La app vuelve a contar como riesgo alto y sus avisos futuros dejan de silenciarse. Desde el Plan 5b
     (tarea 5) tampoco lo publica un barrido posterior: `AppGraph.untrustApp` borra la fila de confianza y guarda como
     ya mostrado lo que la app merece sin confianza (`alertedKind`), las dos cosas a solas con los barridos.
   - **Confianza, desinstalar, administradora, accesibilidad**: «Confío en esta app» solo con riesgo alto, medio o
-    bajo y certificado conocido: guarda `TrustedAppEntity(paquete, signingDigest, ahora)` y después cancela su aviso.
+    bajo y certificado conocido: guarda `TrustedAppEntity(paquete, signingDigest, fecha)` y después cancela su aviso.
     Sin certificado no se ofrece, y una línea dice por qué. Con malware conocido no hay ningún botón de confianza y
     una fila de confianza guardada se ignora. Una fila de confianza con otro certificado no cuenta y la ficha lo
     dice. Una app de confianza conserva su veredicto y motivos, con la marca. «Desinstalar» solo abre el diálogo del
@@ -2327,13 +2333,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
       fecha nueva, igual que con «Volver a analizar»; con el análisis desactivado no cambia nada. Los fallos se registran
       con las mismas frases que los del análisis y los de la copia de documentos.
     - Antes de leer nada se analiza la app otra vez, dos minutos como mucho si hay otro análisis delante. Solo si el
-      análisis es de ahora, no ha fallado, se comparó con las listas instaladas (si la app está en una) y es de esa misma
-      instalación (`sameVersion`) se escriben el nivel, los motivos y las listas, con
-      las frases de la ficha, también las de lo que quedó pendiente, sin comparar o con una lista incompleta o antigua
-      (`ReportLevel.kt`). Si no, una frase los sustituye a los tres, y otra dice si un análisis
+      análisis es de ahora, no ha fallado y es de esa misma instalación (`sameVersion`) se escriben el nivel, los motivos
+      y las listas, con las frases de la ficha, también las de lo que quedó pendiente, sin comparar o con una lista
+      incompleta o antigua (`ReportLevel.kt`). Si no, una frase los sustituye a los tres, y otra dice si un análisis
       anterior, el guardado al pulsar o el nuevo, encontró una coincidencia.
+    - Cada lista se juzga por separado: una coincidencia que no consta que sea de este análisis no se da como de ahora. En
+      su lugar, o detrás de lo que sí es de ahora, se dice que un análisis anterior encontró una coincidencia.
     - Cada lista en la que está la app sale con sus fuentes, la licencia de cada una y su fecha, del manifiesto firmado de
-      esa misma lista (`licensedSources`). De una que ya no es la instalada solo se da la fecha.
+      esa misma lista (`licensedSources`). De una que ya no es la instalada no se da nada.
     - Compartir solo se ofrece si se guardó, y avisa antes. Se comparte el mismo archivo, con permiso de lectura y nada más:
       EgtKorin no hace otra copia. El aviso lleva su «Salir ya», separado de sus dos botones. El selector y el menú de
       compartir son de Android: no son discretos ni lo llevan.
@@ -2492,7 +2499,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Lo guardado (`stalkerwareMatch`, `stalkerwareListAtUnix`): `FILE`, `PAIR` o `NONE` con la fecha de la lista; `null` es
     no comparada. `NONE` solo si se buscaron todos los archivos y todos los firmantes; con uno sin leer, `null`. Una
     coincidencia se queda con su fecha si la comparación falla o ya no hay lista, también si la app se analiza otra vez:
-    solo la quita otra comparación entera de la misma app. Lo que dice cada valor hoy lo decide `comparedWith`: una lista
+    solo la quita otra comparación entera de la misma app. La fecha
+    dice que lo de ahora se comparó con esa lista; si no consta, la coincidencia se queda sin ella y se vuelve a comparar
+    en cada pasada. Lo que dice cada valor hoy lo decide `comparedWith`: una lista
     vieja o distinta de la instalada es «no comparada», nunca «no está».
   - Se compara justo antes de guardar la fila, para que haya un aviso y no dos, y al final de cada pasada completa o de
     una lista nueva con las filas que no son de la lista de ahora, sin leer ningún APK. Cada fila, una vez por pasada;

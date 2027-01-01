@@ -134,6 +134,13 @@ class WatchTextsTest {
             listOf(LISTED_EN, PAIR_EN, "EgtKorin list of $date.", MAY_ERR_EN),
             sources.copy(listAt = LIST_AT + 1),
         )
+        // Nothing is said of a date that there is not.
+        assertSaid(
+            listedRow().copy(stalkerwareListAtUnix = null),
+            listOf(LISTED_ES, FILE_ES, MAY_ERR_ES),
+            listOf(LISTED_EN, FILE_EN, MAY_ERR_EN),
+            sources,
+        )
         val undated = pair.copy(stalkerwareListAtUnix = null)
         assertSaid(
             undated,

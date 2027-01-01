@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.settings
 
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.lists.UrlPolicy
 import io.github.egt17baa.egtkorin.settings.Upstream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -88,6 +89,20 @@ class PrivacyPolicyTest {
         assertEquals("not in the policy", emptyList<String>(), resolversNotSaid(resolvers))
         assertEquals("no longer there", RESOLVERS.keys, resolvers.toSet())
         assertEquals("seen", listOf("NEW"), resolversNotSaid(resolvers + "NEW"))
+    }
+
+    /** The one address that the app downloads from, and where it may be sent from there: all of GitHub's. */
+    @Test
+    fun every_server_of_the_lists_is_said() {
+        val release = UrlPolicy.RELEASE
+        assertEquals("https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/", release.base)
+        val downloads = setOf("objects.githubusercontent.com", "release-assets.githubusercontent.com")
+        assertEquals("not GitHub's download servers", downloads, release.redirectHosts)
+        val servers = listOf("github.com y sus servidores de descarga", "github.com and its download servers")
+        for ((i, said) in servers.withIndex()) {
+            val begins = listOf("- **La descarga de las listas.**", "- **The download of the lists.**")[i]
+            assertTrue(said, languages[i].lines().any { it.startsWith(begins) && said in it })
+        }
     }
 
     @Test

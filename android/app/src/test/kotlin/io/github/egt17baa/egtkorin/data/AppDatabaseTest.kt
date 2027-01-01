@@ -50,7 +50,7 @@ class AppDatabaseTest {
     )
 
     @Test
-    fun `delete_older_than_7_days - only events past the retention go`() =
+    fun `delete_older_than_7_days - only events past the retention or of a clock ahead go`() =
         runBlocking {
             val now = 1_800_000_000_000L
             val cutoff = now - BLOCK_EVENT_RETENTION_MS
@@ -60,14 +60,17 @@ class AppDatabaseTest {
                     event(cutoff - 1, "just-old.example"),
                     event(cutoff, "edge.example"),
                     event(now, "new.example"),
+                    event(now + 86_400_000L, "ahead.example"),
+                    event(now + 86_400_001L, "clock.example"),
+                    event(now + 90 * 86_400_000L, "far.example"),
                 ),
             )
 
-            val deleted = db.blockEvents().deleteOlderThan(cutoff)
+            val deleted = db.blockEvents().deleteExpired(now)
 
-            assertEquals(2, deleted)
+            assertEquals(4, deleted)
             assertEquals(
-                listOf("new.example", "edge.example"),
+                listOf("ahead.example", "new.example", "edge.example"),
                 db
                     .blockEvents()
                     .recent(10)

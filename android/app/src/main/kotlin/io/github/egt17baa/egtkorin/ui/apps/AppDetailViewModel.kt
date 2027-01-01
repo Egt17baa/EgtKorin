@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.apps.AppFacts
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.apps.isListed
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.ofEarlierInstall
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
@@ -217,7 +218,7 @@ data class AppDetailState(
 
     /** A trust row for another certificate: no longer counts, and the screen says why. */
     val signerChanged: Boolean
-        get() = row != null && !known && trustRow != null && row.signingDigest != null && trustedSinceMs == null
+        get() = ofThisInstall && !known && row?.signingDigest != null && trustedSinceMs == null
 
     /** «Confío en esta app»: not offered on a match with the list of apps used to watch somebody. */
     val canTrust: Boolean get() = rated && !listed && row?.signingDigest != null && !trusted && !busy
@@ -226,7 +227,11 @@ data class AppDetailState(
     val noSigner: Boolean get() = rated && !listed && row?.signingDigest == null
 
     /** «Ya no confío». */
-    val canUntrust: Boolean get() = row != null && !known && trustRow != null && !busy
+    val canUntrust: Boolean get() = ofThisInstall && !known && !busy
+
+    /** There is a trust row, and it is not known to be of an install before this one: that one counts as none. */
+    private val ofThisInstall: Boolean
+        get() = row != null && trustRow != null && ofEarlierInstall(row, trustRow) != true
 
     /** «Volver a analizar»: module on, analysis not complete, not already waiting. */
     val canRescan: Boolean
@@ -351,16 +356,18 @@ class AppDetailViewModel(
 
     /**
      * «Confío en esta app»: the row's signer, then the alert cancelled. Once the write starts, the pair runs to the end
-     * even if the screen is closed meanwhile (onCleared), so a stored trust never leaves its alert behind.
+     * even if the screen is closed meanwhile (onCleared), so a stored trust never leaves its alert behind. It is never
+     * dated before the install it is given to: the clock may have been ahead then.
      */
     fun trust() {
         val s = mutableState.value
         val name = s.packageName ?: return
         val digest = s.row?.signingDigest
         if (!s.canTrust || digest == null) return
+        val installed = listOfNotNull(s.row.firstInstallTime, s.facts?.summary?.firstInstallTime)
         write(name, DetailMessage.TRUST_FAILED) {
             withContext(NonCancellable) {
-                sources.trustApp(TrustedAppEntity(name, digest, sources.clock()))
+                sources.trustApp(TrustedAppEntity(name, digest, (installed + sources.clock()).max()))
                 contained("cancel alert") { sources.cancelAlert(name) }
             }
         }

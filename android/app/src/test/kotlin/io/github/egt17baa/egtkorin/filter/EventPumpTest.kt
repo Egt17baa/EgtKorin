@@ -311,7 +311,9 @@ class EventPumpTest {
             pump.pump(0, clock.now + EventPump.PURGE_EVERY_MS)
 
             val first = clock.now - BLOCK_EVENT_RETENTION_MS
-            assertEquals(listOf(first, first + EventPump.PURGE_EVERY_MS), dao.purges)
+            assertEquals(listOf(first, first + EventPump.PURGE_EVERY_MS), dao.purges.map { it.first })
+            val day = 24L * 60 * 60 * 1000
+            assertEquals("and a clock ahead", setOf(8 * day), dao.purges.map { it.last - it.first }.toSet())
             assertTrue(native.polls.isEmpty()) // no filter running: nothing to poll
         }
 

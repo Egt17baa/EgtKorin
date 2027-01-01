@@ -237,6 +237,104 @@ class ReportSaverTest {
         onlyTheEarlierMatch("with no date nor list", report(listedRow().copy(stalkerwareListAtUnix = null)))
     }
 
+    /** What is installed is what [row] is of. */
+    private fun of(row: AppScanResultEntity) =
+        reportData().copy(versionCode = Read.Value(row.versionCode), lastUpdate = Read.Value(row.lastUpdateTime))
+
+    /** The date of a match says what was compared: what was stored before changes nothing. */
+    @Test
+    fun a_match_with_the_list_of_now_is_given() {
+        val updated = listedRow().copy(lastUpdateTime = 2)
+        val signed = listedRow(StalkerwareMatch.PAIR)
+        val cases =
+            mapOf(
+                "not updated" to (listedRow() to listedRow()),
+                "updated" to (listedRow() to updated),
+                "another version" to (listedRow() to listedRow().copy(versionCode = 13)),
+                "its name and signer" to (signed to signed.copy(lastUpdateTime = 2)),
+                "its name and signer before" to (signed to updated),
+                "none before" to (null to updated),
+                "not listed before" to (hiddenRow() to updated),
+                "another list before" to (listedRow().copy(stalkerwareListAtUnix = LIST_AT - 1) to updated),
+            )
+        for ((why, rows) in cases) {
+            val (before, row) = rows
+            stored = before
+            installed = of(row)
+            val text = report(row)
+            assertTrue("$why: $text", "Spy source" in text)
+            assertFalse("$why: $text", words(ReportLine.EARLIER_MATCH) in text)
+        }
+    }
+
+    /** What one list says of now is not left out by what the other kept: that one is only an earlier match. */
+    @Test
+    fun each_list_is_judged_by_itself() {
+        val both = malwareRow().listed()
+        val spy = "Spy source"
+        val malware = "First"
+        val cases =
+            mapOf(
+                both.copy(stalkerwareListAtUnix = LIST_AT - 1) to (malware to spy),
+                both.copy(hashesListAtUnix = LIST_AT - 1) to (spy to malware),
+            )
+        for ((row, lists) in cases) {
+            val (now, kept) = lists
+            val text = report(row)
+            assertTrue(text, now in text)
+            assertFalse(text, kept in text)
+            assertFalse(text, words(ReportLine.LEVEL_NOT_GIVEN) in text)
+            assertTrue(text, "Nivel en EgtKorin" in text)
+            assertEquals(text, 1, text.lines().count { it == words(ReportLine.EARLIER_MATCH) })
+        }
+        val known = report(both.copy(hashesListAtUnix = LIST_AT - 1))
+        assertFalse(known, context.getString(R.string.apps_verdict_known_malware) in known)
+        // That match was in the place of the risk, which is not known without it.
+        for (risk in listOf("alto", "medio", "bajo")) assertFalse(known, "Riesgo $risk" in known)
+        assertTrue(known, context.getString(R.string.apps_shield_not_rematched) in known)
+        val listed = report(both.copy(stalkerwareListAtUnix = LIST_AT - 1))
+        assertFalse(listed, context.getString(R.string.apps_watch_listed_title) in listed)
+        assertTrue(listed, context.getString(R.string.apps_watch_not_compared) in listed)
+        assertFalse("both of now", words(ReportLine.EARLIER_MATCH) in report(both))
+        val neither = both.copy(stalkerwareListAtUnix = LIST_AT - 1, hashesListAtUnix = LIST_AT - 1)
+        onlyTheEarlierMatch("neither", report(neither))
+    }
+
+    /** Said after all that the analysis says. */
+    @Test
+    fun a_list_that_no_longer_has_it_is_an_earlier_match() {
+        val changed = listOf(hiddenRow().copy(lastUpdateTime = 2), hiddenRow().copy(versionCode = 13))
+        for (before in listOf(listedRow(), malwareRow())) {
+            for (row in changed) {
+                stored = before
+                installed = of(row)
+                val said = report(row).lines()
+                val earlier = said.indexOf(words(ReportLine.EARLIER_MATCH))
+                assertFalse("$said", words(ReportLine.LEVEL_NOT_GIVEN) in said)
+                assertTrue("$said", said.indexOfLast { it.startsWith("Nivel en EgtKorin") } in 0 until earlier)
+                assertTrue("$said", said.indexOfLast { it.startsWith(words(ReportLine.REASONS)) } in 0 until earlier)
+            }
+            installed = of(hiddenRow())
+            stored = before
+            assertFalse("the same files", words(ReportLine.EARLIER_MATCH) in report(hiddenRow()))
+        }
+        // It was in both lists, and is in one: of the other the same is said.
+        val both = malwareRow().listed()
+        for (row in listOf(malwareRow(), listedRow(StalkerwareMatch.PAIR))) {
+            for (updated in listOf(true, false)) {
+                stored = both
+                val now = if (updated) row.copy(lastUpdateTime = 2) else row
+                installed = of(now)
+                val said = report(now)
+                assertFalse(said, words(ReportLine.LEVEL_NOT_GIVEN) in said)
+                assertEquals(said, updated, words(ReportLine.EARLIER_MATCH) in said)
+            }
+        }
+        stored = hiddenRow()
+        installed = of(changed.first())
+        assertFalse("none before", words(ReportLine.EARLIER_MATCH) in report(changed.first()))
+    }
+
     /** The row is written again by the analysis that the report asks for, and may lose what it said. */
     @Test
     fun a_match_that_the_new_analysis_lost_is_said() {
@@ -500,6 +598,21 @@ class ReportSaverTest {
             saver.forgetSeen(WATCHED)
             assertEquals(ReportSaves(), saver.state.value)
             // Another one of the same app, which nobody saw.
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            saver.forgetSeen(WATCHED)
+            assertEquals(end, saver.state.value.ended[WATCHED])
+        }
+
+    /** The same result of the same document twice: having seen the first is not having seen the second. */
+    @Test
+    fun a_result_seen_before_is_not_the_one_of_a_new_save() =
+        runTest {
+            val saver = saver()
+            val end = ReportEnd(Saved.Done(SHA), document)
+            saver.save(WATCHED, document)
+            advanceUntilIdle()
+            saver.seen(WATCHED, end)
             saver.save(WATCHED, document)
             advanceUntilIdle()
             saver.forgetSeen(WATCHED)
