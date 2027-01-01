@@ -139,7 +139,10 @@ class CheckScreenTest {
         show(CheckUiState())
 
         assertShown(str(R.string.check_honest_limit))
-        assertShown(str(R.string.lists_phishing_scope))
+        assertShown(
+            "La lista de phishing se centra sobre todo en estafas dirigidas a usuarios de Polonia, así que reconoce " +
+                "menos de las que circulan en otros países.",
+        )
         assertTrue(top(str(R.string.lists_phishing_scope)) > top(str(R.string.check_honest_limit)))
     }
 

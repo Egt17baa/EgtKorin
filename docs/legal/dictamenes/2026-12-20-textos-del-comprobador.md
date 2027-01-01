@@ -55,9 +55,12 @@
 >
 > Las conclusiones del dictamen no cambian.
 
-> **Nota de cambio (2027-01-01).** El abogado añade un texto al Anexo A:
+> **Nota de cambio (2027-01-01).** El abogado añade un texto al Anexo A y cambia otro:
 > - `check_qr_busy_large`: cuando no se ha podido leer un QR porque EgtKorin está mirando dentro de un archivo grande.
 >   `check_qr_busy` no cambia.
+> - `lists_phishing_scope`: dice en qué se centra sobre todo la lista, sin decir de cuántas fuentes viene. Es cierta
+>   mientras la fuente centrada en Polonia aporte la gran mayoría de la lista; si entra otra fuente grande, la frase
+>   cambia antes, con una versión nueva de la app. El comentario con los ids de las fuentes sigue delante de ella.
 >
 > Las conclusiones del dictamen no cambian.
 
@@ -461,7 +464,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | Clave | Español | Inglés |
 |---|---|---|
 | `check_honest_limit` | EgtKorin solo reconoce los enlaces que ya figuran en sus listas y unas pocas señales de engaño. Un enlace nuevo puede ser peligroso aunque aquí no aparezca nada. EgtKorin no abre el enlace ni lo consulta en internet: lo comprueba en tu móvil, y no guarda lo que compruebas. | EgtKorin only recognises links that are already in its lists and a few signs of deception. A new link can be dangerous even if nothing shows up here. EgtKorin does not open the link or look it up online: it checks it on your phone, and it does not keep what you check. |
-| `lists_phishing_scope` | Hoy la lista de phishing viene de una fuente centrada en estafas dirigidas a usuarios de Polonia, así que reconoce menos de las que circulan en otros países. | Today the phishing list comes from a source focused on scams aimed at users in Poland, so it recognises fewer of those that circulate in other countries. |
+| `lists_phishing_scope` | La lista de phishing se centra sobre todo en estafas dirigidas a usuarios de Polonia, así que reconoce menos de las que circulan en otros países. | The phishing list focuses mainly on scams aimed at users in Poland, so it recognises fewer of those that circulate in other countries. |
 | `check_limit_messages` | En un mensaje, EgtKorin solo entiende las peticiones escritas en español, y un mensaje sin enlaces también puede ser una estafa. | In a message, EgtKorin only understands requests written in Spanish, and a message without links can also be a scam. |
 | `check_limit_site` | El sitio que se abre puede no ser el que ves aquí, y EgtKorin puede no reconocer uno de sus listas si está escrito de otra forma: antes de escribir una contraseña o pagar, mira la dirección en el navegador. | The site that opens may not be the one you see here, and EgtKorin may miss one from its lists if it is written another way: before typing a password or paying, check the address in the browser. |
 | `check_list_sources` | Fuentes de la lista: %1$s · listas del %2$s | List sources: %1$s · lists of %2$s |

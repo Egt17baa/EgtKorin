@@ -287,12 +287,12 @@ class CheckStringsTest {
          * The two SHA-256 of the checker's strings as counsel read them (`name\tvalue\n`, sorted by name), with
          * `check_issue_list_kept` as counsel's opinion on lot 5c, point 9 (b), writes it, and
          * `check_issue_list_incomplete` and `check_issue_lists_not_known`, which Annex A adds with its note of
-         * 2026-12-31, and `check_qr_busy_large`, with its note of 2027-01-01.
+         * 2026-12-31, and `check_qr_busy_large` and `lists_phishing_scope`, with its note of 2027-01-01.
          */
         val COUNSEL_READ =
             mapOf(
-                "values" to "ca2fc694cc10736e50b1bc68be2a6f1cef71bd7020a5ddf9bbb67c97199df19a",
-                "values-es" to "ecf6c1fa44475d04ed6b19308c4e1b9044bcc94e3a83356c75601050e70b75cc",
+                "values" to "76858943f24fd411520ac18aff447aa51180f7c5c8000b289cb2aa5479f2ac7f",
+                "values-es" to "38d956db092a762ea90177e946de063e99cf68c7956ab86711f90450fd402b6b",
             )
 
         /** docs/formats.md § Niveles: the code and the key of its heading. */

@@ -234,7 +234,10 @@ class HomeScreenTest {
         show(state(filterFor(withoutMalware), apps = PROTECTING.copy(knownMalware = 2)))
         rule.onNodeWithText(str(R.string.apps_shield_threat_detail, 2)).assertExists()
         rule.onAllNodesWithText(noListLine()).assertCountEquals(1)
-        rule.onNodeWithText(str(R.string.lists_phishing_scope)).assertExists()
+        val scope =
+            "La lista de phishing se centra sobre todo en estafas dirigidas a usuarios de Polonia, así que reconoce " +
+                "menos de las que circulan en otros países."
+        rule.onNodeWithText(scope).assertExists()
         rule.onNodeWithText(str(R.string.shield_protected)).assertDoesNotExist()
     }
 

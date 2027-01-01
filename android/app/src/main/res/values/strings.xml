@@ -752,7 +752,7 @@
     <string name="check_limit_messages">In a message, EgtKorin only understands requests written in Spanish, and a message without links can also be a scam.</string>
     <string name="check_limit_site">The site that opens may not be the one you see here, and EgtKorin may miss one from its lists if it is written another way: before typing a password or paying, check the address in the browser.</string>
     <!-- phishing_sources: cert-polska -->
-    <string name="lists_phishing_scope">Today the phishing list comes from a source focused on scams aimed at users in Poland, so it recognises fewer of those that circulate in other countries.</string>
+    <string name="lists_phishing_scope">The phishing list focuses mainly on scams aimed at users in Poland, so it recognises fewer of those that circulate in other countries.</string>
     <string name="check_list_sources">List sources: %1$s · lists of %2$s</string>
     <string name="check_list_sources_date_only">Lists of %1$s</string>
     <string name="check_allowed_by_user">You allowed this domain in the filter, so the filter does not block it. The result of this check does not change.</string>

@@ -771,7 +771,7 @@
     <string name="check_limit_messages">En un mensaje, EgtKorin solo entiende las peticiones escritas en español, y un mensaje sin enlaces también puede ser una estafa.</string>
     <string name="check_limit_site">El sitio que se abre puede no ser el que ves aquí, y EgtKorin puede no reconocer uno de sus listas si está escrito de otra forma: antes de escribir una contraseña o pagar, mira la dirección en el navegador.</string>
     <!-- phishing_sources: cert-polska -->
-    <string name="lists_phishing_scope">Hoy la lista de phishing viene de una fuente centrada en estafas dirigidas a usuarios de Polonia, así que reconoce menos de las que circulan en otros países.</string>
+    <string name="lists_phishing_scope">La lista de phishing se centra sobre todo en estafas dirigidas a usuarios de Polonia, así que reconoce menos de las que circulan en otros países.</string>
     <string name="check_list_sources">Fuentes de la lista: %1$s · listas del %2$s</string>
     <string name="check_list_sources_date_only">Listas del %1$s</string>
     <string name="check_allowed_by_user">Tú permitiste este dominio en el filtro, así que el filtro no lo bloquea. El resultado de esta comprobación no cambia.</string>
