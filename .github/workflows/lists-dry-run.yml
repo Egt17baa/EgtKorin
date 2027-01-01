@@ -449,8 +449,8 @@ jobs:
           {
             echo "### Lists pipeline: build"
             if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
-              n=$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))' "$RUNNER_TEMP/out/manifest.json")
-              echo "- Lists built: $n"
+              # How many lists are of today, kept from before (with their date) and withheld.
+              python3 -I scripts/carry_lists.py count --manifest "$RUNNER_TEMP/out/manifest.json"
             else
               echo "- Lists built: none (the build did not complete)"
             fi

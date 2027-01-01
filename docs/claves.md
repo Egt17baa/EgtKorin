@@ -84,6 +84,9 @@ temporal de `$RUNNER_TEMP` con `umask 077` (permisos `0600`), firma, y borra el 
 (paso `remove signing key`, aunque falle algo antes). El secreto se le pasa únicamente al paso `sign`
 del trabajo `sign` (que solo se ejecuta en `main` y nunca en `push`) y no se imprime en ningún registro.
 
+Si falta el secreto, el paso `sign` falla en este repositorio: un día sin publicar no puede parecer correcto. En una
+copia del repositorio solo avisa, y no firma ni publica nada.
+
 ### 1.4 Copias de respaldo y borrado
 
 1. Haga **dos copias cifradas** de `lists.key` en medios distintos fuera de línea (véanse las reglas

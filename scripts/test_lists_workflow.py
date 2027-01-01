@@ -7,7 +7,10 @@ working branch while lists.yml stays disabled, with no secret, no publish and no
 Read as text (no YAML parser, no new dependency, like test_workflow_needs.py). lists.yml is not changed: the dry
 run copies its build steps and test_dry_run_workflow_builds_like_lists_yml fails as soon as the two diverge.
 """
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -170,8 +173,9 @@ FILE_READERS = [
      'python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"'),
     ('publish (dry run)',
      'python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"'),
+    # Three lines: how many lists are of today, kept (with their date) and withheld; kinds only, never why.
     ('summary',
-     'n=$(python3 -I -c \'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))\' "$RUNNER_TEMP/out/manifest.json")'),
+     'python3 -I scripts/carry_lists.py count --manifest "$RUNNER_TEMP/out/manifest.json"'),
     ('summary',
      'grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed \'s/^/- Publish (dry run): /\' || true'),
     ('summary',
@@ -534,6 +538,22 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertLess(look.index("manifest verify --public data/keys/lists.pub"), look.index("carry_lists.py whole"))
         for job in (AGAIN,):
             self.assertNotIn("secrets.", "\n".join(job_block(LISTS, job)))
+
+    def test_without_the_signing_key_this_repository_fails_and_a_copy_says_so(self):
+        # The step itself, with the key missing or blank: a day without publishing must not look like a good one.
+        script = [l.strip() for l in dict(steps(LISTS, "sign"))["sign"]]
+        script = "\n".join(script[script.index("run: |") + 1:])
+        for repository, code, kind in (("Egt17baa/EgtKorin", 1, "error"), ("otra/EgtKorin", 0, "warning")):
+            for key in ("", " \n\t"):
+                with tempfile.TemporaryDirectory() as d:
+                    out = Path(d) / "output"
+                    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+                        "PATH": os.environ["PATH"], "GITHUB_REPOSITORY": repository, "LISTS_SIGNING_KEY": key,
+                        "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": d, "KORIN": "false"})
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn("::%s::LISTS_SIGNING_KEY is missing" % kind, done.stdout)
+                    self.assertEqual(out.read_text(encoding="utf-8"), "signed=false\n")
+                    self.assertFalse((Path(d) / "lists.key").exists())
 
     def test_what_is_kept_goes_before_every_check(self):
         build = "\n".join(dict(steps(LISTS))["build lists"])
