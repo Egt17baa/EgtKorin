@@ -290,7 +290,7 @@ class FileAlerts internal constructor(
         kind: FileAlertKind,
         quiet: Boolean,
     ): Published {
-        forgetCounted()
+        contained("summary") { forgetCounted() }
         val old = FileAlertTags.oldTag(row.path)
         val version = versionOf(row)
         val oldUp = isOldUp(old)
@@ -358,7 +358,7 @@ class FileAlerts internal constructor(
     ): Boolean = token.startsWith(kind.token + TOKEN_SEPARATOR) && this.version == version
 
     private fun publishHeld(q: QuarantineEntity): Published {
-        forgetCounted()
+        contained("summary") { forgetCounted() }
         val tag = quarantineTag(q.id)
         return when {
             FileAlertKind.of(q) == null -> {
@@ -609,7 +609,7 @@ class FileAlerts internal constructor(
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(tag: String) {
-        forgetCounted()
+        contained("summary") { forgetCounted() }
         forget(tag)
         folded.remove(tag)
         riskOrder.remove(tag)

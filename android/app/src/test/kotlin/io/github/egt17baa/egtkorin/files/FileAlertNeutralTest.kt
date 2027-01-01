@@ -20,7 +20,10 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.QuarantineEntity
+import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
+import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -458,6 +461,56 @@ class FileAlertNeutralTest {
         store(macro(THIRD))
         app.sweep()
         assertEquals("6 files with risk", summary())
+    }
+
+    /** The list of what is shown cannot be read once, with some only counted: what was asked for is done all the same. */
+    @Test
+    fun a_read_of_the_alerts_that_fails_stops_no_cancel_and_no_alert() {
+        var fails = false
+        val failing =
+            object : AlertPort by port {
+                override fun active(): List<StatusBarNotification> {
+                    check(!fails) { "not now".also { fails = false } }
+                    return port.active()
+                }
+            }
+        val alerts = counted(failing).alerts
+        val newest = FileAlertTags(context).get("$DIR/${FileAlerts.MAX_LIVE_RISK}.docm")!!
+        assertTrue(newest in tags())
+        fails = true
+        alerts.cancel(newest)
+        assertFalse("it was read", fails)
+        assertFalse("cancelled", newest in tags())
+
+        fails = true
+        assertEquals(Published.POSTED, alerts.publish(macro(OTHER), null))
+        assertFalse("it was read", fails)
+        assertTrue("posted", FileAlertTags(context).get(OTHER) in tags())
+
+        fails = true
+        assertEquals(Published.POSTED, alerts.publish(null, held()))
+        assertFalse("it was read", fails)
+    }
+
+    private fun held(): QuarantineEntity {
+        val id = "0".repeat(32)
+        return QuarantineEntity(
+            id = id,
+            storedName = "$id.q",
+            originalName = NAME,
+            originalDir = DIR,
+            origin = QuarantineOrigin.PATH,
+            addedMs = 1,
+            reason = QuarantineReason.KNOWN_MALWARE,
+            findings = emptyList(),
+            sha256 = "a".repeat(64),
+            size = 10,
+            state = QuarantineState.HELD,
+            restoreTarget = null,
+            restoreDev = null,
+            restoreIno = null,
+            alertedKind = null,
+        )
     }
 
     /** Other content at the same path is posted in its place, in the list or not. */
