@@ -858,7 +858,8 @@ class FileScanQueue(
             val reason = userMoveReason(row) ?: return@serial null
             if (!row.sha256.equals(sha256, ignoreCase = true)) return@serial null
             if (neverScanned(path, ownDirs())) return@serial null
-            if (!mayLook(path)) return@serial MoveResult.NotMoved(MoveFailure.OTHER)
+            // One without a name of text stays where it is: it could not be put back.
+            if (!mayLook(path) || ByteNames.holds(path)) return@serial MoveResult.NotMoved(MoveFailure.OTHER)
             val file = openOrNull(path) ?: return@serial null
             file.use {
                 val hash = engine.hash(it)
@@ -1565,7 +1566,10 @@ class FileScanQueue(
         return again.use { scanOpened(pass, path, it, previous, retryChanged = false, carried = carried) }
     }
 
-    /** The quarantine's move of a known match; null if it failed in a way it could not settle (retried later). */
+    /**
+     * The quarantine's move of a known match, never of one without a name of text ([ByteNames]); null if it failed in
+     * a way it could not settle (retried later).
+     */
     @Suppress("TooGenericExceptionCaught") // The row stays a pending move; the next pass tries again.
     private suspend fun moveMatch(
         file: OpenedFile,
@@ -1574,6 +1578,7 @@ class FileScanQueue(
         sha: String,
     ): MoveResult? =
         try {
+            if (ByteNames.holds(path)) return MoveResult.NotMoved(MoveFailure.OTHER)
             quarantine.move(file, FileSource.Path(File(path)), sha, QuarantineReason.KNOWN_MALWARE, row.findings)
         } catch (e: CancellationException) {
             throw e
@@ -1947,7 +1952,7 @@ class FileScanQueue(
     private fun neverScanned(
         path: String,
         ownDirs: List<Path>,
-    ): Boolean = FileScanRules.trashed(File(path).name) || FileScanRules.own(path, ownDirs)
+    ): Boolean = FileScanRules.trashed(ByteNames.shown(File(path).name)) || FileScanRules.own(path, ownDirs)
 
     /**
      * Whether [path] is skipped by rule. A temporary name is, but with [old] only while its file changed lately, and
@@ -1963,7 +1968,7 @@ class FileScanQueue(
     ): Boolean {
         if (neverScanned(path, ownDirs)) return true
         val file = File(path)
-        if (!FileScanRules.temporary(file.name)) return false
+        if (!FileScanRules.temporary(ByteNames.shown(file.name))) return false
         val row = results.get(path)
         val waits = row != null && FileScanRules.unread(row)
         if (waits || (old && !FileScanRules.changedLately(stamp(file), wallMs()))) return false
@@ -2278,9 +2283,11 @@ internal object FileScanRules {
         path: String,
         ownDirs: List<Path>,
     ): Boolean {
-        val p = normalized(path) ?: return true
+        // What is not text in it is not the system's to read, and is under the folder before it all the same.
+        val text = ByteNames.textFolder(path).path
+        val p = normalized(text) ?: return true
         if (!p.isAbsolute) return true
-        return forms(path).any { form -> ownDirs.any { form.startsWith(it) } }
+        return forms(text).any { form -> ownDirs.any { form.startsWith(it) } }
     }
 
     /** [path] with `.` and `..` resolved, and through its links when they can be read. */

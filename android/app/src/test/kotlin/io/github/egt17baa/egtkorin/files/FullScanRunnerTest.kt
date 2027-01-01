@@ -72,6 +72,9 @@ class FullScanRunnerTest {
     val tmp = TemporaryFolder()
 
     @get:Rule
+    val names = FakeByteNames()
+
+    @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
     private lateinit var root: File

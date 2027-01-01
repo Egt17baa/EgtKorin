@@ -57,6 +57,7 @@ import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
 import io.github.egt17baa.egtkorin.files.BootTime
+import io.github.egt17baa.egtkorin.files.ByteNames
 import io.github.egt17baa.egtkorin.files.CheckStamp
 import io.github.egt17baa.egtkorin.files.CheckStampStore
 import io.github.egt17baa.egtkorin.files.ClockNow
@@ -568,7 +569,7 @@ class AppGraph(
      * unchanged by its identity. A volume not found, or a lookup that fails, is not (its files are read again).
      */
     fun onEmulatedVolume(path: String): Boolean =
-        FileIdentities.emulated(File(path)) { f ->
+        FileIdentities.emulated(ByteNames.textFolder(path)) { f ->
             appContext.getSystemService(StorageManager::class.java)?.getStorageVolume(f)?.isEmulated
         }
 

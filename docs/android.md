@@ -3469,6 +3469,15 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     una vuelta anterior parecería completa), fin y hallazgos de la última pasada y `initialDoneMs` (la primera pasada
     completa). Las dos clases de análisis comparten la pasada: una vuelta parada (desenchufado, pantalla encendida,
     «Cancelar») sigue en la siguiente, sea semanal o manual, tras la última ruta hecha.
+  - **Nombres que no son texto** (`ByteNames`, `nativeListNames`, `nativeOpenName`): en Android 14 y 15 un archivo puede
+    llamarse con bytes que no son UTF-8, y la lista de Java da un nombre que no lleva a él, o el de otro archivo. Si una
+    carpeta tiene un nombre así (listado y no está, o repetido), se pide al motor la lista de esos nombres por sus bytes;
+    tienen que ser tantos como nombres raros y la lista tiene que estar entera, o la pasada no es completa. En la app su
+    ruta es la carpeta y una marca con los bytes en hexadecimal, más larga que cualquier nombre posible: quien no la
+    conozca no puede abrir otro archivo por error. Se abren desde el descriptor de su carpeta, y su tamaño y fechas se
+    piden al descriptor abierto. Se enseñan como texto con U+FFFD. Una carpeta así solo la lee el análisis completo. En
+    las carpetas vigiladas, la revisión de recuperación los ofrece a la cola, pero siguen contando como no leídos para
+    «Tiempo real»: los avisos de Android sobre ellos llevan un nombre que no dice cuál es.
   - **Olvido [S22]:** solo al final de una pasada completa (sin topes, sin carpetas sin listar, sin parar) se borran
     las filas bajo sus raíces cuyo archivo ya no está, con la guarda de la tarea 18 (`Absence.established`, listando
     de nuevo): una pasada que perdió el acceso o un volumen a mitad, o recortada, no olvida nada; tampoco una fila
@@ -3597,11 +3606,14 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
    EgtKorin no puede abrir un archivo así: no se analiza, Archivos dice «Análisis parcial» y no muestra «Tiempo
    real» mientras exista. Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del
    5b (se arregla o se mide como seguro antes de la V1). Puerta: Plan 6, leer esos nombres por sus bytes, con un
-   texto que diga la carpeta, es condición de publicación.
+   texto que diga la carpeta, es condición de publicación. **Cambiado en el Plan 6:** el archivo se lee y se analiza por
+   los bytes de su nombre («Nombres que no son texto», en el análisis completo) y su ficha dice la carpeta; no se mueve
+   nunca, y si es malware conocido dice «No se pudo mover». «Tiempo real» sigue sin mostrarse mientras exista.
 7. **Límite declarado 7 — En Android 14 y 15, «Tiempo real» hasta 15 min con algún archivo sin leer** (RT-L5; clase
    B). Puede pasar con los nombres del límite 6; después, «Análisis parcial». Ningún archivo sale como limpio.
    Aceptado por el titular el 2026-12-19 («Aceptar», en la pregunta de la clase B), solo para el cierre del 5b (se
-   arregla o se mide como seguro antes de la V1). Puerta: la misma de publicación del Plan 6 que el límite 6.
+   arregla o se mide como seguro antes de la V1). Puerta: la misma de publicación del Plan 6 que el límite 6, que ahora
+   lo lee en la revisión de recuperación, en vez de dejarlo sin leer.
 8. **Límite declarado 8 — Carpetas nuevas** (RT-L6; clase C). EgtKorin puede mirar un archivo de una carpeta nueva
    antes de tiempo, con el riesgo del límite 2. El análisis no se pierde: se lee cuando la app lo escribe. Aceptado
    por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no

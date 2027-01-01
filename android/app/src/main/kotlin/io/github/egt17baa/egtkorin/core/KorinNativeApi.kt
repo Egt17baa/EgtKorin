@@ -195,6 +195,27 @@ interface KorinNativeApi {
     ): ByteArray
 
     /**
+     * The entries of the folder open at [dirFd] (borrowed) by the bytes of their names: with [all], every one; else,
+     * only those whose name is not UTF-8. JSON of docs/formats.md, «Nombres que no son UTF-8»; at most 1024 entries
+     * and [budgetMs] (1 to 600 000), and it says whether there may be more.
+     */
+    fun nativeListNames(
+        dirFd: Int,
+        all: Boolean,
+        budgetMs: Long,
+    ): String
+
+    /**
+     * Opens to read the entry of the folder open at [dirFd] (borrowed) whose [name] is these bytes, in lowercase
+     * hexadecimal: a normal file or, with [dir], a folder; never a link. The descriptor is the caller's to close.
+     */
+    fun nativeOpenName(
+        dirFd: Int,
+        name: String,
+        dir: Boolean,
+    ): Int
+
+    /**
      * As [nativeHashFd], for a file of any size (never `too_large`) and for at most 10 minutes: [budgetMs] is 1 to
      * 600 000. In the app's process. It cannot be stopped before its time.
      */

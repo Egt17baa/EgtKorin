@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.data.LARGE_WAITING
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.ApkFileFacts
+import io.github.egt17baa.egtkorin.files.ByteNames
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.isListed
 import io.github.egt17baa.egtkorin.lists.ListWhole
@@ -397,7 +398,7 @@ object FileTexts {
         }
 
     /** The file name of [path], cleaned. */
-    fun nameOf(path: String): String = shownName(File(path).name)
+    fun nameOf(path: String): String = shownName(ByteNames.shown(File(path).name))
 
     /** The folder of [path] as the screens show it: its last segment, cleaned; null at the root. */
     fun folderOf(path: String): String? = File(path).parent?.let(::folderName)
@@ -405,6 +406,6 @@ object FileTexts {
     /** The last segment of [dir], cleaned; null when there is none. */
     fun folderName(dir: String?): String? {
         val name = dir?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: return null
-        return shownName(name)
+        return shownName(ByteNames.shown(name))
     }
 }

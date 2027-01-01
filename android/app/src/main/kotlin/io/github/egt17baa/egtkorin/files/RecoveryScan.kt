@@ -206,6 +206,7 @@ class RecoveryScan(
      * once, without following a link ([lookOnce], with the stamp of a regular file); a link counts as a folder only if
      * it leads to one (as before).
      */
+    @Suppress("CyclomaticComplexMethod") // One look at each name, and what it may turn out to be.
     private suspend fun children(
         dir: File,
         listed: (File) -> List<String>?,
@@ -213,6 +214,9 @@ class RecoveryScan(
         val dirs = ArrayList<File>()
         val others = ArrayList<Pair<File, Looked>>()
         var unknown = 0
+        // Names that did not open, or listed twice; and whether one was not looked up now.
+        var strange = 0
+        var held = false
         // The folder listed once more, only if some entry needs it (null inside: that listing failed).
         val again by lazy { contained("list") { listDir(dir) } }
         val listing = listed(dir)
@@ -230,10 +234,11 @@ class RecoveryScan(
                 .keys
         for (f in names.distinct().sorted().map { File(dir, it) }) {
             val duplicate = f.name in twice
-            if (duplicate) unknown += unread(f, DUPLICATE)
+            if (duplicate) unknown += unread(f, DUPLICATE).also { strange++ }
             // A name with a MODIFY inside the quiet time (the watch reads it after), or created and
             // never written nor closed (empty by the kernel's word), is not looked up.
             if (!looks.mayLookAgain(f.path, periodic)) {
+                held = true
                 unknown += notLookedAt(f, duplicate)
                 continue
             }
@@ -246,17 +251,40 @@ class RecoveryScan(
             if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
             unknown += settleOpened(f, looked.type, started, duplicate)
             when (looked.type) {
-                EntryType.FOLDER -> dirs += f
+                EntryType.FOLDER -> {
+                    dirs += f
+                }
 
-                EntryType.LINK -> if (leadsToFolder(f)) dirs += f else others += f to looked
+                EntryType.LINK -> {
+                    if (leadsToFolder(f)) dirs += f else others += f to looked
+                }
 
                 // A name listed twice counted its one unread already.
-                EntryType.UNKNOWN, EntryType.GONE -> if (!duplicate) unknown += unopened(f, looked.type) { again }
+                EntryType.UNKNOWN, EntryType.GONE -> {
+                    if (!duplicate) unknown += unopened(f, looked.type) { again }.also { strange += it }
+                }
 
-                EntryType.OTHER, EntryType.REGULAR -> others += f to looked
+                EntryType.OTHER, EntryType.REGULAR -> {
+                    others += f to looked
+                }
             }
         }
+        if (strange > 0 && !held) others += byBytes(dir)
         return Triple(dirs, others, unknown)
+    }
+
+    /**
+     * The files of [dir] whose name is not text, by their bytes: read as any other. The names that the listing gives
+     * them count unread all the same, and so does a folder: what happens to them has a name that says nothing, so the
+     * watch cannot answer for them.
+     */
+    private suspend fun byBytes(dir: File): List<Pair<File, Looked>> {
+        val read = contained("names") { ByteNames.list(dir) } ?: return emptyList()
+        awaitLook(dir)
+        return read.entries.filter { it.kind == NamedByBytes.Kind.FILE }.map { entry ->
+            val file = File(dir, entry.name)
+            file to Looked(EntryType.REGULAR, contained("stamp") { followStamp(file) })
+        }
     }
 
     /** Whether the link [f] leads to a folder: its one more lookup, through the link, traced. */
@@ -514,7 +542,8 @@ class RecoveryScan(
  * Established absence [S22]: a file is gone only when the access is granted, before and after the listing, and a
  * listed parent does not hold its name (compared ignoring case: shared storage and SD cards ignore it). A parent that
  * cannot be listed is not an answer; with a [root], the folders above it, up to [root], are asked whether it is still
- * there (a deleted folder takes its files with it). Anything that cannot be read is «not established».
+ * there (a deleted folder takes its files with it). Anything that cannot be read is «not established». A name that is
+ * not text ([ByteNames]) is looked for by its bytes.
  */
 object Absence {
     /**
@@ -548,7 +577,7 @@ object Absence {
         var child = path
         while (true) {
             val parent = child.parentFile ?: return false
-            val names = list(listParent, parent)
+            val names = ByteNames.names(parent, child.name) { list(listParent, it) }
             if (names != null) return names.none { it.equals(child.name, ignoreCase = true) } && granted(access)
             if (root == null || parent == root) return false
             child = parent

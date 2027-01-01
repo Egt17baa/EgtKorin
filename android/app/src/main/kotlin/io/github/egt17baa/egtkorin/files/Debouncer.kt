@@ -40,7 +40,9 @@ object FileStamps {
         if (TestHooks.TRACING) TestHooks.trace("rt8 lookup $kind path=$path")
     }
 
-    fun read(file: File): FileIdentity? =
+    fun read(file: File): FileIdentity? = if (ByteNames.holds(file.path)) ByteNames.identity(file) else stat(file)
+
+    private fun stat(file: File): FileIdentity? =
         try {
             lookup("stat", file.path)
             val st = Os.stat(file.path)

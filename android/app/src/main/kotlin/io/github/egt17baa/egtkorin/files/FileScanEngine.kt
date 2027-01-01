@@ -195,7 +195,8 @@ internal interface FileOpening {
 
 /** [FileOpening] on the device: `ParcelFileDescriptor` and `Os`. */
 internal class AndroidFileOpening : FileOpening {
-    override fun openPath(file: File): ParcelFileDescriptor = ParcelFileDescriptor.open(file, MODE_READ_ONLY)
+    override fun openPath(file: File): ParcelFileDescriptor =
+        if (ByteNames.holds(file.path)) ByteNames.open(file) else ParcelFileDescriptor.open(file, MODE_READ_ONLY)
 
     override fun identity(pfd: ParcelFileDescriptor): FileIdentity? =
         try {
@@ -268,7 +269,7 @@ class NativeFileScanEngine internal constructor(
         try {
             return withContext(Dispatchers.IO) {
                 val pfd = opening.openPath(source.file)
-                OpenedFile(pfd, identityOf(pfd), source.file.name, null).also { opened = it }
+                OpenedFile(pfd, identityOf(pfd), ByteNames.shown(source.file.name), null).also { opened = it }
             }
         } catch (e: Throwable) {
             try {

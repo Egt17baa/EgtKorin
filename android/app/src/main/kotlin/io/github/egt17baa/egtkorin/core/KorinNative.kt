@@ -96,6 +96,18 @@ object KorinNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray
 
+    external override fun nativeListNames(
+        dirFd: Int,
+        all: Boolean,
+        budgetMs: Long,
+    ): String
+
+    external override fun nativeOpenName(
+        dirFd: Int,
+        name: String,
+        dir: Boolean,
+    ): Int
+
     external override fun nativeHashLargeFd(
         scan: Long,
         fd: Int,

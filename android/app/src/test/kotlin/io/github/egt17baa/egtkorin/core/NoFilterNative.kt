@@ -93,6 +93,18 @@ abstract class NoFilterNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray = unused()
 
+    override fun nativeListNames(
+        dirFd: Int,
+        all: Boolean,
+        budgetMs: Long,
+    ): String = unused()
+
+    override fun nativeOpenName(
+        dirFd: Int,
+        name: String,
+        dir: Boolean,
+    ): Int = unused()
+
     override fun nativeHashLargeFd(
         scan: Long,
         fd: Int,

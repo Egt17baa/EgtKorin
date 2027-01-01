@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.files.ByteNames
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.isListed
@@ -72,7 +73,10 @@ object ListedFile {
     fun installsApps(
         name: String,
         readAsApk: Boolean,
-    ): Boolean = readAsApk || INSTALLERS.any { name.endsWith(it, ignoreCase = true) }
+    ): Boolean {
+        val shown = ByteNames.shown(name.substringAfterLast('/'))
+        return readAsApk || INSTALLERS.any { shown.endsWith(it, ignoreCase = true) }
+    }
 
     /**
      * What is said under the verdict, whatever it is: that a file of the list was not moved, while it is [inPlace] and

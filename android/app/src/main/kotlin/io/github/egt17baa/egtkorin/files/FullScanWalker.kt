@@ -31,11 +31,17 @@ import java.nio.file.attribute.BasicFileAttributes
  * Names are looked up only when [looks] allows it: the names of a folder that changed
  * within X are read X after its listing ([sleep] waits on the walk's own thread, which the runner runs on I/O).
  *
- * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a name that
- * does not decode back to its file), is passed over and said by [unlisted]; only an entry that really vanished since
- * its folder was listed (its name is no longer listed) is passed over silently.
+ * A name that is not text does not lead to its file: a folder with a listed name that is not there, or twice, is asked
+ * for the bytes of such names ([ByteNames]), and what has one is walked like the rest, after it.
+ *
+ * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a listed
+ * name that is not there and is not one of those), is passed over and said by [unlisted]; only an entry that really
+ * vanished since its folder was listed (its name is no longer listed) is passed over silently.
  */
-@Suppress("LongParameterList") // The plan's roots and caps; the reads and the look gate's wait, for the tests.
+@Suppress(
+    "LongParameterList", // The plan's roots and caps; the reads and the look gate's wait, for the tests.
+    "TooManyFunctions", // One walk, in its steps.
+)
 class FullScanWalker(
     private val roots: () -> List<File>,
     private val excluded: () -> List<File>,
@@ -128,6 +134,10 @@ class FullScanWalker(
         after: List<String>?,
     ) {
         if (stopped(walk)) return
+        if (ByteNames.holds(dir.path)) {
+            byBytes(walk, dir, dirParts, depth, after, strange = 0)
+            return
+        }
         val listedAt = looks.now()
         val names = list(dir)
         if (names == null) {
@@ -144,13 +154,9 @@ class FullScanWalker(
         if (wait > 0) sleep(wait)
         if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
-        // Two entries with the same name in one listing count one unread (one of
-        // them is not the file it names); the file the name opens is walked once.
+        // Two entries with the same name in one listing: one of them is not the file it names; the file the name opens
+        // is walked once.
         val distinct = names.distinct()
-        if (distinct.size < names.size) {
-            safeLog("full scan: a folder lists one name twice")
-            unlisted = true
-        }
         // The proof listing («listed and then not there»), once per folder per pass, only if some name needs it.
         val again = Again(dir)
         for (name in distinct.sortedWith(CODE_POINTS)) {
@@ -161,6 +167,55 @@ class FullScanWalker(
                 entry(walk, again, name, childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
             }
         }
+        // A walk that goes on inside this folder does not know how many such names it met before.
+        val strange = names.size - distinct.size + again.notThere
+        if (strange > 0 || next != null) byBytes(walk, dir, dirParts, depth, after, strange)
+    }
+
+    /**
+     * What [dir] has under a name that is not text, in order: all of it, if [dir] has no path of text itself. They
+     * have to be as many as the [strange] names of its listing; if not, or if they could not all be listed, something
+     * was not walked ([unlisted]).
+     */
+    @Suppress("LongParameterList") // As [visit], and the names to explain.
+    private suspend fun SequenceScope<File>.byBytes(
+        walk: Walk,
+        dir: File,
+        dirParts: List<String>,
+        depth: Int,
+        after: List<String>?,
+        strange: Int,
+    ) {
+        if (stopped(walk)) return
+        val listedAt = looks.now()
+        val read = ByteNames.list(dir)
+        val entries = read?.entries.orEmpty()
+        if (read?.complete != true || entries.size < strange) {
+            safeLog("full scan: a folder has names that lead to no file")
+            unlisted = true
+        }
+        val wait = if (entries.isEmpty()) 0 else looks.namesSafeAt(dir, listedAt) - looks.now()
+        if (wait > 0) sleep(wait)
+        val next = after?.getOrNull(dirParts.size)
+        for (entry in entries.sortedWith { a, b -> CODE_POINTS.compare(a.name, b.name) }) {
+            if (stopped(walk)) return
+            val parts = dirParts + entry.name
+            val position = position(entry.name, next, after, parts.size)
+            if (position == Position.SKIP || !counted(walk)) continue
+            val child = File(dir, entry.name)
+            val inside = after.takeIf { position == Position.ON_THE_WAY }
+            when (entry.kind) {
+                NamedByBytes.Kind.FILE -> {
+                    file(walk, child)
+                }
+
+                NamedByBytes.Kind.FOLDER -> {
+                    folder(walk, child, parts, depth, inside)
+                }
+
+                NamedByBytes.Kind.OTHER -> {}
+            }
+        }
     }
 
     /** [dir] and its proof listing, taken at most once (null inside: that listing failed). */
@@ -168,6 +223,9 @@ class FullScanWalker(
         val dir: File,
     ) {
         val names: Set<String>? by lazy { list(dir)?.toHashSet() }
+
+        /** How many listed names led to nothing, and are listed still. */
+        var notThere = 0
     }
 
     /** Where a name stands with the resumed path: before it, the path itself, on its way, or after it. */
@@ -203,12 +261,7 @@ class FullScanWalker(
         depth: Int,
         after: List<String>?,
     ) {
-        if (stopped(walk)) return
-        if (++walk.entries > maxEntries) {
-            truncated = true
-            walk.full = true
-            return
-        }
+        if (stopped(walk) || !counted(walk)) return
         val child = File(again.dir, name)
         // C9adc81 changed: a name read empty and open is looked up too, once per pass, as every
         // name the walk reaches: a pass that skipped a file it knows is there could not be called complete.
@@ -218,18 +271,43 @@ class FullScanWalker(
             attributes.isSymbolicLink -> {}
 
             attributes.isDirectory -> {
-                if (depth >= maxDepth) truncated = true else visit(walk, child, childParts, depth + 1, after)
+                folder(walk, child, childParts, depth, after)
             }
 
             attributes.isRegularFile -> {
-                if (walk.count >= maxFiles) {
-                    truncated = true
-                    walk.full = true
-                } else {
-                    walk.count++
-                    yield(child)
-                }
+                file(walk, child)
             }
+        }
+    }
+
+    /** One more entry of any kind; false: past the cap, the walk ends. */
+    private fun counted(walk: Walk): Boolean {
+        if (++walk.entries <= maxEntries) return true
+        truncated = true
+        walk.full = true
+        return false
+    }
+
+    private suspend fun SequenceScope<File>.folder(
+        walk: Walk,
+        dir: File,
+        parts: List<String>,
+        depth: Int,
+        after: List<String>?,
+    ) {
+        if (depth >= maxDepth) truncated = true else visit(walk, dir, parts, depth + 1, after)
+    }
+
+    private suspend fun SequenceScope<File>.file(
+        walk: Walk,
+        file: File,
+    ) {
+        if (walk.count >= maxFiles) {
+            truncated = true
+            walk.full = true
+        } else {
+            walk.count++
+            yield(file)
         }
     }
 
@@ -259,8 +337,8 @@ class FullScanWalker(
 
     /**
      * [child]'s own attributes, never through a link. Null when they cannot be read: silently when it vanished since
-     * its folder was listed (its [name] is no longer in the folder's proof listing, [again]), else said by [unlisted]
-     * (a name a listing gave that cannot be opened is unread, never gone).
+     * its folder was listed (its [name] is no longer in the folder's proof listing, [again]), else counted in
+     * [Again.notThere] or said by [unlisted] (a name a listing gave that cannot be opened is unread, never gone).
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not walked», never a failed pass.
     private fun attributes(
@@ -272,12 +350,29 @@ class FullScanWalker(
             FileStamps.lookup("attributes", child.path)
             readAttributes(child)
         } catch (e: NoSuchFileException) {
-            if (again.names?.contains(name) != false) unreadable(e)
+            notThere(again, name, e)
+            null
+        } catch (e: InvalidPathException) {
+            // What the listing gave cannot even be written as a name.
+            notThere(again, name, e)
             null
         } catch (e: Exception) {
             unreadable(e)
             null
         }
+
+    private fun notThere(
+        again: Again,
+        name: String,
+        e: Exception,
+    ) {
+        val names = again.names
+        if (names == null) {
+            unreadable(e)
+        } else if (name in names) {
+            again.notThere++
+        }
+    }
 
     private fun unreadable(e: Exception) {
         safeLog("full scan: an entry could not be read", e)

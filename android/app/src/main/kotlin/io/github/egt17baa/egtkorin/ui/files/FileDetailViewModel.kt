@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LARGE_WAITING
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.files.ByteNames
 import io.github.egt17baa.egtkorin.files.LargeLook
 import io.github.egt17baa.egtkorin.files.LargeLooks
 import io.github.egt17baa.egtkorin.files.MoveResult
@@ -205,7 +206,7 @@ data class FileDetailState(
         )
 
     private companion object {
-        fun nameOf(row: FileScanResultEntity): String = FileTexts.messageName(File(row.path).name)
+        fun nameOf(row: FileScanResultEntity): String = FileTexts.messageName(ByteNames.shown(File(row.path).name))
 
         /** The content and the file: a second download of the same content is another file. */
         fun FileScanResultEntity.identity(): List<Any?> = listOf(path, sha256, size, mtimeMs, dev, ino)

@@ -76,6 +76,9 @@ class FileScanQueueTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    @get:Rule
+    val names = FakeByteNames()
+
     /** No test of the queue may hang the suite. */
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
@@ -174,8 +177,8 @@ class FileScanQueueTest {
         private val open = mutableListOf<OpenedFile>()
 
         override suspend fun open(source: FileSource.Path): OpenedFile {
-            val f = source.file
-            opens += f.path
+            val f = names.behind(source.file.path) ?: source.file
+            opens += source.file.path
             if (!f.isFile || f.name in refused) throw FileNotFoundException("${f.path}: EACCES")
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
@@ -509,6 +512,43 @@ class FileScanQueueTest {
         scan(f)
         assertEquals(1, quarantined().size)
         assertFalse(f.exists())
+    }
+
+    // --- A name that is not text ---
+
+    /** Read and analysed by its bytes, and never moved: the quarantine could not put it back. */
+    @Test
+    fun a_file_whose_name_is_not_text_is_analysed_and_stays_where_it_is() {
+        val content = file("../elsewhere/bad.apk")
+        val f = names.file(shared, "ff2e61706b", content)
+        scan(f)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(sha(content), row(f)?.sha256)
+
+        // Known: said, and not moved; nor if the person asks for it.
+        engine.known += sha(content)
+        runBlocking { results.delete(listOf(f.path)) }
+        scan(f)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(MoveFailure.OTHER, row(f)?.moveFailure)
+        assertEquals("the quarantine was not asked", 0, nextId)
+        assertEquals(1, published.size)
+        val asked = runBlocking { queue().moveByUser(f.path, sha(content)) }
+        assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), asked)
+        assertTrue(content.exists())
+        assertTrue(quarantined().isEmpty())
+
+        // One that cannot be opened now is there as long as its bytes are listed.
+        engine.known.clear()
+        runBlocking { results.delete(listOf(f.path)) }
+        engine.refused += content.name
+        scan(f)
+        assertEquals(listOf("unreadable"), row(f)?.issues)
+        runBlocking { results.delete(listOf(f.path)) }
+        names.remove(f)
+        scan(f)
+        assertNull("gone", row(f))
     }
 
     // --- The gate is asked before a stored path is opened ---

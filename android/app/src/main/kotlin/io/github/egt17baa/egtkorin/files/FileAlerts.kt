@@ -552,8 +552,9 @@ class FileAlerts internal constructor(
             val file = File(row.path)
             if (silent) builder.silentAlone()
             folderOf(file.parent)?.let(builder::setSubText)
+            val name = shownName(ByteNames.shown(file.name))
             builder
-                .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, shownName(file.name)))
+                .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, name))
                 .body(ctx.getString(moveFailureText(row.moveFailure ?: MoveFailure.OTHER)))
         }
         builder.addAction(action(R.string.files_alert_details, details))
@@ -826,7 +827,7 @@ class FileAlerts internal constructor(
         /** The last segment of [dir], cleaned; null when there is none. */
         internal fun folderOf(dir: String?): String? {
             val name = dir?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: return null
-            return DisplayText.clean(name, NO_NAME, MAX_NAME)
+            return DisplayText.clean(ByteNames.shown(name), NO_NAME, MAX_NAME)
         }
 
         /** The text of a failed move (spec §5.7; legal opinion 2026-12-11, C6 as amended by A6). */

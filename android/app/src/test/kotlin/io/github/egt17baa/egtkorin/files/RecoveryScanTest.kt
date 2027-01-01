@@ -27,6 +27,9 @@ class RecoveryScanTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    @get:Rule
+    val names = FakeByteNames()
+
     private lateinit var download: File
     private val results = FakeFileScanDao(Cutter())
     private val restored = FakeRestoredFileDao(Cutter())
@@ -67,7 +70,10 @@ class RecoveryScanTest {
             restored = restored,
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
-            stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
+            stamp = { path ->
+                val f = names.behind(path.path) ?: path
+                if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null
+            },
             listDir = { d ->
                 if (d in unreadable || (d in secondFails && secondFails.merge(d, 1, Int::plus)!! > 1)) {
                     null
@@ -393,6 +399,26 @@ class RecoveryScanTest {
         extraNames.clear()
         extraOnce[download] = listOf("vanished.apk")
         assertEquals("gone between the two looks", 0, run().unread)
+    }
+
+    /**
+     * The file of a name that is not text is offered by its bytes, once it changed; what its listing says counts unread
+     * all the same: the watch does not know what happens to it.
+     */
+    @Test
+    fun a_file_whose_name_is_not_text_is_offered_by_its_bytes() {
+        val odd = names.file(download, "ff2e61706b", file("../elsewhere.apk"))
+        names.folder(download, "fe")
+        extraNames[download] = listOf("\uFFFD.apk")
+        assertEquals(1, run().unread)
+        assertEquals(listOf(odd.path), offered)
+
+        // A name that may not be looked up now could be the same file.
+        offered.clear()
+        file("busy.apk")
+        gate = quietLooks().apply { event(File(download, "busy.apk").path, LookGate.Seen.CREATED) }
+        run()
+        assertEquals(emptyList<String>(), offered)
     }
 
     /**

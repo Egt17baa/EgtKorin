@@ -107,6 +107,18 @@ internal class FakeFilterNative : KorinNativeApi {
         budgetMs: Long,
     ): ByteArray = error("not used")
 
+    override fun nativeListNames(
+        dirFd: Int,
+        all: Boolean,
+        budgetMs: Long,
+    ): String = error("not used")
+
+    override fun nativeOpenName(
+        dirFd: Int,
+        name: String,
+        dir: Boolean,
+    ): Int = error("not used")
+
     override fun nativeHashLargeFd(
         scan: Long,
         fd: Int,
