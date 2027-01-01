@@ -188,10 +188,38 @@ cd android
 La CI ejecuta esa misma orden de escritura tras compilar y exige `git diff --exit-code` sobre el fichero: así
 comprueba que Maven Central y Google Maven sirven exactamente los bytes fijados.
 
+#### Firmas de las dependencias
+
+La huella impide que un archivo cambie después; no dice quién lo hizo el día que se fijó. Eso lo dicen dos ficheros
+de `android/gradle`, que comprueba `scripts/check_dependency_signatures.py`:
+
+- `dependency-signatures.txt`: una fila por componente, con la huella completa de la clave que lo firmó y un resumen
+  de sus archivos y sus SHA-256. Lo escribe el guion.
+- `dependency-keys.toml`: de quién es cada clave, para qué grupos vale, qué otra fuente lo dice, y las excepciones:
+  los archivos sin firma o con una que no basta, uno a uno, con su SHA-256 y el motivo. Se escribe a mano.
+
+`check` no usa la red. Corre en cada `core.yml` y en la puerta de publicar, y sale rojo si un archivo no tiene ni fila
+ni excepción, si cambió una huella, si la clave no es de ese grupo, si sobra algo o si el fichero de Gradle tiene algo
+que deje entrar un archivo sin su SHA-256. `verify` usa la red solo para lo nuevo o cambiado: exige el archivo fijado,
+una firma buena de una clave del grupo, hecha antes de que caducara, y que la clave no esté revocada. Al cambiar una
+dependencia, con los metadatos ya regenerados:
+
+```sh
+python3 scripts/check_dependency_signatures.py verify --write
+```
+
+- **Clave que no es del grupo:** no se añade sin más. Se busca en dos fuentes de quién es (su página, u otros proyectos
+  que la acepten para ese grupo) y se escriben en `dependency-keys.toml`.
+- **Sin firma:** una excepción nueva, con la huella que da el guion y el motivo. Se quita la de la versión anterior.
+- **Un servidor se niega** (403, 429): el guion para ahí. Se espera; no se repite en bucle.
+- **Límite:** `check` compara ficheros del repositorio. Una fila escrita a mano pasaría, así que quien revisa un
+  cambio de versión repite `verify` con el nombre del componente: `verify grupo:nombre:versión`.
+
 #### Regeneración en CI y commits base (`verification-metadata.yml`)
 
 El flujo manual `.github/workflows/verification-metadata.yml` regenera el fichero desde cero en un runner limpio y
-lo publica como artefacto `verification-metadata` solo si ninguna entrada cambió de SHA-256. Compara cada entrada
+lo publica como artefacto `verification-metadata`, con la tabla de firmas, solo si ninguna entrada cambió de SHA-256 y
+lo nuevo tiene su firma comprobada (`verify`, arriba). Compara cada entrada
 regenerada con el fichero confirmado y con **cada** commit de `VERIFICATION_BASELINE_REFS` (identificadores
 completos separados por espacios): de cada uno se descarga el commit (profundidad 1), su fichero de metadatos tiene
 que existir, y la entrada regenerada debe conservar todo SHA-256 fijado allí. Si dos commits base fijan hashes
@@ -272,8 +300,7 @@ El flujo `.github/workflows/dependencies.yml` (job `advisories`, **no** es un ch
 - **Lo que ningún control de avisos cubre** (DEP-5a-03): (a) las copias sombreadas o empaquetadas dentro de otros
   jars (`kotlin-compiler-embeddable`, lint, bundletool), que OSV atribuye a la coordenada original y no a la
   librería que las lleva; (b) la distribución de Gradle (9.9.3; OSV no tiene nada para `org.gradle:gradle*`), los zips
-  del SDK y del NDK, el JDK (Temurin, fijado por versión y SHA-256 en `android/sdk-versions.properties`; el de
-  `verification-metadata.yml`, el «21» de `setup-java`) y el toolchain de Rust (solo
+  del SDK y del NDK, el JDK (Temurin, fijado por versión y SHA-256 en `android/sdk-versions.properties`) y el toolchain de Rust (solo
   `cargo deny check advisories` mira los crates, no el compilador). Consultar las raíces KMP no lo resuelve. Un
   control para (a) sería OWASP Dependency-Check, que es una dependencia de compilación nueva y necesita la
   aprobación del usuario.
@@ -3568,7 +3595,8 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   `main` de este repositorio (una de `pull_request`, de un *fork* o de otra rama no es evidencia), ninguna sin
   terminar y ninguna en rojo (`cancelled`/`skipped` no cuentan; revisión I-1), que todas las entradas de
   [`docs/release-gate.toml`](release-gate.toml) (los «obligatorio antes de la primera `v*`» de los pendientes)
-  estén cerradas con evidencia, y que `verify-signatures` sea `true` (Final M6). Cualquier error de la API falla.
+  estén cerradas con evidencia, que `verify-signatures` sea `true` (Final M6) y que cada dependencia
+  tenga su firma comprobada o una excepción escrita (`check_dependency_signatures.py check`). Cualquier error de la API falla.
   `sign` y `publish` dependen de él, y `publish` vuelve a ejecutar la misma comprobación justo antes de crear la
   release (así no se reutiliza un resultado viejo al relanzar solo ese job). En modo ensayo se ejecuta pero su
   resultado no detiene el ensayo. Un `push` de una etiqueta `v*` ya no lanza `android.yml` ni `core.yml` (solo
@@ -3689,8 +3717,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   SHA-256 como salida, y el que lo recibe lo compara antes de nada, también antes de escribir la clave
   (`scripts/artifact_sum.sh`; `scripts/test_artifacts_tied.py` recorre `release.yml` y `android.yml`).
 - **gradle dependency cache** (`gradle-deps`, no es un check obligatorio): ver la sección siguiente.
-- **JDK fijado** (`scripts/jdk.sh`): todos los jobs de `release.yml` y de `android.yml` que usan Java descargan el
-  JDK exacto de `android/sdk-versions.properties`, comprueban su SHA-256 y solo entonces lo usan; un byte distinto para
+- **JDK fijado** (`scripts/jdk.sh`): todos los jobs de `release.yml`, `android.yml` y
+  `verification-metadata.yml` que usan Java descargan el JDK exacto de `android/sdk-versions.properties`, comprueban su SHA-256 y solo entonces lo usan; un byte distinto para
   el job. `scripts/test_jdk.py` lee los flujos y no admite otro JDK en esos jobs. Para cambiar de versión hacen falta
   las tres claves (`jdk`, `jdkUrl`, `jdkSha256`) y la misma suma en dos sitios que no dependan el uno del otro. Se fijó
   la 21.0.13.1+2, publicada antes del incidente de seguridad que Adoptium tuvo el 24-12-2026 y con el arreglo de
@@ -3925,7 +3953,6 @@ Acciones de terceros, todas fijadas a un commit (herramientas de CI: no se enlaz
 
 | Acción | Versión | Commit | Licencia |
 |---|---|---|---|
-| `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` | MIT |
 | `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | MIT |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | MIT |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` | MIT |

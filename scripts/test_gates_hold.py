@@ -182,6 +182,26 @@ class SameSource(unittest.TestCase):
             self.assertNotEqual(0, self.run_step(built=none), none)
 
 
+class Signatures(unittest.TestCase):
+    """The signatures of the dependencies: looked at in every run, and verified before new metadata is given out."""
+
+    def test_every_run_looks_at_the_table(self):
+        block = job_block("core.yml", "scripts")
+        step = next(s for s in steps(block) if "check_dependency_signatures.py check" in "\n".join(s))
+        self.assertEqual("        run: python3 scripts/check_dependency_signatures.py check", step[1])
+        self.assertEqual(2, len(step), "nothing lets it be skipped")
+
+    def test_new_metadata_is_given_out_only_with_its_signatures(self):
+        found = steps(job_block("verification-metadata.yml", "regenerate"))
+        at = {name: next(i for i, s in enumerate(found) if text in "\n".join(s)) for name, text in (
+            ("sums", "name: no pinned sha256 changed"), ("signatures", "check_dependency_signatures.py verify --write"),
+            ("upload", "id: upload-metadata"))}
+        self.assertEqual(["sums", "signatures", "upload"], sorted(at, key=at.get))
+        self.assertEqual(2, len(found[at["signatures"]]))
+        self.assertIn("        if: success()", found[at["upload"]])
+        self.assertIn("android/gradle/dependency-signatures.txt", "\n".join(found[at["upload"]]))
+
+
 class Cache(unittest.TestCase):
     def test_the_gradle_cache_is_of_one_jdk(self):
         block = job_block("android.yml", "gradle-deps")

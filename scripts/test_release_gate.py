@@ -285,7 +285,14 @@ class MainTest(unittest.TestCase):
         self.gate = d / "gate.toml"
         self.gate.write_text(gate_text(all_closed()), encoding="utf-8")
         self.meta = d / "meta.xml"
-        self.meta.write_text(GOOD_METADATA, encoding="utf-8")
+        self.meta.write_text(metadata().replace(
+            "<components/>", '<components><component group="g" name="n" version="1"><artifact name="a"><sha256 value="%s"/>'
+            "</artifact></component></components>" % ("1" * 64)), encoding="utf-8")
+        self.rows = d / "signatures.txt"
+        self.rows.write_text("", encoding="utf-8")
+        self.keys = d / "keys.toml"
+        self.keys.write_text('key = []\n[[exception]]\ncomponent = "g:n:1"\nwhy = "w"\nfiles = {a = "%s"}\n' % ("1" * 64),
+                             encoding="utf-8")
 
     def main(self, argv, api=None, environ=None):
         out, err = io.StringIO(), io.StringIO()
@@ -294,7 +301,8 @@ class MainTest(unittest.TestCase):
         return code, out.getvalue() + err.getvalue()
 
     def args(self, sha=SHA):
-        return ["--repo", REPO, "--sha", sha, "--gate", str(self.gate), "--metadata", str(self.meta)]
+        return ["--repo", REPO, "--sha", sha, "--gate", str(self.gate), "--metadata", str(self.meta),
+                "--signatures", str(self.rows), "--signing-keys", str(self.keys)]
 
     def test_all_good_exits_0(self):
         code, out = self.main(self.args(), api=FakeApi())
@@ -306,6 +314,20 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("verify-signatures", out)
         self.assertIn("main", out)
+
+    def test_a_dependency_whose_signature_was_not_checked_exits_1(self):
+        good = self.keys.read_text(encoding="utf-8")
+        for path, text in ((self.keys, good.replace("1" * 64, "2" * 64)), (self.keys, "x"), (self.rows, "x"), (self.rows, None)):
+            self.keys.write_text(good, encoding="utf-8")
+            path.write_text(text, encoding="utf-8") if text is not None else path.unlink()
+            code, out = self.main(self.args(), api=FakeApi())
+            self.assertEqual(1, code)
+            self.assertIn("signatures", out)
+
+    def test_the_gate_looks_at_the_files_of_the_repository(self):
+        code, out = self.main(self.args()[:-4], api=FakeApi())
+        self.assertEqual(1, code, "the metadata of this test are not those of the repository")
+        self.assertIn("signatures", out)
 
     def test_bad_sha_or_repo_exits_1(self):
         self.assertEqual(self.main(self.args(sha="xyz"), api=FakeApi())[0], 1)

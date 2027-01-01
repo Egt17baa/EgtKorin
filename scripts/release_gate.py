@@ -13,7 +13,8 @@ A tagged commit may be signed and published only if ALL of these hold; anything 
 (c) the gate file (docs/release-gate.toml) lists every id of REQUIRED_IDS (the «obligatorio antes de la primera
     v*» items of the parked lists), every item has `closed = true` and a non-empty `evidence`, and no id repeats;
 (d) android/gradle/verification-metadata.xml, parsed as XML, has exactly one configuration/verify-signatures and
-    it says true (Final M6 of Plan 3, DEP-001).
+    it says true (Final M6 of Plan 3, DEP-001); and every file it pins has a checked signature or a written
+    exception (scripts/check_dependency_signatures.py check).
 Any API error, non-200 status, malformed or truncated answer is a failure. Reads GITHUB_TOKEN from the
 environment; the token is never printed. Exit 0 when every check passes, 1 otherwise (every problem is
 printed as an ::error:: line). Standard library only.
@@ -29,6 +30,9 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_dependency_signatures  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_GATE = "docs/release-gate.toml"
@@ -241,6 +245,8 @@ def main(argv=None, api=None, environ=None):
     parser.add_argument("--sha", required=True)
     parser.add_argument("--gate", default=str(ROOT / DEFAULT_GATE))
     parser.add_argument("--metadata", default=str(ROOT / DEFAULT_METADATA))
+    parser.add_argument("--signatures", default=str(ROOT / check_dependency_signatures.ROWS))
+    parser.add_argument("--signing-keys", default=str(ROOT / check_dependency_signatures.KEYS))
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -263,6 +269,11 @@ def main(argv=None, api=None, environ=None):
         errors += check_verification_metadata(Path(args.metadata).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as e:
         errors.append("cannot read %s: %s" % (args.metadata, e))
+    try:
+        errors += ["dependency signatures: " + p for p in check_dependency_signatures.check(
+            *(Path(p).read_text(encoding="utf-8") for p in (args.metadata, args.signatures, args.signing_keys)))]
+    except (OSError, UnicodeDecodeError) as e:
+        errors.append("cannot read the signatures of the dependencies: %s" % e)
     errors += check_ancestry(api, args.sha)
     errors += check_ci(api, args.repo, args.sha)
     for e in errors:

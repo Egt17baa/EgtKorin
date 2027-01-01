@@ -1,0 +1,914 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# Whose the keys are that sign the dependencies, and the files that no such signature covers
+# (scripts/check_dependency_signatures.py). Written by hand, and reviewed.
+#
+# [[key]]: full fingerprint of the primary key; the groups it is good for; where else it is said to be of its owner
+#   (`sources`: a page of the owner, or other projects that accept it for the same groups) or, in `note`, what there is
+#   instead. state: ok; expired (what it signed before that is good); revoked or unproven (it covers nothing).
+#   A new key needs two sources.
+# [[exception]]: a component, its files with their exact sums, and why. A new version needs a new one.
+
+[[key]]
+fingerprint = "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"
+owner = "Google Inc. (Linux Packages Signing Authority)"
+groups = ["androidx.activity", "androidx.annotation", "androidx.collection", "androidx.compose", "androidx.compose.animation", "androidx.compose.foundation", "androidx.compose.material", "androidx.compose.material3", "androidx.compose.runtime", "androidx.compose.ui", "androidx.concurrent", "androidx.core", "androidx.databinding", "androidx.datastore", "androidx.emoji2", "androidx.graphics", "androidx.lifecycle", "androidx.navigationevent", "androidx.profileinstaller", "androidx.room", "androidx.savedstate", "androidx.sqlite", "androidx.test", "androidx.test.espresso", "androidx.test.ext", "androidx.test.services", "androidx.tracing", "androidx.window", "androidx.work", "com.android", "com.android.application", "com.android.databinding", "com.android.tools", "com.android.tools.analytics-library", "com.android.tools.androidtest", "com.android.tools.build", "com.android.tools.ddms", "com.android.tools.external.com-intellij", "com.android.tools.external.org-jetbrains", "com.android.tools.layoutlib", "com.android.tools.lint", "com.android.tools.utp"]
+state = "ok"
+sources = ["Google: google.com/linuxrepositories", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "1D217F8475EEE9F19AB8DD6B793FD5751A0F0780"
+owner = "Block Open Source Releases"
+groups = ["app.cash.licensee", "com.squareup.okio"]
+state = "ok"
+note = "Gradle and AndroidX list it for com.squareup.okio; Cash App, which makes licensee, is of the same owner (Block)."
+
+[[key]]
+fingerprint = "60200AC4AE761F1614D6C46766D68DAA073BE985"
+owner = "Ceki Gulcu"
+groups = ["ch.qos.logback", "org.slf4j"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "2BAB4466B44F54F8F99BBBDD5ED22F661BBF0ACC"
+owner = "Igor Sereda"
+groups = ["com.almworks.sqlite4java"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "03C123038C20AAE9E286C857479D601F3A7B5C1A"
+owner = "AJ Alt"
+groups = ["com.github.ajalt.clikt", "com.github.ajalt.colormath", "com.github.ajalt.mordant"]
+state = "ok"
+sources = ["Gradle's own verification metadata"]
+
+[[key]]
+fingerprint = "3288B8BE8512D6C0CA185268C51E6CBC7FF46F0B"
+owner = "Ron Shapiro"
+groups = ["com.google.auto"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "6F7E5ACBCD02DB60DFD232E45E1F79A7C298661E"
+owner = "David P. Baker"
+groups = ["com.google.auto"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7"
+owner = "Éamonn McManus"
+groups = ["com.google.auto", "com.google.auto.value", "com.google.code.gson"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "7616EB882DAF57A11477AAF559A252FB1199D873"
+owner = "Tagir Valeev"
+groups = ["com.google.code.findbugs"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "A413F67D71BEEC23ADD0CE0ACB43338E060CF9FA"
+owner = "Evgeny Mandrikov (CODE SIGNING KEY)"
+groups = ["com.google.code.findbugs"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "4BF79B8259007B566D2FCE82296CD27F60EED12C"
+owner = "Charles Lee"
+groups = ["com.google.crypto.tink"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "4F8FEC6785F611D9A712EA2734918B7D3969D2F5"
+owner = "Brad Corso"
+groups = ["com.google.dagger"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "24D04176586361FDA94EE0315F7786DF73E61F56"
+owner = "Ting-Yuan Huang"
+groups = ["com.google.devtools.ksp"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "7F36E793AE3252E5D9E9B98FEE9E7DC9D92FC896"
+owner = "Eddie Aftandilian"
+groups = ["com.google.errorprone"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "EE0CA873074092F806F59B65D364ABAA39A47320"
+owner = "Liam Miller-Cushon (Error Prone releases)"
+groups = ["com.google.errorprone"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "BCC135FC7ED8214F823D73E97FE9900F412D622E"
+owner = "Wouter van Oortmerssen"
+groups = ["com.google.flatbuffers"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "BDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE"
+owner = "Christopher Povirk"
+groups = ["com.google.guava"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "56ED3B4843DAACC79DE555557457CA33C3CE9E15"
+owner = "Colin Decker"
+groups = ["com.google.guava", "com.google.jimfs"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "C3259D20DAEC4ACE6D57CC83340B090F727518D8"
+owner = "Thomas Ball"
+groups = ["com.google.j2objc"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "EB1B3DE71713C9EC2E87CC26EE92349AD86DE446"
+owner = "Thomas Ball"
+groups = ["com.google.j2objc"]
+state = "expired"
+sources = ["AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "1A55F091AD28C07F831FA44D7905DE25C78AD456"
+owner = "Protobuf Release"
+groups = ["com.google.protobuf"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "638DBA7FF338F537EACB7AC0AE1B9D6007DDFA7C"
+owner = "Jens Nyman"
+groups = ["com.google.testparameterinjector"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "CE3285F320685193D11FEA01F6CE9695C9318406"
+owner = "Sean Owen (ZXing)"
+groups = ["com.google.zxing"]
+state = "ok"
+note = "In no list. It signs the versions looked at since 2.3.0 (2013-11-29)."
+
+[[key]]
+fingerprint = "31BAE2E51D95E0F8AD9B7BCC40A3C4432BD7308C"
+owner = "Michael Schierl (Maven Project Release Key)"
+groups = ["com.googlecode.juniversalchardet"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "E52F07877A5805F9AF4AB0ACD46C5610D06E7001"
+owner = "ICU Release Robot"
+groups = ["com.ibm.icu"]
+state = "ok"
+sources = ["AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "FAABC3738B1F58DA2D776FA2EB380DC13C39F675"
+owner = "Mark Vedder"
+groups = ["com.intellij"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "3D3E000146F343EAAC5EBF1EDAE4616DE6926F70"
+owner = "Ralf Kistner"
+groups = ["com.journeyapps"]
+state = "ok"
+note = "In no list. It signs the six versions of the library, the first five on 2021-03-15."
+
+[[key]]
+fingerprint = "ADBC987D1A7B91DB6B0AAA81995EFBF4A3D20BEB"
+owner = "Ktlint (ktlint signing key)"
+groups = ["com.pinterest.ktlint"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "1D0A8B5E77C678A7C724445ABF984B4145EA13F7"
+owner = "Egor Andreevici"
+groups = ["com.squareup"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "90EE19787A7BCF6FD37A1E9180C08B1C29100955"
+owner = "Jake Wharton"
+groups = ["com.squareup"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "DBD744ACE7ADE6AA50DD591F66B50994442D2D40"
+owner = "Square Clippy"
+groups = ["com.squareup"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "CAE38BC93D90B852D88465DD3A1959EEF8726006"
+owner = "Eclipse Project for JAF"
+groups = ["com.sun.activation", "jakarta.activation"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "06A4D15D9FA796BA5DECF592CE8B1D1D2530EDC5"
+owner = "Eclipse Implementation of JAXB Project"
+groups = ["com.sun.istack", "com.sun.xml.bind", "com.sun.xml.bind.mvn", "com.sun.xml.fastinfoset", "org.glassfish.jaxb", "org.jvnet.staxex"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "BC87A3FD0A54480F0BADBEBD21939FF0CA2A6567"
+owner = "Alex Herbert (CODE SIGNING KEY)"
+groups = ["commons-codec"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB"
+owner = "Gary David Gregory (Code signing key)"
+groups = ["commons-codec", "commons-io", "org.apache.commons"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "0CC641C3A62453AB390066C4A41F13C999945293"
+owner = "Thomas Neidhart"
+groups = ["commons-logging"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+owner = "Chris Banes"
+groups = ["dev.chrisbanes.haze"]
+state = "expired"
+note = "In no list. It signs every version looked at since the first one (0.1.0, 2023-10-30; 17 of 89). It expired on 2023-10-08 and none of the three servers asked has a renewed copy."
+
+[[key]]
+fingerprint = "09939C73246B4BA7444CAA453D002DBC5EA9615F"
+owner = "Drew Hamilton"
+groups = ["dev.drewhamilton.poko"]
+state = "ok"
+sources = ["Gradle's own verification metadata"]
+
+[[key]]
+fingerprint = "C0612048F3393B80B22639B4F067A2FD751AE3E4"
+owner = "David Burström"
+groups = ["io.github.davidburstrom.contester"]
+state = "expired"
+sources = ["Gradle's own verification metadata"]
+
+[[key]]
+fingerprint = "8569C95CADC508B09FE90F3002216ED811210DAA"
+owner = "Chao Zhang"
+groups = ["io.github.detekt.sarif4k"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "47EB6836245D2D40E89DFB4136D4E9618F3ADAB5"
+owner = "Ohad Shai"
+groups = ["io.github.oshai"]
+state = "ok"
+note = "Gradle and AndroidX list it for io.github.microutils, the same project under its former name."
+
+[[key]]
+fingerprint = "5F6C2148AD4911FE308110E5F0D0AE433308B042"
+owner = "abosch (bintray)"
+groups = ["io.gitlab.arturbosch.detekt"]
+state = "ok"
+note = "Gradle lists it for dev.detekt, the same project under its new name."
+
+[[key]]
+fingerprint = "DD46DEC275B1F230ACCE4EEB083891AD4774845A"
+owner = "Eclipse Project for JAXB"
+groups = ["jakarta.xml.bind"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "4F7E32D440EF90A83011A8FC6425559C47CC79C4"
+owner = "java_re"
+groups = ["javax.annotation"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "FF6E2C001948C5F2F38B0CC385911F425EC61B51"
+owner = "Marc Philipp"
+groups = ["junit", "org.junit", "org.junit.platform", "org.opentest4j"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "E82D2EAF2E83830CE1F7F6BE571A5291E827E1C7"
+owner = "Central Repository sync with maven.java.net (Used for signing artifacts that support syncing maven.java.net with the Central Repository)"
+groups = ["net.java"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD"
+owner = "Matthias Bläsing"
+groups = ["net.java.dev.jna"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "517B94F8D0A46317A28D8AB30DA8A5EC02D11EAD"
+owner = "Paul Holser"
+groups = ["net.sf.jopt-simple"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "190D5A957FF22273E601F7A7C92C5FEC70161C62"
+owner = "Herve Boutemy"
+groups = ["org.apache"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "F254B35617DC255D9344BCFA873A8E86B4372146"
+owner = "Olivier Lamy"
+groups = ["org.apache"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A"
+owner = "Herve Boutemy"
+groups = ["org.apache"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "84789D24DF77A32433CE1F079EB80E92EB2135B1"
+owner = "Slawomir Jaranowski"
+groups = ["org.apache", "org.apache.maven", "org.codehaus.plexus"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "B6E73D84EA4FCC47166087253FAAD2CD5ECBB314"
+owner = "Rob Tompkins"
+groups = ["org.apache.commons"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "D6F1BC78607808EC8E9F69437A8860944FAD5F62"
+owner = "Sebastian Bazley (ASF CODE SIGNING KEY)"
+groups = ["org.apache.commons"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "34441E504A937F43EB0DAEF96A65176A0FB1CD0B"
+owner = "Paul King"
+groups = ["org.apache.groovy"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "0785B3EFF60B1B1BEA94E0BB7C25280EAE63EBE5"
+owner = "Oleg Kalnichevski"
+groups = ["org.apache.httpcomponents"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "3051D45031E13516A6E8FAFF280D66A55F5316C5"
+owner = "Brian Campbell (key for signing maven artifacts)"
+groups = ["org.bitbucket.b_c"]
+state = "expired"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "7B121B76A7ED6CE6E60AD51784E913A8E3A748C0"
+owner = "The Legion of the Bouncy Castle Inc. (Maven Repository Artifact Signer)"
+groups = ["org.bouncycastle"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "19BEAB2D799C020F17C69126B16698A4ADF4D638"
+owner = "Checker Framework (Official Release)"
+groups = ["org.checkerframework"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA"
+owner = "Sylwester Lachiewicz"
+groups = ["org.codehaus.plexus"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC"
+owner = "Norbert Fabritius"
+groups = ["org.conscrypt"]
+state = "unproven"
+note = "In no list, and the first version that it signs is 2.8.0 (2026-10-21)."
+
+[[key]]
+fingerprint = "2E92113263FC31C74CCBAAB20E91C2DE43B72BB1"
+owner = "Peter Palaga"
+groups = ["org.ec4j.core"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "C3F530A8FDE7926E0F6C71475796E91EE6619C69"
+owner = "Eclipse EE4J Project"
+groups = ["org.eclipse.ee4j"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "88BE34F94BDB2B5357044E2E3A387D43964143E3"
+owner = "Tamas Cservenak"
+groups = ["org.eclipse.sisu"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "4DB1A49729B053CAF015CEE9A6ADFC93EF34893E"
+owner = "Tom Denley (scarytom)"
+groups = ["org.hamcrest"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "1D85469D8559C2E1DF5F925131D2D79DF7E85DD3"
+owner = "Markus KARG"
+groups = ["org.jcommander"]
+state = "expired"
+sources = ["Gradle's own verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "78DF98EF7F95578FD545B9A159A7C2A1BD98C013"
+owner = "Jason Hunter"
+groups = ["org.jdom"]
+state = "expired"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "2E3A1AFFE42B5F53AF19F780BCF4173966770193"
+owner = "IntelliJ IDEA Sign Key"
+groups = ["org.jetbrains"]
+state = "expired"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "B46DC71E03FEEB7F89D1F2491F7A8F87B9D8F501"
+owner = "Download"
+groups = ["org.jetbrains"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "20723A6399BC060154283B37CFAE163B64AC9189"
+owner = "JetBrains Compose Team"
+groups = ["org.jetbrains.androidx.lifecycle", "org.jetbrains.androidx.savedstate", "org.jetbrains.compose.animation", "org.jetbrains.compose.runtime", "org.jetbrains.compose.ui"]
+state = "ok"
+note = "AndroidX lists it for org.jetbrains.skiko, of the same owner."
+
+[[key]]
+fingerprint = "8756C4F765C9AC3CB6B85D62379CE192D401AB61"
+owner = "Bintray (by JFrog)"
+groups = ["org.jetbrains.intellij.deps"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "2FBA29D08D2E25EE84C132C30729A0AFF8999A87"
+owner = "Kotlin Release"
+groups = ["org.jetbrains.kotlin"]
+state = "ok"
+sources = ["Kotlin: kotlinlang.org/docs/security.html", "Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "394CB436C56916FC01EEA4A77C30F7B1329DBA87"
+owner = "Ktor Release"
+groups = ["org.jetbrains.kotlinx"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "BC900CD2FC9A9D906ECBA48BE3822B59020A349D"
+owner = "Kotlin Libraries Release"
+groups = ["org.jetbrains.kotlinx"]
+state = "ok"
+sources = ["Kotlin: kotlinlang.org/docs/security.html", "Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "41CD49B4EF5876F9E9F691DABAC30622339994C4"
+owner = "Chris Povirk"
+groups = ["org.jspecify"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "10F3C7A02ECA55E502BADCF3991EFB94DB91127D"
+owner = "Antoine Mottier"
+groups = ["org.ow2"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "A5BD02B93E7A40482EB1D66A5F69AD087600B22C"
+owner = "Eric Bruneton"
+groups = ["org.ow2.asm"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "5767F9CDE920750621875079A40E24B5B408DBD5"
+owner = "Robolectric Developers"
+groups = ["org.robolectric"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "475F3B8E59E6E63AA78067482C7B12F2A511E325"
+owner = "Ceki Gulcu"
+groups = ["org.slf4j"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "120D6F34E627ED3A772EBBFE55C7E5E701832382"
+owner = "Andrey Somov (SnakeYAML)"
+groups = ["org.snakeyaml"]
+state = "expired"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "2BCBDD0F23EA1CAFCC11D4860374CF2E8DD1BDFD"
+owner = "Sonatype, Inc. (Sonatype release key)"
+groups = ["org.sonatype.oss"]
+state = "revoked"
+sources = ["AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[key]]
+fingerprint = "44FBDBBC1A00FE414F1C1873586654072EAD6677"
+owner = "Joel Orlina (Sonatype, Inc.)"
+groups = ["org.sonatype.oss"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E"
+owner = "TensorFlow Authors"
+groups = ["org.tensorflow"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "C1CBA75EC9BD0BAF8061935459E05CE618187ED4"
+owner = "Taro L. Saito (For GitHub Actions)"
+groups = ["org.xerial"]
+state = "ok"
+sources = ["AndroidX's verification metadata"]
+
+[[key]]
+fingerprint = "2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC"
+owner = "Andrey Somov (SnakeYAML)"
+groups = ["org.yaml"]
+state = "ok"
+sources = ["Gradle's own verification metadata", "AndroidX's verification metadata", "pgp-keys-map 2026.09.25"]
+
+[[exception]]
+component = "androidx.arch.core:core-common:2.1.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"core-common-2.1.0.pom" = "83bbb3960eaabc600ac366c94cb59414e441532a1d6aa9388b0b8bfface5cf01"
+
+[[exception]]
+component = "androidx.arch.core:core-common:2.2.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"core-common-2.2.0.jar" = "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41"
+"core-common-2.2.0.module" = "edf4200cfdc2d946232252c99e5dcb9c61bb909eb5450b2613d1d4fdc974b981"
+"core-common-2.2.0.pom" = "1e17d4af8d6425be2a69f8af4d654a87e0456259a9eef1542869bcb023547e28"
+
+[[exception]]
+component = "androidx.arch.core:core-runtime:2.2.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"core-runtime-2.2.0.aar" = "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47"
+"core-runtime-2.2.0.module" = "a8b17513949e5db6c9601c30be19df953762dd877512f1e2cfcfae81d2440944"
+"core-runtime-2.2.0.pom" = "0f953706598140d9d8735cdd5aeb1fa35933f4e2f31c0bf3eb81a053a4c8c1a5"
+
+[[exception]]
+component = "androidx.autofill:autofill:1.0.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"autofill-1.0.0.aar" = "c9468f56e05006ea151a426c54957cd0799b8b83a579d2846dd22061f33e5ecd"
+"autofill-1.0.0.pom" = "3677abead5d4e06cf76cbacb954151e051779c2274494451fb424e375aa9e450"
+
+[[exception]]
+component = "androidx.concurrent:concurrent-futures-ktx:1.1.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"concurrent-futures-ktx-1.1.0.jar" = "1968bf52039e38636aa6f114cd17d7256919d1e8997417716fef9d1da1f24d85"
+"concurrent-futures-ktx-1.1.0.module" = "69b79724566d49140846700690b8d2165231c577e93e66726a443e8f976bbe19"
+"concurrent-futures-ktx-1.1.0.pom" = "c903f8f51e3f4ea5e7e1f0a6fe3be873c357221227d103d08d7fd042f4b7570c"
+
+[[exception]]
+component = "androidx.concurrent:concurrent-futures:1.0.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"concurrent-futures-1.0.0.pom" = "4505b9a5e30a9418b59a9ad6702c3e4193aea6e691a3d03cf220c7640ad083e2"
+
+[[exception]]
+component = "androidx.concurrent:concurrent-futures:1.1.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"concurrent-futures-1.1.0.jar" = "0ce067c514a0d1049d1bebdf709e344ed3266fe9744275682937cdcb13334e9e"
+"concurrent-futures-1.1.0.module" = "77639a0b051e22510bad93affcea0ebd781ef124bf9b7621a95749937bcfcdfd"
+"concurrent-futures-1.1.0.pom" = "748a34eb5d13d19d187adecaea82667fded5f1b0b98a655e13ed2e4a8b3d8ae6"
+
+[[exception]]
+component = "androidx.customview:customview-poolingcontainer:1.0.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"customview-poolingcontainer-1.0.0.aar" = "3584102fc49bf399c56e3b7be4bfe12000c46112320cd8cf85cc0a8f93f3e752"
+"customview-poolingcontainer-1.0.0.module" = "903034d5152dd2e0162b1468ea25a22e1ca384006b3d282d5a143cc760321a01"
+"customview-poolingcontainer-1.0.0.pom" = "9fa62196c4c4e79b6a58dbb38a8c022bef8db21989d7dae2da0f6f5b66289a9c"
+
+[[exception]]
+component = "androidx.interpolator:interpolator:1.0.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"interpolator-1.0.0.aar" = "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a"
+"interpolator-1.0.0.pom" = "0ddc07cc39699f48ecd9ec894b5830c0f09e22e82959294edf37217224c88b7b"
+
+[[exception]]
+component = "androidx.lifecycle:lifecycle-common:2.3.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"lifecycle-common-2.3.1.module" = "5fb7c8514d8c56cada5e29ef89dc0289e71942ab4cb0b2e6dca137b9dcb8fdd4"
+
+[[exception]]
+component = "androidx.lifecycle:lifecycle-common:2.6.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"lifecycle-common-2.6.1.module" = "93747a9145cb36bc71005f598ede32e2b1149ade5a16e62b0e4969345bc62d85"
+
+[[exception]]
+component = "androidx.lifecycle:lifecycle-runtime:2.6.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"lifecycle-runtime-2.6.1.module" = "a4cbb01a42d07047bd8d870017c96a1b0b7b4673320e86b66317a13be2ec10c7"
+
+[[exception]]
+component = "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"lifecycle-viewmodel-savedstate-2.6.1.module" = "dafb8649763d29c29cda27bc22fcdab9a9efc53c0fff9ae3de90882eabaa8944"
+
+[[exception]]
+component = "androidx.savedstate:savedstate:1.2.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"savedstate-1.2.1.module" = "5bb656fc760d9e3996b535160cbb4106033c9f736e9089e6ef4eb0c669785066"
+
+[[exception]]
+component = "androidx.startup:startup-runtime:1.1.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"startup-runtime-1.1.1.aar" = "e0a6329a371262fe4c450372b70fdaf33b769ef6917094723787cfce896b1dd3"
+"startup-runtime-1.1.1.module" = "cfd96cf6450c6e2b697598924729ad9a0495c5a4fcf4ebee7e2f81b07e415865"
+"startup-runtime-1.1.1.pom" = "f4114b5c6859bb1bc3caf281cb6d6f25998fa7f7292c64ceaea74a93210e746b"
+
+[[exception]]
+component = "androidx.test.ext:junit:1.1.5"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"junit-1.1.5.aar" = "4307c0e60f5d701db9c59bcd9115af705113c36a9132fa3dbad58db1294e9bfd"
+"junit-1.1.5.pom" = "4cff0df04cae25831e821ef2f9129245783460e98d0fd67d8f6824065a134c4e"
+
+[[exception]]
+component = "androidx.test.services:storage:1.4.2"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"storage-1.4.2.aar" = "b34861f0cd920cb1089f08c3f27e5865b7f920284cc45f4ed12ef8d6980dac48"
+"storage-1.4.2.pom" = "9b6301b11212641fa2cea00e48a98d0bf6f9de9fa4eabfdb31828b9a97c3ad89"
+
+[[exception]]
+component = "androidx.test:annotation:1.0.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"annotation-1.0.1.aar" = "c0754928effe1968c3a9a7b55d1dfc7ceb1e1e7c9f3f09f98afd42431f712492"
+"annotation-1.0.1.pom" = "39e978b32726354a67ea6efe8535ab6579f4760fd579c9deaacb347b0bff0c3e"
+
+[[exception]]
+component = "androidx.test:core:1.5.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"core-1.5.0.aar" = "2c06715c0d0843cee2143ab8bb322bb3f34d5247630402fc8c1b6a0eafa15b9f"
+"core-1.5.0.pom" = "18a6187c16b8d14b51b6a69e32de4a1416a0dc12cff3357d56fbe5feb70a15f2"
+
+[[exception]]
+component = "androidx.tracing:tracing:1.0.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"tracing-1.0.0.module" = "fc8b21ebe5fa3a7c96ee098bcdcd00f077ebce73f243fa858e2b0671615f75d8"
+
+[[exception]]
+component = "androidx.tracing:tracing:1.1.0"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"tracing-1.1.0.module" = "b1fed4309623b6f20bc817d8fbd70e4ea7085e40647694cd399ae58d2f0049e3"
+
+[[exception]]
+component = "androidx.versionedparcelable:versionedparcelable:1.1.1"
+why = "Google's repository, the one of its maker, has no signature of it."
+[exception.files]
+"versionedparcelable-1.1.1.aar" = "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4"
+"versionedparcelable-1.1.1.pom" = "5f51e65873ca612de3838fa90d2ee95b8d040efd31b9c390a19bf94d615cdb2f"
+
+[[exception]]
+component = "com.android.tools.build.jetifier:jetifier-core:1.0.0-beta10"
+why = "Google's repository, the one of its maker, has no signature of it; Kotlin pins the same JAR."
+[exception.files]
+"jetifier-core-1.0.0-beta10.jar" = "26abb4a13927d9062169c504c9e94fe80e9ae3a4f7b5ab8875ab007536a91f5e"
+"jetifier-core-1.0.0-beta10.module" = "f0917589a42d276163f10040ab5842e91883dcbdb1d48bfd1f1fcaa72c1ca7b7"
+
+[[exception]]
+component = "com.android.tools.build.jetifier:jetifier-processor:1.0.0-beta10"
+why = "Google's repository, the one of its maker, has no signature of it; Kotlin pins the same JAR."
+[exception.files]
+"jetifier-processor-1.0.0-beta10.jar" = "c5067a7b928237a1271a5e9cb5710e9f80b4973293945bc51e3a4c864ea4bfed"
+"jetifier-processor-1.0.0-beta10.module" = "36c25576b19993df360170528cc62b7246c37776d6158154a67cdf8fc2d58e13"
+
+[[exception]]
+component = "com.android.tools.build:bundletool:1.18.3"
+why = "Google's repository, the one of its maker, has no signature of it; Kotlin pins the same JAR."
+[exception.files]
+"bundletool-1.18.3.jar" = "ccad18514fd97db010856b2bbed40f481f8ba9349368c97ae54d72e3567d0171"
+"bundletool-1.18.3.pom" = "fa674b39b96cae98015f3850f366cfeb00fe6c7aea2d90b20c017b90e0996dae"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze-android:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-android-2.2.0.module" = "df2dcf3c680ba3963c51c5838686aa85439ecbb3dcf0773e7c3b829036a3c616"
+"haze-android-2.2.0.pom" = "5a73baae7fe84fc64334f24d134c918e7d151d179bd840b5c18bd5c488b5509a"
+"haze.aar" = "3ab2d779f29411daea084e90786ec56f813c34b93914c103733b5a0ef9ec3bc8"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze-blur-android:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-blur-android-2.2.0.module" = "268af2966fe8f6a4dee728ef608d33ccb06f9b72690a9e565b0214516b0b5936"
+"haze-blur-android-2.2.0.pom" = "5cac639ff0e4be2bffd3cfa82158ce5a97e3cb4bb86e3ef27197532217b4904a"
+"haze-blur.aar" = "ecc51432fa1ce6daef1fca4039cef625e2a0b836e3e4b456487fe3a6264d124a"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze-blur:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-blur-2.2.0.module" = "eb77157a03fb68a2166ebd553d4719a0ff9c6562d939cf7a7221331ede18c020"
+"haze-blur-2.2.0.pom" = "6906dedf9d79d2196eb6d5bbfbfabe799750a41c992804674f5f345f84bf8a66"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze-utils-android:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-utils-android-2.2.0.module" = "1a57a6bc211012f3514bb4734e9042f3aaba59dacf39d2bbd4f3d48255fd606d"
+"haze-utils-android-2.2.0.pom" = "253b19ab14e9b94b8ab5f5b9b43be38f573198ce8552b6f32914df797dea6d0b"
+"haze-utils.aar" = "dee62afe212d6dbc2c0940c20876dfacf27d82da4d0c79de319fe6a9dfb13248"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze-utils:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-utils-2.2.0.module" = "4e7e3ec58faf16dad25236fd5b1aff4bc3de85b57c474ed924786650c33e8afc"
+"haze-utils-2.2.0.pom" = "2fc17cce2f10e82931a7c9299b6f36bc1f07f38a8630186bafbc9f8582415e54"
+
+[[exception]]
+component = "dev.chrisbanes.haze:haze:2.2.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "DA60F5C2597D381AC8FDE387DEC39F479E7A86F4"
+[exception.files]
+"haze-2.2.0.module" = "c5440be7968b3a1d3901156a64b5765a4f126e1175975dbd3f641a13bcd0da41"
+"haze-2.2.0.pom" = "7cf135469a3bf25bf5864b588914df6dcfb5c4a9bb6c0f99b1c35108b05c9ab6"
+
+[[exception]]
+component = "io.github.detekt.sarif4k:sarif4k-jvm:0.6.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "8569C95CADC508B09FE90F3002216ED811210DAA"
+[exception.files]
+"sarif4k-jvm-0.6.0.jar" = "b3ac96dd97acba8318dbe26f6a432d6c6db91c46c780805e8928b8103e5763dc"
+"sarif4k-jvm-0.6.0.module" = "2dfe9f7b88f728e1ad485ab9717af06a559e025ecd5f019be8b532e9352b9875"
+
+[[exception]]
+component = "io.github.detekt.sarif4k:sarif4k:0.6.0"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "8569C95CADC508B09FE90F3002216ED811210DAA"
+[exception.files]
+"sarif4k-0.6.0.module" = "68ae13d1f4014cb8c465474ba3f1a0246016a3455c255e6edee7548f150fa8c5"
+
+[[exception]]
+component = "io.gitlab.arturbosch.detekt:io.gitlab.arturbosch.detekt.gradle.plugin:1.23.8"
+why = "Marker of a plugin: a POM that only names the component it points to; the one of Maven Central, signed, names the same."
+points_to = "io.gitlab.arturbosch.detekt:detekt-gradle-plugin:1.23.8"
+[exception.files]
+"io.gitlab.arturbosch.detekt.gradle.plugin-1.23.8.pom" = "6b7aa8ea52466795239440c9881fa2875cacb6d36ecc8eeebb590354a610a067"
+
+[[exception]]
+component = "javax.inject:javax.inject:1"
+why = "Maven Central has no signature of it; AndroidX pins the same sum."
+[exception.files]
+"javax.inject-1.jar" = "91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff"
+"javax.inject-1.pom" = "943e12b100627804638fa285805a0ab788a680266531e650921ebfe4621a8bfa"
+
+[[exception]]
+component = "net.sf.kxml:kxml2:2.3.0"
+why = "Maven Central has no signature of it; AndroidX pins the same sum."
+[exception.files]
+"kxml2-2.3.0.jar" = "f264dd9f79a1fde10ce5ecc53221eff24be4c9331c830b7d52f2f08a7b633de2"
+"kxml2-2.3.0.pom" = "31ce606f4e9518936299bb0d27c978fa61e185fd1de7c9874fe959a53e34a685"
+
+[[exception]]
+component = "org.bitbucket.b_c:jose4j:0.9.7"
+why = "Signed after the key expired, and none of the three servers asked has a renewed copy."
+key = "3051D45031E13516A6E8FAFF280D66A55F5316C5"
+[exception.files]
+"jose4j-0.9.7.jar" = "f2da13ca454cb04af926b9d830fd429169e0198adbbbd0bd64f6ae94f7b3d3fb"
+"jose4j-0.9.7.pom" = "b5d9405da5dd2fff5591c08490cb262e80d60f15d903b12515cf8031571fc579"
+
+[[exception]]
+component = "org.conscrypt:conscrypt-openjdk-uber:2.8.0"
+why = "Nothing says whose the key is: it is in no list and signs no older version."
+key = "3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC"
+[exception.files]
+"conscrypt-openjdk-uber-2.8.0.jar" = "4022024808c54211275c7d58ed81e4e13ed8ba170351588cba19f6b947478668"
+"conscrypt-openjdk-uber-2.8.0.pom" = "b3fd84c79e610edc1a7711b23ff8d1603d9d038ed2585f7ad75fe4d4f3b8d7cb"
+
+[[exception]]
+component = "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0"
+why = "Marker of a plugin: a POM that only names the component it points to; the one of Maven Central, signed, names the same."
+points_to = "org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.5.0"
+[exception.files]
+"org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom" = "8d53baa599068bbb48ce30a7cb7ccf869274e62e103d75cdb1a0cb8f3c2dbad7"
+
+[[exception]]
+component = "org.jlleitschuh.gradle.ktlint:org.jlleitschuh.gradle.ktlint.gradle.plugin:15.0.0"
+why = "Marker of a plugin: a POM that only names the component it points to."
+points_to = "org.jlleitschuh.gradle:ktlint-gradle:15.0.0"
+[exception.files]
+"org.jlleitschuh.gradle.ktlint.gradle.plugin-15.0.0.pom" = "6e025da16fe310443fbffe7bb44d34b5f916289da65d47e31b7212a07a4e7412"
+
+[[exception]]
+component = "org.jlleitschuh.gradle:ktlint-gradle:15.0.0"
+why = "Only the plugin portal has it, and no signature was found; only its sum covers it."
+[exception.files]
+"ktlint-gradle-15.0.0.jar" = "b9922d43876d98a29227a655db456801026c4f64541b229bcfc6834a67fc0945"
+"ktlint-gradle-15.0.0.module" = "67840a4a5898318327f4a6f25824e8f9ecca9084ad4824668271fcb52c94f73b"
+
+[[exception]]
+component = "org.sonatype.oss:oss-parent:4"
+why = "Signed by a key that is revoked; it is a parent POM without code."
+key = "2BCBDD0F23EA1CAFCC11D4860374CF2E8DD1BDFD"
+[exception.files]
+"oss-parent-4.pom" = "c513995cf019d9213d4fda666589937b2bf1bea5c4cdd337e6170e80b18406ee"
+
+[[exception]]
+component = "org.sonatype.oss:oss-parent:7"
+why = "Maven Central has no signature of it; AndroidX pins the same sum."
+[exception.files]
+"oss-parent-7.pom" = "b51f8867c92b6a722499557fc3a1fdea77bdf9ef574722fe90ce436a29559454"

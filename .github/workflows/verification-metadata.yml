@@ -11,8 +11,11 @@
 # the committed file or in any of the frozen baselines
 # (VERIFICATION_BASELINE_REFS), or if two baselines pin different hashes for
 # the same entry, so an entry that is pruned and later comes back keeps its old
-# pin. The metadata is uploaded (artifact verification-metadata)
-# only when the regeneration and that check both passed; a dependency report
+# pin. Then, for the components that are new or changed (none if nothing is),
+# the signature of each file is verified with a key of its group
+# (scripts/check_dependency_signatures.py verify). The metadata and the table of
+# signatures are uploaded (artifact verification-metadata) only when the
+# regeneration and both checks passed; a dependency report
 # (buildEnvironment and :app:dependencies) is uploaded on every run (artifact
 # dependency-report). Nothing is committed from here.
 name: verification-metadata
@@ -73,11 +76,8 @@ jobs:
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # No Gradle cache on purpose: the Gradle home must start empty.
-      - name: JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: JDK (pinned, checked before use)
+        run: scripts/jdk.sh "$RUNNER_TEMP/jdk"
       - name: cache Android SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -196,14 +196,20 @@ jobs:
               print("  - %s:%s:%s %s" % key)
           sys.exit(1 if bad else 0)
           EOF
-      # Only a file that was fully regenerated and passed the check above.
+      # The second look at what is new: who made it. Red for a file without signature or with a key that is not of
+      # its group; what to do then is in docs/android.md. Asks the repositories and the key servers only for that.
+      - name: signatures of what is new or changed
+        run: python3 scripts/check_dependency_signatures.py verify --write
+      # Only files that were fully regenerated and passed the checks above.
       - name: upload regenerated metadata
         id: upload-metadata
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verification-metadata
-          path: android/gradle/verification-metadata.xml
+          path: |
+            android/gradle/verification-metadata.xml
+            android/gradle/dependency-signatures.txt
           if-no-files-found: error
           retention-days: 7
       # Input for the build-classpath constraints: what the root and :app
@@ -230,5 +236,5 @@ jobs:
       - name: no metadata published
         if: always() && steps.upload-metadata.outcome != 'success'
         run: |
-          echo "::error::No verification metadata was published from this run: the regeneration, the sha256 check" \
-            "or the upload failed (see above). Commit no metadata from this run."
+          echo "::error::No verification metadata was published from this run: the regeneration, the sha256 check," \
+            "the signatures or the upload failed (see above). Commit no metadata from this run."

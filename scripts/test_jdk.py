@@ -154,8 +154,8 @@ class Jobs(unittest.TestCase):
         text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
         return re.findall(r"^  ([a-z][\w-]*):$", text[text.index("\njobs:\n"):], re.M)
 
-    def test_no_job_of_the_two_workflows_has_another_jdk(self):
-        for workflow, at_least in (("release.yml", 7), ("android.yml", 8)):
+    def test_no_job_of_these_workflows_has_another_jdk(self):
+        for workflow, at_least in (("release.yml", 7), ("android.yml", 8), ("verification-metadata.yml", 1)):
             jobs = self.jobs(workflow)
             self.assertGreaterEqual(len(jobs), at_least)
             for job in jobs:
@@ -163,7 +163,8 @@ class Jobs(unittest.TestCase):
         for workflow, job in [("release.yml", j) for j in ("build", "sign", "verify-signed", "sign-dry-run",
                                                            "verify-signed-dry-run")] \
                 + [("android.yml", j) for j in ("gradle-deps", "build", "reproducible", "emulator", "overdue",
-                                                "prueba", "prueba-sign-main", "prueba-sign-throwaway")]:
+                                                "prueba", "prueba-sign-main", "prueba-sign-throwaway")] \
+                + [("verification-metadata.yml", "regenerate")]:
             self.assertIn(STEP[1], job_block(workflow, job), job)
 
     def test_another_jdk_or_a_step_that_may_be_skipped_is_seen(self):
