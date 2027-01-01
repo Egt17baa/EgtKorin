@@ -15,9 +15,11 @@ import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.AppAlerts
+import io.github.egt17baa.egtkorin.apps.StalkerwareMatcher
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.fileRow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -53,6 +56,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -72,6 +76,9 @@ class FileTableCostTest {
 
     /** The rows that the database handed over since [cost] began. */
     private val handed = AtomicLong()
+
+    /** The most rows that one query handed over. */
+    private val longest = AtomicInteger()
     private lateinit var db: AppDatabase
 
     @Before
@@ -81,7 +88,7 @@ class FileTableCostTest {
         db =
             Room
                 .databaseBuilder(context, AppDatabase::class.java, file.path)
-                .openHelperFactory(CountingFactory(handed))
+                .openHelperFactory(CountingFactory(handed, longest))
                 .build()
     }
 
@@ -104,6 +111,8 @@ class FileTableCostTest {
             log(total, "home", cost { home() })
             log(total, "home_ten_writes", cost(::homeWithWrites))
             log(total, "list", cost(::list))
+            log(total, "catch_up", cost(::catchUp))
+            newLists(total)
         }
     }
 
@@ -116,6 +125,8 @@ class FileTableCostTest {
             File(download, "kept.pdf").writeText("bytes")
             val resolver = context.contentResolver
             var walks = 0
+            val store = FakeMediaStore()
+            val look = MediaStoreLook(ForeignProviders({ store }), { listOf(download) }, { it.lastModified() })
             val host =
                 FileWatchHost.create(
                     roots = listOf(WatchedRoot(download, 2)),
@@ -137,19 +148,23 @@ class FileTableCostTest {
                     observerFactory = { _, _ -> Stoppable {} },
                     looks = quietLooks { testScheduler.currentTime },
                     elapsedMs = { testScheduler.currentTime },
+                    // The answer of a thread of its own does not come in virtual time.
+                    mediaStoreMark = { dirs -> runBlocking { look.mark(dirs) } },
                 )
             host.start()
             advanceTimeBy(60_000)
             val before = walks
             for (i in 1..PHOTOS) {
+                store.put(File(tmp.root, "DCIM/photo-$i.jpg"))
                 resolver.notifyChange(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, i.toLong()), null)
                 shadowOf(Looper.getMainLooper()).idle()
                 advanceTimeBy(1_000L / PHOTOS_A_SECOND)
             }
             advanceTimeBy(60_000)
-            println("file_table photos=$PHOTOS what=burst walks=${walks - before}")
             host.stop()
             scope.cancel()
+            println("file_table photos=$PHOTOS what=burst walks=${walks - before}")
+            assertEquals("one every five minutes, and one at the end", BURST_WALKS, walks - before)
         }
 
     private fun sizes() = System.getenv("EGTKORIN_TABLE_ROWS")?.split(",")?.map(String::toInt) ?: listOf(300, 3_000)
@@ -207,16 +222,17 @@ class FileTableCostTest {
         runBlocking { AlertSweeper(listOf(ledger), port) { true }.sweep(SweepReason.APP_START) }
     }
 
-    private fun queue() =
+    /** With a list of each kind of [lists]; null: the one of the rows, and none of the other kind. */
+    private fun queue(lists: Long? = null) =
         FileScanQueue(
-            engine = NothingToRead,
+            engine = NothingToRead(lists),
             results = db.fileScans(),
             quarantine = quarantine(),
             restored = db.restoredFiles(),
             alerts = { _, _ -> error("nothing to alert") },
             settings = On,
             access = { true },
-            hashesListAt = { LIST },
+            hashesListAt = { lists ?: LIST },
             analyzerVersion = { VERSION },
             clock = { SCANNED + 1_000 },
         )
@@ -236,6 +252,42 @@ class FileTableCostTest {
             ids = { "id" },
             restoredSuffix = { "restored" },
         )
+
+    /** The check of every 15 minutes, with the analyzer of the rows and with a new one. */
+    private fun catchUp() =
+        runBlocking {
+            for ((version, due) in listOf(VERSION to 0, VERSION + 1 to 1)) {
+                var asked = 0
+                val cursors =
+                    object : FullScanCursorStore {
+                        override suspend fun read() = FullScanCursor()
+
+                        override suspend fun write(c: FullScanCursor) = error("no pass")
+                    }
+                val walker = FullScanWalker({ emptyList() }, { emptyList() })
+                val runner =
+                    FullScanRunner(walker, queue(), db.fileScans(), db.restoredFiles(), { true }, cursors, { SCANNED })
+                FullScanCatchUpRun(runner, db.fileScans(), cursors, { version }, { true }) { asked++ }
+                    .afterPeriodicCheck()
+                check(asked == due) { "asked for $asked passes at $version" }
+            }
+        }
+
+    /** Every row is compared with a new list of each kind once, a page of them at a time. */
+    private fun newLists(total: Int) {
+        val lists = LIST + 1
+        val queue = queue(lists)
+        longest.set(0)
+        val cost = cost { runBlocking { queue.rematchStored() } }
+        println("file_table rows=$total what=new_lists handed=${cost.rows} longest=${longest.get()} ms=${cost.ms}")
+        assertTrue("held ${longest.get()} rows at once", longest.get() <= FileScanDao.ROWS_A_PAGE)
+        val dao = db.fileScans()
+        assertEquals("the malware list", 0, runBlocking { dao.countNotComparedWith(lists) })
+        assertEquals("the other", 0, runBlocking { dao.notComparedWithStalkerware(lists, "", 1) }.size)
+        // As they were, for the next size.
+        db.openHelper.writableDatabase
+            .execSQL("UPDATE file_scan_results SET hashesListAtUnix = $LIST, stalkerwareListAtUnix = NULL")
+    }
 
     private fun module() =
         filesModule(
@@ -276,7 +328,9 @@ class FileTableCostTest {
         override suspend fun update(transform: (Settings) -> Settings) = Unit
     }
 
-    private object NothingToRead : FileScanEngine {
+    private class NothingToRead(
+        private val lists: Long?,
+    ) : FileScanEngine {
         override suspend fun open(source: FileSource.Path) = error("read ${source.file}")
 
         override suspend fun hash(file: OpenedFile) = error("hashed")
@@ -287,6 +341,18 @@ class FileTableCostTest {
         ) = error("analysed")
 
         override suspend fun knownHashes(sha256s: List<String>) = sha256s.map { false }
+
+        override fun stalkerwareListAt() = lists
+
+        override suspend fun stalkerwareMatch(sha256s: List<String>): StalkerwareMatcher.Answer? =
+            lists?.let { at ->
+                StalkerwareMatcher.Answer(
+                    at,
+                    sha256s.map {
+                        false
+                    },
+                )
+            }
     }
 
     private companion object {
@@ -303,6 +369,7 @@ class FileTableCostTest {
         /** What any may be handed, whatever the size of the table: the groups, and the rows with something to say. */
         const val ENOUGH = 200L
         const val PHOTOS_A_SECOND = 5
+        const val BURST_WALKS = 4
 
         fun failed(path: String) =
             fileRow(path).copy(
@@ -324,9 +391,10 @@ class FileTableCostTest {
     }
 }
 
-/** Counts in [handed] every row that a query of Room moves to. */
+/** Counts in [handed] every row that a query of Room moves to, and in [longest] the most of one query. */
 private class CountingFactory(
     private val handed: AtomicLong,
+    private val longest: AtomicInteger,
 ) : SupportSQLiteOpenHelper.Factory {
     override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
         val real = FrameworkSQLiteOpenHelperFactory().create(configuration)
@@ -348,6 +416,15 @@ private class CountingFactory(
 
     private fun counted(real: Cursor): Cursor =
         object : CursorWrapper(real) {
-            override fun moveToNext(): Boolean = super.moveToNext().also { if (it) handed.incrementAndGet() }
+            private var mine = 0
+
+            override fun moveToNext(): Boolean =
+                super.moveToNext().also {
+                    if (it) {
+                        handed.incrementAndGet()
+                        mine++
+                        longest.accumulateAndGet(mine, ::maxOf)
+                    }
+                }
         }
 }

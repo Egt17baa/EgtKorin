@@ -556,11 +556,22 @@ class FakeFileScanDao(
         return rows.value.values.filter { it.path.startsWith(prefix) }
     }
 
-    override suspend fun noMatchOfOtherVersion(version: Int): List<FileScanResultEntity> =
-        rows.value.values.filter { it.verdict == FileVerdict.NO_MATCH && it.analyzerVersion != version }
+    override suspend fun notComparedWith(
+        at: Long,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity> = page(after, limit) { it.hashesListAtUnix != at }
 
-    override suspend fun notComparedWith(at: Long): List<FileScanResultEntity> =
-        rows.value.values.filter { it.sha256 != null && it.hashesListAtUnix != at }
+    override suspend fun countNotComparedWith(at: Long): Int = notComparedWith(at, "", Int.MAX_VALUE).size
+
+    private fun page(
+        after: String,
+        limit: Int,
+        which: (FileScanResultEntity) -> Boolean,
+    ) = rows.value.values
+        .filter { it.sha256 != null && it.path > after && which(it) }
+        .sortedBy { it.path }
+        .take(limit)
 
     override suspend fun setHashesListAt(
         path: String,
@@ -583,8 +594,11 @@ class FakeFileScanDao(
         stamped += compared.map { it.first }
     }
 
-    override suspend fun notComparedWithStalkerware(at: Long): List<FileScanResultEntity> =
-        rows.value.values.filter { it.sha256 != null && it.stalkerwareListAtUnix != at }
+    override suspend fun notComparedWithStalkerware(
+        at: Long,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity> = page(after, limit) { it.stalkerwareListAtUnix != at }
 
     override suspend fun setStalkerwareListAt(
         path: String,

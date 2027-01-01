@@ -2357,7 +2357,7 @@ class FileScanQueueTest {
         val evil = file("Download/evil.apk", "MALWARE")
         scan(evil)
         val like = row(evil)!!
-        val before = like.copy(path = "/x/before.txt", sha256 = "ab".repeat(32))
+        val before = like.copy(path = "/a/before.txt", sha256 = "ab".repeat(32))
         val after = like.copy(path = "/x/after.txt", sha256 = "cd".repeat(32))
         results.rows.value = listOf(before, like, after).associateBy { it.path }
         engine.known += sha(evil)

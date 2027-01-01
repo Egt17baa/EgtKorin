@@ -33,13 +33,13 @@ interface FileScanDao {
     fun observeGroups(query: SupportSQLiteQuery): Flow<List<FileRowGroup>>
 
     /** The whole table counted by groups, with how much of each is under [roots] (null: everywhere). */
-    fun observeGroups(roots: List<String>?): Flow<List<FileRowGroup>> = observeGroups(FileRowGroup.query(roots))
+    fun observeGroups(roots: List<String>?): Flow<List<FileRowGroup>> = observeGroups(FileRowGroup.countedUnder(roots))
 
     @RawQuery
     suspend fun groups(query: SupportSQLiteQuery): List<FileRowGroup>
 
     /** As [observeGroups], once and wherever the files are. */
-    suspend fun groups(): List<FileRowGroup> = groups(FileRowGroup.query(null))
+    suspend fun groups(): List<FileRowGroup> = groups(FileRowGroup.countedUnder(null))
 
     /** The next [limit] rows of a group after the path [after], by path. */
     @Query(PAGE_OF_GROUP)
@@ -107,20 +107,19 @@ interface FileScanDao {
 
     /**
      * The rows with a hash that were not compared with the `hashes` list of [at] (`generated_at`): compared with
-     * another list, or with none. A new list is matched with them (Task 16 review C1).
+     * another list, or with none. A new list is matched with them (Task 16 review C1). By path, the [limit] that come
+     * after [after] ([eachPage]).
      */
-    @Query(
-        "SELECT * FROM file_scan_results WHERE sha256 IS NOT NULL " +
-            "AND (hashesListAtUnix IS NULL OR hashesListAtUnix != :at)",
-    )
-    suspend fun notComparedWith(at: Long): List<FileScanResultEntity>
+    @Query("SELECT * FROM file_scan_results WHERE $OF_ANOTHER_LIST AND path > :after ORDER BY path LIMIT :limit")
+    suspend fun notComparedWith(
+        at: Long,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity>
 
-    /**
-     * The rows with no match analysed by another analyzer version than [version]: those of them
-     * that would back a positive bring the full pass forward. A row with no analyzer (-1) is listed too.
-     */
-    @Query("SELECT * FROM file_scan_results WHERE verdict = 'NO_MATCH' AND analyzerVersion != :version")
-    suspend fun noMatchOfOtherVersion(version: Int): List<FileScanResultEntity>
+    /** How many rows [notComparedWith] would give in all. */
+    @Query("SELECT COUNT(*) FROM file_scan_results WHERE $OF_ANOTHER_LIST")
+    suspend fun countNotComparedWith(at: Long): Int
 
     /**
      * Records that [path]'s stored hash [sha256] was compared with the list of [at] and is not in it; only while the
@@ -142,13 +141,18 @@ interface FileScanDao {
 
     /**
      * The rows with a hash not compared with the stalkerware list of [at], or not wholly ([notComparedWith], of the
-     * other list).
+     * other list). By path, the [limit] that come after [after] ([eachPage]).
      */
     @Query(
         "SELECT * FROM file_scan_results WHERE sha256 IS NOT NULL " +
-            "AND (stalkerwareListAtUnix IS NULL OR stalkerwareListAtUnix != :at)",
+            "AND (stalkerwareListAtUnix IS NULL OR stalkerwareListAtUnix != :at) " +
+            "AND path > :after ORDER BY path LIMIT :limit",
     )
-    suspend fun notComparedWithStalkerware(at: Long): List<FileScanResultEntity>
+    suspend fun notComparedWithStalkerware(
+        at: Long,
+        after: String,
+        limit: Int,
+    ): List<FileScanResultEntity>
 
     /** As [setHashesListAt], of the stalkerware list. */
     @Query("UPDATE file_scan_results SET stalkerwareListAtUnix = :at WHERE path = :path AND sha256 = :sha256")
@@ -181,8 +185,10 @@ interface FileScanDao {
     )
 
     companion object {
-        /** How many rows [ofGroup] holds at once. */
+        /** How many rows [ofGroup] and [eachPage] hold at once. */
         const val ROWS_A_PAGE = 500
+
+        const val OF_ANOTHER_LIST = "sha256 IS NOT NULL AND (hashesListAtUnix IS NULL OR hashesListAtUnix != :at)"
 
         /** The columns of the index, in its order. */
         const val PAGE_OF_GROUP =
@@ -192,5 +198,22 @@ interface FileScanDao {
 
         /** A mark is any text: `>= ''` is «not null» said so that the index is used. */
         const val MARKED_OR = "SELECT * FROM file_scan_results WHERE alertedKind >= '' OR verdict IN (:verdicts)"
+    }
+}
+
+/**
+ * The rows that [read] gives after a path, [FileScanDao.ROWS_A_PAGE] at most, one page after another to [take] until it
+ * says false; false then. A row that [take] writes is not read again.
+ */
+internal suspend fun eachPage(
+    read: suspend (after: String, limit: Int) -> List<FileScanResultEntity>,
+    take: suspend (List<FileScanResultEntity>) -> Boolean,
+): Boolean {
+    var after = ""
+    while (true) {
+        val page = read(after, FileScanDao.ROWS_A_PAGE)
+        if (page.isNotEmpty() && !take(page)) return false
+        if (page.size < FileScanDao.ROWS_A_PAGE) return true
+        after = page.last().path
     }
 }

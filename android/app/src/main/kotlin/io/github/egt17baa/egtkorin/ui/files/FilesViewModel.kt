@@ -170,9 +170,12 @@ class FilesListActions(
 /** The stored rows as the list reads them: counted by groups, and by pages only those of a group it has to show. */
 class StoredFiles(
     val groups: Flow<List<FileRowGroup>>,
+    /** The groups as they are at this moment. */
+    val now: suspend () -> List<FileRowGroup>,
     val rowsOf: suspend (FileRowGroup) -> List<FileRow>,
 ) {
-    constructor(dao: FileScanDao) : this(dao.groupsForScreen(null), { group -> dao.ofGroup(group, ::fileRow) })
+    constructor(dao: FileScanDao) :
+        this(dao.groupsForScreen(null), dao::groups, { group -> dao.ofGroup(group, ::fileRow) })
 }
 
 /** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
@@ -206,7 +209,7 @@ class FilesViewModel(
             val wholes = hashListWhole.unknownWhileFailing(log, "hash list")
             val versions = analyzerVersion.unknownWhileFailing(log)
             combine(files.groups, versions, listAt, wholes) { stored, version, at, whole ->
-                read(stored, version, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
+                whole(stored, version, at).copy(hashListWhole = whole ?: ListWhole.NOT_KNOWN)
             }.retryWithBackoff { e ->
                 log("file list unreadable", e)
                 mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -217,11 +220,31 @@ class FilesViewModel(
     /** The screen became visible ([shown]) or hidden: the clock is asked at once and every minute while it is. */
     fun visible(shown: Boolean) = ages.visible(shown)
 
+    /**
+     * [read] of [stored]; once more, over the groups counted again, when one of them had fewer rows left than it
+     * counted: a row written in between is in another group, and would be in none of the rows read.
+     */
+    private suspend fun whole(
+        stored: List<FileRowGroup>,
+        version: Int?,
+        listAt: Long?,
+    ): FilesListState {
+        var fewer = false
+        val first =
+            read(stored, version, listAt) { group ->
+                files.rowsOf(group).also { if (it.size < group.total) fewer = true }
+            }
+        return if (fewer) read(files.now(), version, listAt, files.rowsOf) else first
+    }
+
     private suspend fun read(
         groups: List<FileRowGroup>,
         version: Int?,
         listAt: Long?,
+        rows: suspend (FileRowGroup) -> List<FileRow>,
     ): FilesListState {
+        suspend fun rowsOf(read: List<Pair<FileRowGroup, FileScanResultEntity>>) = read.flatMap { rows(it.first) }
+
         val samples = groups.map { it to it.sample() }
         val (old, current) = samples.partition { (_, r) -> FileTexts.pendingAgain(r, version) }
         // GAP-2: a no-match compared with an older list (or none) is counted apart, never «Sin coincidencias».
@@ -252,9 +275,6 @@ class FilesViewModel(
     }
 
     private fun hasReasons(group: Pair<FileRowGroup, FileScanResultEntity>) = group.second.apkReasons.isNotEmpty()
-
-    private suspend fun rowsOf(groups: List<Pair<FileRowGroup, FileScanResultEntity>>): List<FileRow> =
-        groups.flatMap { (group, _) -> files.rowsOf(group) }
 
     fun close() = scope.cancel()
 

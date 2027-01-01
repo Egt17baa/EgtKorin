@@ -141,7 +141,7 @@ class FileRowGroupTest {
     /** What the indices are for: neither the count nor a page goes through the table or sorts it. */
     @Test
     fun the_count_and_the_pages_are_read_from_the_index() {
-        val count = plan(FileRowGroup.query(BOTH.roots).sql)
+        val count = plan(FileRowGroup.countedUnder(BOTH.roots).sql)
         assertTrue(count, "SCAN file_scan_results USING COVERING INDEX file_scan_results_groups" in count)
         assertFalse(count, "TEMP B-TREE" in count)
         val page = plan(FileScanDao.PAGE_OF_GROUP)
@@ -176,6 +176,45 @@ class FileRowGroupTest {
                 .filterNot { FileScanRules.mayBeDue(it.sample(), list) }
                 .flatMap { group -> dao.ofGroup(group) { it } }
         }
+
+    /** The first full scan ends right after a bad file is stored: the state never has the one without the other. */
+    @Test
+    fun a_scan_that_ends_is_never_told_with_a_count_from_before() =
+        runTest {
+            val rows = MutableStateFlow(listOf(fileRow("/a")))
+            val cursor = MutableStateFlow(FullScanCursor())
+            val sources = FilesSources(groups = { groupsFrom(rows)(it).spaced() }, cursor = cursor)
+            val seen = mutableListOf<FilesModuleState>()
+            backgroundScope.launch { filesModule(sources, emptyFlow()) { _, _ -> }.collect { seen += it } }
+            advanceTimeBy(100)
+            rows.value += fileRow("/b").copy(verdict = FileVerdict.RISK)
+            cursor.value = FullScanCursor(initialDoneMs = 1)
+            advanceTimeBy(5_000)
+            val done = seen.filter { it.initialFullDone }
+            assertTrue("the end of the scan is told", done.isNotEmpty())
+            assertEquals("told with an old count", emptyList<FilesModuleState>(), done.filter { it.risks == 0 })
+        }
+
+    /** A file found bad between the count and the read of its group is in neither: the list counts again, once. */
+    @Test
+    fun a_row_written_between_the_count_and_the_read_is_listed() {
+        val cut = fileRow("/a").copy(verdict = FileVerdict.UNSCANNED, status = FileStatus.FAILED)
+        val counted = listOf(cut)
+        val stored = listOf(cut.copy(verdict = FileVerdict.RISK, status = FileStatus.COMPLETE))
+        for (settles in listOf(true, false)) {
+            var again = 0
+            val now = suspend { groupsOf(if (settles) stored else counted, null).also { again++ } }
+            val files =
+                StoredFiles(flowOf(groupsOf(counted, null)), now) { group ->
+                    rowsIn(stored, group.cells, group.analyzerVersion, group.hashesListAtUnix).map(::fileRow)
+                }
+            val vm = FilesViewModel(files, flowOf(1), flowOf(100), Dispatchers.Default, clock = { 5 })
+            val said = runBlocking { vm.state.first { it.loaded } }
+            vm.close()
+            assertEquals("counted again at most once", 1, again)
+            if (settles) assertEquals(listOf(FileVerdict.RISK), said.rows.map { it.verdict })
+        }
+    }
 
     private fun due(row: FileScanResultEntity) =
         FileScanRules.unread(row) || FileScanRules.moveRetryDue(row) ||

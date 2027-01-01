@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
-/** The groups of [rows] told in Kotlin, as the database tells them ([FileRowGroup.query]). */
+/** The groups of [rows] told in Kotlin, as the database tells them ([FileRowGroup.countedUnder]). */
 internal fun groupsOf(
     rows: Collection<FileScanResultEntity>,
     roots: List<String>?,
@@ -63,7 +63,7 @@ internal fun groupsFrom(rows: Flow<List<FileScanResultEntity>>): (StorageRootsNo
 /** [rows] as the list of results reads them. */
 internal fun storedFiles(rows: Flow<List<FileScanResultEntity>>): StoredFiles {
     var last = emptyList<FileScanResultEntity>()
-    return StoredFiles(rows.onEach { last = it }.map { groupsOf(it, null) }) { group ->
+    return StoredFiles(rows.onEach { last = it }.map { groupsOf(it, null) }, { groupsOf(last, null) }) { group ->
         rowsIn(last, group.cells, group.analyzerVersion, group.hashesListAtUnix).map(::fileRow)
     }
 }

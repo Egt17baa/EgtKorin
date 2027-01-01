@@ -20,6 +20,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import io.github.egt17baa.egtkorin.data.eachPage
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -442,9 +443,16 @@ class FileScanQueue(
     private suspend fun matchListed(
         pass: Pass,
         at: Long,
+    ): Boolean =
+        eachPage({ after, limit -> results.notComparedWithStalkerware(at, after, limit) }) { page ->
+            matchListed(pass, page.filter { it.key() !in tried && SHA256_HEX.matches(it.sha256!!) }, at)
+        }
+
+    private suspend fun matchListed(
+        pass: Pass,
+        rows: List<FileScanResultEntity>,
+        at: Long,
     ): Boolean {
-        val rows =
-            results.notComparedWithStalkerware(at).filter { it.key() !in tried && SHA256_HEX.matches(it.sha256!!) }
         if (rows.isEmpty()) return true
         val own = listedNow(rows.map { it.sha256!! }, at)
         val none = mutableListOf<Pair<String, String>>()
@@ -572,32 +580,45 @@ class FileScanQueue(
 
     /**
      * The stored hashes not compared with the list of now (`hashesListAtUnix`) are matched with it, without reading
-     * any file, in one batch. Each, in order: a new match (a row not already a known match, nor restored by the user)
-     * is scanned again the normal way, its hash computed again first, so a file that changed since is analysed as it
-     * is now and never moved for what it was; a row the list does not know is stamped as compared with it. A container
-     * is matched whole through the entry hashes its analysis stored ([rematchEntries], route S):
-     * none known ⇒ stamped; one known ⇒ scanned again the normal way; none stored, or the match could not run ⇒ never
+     * any file, a page of them at a time. Each, in order: a new match (a row not already a known match, nor restored by
+     * the user) is scanned again the normal way, its hash computed again first, so a file that changed since is
+     * analysed as it is now and never moved for what it was; a row the list does not know is stamped as compared with
+     * it. A container is matched whole through the entry hashes its analysis stored ([rematchEntries], route S): none
+     * known ⇒ stamped; one known ⇒ scanned again the normal way; none stored, or the match could not run ⇒ never
      * stamped, and read later in the pass ([readStale]). Resumable: what was not stamped or scanned again is still
      * stale, and a stale row is never «unchanged». Without a list, or when the match cannot run, nothing is stamped.
      */
-    @Suppress("ReturnCount") // No list, nothing stale, or the match cannot run: each leaves the rows as they are.
     private suspend fun rematch(pass: Pass) {
         val at = pass.listAt ?: return
-        val rows = results.notComparedWith(at).filter { it.sha256 != null }
-        if (rows.isEmpty()) return
+        val total = results.countNotComparedWith(at)
+        if (total == 0) return
+        var done = 0
+        eachPage({ after, limit -> results.notComparedWith(at, after, limit) }) { rows ->
+            rematch(pass, rows, at) { row -> FileScanProgress(true, done++, maxOf(total, done), row.path) }
+        }
+        stampCompared(pass, at)
+    }
+
+    /** [rematch] of [rows]; false: the match did not run, or the analyzer keeps dying, and the rest waits. */
+    private suspend fun rematch(
+        pass: Pass,
+        rows: List<FileScanResultEntity>,
+        at: Long,
+        progress: (FileScanResultEntity) -> FileScanProgress,
+    ): Boolean {
         val known = engine.knownHashes(rows.map { it.sha256!! })
         if (known == null || known.size != rows.size) {
             safeLog("file scan: stored hashes not matched with the new list, left for the next pass")
-            return
+            return false
         }
         for ((i, row) in rows.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (stopForDeaths(pass)) break
-            progressState.value = FileScanProgress(true, i, rows.size, row.path)
+            progressState.value = progress(row)
             rematchOne(pass, row, row.sha256!!, known[i], at)
             if (pass.compared.size >= STAMPS_AT_ONCE) stampCompared(pass, at)
         }
-        stampCompared(pass, at)
+        return !pass.stopped
     }
 
     /** Stamps the rows of [Pass.compared] together: each write waits for the disk, and there may be thousands. */

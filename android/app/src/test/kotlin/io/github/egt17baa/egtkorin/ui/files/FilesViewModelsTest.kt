@@ -74,7 +74,10 @@ class FilesViewModelsTest {
             val failed = storedRow("/sdcard/a.pdf", FileVerdict.UNSCANNED, FileStatus.FAILED)
             val empty = storedRow("/sdcard/a.pdf", status = FileStatus.PARTIAL).copy(issues = listOf(READ_EMPTY))
             val files =
-                StoredFiles(MutableStateFlow(listOf(risk, failed, empty).flatMap { groupsOf(listOf(it), null) })) {
+                StoredFiles(
+                    MutableStateFlow(listOf(risk, failed, empty).flatMap { groupsOf(listOf(it), null) }),
+                    { error("no group is short of rows") },
+                ) {
                     listOf(fileRow(it.sample().copy(path = "/sdcard/a.pdf")))
                 }
             val vm = FilesViewModel(files, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)

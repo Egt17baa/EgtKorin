@@ -24,7 +24,9 @@ internal class OtherReader(
 ) {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val appName = ui.string(R.string.app_name)
-    private var afterSettings = true
+
+    /** The words of the settings, which the service may still tell of when the next screen is there. */
+    private var ofSettings = emptySet<String>()
 
     /**
      * Runs [block] with the service on beside the test's tool. Android turns the other services off for as long as a
@@ -42,7 +44,11 @@ internal class OtherReader(
         }
     }
 
-    /** From home, opens the settings, which are for everyone: the service reads all that the tool has in sight. */
+    /**
+     * From home, opens the settings, which are for everyone: the service reads all that the tool has in sight. What it
+     * heard until then is forgotten while they are still in front: from here on, what any screen gives it counts, and
+     * what it gives while it appears too.
+     */
     fun assertReadsTheSettings(what: String) {
         ui.click(R.string.open_settings)
         ui.find("the settings") { it.text == ui.string(R.string.settings_wifi_only) }
@@ -52,23 +58,20 @@ internal class OtherReader(
             missing = inSight - seen("screen").toSet()
             inSight.isNotEmpty() && missing.isEmpty()
         }
-        afterSettings = true
+        ofSettings = (inSight() + seen("screen")).toSet()
+        ask(FORGET)
         E2e.log("other_reader what=$what sdk=$SDK tool=${inSight().size} service=all")
     }
 
     /**
      * The screen that says [marker] is in front, and the tool reads it whole; nothing of it reaches the service, by the
-     * windows or by the events, neither then nor in the next moments.
+     * windows or by the events, neither while it appeared, nor then, nor in the next moments.
      */
     fun assertReadsNothing(
         what: String,
         marker: String,
     ) {
         ui.find("«$marker»") { marker in it.text.orEmpty() || marker in it.description.orEmpty() }
-        // What the events brought of the settings is not of this screen; from one discreet screen to the next,
-        // all counts.
-        if (afterSettings) ask(FORGET)
-        afterSettings = false
         val screen = (inSight() + ui.texts() - appName).filter { it.length >= MIN_WORDS }.distinct()
         assertTrue("the tool reads «$marker»: $screen", screen.any { marker in it })
         val given = mutableSetOf<String>()
@@ -78,6 +81,7 @@ internal class OtherReader(
             SystemClock.sleep(POLL_MS)
         } while (SystemClock.elapsedRealtime() < until)
         given += seen("events")
+        given -= ofSettings
         val told = screen.filter { words -> given.any { words in it } }
         E2e.log(
             "other_reader what=$what sdk=$SDK tool=${screen.size} service=${told.size} " +

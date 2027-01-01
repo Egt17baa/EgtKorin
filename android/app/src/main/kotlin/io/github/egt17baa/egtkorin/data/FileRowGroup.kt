@@ -68,7 +68,7 @@ data class FileRowGroup(
          * Every group, and how much of it is under [roots] (null: everywhere). A root is a range of the path, never a
          * `LIKE`: the same answer as `path == root || path.startsWith("$root/")`.
          */
-        fun query(roots: List<String>?): SupportSQLiteQuery {
+        fun countedUnder(roots: List<String>?): SupportSQLiteQuery {
             val args = mutableListOf<String>()
 
             fun here(path: String): String =

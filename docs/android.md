@@ -3117,21 +3117,24 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la
     restauración escribe (`NOT_MOVED`, `RISK`, tarea 15) son nombres de `FileAlertKind` (prueba).
 - **La tabla de archivos, por partes** (`data/FileRowGroup.kt`). Ni una pasada sin nada nuevo, ni un barrido de avisos,
-  ni una pantalla leen `file_scan_results` entera. Sí se leen juntas las filas por comparar cuando llega una lista
-  nueva (`notComparedWith`) y las «sin coincidencias» de la versión anterior cuando cambia el analizador
-  (`noMatchOfOtherVersion`): casi todas, una vez cada cambio. La base de datos cuenta las filas por grupos: las que
+  ni una pantalla leen `file_scan_results` entera. La base de datos cuenta las filas por grupos: las que
   tienen el mismo veredicto, estado, motivos, razones de APK, versión del analizador y lista. Son unas pocas decenas
   aunque haya 200 000 archivos. Lo que significa cada grupo lo deciden las mismas reglas de Kotlin que una fila
   (`FileLimits`, `FileTexts`, `FileScanRules`), sobre una fila que lo representa: no hay otra definición de «protegido»
   en SQL.
   - **Inicio y tarjeta de archivos** (`filesModule`): solo los grupos, con cuántas filas de cada uno están en los
     volúmenes presentes. Al momento y después, como mucho, una vez por segundo (`groupsForScreen`); lo último que se
-    escribe siempre se cuenta.
+    escribe siempre se cuenta. El final de un escaneo completo se dice con un recuento hecho después de leerlo, nunca
+    con el de antes.
   - **Lista de resultados** (`FilesViewModel`): de los grupos sin nada que decir, el número; de los demás, sus filas, en
-    páginas de 500 por ruta. En memoria queda de cada una lo que la lista enseña. Una lista con muchos archivos que
+    páginas de 500 por ruta. Si un grupo tiene menos filas de las que contó, se cuenta y se lee otra vez, una sola.
+    En memoria queda de cada una lo que la lista enseña. Una lista con muchos archivos que
     decir sigue creciendo con ellos, no con la tabla.
   - **Cola** (`retryStored`): solo mira las filas de los grupos que pueden tener algo pendiente
-    (`FileScanRules.mayBeDue`), y de cada fila decide la regla de siempre.
+    (`FileScanRules.mayBeDue`), y de cada fila decide la regla de siempre. Con una lista nueva, de las dos que hay, las
+    filas por comparar se leen en páginas de 500 por ruta (`eachPage`): todas se comparan y nunca hay más en memoria.
+  - **Pasada adelantada** (`FullScanCatchUp`): si queda algo de otra versión del analizador lo dicen los grupos, y solo
+    se cuentan mientras ninguna pasada haya acabado con la de ahora.
   - **Avisos** (`FileAlertLedger`): las filas con marca y las de un veredicto que avisa, por índice, y si tienen fila las
     rutas con aviso propio.
   - `FileRowGroupTest` compara, con filas al azar, el estado y la lista con los que salen de leer todas las filas.
@@ -3271,11 +3274,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Raíces (revisión NR3-1): solo `Download` es obligatoria (falta mientras no está); las carpetas de
     mensajería se leen otra vez en cada recorrido: una que aparece se vigila y sus archivos van a la revisión de
     recuperación; una que desaparece no es un hueco. Una que aparece entre recorridos espera al siguiente (cambio de
-    MediaStore o el tic de 15 min); fila 11b de la matriz (R15) para probarlo en el kernel real.
+    MediaStore, que pregunta también por ella, o el tic de 15 min); fila 11b de la matriz (R15) para probarlo en el
+    kernel real.
   - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` y de toda la colección
-    `MediaStore.Files` externa (con descendientes); un cambio pide una revisión de
-    recuperación de todas las carpetas vigiladas (nunca se fía de la ruta del aviso; las peticiones se agrupan como
-    antes). Coste por medir en un móvil (cada foto nueva también despierta una revisión de recuperación).
+    `MediaStore.Files` externa (con descendientes). Nunca se fía de la ruta del aviso: lo que pide es una revisión de
+    recuperación de todas las carpetas vigiladas.
+  - **Cuándo se recorren por MediaStore** (`MediaStoreChanges`, `MediaStoreLook`): un cambio suelto, a los 3 s. Mientras
+    siguen llegando (se restauran fotos), cada 3 s una sola consulta dice cuántos archivos hay en las carpetas que se
+    pueden vigilar, existan o no, y cuál es la última generación que MediaStore les dio; y se mira la fecha de cada
+    carpeta. La generación sube al añadir, cambiar, renombrar o mover un archivo, tenga la fecha que tenga. Si algo no es
+    igual que antes del último recorrido completo, se recorren en ese momento. También si no se sabe: la consulta falla,
+    no contesta en 2 s o no está el volumen, la versión de MediaStore es otra, o la vigilancia no está completa. Si todo
+    es igual, se recorren al acabar los cambios y, como mucho, cada 5 min mientras duren. Las demás causas de una
+    revisión no esperan a nada de esto. `MediaStoreChangesTest` prueba cada caso.
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
     archivo cuyo sello no se puede leer cuenta como pérdida salvo que el kernel avisara de su borrado.
@@ -3504,16 +3515,16 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     documentación). Sin condición; D1 lo mira (comprobación 14).
 21. **Límite declarado 21 — Cada pasada carga la tabla entera de resultados** (auditoría «no hacer daño» I-1,
     DNH-I1; coste). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b
-    (se arregla o se mide como seguro antes de la V1). **Arreglado:** la pasada, los avisos, Inicio y la lista
-    leen la tabla por partes (arriba, «La tabla de archivos, por partes»); las filas que reciben no crecen con ella,
-    medido con 50 000 y 200 000 sin móvil. Falta medir la memoria en el emulador.
-22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hace repasar las carpetas vigiladas cada 3 s** (auditoría
-    «no hacer daño» I-2, DNH-I2; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
-    sincronización, restauración de fotos) lanza revisiones de recuperación de las carpetas vigiladas, una cada 3 s
-    como mínimo mientras dure la ráfaga: batería y algo de carga sobre la E/S de las demás apps mientras dura (sin
-    medir); ningún resultado falso. Aceptado por el titular el 2026-12-19
-    («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1).
-    Puerta: primera tarea del Plan 6, arreglado o medido seguro antes de D1 y del PR de V1.
+    (se arregla o se mide como seguro antes de la V1). **Arreglado:** la pasada, los avisos, Inicio, la lista, la
+    comparación con una lista nueva y la pasada adelantada leen la tabla por partes (arriba, «La tabla de archivos,
+    por partes»); las filas que reciben a la vez no crecen con ella, medido con 50 000 y 200 000 sin móvil. Falta medir
+    la memoria en el emulador.
+22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hacía repasar las carpetas vigiladas cada 3 s** (auditoría
+    «no hacer daño» I-2, DNH-I2; coste). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
+    cierre del 5b (se arregla o se mide como seguro antes de la V1). **Arreglado:** durante una ráfaga de cambios de
+    MediaStore las carpetas solo se recorren al momento si algo es de ellas; si no, al acabar y como mucho cada 5 min
+    (arriba, `MediaStoreChanges`). Con 5 000 fotos en 17 minutos, 4 recorridos en vez de 313, medido sin móvil. Falta
+    medir la batería en un móvil.
 23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8;
     clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
     frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); la ficha del

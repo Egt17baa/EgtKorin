@@ -26,6 +26,7 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -563,6 +565,22 @@ fun filesModule(
     }
 
 /**
+ * What the stored sources say: the full scan cursor, and the rows counted after it was read. What a scan that ended
+ * left in the table is in the count that is told with its end; how far one in progress is counts nothing again.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun FilesSources.storedReads(): Flow<(FilesModuleState) -> FilesModuleState> {
+    // An unreadable list of volumes is unknown: every row counts.
+    val there = volumes.catch { emit(null) }.distinctUntilChanged()
+    val ends = cursor.map { it.copy(lastPath = null, examined = 0, found = 0) }.distinctUntilChanged()
+    val counted =
+        combine(ends, there, ::Pair).flatMapLatest { (cursor, roots) -> groups(roots).map { cursor to it } }
+    return combine(cursor, counted, quarantine) { now, (cursor, groups), quarantine ->
+        stored(cursor.copy(examined = now.examined), groups, quarantine)
+    }
+}
+
+/**
  * The reads that could leave the state claiming what it no longer knows: the setting, the stored sources, the access
  * and the watch. A failure is a [FilesFault] until that source reads again (retried with backoff), never frozen.
  */
@@ -589,9 +607,8 @@ private fun CoroutineScope.followReads(
             }
     }
     launch {
-        // An unreadable list of volumes is unknown: every row counts.
-        val volumes = sources.volumes.catch { emit(null) }.distinctUntilChanged()
-        combine(sources.cursor, volumes.flatMapLatest(sources.groups), sources.quarantine, ::stored)
+        sources
+            .storedReads()
             .retryWithBackoff { e ->
                 log("files module: state unreadable", e)
                 fault(FilesFault.STORED, true)

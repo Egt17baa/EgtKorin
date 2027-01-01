@@ -596,8 +596,9 @@ class AppWatchEndToEndTest {
 
     /**
      * The first app's accessibility service, which does not say that it is a tool for accessibility, is given nothing
-     * of home with something to review, the details of an app, the assistant and the report, while the tool of the test
-     * reads each. The settings of the app, before and after, are given to both: it is on, and it reads.
+     * of home with something to review, the list of apps, the details of one, the assistant and the report, while the
+     * tool of the test reads each. The settings of the app, before and after, are given to both: it is on, and it
+     * reads.
      */
     @Test
     fun service_that_is_not_a_tool_reads_none_of_the_discreet_screens_and_reads_another() {
@@ -614,6 +615,7 @@ class AppWatchEndToEndTest {
             ui.click("the way back") { it.text == "‹ " + ui.string(R.string.navigate_back) }
             reader.assertReadsNothing("home", ui.string(R.string.shield_review))
             ui.click(R.string.apps_shield_open_list)
+            reader.assertReadsNothing("list", WATCH_LABEL)
             ui.click("the app in the list") { it.text == WATCH_LABEL }
             reader.assertReadsNothing("details", ui.string(R.string.apps_detail_title))
             ui.click(R.string.removal_title)
@@ -625,7 +627,7 @@ class AppWatchEndToEndTest {
             ui.track(instrumentation.startActivitySync(again))
             reader.assertReadsTheSettings("settings_after")
         }
-        passed("nothing of four screens, and the settings before and after${ui.note()}")
+        passed("nothing of five screens, and the settings before and after${ui.note()}")
     }
 
     /** The first app, read by the app's own scanner with its service and its listener on: one to review. */

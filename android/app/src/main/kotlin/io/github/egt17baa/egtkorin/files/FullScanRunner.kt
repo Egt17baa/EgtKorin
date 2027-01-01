@@ -263,7 +263,7 @@ object FullScanCatchUp {
     suspend fun oldPositives(
         results: FileScanDao,
         current: Int,
-    ): Boolean = results.noMatchOfOtherVersion(current).any(FileLimits::backsPositive)
+    ): Boolean = results.groups().any { it.analyzerVersion != current && FileLimits.backsPositive(it.sample()) }
 }
 
 /**
@@ -301,7 +301,9 @@ class FullScanCatchUpRun(
     }
 
     private suspend fun due(c: FullScanCursor): Boolean {
-        val current = version() ?: return false
-        return FullScanCatchUp.due(c, current, FullScanCatchUp.oldPositives(results, current))
+        val current = version()
+        // The rows are only counted while their answer can change something.
+        if (current == null || !FullScanCatchUp.due(c, current, oldPositives = true)) return false
+        return FullScanCatchUp.oldPositives(results, current)
     }
 }

@@ -122,18 +122,21 @@ class FileScanDaoTest {
             dao.upsert(fileRow("/c").copy(hashesListAtUnix = 200))
             dao.upsert(fileRow("/d").copy(sha256 = null, hashesListAtUnix = null))
 
-            assertEquals(listOf("/a", "/b"), dao.notComparedWith(200).map { it.path }.sorted())
+            assertEquals(listOf("/a", "/b"), dao.notComparedWith(200, "", 9).map { it.path }.sorted())
+            assertEquals("a page", listOf("/a"), dao.notComparedWith(200, "", 1).map { it.path })
+            assertEquals("the next one", listOf("/b"), dao.notComparedWith(200, "/a", 1).map { it.path })
+            assertEquals(2, dao.countNotComparedWith(200))
 
             dao.setHashesListAt("/b", "cd".repeat(32), 200) // Another hash: not stamped.
             assertEquals(null, dao.get("/b")?.hashesListAtUnix)
             dao.setHashesListAt("/b", "ab".repeat(32), 200)
             assertEquals(200L, dao.get("/b")?.hashesListAtUnix)
             assertEquals("RISK", dao.get("/b")?.alertedKind)
-            assertEquals(listOf("/a"), dao.notComparedWith(200).map { it.path })
+            assertEquals(listOf("/a"), dao.notComparedWith(200, "", 9).map { it.path })
 
             // Together, each by the same rule.
             dao.setHashesListAt(listOf("/a" to "cd".repeat(32), "/b" to "ab".repeat(32), "/c" to "ab".repeat(32)), 300)
-            assertEquals("another hash: not stamped", listOf("/a"), dao.notComparedWith(300).map { it.path })
+            assertEquals("another hash: not stamped", listOf("/a"), dao.notComparedWith(300, "", 9).map { it.path })
         }
 
     @Test
@@ -145,7 +148,7 @@ class FileScanDaoTest {
                 dao.upsert(fileRow(path).copy(sha256 = sha, stalkerwareListAtUnix = at))
             }
             dao.upsert(fileRow("/none").copy(sha256 = null))
-            val left = suspend { dao.notComparedWithStalkerware(200).map { it.path }.sorted() }
+            val left = suspend { dao.notComparedWithStalkerware(200, "", 9).map { it.path }.sorted() }
             assertEquals(listOf("/a", "/b"), left())
             val malwareAt = dao.get("/a")?.hashesListAtUnix
             dao.setStalkerwareListAt(listOf("/a" to sha, "/b" to "cd".repeat(32)), 200)
@@ -160,7 +163,6 @@ class FileScanDaoTest {
             dao.upsert(fileRow("/current"))
             dao.upsert(fileRow("/risk").copy(verdict = FileVerdict.RISK, analyzerVersion = 0))
             dao.upsert(fileRow("/failed").copy(status = FileStatus.PARTIAL, analyzerVersion = 0, issues = listOf("x")))
-            assertEquals(listOf("/failed"), dao.noMatchOfOtherVersion(1).map { it.path })
             assertEquals(false, FullScanCatchUp.oldPositives(dao, 1))
 
             // A read of 0 bytes is a declared limit that backs no positive, at any version.
