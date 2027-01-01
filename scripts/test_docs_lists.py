@@ -56,7 +56,37 @@ def missing_lines(text):
     return out
 
 
+def without_result(text):
+    """The rows of the list (but the struck ones) that do not end with their result, as docs/android.md says to write it."""
+    end = re.compile(r"\*\*Resultado \((\d{4}-\d\d-\d\d)\):\*\* (?:móvil|emulador, `[^`]+`|límite): [^*]+$")
+    out = []
+    for row in manual_list(text):
+        found = end.search(row)
+        try:
+            good = found and datetime.date.fromisoformat(found.group(1))
+        except ValueError:
+            good = False
+        if not good and not row.startswith("~~"):
+            out.append(row[:60])
+    return out
+
+
 class ManualChecklist(unittest.TestCase):
+    def test_no_row_is_without_result_once_the_gate_is_closed(self):
+        if gate_item("P6-06")["closed"]:
+            self.assertEqual([], without_result(ANDROID.read_text(encoding="utf-8")))
+
+    def test_self_test_sees_a_row_without_result(self):
+        head, tail = "#### Comprobaciones manuales pendientes\n\n- ~~**Vieja** → x~~\n- **Una** → ver", "\n\n### Otra\n"
+        for result in ("móvil: se ve.", "emulador, `una_prueba`: verde.", "límite: no se ha visto\n  en un móvil real."):
+            self.assertEqual([], without_result(head + ". **Resultado (2027-02-01):** " + result + tail))
+        for bad in ("", ". **Resultado (2027-02-31):** móvil: se ve.", ". **Resultado:** móvil: se ve.", ". **Resultado (2027-02-01):** móvil",
+                    ". **Resultado (2027-02-01):** emulador: verde.", ". **Resultado (2027-02-01):** no lo sé: x."):
+            self.assertEqual(["**Una** → ver" + bad[:47]], without_result(head + bad + tail), bad)
+
+    def test_the_document_says_how_to_write_a_result(self):
+        self.assertIn("**Resultado (AAAA-MM-DD):**", ANDROID.read_text(encoding="utf-8"))
+
     def test_all_nine_lines_present(self):
         self.assertEqual([], missing_lines(ANDROID.read_text(encoding="utf-8")))
 
@@ -695,10 +725,10 @@ class ReleaseGateV1(unittest.TestCase):
                   "la fila del permiso de cámara", "el párrafo del comprobador")
 
     def test_release_gate_has_fork_workflow_approval_item(self):
-        it = self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks",
+        it = self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "aprobación para los flujos de forks",
                        "Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto",
                        "Cualquier otro valor, o no poder leerlo, impide activar lists.yml",
-                       "respuesta de la API, con su fecha")
+                       "La evidencia es la lectura del titular en Ajustes, con la frase y la fecha")
         # The public text says the setting and its value, never why (review of FP-6, I-2).
         self.assertNotIn("caché", it["what"])
 
@@ -733,8 +763,15 @@ class ReleaseGateV1(unittest.TestCase):
             self.assertIn(quoted[0], note)
             self.assertIn("and the app says so", note)
 
-    def test_release_gate_has_shrink_floor_open_question(self):
-        self.item("FP6-SHRINK-FLOOR", "Pregunta abierta", "merma y de suelo", "sin --previous", "el proyecto la cierre")
+    def test_release_gate_has_shrink_floor_item(self):
+        it = self.item("FP6-SHRINK-FLOOR", "merma y de suelo", "tras la primera publicación real", "lists.yml con dry_run",
+                       "con --previous", "La evidencia es su registro, con una línea por fuente")
+        self.assertNotIn("Pregunta abierta", it["what"])
+
+    def test_release_gate_has_manual_checklist_item(self):
+        self.item("P6-06", "«Comprobaciones manuales pendientes»", "tiene su resultado, con fecha",
+                  "vista en un móvil real con Android 17", "demostrada por la prueba de emulador que nombra", "límite escrito",
+                  "no admiten límite si se pueden probar", "«siempre activa» y el bloqueo sin VPN en el móvil")
 
     def test_gate_item_self_test(self):
         with self.assertRaises(AssertionError):

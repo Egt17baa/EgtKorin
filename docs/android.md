@@ -1628,7 +1628,9 @@ solo llegan `am instrument` y el script del job, y una cifra de batería o de CP
 móvil. Ninguna de estas comprobaciones se hizo en el Plan 5a y ninguna lo bloquea; el código sigue como está, con el
 coste que aceptaron las decisiones que lo eligieron. Es el guion para el agente `tester-android` del complemento
 `android-qa-libre` o para una persona con un móvil. Si alguna falla, su arreglo va en el plan que la haga suya (el
-Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse.
+Plan 6 la recoge antes de la primera release). Una línea por comprobación: qué hacer → qué debe verse. El resultado va
+al final de su fila: `**Resultado (AAAA-MM-DD):** móvil: qué se vio`, `emulador, «prueba»: qué demuestra` (el nombre de
+la prueba, entre acentos graves) o `límite: qué no se ha comprobado`. La puerta `P6-06` no se cierra con una fila sin él.
 
 *Mediciones (solo con un móvil real):*
 

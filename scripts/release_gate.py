@@ -67,13 +67,13 @@ REQUIRED_IDS = (
     "FP6-CONTROL",          # the control runs at the V1 head without --popularity-pending; exit gate 0
     "FP6-LISTS-YML",        # lists.yml stays disabled until the commit that enables it holds the control
     "FP6-LISTS-NEVER-BLOCK",  # lists.yml is enabled only on a head of main with the leaked-password service's exception
-    "FP6-FORK-APPROVAL",    # the fork-workflow approval setting is read through the API first
+    "FP6-FORK-APPROVAL",    # the owner reads the fork-workflow approval setting first
     "FP6-FIRST-REPORT",     # first exercise of the report channel after the merge
     "FP6-FORMAL-ROUTE",     # a test message to FORMAL_ROUTE, seen by the owner
     "FP6-MONTHLY-REVIEW",   # the monthly review starts without the owner
     "FP6-CI-OUTPUT-TESTS",  # the two tests that CI names no domain, green at the V1 head
     "FP6-WITHDRAWAL-NOTE",  # rule m2: no withdrawal note from a head without FP-7 green
-    "FP6-SHRINK-FLOOR",     # open question: shrink and floor checks first run on the first real publication
+    "FP6-SHRINK-FLOOR",     # shrink and floor checks run against the first real publication, in a rehearsal
     "P6-PRIVACY-CHECKER",   # the privacy policy carries the camera row and the link checker's paragraph
     "P6-LEGAL-NOTICE",      # the legal notice is published and linked from the README and the app
     # Plan 5c Task 25 Step 4.
