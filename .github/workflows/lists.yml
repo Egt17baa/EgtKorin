@@ -4,6 +4,8 @@ name: lists
 on:
   schedule:
     - cron: '41 4 * * *'
+    # Again, for a day on which the first run failed or something was missing (job `again`).
+    - cron: '41 16 * * *'
   # A workflow_dispatch can only run once this file is on the default branch,
   # so pushes also exercise it. A push run is always a dry run (never publishes).
   push:
@@ -33,7 +35,7 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Three jobs, so the signing key never shares a runner with third-party data
+  # Three jobs (after `again`, below), so the signing key never shares a runner with third-party data
   # or with a write token:
   # - build (read-only, no secret): fetches the third-party sources and builds
   #   the lists. Dry runs sign them here with a throwaway key and list what a
@@ -45,7 +47,57 @@ jobs:
   #   signs and verifies it and uploads manifest.sig.
   # - publish (write token, no secret): joins the lists and the signature,
   #   re-verifies with data/keys/lists.pub and publishes lists-current.
+  # The second run of the day has nothing to do if what is published is of today and whole: no list withheld, kept or
+  # incomplete and no source held (scripts/carry_lists.py). What it cannot verify or read is not whole, and the build job
+  # says what is wrong with it. Any other run goes straight to the build. Read-only, no secret.
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      whole: ${{ steps.whole.outputs.whole }}
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        if: github.event.schedule == '41 16 * * *'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: look at what is published
+        id: whole
+        if: github.event.schedule == '41 16 * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/today"
+          mkdir "$d"
+          whole=whole=false
+          if gh release download lists-current --repo "$REPO" --dir "$d" -p manifest.json -p manifest.sig -p build.out; then
+            rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
+            (cd core && cargo build --locked --release -p korin-cli)
+            if core/target/release/korin manifest verify --public data/keys/lists.pub --sig "$d/manifest.sig" "$d/manifest.json"; then
+              whole=$(python3 -I scripts/carry_lists.py whole --before "$d")
+            fi
+          fi
+          echo "$whole" | tee -a "$GITHUB_OUTPUT"
+          if [ "$whole" = whole=true ]; then
+            echo "- The lists of today are published and whole: this second run has nothing to do" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
+    needs: again
+    if: needs.again.outputs.whole != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -321,6 +373,21 @@ jobs:
         with:
           path: ~/licence-state
           key: licence-state-${{ github.run_id }}-${{ github.run_attempt }}
+      # A list with a source that cannot be downloaded today (held as `unreachable`) may keep the file of the last
+      # publication, with its own date in `carried` (scripts/carry_lists.py; its switch is off: no name is printed and
+      # nothing is fetched). Only the files of the release that it would need: the list and its source asset.
+      - name: files of the lists that may be kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/kept"
+          before=()
+          if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+          names=$(python3 -I scripts/carry_lists.py names --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+            --release "$RUNNER_TEMP/rel.json" "${before[@]}")
+          for n in $names; do gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/kept" -p "$n"; done
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -375,6 +442,16 @@ jobs:
             --public-test-certificates data/certificados-publicos-de-prueba.txt \
             "${holds[@]}" \
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
+          # The report and the manifest of what is published: the lists kept from before, and the day's own data.
+          if [ "$rc" -eq 0 ]; then
+            before=()
+            if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+            python3 -I scripts/carry_lists.py apply --root . --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+              --out "$out" --dump "$RUNNER_TEMP/fp-dump" --report "$RUNNER_TEMP/build.out" --upstream "$RUNNER_TEMP/upstream.json" \
+              --kept "$RUNNER_TEMP/kept" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt \
+              --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt \
+              --popularity "$POPULARITY" --popularity-top 1000000 "${before[@]}"
+          fi
           cat "$RUNNER_TEMP/build.out"
           # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
           # kinds and counts, never a name nor why a source is held (counsel's T-HOLD, condition (a)): each

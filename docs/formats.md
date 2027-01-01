@@ -1868,7 +1868,9 @@ el JSON.
   el de un tipo conocido lleva esos dos campos y ninguno más, y el de uno desconocido se descarta entero y se cuenta
   aparte (`Manifest::carried_ignored`); `korin manifest check` lo rechaza antes de firmar. Solo se escribe si no está
   vacío: un manifiesto sin él dice lo mismo que hasta ahora, que todas sus listas son de su fecha. Como `incomplete`,
-  es un campo de primer nivel y el lector tiene que estar en la primera versión. Hoy `korin lists build` no lo escribe.
+  es un campo de primer nivel y el lector tiene que estar en la primera versión. `korin lists build` no lo escribe: lo
+  haría `scripts/carry_lists.py`, que lo tiene **apagado** («Una lista que se conserva»). `publish_lists.py` rechaza un
+  manifiesto que lo lleve sin que su lista, su fecha y sus 7 días salgan del manifiesto anterior verificado.
 
 ### Claves
 
@@ -1998,6 +2000,28 @@ mismo fichero que recibe la compilación). Sin ellas no se retiene ninguna fuent
 conocen, que es un error del propio proyecto. La lista de sufijos públicos, la de popularidad y una fuente que otra
 resta (`exclude`) nunca se retienen: un día sin red no publica nada. La fuente retenida vuelve sola el día que se
 descarga, comparada con el recuento que conserva.
+
+**Una lista que se conserva** (`scripts/carry_lists.py`; **apagado**: `WRITE_CARRIED = False`, hasta que esté publicada
+la app que lee `carried`). Encendido, una fuente que no se descarga no frena a las demás ni un solo día: si estaba en la
+publicación anterior, se retiene desde el primero y su tipo **entero** se vuelve a publicar tal como está, con la fecha
+del manifiesto que lo estrenó en `carried`. Nunca se compila una descarga vieja como si fuera de hoy.
+
+- Como mucho 7 días desde esa fecha. Después queda lo de arriba: la lista sin esa fuente, o ninguna.
+- Solo si nada ha podido tener que salir de la lista desde entonces. Si no, el tipo va en `withheld`. Se retiene si ha
+  cambiado cualquier fichero de `data/` (retiradas, no bloquear, excepciones, fuentes con su licencia, claves) o de las
+  huellas de licencias: `build.out` lleva la línea `inputs sha256=<hex>` con el resumen de todos ellos; si otra fuente de
+  la lista está retenida por otra cosa; si una lista de `phishing` o `malware` tiene un nombre de las referencias del
+  día; y si el fichero, o la fuente adjunta de una lista copyleft, no está o no es el del manifiesto.
+- Nunca se conservan `psl`, la popularidad ni lo que otra fuente resta (sin ellos no hay publicación), ni
+  `stalkerware`, cuya lista de exclusión sale de su propia fuente.
+- `build.out` lleva una línea `kept <tipo> generated_at=<fecha>` por cada una, y de sus fuentes, los recuentos del día en
+  que se compiló. `publish_lists.py` exige que esas líneas y `carried` digan lo mismo, y que la fecha sea la que la lista
+  tenía en el manifiesto anterior. Las notas dan el tipo y la fecha, sin motivo.
+- `fp_triage.py` no responde por nombre mientras haya una lista de nombres conservada: sus respuestas dan una sola fecha.
+
+**Dos ejecuciones al día** (04:41 y 16:41 UTC). La segunda no hace nada si lo publicado es de ese día (UTC), lleva una
+firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, y sin fuentes retenidas. Si la primera falló o le
+faltó algo, la segunda compila y publica como cualquier otra.
 
 ## Compilación de listas
 

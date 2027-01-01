@@ -290,6 +290,21 @@ jobs:
       # state): the state is always missing, so every source counts as never checked and a failed check holds it.
       - name: licence watch
         run: python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"
+      # A list with a source that cannot be downloaded today (held as `unreachable`) may keep the file of the last
+      # publication, with its own date in `carried` (scripts/carry_lists.py; its switch is off: no name is printed and
+      # nothing is fetched). Only the files of the release that it would need: the list and its source asset.
+      - name: files of the lists that may be kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/kept"
+          before=()
+          if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+          names=$(python3 -I scripts/carry_lists.py names --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+            --release "$RUNNER_TEMP/rel.json" "${before[@]}")
+          for n in $names; do gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/kept" -p "$n"; done
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -344,6 +359,16 @@ jobs:
             --public-test-certificates data/certificados-publicos-de-prueba.txt \
             "${holds[@]}" \
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
+          # The report and the manifest of what is published: the lists kept from before, and the day's own data.
+          if [ "$rc" -eq 0 ]; then
+            before=()
+            if [ -n "${PREVIOUS:-}" ]; then before=(--before "$(dirname "$PREVIOUS")"); fi
+            python3 -I scripts/carry_lists.py apply --root . --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" \
+              --out "$out" --dump "$RUNNER_TEMP/fp-dump" --report "$RUNNER_TEMP/build.out" --upstream "$RUNNER_TEMP/upstream.json" \
+              --kept "$RUNNER_TEMP/kept" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt \
+              --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt \
+              --popularity "$POPULARITY" --popularity-top 1000000 "${before[@]}"
+          fi
           cat "$RUNNER_TEMP/build.out"
           # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
           # kinds and counts, never a name nor why a source is held (counsel's T-HOLD, condition (a)): each

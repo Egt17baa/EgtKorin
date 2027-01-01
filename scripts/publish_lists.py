@@ -43,6 +43,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import carry_lists
 import plan_publish
 import strict_json
 
@@ -149,6 +150,8 @@ WITHHELD_KIND_LINE = (
 # closes both.
 INCOMPLETE_KIND_LINE = ("- list %(kind)s: published incomplete. It may miss entries that another version of the list "
                         "includes.")
+# A list kept from an earlier publication (`carried`): its own date, and nothing of why.
+KEPT_KIND_LINE = "- list %(kind)s: the one published on %(date)s, unchanged."
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
 # these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
 # lawyer has read it again (§6.4, the lawyer's note under it).
@@ -349,15 +352,28 @@ def source_bundle(kind, inputs, build_info):
     return out.getvalue()
 
 
-def check_bundle(kind, data):
-    """PublishError unless `data` is a readable tar.gz with entries-<kind>.txt and BUILD.json."""
+def check_bundle(kind, data, listed=None):
+    """PublishError unless `data` is a readable tar.gz with entries-<kind>.txt and BUILD.json; with `listed`, the bytes
+    of the compiled list, also unless that text is exactly its entries."""
+    entries = b""
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
             names = {m.name for m in tf.getmembers() if m.isfile()}
+            if "entries-%s.txt" % kind in names:
+                entries = tf.extractfile("entries-%s.txt" % kind).read()
     except (tarfile.TarError, OSError, EOFError, zlib_error()):
         raise PublishError("source-%s: the source asset is not a readable tar.gz" % kind)
     if not {"entries-%s.txt" % kind, BUILD_JSON} <= names:
         raise PublishError("source-%s: the source asset lacks entries-%s.txt or %s" % (kind, kind, BUILD_JSON))
+    if listed is None:
+        return
+    try:
+        text = entries.decode("utf-8")
+        same = entries_text(listed, [text]) == text
+    except ValueError:
+        same = False
+    if not same:
+        raise PublishError("source-%s: the source asset is not of that list" % kind)
 
 
 def bundle_contents(data):
@@ -482,17 +498,22 @@ def manifest_source_names(item):
 def make_sources(directory, downloads, sources_path, own, korin_version, commit, out=print):
     """Write into `directory` the source asset of each copyleft list of its manifest.json; returns their names. Only
     of the sources the manifest names for the list: one held today gave it nothing, and may have no download.
-    PublishError (and nothing written) on any problem."""
+    That of a list kept from an earlier publication is the one it had, already there. PublishError (and nothing written)
+    on any problem."""
     d, downloads, own = Path(directory), Path(downloads), Path(own)
     manifest = read_manifest((d / MANIFEST).read_bytes())
     try:
         sources = strict_json.loads(Path(sources_path).read_bytes())["sources"]
     except (OSError, ValueError, KeyError, TypeError):
         raise PublishError("cannot read the sources file")
-    date = None
+    date, kept = None, [i.get("kind") for i in manifest.get("carried", []) if isinstance(i, dict)]
     written = {}
     for kind, name, licence, source in list_rows(manifest):
         if source is None:
+            continue
+        if kind in kept:
+            if not (d / source).is_file():
+                raise PublishError("%s: a kept list without its source asset" % name)
             continue
         date = date or publication_date(manifest)
         named = next(manifest_source_names(i) for i in manifest["lists"] if i["kind"] == kind)
@@ -602,6 +623,15 @@ def live_note(build_out):
     return LIVE_NOTE_HEADER + "\n" + "\n".join("- %s rule=%s sha256=%s" % h for h in hits)
 
 
+def kept_note(manifest):
+    """The paragraph of the release notes on the lists kept from an earlier publication (empty without any)."""
+    try:
+        carried = carry_lists.carried_dates(manifest)
+    except ValueError:
+        raise PublishError("%s: carried is malformed; nothing published" % MANIFEST)
+    return "\n".join(KEPT_KIND_LINE % {"kind": k, "date": at[:10]} for k, at in carried.items())
+
+
 def manifest_withheld(manifest, field="withheld"):
     """The kinds a parsed manifest names in `withheld` (plan 5c Task FP-3), or in `field`; anything malformed adds
     nothing."""
@@ -629,7 +659,7 @@ def release_notes(repo, manifest, build_out=None):
     rows = list_rows(manifest)
     date = publication_date(manifest) if any(row[3] for row in rows) else None
     body = release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
-    notes = [n for n in (holds_note(build_out, withheld, manifest_withheld(manifest, "incomplete")), live_note(build_out)) if n]
+    notes = [n for n in (kept_note(manifest), holds_note(build_out, withheld, manifest_withheld(manifest, "incomplete")), live_note(build_out)) if n]
     return "\n\n".join([body] + notes)
 
 
@@ -1076,6 +1106,18 @@ def check_live(api, assets, expected, own_manifest):
     return raw
 
 
+def check_carried(manifest, previous, build_out):
+    """PublishError if a list says it is of an earlier publication and that cannot be seen in the previous manifest
+    (`previous`: its path), or the other way round (carry_lists.problems)."""
+    try:
+        before = None if previous is None else read_manifest(Path(previous).read_bytes())
+    except (OSError, PublishError):
+        before = None
+    bad = carry_lists.problems(manifest, before, (build_out or b"").decode("utf-8", "replace"))
+    if bad:
+        raise PublishError("%s; nothing published" % "; ".join(bad))
+
+
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None,
             expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
@@ -1085,6 +1127,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         out("not publishable: %s; a real run stops here" % NOT_PUBLISHABLE)
     notice = load_notice(notice_path)
     doc = read_manifest(manifest)
+    check_carried(doc, previous, build_out)
     body = release_notes(repo, doc, build_out)
     rows = list_rows(doc)
     source_counts = load_source_counts(directory, doc, build_out)

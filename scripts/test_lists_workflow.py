@@ -131,6 +131,12 @@ FILE_READERS = [
      'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"'),
     ('live release check',
      'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000'),
+    # The names of the release files it may need, into a variable; and the report and the manifest of what is published.
+    # Neither prints anything but the kind of error.
+    ('files of the lists that may be kept',
+     'names=$(python3 -I scripts/carry_lists.py names --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" --release "$RUNNER_TEMP/rel.json" "${before[@]}")'),
+    ('build lists',
+     'python3 -I scripts/carry_lists.py apply --root . --sources data/sources.json --holds "$RUNNER_TEMP/holds.txt" --out "$out" --dump "$RUNNER_TEMP/fp-dump" --report "$RUNNER_TEMP/build.out" --upstream "$RUNNER_TEMP/upstream.json" --kept "$RUNNER_TEMP/kept" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --popularity "$POPULARITY" --popularity-top 1000000 "${before[@]}"'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
     # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds and counts on
@@ -203,6 +209,9 @@ DRY_CONCURRENCY = [
 ]
 # Jobs of lists.yml with no counterpart: they hold the signing key or the write token.
 JOBS_NOT_IN_A_DRY_RUN = ("sign", "publish")
+# The job before the build: the second run of a day looks at whether there is anything left to do.
+AGAIN = "again"
+ONLY_IN_LISTS = {"needs": ["    needs: again"], "if": ["    if: needs.again.outputs.whole != 'true'"]}
 # Settings of lists.yml's build job not compared: `outputs` only feeds the sign and publish jobs; `steps` is compared
 # step by step. Every other setting (runs-on, permissions, env, if, timeout-minutes, defaults, container, services,
 # strategy, ...) must be the same block in both build jobs, or absent from both.
@@ -502,13 +511,35 @@ class DryRunWorkflow(unittest.TestCase):
             self.assertIn(k, dry_top)
         self.assertEqual(lists_top["concurrency"], LISTS_CONCURRENCY)
         self.assertEqual(dry_top["concurrency"], DRY_CONCURRENCY)
-        self.assertEqual(top_jobs(LISTS), ["build"] + list(JOBS_NOT_IN_A_DRY_RUN))
+        self.assertEqual(top_jobs(LISTS), [AGAIN, "build"] + list(JOBS_NOT_IN_A_DRY_RUN))
         self.assertEqual(top_jobs(DRY), ["build"])
         lists_job, dry_job = job_settings(LISTS), job_settings(DRY)
+        self.assertEqual({k: lists_job.pop(k, None) for k in ONLY_IN_LISTS}, ONLY_IN_LISTS)
         self.assertEqual(compared(dry_job, JOB_SETTINGS_NOT_COMPARED), compared(lists_job, JOB_SETTINGS_NOT_COMPARED))
         self.assertIn("outputs", lists_job)
         self.assertNotIn("outputs", dry_job)
         self.assertIn("      KORIN: ${{ github.workspace }}/core/target/release/korin", dry_job["env"])
+
+    def test_the_second_run_of_a_day_builds_only_if_something_is_missing(self):
+        on = "\n".join(top_level(LISTS)["on"])
+        self.assertEqual(re.findall(r"cron: '([^']+)'", on), ["41 4 * * *", "41 16 * * *"])
+        settings = job_settings(LISTS, AGAIN)
+        self.assertEqual(settings["permissions"], ["    permissions:", "      contents: read"])
+        # The job always runs, or the build would be skipped with it; only its steps are of the second run.
+        self.assertFalse({"if", "needs", "environment", "env"} & set(settings))
+        for name, ls in steps(LISTS, AGAIN):
+            self.assertEqual(step_if(ls), "if: github.event.schedule == '41 16 * * *'", name)
+        look = "\n".join(dict(steps(LISTS, AGAIN))["look at what is published"])
+        self.assertIn("whole=whole=false", look)
+        self.assertLess(look.index("manifest verify --public data/keys/lists.pub"), look.index("carry_lists.py whole"))
+        for job in (AGAIN,):
+            self.assertNotIn("secrets.", "\n".join(job_block(LISTS, job)))
+
+    def test_what_is_kept_goes_before_every_check(self):
+        build = "\n".join(dict(steps(LISTS))["build lists"])
+        order = ['"$KORIN" lists build', "carry_lists.py apply", 'cat "$RUNNER_TEMP/build.out"', "plan_publish.py stamp"]
+        self.assertEqual(sorted(order, key=build.index), order)
+        self.assertIn('if [ "$rc" -eq 0 ]; then\n            before=()', build)
 
     def test_dry_run_workflow_expressions_are_allowlisted(self):
         # Review M2: no pusher-controlled value (branch name, commit message, github.event.*) in a script.
