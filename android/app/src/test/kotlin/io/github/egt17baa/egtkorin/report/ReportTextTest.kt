@@ -58,14 +58,15 @@ class ReportTextTest {
     private fun ReportData.only(label: String) = lines(this).single { it.startsWith("$label: ") }
 
     @Test
+    @Suppress("LongMethod") // The whole report, line by line.
     fun golden_report_es() {
         val head =
             "Datos técnicos leídos por EgtKorin 9.8.7 el 2025-12-27 02:46:40 +01:00 (según el reloj del móvil). " +
-                "El nivel, sus motivos y la lista, si se indican, son los que EgtKorin tenía guardados tras su último " +
-                "análisis, que lleva su propia fecha. Si en ese análisis Android no dejó leer algo, el nivel y los " +
-                "motivos pueden venir, en todo o en parte, de uno anterior. Los demás datos de la app se han leído al " +
-                "hacer este archivo. Este archivo no dice quién puso la app en el móvil ni afirma que alguien haya " +
-                "vigilado a nadie. No es un informe pericial. Lo que no se pudo leer se indica."
+                "El nivel, sus motivos y la lista, si se indican, son los que EgtKorin tenía guardados tras su " +
+                "último análisis, que lleva su propia fecha. Si en ese análisis Android no dejó leer algo, el nivel " +
+                "y los motivos pueden venir, en todo o en parte, de uno anterior. Los demás datos de la app se han " +
+                "leído al hacer este archivo. Este archivo no dice quién puso la app en el móvil ni afirma que " +
+                "alguien haya vigilado a nadie. No es un informe pericial. Lo que no se pudo leer se indica."
         val quotes =
             "Lo que va entre «» no lo escribe EgtKorin: lo eligió quien hizo la app o lo da Android, y puede no ser " +
                 "cierto. Si era muy largo, está cortado y acaba en puntos suspensivos; si llevaba comillas de ese " +
@@ -121,6 +122,7 @@ class ReportTextTest {
     }
 
     @Test
+    @Suppress("LongMethod") // The whole report, line by line.
     fun golden_report_en() {
         val head =
             "Technical data read by EgtKorin 9.8.7 on 2025-12-27 02:46:40 +01:00 (according to the clock of the " +
@@ -128,8 +130,8 @@ class ReportTextTest {
                 "analysis, which has its own date. If Android did not let it read something in that analysis, the " +
                 "level and the reasons may come, in whole or in part, from an earlier one. The other data about the " +
                 "app was read when this file was made. This file does not say who put the app on the phone, and it " +
-                "does not state that anyone has watched anyone. It is not an expert report. What could not be read is " +
-                "marked."
+                "does not state that anyone has watched anyone. It is not an expert report. What could not be read " +
+                "is marked."
         val quotes =
             "What is between «» was not written by EgtKorin: whoever made the app chose it, or Android gives it, and " +
                 "it may not be true. If it was very long, it has been cut and ends in an ellipsis; if it had " +
@@ -587,8 +589,8 @@ class ReportTextTest {
                 "instalación de la app."
         const val NOT_GIVEN =
             "Nivel, motivos y listas: no se indican. EgtKorin no ha podido confirmar un análisis hecho para este " +
-                "informe y que sea de la app tal como está instalada ahora. Puede pasar, por ejemplo, si el antivirus " +
-                "de apps está desactivado, si el análisis no terminó a tiempo o si la app cambió mientras tanto. Que " +
-                "no se indiquen no dice nada, ni bueno ni malo, sobre la app."
+                "informe y que sea de la app tal como está instalada ahora. Puede pasar, por ejemplo, si el " +
+                "antivirus de apps está desactivado, si el análisis no terminó a tiempo o si la app cambió mientras " +
+                "tanto. Que no se indiquen no dice nada, ni bueno ni malo, sobre la app."
     }
 }

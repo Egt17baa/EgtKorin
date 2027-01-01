@@ -29,6 +29,7 @@ internal const val UNREADABLE = "app scan: package unreadable"
 class AndroidGrantedPermissions(
     private val pm: PackageManager,
 ) : GrantedPermissions {
+    @Suppress("TooGenericExceptionCaught") // Any failure of a read is logged and gives "not read".
     override fun of(packageName: String): Granted? =
         try {
             val flag = PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
@@ -52,6 +53,7 @@ class AndroidGrantedPermissions(
     }
 
     /** Null when Android does not say. */
+    @Suppress("TooGenericExceptionCaught") // Any failure of a read is logged and gives "not read".
     private fun isDangerous(permission: String): Boolean? =
         try {
             pm.getPermissionInfo(permission, 0).protection == PermissionInfo.PROTECTION_DANGEROUS

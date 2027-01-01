@@ -35,7 +35,10 @@ import io.github.egt17baa.egtkorin.ui.apps.verdictTitle
 import io.github.egt17baa.egtkorin.ui.apps.watchText
 
 /** Whether the analysis [row] found the app in a list. */
-internal fun matches(row: AppScanResultEntity?): Boolean = row != null && (isListed(row) || row.verdict == AppVerdict.KNOWN_MALWARE)
+internal fun matches(row: AppScanResultEntity?): Boolean {
+    if (row == null) return false
+    return isListed(row) || row.verdict == AppVerdict.KNOWN_MALWARE
+}
 
 /**
  * Whether all that [row] says of the lists is of its own analysis, with the ones [installed]: one that fails, or that

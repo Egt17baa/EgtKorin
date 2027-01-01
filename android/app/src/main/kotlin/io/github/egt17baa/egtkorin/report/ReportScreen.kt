@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.report
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -19,7 +18,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -166,7 +164,8 @@ private fun ShareWarning(
 }
 
 /**
- * The screen over [saver]. A result that the person has had in front is forgotten by [ForgetReport]. Nothing that Android does not open is logged: the line would say what it was.
+ * The screen over [saver]. A result that the person has had in front is forgotten by [ForgetReport].
+ * Nothing that Android does not open is logged: the line would say what it was.
  */
 @Composable
 internal fun ReportRoute(
@@ -220,22 +219,6 @@ private fun Seen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, end) {
         if (end != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { saver.seen(packageName, end) }
-    }
-}
-
-/**
- * For as long as the screen of the report of [packageName] is open, in front or under another one: when it is closed,
- * with the app or not, the result that the person saw is forgotten, but not when the phone turns. One that nobody saw
- * waits.
- */
-@Composable
-internal fun ForgetReport(
-    saver: ReportSaver,
-    packageName: String,
-) {
-    val activity = LocalActivity.current
-    DisposableEffect(saver, packageName) {
-        onDispose { if (activity?.isChangingConfigurations != true) saver.forgetSeen(packageName) }
     }
 }
 

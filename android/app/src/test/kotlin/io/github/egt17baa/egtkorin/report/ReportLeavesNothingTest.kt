@@ -96,7 +96,8 @@ class ReportLeavesNothingTest {
     private fun changes(step: () -> Unit): Map<String, List<String>> {
         val before = rows()
         step()
-        return rows().mapValues { (table, now) -> now - before[table].orEmpty().toSet() }.filterValues { it.isNotEmpty() }
+        val new = rows().mapValues { (table, now) -> now - before[table].orEmpty().toSet() }
+        return new.filterValues { it.isNotEmpty() }
     }
 
     private fun changedBySaving(): Map<String, List<String>> = changes(::saves)

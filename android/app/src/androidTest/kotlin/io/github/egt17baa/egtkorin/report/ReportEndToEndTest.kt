@@ -129,9 +129,14 @@ class ReportEndToEndTest {
     @Test
     fun leaving_the_app_while_it_saves_leaves_the_report_whole() {
         val names = context.packageManager.getInstalledPackages(PackageInfoFlags.of(0)).map { it.packageName }
-        val others = CoroutineScope(Dispatchers.IO).launch { graph.appScanner.scanPackages(names, force = true) }
+        val others =
+            CoroutineScope(Dispatchers.IO).launch {
+                // Again and again: the report waits for the pass that goes on when it is asked for.
+                while (true) graph.appScanner.scanPackages(names, force = true)
+            }
         try {
             ui.flow("leave while it saves") {
+                E2e.waitUntil("no other save", SAVED_MS) { graph.reports.state.value.saving == null }
                 report.delete()
                 openReport()
                 openPicker()
@@ -147,11 +152,9 @@ class ReportEndToEndTest {
             others.cancel()
         }
         E2e.waitUntil("the end of the save", SAVED_MS) { graph.reports.state.value.saving == null }
-        val end =
-            graph.reports.state.value.ended[APP]
-                ?.saved
+        val ended = graph.reports.state.value.ended
         val sha = MessageDigest.getInstance("SHA-256").digest(report.readBytes()).toHexString()
-        assertEquals("saved whole", Saved.Done(sha), end)
+        assertEquals("saved whole", Saved.Done(sha), ended[APP]?.saved)
         assertTrue("its last line", report.readText().trimEnd().endsWith(ui.string(R.string.report_share_warning)))
         assertEquals("no permission is left", 0, context.contentResolver.persistedUriPermissions.size)
         passed("${report.length()} bytes after the app was left${ui.note()}")

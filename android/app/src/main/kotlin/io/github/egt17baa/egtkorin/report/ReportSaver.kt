@@ -58,8 +58,8 @@ data class ReportSaves(
 
 /**
  * Makes the report of an app and saves it, one at a time. It outlives the screen that asks for it: what it began goes
- * on, and the result waits in [state], in memory only, until it was [seen] and its screen is closed ([forgetSeen]). Nothing else says that
- * a report was made: it is not stored nor logged, not even what fails.
+ * on, and the result waits in [state], in memory only, until it was [seen] and its screen is closed
+ * ([forgetSeen]). Nothing else says that a report was made: it is not stored nor logged, not even what fails.
  *
  * One for the whole app, as its [ReportFile].
  */

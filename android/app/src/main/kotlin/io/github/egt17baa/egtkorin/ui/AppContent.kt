@@ -6,7 +6,6 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,7 +19,7 @@ import io.github.egt17baa.egtkorin.apps.AppDetailRequests
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.StorageIntents
-import io.github.egt17baa.egtkorin.report.ForgetReport
+import io.github.egt17baa.egtkorin.report.ForgetReports
 import io.github.egt17baa.egtkorin.report.ReportRoute
 import io.github.egt17baa.egtkorin.ui.allow.AllowListActions
 import io.github.egt17baa.egtkorin.ui.allow.AllowListScreen
@@ -81,7 +80,7 @@ fun AppContent(
         val refused by systemScreens.refused.collectAsStateWithLifecycle()
         if (missing) SystemScreenNotFound(systemScreens.dismiss)
         if (refused) SystemScreenRefused(systemScreens.dismiss)
-        AppNavigation(open = { ForgetReports(models, it) }) { screen, navigate, back ->
+        AppNavigation(open = { ForgetReports(models.reports, it) }) { screen, navigate, back ->
             FollowDetailRequests(detailRequests, navigate)
             FollowFileRequests(fileRequests, navigate)
             RecentsImage(checker = screen.route == Route.Check)
@@ -231,15 +230,6 @@ private fun HomeRoute(
             alertsHidden = missing && state.settings.filterEnabled,
         )
     HomeScreen(state, actions = actions, notice = hints)
-}
-
-/** The report of each app that has its screen among [screens]. */
-@Composable
-private fun ForgetReports(
-    models: ScreenModels,
-    screens: List<Screen>,
-) = screens.filter { it.route == Route.Report }.mapNotNull { it.arg }.distinct().forEach { name ->
-    key(name) { ForgetReport(models.reports(), name) }
 }
 
 /**

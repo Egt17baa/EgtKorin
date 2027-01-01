@@ -159,6 +159,7 @@ class ReportFile(
     }
 
     /** Whether the document has not one byte. The size it is given is believed only when it says that it has some. */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything.
     private fun isEmpty(
         uri: Uri,
         signal: CancellationSignal,
@@ -251,6 +252,7 @@ class ReportFile(
      * one is a class of this package ([JvmSerializableLambda]), never serialised: [ForeignProviders] logs failures with
      * their stack, where only the names of this package are left out.
      */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything.
     private suspend fun <T> asked(work: (CancellationSignal) -> T?): T? =
         try {
             calls.call(budgetMs, work = work)

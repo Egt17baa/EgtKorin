@@ -69,6 +69,7 @@ class ReportReader(
     )
 
     /** Whatever Android throws, the report says that it was not read. */
+    @Suppress("TooGenericExceptionCaught") // Any failure of a read is logged and gives "not read".
     private fun facts(packageName: String): Asked {
         val capabilities =
             try {
