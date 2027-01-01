@@ -1305,6 +1305,76 @@ fn a_file_is_read_in_pages_over_jni() {
     assert_eq!(scan_close(id), "OK");
 }
 
+/// A file whose name is not valid UTF-8 is listed and opened by its bytes;
+/// the descriptor of the folder stays open, and the new one is the caller's.
+#[test]
+fn a_file_is_opened_by_the_bytes_of_its_name_over_jni() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new("jvm-names");
+    let plain = dir.write("plain.txt", b"no");
+    let odd =
+        std::path::Path::new(&plain).with_file_name(std::ffi::OsStr::from_bytes(b"a\xff.apk"));
+    std::fs::write(&odd, b"by its bytes").expect("write");
+    let folder = std::fs::File::open(odd.parent().expect("parent")).expect("open");
+    let fd = folder.as_raw_fd();
+    let list = |fd, all, budget| {
+        let args = [Arg::Int(fd), Arg::Int(all), Arg::Long(budget)];
+        harness_call("listNames", "(IIJ)Ljava/lang/String;", &args)
+    };
+    let open = |fd, name: Option<&str>, dir| {
+        let args = [Arg::Int(fd), Arg::Str(name), Arg::Int(dir)];
+        harness_call(
+            "openName",
+            "(ILjava/lang/String;I)Ljava/lang/String;",
+            &args,
+        )
+        .expect("jvm")
+    };
+    let Some(out) = list(fd, 0, 1_000) else {
+        return;
+    };
+    let shown = "a\u{fffd}.apk";
+    let one = format!(r#"{{"name":"61ff2e61706b","shown":"{shown}","kind":"file"}}"#);
+    assert_eq!(out, format!(r#"OK {{"entries":[{one}],"complete":true}}"#));
+    let all = list(fd, 1, 1_000).expect("jvm");
+    assert!(all.contains(r#""shown":"plain.txt""#), "{all}");
+    let out = open(fd, Some("61ff2e61706b"), 0);
+    let new: i32 = out.strip_prefix("OK ").expect(&out).parse().expect("fd");
+    // SAFETY: the call gave this descriptor to its caller, which is this test.
+    let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(new) });
+    let mut text = String::new();
+    file.read_to_string(&mut text).expect("read");
+    assert_eq!(text, "by its bytes");
+    let long = "61".repeat(256);
+    for (out, want) in [
+        (list(-1, 0, 1).expect("jvm"), "invalid fd"),
+        (list(fd, 0, 0).expect("jvm"), "budget out of range"),
+        (
+            list(file.as_raw_fd(), 0, 1_000).expect("jvm"),
+            "cannot read the folder",
+        ),
+        (open(-1, Some("61"), 0), "invalid fd"),
+        (open(fd, None, 0), "null argument: name"),
+        (open(fd, Some(&long), 0), "invalid name"),
+        (open(fd, Some(""), 0), "invalid name"),
+        (open(fd, Some("6"), 0), "invalid name"),
+        (open(fd, Some("FF"), 0), "invalid name"),
+        (open(fd, Some("2e2e"), 1), "invalid name"),
+        (open(fd, Some("612f62"), 0), "invalid name"),
+        (open(fd, Some("6100"), 0), "invalid name"),
+        (open(fd, Some("61"), 0), "no such entry"),
+        (
+            open(fd, Some("61ff2e61706b"), 1),
+            "not an entry of that kind",
+        ),
+    ] {
+        assert_eq!(out, format!("KorinException: {want}"));
+    }
+    assert!(folder.metadata().expect("still open").is_dir());
+}
+
 /// Plan 5b Task 11: `nativeHashFd` and `nativeAnalyzeFileFd` borrow the
 /// caller's descriptor (`ParcelFileDescriptor.getFd()`) and never close it,
 /// whatever they return; its offset is neither used nor moved. Errors are

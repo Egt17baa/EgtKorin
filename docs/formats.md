@@ -3347,6 +3347,8 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeHashLargeFd(scan: Long, fd: Int, budgetMs: Long): String` | `(JIJ)Ljava/lang/String;` | Lo mismo que `nativeHashFd`, sin límite de tamaño. |
 | `nativeAnalyzeFilePage(scan: Long, fd: Int, cursor: String, pageMs: Long, budgetMs: Long): ByteArray` | `(JILjava/lang/String;JJ)[B` | Una página del análisis de un archivo grande, en el proceso aislado. |
 | `nativeParsePage(reply: ByteArray, cursor: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La página validada, como JSON canónico. |
+| `nativeListNames(dirFd: Int, all: Boolean, budgetMs: Long): String` | `(IZJ)Ljava/lang/String;` | Las entradas de una carpeta cuyo nombre no es UTF-8 válido (o todas), por sus bytes, como JSON. |
+| `nativeOpenName(dirFd: Int, name: String, dir: Boolean): Int` | `(ILjava/lang/String;Z)I` | Un descriptor nuevo, del llamante, de una de esas entradas. |
 | `nativeNameFindings(name: String): Int` | `(Ljava/lang/String;)I` | La regla del nombre: bit 0 doble extensión, bit 1 caracteres de dirección. |
 | `nativeParseAnalysis(reply: ByteArray, kind: String): String` | `([BLjava/lang/String;)Ljava/lang/String;` | La respuesta del analizador validada, como JSON canónico. |
 | `nativeAnalyzerVersion(): Int` | `()I` | `ANALYZER_VERSION` del motor. |
@@ -3667,6 +3669,27 @@ agota es la última y lleva `time_limit`. Errores, por este orden: `invalid fd`;
 `nativeParsePage(reply, cursor)` valida en el proceso de la app la página que se pidió con `cursor` y la
 devuelve como JSON canónico. Errores: `null argument: reply`; `reply too large` (antes de copiar nada); `null
 argument: cursor`; `invalid cursor`; y los de «Páginas de un archivo grande».
+
+**Nombres que no son UTF-8.** Un archivo puede tener un nombre que no es texto válido, y entonces la app no
+puede nombrarlo por su ruta. Estas dos funciones, en el proceso de la app, lo nombran por sus bytes, a partir
+de un descriptor abierto de su carpeta (`Os.open(carpeta, O_RDONLY | O_DIRECTORY)`), que solo se toma prestado:
+
+- `nativeListNames(dirFd, all, budgetMs)` da `{"entries":[{"name":"61ff2e61706b","shown":"a�.apk","kind":"file"}],"complete":true}`.
+  Con `all` = `false`, solo las entradas cuyo nombre no es UTF-8 válido; con `true`, todas (dentro de una
+  carpeta abierta así, ninguna ruta llega a sus archivos). `name` son los bytes en hexadecimal; `shown`, el
+  mismo nombre como texto con U+FFFD donde no lo es, **solo para mostrarlo** y para la regla del nombre: dos
+  archivos pueden tener el mismo `shown`. `kind` es `file`, `dir` u `other` (enlace, tubería…; un enlace no se
+  sigue). Como mucho **1024** entradas y `budgetMs` (de 1 a 600 000 ms). Con `complete` = `false` puede haber más: lo que
+  la app diga de esa carpeta es parcial.
+- `nativeOpenName(dirFd, name, dir)` abre para leer la entrada de ese `name`, un archivo normal o, con `dir`, una
+  carpeta, y devuelve su descriptor, que **la app cierra** (`ParcelFileDescriptor.adoptFd`). No sigue enlaces ni
+  se bloquea en una tubería, y solo abre entradas de esa carpeta. Ese descriptor sirve para `nativeHashFd` y para
+  el analizador como cualquier otro.
+
+Errores de la primera: `invalid fd`; `budget out of range`; `cannot read the folder` (`IO`). De la segunda:
+`invalid fd`; `null argument: name`; `invalid name` (no son de 1 a 255 bytes en hexadecimal en minúsculas, o es
+`.`, `..` o lleva `/` o un cero); `not an entry of that kind`; `no such entry` y `cannot open the entry` (`IO`; un
+enlace da el último). Un error no dice que el archivo no exista, salvo `no such entry`.
 
 `nativeNameFindings(name)` es la **regla del nombre** del propio archivo (`scan::names`), en el proceso
 de la app (el analizador no recibe nombres): bit 0, doble extensión engañosa; bit 1, algún carácter de

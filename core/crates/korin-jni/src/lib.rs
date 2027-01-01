@@ -16,7 +16,9 @@
 //! `OwnedFd::from_raw_fd`, which takes over the tun descriptor Kotlin
 //! hands to the filter; `BorrowedFd::borrow_raw`, which borrows the
 //! descriptors of `nativeAnalyzeAppFds`, `nativeHashFd`, `nativeHashLargeFd`,
-//! `nativeAnalyzeFileFd` and `nativeAnalyzeFilePage` only to duplicate them;
+//! `nativeAnalyzeFileFd` and `nativeAnalyzeFilePage` only to duplicate them,
+//! and the folder of `nativeListNames` and `nativeOpenName` only to open
+//! through it;
 //! and, only in
 //! test builds (feature `heap-stats`, the debug APK; never release or
 //! prueba), the global allocator of `heap`, which forwards every call to the
@@ -122,7 +124,7 @@ static ALLOCATOR: heap::Counting = heap::Counting;
 
 use std::io::Read;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use jni::errors::ErrorPolicy;
@@ -744,11 +746,12 @@ fn borrow_fd<'fd>(fd: jint) -> Result<BorrowedFd<'fd>, Failure> {
     // borrow never leaves it), and is not -1 (negatives refused above). That
     // is the documented contract of `nativeHashFd`, `nativeHashLargeFd`,
     // `nativeAnalyzeFileFd` and `nativeAnalyzeFilePage`
-    // (KorinNativeApi KDoc, docs/formats.md «Interfaz JNI»): the caller
+    // (KorinNativeApi KDoc, docs/formats.md «Interfaz JNI»), and of
+    // `nativeListNames` and `nativeOpenName` for a folder: the caller
     // passes a descriptor it owns (`ParcelFileDescriptor.getFd()`) and keeps
     // it open until the call returns. The borrow is only ever duplicated
-    // (`try_clone_to_owned`, fcntl F_DUPFD_CLOEXEC) and the duplicate read;
-    // nothing here closes or seeks the borrowed descriptor itself. A caller
+    // (`try_clone_to_owned`, fcntl F_DUPFD_CLOEXEC) and the duplicate read,
+    // or is the folder of an `openat`; nothing here closes or seeks the borrowed descriptor itself. A caller
     // bug that passes a number not open in this process gets EBADF from the
     // duplication, reported as `unreadable`.
     Ok(unsafe { BorrowedFd::borrow_raw(fd) })
@@ -875,6 +878,50 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeP
         let cursor = read_cursor(env, &cursor)?;
         let bytes = read_bytes(env, &reply, "reply", api::check_reply_len)?;
         Ok(env.new_string(api::parse_page_reply(&bytes, &cursor)?)?)
+    })
+}
+
+/// `KorinNative.nativeListNames(dirFd: Int, all: Boolean, budgetMs: Long):
+/// String`: [`api::list_names`], in the app's process. The descriptor is
+/// borrowed: the folder is opened again through it.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(IZJ)Ljava/lang/String;` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeListNames<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    dir_fd: jint,
+    all: jni::sys::jboolean,
+    budget_ms: jlong,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let json = api::list_names(borrow_fd(dir_fd)?, all, budget_ms)?;
+        Ok(env.new_string(json)?)
+    })
+}
+
+/// `KorinNative.nativeOpenName(dirFd: Int, name: String, dir: Boolean): Int`:
+/// [`api::open_name`], in the app's process. The folder's descriptor is
+/// borrowed; the one returned belongs to the caller, which closes it.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(ILjava/lang/String;Z)I` (receiver first).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeOpenName<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    dir_fd: jint,
+    name: JString<'local>,
+    dir: jni::sys::jboolean,
+) -> jint {
+    entry(unowned, |env| {
+        let folder = borrow_fd(dir_fd)?;
+        let max = 2 * korin_core::fs::MAX_NAME_BYTES;
+        let name = read_string(env, &name, "name", max, || {
+            ApiError::argument("invalid name")
+        })?;
+        Ok(api::open_name(folder, &name, dir)?.into_raw_fd())
     })
 }
 

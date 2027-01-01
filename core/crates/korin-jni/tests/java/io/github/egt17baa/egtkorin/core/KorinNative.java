@@ -51,6 +51,10 @@ public final class KorinNative {
 
     public native String nativeParsePage(byte[] reply, String cursor);
 
+    public native String nativeListNames(int dirFd, boolean all, long budgetMs);
+
+    public native int nativeOpenName(int dirFd, String name, boolean dir);
+
     public native int nativeNameFindings(String name);
 
     public native String nativeParseAnalysis(byte[] reply, String kind);
