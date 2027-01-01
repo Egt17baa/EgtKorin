@@ -85,6 +85,22 @@
    el §10.2.
 7. **Apps de monitorización.** Una app de monitorización que se anuncia abiertamente nunca entra en un tipo de
    peligro: §10.3.
+8. **Requisitos de una fuente de `phishing` (2027-01-01).** Además de lo anterior, una fuente nueva tiene que cumplirlos
+   todos:
+   1. La propia fuente dice, en un campo de cada entrada o al definir la lista, que se trata de phishing o de
+      suplantación. No basta el título de un informe ni lo que deduzca el proyecto.
+   2. Después del control del §10.9 no queda ninguna web auténtica entre las 100 000 más visitadas, mirando una a una las
+      coincidencias.
+   3. Se lee entera si tiene hasta 2 000 nombres; si tiene más, 500 elegidos al azar y todos los que estén en el primer
+      millón de la lista de popularidad.
+   4. Cada entrada lleva fecha y caduca a los 365 días como mucho, o la fuente las caduca ella misma.
+   5. **Webs ajenas comprometidas.** La fuente afirma que el sitio entero es de quien comete la estafa; o tiene un campo
+      que separa las webs ajenas; o estas son como mucho el 1 % y caducan a los 30 días.
+   6. La licencia no deja dudas y se sabe dónde pedir una corrección.
+
+   No se decide nombre a nombre a ojo: si una parte de la fuente no cumple, no entra esa fuente. Las fuentes admitidas
+   antes se revisan con estos requisitos en su revisión semestral. Que una fuente no los cumpla no es una valoración de
+   ella ni de quienes la mantienen.
 
 ## 2. Tabla de veredictos
 
