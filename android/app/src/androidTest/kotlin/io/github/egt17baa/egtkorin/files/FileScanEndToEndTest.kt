@@ -275,11 +275,22 @@ class FileScanEndToEndTest {
         )
     }
 
-    /** A `.docx` with `word/vbaProject.bin`: RISK, alerted in the risk group with «Ver detalles» alone, never moved. */
+    /**
+     * A `.docx` with `word/vbaProject.bin` is a RISK, never moved. With nothing else found it is not notified; with an
+     * entry that hides its kind too, it is alerted in the risk group with «Ver detalles» alone.
+     */
     @Test
     fun docx_with_macro_alerts_risk_and_is_not_moved() {
         requireAccessAndNotifications()
-        val file = writeDownload("egtkorin-e2e-macro.docx", docxWithMacro())
+        val plain = writeDownload("egtkorin-e2e-template.docx", docxWithMacro())
+        runBlocking { testQueue().scanPaths(listOf(plain.path), ScanCause.WATCH) }
+        val template = checkNotNull(fileRow(plain)) { "no row for ${plain.path}" }
+        assertEquals(FileVerdict.RISK, template.verdict)
+        assertEquals(listOf("office_macro"), template.findings.map { it.code })
+        assertNull("nothing was told of it", template.alertedKind)
+        assertNull("no alert has its tag", FileAlertTags(context).get(plain.path)?.let(::alertOf))
+
+        val file = writeDownload("egtkorin-e2e-macro.docx", docxWithMacro(disguised = true))
         runBlocking { testQueue().scanPaths(listOf(file.path), ScanCause.WATCH) }
 
         val row = checkNotNull(fileRow(file)) { "no row for ${file.path}" }
@@ -649,7 +660,7 @@ class FileScanEndToEndTest {
     fun kill_between_file_write_and_alert_phase_a() {
         assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_ALERT_A` only", phase() == PHASE_ALERT_A)
         requireAccessAndNotifications()
-        val file = writeDownload(KILL_ALERT_NAME, docxWithMacro())
+        val file = writeDownload(KILL_ALERT_NAME, docxWithMacro(disguised = true))
         graph.fileAlerts.cancelFile(file.path)
         runBlocking { graph.db.fileScans().delete(listOf(file.path)) }
         // The start-up sweep of phase b sweeps the file module only while it is on (the real setting).
@@ -1124,7 +1135,7 @@ class FileScanEndToEndTest {
 
         fun eicar(): ByteArray = E2eSamples.eicar()
 
-        fun docxWithMacro(): ByteArray = E2eSamples.docxWithMacro()
+        fun docxWithMacro(disguised: Boolean = false): ByteArray = E2eSamples.docxWithMacro(disguised)
 
         fun sha256Of(bytes: ByteArray): String = E2eSamples.sha256Of(bytes)
 

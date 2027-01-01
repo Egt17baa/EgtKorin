@@ -245,11 +245,12 @@ class FileScanQueueTest {
                 }
             return when (answer) {
                 Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
-                Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
+                Answer.Risky -> FileScanOutcome(hash, analysis(listOf(EMBEDDED)), null, emptyList(), null)
                 Answer.Container -> container(hash, analysis(entries = 2))
-                Answer.RiskyContainer -> container(hash, analysis(listOf(MACRO), entries = 2))
+                Answer.RiskyContainer -> container(hash, analysis(listOf(EMBEDDED), entries = 2))
                 is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
+                is Answer.Finds -> FileScanOutcome(hash, analysis(answer.found()), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
                 is Answer.Apk -> FileScanOutcome(hash, apkAnalysis(answer.trackers), null, emptyList(), answer.risk)
             }
@@ -287,7 +288,7 @@ class FileScanQueueTest {
 
         data object Container : Answer
 
-        /** A container with a rule finding (a macro) and two entries. */
+        /** A container with a rule finding (an embedded executable) and two entries. */
         data object RiskyContainer : Answer
 
         /** A container of [entries] entries (`%064x` of 1..n), with [issues] (none: a complete analysis). */
@@ -298,6 +299,13 @@ class FileScanQueueTest {
 
         /** A container hashed whole with an entry the analyzer cannot read (encrypted, unsupported). */
         data object PartlyUnreadable : Answer
+
+        /** A risk for these codes, and none else. */
+        data class Finds(
+            val codes: List<String>,
+        ) : Answer {
+            fun found() = codes.map { FileFinding(it, null) }
+        }
 
         data class Fails(
             val issue: String,
@@ -897,6 +905,26 @@ class FileScanQueueTest {
         assertEquals(copy.parent, quarantined().single().originalDir)
     }
 
+    /** Forms, invoices and templates: the file is listed with its reason, and told in no notification. */
+    @Test
+    fun what_common_documents_hold_is_shown_and_not_notified() {
+        val form = file("Download/form.pdf")
+        val template = file("Download/template.docm")
+        val disguised = file("Download/invoice.pdf.apk")
+        engine.script["form.pdf"] = mutableListOf(Answer.Finds(listOf("pdf_javascript")))
+        engine.script["template.docm"] = mutableListOf(Answer.Finds(listOf("office_macro")))
+        engine.nameFlags["invoice.pdf.apk"] = 1
+
+        scan(form, template, disguised)
+
+        for (f in listOf(form, template, disguised)) assertEquals(f.name, FileVerdict.RISK, row(f)?.verdict)
+        assertEquals(listOf("pdf_javascript"), row(form)?.findings?.map { it.code })
+        assertEquals(listOf(disguised.path), published.map { it.first?.path })
+        assertNull(row(form)?.alertedKind)
+        assertNull(row(template)?.alertedKind)
+        assertEquals("RISK", row(disguised)?.alertedKind)
+    }
+
     @Test
     fun risk_alerts_and_is_never_moved() {
         val f = file("Download/doc.docm")
@@ -907,7 +935,7 @@ class FileScanQueueTest {
         assertTrue(f.exists())
         assertTrue(quarantined().isEmpty())
         assertEquals(FileVerdict.RISK, row(f)?.verdict)
-        assertEquals(listOf(MACRO), row(f)?.findings)
+        assertEquals(listOf(EMBEDDED), row(f)?.findings)
         assertEquals(f.path, published.single().first?.path)
         assertNull(published.single().second)
         assertEquals("RISK", row(f)?.alertedKind)
@@ -1611,7 +1639,7 @@ class FileScanQueueTest {
         val r = row(f)!!
         assertEquals(FileVerdict.RISK, r.verdict)
         assertEquals(FileStatus.PARTIAL, r.status)
-        assertEquals(listOf(MACRO), r.findings)
+        assertEquals(listOf(EMBEDDED), r.findings)
         assertTrue(r.issues.toString(), issue in r.issues)
         assertEquals("RISK", r.alertedKind)
         assertEquals("nothing retracted, nothing posted again: $published", 1, published.size)
@@ -1716,7 +1744,7 @@ class FileScanQueueTest {
         val stepOne = row(f)!!
         assertEquals(FileStatus.HASHED, stepOne.status)
         assertEquals("step 1 wrote over the risk", FileVerdict.RISK, stepOne.verdict)
-        assertEquals(listOf(MACRO), stepOne.findings)
+        assertEquals(listOf(EMBEDDED), stepOne.findings)
         assertEquals("RISK", stepOne.alertedKind)
 
         engine.during.remove(f.name)
@@ -1809,7 +1837,7 @@ class FileScanQueueTest {
         val r = row(f)!!
         assertEquals(FileStatus.HASHED, r.status)
         assertEquals(FileVerdict.RISK, r.verdict)
-        assertEquals(listOf(MACRO), r.findings)
+        assertEquals(listOf(EMBEDDED), r.findings)
         assertEquals("RISK", r.alertedKind)
         assertEquals(1, published.size)
         assertTrue("a HASHED row is retried", FileScanRules.mustRetry(r, listNow = true, now))
@@ -1842,7 +1870,7 @@ class FileScanQueueTest {
 
         assertEquals(FileStatus.HASHED, stepOne?.status)
         assertEquals(FileVerdict.KNOWN_MALWARE, stepOne?.verdict)
-        assertEquals(listOf(MACRO), stepOne?.findings)
+        assertEquals(listOf(EMBEDDED), stepOne?.findings)
         assertEquals("the failed moves at this content", 1, stepOne?.shortReads)
         assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
         assertEquals(2, row(f)?.shortReads)
@@ -3399,7 +3427,7 @@ class FileScanQueueTest {
         assertFalse(f.exists())
         val held = quarantined().single()
         assertEquals(QuarantineReason.RISK_BY_USER, held.reason)
-        assertEquals(listOf(MACRO), held.findings)
+        assertEquals(listOf(EMBEDDED), held.findings)
         assertNull(held.alertedKind)
         assertNull(row(f))
         assertEquals(f.path, published.single().first?.path)
@@ -3850,7 +3878,7 @@ class FileScanQueueTest {
         const val MINUTE_MS = 60_000L
         const val HOUR_MS = 60 * MINUTE_MS
         const val DAY_MS = 24 * HOUR_MS
-        val MACRO = FileFinding("office_macro", "word/vbaProject.bin")
+        val EMBEDDED = FileFinding("embedded_executable", "word/setup.exe")
         val PARTIAL_NO_LIST = FileStatus.PARTIAL to listOf("no_hash_list")
         const val SETTLE_MS = 20L
     }

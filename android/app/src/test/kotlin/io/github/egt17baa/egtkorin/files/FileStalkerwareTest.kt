@@ -278,9 +278,9 @@ class FileStalkerwareTest {
     /** The alerts are told with the mark what was told of this content: nothing, when it is another. */
     @Test
     fun alerts_are_told_whether_this_content_was_alerted() {
-        val macro = FileFinding("office_macro", null)
+        val other = FileFinding("embedded_apk", null)
         val f = file("a.docm")
-        engine.findings["a.docm"] = listOf(macro)
+        engine.findings["a.docm"] = listOf(other)
         install(5)
         scan(f)
         assertEquals("RISK", row(f).alertedKind)
@@ -289,15 +289,15 @@ class FileStalkerwareTest {
         assertEquals("the same content", listOf("RISK"), published.map { it.alertedKind })
         assertEquals("STALKERWARE_LIST", row(f).alertedKind)
 
-        val other = file("b.docm")
-        engine.findings["b.docm"] = listOf(macro)
-        scan(other)
+        val second = file("b.docm")
+        engine.findings["b.docm"] = listOf(other)
+        scan(second)
         published.clear()
-        other.writeText("another content")
-        engine.listed += sha(other)
-        scan(other)
+        second.writeText("another content")
+        engine.listed += sha(second)
+        scan(second)
         assertEquals("another content", listOf(null), published.map { it.alertedKind })
-        assertEquals("STALKERWARE_LIST", row(other).alertedKind)
+        assertEquals("STALKERWARE_LIST", row(second).alertedKind)
     }
 
     /** Until the alert of another content is up the mark is none, in the list or not: the next sweep asks the same. */
@@ -306,7 +306,7 @@ class FileStalkerwareTest {
         val marks =
             listOf("a.docm", "b.docm").map { name ->
                 val f = file(name)
-                engine.findings[name] = listOf(FileFinding("office_macro", null))
+                engine.findings[name] = listOf(FileFinding("embedded_apk", null))
                 install(5)
                 posting = Published.POSTED
                 scan(f)
@@ -509,18 +509,18 @@ class FileStalkerwareTest {
     fun withdrawn_match_leaves_the_other_findings() {
         val only = file("only.bin")
         val both = file("both.docm")
-        engine.findings["both.docm"] = listOf(macro)
+        engine.findings["both.docm"] = listOf(embedded)
         install(5, sha(only), sha(both))
         scan(only)
         scan(both)
-        assertEquals(listOf(macro.code, LISTED), row(both).findings.map { it.code })
+        assertEquals(listOf(embedded.code, LISTED), row(both).findings.map { it.code })
         install(6)
         newList()
         assertEquals(FileVerdict.NO_MATCH, row(only).verdict)
         assertEquals(FileStatus.COMPLETE, row(only).status)
         assertEquals(emptyList<FileFinding>(), row(only).findings)
         assertEquals(FileVerdict.RISK, row(both).verdict)
-        assertEquals(listOf(macro), row(both).findings)
+        assertEquals(listOf(embedded), row(both).findings)
         assertEquals("the file already alerted is not told again", listOf(only.path), published.map { it.path })
         assertNull("its alert went", row(only).alertedKind)
     }
@@ -667,7 +667,7 @@ class FileStalkerwareTest {
 
     // --- What an analysis keeps of the row before it ---
 
-    private val macro = FileFinding("office_macro", null)
+    private val embedded = FileFinding("embedded_apk", null)
 
     /** A row about the same bytes as any other of these. */
     private fun rowOf(
@@ -679,10 +679,10 @@ class FileStalkerwareTest {
 
     @Test
     fun a_withdrawn_match_does_not_come_back_with_another_risk() {
-        val before = rowOf(FileVerdict.RISK, FileStatus.COMPLETE, 5, macro, FileFinding(LISTED, null))
+        val before = rowOf(FileVerdict.RISK, FileStatus.COMPLETE, 5, embedded, FileFinding(LISTED, null))
         val now = rowOf(FileVerdict.NO_MATCH, FileStatus.PARTIAL, 6)
         val row = FileScanRules.carried(before, now)
-        assertEquals("the risk of its own stays", listOf(macro), row.findings)
+        assertEquals("the risk of its own stays", listOf(embedded), row.findings)
         assertEquals(FileVerdict.RISK, row.verdict)
         assertEquals(6L, row.stalkerwareListAtUnix)
     }

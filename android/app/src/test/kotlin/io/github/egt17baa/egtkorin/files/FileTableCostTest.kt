@@ -424,9 +424,9 @@ class FileTableCostTest {
             )
 
         private fun risk(i: Int) =
-            fileRow("$DIR/risk-$i.docm").copy(
+            fileRow("$DIR/risk-$i.zip").copy(
                 verdict = FileVerdict.RISK,
-                findings = listOf(FileFinding("office_macro", null)),
+                findings = listOf(FileFinding("embedded_apk", null)),
                 // The first one is for the sweep to alert; the others were already.
                 alertedKind = FileAlertKind.RISK.name.takeIf { i > 0 },
             )

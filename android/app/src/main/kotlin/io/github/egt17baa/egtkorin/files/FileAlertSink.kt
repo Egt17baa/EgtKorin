@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
@@ -46,16 +47,29 @@ enum class FileAlertKind {
         ): Boolean = told == merits.name || (merits == RISK && told == STALKERWARE_LIST.name)
 
         /**
+         * What many ordinary documents hold: macros, in templates, and JavaScript, in PDF forms. A risk found only in
+         * one of them is shown on the screens and told in no notification.
+         */
+        private val COMMON = setOf("office_macro", "pdf_javascript")
+
+        /**
          * What a file row merits: [NOT_MOVED] for a known match with a `moveFailure`, [RISK] or
-         * [STALKERWARE_LIST] for a risk, else null. A
+         * [STALKERWARE_LIST] for a risk (null when all there is is one finding of [COMMON]), else null. A
          * known match without a `moveFailure` merits nothing yet: its move is pending (a pass moves it and the alert
          * goes with the quarantine row) or the user restored it (never alerted again).
          */
         fun of(row: FileScanResultEntity): FileAlertKind? =
             when (row.verdict) {
                 FileVerdict.KNOWN_MALWARE -> if (row.moveFailure != null) NOT_MOVED else null
-                FileVerdict.RISK -> if (row.findings.sayListed()) STALKERWARE_LIST else RISK
+                FileVerdict.RISK -> ofRisk(row.findings)
                 FileVerdict.NO_MATCH, FileVerdict.UNSCANNED -> null
+            }
+
+        private fun ofRisk(findings: List<FileFinding>): FileAlertKind? =
+            when {
+                findings.sayListed() -> STALKERWARE_LIST
+                findings.singleOrNull()?.code in COMMON -> null
+                else -> RISK
             }
 
         /** What a quarantine row merits: [MOVED] for a known match; a risk the user moved merits none. */

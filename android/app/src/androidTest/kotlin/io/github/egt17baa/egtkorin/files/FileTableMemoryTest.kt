@@ -192,8 +192,8 @@ class FileTableMemoryTest {
         val dao = db.fileScans()
         if (from == 0) {
             repeat(RISKS) {
-                val said = FileFinding("office_macro", null)
-                val risk = row("$DIR/risk-$it.docm").copy(verdict = FileVerdict.RISK, findings = listOf(said))
+                val said = FileFinding("embedded_apk", null)
+                val risk = row("$DIR/risk-$it.zip").copy(verdict = FileVerdict.RISK, findings = listOf(said))
                 dao.upsert(risk.copy(alertedKind = FileAlertKind.RISK.name))
             }
         }

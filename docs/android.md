@@ -1212,7 +1212,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     pantalla Compose (ciclo 5 de la CI: `MainActivity` reanudada y la espera agotada en 34, 37.0 y 37.2, causa
     inferida de eso; si vuelve a fallar, el diagnóstico imprime los textos de la ventana);
   - `docx_with_macro_alerts_risk_and_is_not_moved`: un `.docx` hecho con `java.util.zip` con `word/vbaProject.bin` →
-    `RISK` con `office_macro`, aviso en el grupo de riesgo solo con «Ver detalles», nunca movido;
+    `RISK` con `office_macro`, nunca movido. No todo riesgo se notifica; todos se ven en la pantalla;
   - `analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive`: con el módulo y la vigilancia reales encendidos,
     un archivo `EGTKORIN-TEST-HOOK:crash` por la cola de la app (fallo declarado, `signal` de `analyzer`) → fila
     `FAILED`, `UNSCANNED`, `analyzer_died` **con su hash**; el proceso, el modo y el dueño de la vigilancia (y
@@ -3156,6 +3156,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`<plurals>` `files_alert_risk_summary`). **Todos son iguales, sea cual sea el archivo y lo que se encontró**:
     «Aviso de EgtKorin sobre un archivo», «Abre EgtKorin para ver los detalles.» y solo «Ver detalles». «Mover a
     cuarentena» está en la ficha del archivo, para cualquier riesgo con hash.
+    No todo riesgo se notifica; todos se ven en la pantalla.
   - En las coincidencias con malware conocido, nombre con `DisplayText.clean(…, 40)` (movido a `text/` en esta tarea: lo usan apps, archivos y la interfaz) y la
     carpeta (último segmento, limpio) como subtexto; nunca la ruta completa.
   - **Ningún intent hace una acción de cuarentena** [N15]: «Restaurar», «Borrar» y «Ver detalles» llevan a

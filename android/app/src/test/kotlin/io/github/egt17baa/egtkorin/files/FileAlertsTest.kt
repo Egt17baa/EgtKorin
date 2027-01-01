@@ -20,6 +20,7 @@ import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.LedgerEntry
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.SweepReason
+import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -370,17 +371,52 @@ class FileAlertsTest {
     @Test
     fun a_file_has_one_alert_whatever_it_is_for() {
         val path = "$DOWNLOAD/a.docm"
-        val macro = listed(path).copy(findings = listOf(FileFinding("office_macro", null)))
-        alerts.publish(macro, null)
+        val other = listed(path).copy(findings = listOf(FileFinding("embedded_apk", null)))
+        alerts.publish(other, null)
         alerts.publish(listed(path), null)
         assertEquals("EgtKorin alert about a file", pathAlert(path)!!.title())
         assertEquals(1, liveRisks())
         // Told for the list: the risk that is left, once the list takes its word back, is not news.
-        store(macro.copy(alertedKind = "STALKERWARE_LIST"))
+        store(other.copy(alertedKind = "STALKERWARE_LIST"))
         assertEquals(emptyList<LedgerEntry>(), runBlocking { ledger.pending() })
         // Told as a risk only: the list is.
         store(listed(path, mark = "RISK"))
         assertEquals(1, runBlocking { ledger.pending() }.size)
+    }
+
+    /** Only as the one thing found: with any other, or from an unknown one, the risk is told. */
+    @Test
+    fun a_risk_found_only_in_common_contents_asks_for_no_alert() {
+        fun kind(vararg codes: String): FileAlertKind? {
+            val found = codes.map { FileFinding(it, null) }
+            return FileAlertKind.of(risk("$DOWNLOAD/a.pdf").copy(findings = found))
+        }
+
+        for (common in listOf("office_macro", "pdf_javascript")) {
+            assertNull(common, kind(common))
+            assertEquals(FileAlertKind.RISK, kind(common, "double_extension"))
+            assertEquals(FileAlertKind.STALKERWARE_LIST, kind(common, "stalkerware_list_match"))
+            val match = notMoved("$DOWNLOAD/a.pdf").copy(findings = listOf(FileFinding(common, null)))
+            assertEquals("never of a known match", FileAlertKind.NOT_MOVED, FileAlertKind.of(match))
+        }
+        assertEquals(FileAlertKind.RISK, kind("office_macro", "pdf_javascript"))
+        val rest = AnalyzerCodes.FINDINGS - setOf("office_macro", "pdf_javascript")
+        for (code in rest) assertNotNull(code, kind(code))
+        assertEquals("a code not known yet", FileAlertKind.RISK, kind("later"))
+        assertEquals("none said", FileAlertKind.RISK, kind())
+    }
+
+    /** One posted by an earlier version goes with the next sweep, and its mark with it. */
+    @Test
+    fun an_alert_already_up_for_a_common_content_is_taken_down() {
+        val path = "$DOWNLOAD/form.pdf"
+        alerts.publish(risk(path), null)
+        val row = risk(path, mark = "RISK").copy(findings = listOf(FileFinding("pdf_javascript", null)))
+        store(row)
+        val entry = runBlocking { ledger.pending() }.single()
+        assertEquals(AlertAction.Retire, entry.action)
+        assertEquals(Published.RETIRED, alerts.publish(row, null))
+        assertNull(pathAlert(path))
     }
 
     @Test

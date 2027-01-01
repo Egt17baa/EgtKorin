@@ -23,14 +23,18 @@ object E2eSamples {
         return (head + tail).toByteArray(Charsets.US_ASCII)
     }
 
-    /** An Office Open XML document with a macro project (`word/vbaProject.bin`), made with `java.util.zip`. */
-    fun docxWithMacro(): ByteArray {
+    /**
+     * An Office Open XML document with a macro project (`word/vbaProject.bin`), made with `java.util.zip`; with
+     * [disguised], it also holds an entry whose name has a double extension, which is a second finding.
+     */
+    fun docxWithMacro(disguised: Boolean = false): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            listOf(
+            listOfNotNull(
                 "[Content_Types].xml" to "<Types/>",
                 "word/document.xml" to "<w:document/>",
                 "word/vbaProject.bin" to "EgtKorin e2e: not a real macro",
+                ("word/invoice.pdf.exe" to "EgtKorin e2e: not a program").takeIf { disguised },
             ).forEach { (name, text) ->
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(text.toByteArray())

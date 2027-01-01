@@ -661,7 +661,7 @@ class QuarantineTest {
         runBlocking {
             val match = file("Download/evil.apk")
             val matchId = (movePath(match) as MoveResult.Moved).id
-            val findings = listOf(FileFinding("office_macro", "word/vbaProject.bin"))
+            val findings = listOf(FileFinding("embedded_apk", "word/a.apk"))
             val risk = file("Download/doc.docm", "macro")
             val riskMove = movePath(risk, reason = QuarantineReason.RISK_BY_USER, findings = findings)
             val riskId = (riskMove as MoveResult.Moved).id

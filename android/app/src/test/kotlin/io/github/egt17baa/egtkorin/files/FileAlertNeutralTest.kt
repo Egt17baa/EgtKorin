@@ -93,7 +93,7 @@ class FileAlertNeutralTest {
     @Test
     fun no_part_of_the_alert_of_a_risk_tells_the_file_or_what_was_found() {
         val alerts = process().alerts
-        for (row in listOf(listed(PATH), macro(OTHER))) assertEquals(Published.POSTED, alerts.publish(row, null))
+        for (row in listOf(listed(PATH), risky(OTHER))) assertEquals(Published.POSTED, alerts.publish(row, null))
 
         assertEquals(2, up().size)
         for (posted in up()) {
@@ -109,7 +109,7 @@ class FileAlertNeutralTest {
     @Test
     fun the_alert_says_only_to_open_the_app() {
         val alerts = process().alerts
-        for (row in listOf(listed(PATH), macro(OTHER))) alerts.publish(row, null)
+        for (row in listOf(listed(PATH), risky(OTHER))) alerts.publish(row, null)
         for (posted in up()) {
             val n = posted.notification
             assertEquals("EgtKorin alert about a file", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
@@ -123,7 +123,7 @@ class FileAlertNeutralTest {
     @Test
     fun the_alerts_of_every_risk_are_equal() {
         val seen =
-            listOf(listed(PATH), macro(OTHER), macro(PATH).copy(sha256 = null)).map { row ->
+            listOf(listed(PATH), risky(OTHER), risky(PATH).copy(sha256 = null)).map { row ->
                 up().forEach { manager.cancel(it.tag, it.id) }
                 assertEquals(Published.POSTED, process().alerts.publish(row, null))
                 masked(walk(up().single()))
@@ -135,7 +135,7 @@ class FileAlertNeutralTest {
     @Test
     fun the_alerts_of_every_risk_are_equal_in_a_sweep() {
         val seen =
-            listOf(listed(PATH), macro(OTHER)).map { row ->
+            listOf(listed(PATH), risky(OTHER)).map { row ->
                 up().forEach { manager.cancel(it.tag, it.id) }
                 results.rows.value = emptyMap()
                 store(row)
@@ -168,7 +168,7 @@ class FileAlertNeutralTest {
         alerts.publish(listed(PATH).copy(sha256 = "b".repeat(64)), null)
         assertEquals("in its place", first, up().single().tag)
 
-        alerts.publish(macro(PATH).copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), null)
+        alerts.publish(risky(PATH).copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), null)
         assertTrue(up().isEmpty())
         alerts.publish(listed(PATH), null)
         assertFalse("not worked out from the path", up().single().tag == first)
@@ -210,7 +210,7 @@ class FileAlertNeutralTest {
     /** The other risk, [OTHER], goes through the same steps, and nothing is told of either. */
     @Test
     fun a_file_that_enters_the_list_with_its_alert_up_tells_nothing() {
-        store(macro(PATH), macro(OTHER))
+        store(risky(PATH), risky(OTHER))
         process().sweep()
         val before = up().associate { it.tag to masked(walk(it)) to it.postTime }
         enters(PATH)
@@ -226,12 +226,12 @@ class FileAlertNeutralTest {
     /** What is told is what a file seen for the first time tells: no tag is posted twice. */
     @Test
     fun a_file_that_enters_the_list_with_its_alert_dismissed_is_as_one_never_seen() {
-        store(macro("$DIR/a.docm"), macro("$DIR/b.docm"))
+        store(risky("$DIR/a.docm"), risky("$DIR/b.docm"))
         process().sweep()
         val others = tags()
 
         fun dismiss() = up().filter { it.tag !in others }.forEach { manager.cancel(it.tag, it.id) }
-        store(macro(PATH), macro(OTHER))
+        store(risky(PATH), risky(OTHER))
         process().sweep()
         val earlier = tags() - others
         dismiss()
@@ -246,7 +246,7 @@ class FileAlertNeutralTest {
 
         val first =
             told {
-                store(macro(THIRD))
+                store(risky(THIRD))
                 process(port = it).sweep()
             }
 
@@ -266,13 +266,13 @@ class FileAlertNeutralTest {
         val seen =
             listOf(false, true).map { inList ->
                 val path = if (inList) PATH else OTHER
-                store(macro(path))
+                store(risky(path))
                 process(port = silent).sweep()
                 assertNull("not listed yet", results.rows.value[path]!!.alertedKind)
                 if (inList) enters(path)
                 val shown = told { process(port = it).sweep() }
                 up().forEach { manager.cancel(it.tag, it.id) }
-                store(macro(path))
+                store(risky(path))
                 process(port = silent).sweep()
                 val tag = checkNotNull(FileAlertTags(context).get(path))
                 manager.cancel(tag, FileAlerts.ID)
@@ -293,8 +293,8 @@ class FileAlertNeutralTest {
             object : AlertPort by port {
                 override fun active() = emptyList<StatusBarNotification>()
             }
-        for (row in listOf(listed(PATH), macro(OTHER))) {
-            assertEquals(Published.NOTHING, process(port = silent).alerts.publish(macro(row.path), null))
+        for (row in listOf(listed(PATH), risky(OTHER))) {
+            assertEquals(Published.NOTHING, process(port = silent).alerts.publish(risky(row.path), null))
             val tag = FileAlertTags(context).get(row.path)
             manager.cancel(tag, FileAlerts.ID)
             assertEquals(Published.POSTED, process().alerts.publish(row, null))
@@ -306,10 +306,10 @@ class FileAlertNeutralTest {
     /** The user took it away and then the app learnt that it is in the list: a new one, not the same one again. */
     @Test
     fun an_alert_seen_before_its_mark_is_stored_is_not_posted_twice() {
-        store(macro(PATH))
+        store(risky(PATH))
         val tag = FileAlertTags(context).getOrCreate(PATH)
         val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
-        disk.edit().putString(tag, "RISK:$POST|${FileAlerts.versionOf(macro(PATH))}|seen").commit()
+        disk.edit().putString(tag, "RISK:$POST|${FileAlerts.versionOf(risky(PATH))}|seen").commit()
         enters(PATH)
         process().sweep()
         assertEquals(1, up().size)
@@ -319,7 +319,7 @@ class FileAlertNeutralTest {
     /** A new one that the system does not list yet is the same one until it is up, as any other's. */
     @Test
     fun the_new_alert_of_a_file_in_the_list_keeps_its_tag_until_it_is_up() {
-        store(macro(PATH))
+        store(risky(PATH))
         process().sweep()
         val earlier = tags().single()
         manager.cancel(earlier, FileAlerts.ID)
@@ -342,10 +342,10 @@ class FileAlertNeutralTest {
     /** One taken off the shade to keep room is still counted in the summary: nothing is told of it either. */
     @Test
     fun a_file_that_enters_the_list_with_its_alert_only_counted_tells_nothing() {
-        store(macro(PATH))
+        store(risky(PATH))
         val first = process()
         first.sweep()
-        store(*(1..FileAlerts.MAX_LIVE_RISK).map { macro("$DIR/$it.docm") }.toTypedArray())
+        store(*(1..FileAlerts.MAX_LIVE_RISK).map { risky("$DIR/$it.docm") }.toTypedArray())
         first.sweep()
         assertFalse(FileAlertTags(context).get(PATH) in tags())
         val before = tags()
@@ -357,10 +357,10 @@ class FileAlertNeutralTest {
 
     /** The first of more risks than the shade keeps: only counted in the summary. */
     private fun counted(port: AlertPort = this.port): Process {
-        store(macro(PATH))
+        store(risky(PATH))
         val first = process(port = port)
         first.sweep()
-        store(*(1..FileAlerts.MAX_LIVE_RISK).map { macro("$DIR/$it.docm") }.toTypedArray())
+        store(*(1..FileAlerts.MAX_LIVE_RISK).map { risky("$DIR/$it.docm") }.toTypedArray())
         first.sweep()
         assertEquals("6 files with risk", summary())
         assertFalse(FileAlertTags(context).get(PATH) in tags())
@@ -402,7 +402,7 @@ class FileAlertNeutralTest {
         val earlier = FileAlertTags(context).get(PATH)
         up().forEach { manager.cancel(it.tag, it.id) }
         assertToldAnew(app, earlier)
-        store(macro(OTHER))
+        store(risky(OTHER))
         app.sweep()
         assertEquals("not counted twice", "2 files with risk", summary())
     }
@@ -413,10 +413,10 @@ class FileAlertNeutralTest {
         val app = counted()
         val earlier = FileAlertTags(context).get(PATH)
         manager.cancelAll()
-        store(macro(OTHER))
+        store(risky(OTHER))
         app.sweep()
         assertNull("one alert", summary())
-        store(macro(THIRD))
+        store(risky(THIRD))
         app.sweep()
         assertEquals("2 files with risk", summary())
         assertToldAnew(app, earlier)
@@ -429,7 +429,7 @@ class FileAlertNeutralTest {
         val app = counted()
         val earlier = FileAlertTags(context).get(PATH)
         manager.cancel(null, FileAlerts.SUMMARY_ID)
-        store(macro(OTHER))
+        store(risky(OTHER))
         app.sweep()
         assertEquals("6 files with risk", summary())
         assertToldAnew(app, earlier)
@@ -444,21 +444,21 @@ class FileAlertNeutralTest {
                 override fun active() = port.active().filter { listed || it.id != FileAlerts.SUMMARY_ID }
             }
         val app = process(port = late)
-        store(*(1..FileAlerts.MAX_LIVE_RISK + 3).map { macro("$DIR/$it.docm") }.toTypedArray())
+        store(*(1..FileAlerts.MAX_LIVE_RISK + 3).map { risky("$DIR/$it.docm") }.toTypedArray())
         app.sweep()
         assertEquals("8 files with risk", summary())
         listed = true
-        store(macro(OTHER))
+        store(risky(OTHER))
         app.sweep()
         assertEquals("9 files with risk", summary())
         // Never listed, for as long as the system may take: it is not there.
         listed = false
         manager.cancel(null, FileAlerts.SUMMARY_ID)
-        store(macro(PATH))
+        store(risky(PATH))
         app.sweep()
         assertEquals("6 files with risk", summary())
         ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
-        store(macro(THIRD))
+        store(risky(THIRD))
         app.sweep()
         assertEquals("6 files with risk", summary())
     }
@@ -483,7 +483,7 @@ class FileAlertNeutralTest {
         assertFalse("cancelled", newest in tags())
 
         fails = true
-        assertEquals(Published.POSTED, alerts.publish(macro(OTHER), null))
+        assertEquals(Published.POSTED, alerts.publish(risky(OTHER), null))
         assertFalse("it was read", fails)
         assertTrue("posted", FileAlertTags(context).get(OTHER) in tags())
 
@@ -516,9 +516,9 @@ class FileAlertNeutralTest {
     /** Other content at the same path is posted in its place, in the list or not. */
     @Test
     fun new_content_is_posted_in_place_in_the_list_or_not() {
-        for (row in listOf(listed(PATH), macro(OTHER))) {
+        for (row in listOf(listed(PATH), risky(OTHER))) {
             val alerts = process().alerts
-            alerts.publish(macro(row.path), null)
+            alerts.publish(risky(row.path), null)
             val tag = FileAlertTags(context).get(row.path)
             val post =
                 up()
@@ -540,7 +540,7 @@ class FileAlertNeutralTest {
 
     @Test
     fun a_new_process_repeats_no_alert_and_withdraws_the_one_of_a_file_that_is_gone() {
-        store(listed(PATH), macro(OTHER), notMoved(THIRD))
+        store(listed(PATH), risky(OTHER), notMoved(THIRD))
         assertEquals(3, process().sweep())
         val before = tags()
 
@@ -570,7 +570,7 @@ class FileAlertNeutralTest {
     /** The record of whose each alert is was lost with the process: none is doubled, and none is left over. */
     @Test
     fun alerts_whose_record_was_lost_are_neither_doubled_nor_left_over() {
-        store(listed(PATH), macro(OTHER))
+        store(listed(PATH), risky(OTHER))
         process().sweep()
         val before = tags()
         FileAlertTags(context).apply {
@@ -592,7 +592,7 @@ class FileAlertNeutralTest {
     /** An alert that cannot be told whose it is never takes that of a known match away. */
     @Test
     fun a_match_not_moved_keeps_its_alert_when_the_record_is_lost() {
-        for (order in listOf(listOf(notMoved(THIRD), macro(OTHER)), listOf(macro(OTHER), notMoved(THIRD)))) {
+        for (order in listOf(listOf(notMoved(THIRD), risky(OTHER)), listOf(risky(OTHER), notMoved(THIRD)))) {
             order.forEach {
                 store(it)
                 process().sweep()
@@ -613,7 +613,7 @@ class FileAlertNeutralTest {
     /** Of two matches one is gone: which alert was its is not known, so the one left is posted again, once. */
     @Test
     fun a_match_not_moved_is_posted_again_when_its_alert_cannot_be_told() {
-        store(macro(PATH, mark = "RISK"), notMoved(THIRD))
+        store(risky(PATH, mark = "RISK"), notMoved(THIRD))
         process().sweep()
         store(notMoved(OTHER))
         process().sweep()
@@ -632,7 +632,7 @@ class FileAlertNeutralTest {
 
     @Test
     fun the_alerts_of_an_earlier_version_are_replaced_once_in_silence() {
-        store(listed(PATH, mark = "STALKERWARE_LIST"), macro(OTHER, mark = "RISK"), notMoved(THIRD, mark = "NOT_MOVED"))
+        store(listed(PATH, mark = "STALKERWARE_LIST"), risky(OTHER, mark = "RISK"), notMoved(THIRD, mark = "NOT_MOVED"))
         listOf(PATH, OTHER).forEach { postOld(it, "RISK") }
         postOld(THIRD, "NOT_MOVED")
 
@@ -660,8 +660,8 @@ class FileAlertNeutralTest {
 
     @Test
     fun an_alert_of_an_earlier_version_goes_when_its_file_merits_none() {
-        val back = macro(OTHER, mark = "RISK")
-        store(macro(PATH, mark = "RISK").copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), back)
+        val back = risky(OTHER, mark = "RISK")
+        store(risky(PATH, mark = "RISK").copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), back)
         runBlocking { restored.put(RestoredFileEntity(OTHER, back.sha256!!, 1, QuarantineReason.RISK_BY_USER)) }
         listOf(PATH, OTHER, THIRD).forEach { postOld(it, "RISK") }
 
@@ -674,7 +674,7 @@ class FileAlertNeutralTest {
     /** An analysis not finished takes back no alert: the one of an earlier version is replaced all the same. */
     @Test
     fun the_alert_of_a_file_still_being_analysed_is_replaced() {
-        val half = macro(PATH, mark = "RISK").copy(verdict = FileVerdict.UNSCANNED, findings = emptyList())
+        val half = risky(PATH, mark = "RISK").copy(verdict = FileVerdict.UNSCANNED, findings = emptyList())
         store(half.copy(status = FileStatus.HASHED))
         postOld(PATH, "RISK")
 
@@ -687,7 +687,7 @@ class FileAlertNeutralTest {
     /** With the module off its ledger is not swept, and the start replaces them all the same. */
     @Test
     fun the_alerts_of_an_earlier_version_are_replaced_with_the_module_off() {
-        store(macro(PATH, mark = "RISK"))
+        store(risky(PATH, mark = "RISK"))
         postOld(PATH, "RISK")
         val off = process(on = false)
         off.sweep()
@@ -704,14 +704,14 @@ class FileAlertNeutralTest {
         assertEquals(setOf(FileAlertTags(context).get(PATH)), tags())
 
         postOld(OTHER, "RISK")
-        process().alerts.publish(macro(OTHER).copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), null)
+        process().alerts.publish(risky(OTHER).copy(verdict = FileVerdict.NO_MATCH, findings = emptyList()), null)
         assertEquals("withdrawn", setOf(FileAlertTags(context).get(PATH)), tags())
     }
 
     /** One that the system does not show is posted by the next sweep: the mark did not stay. */
     @Test
     fun a_replacement_that_the_system_drops_is_posted_by_the_next_sweep() {
-        store(macro(PATH, mark = "RISK"))
+        store(risky(PATH, mark = "RISK"))
         postOld(PATH, "RISK")
         val dropping =
             object : AlertPort by port {
@@ -732,8 +732,8 @@ class FileAlertNeutralTest {
     /** Seen and taken away by the user in the earlier version, before its mark was stored. */
     @Test
     fun an_alert_of_an_earlier_version_that_was_seen_does_not_come_back() {
-        store(macro(PATH))
-        val version = FileAlerts.versionOf(macro(PATH))
+        store(risky(PATH))
+        val version = FileAlerts.versionOf(risky(PATH))
         val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
         disk.edit().putString(FileAlertTags.oldTag(PATH), "RISK:$POST|$version|seen").commit()
 
@@ -784,14 +784,14 @@ class FileAlertNeutralTest {
     private fun listed(
         path: String,
         mark: String? = null,
-    ) = macro(path, mark).copy(findings = BOTH.map { FileFinding(it, null) })
+    ) = risky(path, mark).copy(findings = BOTH.map { FileFinding(it, null) })
 
     private fun notMoved(
         path: String,
         mark: String? = null,
-    ) = macro(path, mark).copy(verdict = FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.NO_SPACE)
+    ) = risky(path, mark).copy(verdict = FileVerdict.KNOWN_MALWARE, moveFailure = MoveFailure.NO_SPACE)
 
-    private fun macro(
+    private fun risky(
         path: String,
         mark: String? = null,
     ) = FileScanResultEntity(
@@ -801,7 +801,7 @@ class FileAlertNeutralTest {
         sha256 = SHA,
         verdict = FileVerdict.RISK,
         status = FileStatus.COMPLETE,
-        findings = listOf(FileFinding("office_macro", null)),
+        findings = listOf(FileFinding("embedded_executable", null)),
         issues = emptyList(),
         entries = 0,
         analyzerVersion = 7,
@@ -832,11 +832,12 @@ class FileAlertNeutralTest {
         const val THIRD = "$DIR/red-elk.apk"
         const val EXTRA_POST = "io.github.egt17baa.egtkorin.file_alert_post"
         const val POST = "0b6a1c7e-1111-4c1a-9e7a-000000000001"
-        val BOTH = listOf("office_macro", "stalkerware_list_match")
+        val BOTH = listOf("embedded_executable", "stalkerware_list_match")
         val SHA = "ab".repeat(32)
 
         /** What no part of the alert may hold. */
         val TELLING =
-            listOf("Heron", NAME, "brown-owl", "storage/emulated", SHA, "office_macro", "stalker", "spy", "listed")
+            listOf("Heron", NAME, "brown-owl", "storage/emulated", SHA, "stalker", "spy", "listed") +
+                "embedded_executable"
     }
 }
