@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         assert_eq!(f.direction_controls, controls);
         // CORE-P25: padding after the name never changes the extension rule.
-        for pad in [" ", ".", "\u{2003}", "\u{200B}", " . "] {
+        for pad in [" ", ".", "\u{2003}", "\u{200B}", "\u{200D}", "\u{3164}", " . "] {
             let padded = format!("{name}{pad}");
             if padded.len() <= MAX_NAME_BYTES {
                 assert_eq!(

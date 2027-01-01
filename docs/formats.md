@@ -3210,9 +3210,10 @@ dirección (U+202A–U+202E, U+2066–U+2069), sobre **el nombre entero** hasta 
 ocupan como mucho las 4096 unidades UTF-16 que manda la app; auditoría F3, revisión I3). Un nombre más
 largo se mira en sus primeros 12 288 bytes y sus últimos 255 (donde están las extensiones) y el resultado lleva `unread`: no
 es completo. La doble extensión se busca en las dos últimas partes del nombre **quitando el relleno**
-de cada una (cualquier espacio Unicode, U+200B, U+FEFF, U+2060 y puntos sobrantes; CORE-P25):
-`factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. Lo mismo vale para los
-nombres de las entradas de un archivo comprimido.
+de cada una (cualquier espacio Unicode, los caracteres que no se dibujan o se ven en blanco y puntos sobrantes;
+CORE-P25): `factura.pdf\u{2003}.apk`, `factura.pdf .apk` y `factura.pdf.apk.` cuentan. La extensión de documento se
+compara como se ve, también con letras de otra escritura que se parecen a las suyas; la ejecutable, como la lee el
+sistema. Lo mismo vale para los nombres de las entradas de un archivo comprimido.
 
 ## Salida de `korin scan`
 

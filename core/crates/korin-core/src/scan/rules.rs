@@ -16,6 +16,7 @@ use super::axml::parse_axml;
 use super::dex::dex_types;
 use super::file::is_hash_only;
 use super::trackers::TrackerDb;
+use crate::check::fold::{fold_for_match, is_hangul_filler, is_invisible_in_text};
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
 
 /// Maximum findings kept; reaching it marks the report incomplete.
@@ -98,15 +99,26 @@ fn basename(path: &str) -> &str {
     after_bang.rsplit('/').next().unwrap_or(after_bang)
 }
 
-/// White space (any Unicode space), the invisible U+200B, U+FEFF and U+2060,
-/// and dots: padding a name can put around an extension so that it reads
-/// as another (CORE-P25).
+/// White space (any Unicode space), the characters that are not drawn
+/// ([`is_invisible_in_text`]) or show as blank ([`is_hangul_filler`]), and
+/// dots: padding a name can put around an extension so that it reads as
+/// another (CORE-P25).
 fn is_pad(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '.' | '\u{200B}' | '\u{FEFF}' | '\u{2060}')
+    c == '.' || c.is_whitespace() || is_invisible_in_text(c) || is_hangul_filler(c)
 }
 
-/// A document extension followed by an executable one, the last two parts
-/// of the base name, each with its padding ([`is_pad`]) trimmed:
+/// Whether `ext` (lowercase) reads as one of [`DOC_EXTS`]: also with letters
+/// that look like its own ([`fold_for_match`]).
+fn is_doc_ext(ext: &str) -> bool {
+    if ext.is_ascii() {
+        return DOC_EXTS.contains(&ext);
+    }
+    let shown = fold_for_match(ext);
+    DOC_EXTS.iter().any(|doc| fold_for_match(doc) == shown)
+}
+
+/// A document extension ([`is_doc_ext`]) followed by an executable one, the
+/// last two parts of the base name, each with its padding ([`is_pad`]) trimmed:
 /// `factura.pdf\u{2003}.apk` and `factura.pdf.apk.` count.
 pub(crate) fn has_double_extension(path: &str) -> bool {
     let base = basename(path).to_ascii_lowercase();
@@ -117,7 +129,7 @@ pub(crate) fn has_double_extension(path: &str) -> bool {
         return false;
     };
     let (last, second) = (last.trim_matches(is_pad), second.trim_matches(is_pad));
-    DOC_EXTS.contains(&second) && EXEC_EXTS.contains(&last)
+    is_doc_ext(second) && EXEC_EXTS.contains(&last)
 }
 
 pub(crate) fn is_delim(b: u8) -> bool {
