@@ -660,11 +660,12 @@ class LookOracleTest {
 
     /**
      * Whether EgtKorin has the alert of the file at [path] posted now (that file's, not any alert on the
-     * channel): its row's ([FileAlerts.pathTag]) or its quarantine row's ([FileAlerts.quarantineTag]).
+     * channel): its row's ([FileAlertTags]) or its quarantine row's ([FileAlerts.quarantineTag]).
      */
     private fun fileAlertPosted(path: String): Boolean {
         val tags =
-            quarantined(path).map { FileAlerts.quarantineTag(it.id) }.toSet() + FileAlerts.pathTag(path)
+            quarantined(path).map { FileAlerts.quarantineTag(it.id) }.toSet() +
+                listOfNotNull(FileAlertTags(context).get(path))
         return context
             .getSystemService(android.app.NotificationManager::class.java)
             .activeNotifications

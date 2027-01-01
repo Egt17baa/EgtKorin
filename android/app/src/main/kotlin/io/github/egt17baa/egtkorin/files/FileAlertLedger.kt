@@ -15,12 +15,14 @@ import io.github.egt17baa.egtkorin.data.QuarantineDao
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
-import java.util.concurrent.ConcurrentHashMap
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
 
 /**
  * The file alerts' ledger (spec Plan 5b §5.2, §5.7): the `alertedKind` marks of `file_scan_results` and of the
- * quarantine's `HELD` rows, swept only while [gate] (`Settings.filesEnabled`) says so. A key is the alert's tag
- * ([FileAlerts.pathTag], [FileAlerts.quarantineTag]).
+ * quarantine's `HELD` rows, swept only while [gate] (`Settings.filesEnabled`) says so. A key is a file's path after
+ * `f:`, never in the notification, whose tag is a random one ([FileAlertTags]), or a quarantine row's tag
+ * ([FileAlerts.quarantineTag]).
  *
  * Never pending: a path the user restored with that hash (`restored_files`, [S10]: no alert, ever), and a pending move
  * (a known match with no `moveFailure` that was not restored, [S9]: its alert goes with the move's result). A
@@ -35,17 +37,58 @@ class FileAlertLedger(
     private val alerts: FileAlerts,
     private val gate: suspend () -> Boolean,
 ) : AlertLedger {
-    /** The path of each file key seen in the last listing (a tag is a hash of the path, it cannot be read back). */
-    private val paths = ConcurrentHashMap<String, String>()
-
     override suspend fun enabled(): Boolean = gate()
+
+    override suspend fun prepare() = replaceOld()
+
+    /**
+     * The alerts that an earlier version left up: each is replaced by one as they are now, in silence, or withdrawn
+     * when its file merits none. The mark goes first and comes back once the new one is listed, so that one the system
+     * drops is posted again by the next sweep. At start also with the module off. Contained: a failure is logged, and
+     * the next sweep tries again.
+     */
+    @Suppress("TooGenericExceptionCaught") // Contained: the start and the sweep go on.
+    suspend fun replaceOld() {
+        try {
+            val old = alerts.oldTagsUp()
+            if (old.isEmpty()) return
+            val rows = results.all().associateBy { FileAlertTags.oldTag(it.path) }
+            for (tag in old) {
+                val row = rows[tag]
+                val kind = row?.let { standing(it) }
+                if (row == null || kind == null) alerts.cancel(tag) else replaceOld(row, kind)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("file alert: earlier alerts not replaced", e)
+        }
+    }
+
+    private suspend fun replaceOld(
+        row: FileScanResultEntity,
+        kind: FileAlertKind,
+    ) {
+        results.setAlerted(row.path, null)
+        if (alerts.replaceOld(row, kind) == Published.POSTED) results.setAlerted(row.path, kind.name)
+    }
+
+    /** What the alert up of [row] stands for now; an analysis not finished leaves it what it was posted for. */
+    private suspend fun standing(row: FileScanResultEntity): FileAlertKind? {
+        val merited = FileAlertKind.of(row)
+        return when {
+            pendingMove(row) || restoredAs(row) -> null
+            row.status == FileStatus.HASHED -> merited ?: FileAlertKind.entries.find { it.name == row.alertedKind }
+            else -> merited
+        }
+    }
 
     override suspend fun pending(): List<LedgerEntry> {
         // Only a row with something to do (its kind and its mark disagree) is looked up and tagged (review I1): a sweep
         // runs at every pass, and most rows (no match, already posted) ask for nothing.
         val files =
             results.all().mapNotNull { row ->
-                actionOf(row)?.let { LedgerEntry(remember(row), it, quietGroup = it in RISKS) }
+                actionOf(row)?.let { LedgerEntry(fileKey(row.path), it, quietGroup = it in RISKS) }
             }
         val held =
             heldRows().mapNotNull { q ->
@@ -69,30 +112,48 @@ class FileAlertLedger(
         if (key.startsWith(QUARANTINE)) {
             quarantine.setAlerted(key.removePrefix(QUARANTINE), kind)
         } else {
-            pathOf(key)?.let { results.setAlerted(it, kind) }
+            results.setAlerted(key.removePrefix(FILE), kind)
         }
     }
 
     override suspend fun liveKeys(): Set<String> {
-        val files = results.all().map(::remember)
+        val files = results.all().map { fileKey(it.path) }
         val held = quarantine.inState(QuarantineState.entries).map { FileAlerts.quarantineTag(it.id) }
         return (files + held).toSet()
     }
 
     override fun owns(n: StatusBarNotification): String? {
-        val tag = n.tag
-        return tag.takeIf { n.id == FileAlerts.ID && FileAlerts.isTag(it) }
+        val tag = n.tag?.takeIf { n.id == FileAlerts.ID } ?: return null
+        return if (FileAlerts.isQuarantineTag(tag)) tag else alerts.pathOf(tag)?.let(::fileKey)
+    }
+
+    /**
+     * Forgets the files that have no row any more, with their alerts. An alert whose file is not known (its record was
+     * lost) cannot be told from another's: as many are left as files have a mark and no alert known to be up, and the
+     * oldest ones over that go.
+     */
+    override suspend fun trimStrays() {
+        // Before the rows: an alert is only posted once its row is stored.
+        val files = alerts.taggedFiles()
+        val strays = alerts.strays()
+        if (files.isEmpty() && strays.isEmpty()) return
+        val rows = results.all()
+        (files - rows.mapTo(HashSet()) { it.path }).forEach(alerts::cancelFile)
+        if (strays.isEmpty()) return
+        val marked = rows.count { it.alertedKind != null && !alerts.isFileUp(it.path) }
+        strays.drop(marked).forEach(alerts::cancel)
     }
 
     private suspend fun publishFile(
         entry: LedgerEntry,
         quiet: Boolean,
     ): Published {
-        val row = pathOf(entry.key)?.let { results.get(it) }
+        val path = entry.key.removePrefix(FILE)
+        val row = results.get(path)
         return when {
             // No row: the file is gone, so its alert can only be retired.
             row == null && entry.action == AlertAction.Retire -> {
-                alerts.cancel(entry.key)
+                alerts.cancelFile(path)
                 Published.RETIRED
             }
 
@@ -134,8 +195,12 @@ class FileAlertLedger(
         val asked = action(FileAlertKind.of(row), row.alertedKind) ?: return null
         // Review F-I3: an analysis not finished (HASHED) is unknown, never an all-clear: it withdraws no alert.
         val unknown = asked == AlertAction.Retire && row.status == FileStatus.HASHED
-        val pendingMove = row.verdict == FileVerdict.KNOWN_MALWARE && row.moveFailure == null
-        return if (unknown || pendingMove || restoredAs(row)) null else asked
+        return if (unknown || pendingMove(row) || restoredAs(row)) null else asked
+    }
+
+    private fun pendingMove(row: FileScanResultEntity): Boolean {
+        val known = row.verdict == FileVerdict.KNOWN_MALWARE
+        return known && row.moveFailure == null
     }
 
     private fun actionOf(q: QuarantineEntity): AlertAction? = action(FileAlertKind.of(q), q.alertedKind)
@@ -156,20 +221,17 @@ class FileAlertLedger(
         }
     }
 
-    private fun remember(row: FileScanResultEntity): String = FileAlerts.pathTag(row.path).also { paths[it] = row.path }
+    companion object {
+        private const val QUARANTINE = "q:"
+        private const val FILE = "f:"
 
-    /** The path of [key]: from the last listing, or found again among the rows (none: null). */
-    private suspend fun pathOf(key: String): String? {
-        val known = paths[key]
-        return known ?: results.all().firstOrNull { remember(it) == key }?.path
-    }
+        /** The key of the file at [path]. */
+        internal fun fileKey(path: String): String = FILE + path
 
-    private companion object {
-        const val QUARANTINE = "q:"
-        val RISKS = FileAlertKind.entries.filter { it.isRisk }.map { AlertAction.Post(it.name) }
+        private val RISKS = FileAlertKind.entries.filter { it.isRisk }.map { AlertAction.Post(it.name) }
 
         /** Post what is merited and not stored as posted; retire a stored mark no longer merited; else nothing. */
-        fun action(
+        private fun action(
             merits: FileAlertKind?,
             marked: String?,
         ): AlertAction? =

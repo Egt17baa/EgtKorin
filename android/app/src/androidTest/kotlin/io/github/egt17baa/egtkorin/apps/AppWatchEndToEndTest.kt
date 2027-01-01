@@ -9,6 +9,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
@@ -19,6 +20,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
@@ -30,6 +32,7 @@ import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.files.FileAlertTags
 import io.github.egt17baa.egtkorin.files.FileAlerts
 import io.github.egt17baa.egtkorin.files.FileScanQueue
 import io.github.egt17baa.egtkorin.files.FileSource
@@ -61,6 +64,8 @@ import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -283,7 +288,8 @@ class AppWatchEndToEndTest {
         assertTrue("the list's finding: ${row.findings}", row.findings.any { it.code == LIST_MATCH })
         E2e.waitUntil("the file's alert", ALERT_MS, diagnose = ::activeAlerts) { fileAlerts(file).isNotEmpty() }
         val alert = fileAlerts(file).single()
-        assertNeutral(alert, R.string.files_alert_public, R.string.files_alert_details, NAMES_OF_A_FILE + file.path)
+        val telling = NAMES_OF_A_FILE + whatNames(file)
+        assertNeutral(alert, R.string.files_alert_public, R.string.files_alert_details, telling)
 
         runBlocking { queue.scanPaths(listOf(file.path), ScanCause.WATCH, takeUpStored = false) }
         SystemClock.sleep(GRACE_MS)
@@ -331,7 +337,16 @@ class AppWatchEndToEndTest {
         passed("$kind, ${row.verdict}, one neutral alert")
     }
 
-    /** The words of the app's alert that says nothing, one action that only opens the app, and none of [telling]. */
+    /** The path of [file], and its usual digest and encoding. */
+    private fun whatNames(file: File): List<String> {
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(file.path.toByteArray())
+        return listOf(file.path, encoded, FileAlertTags.oldTag(file.path).substringAfter(':'))
+    }
+
+    /**
+     * The words of the app's alert that says nothing, one action that only opens the app, and none of [telling],
+     * also in the intents that it carries: Android hands one over to whoever sends it.
+     */
     private fun assertNeutral(
         alert: StatusBarNotification,
         title: Int,
@@ -347,9 +362,31 @@ class AppWatchEndToEndTest {
             listOfNotNull(n, n.publicVersion).flatMap { shown ->
                 @Suppress("DEPRECATION") // get: every value there is, of any type.
                 shown.extras.keySet().map { "$it=${shown.extras.get(it)}" }
-            } + listOf(alert.key, alert.groupKey)
+            } + listOf(alert.key, alert.groupKey) + carried(n)
         for (word in telling) {
             assertFalse("«$word» in $outside", outside.any { it.contains(word, ignoreCase = true) })
+        }
+    }
+
+    /** What each intent of [n] carries, as whoever sends it is handed it. The activity that its tap opens is closed. */
+    private fun carried(n: Notification): List<String> {
+        val intents = listOfNotNull(n.contentIntent, n.deleteIntent) + n.actions.orEmpty().map { it.actionIntent }
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            return intents.map { pending ->
+                val sent = CompletableFuture<Intent>()
+                pending.send(0, { _, intent, _, _, _ -> sent.complete(intent) }, null)
+                val intent = sent.get(ALERT_MS, TimeUnit.MILLISECONDS)
+                if (pending.isActivity) {
+                    val opened = instrumentation.waitForMonitorWithTimeout(monitor, ALERT_MS)
+                    instrumentation.runOnMainSync { opened?.finish() }
+                }
+                @Suppress("DEPRECATION") // get: every value there is, of any type.
+                val extras = intent.extras?.let { e -> e.keySet().map { "$it=${e.get(it)}" } }
+                "${intent.toUri(Intent.URI_INTENT_SCHEME)} $extras"
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
         }
     }
 
@@ -658,7 +695,7 @@ class AppWatchEndToEndTest {
     private fun forgetFiles() {
         val paths = written.map { it.path }
         runBlocking { graph.db.fileScans().delete(paths) }
-        paths.forEach { graph.fileAlerts.cancel(FileAlerts.pathTag(it)) }
+        paths.forEach { graph.fileAlerts.cancelFile(it) }
         (written + secondList).forEach { it.delete() }
     }
 
@@ -671,7 +708,7 @@ class AppWatchEndToEndTest {
     }
 
     private fun fileAlerts(file: File): List<StatusBarNotification> {
-        val tag = FileAlerts.pathTag(file.path)
+        val tag = FileAlertTags(context).get(file.path) ?: return emptyList()
         return notifications.activeNotifications.filter { it.id == FileAlerts.ID && it.tag == tag }
     }
 

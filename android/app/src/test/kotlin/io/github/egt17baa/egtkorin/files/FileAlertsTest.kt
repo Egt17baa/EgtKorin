@@ -14,6 +14,7 @@ import io.github.egt17baa.egtkorin.apps.AlertAction
 import io.github.egt17baa.egtkorin.apps.AlertLedger
 import io.github.egt17baa.egtkorin.apps.AlertPort
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
+import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.GatedLedger
 import io.github.egt17baa.egtkorin.apps.LedgerEntry
@@ -91,7 +92,10 @@ class FileAlertsTest {
     private val sweeper = AlertSweeper(listOf(ledger), port) { alerts.canPost() }
 
     @Before
-    fun channel() = alerts.createChannel()
+    fun channel() {
+        FileAlertTags.forgetMemory()
+        alerts.createChannel()
+    }
 
     // --- Doubles ---
 
@@ -159,8 +163,17 @@ class FileAlertsTest {
 
     private fun store(vararg rows: QuarantineEntity) = runBlocking { rows.forEach { qdao.upsert(it) } }
 
+    /** The tag of the alert of [path] while it has one, and as it was once the alert was withdrawn. */
+    private fun tagOf(path: String): String {
+        FileAlertTags(context).get(path)?.let { tagsSeen[path] = it }
+        return tagsSeen.getValue(path)
+    }
+
+    private val tagsSeen = mutableMapOf<String, String>()
+
     private fun pathAlert(path: String): Notification? {
-        val tag = FileAlerts.pathTag(path)
+        val tag = FileAlertTags(context).get(path) ?: tagsSeen[path] ?: return null
+        tagsSeen[path] = tag
         return shadowOf(manager).getNotification(tag, FileAlerts.ID)
     }
 
@@ -286,8 +299,8 @@ class FileAlertsTest {
         assertEquals(Notification.GROUP_ALERT_ALL, a.groupAlertBehavior)
         assertEquals(Notification.GROUP_ALERT_SUMMARY, b.groupAlertBehavior)
         assertEquals(Notification.GROUP_ALERT_SUMMARY, c.groupAlertBehavior)
-        assertEquals("Risk in a file: a.pdf", a.title())
-        assertEquals(listOf("Move to quarantine", "See details"), a.actionTitles())
+        assertEquals("EgtKorin alert about a file", a.title())
+        assertEquals(listOf("See details"), a.actionTitles())
         val s = summary()!!
         assertTrue(s.isSummary())
         assertEquals(FileAlerts.GROUP_RISK, s.group)
@@ -347,7 +360,7 @@ class FileAlertsTest {
         val outside =
             listOf(n, n.publicVersion)
                 .flatMap { x -> x.extras.keySet().map { "$it=${x.extras.get(it)}" } + x.texts() }
-                .plus(FileAlerts.pathTag(path))
+                .plus(tagOf(path))
         for (word in listOf("holiday", "Folder", "stalker", "listed", "STALKERWARE", "spy", "office_macro")) {
             assertFalse(word, outside.any { word in it })
         }
@@ -368,23 +381,6 @@ class FileAlertsTest {
         // Told as a risk only: the list is.
         store(listed(path, mark = "RISK"))
         assertEquals(1, runBlocking { ledger.pending() }.size)
-    }
-
-    @Test
-    fun an_older_alert_does_not_move_a_file_of_the_list() {
-        val row = listed("$DOWNLOAD/a.docm")
-        store(row)
-        val moved = mutableListOf<String>()
-        val action =
-            FileMoveAction(results) { asked, _ ->
-                moved += asked
-                MoveResult.NotMoved(MoveFailure.OTHER)
-            }
-        assertNull(runBlocking { action.handle(FileMoveRequest(row.path, row.sha256!!)) })
-        assertEquals(emptyList<String>(), moved)
-        store(row.copy(findings = emptyList()))
-        runBlocking { action.handle(FileMoveRequest(row.path, row.sha256!!)) }
-        assertEquals(listOf(row.path), moved)
     }
 
     @Test
@@ -410,7 +406,7 @@ class FileAlertsTest {
         val name = "fac‮tura" + "x".repeat(60) + ".pdf"
         val path = "$DOWNLOAD/Sub⁦dir/$name"
 
-        alerts.publish(risk(path), null)
+        alerts.publish(notMoved(path), null)
         alerts.publish(null, held(name = name, dir = "$DOWNLOAD/Sub⁦dir"))
 
         for (n in listOf(pathAlert(path)!!, heldAlert(ID_1)!!)) {
@@ -452,7 +448,7 @@ class FileAlertsTest {
         val pending = runBlocking { ledger.pending() }
 
         assertEquals(
-            setOf(FileAlerts.pathTag(otherContent.path), FileAlerts.pathTag(plain.path)),
+            setOf(otherContent.path, plain.path).map(FileAlertLedger::fileKey).toSet(),
             pending.map { it.key }.toSet(),
         )
         assertTrue(pending.all { it.action == AlertAction.Post("RISK") && it.quietGroup })
@@ -470,7 +466,7 @@ class FileAlertsTest {
         val pending = runBlocking { ledger.pending() }
 
         assertEquals(listOf(news.path), restored.gets)
-        assertEquals(listOf(FileAlerts.pathTag(news.path)), pending.map { it.key })
+        assertEquals(listOf(FileAlertLedger.fileKey(news.path)), pending.map { it.key })
     }
 
     @Test
@@ -496,7 +492,7 @@ class FileAlertsTest {
         assertEquals(Notification.GROUP_ALERT_ALL, heldAlert(ID_1)!!.groupAlertBehavior)
 
         // Posted and marked: a second sweep posts nothing, and a dismissed alert does not return.
-        manager.cancel(FileAlerts.pathTag(r.path), FileAlerts.ID)
+        manager.cancel(tagOf(r.path), FileAlerts.ID)
         assertEquals(0, runBlocking { sweeper.sweep(SweepReason.APP_START) })
         assertNull(pathAlert(r.path))
     }
@@ -546,7 +542,7 @@ class FileAlertsTest {
     fun an_alert_listed_late_is_marked_by_the_next_sweep_without_a_second_post() {
         val r = risk("$DOWNLOAD/r.pdf")
         store(r)
-        val tag = FileAlerts.pathTag(r.path)
+        val tag by lazy { tagOf(r.path) }
         var lagging = true
         val late =
             object : AlertPort by port {
@@ -602,7 +598,7 @@ class FileAlertsTest {
         lagging = false
 
         assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
-        assertEquals(1, calls.count { it == "notify ${FileAlerts.pathTag(path)} ${FileAlerts.ID}" })
+        assertEquals(1, calls.count { it == "notify ${tagOf(path)} ${FileAlerts.ID}" })
     }
 
     /** Review F-I3: a HASHED row (an analysis not finished) never withdraws a posted alert: unknown is no all-clear. */
@@ -699,7 +695,7 @@ class FileAlertsTest {
         var lag = true
         val slow = FileAlerts(context, lagging { lag })
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
 
         assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
         val shown = pathAlert(path)!!
@@ -718,7 +714,7 @@ class FileAlertsTest {
         val slow = FileAlerts(context, lagging { lag })
         val path = "$DOWNLOAD/r.pdf"
         val moved = FileAlerts.quarantineTag(ID_1)
-        val risky = FileAlerts.pathTag(path)
+        val risky by lazy { tagOf(path) }
 
         assertEquals(Published.NOTHING, slow.publish(null, held()))
         assertEquals(Published.NOTHING, slow.publish(risk(path), null))
@@ -727,7 +723,7 @@ class FileAlertsTest {
         manager.cancel(moved, FileAlerts.ID)
         manager.cancel(risky, FileAlerts.ID)
         send(slow, heldShown.contentIntent)
-        send(slow, riskShown.actions.first().actionIntent)
+        send(slow, riskShown.actions.single().actionIntent)
         lag = false
 
         assertEquals(Published.POSTED, slow.publish(null, held()))
@@ -745,7 +741,7 @@ class FileAlertsTest {
         var lag = true
         val slow = FileAlerts(context, lagging { lag })
         val path = "$DOWNLOAD/x.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
 
         assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
         val first = pathAlert(path)!!
@@ -769,7 +765,7 @@ class FileAlertsTest {
         var lag = true
         val slow = FileAlerts(context, lagging { lag })
         val path = "$DOWNLOAD/x.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
         assertEquals(Published.NOTHING, slow.publish(notMoved(path, MoveFailure.NO_SPACE), null))
         val first = pathAlert(path)!!
         send(slow, first.deleteIntent)
@@ -790,7 +786,7 @@ class FileAlertsTest {
         var lag = true
         val slow = FileAlerts(context, lagging { lag })
         val path = "$DOWNLOAD/r.pdf"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
 
         assertEquals(Published.NOTHING, slow.publish(risk(path), null))
         lag = false
@@ -807,10 +803,10 @@ class FileAlertsTest {
     fun a_seen_racing_a_cancel_leaves_nothing_on_disk() {
         val slow = FileAlerts(context, lagging { true })
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
         val disk = context.getSharedPreferences("file_alerts_pending", Context.MODE_PRIVATE)
         repeat(RACES) {
             slow.publish(notMoved(path), null)
+            val tag = tagOf(path)
             val (_, token) = FileIntents.seenOf(shadowOf(pathAlert(path)!!.deleteIntent).savedIntent)!!
             val running = CountDownLatch(1)
             val done = AtomicBoolean(false)
@@ -822,7 +818,7 @@ class FileAlertsTest {
                 }
             seer.start()
             running.await()
-            slow.cancel(tag)
+            slow.cancelFile(path)
             done.set(true)
             seer.join()
             assertFalse("round $it", disk.contains(tag))
@@ -834,12 +830,12 @@ class FileAlertsTest {
     fun a_seen_with_another_token_does_not_settle_the_alert() {
         val slow = FileAlerts(context, lagging { true })
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
         assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
         manager.cancel(tag, FileAlerts.ID)
 
         slow.seen(tag, "NOT_MOVED:00000000-0000-0000-0000-000000000000")
-        slow.seen(FileAlerts.pathTag("$DOWNLOAD/other.apk"), "NOT_MOVED:x")
+        slow.seen(AppAlertTags.newId(), "NOT_MOVED:x")
 
         assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
         assertEquals(2, notifies(tag))
@@ -855,7 +851,7 @@ class FileAlertsTest {
             var lag = true
             val slow = FileAlerts(context, lagging { lag }, backgroundScope)
             val path = "$DOWNLOAD/n.apk"
-            val tag = FileAlerts.pathTag(path)
+            val tag by lazy { tagOf(path) }
 
             assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
             lag = false
@@ -885,7 +881,7 @@ class FileAlertsTest {
     @Test
     fun after_a_restart_a_waiting_alert_still_shown_is_not_posted_again() {
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
         assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
 
         val restarted = FileAlerts(context, port)
@@ -900,7 +896,7 @@ class FileAlertsTest {
     @Test
     fun after_a_restart_a_waiting_alert_gone_is_posted_again_once_and_silently() {
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
         assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
         manager.cancel(tag, FileAlerts.ID)
 
@@ -917,7 +913,7 @@ class FileAlertsTest {
     @Test
     fun after_a_restart_an_alert_seen_before_is_not_posted_again() {
         val path = "$DOWNLOAD/n.apk"
-        val tag = FileAlerts.pathTag(path)
+        val tag by lazy { tagOf(path) }
         val before = FileAlerts(context, lagging { true })
         assertEquals(Published.NOTHING, before.publish(notMoved(path), null))
         val shown = pathAlert(path)!!

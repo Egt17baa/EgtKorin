@@ -388,7 +388,6 @@ class FileStringsTest {
                 "files_hash_only_format",
                 "files_alert_moved_title",
                 "files_alert_not_moved_title",
-                "files_alert_risk_title",
                 "files_alert_risk_summary",
                 "files_alert_public",
                 "files_honest_limit",

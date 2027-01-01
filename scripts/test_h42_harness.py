@@ -38,7 +38,7 @@ class DropperOutcomeTest(unittest.TestCase):
     def test_the_alert_is_the_files_own(self):
         self.assertNotIn("fileAlertPosted()", LOOK)
         posted = fun(LOOK, "    private fun fileAlertPosted(path: String)")
-        self.assertIn("FileAlerts.pathTag(path)", posted)
+        self.assertIn("FileAlertTags(context).get(path)", posted)
         self.assertIn("FileAlerts.quarantineTag(", posted)
         self.assertIn(".tag", posted)
 

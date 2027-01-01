@@ -22,7 +22,7 @@ enum class FileAlertKind {
     /** A risk (rules or an APK of high risk): never moved on its own. */
     RISK,
 
-    /** In the stalkerware list, whatever other risks it has: never moved on its own, and its alert does not say it. */
+    /** In the stalkerware list, whatever other risks it has: never moved on its own. Its alert is as any [RISK]'s. */
     STALKERWARE_LIST,
     ;
 

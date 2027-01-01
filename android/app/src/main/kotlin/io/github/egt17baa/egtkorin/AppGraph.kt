@@ -63,8 +63,6 @@ import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
 import io.github.egt17baa.egtkorin.files.FileIdentities
-import io.github.egt17baa.egtkorin.files.FileMoveAction
-import io.github.egt17baa.egtkorin.files.FileMoveRequest
 import io.github.egt17baa.egtkorin.files.FileOffers
 import io.github.egt17baa.egtkorin.files.FileRows
 import io.github.egt17baa.egtkorin.files.FileScanEngine
@@ -306,6 +304,12 @@ class AppGraph(
      */
     val fileAlerts: FileAlerts by lazy { FileAlerts(appContext) }
 
+    private val fileAlertLedger: FileAlertLedger by lazy {
+        FileAlertLedger(db.fileScans(), db.quarantine(), db.restoredFiles(), fileAlerts) {
+            settings.settings.first().filesEnabled
+        }
+    }
+
     /**
      * The process's only alert sweep (Plan 5b §5.2): over the app alerts' stored marks, swept only while the app
      * antivirus is on, and the files' and the quarantine's ([FileAlertLedger]), only while the file module is on
@@ -320,9 +324,7 @@ class AppGraph(
                     GatedLedger(AppAlertLedger(db.appScans(), db.trustedApps(), appAlerts)) {
                         settings.settings.first().appScanEnabled
                     },
-                    FileAlertLedger(db.fileScans(), db.quarantine(), db.restoredFiles(), fileAlerts) {
-                        settings.settings.first().filesEnabled
-                    },
+                    fileAlertLedger,
                 ),
             port = AppAlerts.managerPort(appContext),
             canPost = ::alertsCanPost,
@@ -856,36 +858,6 @@ class AppGraph(
     val fileScreenRequests = FileScreenRequests()
 
     /**
-     * «Mover a cuarentena» from a risk alert ([FileActionReceiver]): [FileMoveAction] over [fileQueue] in the
-     * background. [done] runs when the move ends, or after [RECEIVER_WAIT_MS] (the broadcast may not wait longer; the
-     * move goes on). Contained: a failure is logged.
-     */
-    @Suppress("TooGenericExceptionCaught") // Contained: a notification action must never fail the process.
-    fun moveFromAlert(
-        request: FileMoveRequest,
-        done: () -> Unit,
-    ) {
-        val finished = AtomicBoolean(false)
-        val finish = { if (finished.compareAndSet(false, true)) done() }
-        val job =
-            background.launch {
-                try {
-                    FileMoveAction(db.fileScans(), fileQueue::moveByUser).handle(request)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    safeLog("file alert: move from the alert failed", e)
-                } finally {
-                    finish()
-                }
-            }
-        background.launch {
-            delay(RECEIVER_WAIT_MS)
-            if (job.isActive) finish()
-        }
-    }
-
-    /**
      * EgtKorin's own folders, never scanned: its private data (not in shared storage, listed all the same) and its
      * folders under `Android/data`, `Android/media` and `Android/obb` on every volume. Read off the main thread only.
      */
@@ -1019,8 +991,13 @@ class AppGraph(
      */
     fun sweepAlerts(reason: SweepReason) {
         background.launch {
-            // Also with the app antivirus off, whose ledger is then not swept.
-            if (reason == SweepReason.APP_START) alertSweeper.exclusive { appAlerts.replaceOld() }
+            // Also with their modules off, whose ledgers are then not swept.
+            if (reason == SweepReason.APP_START) {
+                alertSweeper.exclusive {
+                    appAlerts.replaceOld()
+                    fileAlertLedger.replaceOld()
+                }
+            }
             sweepContained(reason)
         }
     }
@@ -1123,7 +1100,6 @@ class AppGraph(
         const val QUARANTINE_NOTICES = "quarantine-notices"
 
         /** How long a notification action's broadcast waits for its move (`goAsync` allows about 10 s). */
-        const val RECEIVER_WAIT_MS = 8_000L
         const val TRACKERS_ASSET = "trackers.json"
         const val NOTICE_ASSET = "NOTICE"
     }

@@ -727,7 +727,7 @@ class FileScanQueue(
     private fun offersWaiting(): Boolean = synchronized(pendingLock) { !pending.isEmpty() }
 
     /**
-     * A move the user asked for on a file's sheet or a risk alert [S21]: «Mover a cuarentena» of a risk, or
+     * A move the user asked for on a file's sheet [S21]: «Mover a cuarentena» of a risk, or
      * «Reintentar» of a known match whose move failed (final review I1; reason `KNOWN_MALWARE`; never a pending move,
      * which is the queue's, nor a path and hash the user restored). The file is opened and hashed again, and moved only
      * if its row is still that risk or that failed match with [sha256] and the file still has that hash (else null,

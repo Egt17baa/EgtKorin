@@ -130,7 +130,7 @@ class RealtimeMatrixTest {
                                 .under(top.path)
                                 .map { it.path }
                     paths.chunked(DELETE_CHUNK).forEach { graph.db.fileScans().delete(it) }
-                    paths.take(DELETE_CHUNK).forEach { graph.fileAlerts.cancel(FileAlerts.pathTag(it)) }
+                    paths.take(DELETE_CHUNK).forEach { graph.fileAlerts.cancelFile(it) }
                     heldUnder(top).forEach {
                         graph.quarantine.delete(it.id)
                         graph.fileAlerts.cancel(FileAlerts.quarantineTag(it.id))

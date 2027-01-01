@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.apps.AlertPort
 import io.github.egt17baa.egtkorin.apps.AppAlertTags
@@ -15,8 +16,14 @@ import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.apps.stopRecounts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
+import io.github.egt17baa.egtkorin.files.FileAlertTags
+import io.github.egt17baa.egtkorin.files.FileAlerts
+import io.github.egt17baa.egtkorin.files.FileScreenRequest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -198,6 +205,64 @@ class MainActivityAlertTest {
         eventually("replaced") { alerts().size == 1 && AppAlertTags.isTag(alerts().single().tag) }
         assertEquals("com.a", AppAlertTags(context).packageOf(alerts().single().tag))
     }
+
+    /** The tag of a file's alert is all that its tap carries: the app knows whose it is. */
+    @Test
+    fun the_tap_of_a_file_alert_opens_its_sheet() {
+        startIsOver()
+        val path = "/storage/emulated/0/Download/r.pdf"
+        runBlocking { graph.db.fileScans().upsert(riskyFile(path)) }
+        graph.fileAlerts.createChannel()
+        graph.fileAlerts.publish(riskyFile(path), null)
+        val alert = real.active().single { it.id == FileAlerts.ID }
+        val tap = shadowOf(alert.notification.contentIntent).savedIntent
+
+        Robolectric.buildActivity(MainActivity::class.java, tap).create()
+
+        val asked = graph.fileScreenRequests.pending
+        eventually("the file's sheet") {
+            shadowOf(Looper.getMainLooper()).idle()
+            asked.value == FileScreenRequest.FileDetails(path)
+        }
+    }
+
+    @Test
+    fun file_alerts_of_an_earlier_version_are_replaced_at_start_with_the_file_module_off() {
+        startIsOver()
+        val path = "/storage/emulated/0/Download/r.pdf"
+        runBlocking {
+            graph.settings.update { it.copy(filesEnabled = false) }
+            graph.db.fileScans().upsert(riskyFile(path).copy(alertedKind = "RISK"))
+        }
+        graph.fileAlerts.createChannel()
+        val old = Notification.Builder(context, FileAlerts.CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert)
+        manager.notify(FileAlertTags.oldTag(path), FileAlerts.ID, old.build())
+
+        AppGraph(context).sweepAlerts(SweepReason.APP_START)
+
+        eventually("replaced") {
+            val tags = real.active().filter { it.id == FileAlerts.ID }.map { it.tag }
+            tags.isNotEmpty() && tags == listOf(FileAlertTags(context).get(path))
+        }
+    }
+
+    private fun riskyFile(path: String) =
+        FileScanResultEntity(
+            path = path,
+            size = 10,
+            mtimeMs = 20,
+            sha256 = "a".repeat(64),
+            verdict = FileVerdict.RISK,
+            status = FileStatus.COMPLETE,
+            findings = emptyList(),
+            issues = emptyList(),
+            entries = 0,
+            analyzerVersion = 7,
+            hashesListAtUnix = 1,
+            scannedAtMs = 1,
+            moveFailure = null,
+            alertedKind = null,
+        )
 
     private companion object {
         const val WAIT_NS = 10_000_000_000L

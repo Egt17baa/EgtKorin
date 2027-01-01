@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPort
+import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.apps.AppAlerts
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.Published
@@ -28,7 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -36,21 +36,21 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The file alerts (spec Plan 5b §5.7, Task 17): channel «Avisos de archivos» ([CHANNEL], high importance), one
- * notification per file row (tag [pathTag]) or quarantine row (tag [quarantineTag]), id [ID]. It is the queue's
- * [FileAlertSink]: [publish] posts what [FileAlertKind.of] says the row merits, or cancels it; the caller decides when
- * (from the stored mark) and writes the mark from what it returns.
+ * notification per file row (a random tag kept in [FileAlertTags]) or quarantine row (tag [quarantineTag]), id [ID].
+ * It is the queue's [FileAlertSink]: [publish] posts what [FileAlertKind.of] says the row merits, or cancels it; the
+ * caller decides when (from the stored mark) and writes the mark from what it returns.
  *
  * - [FileAlertKind.MOVED] (a quarantine row): never grouped, with sound; «Restaurar», «Borrar», «Ver detalles», which
  *   only open the app [N15].
  * - [FileAlertKind.NOT_MOVED]: never grouped, with sound; it says why (`files_not_moved_*`, or
  *   `files_move_failed_other` for a cause EgtKorin does not know); «Ver detalles».
- * - [FileAlertKind.RISK]: group [GROUP_RISK]; inside one [batch] only the first sounds; from two a silent count-only
- *   summary ([SUMMARY_ID]); «Mover a cuarentena» (to [FileActionReceiver]) and «Ver detalles».
- * - [FileAlertKind.STALKERWARE_LIST]: as a risk, but it only says to open EgtKorin, with «Ver detalles» alone: whoever
- *   looks at the phone, or reads its notifications, learns neither the file nor what was found.
- * - The name is someone else's text: [DisplayText.clean], 40 characters, with its folder (its last segment, cleaned) as
- *   the sub text; never the whole path. Lock screen (CRY-009): private, public version «EgtKorin» and
- *   `files_alert_public`. Every action asks to unlock the phone.
+ * - Every risk ([FileAlertKind.isRisk]): group [GROUP_RISK]; inside one [batch] only the first sounds; from two a
+ *   silent count-only summary ([SUMMARY_ID]). **All of them are the same, whatever the file and whatever was found**:
+ *   they say to open EgtKorin, with «Ver detalles» alone ([neutral]).
+ * - The intents of a file row's alert, known match or risk, carry its tag and its post, never the file.
+ * - The name in the alert of a known match is someone else's text: [DisplayText.clean], 40 characters,
+ *   with its folder (its last segment, cleaned) as the sub text; never the whole path. Lock screen (CRY-009): private,
+ *   public version «EgtKorin» and `files_alert_public`. Every action asks to unlock the phone.
  * - Notifications not allowed, or this channel off ([canPost]): nothing is posted, [Published.NOT_PERMITTED]. Every
  *   call is contained: a failure is logged ([Published.NOTHING]) and the queue goes on.
  * - [Published.POSTED] only once the alert is among the active notifications ([postOrConfirm]); one the system did not
@@ -73,6 +73,12 @@ class FileAlerts internal constructor(
     )
 
     private val ctx = context.applicationContext
+
+    /** Which notification is which file's; on disk too, until the alert is taken down. */
+    private val tags = FileAlertTags(context)
+
+    /** No alert of an earlier version is up ([isOldUp]): nothing posts one any more. */
+    private val noneOld = AtomicBoolean(false)
 
     /** «A risk alert already sounded in this pass», carried by the pass's coroutine (see `AppAlerts.batch`). */
     private val passSounded = ThreadLocal<AtomicBoolean?>()
@@ -160,7 +166,7 @@ class FileAlerts internal constructor(
             done =
                 when {
                     quarantined != null -> {
-                        if (row != null) cancelNow(pathTag(row.path))
+                        if (row != null) cancelRow(row.path)
                         publishHeld(quarantined)
                     }
 
@@ -191,20 +197,72 @@ class FileAlerts internal constructor(
         }
     }
 
-    /** Cancels the alert of [tag] ([pathTag] or [quarantineTag]), and the summary below two risk alerts. */
+    /** Cancels the alert of [tag] ([quarantineTag]), and the summary below two risk alerts. */
     fun cancel(tag: String) {
         contained("cancel") { cancelNow(tag) }
     }
+
+    /** As [cancel], the alert of the file at [path]; its tag is not used again. */
+    fun cancelFile(path: String) {
+        contained("cancel") { cancelRow(path) }
+    }
+
+    /** The file whose alert has [tag]; null when none has. */
+    internal fun pathOf(tag: String): String? = tags.pathOf(tag)
+
+    /** The files with a tag of their own: those whose alert was posted and not cancelled. */
+    internal fun taggedFiles(): Set<String> = tags.paths()
+
+    /** Whether the alert of the file at [path] is up. */
+    internal fun isFileUp(path: String): Boolean {
+        val tag = tags.get(path)
+        return tag != null && port.active().any { it.id == ID && it.tag == tag }
+    }
+
+    /** The tags of the alerts that an earlier version left up. */
+    internal fun oldTagsUp(): List<String> {
+        if (noneOld.get()) return emptyList()
+        val old = port.active().filter { it.isOld() }.map { it.tag }
+        if (old.isEmpty()) noneOld.set(true)
+        return old
+    }
+
+    /**
+     * Puts in place of the alert an earlier version left for [row] one of [kind] as they are now, in silence: POSTED
+     * once the system lists it. The earlier one goes, whatever becomes of the new one.
+     */
+    internal fun replaceOld(
+        row: FileScanResultEntity,
+        kind: FileAlertKind,
+    ): Published {
+        var done = Published.NOTHING
+        contained("replacement") {
+            done = if (canPost()) postFile(row, kind, quiet = true) else Published.NOT_PERMITTED
+        }
+        cancel(FileAlertTags.oldTag(row.path))
+        return done
+    }
+
+    /** The alerts up whose file is not known any more (the record of their tag was lost). */
+    internal fun strays(): List<String> =
+        port
+            .active()
+            .filter { it.id == ID && it.tag?.let(AppAlertTags::isTag) == true && tags.pathOf(it.tag) == null }
+            .sortedByDescending { it.postTime }
+            .map { it.tag }
+
+    private fun StatusBarNotification.isOld(): Boolean = id == ID && tag?.let(FileAlertTags::isOldTag) == true
+
+    private fun isOldUp(tag: String): Boolean = tag in oldTagsUp()
 
     private fun publishRow(
         row: FileScanResultEntity,
         quiet: Boolean,
     ): Published {
         val kind = FileAlertKind.of(row)
-        val tag = pathTag(row.path)
         return when {
             kind == null -> {
-                cancelNow(tag)
+                cancelRow(row.path)
                 Published.RETIRED
             }
 
@@ -213,10 +271,41 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postOrConfirm(tag, kind, versionOf(row)) { silent -> postRow(row, kind, tag, quiet, silent) }
+                postFile(row, kind, quiet)
             }
         }
     }
+
+    /**
+     * Posts [row]'s alert, or confirms it. One that an earlier version left for it is replaced in silence, and stands
+     * for it when the user already saw it and took it away.
+     */
+    private fun postFile(
+        row: FileScanResultEntity,
+        kind: FileAlertKind,
+        quiet: Boolean,
+    ): Published {
+        val old = FileAlertTags.oldTag(row.path)
+        val version = versionOf(row)
+        val oldUp = isOldUp(old)
+        val seen = forget(old)?.let { it.settled && it.standsFor(kind, version) } == true
+        if (seen && !oldUp) return Published.POSTED
+        val tag = tags.getOrCreate(row.path)
+        val post = { silent: Boolean -> postRow(row, kind, tag, quiet, silent) }
+        val done = postOrConfirm(tag, kind, version, hushed = oldUp, post)
+        if (oldUp) {
+            folded.remove(old)
+            riskOrder.remove(old)
+            port.cancel(old, ID)
+            contained("summary") { updateSummary(setOf(old, tag), risks = if (kind.isRisk) 1 else 0) }
+        }
+        return done
+    }
+
+    private fun Waiting.standsFor(
+        kind: FileAlertKind,
+        version: String,
+    ): Boolean = token.startsWith(kind.token + TOKEN_SEPARATOR) && this.version == version
 
     private fun publishHeld(q: QuarantineEntity): Published {
         val tag = quarantineTag(q.id)
@@ -249,18 +338,18 @@ class FileAlerts internal constructor(
      * post per alert per publish, and the sweeps that publish again run only at their own times.
      *
      * Review I-3: a pending alert stands only for the content it was posted for ([version]: the hash and the file's
-     * identity): new content at the same path is posted, whatever happened to the old alert.
+     * identity): new content at the same path is posted, whatever happened to the old alert. [hushed]: in silence.
      */
     private fun postOrConfirm(
         tag: String,
         kind: FileAlertKind,
         version: String,
+        hushed: Boolean = false,
         post: (silent: Boolean) -> String,
     ): Published {
-        val waiting =
-            forget(tag)?.takeIf { it.token.startsWith(kind.token + TOKEN_SEPARATOR) && it.version == version }
+        val waiting = forget(tag)?.takeIf { it.standsFor(kind, version) }
         val shown = waiting != null && (waiting.settled || isLive(tag, waiting.token))
-        val quiet = waiting?.quiet == true
+        val quiet = hushed || waiting?.quiet == true
         val live =
             shown ||
                 post(quiet).let { token ->
@@ -384,25 +473,11 @@ class FileAlerts internal constructor(
         }
     }
 
-    /** A file of the stalkerware list: nothing outside the app says which one, where, or what was found. */
+    /** Any risk: nothing outside the app says which file, where, or what was found. */
     private fun neutral(builder: Notification.Builder) {
         builder
             .setContentTitle(ctx.getString(R.string.files_alert_public))
             .body(ctx.getString(R.string.apps_alert_open))
-    }
-
-    private fun risk(
-        builder: Notification.Builder,
-        row: FileScanResultEntity,
-        name: String,
-        token: String,
-    ) {
-        builder
-            .setContentTitle(ctx.getString(R.string.files_alert_risk_title, name))
-            .body(ctx.getString(R.string.files_alert_risk_text))
-        row.sha256?.let { sha ->
-            builder.addAction(action(R.string.files_alert_quarantine, FileIntents.move(ctx, row.path, sha, token)))
-        }
     }
 
     /** Posts [row]'s alert of [kind], [silent] when it is posted again after a restart (M-7); returns its token. */
@@ -414,22 +489,20 @@ class FileAlerts internal constructor(
         silent: Boolean,
     ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
-        val file = File(row.path)
-        val name = shownName(file.name)
         val token = newToken(kind)
-        val details = FileIntents.details(ctx, row.path, token)
+        val details = FileIntents.details(ctx, tag, token)
         val builder = base(details).setAutoCancel(true)
-        val listed = kind == FileAlertKind.STALKERWARE_LIST
-        if (!listed) folderOf(file.parent)?.let(builder::setSubText)
         if (kind.isRisk) {
             groupRisk(builder, muted = quiet || silent)
-            if (listed) neutral(builder) else risk(builder, row, name, token)
+            neutral(builder)
         } else {
             // NOT_MOVED: a known match whose move failed, with its reason; never grouped, never muted but when posted
             // again after a restart (M-7).
+            val file = File(row.path)
             if (silent) builder.silentAlone()
+            folderOf(file.parent)?.let(builder::setSubText)
             builder
-                .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, name))
+                .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, shownName(file.name)))
                 .body(ctx.getString(moveFailureText(row.moveFailure ?: MoveFailure.OTHER)))
         }
         builder.addAction(action(R.string.files_alert_details, details))
@@ -442,7 +515,7 @@ class FileAlerts internal constructor(
         posted(tag, kind.isRisk)
         port.notify(tag, ID, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
-        contained("summary") { updateSummary(tag, nowRisk = kind.isRisk) }
+        contained("summary") { updateSummary(setOf(tag), risks = if (kind.isRisk) 1 else 0) }
         return token
     }
 
@@ -469,8 +542,18 @@ class FileAlerts internal constructor(
         contained("room") { makeRoom(tag) }
         posted(tag, risk = false)
         port.notify(tag, ID, builder.build())
-        contained("summary") { updateSummary(tag, nowRisk = false) }
+        contained("summary") { updateSummary(setOf(tag)) }
         return token
+    }
+
+    /** [cancelNow] of the alert of the file at [path], and of the one that an earlier version left for it. */
+    private fun cancelRow(path: String) {
+        val old = FileAlertTags.oldTag(path)
+        forget(old)
+        if (isOldUp(old)) cancelNow(old)
+        val tag = tags.get(path) ?: return
+        cancelNow(tag)
+        tags.remove(path)
     }
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
@@ -479,19 +562,19 @@ class FileAlerts internal constructor(
         folded.remove(tag)
         riskOrder.remove(tag)
         port.cancel(tag, ID)
-        contained("summary") { updateSummary(tag, nowRisk = false) }
+        contained("summary") { updateSummary(setOf(tag)) }
     }
 
     /**
-     * Posts or updates the count-only summary from two active risk alerts, and cancels it below two. [changed] was
-     * just posted or cancelled: it is counted from [nowRisk], not from the list, which may not show it yet.
+     * Posts or updates the count-only summary from two active risk alerts, and cancels it below two. The [changed]
+     * were just posted or cancelled: [risks] of them are risks now, whatever the list says, which may not show it yet.
      */
     private fun updateSummary(
-        changed: String,
-        nowRisk: Boolean,
+        changed: Set<String>,
+        risks: Int = 0,
     ) {
-        val others = port.active().count { it.id == ID && it.tag != changed && it.isRisk() }
-        val count = others + folded.count { it != changed } + if (nowRisk) 1 else 0
+        val others = port.active().count { it.id == ID && it.tag !in changed && it.isRisk() }
+        val count = others + folded.count { it !in changed } + risks
         if (count >= 2) port.notify(null, SUMMARY_ID, summary(count)) else port.cancel(null, SUMMARY_ID)
     }
 
@@ -645,27 +728,21 @@ class FileAlerts internal constructor(
         /** When a pending alert is looked for again, off the queue's path: about 0.3 s, 1 s and 3 s after `notify`. */
         private val CONFIRM_STEPS_MS = longArrayOf(300, 700, 2_000)
 
-        private const val PATH_PREFIX = "f:"
         private const val QUARANTINE_PREFIX = "q:"
-        private const val TAG_BYTES = 8
         private const val MAX_NAME = 40
 
         /** What a name that is only hidden characters shows (never the path). */
         private const val NO_NAME = "?"
 
-        /** The alert of a file row: `f:` and 16 hex digits of the SHA-256 of its path (no path in the tag). */
-        fun pathTag(path: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(path.toByteArray(Charsets.UTF_8))
-            return PATH_PREFIX + digest.take(TAG_BYTES).joinToString("") { "%02x".format(it) }
-        }
-
         /** The alert of a quarantine row: `q:` and its id. */
         fun quarantineTag(id: String): String = QUARANTINE_PREFIX + id
 
-        /** Whether [tag] is one of these alerts' tags. */
-        internal fun isTag(tag: String?): Boolean {
-            val t = tag ?: return false
-            return t.startsWith(PATH_PREFIX) || t.startsWith(QUARANTINE_PREFIX)
+        internal fun isQuarantineTag(tag: String): Boolean = tag.startsWith(QUARANTINE_PREFIX)
+
+        /** Whether [tag] is one of these alerts' tags, those of an earlier version included. */
+        internal fun isTag(tag: String): Boolean {
+            val ofFile = AppAlertTags.isTag(tag) || FileAlertTags.isOldTag(tag)
+            return ofFile || isQuarantineTag(tag)
         }
 
         /** A file's name as an alert shows it: one clean line of at most 40 characters. */

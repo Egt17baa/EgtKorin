@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.apps.AppAlertTags
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -20,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -48,10 +48,12 @@ class FileIntentsTest {
     private val qdao = FakeQuarantineDao(cutter)
     private val results = FakeFileScanDao(cutter)
     private val requests = FileScreenRequests()
+    private val tags = mutableMapOf<String, String>()
     private val handler =
         FileRequestHandler(
             quarantineRow = qdao::get,
             fileRow = results::get,
+            pathOf = { tags[it] },
             requests = requests,
             io = Dispatchers.Unconfined,
         )
@@ -100,24 +102,24 @@ class FileIntentsTest {
     private fun handle(intent: Intent?) = runBlocking { FileIntents.requestOf(intent)?.let { handler.handle(it) } }
 
     @Test
-    fun move_action_is_explicit_immutable_and_requires_unlock() {
+    fun details_are_explicit_immutable_and_require_unlock() {
         val alerts = FileAlerts(context)
         alerts.createChannel()
         val path = "$DOWNLOAD/r.pdf"
         alerts.publish(risk(path), null)
+        val tag = FileAlertTags(context).get(path)!!
         val manager = context.getSystemService(NotificationManager::class.java)
-        val n = shadowOf(manager).getNotification(FileAlerts.pathTag(path), FileAlerts.ID)!!
+        val n = shadowOf(manager).getNotification(tag, FileAlerts.ID)!!
 
-        val move = n.actions.first { it.title.toString() == "Move to quarantine" }
-        val pending = move.actionIntent
+        val pending = n.actions.single().actionIntent
         val intent = saved(pending)
-        assertTrue(shadowOf(pending).isBroadcast)
+        assertTrue(shadowOf(pending).isActivity)
         assertTrue(pending.isImmutable)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, shadowOf(pending).flags)
-        assertEquals(ComponentName(context, FileActionReceiver::class.java), intent.component)
-        assertEquals(FileIntents.ACTION_MOVE, intent.action)
-        assertEquals("egtkorin-file:${FileAlerts.pathTag(path)}", intent.dataString)
-        assertEquals(FileMoveRequest(path, SHA), FileIntents.moveRequestOf(intent))
+        assertEquals(ComponentName(context, MainActivity::class.java), intent.component)
+        assertEquals(FileIntents.ACTION_FILE_DETAILS, intent.action)
+        assertEquals("egtkorin-file:$tag", intent.dataString)
+        assertEquals("only the post it came from", setOf(FileIntents.EXTRA_POST), intent.extras?.keySet())
         n.actions.forEach { assertTrue(it.title.toString(), it.isAuthenticationRequired) }
         // The receiver is not exported: only this app's pending intents reach it.
         val info = context.packageManager.getReceiverInfo(ComponentName(context, FileActionReceiver::class.java), 0)
@@ -132,8 +134,6 @@ class FileIntentsTest {
             assertTrue(p.isImmutable)
             assertEquals(ComponentName(context, MainActivity::class.java), intent.component)
             assertEquals(ID, intent.getStringExtra(FileIntents.EXTRA_ID))
-            // The receiver never takes them.
-            assertNull(FileIntents.moveRequestOf(Intent(intent).setComponent(null)))
         }
         val restore = FileIntents.requestOf(saved(FileIntents.restore(context, ID)))
         val delete = FileIntents.requestOf(saved(FileIntents.delete(context, ID)))
@@ -178,23 +178,43 @@ class FileIntentsTest {
             handle(intent)
             assertEquals(intent.toString(), FileScreenRequest.QuarantineList, requests.pending.value)
         }
-        // A file's details: only for a path with a stored row; otherwise the list, and nothing about the path.
-        requests.clear()
-        handle(saved(FileIntents.details(context, "$DOWNLOAD/none.pdf")))
-        assertEquals(FileScreenRequest.FilesList, requests.pending.value)
-        runBlocking { results.upsert(risk("$DOWNLOAD/r.pdf")) }
-        handle(saved(FileIntents.details(context, "$DOWNLOAD/r.pdf")))
-        assertEquals(FileScreenRequest.FileDetails("$DOWNLOAD/r.pdf"), requests.pending.value)
         // Not an alert intent at all: no request.
         assertNull(FileIntents.requestOf(Intent(Intent.ACTION_MAIN)))
         assertNull(FileIntents.requestOf(null))
     }
 
+    /** A file's details: only for an alert's tag whose file has a stored row; otherwise the list, and nothing else. */
+    @Test
+    fun details_without_a_known_tag_or_a_row_open_the_list() {
+        runBlocking { results.upsert(risk("$DOWNLOAD/r.pdf")) }
+        tags[TAG] = "$DOWNLOAD/r.pdf"
+        tags[OTHER_TAG] = "$DOWNLOAD/none.pdf"
+        handle(saved(FileIntents.details(context, TAG)))
+        assertEquals(FileScreenRequest.FileDetails("$DOWNLOAD/r.pdf"), requests.pending.value)
+
+        val good = saved(FileIntents.details(context, TAG))
+        val others =
+            listOf(
+                saved(FileIntents.details(context, OTHER_TAG)),
+                saved(FileIntents.details(context, AppAlertTags.newId())),
+                // An alert of an earlier version, and what no alert ever sent.
+                Intent(good).setData(Uri.parse("egtkorin-file:${FileAlertTags.oldTag("$DOWNLOAD/r.pdf")}")),
+                Intent(good).setData(Uri.parse("egtkorin-file:q:$ID")),
+                Intent(good).setData(Uri.parse("egtkorin-alert:$TAG")),
+                Intent(good).setData(null),
+            )
+        for (intent in others) {
+            requests.clear()
+            handle(intent)
+            assertEquals(intent.toString(), FileScreenRequest.FilesList, requests.pending.value)
+        }
+    }
+
     @Test
     fun pending_intents_distinct_per_file() {
-        val paths = listOf("$DOWNLOAD/a.pdf", "$DOWNLOAD/b.pdf", "$DOWNLOAD/ñ é/a.pdf")
+        val alerts = listOf(TAG, OTHER_TAG)
         val intents =
-            paths.flatMap { listOf(FileIntents.details(context, it), FileIntents.move(context, it, SHA)) } +
+            alerts.flatMap { listOf(FileIntents.details(context, it), FileIntents.seen(context, it, "RISK:$ID")) } +
                 listOf(ID, ID_UNKNOWN).flatMap {
                     listOf(
                         FileIntents.restore(context, it),
@@ -208,15 +228,7 @@ class FileIntentsTest {
                 if (i != j) assertFalse("$i and $j share a record", saved[i].filterEquals(saved[j]))
             }
         }
-        val tags = paths.map(FileAlerts::pathTag)
-        assertEquals(tags.distinct(), tags)
-        tags.forEach { assertTrue(it, Regex("f:[0-9a-f]{16}").matches(it)) }
         assertEquals("q:$ID", FileAlerts.quarantineTag(ID))
-        // The path travels whole (Base64 URL without padding) and comes back as it was.
-        for (p in paths) {
-            assertEquals(FileAlertRequest.Details(p), FileIntents.requestOf(saved(FileIntents.details(context, p))))
-            assertNotEquals(p, saved(FileIntents.details(context, p)).getStringExtra(FileIntents.EXTRA_PATH))
-        }
     }
 
     private companion object {
@@ -224,6 +236,8 @@ class FileIntentsTest {
         const val ID = "0b6a1c7e-1111-4c1a-9e7a-000000000001"
         const val ID_UNKNOWN = "0b6a1c7e-1111-4c1a-9e7a-0000000000ff"
         const val ID_MOVING = "0b6a1c7e-1111-4c1a-9e7a-000000000002"
+        const val TAG = "00112233445566778899aabbccddeeff"
+        const val OTHER_TAG = "ffeeddccbbaa99887766554433221100"
         val SHA = "a".repeat(64)
     }
 }

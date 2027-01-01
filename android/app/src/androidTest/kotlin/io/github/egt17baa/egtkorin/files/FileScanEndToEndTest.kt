@@ -150,7 +150,7 @@ class FileScanEndToEndTest {
                 graph.db.fileScans().delete(paths)
                 paths.forEach { path ->
                     graph.db.restoredFiles().delete(path)
-                    graph.fileAlerts.cancel(FileAlerts.pathTag(path))
+                    graph.fileAlerts.cancelFile(path)
                 }
                 if (moduleTurnedOn) graph.settings.update { it.copy(filesEnabled = false) }
             }
@@ -275,7 +275,7 @@ class FileScanEndToEndTest {
         )
     }
 
-    /** A `.docx` with `word/vbaProject.bin`: RISK, alerted in the risk group with «Mover a cuarentena», never moved. */
+    /** A `.docx` with `word/vbaProject.bin`: RISK, alerted in the risk group with «Ver detalles» alone, never moved. */
     @Test
     fun docx_with_macro_alerts_risk_and_is_not_moved() {
         requireAccessAndNotifications()
@@ -287,13 +287,13 @@ class FileScanEndToEndTest {
         assertTrue("office_macro: ${row.findings}", row.findings.any { it.code == "office_macro" })
         assertTrue("never moved", file.exists())
         assertTrue("no quarantine row", heldOf(file.name) == null)
-        val alert = awaitAlert(FileAlerts.pathTag(file.path))
+        val alert = awaitAlert(file)
         assertEquals(FileAlerts.GROUP_RISK, alert.notification.group)
         val actions =
             alert.notification.actions
                 .orEmpty()
                 .map { it.title.toString() }
-        assertTrue("«Mover a cuarentena»: $actions", context.getString(R.string.files_alert_quarantine) in actions)
+        assertEquals("the alert's actions", listOf(context.getString(R.string.files_alert_details)), actions)
         passed("docx_with_macro_alerts_risk_and_is_not_moved", "${row.status} RISK ${row.findings}, actions $actions")
     }
 
@@ -650,7 +650,7 @@ class FileScanEndToEndTest {
         assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_ALERT_A` only", phase() == PHASE_ALERT_A)
         requireAccessAndNotifications()
         val file = writeDownload(KILL_ALERT_NAME, docxWithMacro())
-        graph.fileAlerts.cancel(FileAlerts.pathTag(file.path))
+        graph.fileAlerts.cancelFile(file.path)
         runBlocking { graph.db.fileScans().delete(listOf(file.path)) }
         // The start-up sweep of phase b sweeps the file module only while it is on (the real setting).
         runBlocking { graph.settings.update { it.copy(filesEnabled = true) } }
@@ -671,7 +671,7 @@ class FileScanEndToEndTest {
         val stored = checkNotNull(fileRow(file)) { "phase a stored no row" }
         assertEquals("phase a stored the verdict", FileVerdict.RISK, stored.verdict)
         passed("kill_between_file_write_and_alert_phase_a", "RISK stored at ${stored.scannedAtMs}, no alert before")
-        val alert = awaitAlert(FileAlerts.pathTag(file.path))
+        val alert = awaitAlert(file)
         val mark = awaitMark(file, alert)
         passed(
             "kill_between_file_write_and_alert_phase_b",
@@ -821,6 +821,15 @@ class FileScanEndToEndTest {
     private fun awaitAlert(tag: String): StatusBarNotification {
         E2e.waitUntil("the alert $tag", STEP_TIMEOUT_MS, diagnose = ::diagnostics) { alertOf(tag) != null }
         return checkNotNull(alertOf(tag))
+    }
+
+    /** The alert of [file]'s row: only the app's own record says which one it is. */
+    private fun awaitAlert(file: File): StatusBarNotification {
+        val tags = FileAlertTags(context)
+        E2e.waitUntil("the alert of ${file.name}", STEP_TIMEOUT_MS, diagnose = ::diagnostics) {
+            tags.get(file.path)?.let(::alertOf) != null
+        }
+        return checkNotNull(tags.get(file.path)?.let(::alertOf))
     }
 
     /**

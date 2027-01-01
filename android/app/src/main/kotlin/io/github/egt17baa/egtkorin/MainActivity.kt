@@ -222,6 +222,7 @@ class MainActivity :
         FileRequestHandler(
             quarantineRow = { graph.db.quarantine().get(it) },
             fileRow = { graph.db.fileScans().get(it) },
+            pathOf = graph.fileAlerts::pathOf,
             requests = graph.fileScreenRequests,
         )
     }

@@ -205,8 +205,8 @@
             android:name=".apps.AppAlertSeenReceiver"
             android:exported="false" />
 
-        <!-- «Mover a cuarentena» on a file risk alert (Plan 5b §5.7, Task 17): this app's own immutable pending intents
-             only; it hands the stored risk to the file queue, which checks it again [S21]. -->
+        <!-- A file alert was swiped away (Plan 5b §5.7, Task 17): this app's own immutable pending intents only; it
+             only reports that alert as seen. -->
         <receiver
             android:name=".files.FileActionReceiver"
             android:exported="false" />

@@ -1132,7 +1132,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     pantalla Compose (ciclo 5 de la CI: `MainActivity` reanudada y la espera agotada en 34, 37.0 y 37.2, causa
     inferida de eso; si vuelve a fallar, el diagnóstico imprime los textos de la ventana);
   - `docx_with_macro_alerts_risk_and_is_not_moved`: un `.docx` hecho con `java.util.zip` con `word/vbaProject.bin` →
-    `RISK` con `office_macro`, aviso en el grupo de riesgo con «Mover a cuarentena», nunca movido;
+    `RISK` con `office_macro`, aviso en el grupo de riesgo solo con «Ver detalles», nunca movido;
   - `analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive`: con el módulo y la vigilancia reales encendidos,
     un archivo `EGTKORIN-TEST-HOOK:crash` por la cola de la app (fallo declarado, `signal` de `analyzer`) → fila
     `FAILED`, `UNSCANNED`, `analyzer_died` **con su hash**; el proceso, el modo y el dueño de la vigilancia (y
@@ -1221,8 +1221,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     veinte comparaciones; ninguno rechazado, ninguna perdida y ninguno abierto al final. No prueba que la segunda lista
     ceda el suyo cuando hace falta un quinto, ni cómo une las piezas la app: eso lo miran las pruebas sin móvil.
   - `listed_file_stays_in_its_place_with_a_neutral_alert`, `app_listed_by_its_certificate_gives_one_neutral_alert` y
-    `app_listed_by_its_file_gives_one_neutral_alert`: un solo aviso, que no dice cuál es ni qué se encontró; el archivo
-    no se mueve.
+    `app_listed_by_its_file_gives_one_neutral_alert`: un solo aviso, que no dice cuál es ni qué se encontró,
+    tampoco en lo que llevan sus intents; el archivo no se mueve.
   - `autofill_step_opens_the_settings_which_stay_and_says_what_changed`: el paso abre la lista de servicios de los
     Ajustes, que sigue delante a los cinco segundos; al volver, «Sigue activo» sin cambio y «Hecho» con otro servicio.
   - `screens_of_one_listener_and_of_the_keyboards_are_androids_and_stay`: qué pantalla abre cada uno. Las líneas
@@ -2540,8 +2540,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   - Si el comparador no contesta, o contesta con otra lista, no cambia nada y lo intenta la pasada siguiente. Una
     coincidencia de los mismos bytes se conserva con su fecha hasta una comparación entera con una lista no anterior;
     esta quita solo ese hallazgo (`FileScanRules.carried`, `withdraw`).
-  - Aviso (`FileAlertKind.STALKERWARE_LIST`): en el sitio y el grupo de un aviso de riesgo, uno por archivo, y solo dice
-    que se abra EgtKorin, con «Ver detalles»; ni el nombre, ni la carpeta, ni la clase. Si la lista retira la coincidencia
+  - Aviso (`FileAlertKind.STALKERWARE_LIST`): el mismo que el de cualquier otro riesgo de un archivo (ver «Avisos de
+    archivos»), uno por archivo. Si la lista retira la coincidencia
     y quedan otros riesgos, no avisa otra vez.
   - Pantallas: la frase del hallazgo con la fuente (si la lista instalada es la de la coincidencia) y la fecha, «EgtKorin
     no lo ha movido.» y, en un instalador, «No comparado con la lista de apps espía» cuando `comparedWith` no puede decir
@@ -3017,26 +3017,30 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Avisos de archivos** (tarea 17; spec Plan 5b §5.7, §5.2; `files/FileAlerts`, `FileAlertLedger`, `FileIntents`,
   `FileActionReceiver`). Canal `file_alerts` («Avisos de archivos», importancia alta, privado en la pantalla de
   bloqueo con la versión pública `files_alert_public`), id `0x210000`, resumen `0x210001`, grupo `file_alerts_risk`.
-  Etiqueta por aviso: `q:<id>` (fila de cuarentena) o `f:<16 hex del SHA-256 de la ruta>` (fila de archivo; la ruta
-  no va en la etiqueta). El tipo es `FileAlertKind` (tarea 16), que es también la marca `alertedKind`:
+  Etiqueta por aviso: `q:<id>` (fila de cuarentena) o, para una fila de archivo, 128 bits al azar que se guardan con su
+  ruta en preferencias privadas (`FileAlertTags`, fuera de copias y traspasos) hasta que el aviso se retira. El tipo es `FileAlertKind` (tarea 16), que es también la marca `alertedKind`:
   - `MOVED` (fila `HELD` de una coincidencia): con sonido, nunca agrupado; «Restaurar», «Borrar» y «Ver detalles».
   - `NOT_MOVED` (coincidencia con `moveFailure`): con sonido, nunca agrupado, con su motivo (`files_not_moved_*`;
     `MoveFailure.OTHER` ⇒ `files_move_failed_other`, que no nombra causa); «Ver detalles».
-  - `RISK`: agrupado; en un mismo `batch` solo suena el primero; resumen silencioso desde dos (`<plurals>`
-    `files_alert_risk_summary`); «Mover a cuarentena» y «Ver detalles».
-  - `STALKERWARE_LIST`: como `RISK`, pero neutro y solo con «Ver detalles» (ver «Archivos y la lista de apps espía»).
-  - Nombre con `DisplayText.clean(…, 40)` (movido a `text/` en esta tarea: lo usan apps, archivos y la interfaz) y la
+  - `RISK` y `STALKERWARE_LIST`: agrupados; en un mismo `batch` solo suena el primero; resumen silencioso desde dos
+    (`<plurals>` `files_alert_risk_summary`). **Todos son iguales, sea cual sea el archivo y lo que se encontró**:
+    «Aviso de EgtKorin sobre un archivo», «Abre EgtKorin para ver los detalles.» y solo «Ver detalles». «Mover a
+    cuarentena» está en la ficha del archivo, para cualquier riesgo con hash.
+  - En las coincidencias con malware conocido, nombre con `DisplayText.clean(…, 40)` (movido a `text/` en esta tarea: lo usan apps, archivos y la interfaz) y la
     carpeta (último segmento, limpio) como subtexto; nunca la ruta completa.
   - **Ningún intent hace una acción de cuarentena** [N15]: «Restaurar», «Borrar» y «Ver detalles» llevan a
     `MainActivity` (exportada) intents explícitos e inmutables, distintos por `data` (`egtkorin-file:<etiqueta>`) y
     acción, que solo **abren una pantalla** (`FileRequestHandler` ⇒ `AppGraph.fileScreenRequests`, que navega la
     tarea 23): un id que no es UUID, que no coincide con su `data` o que no nombra una fila `HELD` abre la lista de la
-    cuarentena y no dice nada de lo que existe; una ruta sin fila guardada abre la lista de archivos. Restaurar y borrar
+    cuarentena y no dice nada de lo que existe. Los del aviso de un archivo, riesgo o coincidencia, llevan su etiqueta
+    y el número al azar de su envío, nunca el archivo; una etiqueta desconocida, o de un archivo sin fila guardada, abre
+    la lista de archivos. Restaurar y borrar
     solo ocurren con un toque dentro de la app. Todas las acciones piden desbloquear (`setAuthenticationRequired`).
-  - «Mover a cuarentena» es un broadcast inmutable y explícito a `FileActionReceiver` (`exported="false"`) con la ruta
-    (Base64 URL sin relleno) y el hash del aviso. El receptor ignora acciones ajenas y extras ausentes o mal formados;
-    `FileMoveAction` solo llama a `FileScanQueue.moveByUser` si la ruta tiene fila `RISK` con ese hash (la cola lo
-    vuelve a hashear [S21]); `goAsync` termina al acabar o a los 8 s (el movimiento sigue).
+  - `FileActionReceiver` (`exported="false"`) solo recibe que un aviso se descartó; ignora cualquier otra acción.
+  - **Avisos de una versión anterior** (`FileAlertLedger.replaceOld`): al arrancar, también con el módulo apagado, y en
+    cada barrido, cada uno se cambia en silencio por uno de ahora, o se retira si su archivo ya no lo merece. Su marca
+    se borra antes y vuelve cuando el sistema lista el nuevo. Uno cuyo registro se perdió abre la lista de archivos;
+    quedan como mucho tantos como archivos con marca y sin aviso conocido (`trimStrays`).
   - **Libro** (`FileAlertLedger`, gobernado por `filesEnabled`): marcas de `file_scan_results` y de las filas `HELD`
     de la cuarentena. Nunca da por pendiente una ruta restaurada con ese hash (`restored_files`, [S10]; la misma ruta
     con otro contenido sí avisa) ni un movimiento pendiente (coincidencia sin `moveFailure`, [S9]). Las marcas que la
@@ -3422,8 +3426,8 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
     Puerta: primera tarea del Plan 6, arreglado o medido seguro antes de D1 y del PR de V1.
 23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8;
     clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
-    frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); el aviso ofrece
-    «Mover a cuarentena» (reversible). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
+    frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); la ficha del
+    archivo ofrece «Mover a cuarentena» (reversible). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
     cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta: el Plan 6 decide, antes de la V1, si esos
     casos avisan en silencio o solo se ven en la pantalla.
 24. **Límite declarado 24 — Archivos de más de 256 MiB: «Análisis parcial»** (clase A). Por encima de
