@@ -591,8 +591,8 @@ class AppScanner(
 
     /**
      * An unchanged HASHED row (the process died, or step 2 could not run, between the steps), or one that a new
-     * analyzer version looks at again ([retriesTrackerStep]): only step 2 runs again, on [summary]'s paths and a fresh budget; the hash step is
-     * not repeated. A row of an older hash list is re-matched
+     * analyzer version looks at again ([retriesTrackerStep]): only step 2 runs again, on [summary]'s paths and a fresh
+     * budget; the hash step is not repeated. A row of an older hash list is re-matched
      * first (it stays HASHED [S20]); one that needs its APKs for that is scanned in full (null).
      */
     private suspend fun resume(

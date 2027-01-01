@@ -52,8 +52,8 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
  * `quarantine_confirm_delete` for every delete, legal opinion C4). Nothing is restored or deleted but by a confirmed
  * tap here [N15], and a file of the stalkerware list is not deleted without the warning after it: an alert only
  * highlights its row and brings it into sight. The honest limit is always there, first in the list. It says that it is
- * empty only when there is no row at all: one left half way is not listed, and is counted instead; a move that cannot end by
- * itself is shown under that count, with what the person can do with its copy ([StuckRow]).
+ * empty only when there is no row at all: one left half way is not listed, and is counted instead; a move that cannot
+ * end by itself is shown under that count, with what the person can do with its copy ([StuckRow]).
  */
 @Composable
 fun QuarantineScreen(
@@ -269,7 +269,8 @@ private fun StuckRow(
 
 /**
  * «Restaurar» (to its folder; a picked file, which has none, through «Guardar como»: the confirmation says the user
- * chooses where) and «Borrar»; only this one of a file whose copy is gone. While a call is in flight no button is shown, so no second confirmation can be asked.
+ * chooses where) and «Borrar»; only this one of a file whose copy is gone. While a call is in flight no button is
+ * shown, so no second confirmation can be asked.
  */
 @Composable
 private fun Buttons(

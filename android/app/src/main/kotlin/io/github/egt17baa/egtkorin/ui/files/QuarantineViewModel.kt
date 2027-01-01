@@ -23,8 +23,6 @@ import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import io.github.egt17baa.egtkorin.text.DisplayText
-import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -45,6 +43,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Where the quarantine screen reads from and what it may do (the app graph's `Quarantine`; tests pass their own). */
 @Suppress("LongParameterList") // One function per thing that it may do.

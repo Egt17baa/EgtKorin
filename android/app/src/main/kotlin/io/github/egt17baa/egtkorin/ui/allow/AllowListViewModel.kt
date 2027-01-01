@@ -69,7 +69,8 @@ class AllowListViewModel(
 
     init {
         scope.launch {
-            // Null: the log cannot be read. Nothing is marked as not applying then, and every exception says it may not.
+            // Null: the log cannot be read. Nothing is marked as not applying then, and every exception says it may
+            // not.
             val blocked =
                 dangerBlocked.map<_, Map<String, Set<FilterCategory>>?> { it }.catch { e ->
                     log("allow list: block log unreadable", e)

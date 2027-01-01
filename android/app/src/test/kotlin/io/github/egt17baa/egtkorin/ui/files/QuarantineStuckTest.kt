@@ -117,8 +117,7 @@ class QuarantineStuckTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text, substring = true))
     }
 
-    private fun drawn(text: String) =
-        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    private fun drawn(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun inDialog(
         text: String,
@@ -138,8 +137,16 @@ class QuarantineStuckTest {
     @Test
     fun the_copy_is_kept_only_once_confirmed_and_the_original_is_told_about() {
         val vm = model()
-        assertEquals(listOf("stuck"), vm.state.value.stuck.map { it.id })
-        assertEquals(listOf("held"), vm.state.value.items.map { it.id })
+        assertEquals(
+            listOf("stuck"),
+            vm.state.value.stuck
+                .map { it.id },
+        )
+        assertEquals(
+            listOf("held"),
+            vm.state.value.items
+                .map { it.id },
+        )
         ends = {
             rows.value = rows.value.map { it.copy(state = QuarantineState.HELD) }
             StuckEnd.HELD
@@ -155,7 +162,12 @@ class QuarantineStuckTest {
         assertEquals(listOf("keepStuck:stuck"), calls)
         assertEquals(listOf(QuarantineMessage.CopyKept(name)), vm.state.value.messages)
         assertEquals(emptyList<QuarantineItem>(), vm.state.value.stuck)
-        assertEquals(setOf("held", "stuck"), vm.state.value.items.map { it.id }.toSet())
+        assertEquals(
+            setOf("held", "stuck"),
+            vm.state.value.items
+                .map { it.id }
+                .toSet(),
+        )
         reach("La copia de «$name» se queda en la cuarentena.")
     }
 
