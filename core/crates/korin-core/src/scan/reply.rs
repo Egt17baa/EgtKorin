@@ -279,6 +279,10 @@ pub enum ReplyError {
     /// its first bytes without `hash_only_format`.
     #[error("inconsistent reply")]
     Inconsistent,
+    /// What a page is asked to go on from, or says to go on from, is not
+    /// what `scan::pages` writes.
+    #[error("invalid cursor")]
+    Cursor,
 }
 
 /// The size gate of a reply, usable before its bytes are copied.
@@ -356,7 +360,7 @@ fn file_json(r: &FileReply) -> String {
 }
 
 /// Bytes `value` takes as compact JSON, counted without building it.
-fn json_len(value: &impl Serialize) -> usize {
+pub(super) fn json_len(value: &impl Serialize) -> usize {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -428,7 +432,7 @@ pub fn encode_file_reply(a: &FileAnalysis) -> Vec<u8> {
 }
 
 /// What a shortened path starts with.
-const ELLIPSIS: &str = "…";
+pub(super) const ELLIPSIS: &str = "…";
 /// Bytes of each finding path kept (after [`ELLIPSIS`]) when a reply that
 /// does not fit even with the shortest paths leaves something out: the
 /// user sees finding paths, so they keep a readable name. Entry paths stay
@@ -440,7 +444,7 @@ const DROP_PATH_BYTES: usize = 32;
 /// that short, else `…` and its last bytes (at most `max`, cut on a
 /// character boundary). Never longer than `path`, never empty if `path`
 /// is not.
-fn shorten(path: &str, max: usize) -> Cow<'_, str> {
+pub(super) fn shorten(path: &str, max: usize) -> Cow<'_, str> {
     if path.len() <= max.saturating_add(ELLIPSIS.len()) {
         return Cow::Borrowed(path);
     }
@@ -469,7 +473,7 @@ fn permissions_of(r: &mut FileReply) -> Option<&mut Vec<String>> {
 impl FileReply {
     /// The reply of `a`, whether a reply limit left something out, and
     /// for each entry of the reply whether its bytes look executable.
-    fn from_analysis(a: &FileAnalysis) -> (FileReply, bool, Vec<bool>) {
+    pub(super) fn from_analysis(a: &FileAnalysis) -> (FileReply, bool, Vec<bool>) {
         let mut limited = false;
         let fitted = |path: &str, limited: &mut bool| {
             let p = shorten(path, MAX_REPLY_PATH_BYTES - ELLIPSIS.len());
@@ -563,7 +567,7 @@ impl FileReply {
 
     /// Adds `result_limit` once (there is always room: the issues were cut
     /// one short of their cap).
-    fn mark_limited(&mut self) {
+    pub(super) fn mark_limited(&mut self) {
         if !self.issues.iter().any(|i| i == RESULT_LIMIT) {
             self.issues.push(RESULT_LIMIT.to_string());
         }
@@ -787,7 +791,7 @@ fn fitting(base: usize, kept: usize, costs: impl Iterator<Item = usize>) -> Opti
 
 /// A permission of the platform (`android.permission.*`, short), the only
 /// kind the app's risk score reads.
-fn is_platform_permission(p: &str) -> bool {
+pub(super) fn is_platform_permission(p: &str) -> bool {
     p.starts_with("android.permission.") && p.len() <= 64
 }
 
@@ -863,22 +867,7 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
             if !FileFormat::ALL.iter().any(|f| f.code() == format) {
                 return Err(ReplyError::UnknownFormat);
             }
-            for f in &findings {
-                if !FINDING_CODES.contains(&f.code.as_str()) {
-                    return Err(ReplyError::UnknownFinding);
-                }
-                if f.path.len() > MAX_REPLY_PATH_BYTES {
-                    return Err(ReplyError::PathTooLong);
-                }
-            }
-            for e in &entries {
-                if e.path.len() > MAX_REPLY_PATH_BYTES {
-                    return Err(ReplyError::PathTooLong);
-                }
-                if !is_lower_sha256(&e.sha256) {
-                    return Err(ReplyError::EntryHash);
-                }
-            }
+            check_lists(&findings, &entries)?;
             let apk = apk.map(RawApk::check).transpose()?;
             let mut seen = BTreeSet::new();
             for code in &raw.issues.0 {
@@ -901,13 +890,37 @@ pub fn parse_reply(bytes: &[u8], expected: ReplyKind) -> Result<Reply, ReplyErro
     }
 }
 
+/// The codes, paths and hashes of the lists of a file reply.
+pub(super) fn check_lists(
+    findings: &[ReplyFinding],
+    entries: &[ReplyEntry],
+) -> Result<(), ReplyError> {
+    for f in findings {
+        if !FINDING_CODES.contains(&f.code.as_str()) {
+            return Err(ReplyError::UnknownFinding);
+        }
+        if f.path.len() > MAX_REPLY_PATH_BYTES {
+            return Err(ReplyError::PathTooLong);
+        }
+    }
+    for e in entries {
+        if e.path.len() > MAX_REPLY_PATH_BYTES {
+            return Err(ReplyError::PathTooLong);
+        }
+        if !is_lower_sha256(&e.sha256) {
+            return Err(ReplyError::EntryHash);
+        }
+    }
+    Ok(())
+}
+
 /// The fields of a file reply agree (Task 11 review I1 and m1): `apk` facts
 /// come with the `apk` format and only with it, and an unknown `launcher`
 /// comes with the issue that says why, so a reply that carries an unknown
 /// fact is never a complete result, even from a lying analyzer. Nor is one
 /// whose format was told only by its first bytes (`scan::media`): it says
 /// `hash_only_format`.
-fn check_consistent(
+pub(super) fn check_consistent(
     format: &str,
     apk: Option<&ReplyApk>,
     issues: &BTreeSet<&str>,
@@ -929,7 +942,7 @@ fn check_consistent(
     Ok(())
 }
 
-fn json_error(detail: &str) -> ReplyError {
+pub(super) fn json_error(detail: &str) -> ReplyError {
     ReplyError::Json(detail.chars().take(MAX_DETAIL_CHARS).collect())
 }
 
@@ -949,7 +962,7 @@ fn check_trackers(trackers: &[String]) -> Result<(), ReplyError> {
 
 /// A code a file reply may carry: one of [`ISSUE_CODES`], or, only with the
 /// `test-hooks` feature, a `probe_*` code of the test hook.
-fn is_file_issue(code: &str) -> bool {
+pub(super) fn is_file_issue(code: &str) -> bool {
     ISSUE_CODES.contains(&code) || is_probe_code(code)
 }
 
@@ -972,7 +985,7 @@ fn is_probe_code(_code: &str) -> bool {
 }
 
 /// 64 lowercase hex characters.
-fn is_lower_sha256(s: &str) -> bool {
+pub(super) fn is_lower_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -1086,14 +1099,16 @@ impl RawReply {
 }
 
 /// A field that is there, `null` or not.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
 
 /// The `apk` object as the schema reads it.
 #[derive(Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
-struct RawApk {
+pub(super) struct RawApk {
     /// Required, and may be `null`.
     #[serde(deserialize_with = "present")]
     package: Option<Option<String>>,
@@ -1119,7 +1134,7 @@ crate::strict_json!(object RawReply);
 crate::strict_json!(object RawApk);
 
 impl RawApk {
-    fn check(self) -> Result<ReplyApk, ReplyError> {
+    pub(super) fn check(self) -> Result<ReplyApk, ReplyError> {
         let package = self.package.flatten();
         if package
             .as_ref()
@@ -1151,7 +1166,7 @@ impl RawApk {
 
 /// A list of at most `MAX` elements: the element past the cap is an error
 /// as soon as it is read, so a hostile reply cannot grow the list.
-struct Bounded<T, const MAX: usize>(Vec<T>);
+pub(super) struct Bounded<T, const MAX: usize>(pub(super) Vec<T>);
 
 impl<'de, T: Deserialize<'de>, const MAX: usize> Deserialize<'de> for Bounded<T, MAX> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {

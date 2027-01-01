@@ -150,6 +150,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "file_pages"
+path = "fuzz_targets/file_pages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "name_rules"
 path = "fuzz_targets/name_rules.rs"
 test = false

@@ -710,6 +710,90 @@ fn analyze_fd_nested_chain_peak_under_256mib() {
     assert!(peak < (256 * MIB) as usize, "peak {peak} bytes");
 }
 
+/// The pages of a file, all of them: how many, and the entries they told.
+fn pages_of(id: i64, path: &std::path::Path) -> (usize, usize) {
+    use korin_jni::api::analyze_file_page;
+    let file = std::fs::File::open(path).expect("open");
+    let (mut cursor, mut pages, mut entries) = (String::new(), 0, 0);
+    loop {
+        let reply = analyze_file_page(id, file.as_fd(), &cursor, 3_000, 900_000).expect("page");
+        let page = korin_core::scan::parse_page(&reply, (pages > 0).then_some(&cursor[..]));
+        let page = page.expect("a page that is valid");
+        assert_eq!(page.file.issues, Vec::<String>::new());
+        pages += 1;
+        entries += page.file.entries.len();
+        match page.next {
+            Some(next) => cursor = next,
+            None => return (pages, entries),
+        }
+    }
+}
+
+/// The pages of a large file never hold more than one reading of a file of
+/// 256 MiB, and what they hold does not grow with the file: an entry over
+/// 64 MiB is read as a stream.
+#[test]
+fn the_pages_hold_the_same_whatever_the_size() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-pages-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let id = scan_open(&apk::trackers_json(), None).expect("open");
+    let path = dir.join("pages.zip");
+    // The chain of `analyze_fd_nested_chain_peak_under_256mib`.
+    let chain = || {
+        let deepest = 32 * MIB - 4096;
+        let middle = sparse_zip(vec![("c.bin", vec![Part::Zeros(deepest)])]);
+        let middle_len: u64 = middle.iter().map(Part::len).sum();
+        sparse_zip(vec![
+            ("m.zip", middle),
+            ("pad.bin", vec![Part::Zeros(64 * MIB - 4296 - middle_len)]),
+        ])
+    };
+    write_sparse(&path, &sparse_zip(vec![("t.zip", chain())]));
+    let (v, at_once) = peak_above_start(|| analyze_file_json(id, &path));
+    assert_eq!(v["issues"], serde_json::json!([]), "{v}");
+    let ((_, entries), pages) = peak_above_start(|| pages_of(id, &path));
+    assert_eq!(entries, 4);
+    println!("a chain of archives: at once {at_once} bytes, in pages {pages}");
+    assert!(pages <= at_once + MIB as usize, "{pages} over {at_once}");
+    // Without archives inside: an entry over 64 MiB is not held.
+    let mut peaks = Vec::new();
+    for mib in [65, 260, 1040] {
+        write_sparse(
+            &path,
+            &sparse_zip(vec![("e.bin", vec![Part::Zeros(mib * MIB)])]),
+        );
+        let ((n, entries), peak) = peak_above_start(|| pages_of(id, &path));
+        assert_eq!(entries, 1);
+        println!("an entry of {mib} MiB: {peak} bytes, {n} pages");
+        peaks.push(peak);
+    }
+    // And with entries of 60 MiB, which are held one at a time.
+    for n in [4, 16] {
+        let names: Vec<String> = (0..n).map(|i| format!("{i}.bin")).collect();
+        let files = names
+            .iter()
+            .map(|n| (n.as_str(), vec![Part::Zeros(60 * MIB)]));
+        write_sparse(&path, &sparse_zip(files.collect()));
+        let ((pages, entries), peak) = peak_above_start(|| pages_of(id, &path));
+        assert_eq!(entries, n);
+        println!("{n} entries of 60 MiB: {peak} bytes, {pages} pages");
+        peaks.push(peak);
+    }
+    scan_close(id).expect("close");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        peaks[..3].iter().all(|p| *p < 2 * MIB as usize),
+        "{peaks:?}"
+    );
+    assert!(peaks[2] < peaks[0] + 64 * 1024, "{peaks:?}");
+    assert!(
+        peaks[3..].iter().all(|p| *p < (96 * MIB) as usize),
+        "{peaks:?}"
+    );
+    assert!(peaks[4] < peaks[3] + 64 * 1024, "{peaks:?}");
+}
+
 /// Over 256 MiB the structure is not read at all: `structure_too_large`,
 /// under 1 MiB of heap.
 #[test]
