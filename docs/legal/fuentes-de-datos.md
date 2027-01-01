@@ -6,7 +6,7 @@
 - **Emisor:** abogado digital del proyecto (borrador profesional; no sustituye la firma de un
   abogado colegiado en la jurisdicción correspondiente).
 - **Fechas de referencia:** cada ficha da la fecha de sus consultas; la versión vigente del
-  documento es la del 2026-12-20.
+  documento es la del 2027-01-01.
 - **Alcance:** fuentes candidatas para `data/sources.json` (Plan 2, canal de listas firmadas) y
   fuentes citadas en el diseño (§4, §5, §8.4 y §10 de
   `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md`).
@@ -113,7 +113,7 @@ de ese día (no publicado, §10.7) y de la decisión del usuario de ese día
 de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuyó; salió de `data/sources.json` con
 `durablenapkin-scam` el 2026-12-20 (tarea FP-R del Plan 5c; ficha `norwegianlist`). Las filas de 2026-12-10 proceden del dictamen
 de ese día (no publicado, §10.7) y de la decisión del usuario de ese día (ficha en
-§9). `echap-stalkerware-hashes` salió de `data/sources.json` el 2026-12-28: solo puede volver en su lista propia
+§9). `echap-stalkerware-hashes` salió de `data/sources.json` el 2026-12-28 y volvió el 2027-01-01 en su lista propia
 (`kind: "stalkerware"`, `docs/formats.md`), nunca en `hashes`.
 Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
 2026-12-11 y de las decisiones del titular y del proyecto del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
@@ -139,7 +139,7 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`shadowwhisperer-scam`](#shadowwhisperer-scam) | ShadowWhisperer BlockLists (Scam) | phishing | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` | domains | Unlicense | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`nocoin`](#nocoin) | NoCoin Filter List (hoshsadiq) | malware | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` | hosts | MIT | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`talos-iocs`](#talos-iocs) | Cisco Talos IOCs | hashes | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` | hashes (zip, `members: "*.txt"`) | CC0-1.0 | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
-| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators | stalkerware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/426156175adc84af7fbdd41486c046f9ecb40436/samples.csv` | hashes-csv (`column: "SHA256"`, `pair_columns`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10); hoy sin entrada en `data/sources.json` (su ficha, §9) |
+| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators | stalkerware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/426156175adc84af7fbdd41486c046f9ecb40436/samples.csv` | hashes-csv (`column: "SHA256"`, `pair_columns`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10); en su lista propia (su ficha, §9) |
 | [`echap-stalkerware-domains`](#echap-stalkerware-domains) | Echap stalkerware-indicators (C2 domains) | malware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` | domains | CC-BY-4.0 | libre, sin registro | **fuera de toda lista** (2026-12-20; §10.3) |
 | [`adguard-cname-trackers`](#adguard-cname-trackers) | AdGuard CNAME disguised trackers list | trackers | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` | domains | MIT (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-06) |
 | [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **sin uso** (2026-12-20; sale con `durablenapkin-scam`); nunca se publicó |
@@ -623,7 +623,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
      fuente y de la última lista entera. Son totales: no dicen el motivo ni son una valoración de ninguna fuente.
 
    **Echap** (`echap-stalkerware-hashes`, CC-BY-4.0) entra en esta revisión; la
-   próxima, el **2027-06-10**, también mientras no esté en `data/sources.json`. Se leen la línea de licencia de su `README.md` (§«License») y su párrafo de fuentes
+   próxima, el **2027-06-10**. Se leen la línea de licencia de su `README.md` (§«License») y su párrafo de fuentes
    («These indicators are largely based on…»). Si cambia la licencia o el README pasa a declarar fuentes ajenas,
    `echap-stalkerware-hashes` sale de `data/sources.json` (suspensión; condición (g) de su ficha, §9). El paso «Echap
    source» de `.github/workflows/lists.yml` admite que no haya ninguna fuente de Echap, y entonces exige que el
@@ -676,9 +676,11 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    > `stalkerware-indicators`). Cuando la fuente lo retira, deja de coincidir: con ESET y Cisco Talos, desde la
    > publicación siguiente; con Echap, cuando el proyecto revisa los cambios de esa fuente, una vez al mes y en cada
    > versión de la app. Si es urgente o la fuente no responde, escribe a seguridad.egt17baa@gmail.com y el proyecto lo
-   > mirará sin esperar a esa revisión. El canal automático de avisos cubre solo dominios: un aviso sobre una app no
-   > recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses. Una reclamación formal
-   > va por seguridad.egt17baa@gmail.com.
+   > mirará sin esperar a esa revisión. Un móvil recibe el cambio cuando EgtKorin descarga las listas nuevas. Cada
+   > versión de la app lleva unas listas preparadas antes de publicarla: recién instalada, puede mostrar una
+   > coincidencia ya retirada hasta que descargue las nuevas. El canal automático de avisos cubre solo dominios: un
+   > aviso sobre una app no recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses.
+   > Una reclamación formal va por seguridad.egt17baa@gmail.com.
    >
    > Si lo que crees erróneo es el nivel de riesgo, un acceso o que la app aparezca como app de control parental o de
    > supervisión, eso no viene de una lista: lo calcula o lo lee EgtKorin. Escribe a seguridad.egt17baa@gmail.com con
@@ -691,8 +693,11 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    > source removes it, it stops matching: with ESET and Cisco Talos, from the next publication; with Echap, when the
    > project reviews the changes of that source, once a month and with each version of the app. If it is urgent or the
    > source does not answer, write to seguridad.egt17baa@gmail.com and the project will look at it without waiting for
-   > that review. The automatic channel covers only domains: a report about an app gets no automatic reply. The
-   > project reviews its *hash* sources every six months. A formal complaint goes to seguridad.egt17baa@gmail.com.
+   > that review. A phone gets the change when EgtKorin downloads the new lists. Each version of the app carries lists
+   > prepared before it was published: just after it is installed, it may show a match that has already been withdrawn
+   > until it downloads the new ones. The automatic channel covers only domains: a report about an app gets no
+   > automatic reply. The project reviews its *hash* sources every six months. A formal complaint goes to
+   > seguridad.egt17baa@gmail.com.
    >
    > If what you believe is wrong is the risk level, an access, or the app being shown as a parental control or
    > monitoring app, that does not come from a list: EgtKorin calculates it or reads it. Write to
@@ -721,6 +726,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 | `eset-malware-ioc` | hashes | hashes | zip (`members: "*/samples.sha256"`) | null | BSD-2-Clause | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` |
 | `adguard-cname-trackers` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` |
 | `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
+| `echap-stalkerware-hashes` | stalkerware | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/426156175adc84af7fbdd41486c046f9ecb40436/samples.csv` |
 | `publicsuffix-list` | psl | psl | null | null | MPL-2.0 | `https://publicsuffix.org/list/public_suffix_list.dat` |
 | `crux-top-1m` | popularity | crux-csv | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/` |
 | `shadowwhisperer-urlshortener` | shorteners | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/UrlShortener` |
@@ -776,7 +782,7 @@ viva; (d) descarga automatizable sin clave.
 |---|---|---|
 | [`eset-malware-ioc`](#eset-malware-ioc) | BSD-2-Clause | **aprobada** (excepción nominativa, decisión del usuario 2026-12-04) |
 | [`talos-iocs`](#talos-iocs) | CC0-1.0 | **aprobada con condiciones** (decisión del usuario 2026-12-06; ficha en §7) |
-| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | CC-BY-4.0 | **aprobada con condiciones** (decisión del usuario 2026-12-10; ficha en §9), solo en su lista propia, nunca en `hashes`; hoy sin entrada en `data/sources.json` |
+| [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | CC-BY-4.0 | **aprobada con condiciones** (decisión del usuario 2026-12-10; ficha en §9), solo en su lista propia, nunca en `hashes` |
 | [`unit42-iocs`](#unit42-iocs) | MIT | **rechazada** como fuente del canal |
 | [`unit42-timely-threat-intel`](#unit42-timely-threat-intel) | GPL-3.0 | **rechazada** |
 | [`yaraify`](#yaraify) | CC0 | **rechazada** (no pertinente) |
@@ -1202,13 +1208,10 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
 - **Licencia:** `CC-BY-4.0`. Encaja en la viñeta del §5. El licenciante está en la UE (Francia):
   puede tener derecho *sui generis*, y la 4.0 lo licencia de forma expresa (§4.2.3 del dictamen de
   ampliación). La atribución es obligatoria porque el canal redistribuye la base entera.
-- **Riesgo propio de esta fuente.** Las empresas de *stalkerware* presentan a veces sus apps como
-  «control parental». Marcar su APK como malware conocido podría dar pie a una queja. Lo mitiga:
-  (a) la clasificación es de Echap, que separa *stalkerware* de *watchware*, y sigue la definición
-  de la Coalition Against Stalkerware; (b) instalar a escondidas una app de espionaje en el móvil
-  de otro es delito en España (art. 197 del Código Penal: descubrimiento y revelación de
-  secretos; **referencia por confirmar** para la modalidad concreta); (c) el mensaje atribuye el
-  dato a la lista y no afirma nada sobre la app ni sobre su fabricante.
+- **Riesgo propio de esta fuente.** Quien desarrolla o distribuye una app puede no estar de acuerdo con que figure en
+  esta lista. Lo mitiga: (a) la clasificación es de Echap, que separa *stalkerware* de *watchware*; (b) la lista va
+  aparte de la de malware, y el proyecto quita las apps que dice la condición (c); (c) la app atribuye el dato a la
+  lista y no afirma nada sobre la app, su fabricante ni quien la instaló; (d) el cauce del §4.7.
 - **Condiciones:**
   - (a) **Antes de que los datos entren en el APK**, la pantalla «Licencias» debe existir y
     mostrar `NOTICE` completo. Hasta entonces, solo en las listas de la release (que llevan
@@ -1243,7 +1246,7 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     a las que se remite al desarrollador (*issues* de GitHub o `contact AT echap.eu.org`).
   - (f) Sin condiciones añadidas ni medidas técnicas que impidan reutilizar las listas
     (§2(a)(5)(B) CC BY 4.0; §4.2.2 del dictamen de ampliación); sin cifrar las listas; el aviso
-    legal futuro lleva la salvedad sobre datos de terceros.
+    legal (punto 5) lleva la salvedad sobre datos de terceros.
   - (g) Si Echap pide que se retire su crédito, se retira (§3(a)(3)). Si cambia la licencia o
     el README pasa a declarar fuentes ajenas, se suspende.
   - (h) Opcional: escribir a Echap para confirmar «CC BY 4.0» de forma literal en el README (hoy
@@ -1258,8 +1261,8 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   «Licencias» antes del APK ⚠ · 10 manifiesto: abajo ✔ · 11 marcas: solo para atribuir ✔ ·
   12 registro: esta ficha.
 - **Atribución.** Manifiesto: `name: "Echap stalkerware-indicators"`, `license: "CC-BY-4.0"`, `url` = la de
-  descarga. `NOTICE` y el README la llevan solo mientras la fuente esté en `data/sources.json` (hoy no está): vuelve
-  a ellos en el mismo cambio que la fuente. `NOTICE`:
+  descarga. `NOTICE` y el README la llevan solo mientras la fuente esté en `data/sources.json`: entra en
+  ellos y sale de ellos en el mismo cambio que la fuente. `NOTICE`:
 
   ```text
   - Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -
@@ -1277,16 +1280,16 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `echap-stalkerware-domains`).]*
 
   README: «Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`».
-- **Entrada para `data/sources.json`** (hoy no está; entra cuando se cierre la condición de las víctimas):
+- **Entrada para `data/sources.json`**:
   `id: "echap-stalkerware-hashes"`, `kind: "stalkerware"`, `format: "hashes-csv"`, `column: "SHA256"`,
   `pair_columns: {"package": "Package Name", "certificate": "Certificate"}`, `url` la de `samples.csv` (con el *commit* de la copia fija),
   `archive: null`, `auth: null`, `license: "CC-BY-4.0"`, `growth_alarm` con su límite medido, `reviewed_names`, y
   `exclude_apps` con `column: "App"`, `names_from` la de `watchware.yaml`, `names_also`, `min_names` y `min_packages`
   (dos tercios de los nombres y los paquetes de la última copia revisada). `reviewed_names` y `names_also` llevan el
   SHA-256 de cada nombre, nunca el nombre;
-  `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`. Con ella vuelven sus huellas de licencia a
+  `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`. Sus huellas de licencia están en
   `docs/legal/huellas-de-licencias.json`. `scripts/test_data_files.py` (`echap_source_error`) no admite otra.
-- Seguridad de las víctimas: abierta
+- Seguridad de las víctimas: cerrada
   (Línea marcador, la de arriba, con este formato exacto: un guion, un espacio, el texto fijo y `abierta` o
   `cerrada` tras los dos puntos, sola en su línea y una sola vez en todo este fichero; ninguna otra línea del
   fichero puede contener ese texto fijo. La lee `scripts/test_data_files.py` (`EchapVictimSafetyGate`): con
@@ -1298,35 +1301,17 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
 - **Condiciones abiertas** (cada una con su dueño; la lista está copiada, una a una, en el fichero de
   pendientes del Plan 5b, `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`, y
   `scripts/test_docs_lists.py` comprueba que cada condición está allí):
-  - (f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el aviso legal.
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
-  - [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
-    en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía
-    (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3).
-    La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,
-    «Antes de eliminar» antes del diálogo del sistema, nada automático). Dueño: el titular (la decisión y el lugar
-    del plan) y ese plan (la implementación); su commit de cierre quita esta condición de la lista. Mientras siga
-    aquí, `scripts/test_data_files.py` (`EchapVictimSafetyGate`) falla, en cualquier rama, si `data/sources.json` tiene
-    una fuente de Echap; hoy no tiene ninguna, y nada de Echap se publica.
-    La release del APK queda cubierta porque solo incluye la instantánea `lists-current`, que solo se firma y publica
-    desde `main` (`lists.yml`, `scripts/fetch_snapshot.py`).
-    Nota: el enlace `stopstalkerware.org/information-for-survivors/` que cita esta ficha da 404 (2026-12-12); el
-    contenido para víctimas está hoy en `stopstalkerware.org/stalkerware-detection-removal-and-prevention/`
-    (comprobado el 2026-12-12 por la adenda del dictamen). Ninguno de los dos se enlaza en la app.
-- **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco Talos, con el
-  matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»: empresas que presentan sus apps como «control
-  parental»). Se cubre igual: el control de falsos positivos y `data/falsos-positivos.txt` (§4.2) para los dominios,
-  las exclusiones de `data/hashes-allow.txt` en la revisión semestral y el cauce del §4.7, que remite a la fuente
-  (dictamen del 2026-12-11, §5.4; textos del 2026-12-20).
+- **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco
+  Talos, con el matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»). Se cubre con las exclusiones
+  de la condición (c), la revisión de los nombres y el cauce del §4.7.
 - **Veredicto:** **admitida con condiciones** (2026-12-10). Sustituye al veredicto «rechazada
   (CC-BY, §4)» del 2026-12-06, que se conserva como historia.
-- **Apps de monitorización (2026-12-20).** Se aplica la regla del §10.3. Hasta que el abogado dictamine el texto de
-  esta fuente, la compilación descarta las muestras de toda app que el fichero de *watchware* de la propia Echap
-  lista también, y las de las apps de monitorización que se anuncian abiertamente con usos lícitos que el control
-  de falsos positivos identifica por su nombre de paquete (Plan 5c, tarea FP-3); si el fichero de *watchware* no
-  puede leerse, la fuente se retiene. Coste aceptado: esos APK no se señalan.
+- **Apps de monitorización.** Se aplica la regla del §10.3. La compilación quita lo que dice la condición (c) y solo
+  deja entrar las apps cuyo nombre ha revisado el proyecto («Nombres», arriba); si el fichero de *watchware* no puede
+  leerse, la fuente se retiene. Coste aceptado: esos APK no se señalan por esta lista.
 - **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml`. Se usa **solo como filtro**: se leen los nombres de sus apps para descartar sus muestras de `samples.csv`. Ningún dato suyo se publica, se compila en una lista ni entra en el APK; por eso no añade obligación de atribución propia (las condiciones del §3 de CC BY 4.0 se activan al compartir) y la atribución de Echap en `NOTICE` no cambia. Si no puede leerse, la fuente se retiene (párrafo anterior). Precisa la condición (c): `watchware.yaml` sigue sin usarse como dato.
 - **Lo que cambia desde entonces en ese filtro** (texto del proyecto, 2026-12-28). De `watchware.yaml` se leen también los
   paquetes, para lo mismo: quitar filas. El bloque de `NOTICE` que cita esta ficha sí nombra ese fichero, como el que
@@ -1488,8 +1473,8 @@ Lo que se deduce:
    2026-12-20). Hasta entonces, ningún dominio de esas fuentes se publica (`echap-stalkerware-domains`, §9, y
    `echap-stalkerware-websites`, §11).
 4. **Hashes de APK** (`echap-stalkerware-hashes`): no se publican dentro de la lista `hashes`, porque el texto de esa
-   lista dice «malware conocido». Solo podrán publicarse en una lista propia de apps espía, con los textos del dictamen
-   del 2026-12-27 y sin las apps que excluye su ficha (§9). Hasta entonces la fuente sigue retenida.
+   lista dice «malware conocido». Solo se publican en una lista propia de apps espía, con los textos del dictamen
+   del 2026-12-27 y sin las apps que excluye su ficha (§9).
 
 Prueba del Plan 5c: `monitoring_source_is_not_in_a_danger_kind`.
 
@@ -1572,6 +1557,7 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 | 2026-12-11 | Ampliación de fuentes de datos · retirado del árbol el 2026-12-22 (§76) | `6c3c270122dc126e43164530202c181bdf455f61a9dcc0e76e7bc291e3e86d32` |
 | 2026-12-20 | Tercera ronda de C0.2: canal automático de avisos · retirado del árbol el 2026-12-22 (§76) | `5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710` |
 | 2026-12-11 | Búsqueda de anterioridades del nombre del proyecto · retirado del árbol el 2026-12-22 (§76) | `6869a92e8c25c6606c6bea857109e0fb8bea2a3392d12ec93bb0b4afd4cf686e` |
+| 2026-12-27 | Dictamen sobre el borrador de diseño del plan (ii): protección contra apps espía | `d3f5fbf773a0ef089569db17c14d546da66daf833554376b03b50b757344f6e6` |
 
 ### 10.8 Licencias de salida, frases de modificación y pantalla «Licencias»
 
@@ -1635,8 +1621,8 @@ muestra:
    copyleft.
 
    Los tipos son: anuncios, rastreadores, phishing, webs de malware, hashes de malware conocido, acortadores de
-   enlaces, alojamientos y DNS dinámico, y sufijos públicos (`licenses_kind_*`). Un tipo desconocido se muestra con su
-   código.
+   enlaces, alojamientos y DNS dinámico, sufijos públicos y apps espía (stalkerware) (`licenses_kind_*`). Un tipo
+   desconocido se muestra con su código.
 2. **Debajo, una sola vez, la nota `licenses_lists_note`:** «La licencia indicada es la de cada lista compilada. Los
    datos de cada fuente mantienen sus propias condiciones y avisos, que están en NOTICE.»
 3. **El enlace a la publicación de esta versión:** «Publicación de esta versión: <URL>» (`licenses_lists_release`).

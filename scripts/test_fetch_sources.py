@@ -393,7 +393,7 @@ class LoadSources(Base):
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
         # Plan 5c Task 15: +4 shortener and hosting sources; Task 17: +8 ads and trackers sources.
-        self.assertEqual(len(sources), 23)
+        self.assertEqual(len(sources), 24)
         by_id = {s.id: s for s in sources}
         # Plan 5c FP-1: the PSL of the false-positive control, from publicsuffix.org only.
         self.assertEqual(by_id["publicsuffix-list"].url, fs.PSL_URL)
@@ -401,9 +401,11 @@ class LoadSources(Base):
         self.assertEqual((eset.archive, eset.members), ("zip", "*/samples.sha256"))
         talos = by_id["talos-iocs"]
         self.assertEqual((talos.archive, talos.members), ("zip", "*.txt"))
-        # Out of the malware hashes; the list "stalkerware" has no source yet.
-        self.assertNotIn("echap-stalkerware-hashes", by_id)
-        self.assertFalse([s.id for s in sources if s.packages])
+        # The list "stalkerware": the names and the packages of its file of apps to leave out are read too.
+        echap = by_id["echap-stalkerware-hashes"]
+        self.assertTrue(echap.names_from.endswith("/master/watchware.yaml"))
+        self.assertEqual((echap.min_names, echap.min_packages), (18, 20))
+        self.assertEqual([s.id for s in sources if s.packages], ["echap-stalkerware-hashes"])
         # Plan 5c FP-2 Step 6: rule 5's list, fetched by month from its GitHub directory.
         crux = by_id["crux-top-1m"]
         self.assertTrue(crux.popularity)

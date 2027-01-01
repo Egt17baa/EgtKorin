@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_version  # noqa: E402
-from test_data_files import echap_open_conditions, flat, legal_section, real_sources  # noqa: E402  (functions only: no test class)
+from test_data_files import echap_open_conditions, echap_victim_safety_open, flat, legal_section  # noqa: E402  (functions only: no test class)
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "docs" / "android.md"
@@ -309,7 +309,7 @@ class PendientesPlan5b(unittest.TestCase):
 
     def test_every_echap_open_condition_is_copied(self):
         conditions = echap_open_conditions()
-        self.assertGreaterEqual(len(conditions), 3)
+        self.assertEqual(len(conditions), 3 if echap_victim_safety_open() else 2)
         self.assertEqual([], problems(PENDIENTES.read_text(encoding="utf-8"), expected=(), conditions=conditions))
 
     def test_the_card_names_the_file(self):
@@ -455,6 +455,12 @@ class LegalRegister(unittest.TestCase):
                 "Echap, cuando el proyecto revisa los cambios de esa fuente, una vez al mes y en cada versión de la app. Si es "
                 "urgente o la fuente no responde, escribe a seguridad.egt17baa@gmail.com y el proyecto lo mirará sin esperar "
                 "a esa revisión.",
+                "Un móvil recibe el cambio cuando EgtKorin descarga las listas nuevas. Cada versión de la app lleva unas listas "
+                "preparadas antes de publicarla: recién instalada, puede mostrar una coincidencia ya retirada hasta que "
+                "descargue las nuevas.",
+                "A phone gets the change when EgtKorin downloads the new lists. Each version of the app carries lists prepared "
+                "before it was published: just after it is installed, it may show a match that has already been withdrawn until "
+                "it downloads the new ones.",
                 "shows as a match with a source of known malware or with a public list of spy apps, and you think it is a "
                 "mistake, ask the source named in the match for the correction (ESET `malware-ioc`, Cisco Talos IOCs or Echap "
                 "`stalkerware-indicators`).",
@@ -992,16 +998,17 @@ class LegalPapers(unittest.TestCase):
             " 17 of the GPL. **This does not apply where the law does not allow liability to be excluded or "
             "limited**, for example for wilful misconduct, gross negligence or personal injury, **and it does not"
             " limit the rights the law gives you that cannot be excluded.**")
-        # A notice that named a source nobody publishes would say something false. When there is one, whether to name it
-        # is to be decided.
-        if not any(s["kind"] == "stalkerware" for s in real_sources()):
-            self.assertNotRegex(self.read("aviso-legal.md"), r"(?i)echap")
+        # The notice does not name the source of the spy apps, whether it is there or not: NOTICE and its card do.
+        self.assertNotRegex(self.read("aviso-legal.md"), r"(?i)echap")
 
     def test_the_policy_says_what_is_kept_and_what_leaves(self):
         self.says(
             "privacidad.md",
             "| Señales de vigilancia:", "| Signs of monitoring:", "**Informes.**", "**Reports.**",
-            "**Comparación con la lista de apps espía.**", "**Comparison with the list of spy apps.**",
+            "**Comparación con la lista de apps espía.** La lista viene con la app y se actualiza entera, igual para todo el "
+            "mundo, y se compara en tu móvil. Nadie recibe qué apps tienes ni si hay coincidencia.",
+            "**Comparison with the list of spy apps.** The list comes with the app and is updated whole, the same for "
+            "everyone, and it is compared on your phone. Nobody receives which apps you have or whether there is a match.",
             "| Cámara (se pide al tocar «Escanear QR») |", "| Camera (asked when you tap “Scan QR code”) |",
             "El comprobador de enlaces, mensajes y QR trabaja en el móvil: no abre el enlace ni lo consulta en internet, y no "
             "guarda ni envía lo que compruebas.",

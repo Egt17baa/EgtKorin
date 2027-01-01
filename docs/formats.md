@@ -1959,7 +1959,7 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 dominios, y con `format: "hashes"` solo se toman los SHA-256: el resto cuenta como `skipped`, por eso
 fija `max_skipped_ratio: 0.9` con `min_entries: 4500`; el 2026-12-17 daba 9396 entradas y 15305 `skipped`, un 62 %). Los miembros se unen en orden de nombre
 con un salto de línea entre ellos, de modo que el último hash de un fichero no se pegue al primero
-del siguiente. Ninguna fuente de `data/sources.json` usa hoy `hashes-csv` ni el tipo `stalkerware`.
+del siguiente. La fuente de Echap usa `hashes-csv` y el tipo `stalkerware`.
 
 **`hashes-csv` y una columna renombrada.** Si la fuente renombra o quita la columna, `korin lists
 build` falla con 2 (`source <id>: <mensaje> (column "<column>")`), como cualquier otra fuente rota: la

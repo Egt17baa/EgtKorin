@@ -32,24 +32,19 @@ Los informes que se citan son papeles de trabajo y no están en el árbol.
 | P6-07 | `media_store_insert_seen_within_30s` (§15): los textos prometen tiempo real solo para `Download` por `FileObserver` (legal I2); la ruta de MediaStore no se promete, y la prueba va a la lista del emulador | la decisión del proyecto | Cerrado (en el 5b, no en el Plan 6: fila 4 de la matriz del tiempo real, `RealtimeMatrixTest.row04_media_store_insert_by_another_app`, commit 2165beb) |
 | 5C-01 | Vigilante automático de licencias (aprobado el 2026-12-17, diseño §13); sirve también a la revisión semestral de Echap (g) | la decisión del proyecto | Cerrado (2026-12-20: f32016d, `licence-watch.yml`, dos veces por semana desde que el fichero esté en `main`; prueba `scripts/test_licence_watch.py`) |
 | 5C-02 | Cualquier fila de las tablas de clasificación que nombre el comprobador de enlaces | la decisión del proyecto | Cerrado (2026-12-22: ninguna fila de las tablas de clasificación queda abierta sobre el comprobador; las de su motor son CORE-P06, P08, P09 y P28, cerradas; prueba `test_no_row_waits_for_plan_5c`) |
-| II-01 | El resto del diseño de «protección contra apps espía» (C1 (ii) del dictamen `2026-12-12-revision-final-plan-5b.md`) | la decisión del proyecto | Plan (ii) |
-| II-02 | Cerrar la puerta de Echap: cambiar la línea marcador `Seguridad de las víctimas: abierta` por `cerrada` en la ficha de Echap y quitar su condición de la lista. Por defecto en vigor: después del 5c y antes del Plan 6; Echap sin publicar hasta entonces (sigue siendo decisión del titular) | la decisión del proyecto, CI I1 | Plan (ii) |
-| LEG-01 | (f) el aviso legal futuro lleva la salvedad sobre datos de terceros | Echap, condición abierta | plan del aviso legal |
+| II-01 | El resto del diseño de «protección contra apps espía» (C1 (ii) del dictamen `2026-12-12-revision-final-plan-5b.md`) | la decisión del proyecto | Cerrado (2027-01-01: plan (ii), con sus pruebas en la rama de la V1) |
+| II-02 | Cerrar la puerta de Echap: cambiar la línea marcador `Seguridad de las víctimas: abierta` por `cerrada` en la ficha de Echap y quitar su condición de la lista. Por defecto en vigor: después del 5c y antes del Plan 6; Echap sin publicar hasta entonces (sigue siendo decisión del titular) | la decisión del proyecto, CI I1 | Cerrado (2027-01-01: marcador «cerrada» en la ficha; prueba `EchapVictimSafetyGate`) |
+| LEG-01 | (f) el aviso legal futuro lleva la salvedad sobre datos de terceros | Echap, condición abierta | Cerrado (2027-01-01: `docs/legal/aviso-legal.md`, punto 5) |
 
 ## 2. Condiciones abiertas de la ficha de Echap
 
 Copiadas una a una de `docs/legal/fuentes-de-datos.md`, ficha `echap-stalkerware-hashes`, «Condiciones abiertas»
 (la (h) está cerrada y no se copia). La prueba comprueba que el comienzo de cada una está aquí.
 
-- (f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el aviso legal. → **LEG-01**.
 - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3). → **5C-01**
   (el vigilante la sirve); el titular o el plan siguiente la hacen a mano mientras no exista.
 - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
   procedimiento de release del Plan 6. → **P6-05**.
-- [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
-  en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía. →
-  **II-01** y **II-02**; hasta entonces `EchapVictimSafetyGate` falla, en cualquier rama, si `data/sources.json` tiene una
-  fuente de Echap (hoy, ninguna).
 
 ## 3. Revisor de CI, scripts, datos y docs (`final-review-ci.md`)
 

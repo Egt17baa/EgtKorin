@@ -7,9 +7,10 @@ La app Android (Kotlin/Compose sobre el motor Rust) está en [android/](android/
 
 Claves de firma de las listas y de la APK, y cómo verificarlas: [docs/claves.md](docs/claves.md).
 
-Si una app o un archivo aparece como coincidencia con malware conocido y crees que es un error, cómo pedir la
-corrección: [App marcada por error](docs/legal/fuentes-de-datos.md#4-riesgos-residuales-y-gestión-de-reclamaciones)
-(punto 7; sirve también para los archivos).
+Si una app o un archivo aparece como coincidencia con malware conocido o con una lista pública de apps espía y crees
+que es un error, cómo pedir la corrección:
+[App marcada por error](docs/legal/fuentes-de-datos.md#4-riesgos-residuales-y-gestión-de-reclamaciones) (punto 7; sirve
+también para los archivos).
 
 Qué es EgtKorin, quién lo publica y qué no promete: [aviso legal](docs/legal/aviso-legal.md). Qué guarda
 y qué sale del móvil: [política de privacidad](docs/legal/privacidad.md).
@@ -24,6 +25,8 @@ Clave pública de las listas (`data/keys/lists.pub`):
 
 Las fuentes de las listas, con su licencia y su atribución, están en [`NOTICE`](NOTICE) y en
 [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md).
+
+- Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`
 
 Los documentos de licencia de las fuentes se comprueban dos veces por semana (flujo `licence-watch` de GitHub Actions;
 detalles en el §4.3 de [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)). Cuando algo necesita revisión, esa

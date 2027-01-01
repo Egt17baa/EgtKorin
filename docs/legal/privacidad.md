@@ -37,7 +37,7 @@ Saber que alguien mira esto ya es delicado: EgtKorin no anota si abres los conta
   - **Operador**, el DNS de la red a la que estés conectado. Si esa red no ofrece uno que se pueda usar, EgtKorin usa Quad9 y lo dice en Ajustes.
 
   Ese servicio recibe el nombre de cada web o servicio que se consulta, junto con la dirección IP de tu red, y lo trata según su propia política de privacidad, que te recomendamos leer. Como las consultas van sin cifrar, también puede verlas quien controle la red que usas (por ejemplo, la wifi). Si no activas el filtro, EgtKorin no toca tus consultas DNS.
-- **Comparación con la lista de apps espía.** La lista se descarga entera, igual para todo el mundo, y se compara en tu móvil. Nadie recibe qué apps tienes ni si hay coincidencia.
+- **Comparación con la lista de apps espía.** La lista viene con la app y se actualiza entera, igual para todo el mundo, y se compara en tu móvil. Nadie recibe qué apps tienes ni si hay coincidencia.
 - **Nada más.** La app no envía archivos, nombres, rutas, huellas SHA-256, resultados, la lista de tus apps ni ningún identificador. El analizador de archivos funciona en un proceso aislado y sin acceso a internet. Lo que tú compartes o abres en otra app, como una web o una llamada, sale por esa otra app. Android puede mostrar los avisos en otros aparatos tuyos, como un reloj, si lo tienes configurado así.
 
 **El comprobador y la cámara.** EgtKorin solo usa la cámara cuando tocas «Escanear QR» y mientras ves la pantalla de captura. Lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía. El comprobador de enlaces, mensajes y QR trabaja en el móvil: no abre el enlace ni lo consulta en internet, y no guarda ni envía lo que compruebas.
@@ -115,7 +115,7 @@ The fact that someone looks at this is already sensitive: EgtKorin does not reco
   - **Carrier**, the DNS of the network you are connected to. If that network offers none that can be used, EgtKorin uses Quad9 and says so in Settings.
 
   That service receives the name of each site or service queried, together with your network's IP address, and handles it under its own privacy policy, which we recommend you read. As the queries are unencrypted, whoever controls the network you use (such as the Wi-Fi) can also see them. If you do not turn on the filter, EgtKorin does not touch your DNS queries.
-- **Comparison with the list of spy apps.** The whole list is downloaded, the same for everyone, and compared on your phone. Nobody receives which apps you have or whether there is a match.
+- **Comparison with the list of spy apps.** The list comes with the app and is updated whole, the same for everyone, and it is compared on your phone. Nobody receives which apps you have or whether there is a match.
 - **Nothing else.** The app does not send files, names, paths, SHA-256 fingerprints, results, the list of your apps or any identifier. The file analyser runs in an isolated process with no internet access. What you share or open in another app, such as a website or a call, goes out through that other app. Android may show the alerts on other devices of yours, such as a watch, if you have set it up that way.
 
 **The checker and the camera.** EgtKorin only uses the camera when you tap “Scan QR code” and while you see the capture screen. What the camera sees is used in memory to read the code; it is not stored or sent. The checker for links, messages and QR codes works on the phone: it does not open the link or look it up on the internet, and it does not store or send what you check.

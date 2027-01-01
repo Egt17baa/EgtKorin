@@ -43,6 +43,8 @@ APPROVED = {
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
     # Plan 4 (docs/legal/fuentes-de-datos.md §7)
     "talos-iocs", "adguard-cname-trackers",
+    # Its own list, never `hashes` (condition (c) of its card).
+    "echap-stalkerware-hashes",
     # Plan 5c Task FP-1 (from Task 15): the PSL of the false-positive control and of the checker.
     "publicsuffix-list",
     # Plan 5c Task FP-2 Step 6 (second opinion of 2026-12-20 §2.4; owner's Q1 «Sí»): rule 5's popularity list.
@@ -140,6 +142,7 @@ NOTICE_SOURCE_ATTRIBUTIONS = {
     "perflyst-android-tracking": "Perflyst PiHoleBlocklist: android-tracking.txt",
     "perflyst-session-replay": "android-tracking.txt, SessionReplay.txt (MIT)",
     "adguard-cname-trackers": "AdGuard CNAME disguised trackers list",
+    "echap-stalkerware-hashes": "Stalkerware Indicators of Compromise, by Echap",
     "easylist": "EasyList and EasyPrivacy, by The EasyList authors",
     "easyprivacy": "EasyList and EasyPrivacy, by The EasyList authors",
     "adguard-base-adservers": "AdGuard Filters (ad server and tracking server sections)",
@@ -888,7 +891,7 @@ class SourcesJson(unittest.TestCase):
             self.assertEqual(s["growth_alarm"], cap, sid)
 
     def test_watchware_line_in_the_legal_register_is_counsels_literal(self):
-        # Counsel's T-WATCHWARE, literal, right after «Apps de monitorización (2026-12-20)».
+        # Counsel's T-WATCHWARE, literal, right after «Apps de monitorización».
         text = (ROOT / "docs" / "legal" / "fuentes-de-datos.md").read_text(encoding="utf-8")
         line = ("- **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y "
                 "bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-"
@@ -900,7 +903,7 @@ class SourcesJson(unittest.TestCase):
                 "como dato.\n")
         self.assertEqual(text.count(line), 1)
         before = text.split(line)[0].rsplit("\n- **", 1)[1]
-        self.assertTrue(before.startswith("Apps de monitorización (2026-12-20).**"), before[:60])
+        self.assertTrue(before.startswith("Apps de monitorización.** Se aplica la regla del §10.3. La compilación quita"), before[:60])
 
     def test_monitoring_source_is_not_in_a_danger_kind(self):
         for s in self.doc["sources"]:
@@ -1072,13 +1075,14 @@ class SourcesJson(unittest.TestCase):
         self.assertTrue(sep, "no «Condiciones abiertas» list in the Echap card")
         open_list = re.match(r".*?:\n((?:  +- [^\n]*\n(?:    +[^\n]*\n)*)+)", rest, re.S).group(1)
         items = [flat(i) for i in re.split(r"\n(?=  +- )", open_list.strip("\n"))]
-        self.assertEqual(len(items), 4 if echap_victim_safety_open() else 3, items)
-        self.assertIn("(f) el aviso legal futuro lleva la salvedad sobre datos de terceros — plan que redacte el "
-                      "aviso legal", items[0])
+        self.assertEqual(len(items), 3 if echap_victim_safety_open() else 2, items)
+        # (f) is met: point 5 of the legal notice has the reservation about the data of others.
+        self.assertFalse(any("(f)" in i for i in items))
+        self.assertIn("legal (punto 5) lleva la salvedad sobre datos de terceros", flat(card))
         self.assertIn("(g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 "
-                      "(§4.3)", items[1])
+                      "(§4.3)", items[0])
         self.assertIn("Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada "
-                      "Echap — procedimiento de release del Plan 6", items[2])
+                      "Echap — procedimiento de release del Plan 6", items[1])
         self.assertFalse(any("(h)" in i for i in items))
         # (h) is closed: the user decided not to write to Echap.
         self.assertIn("El usuario decidió el 2026-12-10 no escribir a Echap: el enlace del README a la CC BY 4.0 "

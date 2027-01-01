@@ -3868,8 +3868,8 @@ queda como está y se reintenta después. El análisis completo no pregunta: mir
   `release_body`; si alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified
   versions of the listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el
   cuerpo es byte a byte el de siempre. La fuente de Echap lo es, y su `license` es exactamente
-  `CC-BY-4.0` (`test_echap_source_rule_self_test`: otra grafía quitaría la frase en silencio); hoy no está en
-  `data/sources.json`. Cuando está, `lists.yml` comprueba en cada compilación que la frase está en el cuerpo (paso
+  `CC-BY-4.0` (`test_echap_source_rule_self_test`: otra grafía quitaría la frase en silencio). Mientras esté en
+  `data/sources.json`, `lists.yml` comprueba en cada compilación que la frase está en el cuerpo (paso
   «Echap source», `scripts/check_echap.py`). Desde la
   tarea FP-R, toda publicación cuyo manifiesto no tiene lista `malware` lleva al final `MALWARE_WITHDRAWAL_NOTE`, el
   texto literal del abogado (ES y EN); su frase de

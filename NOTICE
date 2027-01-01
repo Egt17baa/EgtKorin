@@ -121,6 +121,16 @@ Data (block lists distributed by the signed list channel)
 - CERT Polska Warning List (NASK-PIB), used under its data usage policy (https://cert.pl/en/warning-list/). No cooperation, partnership, endorsement, certification or support by NASK-PIB or CERT Polska is implied.
 - EgtKorin own lists (data/lists/ads.txt, data/lists/trackers.txt) - Apache-2.0, written by the project.
 
+- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -
+  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (columns SHA256,
+  Package Name and Certificate; column App and file watchware.yaml used only to exclude apps) -
+  licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Provided "as is", without warranties; see
+  the licence, section 5. The source states: "there is no guarantee that it is accurate".
+  Modified by EgtKorin: entries normalised, deduplicated and filtered; each package name and
+  certificate pair converted to a SHA-256 value; compiled to the EgtKorin binary list format as
+  a separate list. No cooperation, partnership or endorsement by Echap is implied.
+
 MIT permission notice, applicable to the MIT-licensed lists above
 (Copyright (c) 2018 Anudeep ND; Copyright (c) 2018 Perflyst;
 Copyright 2021 Adguard Software Ltd):
