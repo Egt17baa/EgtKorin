@@ -92,7 +92,7 @@ def step(name):
 def steps(device, apk, texts):
     with step("install"):
         device.run("install", "-r", str(apk), timeout=300)
-        device.shell("pm grant %s android.permission.POST_NOTIFICATIONS" % device.package)
+        device.allow_notifications()
         for size in (("-G", "16M"), ("-c",)):
             device.run("logcat", *BUFFERS, *size)
     with step("filter on"):

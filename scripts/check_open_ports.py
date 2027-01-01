@@ -9,7 +9,7 @@ are turned on from its own screens. Then /proc/net/{tcp,tcp6,udp,udp6} are read 
 LISTEN, or a UDP one without a peer that stays from one reading to the next, of the app's uid or of an isolated process
 (the analyzer's uids, which may have no network at all). Last, a port is opened on purpose with the app's uid: if this
 check does not see it, it is blind, and red. So is a table that cannot be read, or a filter that is not active to the
-end. Standard library only.
+end; then what Android says of the app's notifications and the app's last log lines are printed. Standard library only.
 Usage: check_open_ports.py --package PACKAGE [--seconds N]
 """
 import argparse
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 
+import e2e_faults
 from device_ui import Device, DeviceError, strings
 
 TABLES = ("tcp", "tcp6", "udp", "udp6")
@@ -115,12 +116,42 @@ def seen_on_purpose(device, uid, control, said):
 def everything_on(device):
     """The app's modules, its filter and its checker on, from its own screens, as a person turns them on."""
     texts = strings()
+    device.allow_notifications()
     device.open_app()
     device.turn_on(texts["module_antivirus"])
     device.turn_on(texts["files_tab"], also=(texts["files_consent_confirm"],))
     device.turn_filter_on()
     device.tap_text(texts["check_title"])
     device.tap_text(texts["check_qr_scan"])
+
+
+def permission(device):
+    """What Android says of the app's leave to post notifications."""
+    said = device.shell("dumpsys package " + device.package, check=False)
+    return [line for line in said.splitlines() if "POST_NOTIFICATIONS: " in line]
+
+
+def records(device):
+    """The app's own records in Android's list of notifications."""
+    parts = re.split(r"(?m)^(?=\s*NotificationRecord\()", device.shell("dumpsys notification --noredact", check=False))
+    return [line for part in parts if "pkg=%s " % device.package in part.split("\n", 1)[0] for line in part.splitlines()[:60]]
+
+
+def last_lines(device):
+    """The last lines of the log that the app's processes wrote, or that name it."""
+    lines = device.run("logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-b", "events", timeout=180).splitlines()
+    pids = set(map(str, e2e_faults.app_pids(e2e_faults.Patterns(device.package), lines)))
+    return [line for line in lines if device.package in line or (line.split() + [""] * 3)[2] in pids][-200:]
+
+
+def explain(device):
+    """For the log of a red: what may say why the filter's notification is not there. It never hides the red."""
+    for what, read_it in (("leave to post notifications", permission), ("notifications of the app", records),
+                          ("last lines of the app's log", last_lines)):
+        try:
+            print("--- %s\n%s" % (what, "\n".join(read_it(device)) or "none"))
+        except DeviceError as e:
+            print("--- %s: cannot be read: %s" % (what, e))
 
 
 def judge(device, seconds, still_on, control):
@@ -134,6 +165,7 @@ def judge(device, seconds, still_on, control):
         if not still_on():
             errors.append("the filter was not active to the end: this did not look at everything on; read now: "
                           + device.filter_state())
+            explain(device)
         said = []
         if not seen_on_purpose(device, uid, control, said):
             errors.append("a port opened on purpose with the app's uid was not seen: this check is blind (%s)" % "; ".join(said))
@@ -158,6 +190,7 @@ def main(argv=None):
         everything_on(device)
     except DeviceError as e:
         print("::error::open ports: not everything could be turned on: %s" % e)
+        explain(device)
         return 1
     return judge(device, args.seconds, lambda: device.filter_active((texts["filter_active"],)),
                  lambda uid, port, way: port_on_purpose(device, uid, port, way))

@@ -205,5 +205,17 @@ class NoCheckEndsTheStepAlone(unittest.TestCase):
         self.assertEqual(2, len(left), left)
 
 
+class MemoryOfTheTable(unittest.TestCase):
+    def test_it_runs_alone_once_and_has_to_say_that_it_passed(self):
+        script = smoke()
+        self.assertIn('memory_test="$pkg.files.FileTableMemoryTest"', script)
+        rest = re.search(r'-e notClass "([^"]*)"', script)
+        self.assertIn("$memory_test", rest[1].split(","))
+        run_it = 'e2e_run "memory of the table of results" "$memory_test"\n'
+        self.assertEqual(1, script.count(run_it))
+        self.assertEqual("require_passed FileTableMemoryTest peak_with_200000_rows_is_that_of_50000",
+                         script.split(run_it)[1].split("\n")[0].strip())
+
+
 if __name__ == "__main__":
     unittest.main()

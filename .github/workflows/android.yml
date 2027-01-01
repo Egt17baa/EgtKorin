@@ -766,6 +766,8 @@ jobs:
           check_cost_test="$pkg.check.CheckCostTest"
           filter_cost_test="$pkg.filter.FilterCostTest"
           live_scan_test="$pkg.check.LiveScanEndToEndTest"
+          # The memory of the table of results: its own run too, for a process with nothing else in it.
+          memory_test="$pkg.files.FileTableMemoryTest"
           checker_tests="$check_test,$qr_test,$old_lists_test,$parity_test,$check_cost_test,$filter_cost_test,$live_scan_test"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # Plan 5c Task 24: the camera this row was started with, and what the image makes of it.
@@ -1297,7 +1299,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$report_test,$watch_test,$matrix_test,$checker_tests" \
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$report_test,$watch_test,$matrix_test,$memory_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
@@ -1589,6 +1591,9 @@ jobs:
           require_passed FilterCostTest filter_load_with_enlarged_ads_and_trackers_is_bounded
           checker_measure 'FilterCostTest (cost|peak_mib).*' 'to_director=yes'
           adb shell rm -rf "$big_on_device" "$corpus_on_device" || true
+          # Its line «file table memory fewKb=… manyKb=… heldKb=…» has the peaks.
+          e2e_run "memory of the table of results" "$memory_test"
+          require_passed FileTableMemoryTest peak_with_200000_rows_is_that_of_50000
           # «Escanear QR». A change of CAMERA ends the app's process, so each state of the permission is a run of
           # its own: never asked, refused for good (user-fixed), granted. The row without a camera has the button too
           # (camera.any), so it asks as well; only «refused for good» is left to the rows with one.
