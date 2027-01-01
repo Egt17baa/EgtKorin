@@ -47,8 +47,8 @@ use super::url::{
 
 /// Times that the `%XX` of a value are read.
 const MAX_READ: usize = 3;
-/// Values of one link that are read whole, at most, of each kind ([`Value::is_in_text`]): more is a doubt, and of
-/// the others only a listed host counts ([`Inside::late`]).
+/// Values of one link that are read whole, at most: the ones with two slashes after a sign of the link, and as many
+/// of the others. More is a doubt, and then only a listed host counts ([`Inside::late`]).
 const MAX_VALUES: usize = 32;
 /// Bytes of a value that are looked at to know if it starts as an address: `https://` with every
 /// character escaped three times is 216.
@@ -130,8 +130,8 @@ pub(crate) fn inside(
     };
     let read_on = (!after.glued.is_empty()).then(|| format!("{link}{}", after.glued));
     if !out.doubt {
-        // After a sign of the link, and in a text.
-        let (mut signs, mut texts) = (0, 0);
+        // The ones with two slashes after a sign of the link, and the others.
+        let (mut signs, mut others) = (0, 0);
         let mut late = HashSet::new();
         // Where the last address starts: it is there once.
         let mut last = None;
@@ -157,13 +157,27 @@ pub(crate) fn inside(
             if last == Some(at) {
                 continue;
             }
-            if !readings(start).any(|text| address_of(&text, base).is_some()) {
+            // Whether it is a short one each time that it is an address.
+            let mut is_short = None;
+            for text in readings(start) {
+                if let Some(address) = address_of(&text, base) {
+                    is_short = Some(address.is_short);
+                }
+                if is_short == Some(false) {
+                    break;
+                }
+            }
+            let Some(is_short) = is_short else {
                 out.doubt |= !out.doubt && is_escaped_more(value, base, &reader);
                 continue;
-            }
+            };
             last = Some(at);
             let longer = longer.filter(|longer| longer.len() > value.len());
-            let values = if is_in_text { &mut texts } else { &mut signs };
+            let values = if is_in_text || is_short {
+                &mut others
+            } else {
+                &mut signs
+            };
             *values += 1;
             if *values > MAX_VALUES {
                 out.doubt = true;

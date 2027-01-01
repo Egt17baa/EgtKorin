@@ -1442,12 +1442,14 @@ fn many_addresses_hide_no_listed_one() {
 #[test]
 fn addresses_in_a_text_take_no_place_from_the_others() {
     let clean = lists(&[], MatchKind::Exact);
-    let words = "%20https%3A%2F%2Fa.test".repeat(MAX_VALUES);
-    let signs = "&u=https%3A%2F%2Fa.test".repeat(MAX_VALUES - 1);
-    let link = format!("https://a.test/r?t=Mira{words}{signs}&u=https%3A%2F%2F1.2.3.4%2Fx");
-    for report in [pasted(&clean, &link), qr(&clean, &link)] {
-        assert_eq!(report.level, Level::Caution);
-        assert!(report.complete());
+    for word in ["%20https%3A%2F%2Fa.test", "&t=https%3A%2Fa.test"] {
+        let words = word.repeat(MAX_VALUES);
+        let signs = "&u=https%3A%2F%2Fa.test".repeat(MAX_VALUES - 1);
+        let link = format!("https://a.test/r?t=Mira{words}{signs}&u=https%3A%2F%2F1.2.3.4%2Fx");
+        for report in [pasted(&clean, &link), qr(&clean, &link)] {
+            assert_eq!(report.level, Level::Caution);
+            assert!(report.complete());
+        }
     }
 }
 
