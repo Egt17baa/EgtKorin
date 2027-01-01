@@ -175,7 +175,7 @@ class FakeQuarantineFs(
     /** Documents whose size the provider does not give (audit DNH-M3: unknown is never «empty»). */
     val documentSizeUnknown = mutableSetOf<Uri>()
 
-    /** Opening a document for writing fails before it is open (a provider that refuses `"wt"` and `"w"`). */
+    /** Opening a document for writing fails before it is open (a provider that refuses every mode). */
     var documentOpenFailure = false
 
     /** The process dies while a document is being opened for writing, before it is open. */

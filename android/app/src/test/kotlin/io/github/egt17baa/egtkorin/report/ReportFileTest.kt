@@ -640,7 +640,7 @@ class ReportFileTest {
         before = { if (it == "write") throw refused() }
         assertEquals(Saved.Failed(leftBehind = true), save())
         val log = ShadowLog.getLogs().joinToString("\n") { it.msg + it.throwable?.stackTraceToString().orEmpty() }
-        assertTrue(log, "mode wt refused" in log && "ForeignProviders" in log)
+        assertTrue(log, "mode rw refused" in log && "ForeignProviders" in log)
         assertFalse(log, NAME in log || log.contains("report", ignoreCase = true))
     }
 
