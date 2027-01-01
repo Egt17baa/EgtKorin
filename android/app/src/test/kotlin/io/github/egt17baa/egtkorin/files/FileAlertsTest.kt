@@ -406,6 +406,21 @@ class FileAlertsTest {
         assertEquals("none said", FileAlertKind.RISK, kind())
     }
 
+    /** What an analysis that was cut short did not see is not known: no finding of it is the only one. */
+    @Test
+    fun a_risk_of_an_analysis_cut_short_always_asks_for_its_alert() {
+        val limits = setOf("no_hash_list", "hash_only_format")
+        for (code in listOf("office_macro", "pdf_javascript")) {
+            val row = risk("$DOWNLOAD/a.pdf").copy(findings = listOf(FileFinding(code, null)))
+            for (issue in AnalyzerCodes.ISSUES + "later") {
+                for (issues in listOf(listOf(issue), listOf("no_hash_list", issue))) {
+                    val kind = FileAlertKind.of(row.copy(status = FileStatus.PARTIAL, issues = issues))
+                    assertEquals("$code $issues", FileAlertKind.RISK.takeIf { issue !in limits }, kind)
+                }
+            }
+        }
+    }
+
     /** One posted by an earlier version goes with the next sweep, and its mark with it. */
     @Test
     fun an_alert_already_up_for_a_common_content_is_taken_down() {
