@@ -56,8 +56,11 @@ import java.nio.file.Paths
  * - **One file at a time**, under one [Mutex], on [dispatcher]; cancellation is checked between files. With the module
  *   off (`Settings.filesEnabled`, read fail-safe), without «Acceso a todos los archivos» ([access], read at the start
  *   of every call, never «granted» when unknown) every call returns 0 / null and touches nothing.
- * - **Skipped**, never opened: a temporary name (`.crdownload`, `.part`, `.partial`, `.download`, `.tmp`, and the
- *   `.pending-` / `.trashed-` prefixes) and anything under EgtKorin's own folders ([privateDirs]).
+ * - **Skipped**, never opened: what is in Android's trash (`.trashed-`), anything under EgtKorin's own folders
+ *   ([privateDirs]), and a temporary name (`.crdownload`, `.part`, `.partial`, `.download`, `.tmp`, and the
+ *   `.pending-` prefix), but for a full scan ([ScanCause.FULL]) once its file has not changed for a day
+ *   ([FileScanRules.changedLately]): any file may take such a name. A good result stored for one goes when its file
+ *   changes ([skipped]).
  * - **Unchanged** files are not read again: on an emulated volume ([emulated]) only, the same path and the same
  *   device, inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; a row may be skipped only when
  *   the file did not change while it was read and was not written just before, [FileIdentities.skippable]), the same
@@ -180,6 +183,8 @@ class FileScanQueue(
      * ([clock]). Null (the default, and when it cannot be known): no row counts as stored before this boot.
      */
     private val bootedAtMs: () -> Long? = { null },
+    /** A file's `stat` (null: unreadable): when a temporary name last changed. */
+    private val stamp: (File) -> FileIdentity? = FileStamps::read,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -224,7 +229,7 @@ class FileScanQueue(
     private var storedTakenUp = false
 
     /**
-     * Scans [paths] in order, as one pass ([cause] names it for the caller). Returns what the pass did; with the module
+     * Scans [paths] in order, as one pass ([cause]: only a full scan reads old temporary names). Returns what the pass did; with the module
      * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
      * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
      * it (scanned, skipped, unchanged or not opened): whether it was looked at, or skipped by rule and so not examined,
@@ -232,13 +237,15 @@ class FileScanQueue(
      * for the analyzer is told when its second try ends. A path the pass never reached is never told. A pass that could
      * not run at all (module off, access unreadable) answers [PassResult.ran] false (review I-1 of lane 2).
      */
-    @Suppress("UnusedParameter") // Every cause follows the same rules; the cause names the pass for its callers.
     suspend fun scanPaths(
         paths: Collection<String>,
         cause: ScanCause,
         takeUpStored: Boolean = true,
         onDone: (suspend (path: String, examined: Boolean, found: Boolean) -> Unit)? = null,
-    ): PassResult = serial(NOT_RUN) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
+    ): PassResult =
+        serial(NOT_RUN) {
+            runPass(paths.distinct().toMutableList(), takeUpStored, cause == ScanCause.FULL, onDone)
+        }
 
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
@@ -251,6 +258,7 @@ class FileScanQueue(
     private suspend fun runPass(
         left: MutableList<String>,
         takeUpStored: Boolean,
+        full: Boolean = false,
         onDone: (suspend (String, Boolean, Boolean) -> Unit)? = null,
     ): PassResult =
         alerts.batch {
@@ -259,7 +267,7 @@ class FileScanQueue(
             val pass = Pass(readVersion(), readListAt(), ownDirs())
             if (takeUpStored) rematch(pass)
             if (takeUpStored) rematchListed(pass)
-            if (!pass.stopped) scanList(pass, left, onDone)
+            if (!pass.stopped) scanList(pass, left, full, onDone)
             if (takeUpStored && !pass.stopped) retryStored(pass)
             if (takeUpStored && !pass.stopped) readStale(pass)
             if (takeUpStored && !pass.stopped) readUnlisted(pass)
@@ -269,6 +277,7 @@ class FileScanQueue(
     private suspend fun scanList(
         pass: Pass,
         left: MutableList<String>,
+        full: Boolean,
         onDone: (suspend (String, Boolean, Boolean) -> Unit)?,
     ) {
         val queue = ArrayDeque(left.toList())
@@ -280,7 +289,7 @@ class FileScanQueue(
             val path = queue.removeFirst()
             progressState.value = FileScanProgress(true, done, total, path)
             val foundBefore = pass.found
-            val outcome = scanOne(pass, path)
+            val outcome = scanOne(pass, path, full)
             if (outcome == Outcome.PUT_BACK && putBack.add(path)) {
                 queue.addLast(path)
                 total++
@@ -786,7 +795,7 @@ class FileScanQueue(
             val row = results.get(path) ?: return@serial null
             val reason = userMoveReason(row) ?: return@serial null
             if (!row.sha256.equals(sha256, ignoreCase = true)) return@serial null
-            if (skipped(path, ownDirs())) return@serial null
+            if (neverScanned(path, ownDirs())) return@serial null
             val file = openOrNull(path) ?: return@serial null
             file.use {
                 val hash = engine.hash(it)
@@ -897,8 +906,9 @@ class FileScanQueue(
     private suspend fun scanOne(
         pass: Pass,
         path: String,
+        full: Boolean,
     ): Outcome {
-        if (skipped(path, pass.ownDirs)) return Outcome.SKIPPED
+        if (skipped(path, pass.ownDirs, old = full)) return Outcome.SKIPPED
         quarantine.awaitRestore(path)
         pass.examined++
         pass.scanned += path
@@ -929,7 +939,7 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
         listKnows: Boolean = false,
     ) {
-        if (skipped(path, pass.ownDirs)) return
+        if (skipped(path, pass.ownDirs, old = true)) return
         quarantine.awaitRestore(path)
         pass.scanned += path
         val file = openOrNull(path)
@@ -1673,10 +1683,33 @@ class FileScanQueue(
             emptyList()
         }
 
-    private fun skipped(
+    private fun neverScanned(
         path: String,
         ownDirs: List<Path>,
-    ): Boolean = FileScanRules.temporary(File(path).name) || FileScanRules.own(path, ownDirs)
+    ): Boolean = FileScanRules.trashed(File(path).name) || FileScanRules.own(path, ownDirs)
+
+    /**
+     * Whether [path] is skipped by rule. A temporary name is, but with [old] only while its file changed lately, and
+     * never one that waits for its first read since it was put back: EgtKorin wrote it whole. What is stored of a file
+     * skipped by its name speaks for it as it was read: once it changed the row goes, until the full scan reads it
+     * again; bad news stays until then.
+     */
+    private suspend fun skipped(
+        path: String,
+        ownDirs: List<Path>,
+        old: Boolean,
+    ): Boolean {
+        if (neverScanned(path, ownDirs)) return true
+        val file = File(path)
+        if (!FileScanRules.temporary(file.name)) return false
+        val row = results.get(path)
+        val waits = row != null && FileScanRules.unread(row)
+        if (waits || (old && !FileScanRules.changedLately(stamp(file), wallMs()))) return false
+        if (row != null && !row.verdict.badNews() && !FileIdentities.sameFile(row, stamp(file))) {
+            results.delete(listOf(path))
+        }
+        return true
+    }
 
     internal companion object {
         /** `offer` refuses past this many waiting paths (bulk): the watcher asks for a recovery scan. */
@@ -1840,7 +1873,8 @@ internal object FileScanRules {
     private fun apkRank(level: String?): Int = RiskLevel.entries.firstOrNull { it.name == level }?.ordinal ?: -1
 
     private val TEMP_SUFFIXES = listOf(".crdownload", ".part", ".partial", ".download", ".tmp")
-    private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
+    private const val TRASHED = ".trashed-"
+    private val TEMP_PREFIXES = listOf(".pending-", TRASHED)
 
     /**
      * Failures that may pass: retried whatever else holds. Not `unreadable`: only a short hash ([shortRead]) is read
@@ -1868,6 +1902,26 @@ internal object FileScanRules {
     private const val FIRST_SHORT_READ_WAIT_MS = 15 * 60_000L
     private const val SHORT_READ_GROWTH = 4
     private const val MAX_SHORT_READ_WAIT_MS = 24 * 60 * 60_000L
+
+    /** How long a file with a temporary name must go without a change for the full scan to read it. */
+    private const val TEMPORARY_REST_MS = 24 * 60 * 60_000L
+    private const val NS_PER_MS = 1_000_000L
+
+    /**
+     * Whether a file with [now]'s dates changed within a day of [wallMs]: a download may still be writing it. Its
+     * ctime decides (an app can set the mtime back or ahead); the mtime only when there is none. Dates that cannot be
+     * read, or more than a day ahead, are not «lately»: nothing unknown keeps a file out of the full scan.
+     */
+    fun changedLately(
+        now: FileIdentity?,
+        wallMs: Long,
+    ): Boolean {
+        val changedMs = now?.let { it.ctimeNs?.div(NS_PER_MS) ?: it.mtimeMs } ?: return false
+        return kotlin.math.abs(wallMs - changedMs) < TEMPORARY_REST_MS
+    }
+
+    /** What is in Android's trash, by the name MediaProvider gives it. */
+    fun trashed(name: String): Boolean = name.lowercase().startsWith(TRASHED)
 
     /** A browser's or the system's temporary name (spec §5.5, «Qué se salta»): the final name comes with a rename. */
     fun temporary(name: String): Boolean {

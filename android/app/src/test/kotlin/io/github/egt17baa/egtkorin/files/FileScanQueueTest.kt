@@ -388,7 +388,11 @@ class FileScanQueueTest {
         emulated = { emulatedVolume },
         wallMs = { wall },
         roots = { listOf(shared) },
+        stamp = { stampOf(it) },
     )
+
+    /** What a file's `stat` says (null: it cannot be read). */
+    private var stampOf: (File) -> FileIdentity? = FakeQuarantineFs::identityOf
 
     private fun file(
         rel: String,
@@ -2157,6 +2161,111 @@ class FileScanQueueTest {
         assertEquals(listOf(real.path), engine.opens)
         assertEquals(1, result.examined)
         assertEquals(setOf(real.path), results.rows.value.keys)
+    }
+
+    private val temporaryNames =
+        listOf("a.crdownload", "b.part", "c.partial", "d.download", "e.tmp", ".pending-1-f.apk", "H.TMP")
+
+    private fun full(
+        vararg files: File,
+        q: FileScanQueue = queue(),
+    ): PassResult = runBlocking { q.scanPaths(files.map { it.path }, ScanCause.FULL) }
+
+    /** A temporary name unchanged for a day is an abandoned or a disguised file: the full scan reads it. */
+    @Test
+    fun a_temporary_name_unchanged_for_a_day_is_read_by_the_full_scan() {
+        val temps = temporaryNames.map { file("Download/$it") }
+        val evil = knownMalware("Download/evil.tmp")
+        wall = System.currentTimeMillis() + 25 * HOUR_MS
+
+        val result = full(*(temps + evil).toTypedArray())
+
+        assertEquals((temps + evil).map { it.path }, engine.opens)
+        assertEquals(temps.size + 1, result.examined)
+        assertFalse("a known match was left in its place", evil.exists())
+        assertEquals(QuarantineState.HELD, quarantined().single().state)
+    }
+
+    /** One that changed within the day is a download in progress; only the full scan reads the old ones. */
+    @Test
+    fun a_temporary_name_is_left_alone_while_recent_and_by_the_watch() {
+        val temps = temporaryNames.map { file("Download/$it") }.toTypedArray()
+        wall = System.currentTimeMillis() + 23 * HOUR_MS
+        assertEquals(0, full(*temps).examined)
+        wall = System.currentTimeMillis() + 25 * HOUR_MS
+        for (cause in listOf(ScanCause.WATCH, ScanCause.RECOVERY, ScanCause.PERIODIC)) {
+            assertEquals(0, runBlocking { queue().scanPaths(temps.map { it.path }, cause) }.examined)
+        }
+        assertTrue(engine.opens.isEmpty())
+        assertTrue(results.rows.value.isEmpty())
+    }
+
+    /** What is in Android's trash stays out, however old. */
+    @Test
+    fun the_trash_is_never_read_by_the_full_scan() {
+        val trashed = arrayOf(file("Download/.trashed-1-g.apk"), file("Download/.Trashed-2-h.part"))
+        wall = System.currentTimeMillis() + 1_000 * HOUR_MS
+        assertEquals(0, full(*trashed).examined)
+        assertTrue(engine.opens.isEmpty())
+    }
+
+    /** A date that cannot be read, or that is days ahead, never keeps a temporary name out of the full scan. */
+    @Test
+    fun a_temporary_name_with_no_date_to_trust_is_read_by_the_full_scan() {
+        val f = file("Download/a.part")
+        stampOf = { null }
+        assertEquals(1, full(f).examined)
+        stampOf = FakeQuarantineFs::identityOf
+        wall = System.currentTimeMillis() - 48 * HOUR_MS
+        assertEquals(1, full(f).examined)
+    }
+
+    /** A stored temporary name is taken up again as any other row, and its good result goes once it changes. */
+    @Test
+    fun a_stored_temporary_name_follows_its_file() {
+        val f = file("Download/a.part")
+        wall = System.currentTimeMillis() + 25 * HOUR_MS
+        full(f)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        // A new list knows its stored hash: the match is moved, though nobody offers its path.
+        engine.known += sha(f)
+        listAt = LIST_AT + 1
+        runBlocking { queue().rematchStored() }
+        assertFalse("a stored match was left in its place", f.exists())
+
+        val g = file("Download/b.part")
+        wall = System.currentTimeMillis() + 25 * HOUR_MS
+        full(g)
+        assertEquals(FileVerdict.NO_MATCH, row(g)?.verdict)
+        g.writeText("the download goes on")
+        wall = System.currentTimeMillis() + HOUR_MS
+        scan(g)
+        assertNull("an old result speaks for new bytes", row(g))
+    }
+
+    /** A file EgtKorin put back is whole: it is read, whatever its name and however recent. */
+    @Test
+    fun a_restored_temporary_name_is_read_at_once() {
+        val f = file("Download/back.part")
+        val read = row(f.path, FileVerdict.UNSCANNED, sha256 = sha(f))
+        results.rows.value +=
+            f.path to read.copy(status = FileStatus.HASHED, analyzerVersion = FileScanRules.NO_ANALYZER)
+        scan(f)
+        assertEquals(listOf(f.path), engine.opens)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
+    /** Bad news about a temporary name is not lowered because the file changed: the next full scan decides. */
+    @Test
+    fun a_stored_risk_of_a_temporary_name_stays_when_the_file_changes() {
+        val f = file("Download/a.part")
+        engine.script["a.part"] = mutableListOf(Answer.Risky)
+        wall = System.currentTimeMillis() + 25 * HOUR_MS
+        full(f)
+        f.writeText("changed")
+        wall = System.currentTimeMillis() + HOUR_MS
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
     }
 
     @Test

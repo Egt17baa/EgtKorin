@@ -214,6 +214,7 @@ class FullScanRunnerTest {
             hashesListAt = { LIST_AT },
             analyzerVersion = { checkNotNull(version) { "no version" } },
             clock = { now },
+            stamp = FakeQuarantineFs::identityOf,
         )
     }
 
