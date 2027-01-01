@@ -74,7 +74,9 @@ internal object FileReplyJson {
 
     /** Known by their first bytes alone, so they never come without [HASH_ONLY_FORMAT]. */
     val MEDIA_FORMATS = setOf("image", "video", "sound", "font")
-    private val FORMATS =
+
+    /** Every format that the engine names (`file_format` of the file of codes common with it). */
+    val FORMATS =
         setOf("zip", "apk", "officeopenxml", "pdf", "elf", "pe", "rar", "sevenzip", "gzip", "tar", "ole2", "other") +
             MEDIA_FORMATS
     private val SHA256_HEX = Regex("[0-9a-f]{64}")

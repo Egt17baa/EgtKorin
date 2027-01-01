@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.core
 
+import io.github.egt17baa.egtkorin.files.FileReplyJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,7 +34,7 @@ class AnalyzerCodesTest {
 
     @Test
     fun analyzer_codes_match_formats_table() {
-        val issues = table("#### Códigos de `issues`")
+        val issues = table("#### Códigos de `issues`") + table(LARGE)
         val findings = table("#### Códigos de hallazgos")
         assertTrue("issues table not found", issues.size >= MIN_ISSUES)
 
@@ -51,7 +52,51 @@ class AnalyzerCodesTest {
         assertTrue(AnalyzerCodes.ISSUES.none { it in AnalyzerCodes.FINDINGS })
     }
 
+    /** The one file of codes that the engine's tests read too: a code of either that the other lacks fails here. */
+    @Test
+    fun the_codes_are_those_of_the_file_common_with_the_engine() {
+        val lines = File("../../core/crates/korin-core/tests/data/analyzer_codes.tsv").readLines()
+        assertEquals("set\tcode", lines.first())
+        val sets = lines.drop(1).map { it.split("\t") }.groupBy({ it[0] }, { it[1] })
+        val own = table(LARGE).map { it.code }
+        val queue = sets.getValue("queue_issue")
+        assertEquals(sets.getValue("file_issue") + queue + own, AnalyzerCodes.ISSUES.toList())
+        assertEquals(queue + own, AnalyzerCodes.APP_QUEUE.toList())
+        assertEquals(sets.getValue("file_finding") + sets.getValue("app_finding"), AnalyzerCodes.FINDINGS.toList())
+        assertEquals(sets.getValue("app_finding"), AnalyzerCodes.APP_FINDINGS.toList())
+        assertEquals(sets.getValue("file_format").toSet(), FileReplyJson.FORMATS)
+        assertEquals(sets.getValue("page_issue"), own.filter { it in sets.getValue("page_issue") })
+        assertEquals(sets.getValue("app_issue").toSet(), APP_ISSUES)
+        assertEquals("a set that the app does not look at", KNOWN_SETS, sets.keys)
+    }
+
     private companion object {
+        const val LARGE = "#### Códigos de los archivos grandes y del analizador cerrado"
+
+        /** An app's: each is a failure of its own or an error of the engine, and never a complete analysis. */
+        val APP_ISSUES =
+            setOf(
+                "unreadable",
+                "too_large",
+                "not_zip",
+                "zip_limit",
+                "ambiguous",
+                "dex_invalid",
+                "dex_too_large",
+                "ratio",
+                "time_limit",
+            )
+        val KNOWN_SETS =
+            setOf(
+                "reply_kind",
+                "file_format",
+                "file_finding",
+                "app_finding",
+                "file_issue",
+                "queue_issue",
+                "page_issue",
+                "app_issue",
+            )
         const val MIN_ISSUES = 20
     }
 }

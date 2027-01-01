@@ -3959,8 +3959,8 @@ el del hash en el proceso de la app y los de la cola de la app. `korin_core::sca
 es la copia en Rust de las filas cuyo origen es el analizador (`scan::file` y la respuesta), en este
 orden: son los únicos que una respuesta puede traer. Una prueba (`tests/file_scan.rs`,
 `issue_codes_match_formats_table`) compara las dos. `AnalyzerCodes` (Kotlin, `core/AnalyzerCodes.kt`)
-es la copia de la app de **esta tabla entera** (`ISSUES`, todos los códigos en este orden; `APP_QUEUE`,
-los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk` y
+es la copia de la app de **esta tabla entera** y de la siguiente (`ISSUES`, todos los códigos en este orden;
+`APP_QUEUE`, los de origen `nativeHashFd` y cola de la app) y de la de hallazgos (`FINDINGS`, con `apk_high_risk` y
 `stalkerware_list_match`, que añade la app: `APP_FINDINGS`); una prueba de la app (`AnalyzerCodesTest`) la compara con este fichero, y la prueba
 de textos exige un texto por código.
 
@@ -3968,7 +3968,7 @@ El fichero común de códigos es `core/crates/korin-core/tests/data/analyzer_cod
 una línea por código, separada por un tabulador y en el orden de su tabla. Conjuntos: `reply_kind`, `file_format`,
 `file_finding` y `app_finding` (hallazgos), `file_issue` y `queue_issue` (motivos), `page_issue` (`changed`) y
 `app_issue` (el paso de rastreadores de una app). `tests/analyzer_codes.rs` lo compara con el motor y con este
-documento: un código nuevo en uno solo de los tres sitios es un fallo.
+documento, y `AnalyzerCodesTest` con la app: un código nuevo en uno solo de los sitios es un fallo.
 
 Los `probe_*` del gancho de prueba no están aquí: solo existen con
 `test-hooks`.
@@ -4004,6 +4004,15 @@ Los `probe_*` del gancho de prueba no están aquí: solo existen con
 | `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
 | `size_unconfirmed` | cola de la app (Tarea 29, CRY-021) | Un archivo elegido o compartido sin tamaño declarado llegó por un descriptor que no es un archivo normal (una tubería): nada confirma que la copia sea el archivo entero. Una coincidencia de hash sigue valiendo. |
 | `read_empty` | cola de la app | La lectura del archivo dio 0 bytes. A través del montaje EgtKorin no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, así que una lectura vacía nunca es «Sin coincidencias»: es una fila incompleta con este código, un límite declarado como `hash_only_format` (no retiene el módulo, no avisa) que además no respalda ningún positivo. Sola en una fila se muestra como «Leído vacío», contada aparte y la última, nunca entre los fallos ni como «Análisis parcial»; junto a otro código de fallo, la fila es ese fallo. Lo añade `FileVerdicts.decide` para todo el que decide (la cola y un archivo elegido o compartido). |
+
+#### Códigos de los archivos grandes y del analizador cerrado
+
+Más motivos que solo pone la app, nunca una respuesta del analizador: los de un archivo de más de 256 MiB y los de quién
+cerró el proceso aislado. `changed` lo dice el motor en una página (`page_issue` del fichero común) y la app lo guarda con
+ese nombre. Van en `AnalyzerCodes` detrás de los de la tabla anterior, en este orden, y cada uno tiene su texto.
+
+| Código | Origen | Significado |
+|--------|--------|-------------|
 | `large_waiting` | cola de la app | Un archivo de más de 256 MiB cuyo hash entero ya se ha comparado y que espera su turno para leerse por páginas (o para la siguiente). No dice que el análisis se cortara: sigue después. Retiene el módulo, contado aparte de los fallos. |
 | `large_not_compared` | cola de la app | Un archivo de más de 4 GiB que espera su turno incluso para calcular su hash: aún no se ha comparado con nada. Retiene el módulo como `large_waiting`. |
 | `large_media_hash_only` | cola de la app | `hash_only_format` de una foto, un vídeo, un sonido o una fuente de más de 256 MiB: el mismo límite declarado, con su propio texto. |
