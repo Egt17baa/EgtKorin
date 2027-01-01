@@ -1373,9 +1373,11 @@ Siempre estas claves, en este orden, y ninguna más:
   (arrastre 4), y su `clean` es `not_applicable`.
 - **Una dirección escrita dentro de un enlace** (`https://a.test/r?u=https%3A%2F%2Fb.test%2Fx`, en botones de
   compartir, entradas con cuenta, correos con seguimiento) tiene su propia tarjeta (`check::inside`).
-  - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`: lo que sigue a un `=`
-    (hasta el siguiente `&` o `#`), lo que sigue a una `/`, la consulta entera o el fragmento entero, si,
-    leyendo sus `%XX` hasta tres veces, empieza por `http://` o `https://`, o por `//` justo tras el `=`. `\`
+  - **Dónde.** Tras la primera `/`, `?`, `#` o `\` de un enlace `http`, `https` o `www.`, en cualquier sitio: leyendo
+    sus `%XX` hasta tres veces, ahí empieza una dirección si dice `http://` o `https://`, también tras otras palabras
+    (`?text=Mira%20https%3A%2F%2Fb.test`), o `//` justo tras un `=`. Con una sola barra tras el esquema, o ninguna, lo
+    es si lleva un nombre con un sufijo de la lista (`/https:/b.test`). En la consulta, o tras un `=` o un `&`, acaba en
+    el siguiente `&` o `#`. `\`
     vale como `/`, y los tabuladores y los saltos no cuentan, como en un navegador; tampoco los espacios y los
     controles de delante, los que sean y como estén escritos (el `+` de una consulta es un espacio). U+00A0 y U+3000
     no son de ellos.

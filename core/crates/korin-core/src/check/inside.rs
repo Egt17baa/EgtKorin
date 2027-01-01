@@ -3,10 +3,10 @@
 //! The addresses written inside a link (`https://a.example/r?u=https%3A%2F%2Fb.example%2F`): the site
 //! that a share button, a login or a mail tracker may take the person to.
 //!
-//! - **Where.** After the first `/`, `?`, `#` or `\` of an `http` or `https` link, a value is what comes
-//!   right after a `=`, up to the next `&` or `#`; what comes after a `/` or a `\`; the whole query; or
-//!   the whole fragment. It is an address if, with its `%XX` read up to [`MAX_READ`] times, it starts with
-//!   `http://` or `https://`, or, right after a `=`, with `//`. The blanks before it do not count, however
+//! - **Where.** After the first `/`, `?`, `#` or `\` of an `http` or `https` link, in any place: with its `%XX`
+//!   read up to [`MAX_READ`] times, `http://` or `https://` starts an address, and so does `//` right after a
+//!   `=`. With one slash or none after the scheme it is one if it has a name under a known suffix. In a query, or
+//!   after a `=` or a `&`, it ends at the next `&` or `#`. The blanks before it do not count, however
 //!   many and however they are written (the `+` of a query is one); nor do the tabs and line breaks in it,
 //!   and `\` is a `/`, as for a browser.
 //! - **What is said of it: only its scheme and its host.** Where its path ends nobody can tell.
@@ -123,10 +123,13 @@ pub(crate) fn inside(
     let read_on = (!after.glued.is_empty()).then(|| format!("{link}{}", after.glued));
     if !out.doubt {
         let mut values = 0;
+        // Where the last address starts: it is there once.
+        let mut last = None;
         // The values of the link start at the same places in the longer one, in the same order.
         let mut read_on = read_on.iter().flat_map(|link| values_of(link));
         for Value {
             text: value,
+            at,
             after_equals,
             in_query,
         } in values_of(link)
@@ -136,11 +139,14 @@ pub(crate) fn inside(
                 break;
             }
             let base = after_equals.then_some(if secure { "https" } else { "http" });
+            let at = at + value.len();
             let value = without_blanks(value);
+            let at = at - value.len();
             let start = cut(value, START_BYTES);
-            if !readings(start).any(|text| address_of(&text, base).is_some()) {
+            if last == Some(at) || !readings(start).any(|text| address_of(&text, base).is_some()) {
                 continue;
             }
+            last = Some(at);
             values += 1;
             if values > MAX_VALUES {
                 out.doubt = true;
@@ -211,7 +217,7 @@ impl Inside {
 fn is_open(link: &str, value: &str, base: Option<&str>) -> bool {
     let ends_there = |text: String| {
         let longer = format!("{text}x");
-        let len = |text| address_of(text, base).map(|(_, authority)| authority.len());
+        let len = |text| address_of(text, base).map(|address| address.authority.len());
         len(&text) < len(&longer) || len(&text).is_none()
     };
     link.ends_with(value) && readings(value).all(ends_there)
@@ -423,9 +429,17 @@ fn read_with_blanks(text: &str, times: usize, in_query: bool) -> String {
 fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) -> Sites {
     let mut sites = Sites::default();
     for (times, text) in readings(value).enumerate() {
-        let Some((scheme, authority)) = address_of(&text, base) else {
+        let Some(Address {
+            scheme,
+            authority,
+            is_short,
+        }) = address_of(&text, base)
+        else {
             continue;
         };
+        if is_short && !has_a_known_name(scheme, authority, reader) {
+            continue;
+        }
         // A host that is too long is no doubt there, and one that a browser makes short is.
         let is_long = reader.is_glued && authority.len() > MAX_HOST_INPUT_BYTES;
         let short = is_long.then(|| without_dropped(authority));
@@ -434,7 +448,7 @@ fn sites_of(value: &str, base: Option<&str>, in_query: bool, reader: &Reader) ->
         let with_blanks = |in_query: bool| {
             let text = read_with_blanks(&in_blanks(value, in_query), times, in_query);
             let address = address_of(text.trim_start_matches(is_blank), base);
-            let blanks = address.map_or("", |(_, authority)| authority);
+            let blanks = address.map_or("", |address| address.authority);
             if is_long {
                 without_dropped(blanks)
             } else {
@@ -623,13 +637,16 @@ fn is_end(c: char) -> bool {
 /// What may be an address in a link.
 struct Value<'a> {
     text: &'a str,
+    /// Where it starts, after the host of the link.
+    at: usize,
     /// It is right after a `=`.
     after_equals: bool,
     /// It starts in the query, where a `+` is a blank.
     in_query: bool,
 }
 
-/// The values of `link` that may be an address.
+/// The values of `link` that may be an address: what is after a sign of the link, and each place where the `h` of a
+/// scheme may be, as it is or escaped. In the order of the link, and what is in the same place goes together.
 fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
     let after_scheme = link.split_once(':').map_or("", |(_, rest)| rest);
     let host = after_scheme.trim_start_matches(is_slash);
@@ -637,18 +654,38 @@ fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
     let rest = rest.unwrap_or_default();
     let fragment = rest.find('#').unwrap_or(rest.len());
     let query = rest.find('?').filter(|at| *at < fragment);
-    // Where the value after the last `=` ends: looked for once for all the `=` before it.
+    // Where the value after the last `=` ends: looked for once for all that is before it.
     let mut end = 0;
+    let mut end_after = move |at: usize| {
+        if end <= at {
+            let after = rest.get(at + 1..).unwrap_or_default();
+            end = after
+                .find(['&', '#'])
+                .map_or(rest.len(), |len| at + 1 + len);
+        }
+        end
+    };
+    // The path, the query or the fragment has a `=` or a `&` before.
+    let mut is_in_pairs = false;
     rest.char_indices().filter_map(move |(at, c)| {
+        let in_query = at < fragment && query.is_some_and(|query| query <= at);
         let value = rest.get(at + c.len_utf8()..)?;
+        is_in_pairs = match c {
+            '=' | '&' => true,
+            '?' | '#' => false,
+            _ => is_in_pairs,
+        };
+        let mut start = at + c.len_utf8();
         let (text, after_equals) = match c {
-            '=' => {
-                if end <= at {
-                    end = value
-                        .find(['&', '#'])
-                        .map_or(rest.len(), |len| at + 1 + len);
-                }
-                (rest.get(at + 1..end)?, true)
+            '=' => (rest.get(at + 1..end_after(at))?, true),
+            'h' | 'H' | '%' => {
+                start = at;
+                let end = if in_query || is_in_pairs {
+                    end_after(at)
+                } else {
+                    rest.len()
+                };
+                (rest.get(at..end)?, false)
             }
             '/' | '\\' => (value, false),
             '?' if query == Some(at) => (value, false),
@@ -657,8 +694,9 @@ fn values_of(link: &str) -> impl Iterator<Item = Value<'_>> {
         };
         Some(Value {
             text,
+            at: start,
             after_equals,
-            in_query: at < fragment && query.is_some_and(|query| query <= at),
+            in_query,
         })
     })
 }
@@ -733,17 +771,42 @@ fn readings(text: &str) -> impl Iterator<Item = String> {
     all.map(|text| text.trim_start_matches(is_blank).to_string())
 }
 
-/// The scheme and the authority of `text` if it is an address: with its own scheme, or with `base` when
-/// it starts with two slashes. The tabs and line breaks of the authority are still in it.
-fn address_of<'a>(text: &'a str, base: Option<&'a str>) -> Option<(&'a str, &'a str)> {
+/// The start of an address.
+struct Address<'a> {
+    scheme: &'a str,
+    /// The tabs and line breaks of it are still there.
+    authority: &'a str,
+    /// It has one slash or none after its scheme. A browser reads it the same, and a text may have it.
+    is_short: bool,
+}
+
+/// What `text` is if it is an address: with its own scheme, or with `base` when it starts with two slashes.
+fn address_of<'a>(text: &'a str, base: Option<&'a str>) -> Option<Address<'a>> {
     let own = ["https", "http"].into_iter().find_map(|scheme| {
         let rest = after_start(after_start(text, scheme)?, ":")?;
         Some((scheme, rest))
     });
     let (scheme, rest) = own.or_else(|| Some((base?, text)))?;
-    let after = after_start(rest, "//")?;
+    let after = after_start(rest, "//");
+    let is_short = after.is_none();
+    let after = after.or_else(|| own.map(|(_, rest)| rest))?;
     let authority = after.trim_start_matches(|c| is_slash(c) || is_break(c));
-    Some((scheme, authority.split(is_end).next().unwrap_or_default()))
+    Some(Address {
+        scheme,
+        authority: authority.split(is_end).next().unwrap_or_default(),
+        is_short,
+    })
+}
+
+/// `authority` has a name under a known suffix, for a browser or for who reads the text.
+fn has_a_known_name(scheme: &str, authority: &str, reader: &Reader) -> bool {
+    let authority = authority.trim_end_matches(is_blank);
+    let texts = [authority, up_to_a_sign(authority), first_word(authority)];
+    texts.into_iter().any(|text| {
+        let url = parse_url(&format!("{scheme}://{text}"), &reader.limits);
+        let is_name = |host: &Host| host.kind == HostKind::Domain;
+        url.is_ok_and(|url| url.host.as_ref().is_some_and(is_name) && is_site(&url, reader.psl))
+    })
 }
 
 /// What comes after `start` in `text`, if it starts with it for a browser: in any letter case, with `\` as

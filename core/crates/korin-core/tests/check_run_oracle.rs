@@ -828,13 +828,20 @@ fn opened_by(text: &str) -> Option<String> {
     let port = host.rfind(':').filter(|at| !host[*at..].contains(']'));
     let (host, port) = host.split_at(port.unwrap_or(host.len()));
     let is_port = port.chars().skip(1).all(|c| c.is_ascii_digit());
-    is_port.then(|| host.to_string())
+    // With one slash or none only a name that can be read is an address.
+    let is_name = |host: &str| {
+        let host = parse_host(host);
+        host.is_ok_and(|host| host.ascii.trim_end_matches('.').ends_with(".test"))
+    };
+    (is_port && (text.contains("//") || is_name(host))).then(|| host.to_string())
 }
 
 /// What is between the `//` of an address and the next sign that ends it. The page is `https`, so is one with no
 /// scheme.
 fn authority_of(text: &str) -> Option<&str> {
-    let heads = ["https://", "http://", "//"];
+    let heads = [
+        "https://", "http://", "//", "https:/", "http:/", "https:", "http:",
+    ];
     let rest = heads.iter().find_map(|head| text.strip_prefix(head))?;
     rest.split(['/', '\\', '?', '#']).next()
 }
@@ -939,8 +946,26 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
         "%22%29",
     ];
     // An address with no scheme is one only just after a `=`.
-    const HEADS: [&str; 3] = ["https%3A%2F%2F", "http%3A%2F%2F", "%2F%2F"];
-    const PLACES: [&str; 6] = ["r?u=", "r?x=1&u=", "r#u=", "r#", "", "r/"];
+    const HEADS: [&str; 5] = [
+        "https%3A%2F%2F",
+        "http%3A%2F%2F",
+        "https%3A%2F",
+        "http%3A",
+        "%2F%2F",
+    ];
+    const PLACES: [&str; 11] = [
+        "r?u=",
+        "r?x=1&u=",
+        "r#u=",
+        "r#",
+        "",
+        "r/",
+        "r?x&",
+        "r?u=Mira+",
+        "r#Mira%20",
+        "r%3Fu%3D",
+        "r%2F",
+    ];
     let clean = lists([]);
     let mut state = seed;
     let mut pick = |below: usize| {
@@ -957,7 +982,7 @@ fn hosts_inside_a_link(count: usize, seed: u64) -> Vec<String> {
             value += HOSTS[pick(HOSTS.len())];
         }
         let place = PLACES[pick(PLACES.len())];
-        let heads = if place.ends_with('=') { 3 } else { 2 };
+        let heads = if place.ends_with('=') { 5 } else { 4 };
         value = format!("{}{value}{}", HEADS[pick(heads)], ENDS[pick(ENDS.len())]);
         for _ in 0..pick(3) {
             value = value.replace('%', "%25").replace('+', "%2B");

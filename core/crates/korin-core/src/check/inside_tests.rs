@@ -81,12 +81,62 @@ fn an_address_may_be_in_each_place_of_a_link() {
             "https://a.test/https://b.test/https://c.test",
             vec!["b.test", "c.test"],
         ),
-        // No address: a name, another scheme, one slash, a text with an address after a word.
+        // After a word, after a `&`, and where the sign before it is escaped.
+        (
+            "https://a.test/r?t=Mira%20https%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?t=Mira+https%253A%252F%252Fb.test+hoy",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?t=url%3Ahttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r?x&https%3A%2F%2Fb.test&y=1",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r%3Fu%3Dhttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        ("https://a.test/r%2Fhttp%3A%2F%2Fb.test%2Fx", vec!["b.test"]),
+        (
+            "https://a.test/#/r%3Fu%3D%68ttps%3A%2F%2Fb.test",
+            vec!["b.test"],
+        ),
+        // It ends at the next `&` of a query, or of a fragment like one.
+        (
+            "https://a.test/r?x&https%3A%2F%2Fb.test&y.c.test",
+            vec!["b.test"],
+        ),
+        (
+            "https://a.test/r#x&https%3A%2F%2Fb.test&y.c.test",
+            vec!["b.test"],
+        ),
+        // The address inside an address.
+        (
+            "https://a.test/r?u=https%3A%2F%2Fb.test%2F%3Fv%3Dhttps%253A%252F%252Fc.test",
+            vec!["b.test", "c.test"],
+        ),
+        // One slash or none, if a name under a known suffix is there.
+        ("https://a.test/https:/b.test", vec!["b.test"]),
+        ("https://a.test/r?u=http:b.test/x", vec!["b.test"]),
+        (
+            "https://a.test/r?t=Mira%20https%3A%5Cb.test%20hoy",
+            vec!["b.test"],
+        ),
+        ("https://a.test/r?u=http:b.zzz", vec![]),
+        ("https://a.test/r?u=http:b!.test", vec![]),
+        ("https://a.test/r?t=http%3A1.2.3.4", vec![]),
+        ("https://a.test/r?t=http%3A%20b.test", vec![]),
+        ("https://a.test/r?t=https:/", vec![]),
+        // No address: a name, and another scheme.
         ("https://a.test/r?u=b.test", vec![]),
         ("https://a.test/r?u=ftp://b.test", vec![]),
-        ("https://a.test/https:/b.test", vec![]),
         ("https://a.test//b.test", vec![]),
-        ("https://a.test/r?t=Mira%20https%3A%2F%2Fb.test", vec![]),
         ("https://a.test/r?u=https://", vec![]),
         ("https://a.test/r?u=https", vec![]),
         ("https://a.test", vec![]),
@@ -230,7 +280,7 @@ fn a_sign_after_a_name_is_another_name_or_the_text_around_it() {
         ("https://b.test%0AMira", vec!["b.test"], false),
         (
             "https://b.test%0A%0Ahttps:%2F%2Fc.test",
-            vec!["b.test"],
+            vec!["b.test", "c.test"],
             false,
         ),
         (
@@ -540,7 +590,7 @@ fn a_long_name_after_a_sign_is_a_doubt_and_a_long_text_is_not() {
     }
 }
 
-/// `%+1` is no escape.
+/// `%+1` is no escape. An address with its own scheme is found after any sign.
 #[test]
 fn the_blanks_before_an_address_do_not_hide_it() {
     for (blank, is_blank) in [
@@ -556,8 +606,14 @@ fn the_blanks_before_an_address_do_not_hide_it() {
         ("x", false),
     ] {
         for times in [1, 200] {
-            let link = format!("https://a.test/r?u={}https://b.test", blank.repeat(times));
+            let link = format!("https://a.test/r?u={}//b.test", blank.repeat(times));
             assert_eq!(hosts(&link).0.len(), usize::from(is_blank), "{link:?}");
+            let link = link.replace("//b.test", "https://b.test");
+            assert_eq!(
+                hosts(&link),
+                (vec!["b.test".to_string()], false),
+                "{link:?}"
+            );
         }
     }
 }
@@ -1366,6 +1422,11 @@ fn a_link_full_of_addresses_takes_little_work() {
         "=%2568",
         "=//b.test/",
         "/%2F%2F",
+        "h",
+        "%68",
+        "%2568",
+        "https:",
+        "https%3A%2F%2Fa.test%20",
     ] {
         let link = format!("https://a.test/{}", piece.repeat(4_000 / piece.len()));
         let text = format!("{link} ").repeat(15);
