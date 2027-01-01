@@ -1,6 +1,6 @@
 # Aviso legal de EgtKorin
 
-*Borrador. Todavía no está en vigor ni se aplica a ninguna versión publicada. Llevará su fecha y su versión cuando se publique.*
+*Versión de 2027-01-02. Se aplica a EgtKorin desde la versión v1.0.0.*
 
 **1. Quién lo publica.** EgtKorin lo publica Egt17baa, su titular, en https://github.com/Egt17baa/EgtKorin.
 
@@ -30,7 +30,7 @@
 
 # EgtKorin legal notice
 
-*Draft. Not yet in force; it does not apply to any published version. It will carry its date and version when it is published.*
+*Version of 2027-01-02. It applies to EgtKorin from version v1.0.0.*
 
 **1. Who publishes it.** EgtKorin is published by Egt17baa, its owner, at https://github.com/Egt17baa/EgtKorin.
 

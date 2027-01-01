@@ -11,9 +11,8 @@ Si una app o un archivo aparece como coincidencia con malware conocido y crees q
 corrección: [App marcada por error](docs/legal/fuentes-de-datos.md#4-riesgos-residuales-y-gestión-de-reclamaciones)
 (punto 7; sirve también para los archivos).
 
-Qué es EgtKorin, quién lo publica y qué no promete: [aviso legal](docs/legal/aviso-legal.md) (borrador, aún
-no en vigor). Qué guarda y qué sale del móvil: [política de privacidad](docs/legal/privacidad.md) (borrador, aún no en
-vigor).
+Qué es EgtKorin, quién lo publica y qué no promete: [aviso legal](docs/legal/aviso-legal.md). Qué guarda
+y qué sale del móvil: [política de privacidad](docs/legal/privacidad.md).
 
 Huella SHA-256 del certificado de la APK (CN=Egt17baa):
 `7F:AA:6B:25:F8:36:BF:FA:EE:64:E3:01:83:97:68:7C:83:67:76:1B:DB:9C:10:88:A5:0F:CB:06:DE:60:A5:58`
@@ -84,9 +83,9 @@ mover a su cuarentena un archivo que coincida con la lista de malware conocido (
 pides); y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. De cada archivo que revisa
 guarda en el móvil la ruta, el SHA-256 y el resultado, y también el tamaño, las fechas y los identificadores del
 sistema de archivos, que usa para saber si ha cambiado. Si el archivo contiene otros (por ejemplo, un ZIP), guarda
-también el SHA-256 de cada uno. Esos datos y la cuarentena no entran en las copias de seguridad de Android y se
+también el SHA-256 de los que lee. Esos datos y la cuarentena no entran en las copias de seguridad de Android y se
 borran al desinstalar EgtKorin. Puedes retirar el permiso cuando quieras en los ajustes de Android. Todo el detalle
-está en la [política de privacidad](docs/legal/privacidad.md) (borrador, aún no en vigor).
+está en la [política de privacidad](docs/legal/privacidad.md).
 
 ## Proyecto sin ánimo de lucro / Non-profit project
 
