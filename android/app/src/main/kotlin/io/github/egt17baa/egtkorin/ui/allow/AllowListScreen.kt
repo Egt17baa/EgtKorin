@@ -117,11 +117,12 @@ private fun DomainRow(
             Text(covered, color = text, style = MaterialTheme.typography.bodyMedium)
         }
         // Never «allowed» (engine review I5): a plain exception covers ads and trackers only. While the block log
-        // cannot be read, no exception is known to apply.
+        // cannot be read, no exception is known to apply, and one that covers more says so in words of its own.
         val applies =
             when {
                 notApplying -> R.string.allow_not_applying
-                covers == null || state.logUnreadable -> R.string.allow_may_not_apply
+                covers == null -> R.string.allow_may_not_apply
+                state.logUnreadable -> R.string.allow_covers_not_checked
                 else -> null
             }
         applies?.let { Text(stringResource(it), color = text, style = MaterialTheme.typography.bodyMedium) }

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.allow
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
@@ -105,15 +106,24 @@ class AllowListScreenTest {
         rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(0)
     }
 
-    /** While the block log cannot be read, an exception for a dangerous category says it may not apply too. */
+    /**
+     * While the block log cannot be read, an exception for a dangerous category says that it could not be checked, and
+     * never that it covers ads and trackers only; a plain one says what it always did.
+     */
     @Test
-    fun `an exception granted for malware says it may not apply while the log is unreadable`() {
+    fun `an exception granted for malware says it was not checked while the log is unreadable`() {
         val covers = mapOf("bad.example" to setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE))
-        val state =
-            AllowListState(domains = listOf("bad.example"), loading = false, covers = covers, logUnreadable = true)
-        rule.setContent { AuroraTheme { AllowListScreen(state) } }
+        val state = mutableStateOf(AllowListState(listOf("bad.example"), false, covers = covers, logUnreadable = true))
+        rule.setContent { AuroraTheme { AllowListScreen(state.value) } }
+        val notChecked = "EgtKorin no ha podido comprobar si se aplica: no ha podido leer el registro de bloqueos."
+        val plain = "Puede no aplicarse: solo cubre anuncios y rastreadores."
 
         rule.onAllNodesWithText("Deja pasar lo bloqueado como", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText(notChecked).assertCountEquals(1)
+        rule.onAllNodesWithText(plain).assertCountEquals(0)
+
+        state.value = state.value.copy(domains = listOf("ads.example"), covers = emptyMap())
+        rule.onAllNodesWithText(notChecked).assertCountEquals(0)
+        rule.onAllNodesWithText(plain).assertCountEquals(1)
     }
 }
