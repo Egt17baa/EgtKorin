@@ -1225,7 +1225,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
     esa APK y que `DocumentsContract.isDocumentUri` lo reconoce (si no, pasaría a `src/debug/AndroidManifest.xml`).
     `picked_match_not_moved_nor_counted` (coincidencia mostrada y ofrecida para mover, nada movido, guardado ni
     contado), `picked_move_and_save_as_restore` (movido como `PICKED`, borrado por su proveedor y restaurado con
-    «Guardar como» en un documento que rechaza `"wt"`: la app cae a `"w"`, tarea 24),
+    «Guardar como» en un documento que rechaza `"rw"`: la app cae a `"w"`, tarea 24),
     `picked_delete_refused_by_security_exception_keeps_copy_and_says_so` (un proveedor que dice borrar pero lanza
     `SecurityException`: la copia queda y se avisa `sourceLeft`), `picked_move_is_deleted_by_the_systems_own_provider`
     (lo mismo con un documento del proveedor del propio sistema, creado y concedido en su selector: contesta al
@@ -1751,7 +1751,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (`sticky_restart_brings_the_watch_service_back`); (4) compartir un archivo desde otra app real
   (Archivos, un navegador) → se analiza; compartir un `file://` → no se abre; (5) «Mover a cuarentena» de un documento
   compartido solo con lectura → la copia queda y se pide borrarlo en su app (`SecurityException` del proveedor); (6) un
-  proveedor real que no acepta `"wt"` al «Guardar como» → se escribe con `"w"`; (7) una APK de más de 256 MiB → «No se
+  proveedor real que no acepta `"rw"` al «Guardar como» → se escribe con `"w"` o `"wt"`; (7) una APK de más de 256 MiB → «No se
   pudo analizar» o «Análisis incompleto» sin cierre (tarea 11, preocupación 2).
 - **Rutas reales de WhatsApp, Telegram y Signal** (Plan 5b, tarea 29; `WatchedFolders.UNVERIFIED`): con cada app
   instalada y un documento recibido por ella (un PDF y una APK de prueba), anotar la carpeta donde queda
@@ -2787,7 +2787,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   (`Mutex`), en `Dispatchers.IO`. Cada paso pasa por `QuarantineFs` (la real, `AndroidQuarantineFs`: `Os.rename` con
   `fsync` de la carpeta, `Os.remove` también, `Os.stat`, `FileChannel.force`, `StatFs`,
   creación exclusiva con `CREATE_NEW`), para que las pruebas corten el proceso tras cualquier paso.
-  - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, `NO_SPACE` ⇒ copia desde el **mismo**
+  - **Mover**: fila `MOVING` ⇒ si quedan menos de tamaño + 16 MiB libres, o si la copia
+    dejaría el móvil por debajo del umbral de «almacenamiento bajo» de Android (`StorageManager.getAllocatableBytes`, que
+    ya lo descuenta; si no contesta, 5 % del volumen, como mucho 500 MiB), `NO_SPACE` ⇒ copia desde el **mismo**
     descriptor a `<id>.part` con lecturas posicionales desde 0 (`pread`; da igual dónde dejó el hash el
     desplazamiento, [S5]) ⇒ `sync` ⇒ hash de la copia = el analizado (si no, `Changed`) ⇒ `rename` a `<id>.q`, con
     `fsync` de la carpeta: si el almacenamiento no contesta, el movimiento se deshace y el original se queda ⇒ ruta:
@@ -2809,8 +2811,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     estar dentro del almacenamiento compartido (`StorageManager.storageVolumes` y el principal) también tras resolver
     enlaces; se recrea si falta (si no se puede ⇒ `Kept(folder_unavailable)`); nombre libre «nombre.ext», «nombre
     (restaurado).ext», «nombre (restaurado 2).ext»… hasta 999 (`files_restored_name_suffix`), siempre creado con
-    creación exclusiva: nunca sobrescribe. Fila `RESTORING` con el destino **antes** de crear e identidad del creado
-    **antes** del primer byte [S8]; copia y hash del restaurado; la fila pasa a `DELETING` con su destino (la
+    creación exclusiva: nunca sobrescribe. Fila `RESTORING` con el destino **antes** de crear e identidad del creado (`fstat`
+    de su descriptor: nadie mira su ruta mientras está vacío) **antes** del primer byte [S8]; copia y hash del restaurado; la fila pasa a `DELETING` con su destino (la
     restauración queda confirmada: desde ahí nada vuelve a tocar el archivo restaurado, aunque el usuario lo edite);
     `restored_files`, fila de `file_scan_results` con el
     veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
@@ -2844,8 +2846,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     su tamaño (`OpenableColumns.SIZE`): si es mayor que 0 o no se puede saber, no se abre, el archivo sigue en la
     cuarentena y se dice (`Kept(document_not_empty)`, `quarantine_kept_document_not_empty`); el documento queda tal
     cual. Antes de empezar, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI y nombre).
-    Justo antes de abrirlo para escribir, la entrada se marca `opening`, y en cuanto está abierto (un `"wt"` ya lo ha
-    truncado: cuenta como escribir), `written`, antes del primer byte. Cada escritura del diario se sincroniza, se
+    Justo antes de abrirlo para escribir, la entrada se marca `opening`, y en cuanto está abierto y se
+    ha visto que sigue vacío, `written`, antes del primer byte. Cada escritura del diario se sincroniza, se
     renombra y se sincroniza la carpeta, para que la marca sobreviva a un corte de corriente. La primera llamada del
     proceso (y la pantalla de la cuarentena al abrirse y antes de cada borrado) lo repasa: fila aún `HELD` y entrada
     `written` ⇒ la restauración no se confirmó: el documento **se deja como está**, entero, a medias, editado o vacío, y
@@ -2860,10 +2862,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     documento que esta restauración llegó a abrir para escribir. Así, una restauración que para sin escribir (id no
     válido, diario no escrito, `not_held`, `hash_mismatch`, `document_not_empty`, apertura fallida) puede dejar en la
     carpeta elegida el documento vacío que creó el selector: no se puede distinguir de un documento vacío del usuario,
-    y no se borra. El documento se abre con `"wt"` y, si el
+    y no se borra. El documento se abre con `"rw"`, que no lo vacía, y, si el
     proveedor no lo admite (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con
-    `"w"` (M-c): su tamaño era 0, y se vuelve a leer entero antes de dar nada por restaurado. Queda una ventana mínima
-    entre la consulta del tamaño y la apertura (riesgo residual: SAF no ofrece «abrir si está vacío»).
+    `"w"` y, por último, con `"wt"`. Ya abierto, se vuelve a mirar su tamaño en el descriptor: si tiene contenido, otra
+    app acaba de escribir en él, y se deja como está (`document_not_empty`). Se vuelve a leer entero antes de dar nada
+    por restaurado. Riesgo residual: un proveedor que solo admite un modo que vacía, o que da una tubería (sin tamaño),
+    y el instante entre esa mirada y el primer byte.
     **Nunca bajo el cerrojo de la cuarentena** (revisión de la tarea 24, I1: el proveedor del documento es el de
     cualquier app que el selector ofrezca): `restoreTo` (1) bajo el cerrojo comprueba el hash de `.q` y pasa la fila
     a `RESTORING` sin destino (ninguna otra operación la toca entonces, y la recuperación de este mismo proceso la
@@ -2923,7 +2927,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     cuenta, lo dice la app con sus palabras cuando es lo que falta para leer la superposición de otra app.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
-    `MOVING` sin `.q` ⇒ se borra la fila; `.q` correcto y el original entero ⇒ se termina el borrado (si
+    si alguien puede estar escribiendo el original (`LookGate.mayLookAgain`), no se abre y la fila espera; `MOVING` sin
+    `.q` ⇒ se borra la fila, salvo que su `.part` esté entero: si el original ya no está, es la única copia y se guarda;
+    si no se sabe, espera; `.q` correcto y el original entero ⇒ se termina el borrado (si
     la carpeta de la cuarentena contesta al sincronizar; si no, la fila espera); `.q` y se
     sabe que el original no está, o en su ruta se han leído otros bytes ⇒ `HELD`; si no se sabe, la fila espera con su
     copia y no se dice que se movió. «No está» pide todo esto a la vez: su ruta es de un volumen montado ahora; el
@@ -3154,6 +3160,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Un archivo por retomar se vuelve a leer de la tabla cuando le toca: mientras tanto solo se guarda su ruta.
   - **Filas de archivos que ya no están** (`FullScanRunner.forget`, `RecoveryScan.forget`): también por páginas, y se
     olvidan página a página.
+  - **Solo cambió el analizador:** un archivo que su identidad da por igual conserva su hash, que se compara con la
+    lista sin leerlo, y solo se repite su análisis (`FileScanEngine.hashKept`). Ante cualquier duda (otra identidad,
+    almacenamiento no emulado, sin lista) se lee entero, como siempre.
   - **Pasada adelantada** (`FullScanCatchUp`): si queda algo de otra versión del analizador lo dicen los grupos, y solo
     se cuentan mientras ninguna pasada haya acabado con la de ahora.
   - **Avisos** (`FileAlertLedger`): las filas con marca y las de un veredicto que avisa, por índice, y si tienen fila las
@@ -3223,7 +3232,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     de depuración y las pruebas siguen la misma regla. EgtKorin evita mirar un archivo que otra app aún está
     escribiendo, pero no siempre puede saberlo. Para el titular, dicho por su efecto: **una descarga o una copia de
     otra app puede verse vacía en todas las apps hasta reiniciar el móvil; hay que reiniciar antes de borrarla,
-    subirla o compartirla.** El mecanismo no está probado. Son los límites declarados 2, 3, 8, 9 y 10 y la línea M-2
+    subirla o compartirla.** El mecanismo no está probado. Son los límites declarados 2, 3, 8, 9 y 10
     («Límites declarados del Plan 5b», más abajo).
     Una lectura de 0 bytes nunca es un resultado (P-1). A través del montaje EgtKorin
     no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, y lo que la vigilancia oyó
@@ -3431,7 +3440,7 @@ móvil. El titular respondió a cuatro preguntas, todas con la opción recomenda
 - **Clase B** (1, 7, 14, 15: una palabra buena, «Tiempo real», la notificación de la vigilancia o un «Sin
   coincidencias» anterior, puede seguir a la vista un tiempo acotado sobre algo que EgtKorin no ha vuelto a mirar):
   «Aceptar», sabiendo que son excepciones a su regla (invariante 1).
-- **Clase C** (2, 3, 8, 9, 10 y la línea M-2: EgtKorin podría dejar vacío un archivo de otra app al mirarlo en mal
+- **Clase C** (2, 3, 8, 9, 10 y la línea M-2, ya arreglada: EgtKorin podría dejar vacío un archivo de otra app al mirarlo en mal
   momento): «Aceptar con D1», es decir, valen si las comprobaciones en el móvil del titular (D1) no encuentran
   ningún archivo atascado.
 - **Solo para el cierre** (6, 18, 19, 21, 22, 23, 24; también el 7, aunque se respondió en la clase B): «Aceptar para
@@ -3567,8 +3576,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
 
 **Línea M-2 de la clase C** (auditoría «no hacer daño» M-2, DNH-M2; sin número propio): al volver a abrir un archivo
 que ya tenía apuntado, EgtKorin puede mirarlo en mal momento, con el riesgo del límite 2. Aceptada por el titular el
-2026-12-19 («Aceptar con D1», con la clase C), solo para el cierre del 5b (se arregla antes de la V1). Puerta: Plan
-6, antes del PR de V1.
+2026-12-19 («Aceptar con D1», con la clase C), solo para el cierre del 5b. **Arreglada en el Plan 6:** la cola y la
+cuarentena preguntan a la puerta (`LookGate.mayLookAgain`) antes de abrir una ruta guardada; si dice que no, la fila se
+queda como está y se reintenta después. El análisis completo no pregunta: mira una vez (límite 2).
 
 ### Pantalla «Licencias» y `NOTICE` en la APK (Plan 5b, tarea 7b)
 

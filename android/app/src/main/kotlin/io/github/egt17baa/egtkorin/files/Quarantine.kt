@@ -163,6 +163,8 @@ class Quarantine(
     private val saveBudgetMs: Long = SAVE_BUDGET_MS,
     /** Told the path of each committed restore: the file scan queue reads it once. */
     private val onRestored: (String) -> Unit = {},
+    /** Whether a path may be looked at now ([LookGate.mayLookAgain]). The process's gate in the app. */
+    private val mayLook: (String) -> Boolean = { LookGate.process.mayLookAgain(it, periodic = false) },
     /** Told when a recovery ended a move whose file had a result that said it was still there: its alert can go. */
     private val onMoveEnded: () -> Unit = {},
 ) {
@@ -405,7 +407,10 @@ class Quarantine(
     suspend fun keepStuck(id: String): StuckEnd =
         guardedOperation {
             endStuck(id) { row ->
-                if (fs.missing(stored(row))) return@endStuck StuckEnd.WAITS
+                if (fs.missing(stored(row))) {
+                    if (!sameHash(fs.hash(partOf(row)), row.sha256)) return@endStuck StuckEnd.WAITS
+                    fs.rename(partOf(row), stored(row))
+                }
                 hold(row)
                 StuckEnd.HELD
             }
@@ -422,7 +427,7 @@ class Quarantine(
             endStuck(id) { row ->
                 dao.upsert(row.copy(state = QuarantineState.DELETING))
                 try {
-                    fs.delete(File(dir, row.id + PART))
+                    fs.delete(partOf(row))
                     fs.delete(stored(row))
                     dao.delete(row.id)
                     StuckEnd.DELETED
@@ -435,11 +440,13 @@ class Quarantine(
         }
 
     /** Settles the move [id] if it can be by now; else [end], of a row that still waits. */
+    @Suppress("ReturnCount") // One early exit per way in which there is nothing left to end.
     private suspend fun endStuck(
         id: String,
         end: suspend (QuarantineEntity) -> StuckEnd,
     ): StuckEnd {
         dao.get(id)?.takeIf { it.state == QuarantineState.MOVING }?.let { row ->
+            if (!mayLookAt(row)) return StuckEnd.WAITS
             contained("move") { recoverMove(row, answered = false) }
         }
         val row = dao.get(id) ?: return StuckEnd.GONE
@@ -616,7 +623,8 @@ class Quarantine(
         dao.upsert(row)
         val copied: Long
         try {
-            if (fs.freeBytes(dir) < size.coerceAtLeast(0) + SPACE_MARGIN) {
+            val needed = size.coerceAtLeast(0)
+            if (fs.freeBytes(dir) < needed + SPACE_MARGIN || fs.allocatableBytes(dir) < needed) {
                 return abandon(row, MoveResult.NotMoved(MoveFailure.NO_SPACE))
             }
             copied = fs.copyToPart(file.pfd, part)
@@ -744,7 +752,7 @@ class Quarantine(
         row: QuarantineEntity,
         result: MoveResult,
     ): MoveResult {
-        quietly("quarantine: part not deleted") { fs.delete(File(dir, row.id + PART)) }
+        quietly("quarantine: part not deleted") { fs.delete(partOf(row)) }
         quietly("quarantine: copy not deleted") { fs.delete(stored(row)) }
         dao.delete(row.id)
         return result
@@ -813,9 +821,10 @@ class Quarantine(
     private suspend fun fill(
         restoring: QuarantineEntity,
         target: File,
-        out: OutputStream,
+        file: CreatedFile,
     ): RestoreResult {
-        val created = fs.identity(target)
+        val out = file.out
+        val created = file.identity
         val owned = restoring.copy(restoreDev = created?.dev, restoreIno = created?.ino)
         val wrote =
             try {
@@ -1233,7 +1242,8 @@ class Quarantine(
     }
 
     /**
-     * A `MOVING` row (spec §5.6, «Al arrancar»): no copy ⇒ the row goes (the original was never touched); a whole copy
+     * A `MOVING` row (spec §5.6, «Al arrancar»): no copy ⇒ the row goes (the original was never touched), unless its
+     * part may be the only one ([onlyPart]); a whole copy
      * and the original still there with the analysed hash ⇒ step 3 is finished; the original known to be gone
      * ([goneFromVolume]), or other bytes read at its path ⇒ `HELD`. A picked file with a copy ⇒ `HELD`. A copy that no
      * longer hashes, or that cannot be read, goes only when the original is there whole. If the original is gone, the
@@ -1253,18 +1263,12 @@ class Quarantine(
         row: QuarantineEntity,
         answered: Boolean,
     ): Boolean {
-        fs.delete(File(dir, row.id + PART))
+        // Somebody may be writing the original right now: it is not opened, and the row waits.
+        if (!mayLookAt(row)) return false
         val q = stored(row)
         val original = originalOf(row)
-        if (gone(q)) {
-            if (original?.whole == true) return undoMove(row, answered)
-            // Nothing is held: notices that cannot be read or written never keep the row for ever.
-            if (row.origin == QuarantineOrigin.PICKED) {
-                quietly("quarantine: notice not withdrawn") { withdrawOriginal(row) }
-            }
-            dao.delete(row.id)
-            return true
-        }
+        if (gone(q)) return if (original?.whole == true) undoMove(row, answered) else withoutStored(row, original)
+        fs.delete(partOf(row))
         if (original != null && !original.left && !original.inPlace) return false
         val copyHash = fs.hash(q)
         return when {
@@ -1285,6 +1289,63 @@ class Quarantine(
             else -> {
                 undoMove(row, answered)
             }
+        }
+    }
+
+    /** [recoverMove] of a row with no `.q`, whose [original] was not read whole in its place. */
+    private suspend fun withoutStored(
+        row: QuarantineEntity,
+        original: Original?,
+    ): Boolean =
+        when (onlyPart(row, original)) {
+            OnlyPart.UNKNOWN -> {
+                false
+            }
+
+            OnlyPart.THE_COPY -> {
+                fs.rename(partOf(row), stored(row))
+                holdEnded(row)
+            }
+
+            OnlyPart.NONE -> {
+                fs.delete(partOf(row))
+                // Nothing is held: notices that cannot be read or written never keep the row for ever.
+                if (row.origin == QuarantineOrigin.PICKED) {
+                    quietly("quarantine: notice not withdrawn") { withdrawOriginal(row) }
+                }
+                dao.delete(row.id)
+                true
+            }
+        }
+
+    private fun partOf(row: QuarantineEntity) = File(dir, row.id + PART)
+
+    /** Whether the original of [row] may be looked at now; a picked file's is never looked at here. */
+    private fun mayLookAt(row: QuarantineEntity): Boolean {
+        val dir = row.originalDir?.takeIf { row.origin == QuarantineOrigin.PATH } ?: return true
+        return mayLook(File(dir, row.originalName).path)
+    }
+
+    /** What the `.part` of a move whose `.q` is not there is, once the original was looked at. */
+    private enum class OnlyPart { NONE, THE_COPY, UNKNOWN }
+
+    /**
+     * A part with the analysed bytes, whose name as a copy did not reach the disk, is the only copy when the
+     * [original] is known to be gone; while that is not known, or the part cannot be read, it stays. One that was cut
+     * is no copy, and the original of a picked file is never deleted before its copy is held.
+     */
+    private fun onlyPart(
+        row: QuarantineEntity,
+        original: Original?,
+    ): OnlyPart {
+        val part = partOf(row)
+        if (original == null || gone(part)) return OnlyPart.NONE
+        val hash = fs.hash(part)
+        return when {
+            hash == null -> OnlyPart.UNKNOWN
+            !sameHash(hash, row.sha256) -> OnlyPart.NONE
+            original.left -> OnlyPart.THE_COPY
+            else -> OnlyPart.UNKNOWN
         }
     }
 
@@ -1357,6 +1418,7 @@ class Quarantine(
      * again: the bytes are there ⇒ the move is undone, as it would be live; they are known not to be ⇒ `HELD`; not
      * known, or the file could not be seen right before its delete ⇒ false, and the row waits.
      */
+    @Suppress("ReturnCount") // Not confirmed, done, or looked at again.
     private suspend fun finishMove(
         row: QuarantineEntity,
         original: Original,
@@ -1501,7 +1563,7 @@ class Quarantine(
 }
 
 /** The «Guardar como» document has content, or its size is unknown: it is not written into. */
-private class DocumentNotEmpty : Exception("document not empty")
+internal class DocumentNotEmpty : Exception("document not empty")
 
 /**
  * Writes [from] into [document] and returns its hash read back, only if the provider gives the document's size as 0

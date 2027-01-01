@@ -49,7 +49,7 @@ import java.util.regex.Pattern;
  * <p>A document's id says how it behaves:
  * <ul>
  *   <li>{@code doc-…}: an ordinary document, deletable and writable;</li>
- *   <li>{@code nowt-…}: refuses mode {@code "wt"} ({@code FileNotFoundException}), as some providers do: the app must
+ *   <li>{@code nowt-…}: refuses modes {@code "rw"} and {@code "wt"} ({@code FileNotFoundException}), as some providers do: the app must
  *   fall back to {@code "w"};</li>
  *   <li>{@code ro-…}: says it can be deleted but refuses the delete with a {@code SecurityException} (a share granted
  *   read-only);</li>
@@ -193,8 +193,8 @@ public final class TestDocumentsProvider extends ContentProvider {
             }
             return pipe[0];
         }
-        if (id.startsWith(NO_WT) && "wt".equals(mode)) {
-            throw new FileNotFoundException("mode wt is not supported here");
+        if (id.startsWith(NO_WT) && ("rw".equals(mode) || "wt".equals(mode))) {
+            throw new FileNotFoundException("mode " + mode + " is not supported here");
         }
         File file;
         try {

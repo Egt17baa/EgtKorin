@@ -446,7 +446,13 @@ class AppGraph(
             dir = quarantineDir,
             dao = db.quarantine(),
             restored = db.restoredFiles(),
-            fs = AndroidQuarantineFs(foreignProviders),
+            fs =
+                AndroidQuarantineFs(
+                    foreignProviders,
+                    allocatable = { dir ->
+                        AndroidQuarantineFs.allocatableOn(appContext.getSystemService(StorageManager::class.java), dir)
+                    },
+                ),
             results = db.fileScans(),
             sharedRoots = ::sharedStorageRoots,
             access = StorageAccess { storageAccess.check() },

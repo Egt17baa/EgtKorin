@@ -56,15 +56,17 @@ class NamesInLogTest {
             }
 
             override fun createExclusive(f: File) =
-                fs.createExclusive(f).let { out ->
-                    if (failing != "write") return@let out
-                    object : java.io.FilterOutputStream(out) {
-                        override fun write(
-                            b: ByteArray,
-                            off: Int,
-                            len: Int,
-                        ) = throw NoSuchFileException(f.path)
-                    }
+                fs.createExclusive(f).let { file ->
+                    if (failing != "write") return@let file
+                    val out =
+                        object : java.io.FilterOutputStream(file.out) {
+                            override fun write(
+                                b: ByteArray,
+                                off: Int,
+                                len: Int,
+                            ) = throw NoSuchFileException(f.path)
+                        }
+                    CreatedFile(out, file.identity)
                 }
         }
 

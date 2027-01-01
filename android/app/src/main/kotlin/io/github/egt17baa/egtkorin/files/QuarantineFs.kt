@@ -6,12 +6,14 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -118,13 +120,16 @@ interface QuarantineFs {
     fun names(folder: File): List<String>?
 
     /** Creates [f] only if no file has that name (`O_CREAT | O_EXCL`), never replacing one. */
-    fun createExclusive(f: File): OutputStream
+    fun createExclusive(f: File): CreatedFile
 
     /** Creates [dir] and its parents: true if it is a folder afterwards. */
     fun mkdirs(dir: File): Boolean
 
     /** The bytes free for the app on [dir]'s volume. */
     fun freeBytes(dir: File): Long
+
+    /** The bytes the app may still write on [dir]'s volume before Android counts its storage as low. */
+    fun allocatableBytes(dir: File): Long
 
     /** [f]'s SHA-256 in lowercase hex; null if it does not exist or cannot be read. */
     fun hash(f: File): String?
@@ -146,8 +151,9 @@ interface QuarantineFs {
     ): Long?
 
     /**
-     * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it ([syncOrPipe]) and closes it,
-     * failing if any of that fails: a provider may commit only on close. Only for a document [documentSize] gave as empty. [opened]
+     * Writes [from] into the «Guardar como» document [uri], syncs it ([syncOrPipe]) and closes it,
+     * failing if any of that fails: a provider may commit only on close. Only for a document [documentSize] gave as
+     * empty; one that is not once it is open is [DocumentNotEmpty], left as it is. [opened]
      * runs once the document is open for writing, before its first byte; if it throws, nothing is written. Another
      * app's provider: only ever called through [BoundedCalls], outside the quarantine's lock, with [signal] cancelled
      * past its deadline.
@@ -166,6 +172,12 @@ interface QuarantineFs {
     ): String?
 }
 
+/** A file that was just created: where to write it, and its own identity (null: it could not be read). */
+class CreatedFile(
+    val out: OutputStream,
+    val identity: FileIdentity?,
+)
+
 /**
  * What a «Guardar como» restore is told about the write into its document (audit DNH-M3, Rule 1: only a document the
  * restore wrote into may be deleted), on the provider call's thread. Either may throw: then nothing is written.
@@ -174,7 +186,7 @@ interface DocumentWrite {
     /** Right before the document is opened for writing. */
     fun opening()
 
-    /** Right after the document was opened for writing (a `"wt"` open has truncated it), before its first byte. */
+    /** Right after the document was opened for writing and seen to be empty still, before its first byte. */
     fun opened()
 
     /** Right after the write ended, before the document is read back: [whole] if nothing of it failed. Never throws. */
@@ -258,6 +270,8 @@ class QuarantineFsException(
 @Suppress("TooManyFunctions") // The interface's operations and two private helpers.
 class AndroidQuarantineFs(
     private val providers: ForeignProviders,
+    /** The bytes that may be written on a folder's volume before its storage is low ([allocatableOn]). */
+    private val allocatable: (File) -> Long = { aboveLow(StatFs(it.path)) },
     /** Forces a folder to the disk; an `ErrnoException` if it cannot be. Tests make it fail. */
     private val syncFolder: (File) -> Unit = ::fsyncFolder,
 ) : QuarantineFs {
@@ -306,14 +320,37 @@ class AndroidQuarantineFs(
             ?.toList()
             ?.takeIf { notAnswering { syncFolder(folder) } == null }
 
-    override fun createExclusive(f: File): OutputStream =
+    override fun createExclusive(f: File): CreatedFile =
         guarded("create") {
-            Files.newOutputStream(f.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+            val fd =
+                try {
+                    Os.open(f.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY, CREATE_MODE)
+                } catch (e: ErrnoException) {
+                    if (e.errno == OsConstants.EEXIST) throw FileAlreadyExistsException(f.path)
+                    throw e
+                }
+            try {
+                // By its descriptor: nothing looks at the path between this and its first byte.
+                val identity = identityOf(fd)
+                CreatedFile(ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(fd)), identity)
+            } finally {
+                Os.close(fd)
+            }
         }
 
     override fun mkdirs(dir: File): Boolean = dir.mkdirs() || dir.isDirectory
 
     override fun freeBytes(dir: File): Long = guarded("statfs") { StatFs(dir.path).availableBytes }
+
+    override fun allocatableBytes(dir: File): Long = guarded("allocatable") { allocatable(dir) }
+
+    private fun identityOf(fd: FileDescriptor): FileIdentity? =
+        try {
+            FileIdentities.of(Os.fstat(fd))
+        } catch (e: ErrnoException) {
+            safeLog("quarantine: created file without identity", e)
+            null
+        }
 
     override fun hash(f: File): String? = sha256Of(f)
 
@@ -338,9 +375,9 @@ class AndroidQuarantineFs(
         }
 
     /**
-     * The door falls back to `"w"` where the provider refuses `"wt"` (Task 15 M-c). The document was given as empty
-     * ([documentSize]), and [hashDocument] reads it back whole, so a provider that does not truncate on `"w"` cannot
-     * leave a document taken for the file.
+     * The door opens it without emptying it where the provider lets it, and its size is asked again of the open
+     * descriptor: one with content by then is [DocumentNotEmpty], not written into. A pipe has no size: then what
+     * counts is the provider's word ([documentSize]). [hashDocument] reads it back whole.
      */
     override fun writeDocument(
         uri: Uri,
@@ -350,6 +387,7 @@ class AndroidQuarantineFs(
     ) = guarded("save") {
         // Closing the descriptor commits the document; a failure there throws and the copy stays held.
         providers.write(uri, signal) { p ->
+            if (p.statSize > 0) throw DocumentNotEmpty()
             opened()
             // Not closed: it does not own the descriptor on Android, and the door closes it.
             val out = FileOutputStream(p.fileDescriptor)
@@ -403,6 +441,34 @@ class AndroidQuarantineFs(
 
     internal companion object {
         private const val BUFFER = 64 * 1024
+
+        /** `rw-rw-rw-`, cut by the process's mask: what `java.nio.file` creates with. */
+        private const val CREATE_MODE = 0b110_110_110
+
+        /** Android's default «storage low» threshold: this part of the volume, and never more than this. */
+        private const val LOW_PERCENT = 5
+        private const val PERCENT = 100
+        private const val MAX_LOW_BYTES = 500L * 1024 * 1024
+
+        /**
+         * What [storage] says that the app may still allocate on [dir]'s volume: Android takes its own «storage low»
+         * threshold off it. Where it does not say, the free bytes less that threshold's default ([aboveLow]).
+         */
+        fun allocatableOn(
+            storage: StorageManager,
+            dir: File,
+        ): Long =
+            try {
+                storage.getAllocatableBytes(storage.getUuidForPath(dir))
+            } catch (e: IOException) {
+                safeLog("quarantine: allocatable bytes unknown", e)
+                aboveLow(StatFs(dir.path))
+            }
+
+        fun aboveLow(volume: StatFs): Long {
+            val low = minOf(volume.totalBytes / PERCENT * LOW_PERCENT, MAX_LOW_BYTES)
+            return volume.availableBytes - low
+        }
 
         /**
          * The copy of [AndroidQuarantineFs.copyToPart], shared with the tests' fake so that they run this code: reads

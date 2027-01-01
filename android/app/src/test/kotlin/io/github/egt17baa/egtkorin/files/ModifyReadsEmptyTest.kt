@@ -119,7 +119,7 @@ class ModifyReadsEmptyTest {
             restoredSuffix = { "restaurado" },
         )
 
-    /** The queue as the app wires it: the process's gate, by the queue's defaults. */
+    /** The queue as the app wires it: the process's gate, by the queue's defaults, but for the quiet time. */
     private fun queue(): FileScanQueue {
         val cutter = Cutter()
         return FileScanQueue(
@@ -133,6 +133,8 @@ class ModifyReadsEmptyTest {
             hashesListAt = { LIST_AT },
             analyzerVersion = { VERSION },
             clock = { NOW },
+            // The watch offers a path once its quiet time is over; the tests do not wait for it.
+            mayLook = { true },
         )
     }
 
@@ -159,6 +161,7 @@ class ModifyReadsEmptyTest {
             written = written,
             looked = looked,
             firstLook = firstLook,
+            mayLook = { true },
         )
     }
 

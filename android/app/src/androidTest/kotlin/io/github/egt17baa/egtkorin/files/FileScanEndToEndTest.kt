@@ -448,7 +448,7 @@ class FileScanEndToEndTest {
 
     /**
      * A picked match moved on the user's call: held as PICKED and deleted by its provider; then restored with «Guardar
-     * como» into a document of a provider that refuses `"wt"` (Task 24: the app falls back to `"w"`).
+     * como» into a document of a provider that refuses `"rw"` (Task 24: the app falls back to `"w"`).
      */
     @Test
     fun picked_move_and_save_as_restore() {
@@ -481,7 +481,7 @@ class FileScanEndToEndTest {
         heldIds -= id
         assertArrayEquals("the saved bytes", eicar(), documentBytes("nowt-saved.com"))
         val modes = documentModes("nowt-saved.com")
-        assertTrue("\"wt\" refused, then \"w\": $modes", modes.indexOf("wt") in 0 until modes.indexOf("w"))
+        assertTrue("\"rw\" refused, then \"w\": $modes", modes.indexOf("rw") in 0 until modes.indexOf("w"))
         assertNull("the quarantine row is gone", runBlocking { graph.quarantine.row(id) })
         passed("picked_move_and_save_as_restore", "held $id PICKED, document deleted; saved with modes $modes")
     }

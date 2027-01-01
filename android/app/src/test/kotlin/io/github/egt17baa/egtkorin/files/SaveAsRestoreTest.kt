@@ -55,7 +55,7 @@ import java.util.concurrent.TimeUnit
 /**
  * «Guardar como» of a picked file (Plan 5b Task 24; Task 15 M-a and M-c): the document the user creates gets the held
  * file, a document that is not the restored file never stays looking like one (even when the process dies while it is
- * written), and a provider without mode `"wt"` still gets it through `"w"`.
+ * written), and a provider without mode `"rw"` still gets it through another one.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -1114,19 +1114,86 @@ class SaveAsRestoreTest {
     }
 
     @Test
-    fun save_falls_back_to_mode_w_where_wt_is_refused() {
+    fun save_falls_back_to_another_mode_where_one_is_refused() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         Robolectric.setupContentProvider(NoTruncateProvider::class.java, "notruncate")
         NoTruncateProvider.target = File(tmp.root, "document.bin").apply { writeText("") }
         NoTruncateProvider.modes.clear()
+        NoTruncateProvider.refused = setOf("rw")
         val from = File(tmp.root, "held.q").apply { writeText(CONTENT) }
         val uri = Uri.parse("content://notruncate/document/1")
 
         AndroidQuarantineFs(context.contentResolver).writeDocument(uri, from, CancellationSignal()) {}
 
-        assertEquals(listOf("wt", "w"), NoTruncateProvider.modes)
+        assertEquals(listOf("rw", "w"), NoTruncateProvider.modes)
         assertEquals(CONTENT, NoTruncateProvider.target.readText())
     }
+
+    /** Another app wrote into the document after its size was asked: what it wrote is not touched. */
+    @Test
+    fun a_document_that_is_not_empty_once_open_is_not_written_into() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Robolectric.setupContentProvider(NoTruncateProvider::class.java, "notruncate")
+        NoTruncateProvider.target = File(tmp.root, "document.bin").apply { writeText(THEIRS) }
+        NoTruncateProvider.modes.clear()
+        NoTruncateProvider.refused = emptySet()
+        val from = File(tmp.root, "held.q").apply { writeText(CONTENT) }
+        val uri = Uri.parse("content://notruncate/document/1")
+        var opened = false
+
+        val thrown =
+            runCatching {
+                AndroidQuarantineFs(context.contentResolver)
+                    .writeDocument(uri, from, CancellationSignal()) { opened = true }
+            }
+
+        assertTrue("$thrown", thrown.exceptionOrNull() is DocumentNotEmpty)
+        assertFalse("never said to be written into", opened)
+        assertEquals("opened without emptying it", THEIRS, NoTruncateProvider.target.readText())
+        assertEquals(listOf("rw"), NoTruncateProvider.modes)
+    }
+
+    /** The restore says why, and leaves that document as it is. */
+    @Test
+    fun a_document_written_by_another_app_as_it_is_opened_is_kept() {
+        heldPicked()
+        val document = created()
+        fs.beforeDocumentOpen = { it.writeText(THEIRS) }
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.DOCUMENT_NOT_EMPTY), outcome.result)
+        assertEquals(THEIRS, textOf(document))
+        assertTrue(documents.deleted.isEmpty())
+        assertTrue("nothing of ours is there to be told", told().isEmpty())
+    }
+
+    /** A provider that never answers the open: the restore ends in time, and the document is not one it wrote into. */
+    @Test
+    fun a_provider_that_hangs_at_the_open_leaves_its_document_alone() =
+        runBlocking {
+            heldPicked()
+            val document = created()
+            val hang = CountDownLatch(1)
+            fs.documentOpenHang = hang
+            try {
+                val save = async(Dispatchers.Default) { saveAs().restore(ID, document) }
+                assertTrue("the open blocked", fs.documentOpenEntered.tryAcquire(10, TimeUnit.SECONDS))
+                assertTrue(withTimeout(10_000) { capture() } is MoveResult.Moved)
+                val outcome = withTimeout(10_000) { save.await() }
+                assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
+                assertEquals(
+                    QuarantineState.HELD,
+                    dao.rows.value
+                        .getValue(ID)
+                        .state,
+                )
+            } finally {
+                hang.countDown()
+            }
+            assertTrue("never deleted", documents.deleted.isEmpty())
+            assertTrue("nor told: nothing was written into it", told().isEmpty())
+            assertEquals("", textOf(document))
+            assertTrue(journal.listFiles().orEmpty().isEmpty())
+        }
 
     @Test
     fun the_document_size_is_the_providers_and_unknown_is_null() {
@@ -1179,7 +1246,7 @@ class SaveAsRestoreTest {
     }
 }
 
-/** A provider that refuses mode `"wt"`, as some do, and writes [target] on `"w"`. */
+/** A provider that refuses the modes of [refused], as some do, and writes [target] on any other. */
 class NoTruncateProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
@@ -1188,7 +1255,7 @@ class NoTruncateProvider : ContentProvider() {
         mode: String,
     ): ParcelFileDescriptor {
         modes += mode
-        require(mode != "wt") { "Unsupported mode: $mode" }
+        require(mode !in refused) { "Unsupported mode: $mode" }
         return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_WRITE_ONLY)
     }
 
@@ -1226,6 +1293,7 @@ class NoTruncateProvider : ContentProvider() {
     companion object {
         lateinit var target: File
         val modes = mutableListOf<String>()
+        var refused = emptySet<String>()
 
         /** The `OpenableColumns.SIZE` it gives (null: none); [noCursor]: no answer at all. */
         var size: Long? = 0L

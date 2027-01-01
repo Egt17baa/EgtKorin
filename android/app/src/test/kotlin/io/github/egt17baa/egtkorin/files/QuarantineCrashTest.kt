@@ -285,18 +285,21 @@ class QuarantineCrashTest {
     @Test
     fun a_file_that_was_not_seen_in_its_place_is_never_said_to_be_there() =
         runBlocking {
+            // The copy was whole when the process died: it is the only one of those bytes, or may be.
             val changes =
-                listOf<suspend World.() -> Unit>(
-                    { file.writeText(EDITED) },
-                    { assertTrue(file.delete()) },
-                    { assertTrue(shared.renameTo(File(tmp.root, "out$rounds"))) },
+                listOf<Pair<QuarantineState, suspend World.() -> Unit>>(
+                    QuarantineState.HELD to { file.writeText(EDITED) },
+                    QuarantineState.HELD to { assertTrue(file.delete()) },
+                    QuarantineState.MOVING to { assertTrue(shared.renameTo(File(tmp.root, "out$rounds"))) },
                 )
-            for (change in changes) {
+            for ((state, change) in changes) {
                 val world = World().apply { cutMove() }
                 world.change()
-                world.recover()
+                world.process().recover()
                 assertTrue(world.toldInPlace.isEmpty())
-                assertNull(world.state())
+                assertEquals(state, world.state())
+                val kept = world.dir.listFiles()!!.single()
+                assertEquals(CONTENT, kept.readText())
             }
             val again = World().apply { cutMove() }
             again.quarantine = again.process("id2")
@@ -381,7 +384,8 @@ class QuarantineCrashTest {
             val gone = World()
             gone.cutter.failAt = "hash"
             gone.fs.afterHash = { gone.file.delete() }
-            assertEquals(MoveResult.Changed, gone.move())
+            assertTrue("its copy was whole", gone.move() is MoveResult.Moved)
+            assertTrue(gone.heldWhole())
             assertTrue("answered: not said again", world.toldInPlace.isEmpty())
         }
 

@@ -134,8 +134,8 @@ class AndroidSaveAsDocuments(
  * - Nothing starts while an earlier write or delete of the document, which nobody waits for any more, is still inside
  *   its provider ([SaveAsDocuments.inside]): it could empty or remove the document once it was read back whole.
  * - Before the restore starts, the document is recorded in a journal (`<journal>/<id>`: its URI, then the name).
- *   Right before it is opened for writing the entry is marked [OPENING], and once it is open (a `"wt"` open has
- *   truncated it: that counts as writing) it is marked [WRITTEN], before its first byte. Every journal write is
+ *   Right before it is opened for writing the entry is marked [OPENING], and once it is open and was seen to be empty
+ *   still, it is marked [WRITTEN], before its first byte. Every journal write is
  *   synced, renamed into place, and its folder synced, so the mark survives a power cut. So a process that dies
  *   while writing never leaves a half-written document looking like a restored file: [settle] (the first call of a
  *   process, and before every restore or delete of the quarantine screen) tells the document of every entry marked

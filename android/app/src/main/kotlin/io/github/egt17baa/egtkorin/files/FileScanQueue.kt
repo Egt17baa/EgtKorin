@@ -183,6 +183,8 @@ class FileScanQueue(
      * ([clock]). Null (the default, and when it cannot be known): no row counts as stored before this boot.
      */
     private val bootedAtMs: () -> Long? = { null },
+    /** Whether a path may be opened now ([LookGate.mayLookAgain]). The process's gate in the app. */
+    private val mayLook: (String) -> Boolean = { LookGate.process.mayLookAgain(it, periodic = false) },
     /** A file's `stat` (null: unreadable): when a temporary name last changed. */
     private val stamp: (File) -> FileIdentity? = FileStamps::read,
 ) : FileOffers {
@@ -229,11 +231,11 @@ class FileScanQueue(
     private var storedTakenUp = false
 
     /**
-     * Scans [paths] in order, as one pass ([cause]: only a full scan reads old temporary names). Returns what the pass did; with the module
-     * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
-     * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
-     * it (scanned, skipped, unchanged or not opened): whether it was looked at, or skipped by rule and so not examined,
-     * and whether it was found a known match or a risk; a path put back
+     * Scans [paths] in order, as one pass ([cause]: only a full scan reads old temporary names). Returns what the pass
+     * did; with the module off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later
+     * is taken up too (see [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once
+     * the pass is done with it (scanned, skipped, unchanged or not opened): whether it was looked at, or skipped by
+     * rule and so not examined, and whether it was found a known match or a risk; a path put back
      * for the analyzer is told when its second try ends. A path the pass never reached is never told. A pass that could
      * not run at all (module off, access unreadable) answers [PassResult.ran] false (review I-1 of lane 2).
      */
@@ -796,6 +798,7 @@ class FileScanQueue(
             val reason = userMoveReason(row) ?: return@serial null
             if (!row.sha256.equals(sha256, ignoreCase = true)) return@serial null
             if (neverScanned(path, ownDirs())) return@serial null
+            if (!mayLook(path)) return@serial MoveResult.NotMoved(MoveFailure.OTHER)
             val file = openOrNull(path) ?: return@serial null
             file.use {
                 val hash = engine.hash(it)
@@ -909,6 +912,8 @@ class FileScanQueue(
         full: Boolean,
     ): Outcome {
         if (skipped(path, pass.ownDirs, old = full)) return Outcome.SKIPPED
+        // Somebody may be writing it: it is looked at once the gate says so. The full pass looks once all the same.
+        if (!full && !mayLook(path)) return Outcome.SKIPPED
         quarantine.awaitRestore(path)
         pass.examined++
         pass.scanned += path
@@ -924,15 +929,33 @@ class FileScanQueue(
                 if (TestHooks.TRACING) TestHooks.trace("rt8 scan unchanged id=${it.identity.traced()} path=$path")
                 Outcome.UNCHANGED
             } else {
-                scanOpened(pass, path, it, previous, retryChanged = true)
+                scanOpened(pass, path, it, previous, retryChanged = true, kept = keptHash(pass, previous, it))
             }
         }
+    }
+
+    /**
+     * The hash of [file] without reading it, when [previous] is its row and only the analyzer changed since: the bytes
+     * of an unchanged file do not depend on who analyses them. Null: it is read.
+     */
+    @Suppress("ReturnCount") // One exit per doubt about the content.
+    private suspend fun keptHash(
+        pass: Pass,
+        previous: FileScanResultEntity?,
+        file: OpenedFile,
+    ): FileHash? {
+        val sha = previous?.sha256 ?: return null
+        if (pass.version == null || previous.analyzerVersion == pass.version) return null
+        if (previous.size == 0L || FileScanRules.unread(previous)) return null
+        if (!emulated(previous.path) || !FileIdentities.sameFile(previous, file.identity)) return null
+        return engine.hashKept(file, sha, previous.size)
     }
 
     /**
      * [path] scanned again from scratch, whatever is stored for it. [listKnows]: a new list matched its stored hash or
      * one of its stored entry hashes (for a file that cannot be opened now).
      */
+    @Suppress("ReturnCount") // Skipped, held back by the gate, not opened, or scanned.
     private suspend fun rescan(
         pass: Pass,
         path: String,
@@ -940,6 +963,8 @@ class FileScanQueue(
         listKnows: Boolean = false,
     ) {
         if (skipped(path, pass.ownDirs, old = true)) return
+        // Its row stays as it is, and is taken up again by a later pass.
+        if (!mayLook(path)) return
         quarantine.awaitRestore(path)
         pass.scanned += path
         val file = openOrNull(path)
@@ -1164,8 +1189,9 @@ class FileScanQueue(
     /**
      * The steps of one opened file [B3]; [retryChanged]: a file that changed while it was read, or before its move, is
      * scanned once more. [carried]: [previous]'s entry hashes, read by the first try before its step 1 dropped them
-     * (null: read them here). Suppressed: one exit per way the file's scan ends; the scan state passed on; the last
-     * complexity point is the debug-only row-8 trace branch (TestHooks.TRACING is a const, false in release).
+     * (null: read them here). [kept]: its hash, known without reading it ([keptHash]). Suppressed: one exit per way the
+     * file's scan ends; the scan state passed on; the last complexity point is the debug-only row-8 trace branch
+     * (TestHooks.TRACING is a const, false in release).
      */
     @Suppress("ReturnCount", "LongParameterList", "CyclomaticComplexMethod")
     private suspend fun scanOpened(
@@ -1175,15 +1201,16 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
         retryChanged: Boolean,
         carried: List<String>? = null,
+        kept: FileHash? = null,
     ): Outcome {
         // The list date is read before the hash is compared with the list (review I-N1): a list that becomes active
         // during the hash leaves the row stamped with the older one, so that list's rematch compares it again.
         val readStart = wallMs()
         val listAt = readListAt()
-        val hash = engine.hash(file)
+        val hash = kept ?: engine.hash(file)
         // Case 2: asked before the gate is told of the read, which uses a close's mark up.
         val empty = hash.sha256?.takeIf { hash.size == 0L }?.let { EmptyRead(it, vouchedNew(path), retryChanged) }
-        if (hash.sha256 != null) tellGate(path, hash.size)
+        if (kept == null && hash.sha256 != null) tellGate(path, hash.size)
         // A MODIFY heard and 0 bytes read: never «complete».
         if (empty != null && heardWritten(path)) return readEmptyAfterModify(pass, path, previous)
         // Rule B: 0 bytes read, nothing heard: it never replaces a row that knows more.
@@ -1235,6 +1262,13 @@ class FileScanQueue(
         val entries = outcome.analysis?.entries?.map { it.second }
         if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {
             store(row, alert = true, newContent = newContent, entries = entries)
+            count(pass, row)
+            return Outcome.WRITTEN
+        }
+        // Kept without the list's word, and its retries are used up: its move waits for the person, as any other.
+        val spent = stored?.takeIf { !known && FileScanRules.failedMove(it) && !FileScanRules.moveRetryDue(it) }
+        if (spent != null) {
+            store(row.copy(moveFailure = spent.moveFailure), alert = true, entries = entries)
             count(pass, row)
             return Outcome.WRITTEN
         }
@@ -1694,6 +1728,7 @@ class FileScanQueue(
      * skipped by its name speaks for it as it was read: once it changed the row goes, until the full scan reads it
      * again; bad news stays until then.
      */
+    @Suppress("ReturnCount") // One exit per rule.
     private suspend fun skipped(
         path: String,
         ownDirs: List<Path>,

@@ -92,6 +92,7 @@ class QuarantineTest {
         files: QuarantineFs = fs,
         onRestored: (String) -> Unit = {},
         onMoveEnded: () -> Unit = {},
+        mayLook: (String) -> Boolean = { true },
     ) = Quarantine(
         dir = qdir,
         dao = dao,
@@ -107,6 +108,7 @@ class QuarantineTest {
         restoredSuffix = { "restaurado" },
         onRestored = onRestored,
         onMoveEnded = onMoveEnded,
+        mayLook = mayLook,
     )
 
     private fun file(
@@ -1514,6 +1516,116 @@ class QuarantineTest {
             assertTrue("it can still be taken off the list", q.delete(id))
             assertEquals(emptySet<String>(), q.withoutCopy())
             assertEquals(QuarantineState.HELD, dao.get(other)!!.state)
+        }
+
+    // --- What the quarantine does to other files and to the phone's space ---
+
+    /**
+     * The file that a restore creates is told by its own descriptor: its path is not looked at before it is
+     * written.
+     */
+    @Test
+    fun a_restored_file_is_not_looked_at_by_its_path_before_it_is_written() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val sizes = mutableListOf<Long>()
+            fs.beforeIdentity = { if (it == f && f.exists()) sizes += f.length() }
+            assertTrue(quarantine().restore(id) is RestoreResult.Restored)
+            assertFalse("looked at while it was empty: $sizes", 0L in sizes)
+            assertEquals(CONTENT, f.readText())
+        }
+
+    /** What is read back from the restored file says nothing against the copy. */
+    @Test
+    fun a_restored_file_that_reads_otherwise_is_not_blamed_on_the_copy() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            fs.failsOnce = FakeQuarantineFs.Fails(FakeQuarantineFs.Step.READ_BACK, f)
+            assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), quarantine().restore(id))
+            assertEquals(QuarantineState.HELD, dao.get(id)!!.state)
+        }
+
+    /** A writer has the name of the original: a recovery does not open it, and settles the move later. */
+    @Test
+    fun a_recovery_does_not_open_an_original_that_is_being_written() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            val read = mutableListOf<File>()
+            fs.afterHash = { read += it }
+            val q = quarantine(mayLook = { it != f.path })
+            q.recover()
+            assertFalse("opened", f in read)
+            assertWaits("the gate says no", q)
+            val row = rows().single()
+            assertEquals("nor is its copy given up meanwhile", StuckEnd.WAITS, q.deleteStuck(row.id))
+            assertEquals(StuckEnd.WAITS, q.keepStuck(row.id))
+            assertWaits("still", q)
+            quarantine().recover()
+            assertHeldOnce("the gate says yes")
+        }
+
+    /** A move never leaves the phone with its storage low, by Android's own measure. */
+    @Test
+    fun a_move_that_would_leave_the_storage_low_is_not_made() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            fs.free = 1L shl 40
+            fs.allocatable = CONTENT.length - 1L
+            assertEquals(MoveResult.NotMoved(MoveFailure.NO_SPACE), movePath(f))
+            assertEquals(CONTENT, f.readText())
+            assertNothingInQuarantine()
+            fs.allocatable = CONTENT.length.toLong()
+            assertTrue(movePath(f) is MoveResult.Moved)
+        }
+
+    /** The copy's name was lost in a power cut and the original had gone: what the part holds is all there is. */
+    @Test
+    fun a_part_that_is_the_only_copy_is_held() =
+        runBlocking {
+            val f = diedBeforeTheDelete()
+            val row = rows().single()
+            val part = File(qdir, row.id + ".part")
+            assertTrue(stored(row).renameTo(part))
+            assertTrue(f.delete())
+            quarantine().recover()
+            assertHeldOnce("the part is the copy")
+            assertFalse(part.exists())
+        }
+
+    @Test
+    fun a_whole_part_is_not_given_up_while_the_original_is_not_known() =
+        runBlocking {
+            diedBeforeTheDelete()
+            val row = rows().single()
+            val part = File(qdir, row.id + ".part")
+            assertTrue(stored(row).renameTo(part))
+            cardOut()
+            val q = quarantine()
+            q.recover()
+            assertEquals(CONTENT, part.readText())
+            assertEquals(QuarantineState.MOVING, dao.get(row.id)!!.state)
+            assertEquals("the person may keep it", StuckEnd.HELD, q.keepStuck(row.id))
+            assertHeldOnce("kept")
+        }
+
+    /** A part that was cut is no copy: with the original there, or not known, it goes as before. */
+    @Test
+    fun a_part_that_was_cut_is_no_copy() =
+        runBlocking {
+            for (out in listOf(false, true)) {
+                fresh()
+                val f = diedBeforeTheDelete()
+                val row = rows().single()
+                assertTrue(stored(row).delete())
+                File(qdir, row.id + ".part").writeText(CONTENT.dropLast(1))
+                if (out) cardOut()
+                quarantine().recover()
+                assertNothingInQuarantine()
+                if (out) cardIn()
+                assertEquals(CONTENT, f.readText())
+            }
         }
 
     /** Only «does not exist» says it: a look that answers does not, nor one that fails for any other cause. */

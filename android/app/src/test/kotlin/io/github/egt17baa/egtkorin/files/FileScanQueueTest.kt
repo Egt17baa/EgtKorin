@@ -214,6 +214,22 @@ class FileScanQueueTest {
             ).also { duringHash[file.displayName]?.invoke() }
         }
 
+        /** The files whose hash was given without reading them. */
+        val kept = Collections.synchronizedList(mutableListOf<String>())
+
+        /** Set: [hashKept] says nothing. */
+        var keepsNone = false
+
+        override suspend fun hashKept(
+            file: OpenedFile,
+            sha256: String,
+            size: Long,
+        ): FileHash? {
+            if (keepsNone || !hashesLoaded) return null
+            kept += pathOf.getValue(file.pfd).path
+            return FileHash(true, sha256, size, null, sha256 in known, nameFlags[file.displayName] ?: 0, nameRuleRan)
+        }
+
         override suspend fun analyze(
             file: OpenedFile,
             hash: FileHash,
@@ -389,7 +405,11 @@ class FileScanQueueTest {
         wallMs = { wall },
         roots = { listOf(shared) },
         stamp = { stampOf(it) },
+        mayLook = { it !in beingWritten },
     )
+
+    /** The paths that the gate does not let anybody look at now. */
+    private val beingWritten = mutableSetOf<String>()
 
     /** What a file's `stat` says (null: it cannot be read). */
     private var stampOf: (File) -> FileIdentity? = FakeQuarantineFs::identityOf
@@ -416,6 +436,130 @@ class FileScanQueueTest {
     private fun quarantined(): Collection<QuarantineEntity> = qdao.rows.value.values
 
     private fun knownMalware(rel: String): File = file(rel, "MALWARE $rel").also { engine.known += sha(it) }
+
+    // --- Only the analysis is done again when only the analyzer changed ---
+
+    @Test
+    fun a_new_analyzer_analyses_an_unchanged_file_again_without_hashing_it() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertEquals(1, engine.hashes.size)
+        version = 8
+        engine.script[f.name] = mutableListOf(Answer.Risky)
+        scan(f)
+        assertEquals("read whole again", 1, engine.hashes.size)
+        assertEquals(listOf(f.path), engine.kept)
+        assertEquals("the new analyzer saw it", 2, engine.analyses.size)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals(8, row(f)?.analyzerVersion)
+        assertEquals(sha(f), row(f)?.sha256)
+        scan(f)
+        assertEquals("unchanged from then on", 2, engine.analyses.size)
+    }
+
+    /** Its content is known only while nothing else is in doubt: otherwise the file is read. */
+    @Test
+    fun a_file_whose_content_is_in_doubt_is_hashed_again_by_a_new_analyzer() {
+        val doubts =
+            mapOf<String, (File) -> Unit>(
+                "written" to { it.writeText("another content") },
+                "off an emulated volume" to { emulatedVolume = false },
+                "not skippable" to { f ->
+                    runBlocking { results.upsert(row(f)!!.copy(skippable = false)) }
+                },
+                "no hash" to { f ->
+                    runBlocking { results.upsert(row(f)!!.copy(sha256 = null)) }
+                },
+                "the engine does not say" to { engine.keepsNone = true },
+            )
+        for ((what, doubt) in doubts) {
+            emulatedVolume = true
+            engine.keepsNone = false
+            version = 7
+            val f = file("Download/$what.pdf")
+            scan(f)
+            doubt(f)
+            version = 8
+            val before = engine.hashes.size
+            scan(f)
+            assertEquals(what, before + 1, engine.hashes.size)
+            assertEquals(what, sha(f), row(f)?.sha256)
+        }
+    }
+
+    /** The list that a hash was not compared with yet says it all the same: a match is moved. */
+    @Test
+    fun a_kept_hash_that_the_list_knows_is_a_match() {
+        val f = file("Download/a.apk")
+        scan(f)
+        engine.known += sha(f)
+        version = 8
+        scan(f)
+        assertEquals(1, quarantined().size)
+        assertFalse(f.exists())
+    }
+
+    // --- The gate is asked before a stored path is opened ---
+
+    /** Every way in which the queue opens a path that nobody has just offered after asking the gate. */
+    @Test
+    fun a_file_being_written_is_not_opened_and_its_row_stays() {
+        val ways: Map<String, (File) -> Unit> =
+            mapOf(
+                "offered" to { f -> scan(f) },
+                "retried" to { _ -> idlePassesLater(1) },
+                "a new list" to { f ->
+                    engine.known += row(f)!!.sha256!!
+                    listAt = LIST_AT + 1
+                    runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+                },
+            )
+        for ((what, way) in ways) {
+            listAt = LIST_AT
+            val f = file("Download/$what.zip")
+            engine.script[f.name] = mutableListOf(Answer.Fails("analyzer_unavailable"), Answer.Clean)
+            scan(f)
+            scan(f)
+            runBlocking { results.upsert(row(f)!!.copy(status = FileStatus.HASHED, verdict = FileVerdict.UNSCANNED)) }
+            val stored = row(f)
+            f.writeText("")
+            engine.opens.clear()
+            beingWritten += f.path
+            way(f)
+            assertFalse("$what: opened", f.path in engine.opens)
+            assertEquals("$what: its row", stored, row(f))
+            beingWritten.clear()
+            f.writeText("written at last")
+            way(f)
+            assertTrue("$what: never again", f.path in engine.opens)
+            runBlocking { results.delete(listOf(f.path)) }
+        }
+    }
+
+    @Test
+    fun a_move_asked_by_the_person_does_not_open_a_file_being_written() {
+        val f = file("Download/a.docx")
+        engine.script[f.name] = mutableListOf(Answer.Risky)
+        scan(f)
+        val stored = row(f)!!
+        engine.opens.clear()
+        beingWritten += f.path
+        val answer = runBlocking { queue().moveByUser(f.path, stored.sha256!!) }
+        assertEquals(MoveResult.NotMoved(MoveFailure.OTHER), answer)
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(stored, row(f))
+        beingWritten.clear()
+        assertTrue(runBlocking { queue().moveByUser(f.path, stored.sha256!!) } is MoveResult.Moved)
+    }
+
+    /** The full pass does not ask: it is the one look at a name whose writer never said that it ended. */
+    @Test
+    fun a_full_scan_looks_all_the_same() {
+        val f = file("Download/a.txt")
+        beingWritten += f.path
+        runBlocking { queue().scanPaths(listOf(f.path), ScanCause.FULL) }
+        assertEquals(sha(f), row(f)?.sha256)
+    }
 
     // --- Step 1 is stored before step 2 [B3] ---
 
@@ -1767,6 +1911,27 @@ class FileScanQueueTest {
         assertMatchKept(f)
         assertTrue("no_hash_list" in row(f)!!.issues)
         assertNotEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
+    /** While the list cannot be asked, the match that is kept is not copied again once its retries are used up. */
+    @Test
+    fun a_kept_match_with_its_retries_used_up_is_not_moved_at_every_pass() {
+        val f = notMovedMatch("Download/evil.apk")
+        runBlocking { results.upsert(row(f)!!.copy(shortReads = FileScanRules.MOVE_RETRIES + 1)) }
+        val before = row(f)!!
+        engine.hashesLoaded = false
+        listAt = LIST_AT + 1 // installed, and it cannot be loaded: the row is never «compared with the list of now»
+        cutter.steps.clear()
+        val alerts = published.size
+        repeat(3) {
+            now += MINUTE_MS
+            scan(f)
+        }
+        assertFalse("copied again", "row MOVING" in cutter.steps)
+        assertMatchKept(f)
+        assertEquals(before.moveFailure, row(f)?.moveFailure)
+        assertEquals(before.shortReads, row(f)?.shortReads)
+        assertEquals("nothing new to say", alerts, published.size)
     }
 
     /** A list older than the one that gave the match is not asked either: the match stays. */

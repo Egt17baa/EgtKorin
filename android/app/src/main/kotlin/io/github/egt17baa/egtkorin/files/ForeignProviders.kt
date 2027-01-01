@@ -140,7 +140,7 @@ class ForeignProviders internal constructor(
 
     /**
      * Opens [uri] for writing, gives it to [write] and closes it: a failure of the close is thrown (a provider may
-     * commit only then). `"wt"` (truncate), or `"w"` where the provider refuses that mode with
+     * commit only then). The mode is the first of [WRITE_MODES] that the provider does not refuse with
      * `IllegalArgumentException`, `UnsupportedOperationException` or `FileNotFoundException`.
      */
     fun write(
@@ -154,18 +154,20 @@ class ForeignProviders internal constructor(
         uri: Uri,
         signal: CancellationSignal,
     ): ParcelFileDescriptor {
-        val refused =
-            try {
-                return answered { whole(client.openAsset(uri, "wt", signal)) }
-            } catch (e: IllegalArgumentException) {
-                e
-            } catch (e: UnsupportedOperationException) {
-                e
-            } catch (e: FileNotFoundException) {
-                e
-            }
-        safeLog("provider: mode wt refused, trying w", refused)
-        return answered { whole(client.openAsset(uri, "w", signal)) }
+        for (mode in WRITE_MODES.dropLast(1)) {
+            val refused =
+                try {
+                    return answered { whole(client.openAsset(uri, mode, signal)) }
+                } catch (e: IllegalArgumentException) {
+                    e
+                } catch (e: UnsupportedOperationException) {
+                    e
+                } catch (e: FileNotFoundException) {
+                    e
+                }
+            safeLog("provider: mode $mode refused, trying another", refused)
+        }
+        return answered { whole(client.openAsset(uri, WRITE_MODES.last(), signal)) }
     }
 
     /**
@@ -263,6 +265,12 @@ class ForeignProviders internal constructor(
         /** `DocumentsContract.METHOD_DELETE_DOCUMENT` and `EXTRA_URI`, which are hidden. */
         const val DELETE_DOCUMENT = "android:deleteDocument"
         const val EXTRA_URI = "uri"
+
+        /**
+         * How a document is opened for writing, in this order: `"rw"` never empties it, `"w"` does not on Android but
+         * may in some provider, and `"wt"` does, for a provider that takes no other.
+         */
+        private val WRITE_MODES = listOf("rw", "w", "wt")
 
         /** `MediaStore.GET_VERSION_CALL`, which is hidden. */
         const val GET_VERSION = "get_version"

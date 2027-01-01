@@ -136,6 +136,9 @@ class FakeQuarantineFs(
     private val cutter: Cutter = Cutter(),
 ) : QuarantineFs {
     var free: Long = Long.MAX_VALUE
+
+    /** What can be written before Android counts its storage as low. */
+    var allocatable: Long = Long.MAX_VALUE
     var copyFailure: FsFailure? = null
     val deleteFailures = mutableMapOf<String, FsFailure>()
 
@@ -164,6 +167,11 @@ class FakeQuarantineFs(
     var documentWriteHang: java.util.concurrent.CountDownLatch? = null
     val documentWriteEntered = java.util.concurrent.Semaphore(0)
 
+    /** Set: opening a document blocks on it; [documentOpenEntered] is released once per open that blocks. */
+    @Volatile
+    var documentOpenHang: java.util.concurrent.CountDownLatch? = null
+    val documentOpenEntered = java.util.concurrent.Semaphore(0)
+
     /** Documents whose size the provider does not give (audit DNH-M3: unknown is never «empty»). */
     val documentSizeUnknown = mutableSetOf<Uri>()
 
@@ -172,6 +180,9 @@ class FakeQuarantineFs(
 
     /** The process dies while a document is being opened for writing, before it is open. */
     var documentOpenCut = false
+
+    /** Runs right before a document is open: another app can write into it here. */
+    var beforeDocumentOpen: (File) -> Unit = {}
 
     /** The documents opened for writing, in order. */
     val documentWrites = mutableListOf<Uri>()
@@ -200,7 +211,10 @@ class FakeQuarantineFs(
     /** What a list of names gives, once the folder was read; null: it was not read whole. */
     var listed: (File, List<String>) -> List<String>? = { _, names -> names }
 
-    /** The `errno` with which the sync of a folder fails, if it does: after a delete in it, a rename in it, and its list. */
+    /**
+     * The `errno` with which the sync of a folder fails, if it does: after a delete in it, a rename in it, and its
+     * list.
+     */
     var folderSync: (File) -> Int? = { null }
 
     /** Runs before [delete] looks for the file: its card can go out here. */
@@ -326,12 +340,12 @@ class FakeQuarantineFs(
         return notAnswering { throw ErrnoException("fsync", errno) }
     }
 
-    override fun createExclusive(f: File): OutputStream {
+    override fun createExclusive(f: File): CreatedFile {
         createFailures[f.path]?.let { throw QuarantineFsException(it, "create failed") }
         beforeCreate(f)
         val out = Files.newOutputStream(f.toPath(), StandardOpenOption.CREATE_NEW)
         cutter.step("createExclusive")
-        return Restoring(f, out)
+        return CreatedFile(Restoring(f, out), identityOf(f))
     }
 
     override fun mkdirs(dir: File): Boolean {
@@ -345,6 +359,11 @@ class FakeQuarantineFs(
         return free
     }
 
+    override fun allocatableBytes(dir: File): Long {
+        cutter.step("allocatableBytes")
+        return allocatable
+    }
+
     override fun writeDocument(
         uri: Uri,
         from: File,
@@ -352,8 +371,15 @@ class FakeQuarantineFs(
         opened: () -> Unit,
     ) {
         if (documentOpenCut) throw Cut("openDocument")
+        documentOpenHang?.let { hang ->
+            documentOpenEntered.release()
+            hang.await()
+            signal.throwIfCanceled()
+        }
         if (documentOpenFailure) throw QuarantineFsException(FsFailure.OTHER, "document not opened")
         documentWrites += uri
+        beforeDocumentOpen(documentFiles.getValue(uri))
+        if (documentFiles.getValue(uri).length() > 0) throw DocumentNotEmpty()
         opened()
         documentWriteHang?.let { hang ->
             // Another app's provider that never answers once the document is open: the thread blocks for real.

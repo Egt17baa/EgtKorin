@@ -273,6 +273,31 @@ class FileScanEngineTest {
 
     // --- Tests ---
 
+    /** A hash that is known already: the file is not read, and the list and the name rule are asked all the same. */
+    @Test
+    fun a_kept_hash_is_matched_and_named_without_reading_the_file() {
+        val f = file("invoice.pdf.exe", "content".toByteArray())
+        val whole = hashOf(f)
+        hashedFds.clear()
+
+        fun kept(
+            size: Long = f.length(),
+            list: String? = "/lists/hashes.khs",
+        ): FileHash? {
+            val engine = engine(hashes = list)
+            return runBlocking { engine.open(FileSource.Path(f)).use { engine.hashKept(it, whole.sha256!!, size) } }
+        }
+        assertEquals(whole, kept())
+        knownHashes += whole.sha256!!
+        assertEquals(true, kept()?.known)
+        assertNull("another size than the file's", kept(size = f.length() + 1))
+        nameFailure = KorinException("internal", "made up")
+        assertEquals("never «no name finding»", false, kept()?.nameRuleRan)
+        assertTrue("read", hashedFds.isEmpty())
+        nameFailure = null
+        assertNull("no list to ask: read as usual", kept(list = null))
+    }
+
     /** Task 16 (2), carried in Task 19: the queue going idle lets the analyzer go too, if no call uses it. */
     @Test
     fun release_context_lets_an_idle_analyzer_go() {

@@ -70,6 +70,7 @@ data class FileScanOutcome(
  * ([FileVerdicts] does) and never throws for anything a file does: a failure is in the result. Every call suspends
  * off the main thread.
  */
+@Suppress("TooManyFunctions") // One function per question that the queue asks.
 interface FileScanEngine {
     /**
      * Opens the path [source] read-only, with its descriptor's identity. Throws [IOException] if it cannot be opened.
@@ -86,6 +87,16 @@ interface FileScanEngine {
 
     /** Step 1 [B3]: hash, list match and name rule. Never calls the analyzer; the queue stores its row next. */
     suspend fun hash(file: OpenedFile): FileHash
+
+    /**
+     * [hash] of a [file] whose content is known to be the [size] bytes of [sha256], without reading it: matched with
+     * the list, and the name rule run. Null when that cannot be said: the file is then read.
+     */
+    suspend fun hashKept(
+        file: OpenedFile,
+        sha256: String,
+        size: Long,
+    ): FileHash? = null
 
     /** Step 2: the isolated analysis of the same descriptor that [hash] read, validated, and its entries matched. */
     suspend fun analyze(
@@ -236,15 +247,34 @@ class NativeFileScanEngine internal constructor(
                         release(context)
                     }
                 }
-            val flags = nameFlags(file.displayName)
-            val cut = file.displayName.length > MAX_NAME_UNITS
-            // The name rule could not run: kept apart from the hash's own reason, and never «no name finding».
-            if (flags != null) {
-                hashed.copy(nameFlags = flags, nameRuleRan = true, nameCut = cut)
-            } else {
-                hashed.copy(nameFlags = 0, nameRuleRan = false)
-            }
+            named(hashed, file)
         }
+
+    /** [hashed] with what the name rule says of [file]. */
+    private fun named(
+        hashed: FileHash,
+        file: OpenedFile,
+    ): FileHash {
+        val flags = nameFlags(file.displayName)
+        val cut = file.displayName.length > MAX_NAME_UNITS
+        // The name rule could not run: kept apart from the hash's own reason, and never «no name finding».
+        return if (flags != null) {
+            hashed.copy(nameFlags = flags, nameRuleRan = true, nameCut = cut)
+        } else {
+            hashed.copy(nameFlags = 0, nameRuleRan = false)
+        }
+    }
+
+    @Suppress("ReturnCount") // Each doubt leaves the file to be read.
+    override suspend fun hashKept(
+        file: OpenedFile,
+        sha256: String,
+        size: Long,
+    ): FileHash? {
+        if (file.identity?.size != size) return null
+        val known = knownHashes(listOf(sha256))?.single() ?: return null
+        return named(FileHash(true, sha256, size, null, known, 0, nameRuleRan = false), file)
+    }
 
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Any failure: no hash, with its reason.
     private fun hashWith(

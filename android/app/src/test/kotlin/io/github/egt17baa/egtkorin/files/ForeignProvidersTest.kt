@@ -180,21 +180,30 @@ class ForeignProvidersTest {
             events.clear()
             val written = runCatching { door.write(DOCUMENT, CancellationSignal()) {} }.exceptionOrNull()
             assertTrue("$offset, $length: $written", written is IOException && written !is FileNotFoundException)
-            assertEquals("no mode refused", listOf("wt", "descriptor closed", CLIENT_CLOSED), events.toList())
+            assertEquals("no mode refused", listOf("rw", "descriptor closed", CLIENT_CLOSED), events.toList())
         }
     }
 
     // --- The mode to write ---
 
+    @Suppress("ThrowsCount") // What the provider throws.
     @Test
-    fun a_mode_wt_that_is_refused_is_asked_as_w_of_the_same_client() {
+    fun a_mode_that_is_refused_is_asked_as_another_of_the_same_client() {
         for (refusal in listOf(IllegalArgumentException(), UnsupportedOperationException(), FileNotFoundException())) {
             events.clear()
             var written = 0
-            val door = door { mode -> if (mode == "wt") throw refusal else whole() }
+            val door = door { mode -> if (mode == "rw") throw refusal else whole() }
             door.write(DOCUMENT, CancellationSignal()) { written++ }
             assertEquals(1, written)
-            assertEquals(listOf("wt", "w", "descriptor closed", CLIENT_CLOSED), events.toList())
+            assertEquals(listOf("rw", "w", "descriptor closed", CLIENT_CLOSED), events.toList())
+            // The one that empties the document is the last one asked, and only where no other is taken.
+            events.clear()
+            door { mode -> if (mode != "wt") throw refusal else whole() }.write(DOCUMENT, CancellationSignal()) {}
+            assertEquals(listOf("rw", "w", "wt", "descriptor closed", CLIENT_CLOSED), events.toList())
+            events.clear()
+            val none = runCatching { door { throw refusal }.write(DOCUMENT, CancellationSignal()) {} }
+            assertSame(refusal, none.exceptionOrNull())
+            assertEquals(listOf("rw", "w", "wt", CLIENT_CLOSED), events.toList())
         }
     }
 
@@ -203,7 +212,7 @@ class ForeignProvidersTest {
         val made = IOException("made up")
         val thrown = runCatching { door { whole() }.write(DOCUMENT, CancellationSignal()) { throw made } }
         assertSame(made, thrown.exceptionOrNull())
-        assertEquals(listOf("wt", "descriptor closed", CLIENT_CLOSED), events.toList())
+        assertEquals(listOf("rw", "descriptor closed", CLIENT_CLOSED), events.toList())
     }
 
     // --- What counts as deleted ---
@@ -403,6 +412,7 @@ class ForeignProvidersTest {
 
         val pfd = door.open(uri, CancellationSignal())
         assertEquals("content", ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.reader().readText() })
+        document.writeText("")
         door.write(uri, CancellationSignal()) { p -> FileOutputStream(p.fileDescriptor).write("other".toByteArray()) }
         assertEquals("other", document.readText())
         val nobody = Uri.parse("content://nobody/document/1")
