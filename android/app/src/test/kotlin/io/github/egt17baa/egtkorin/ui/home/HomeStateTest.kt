@@ -585,6 +585,15 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), emptySet(), null, FilesGap.NO_ACCESS), s.shield)
     }
 
+    /** A known match says more than the missing access: the shield is red, and the card still says what is missing. */
+    @Test
+    fun a_known_match_without_access_is_red_and_its_card_says_no_access() {
+        val s = state(filtering, files = FILES_PROTECTING.copy(access = false, threats = 1))
+        assertEquals(Shield.Threat(0, 1), s.shield)
+        assertEquals(FilesGap.NO_ACCESS, s.files.gap)
+        assertEquals(ModuleStatus.NotReady, s.modules.single { it.kind == ModuleKind.Files }.status)
+    }
+
     /**
      * Ruling m6 as amended: a file whose partial analysis is a failure keeps the shield partial
      * and the Files card not «Activo»; a declared limit alone (counted in `partial`, not in `partialFailures`) does

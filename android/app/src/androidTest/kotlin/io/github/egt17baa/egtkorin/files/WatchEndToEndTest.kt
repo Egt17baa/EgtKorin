@@ -29,6 +29,7 @@ import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.apps.AppScanScheduler
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.data.AppDatabase
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
@@ -325,6 +326,10 @@ class WatchEndToEndTest {
     fun without_access_screen_and_shield_say_so() {
         assumeTrue("CI step `-e $PHASE_ARGUMENT $PHASE_NO_ACCESS` only", phase() == PHASE_NO_ACCESS)
         assertFalse("CI denied «Acceso a todos los archivos»", graph.storageAccess.check())
+        // A known match says more than the missing access, and its shield is red: here there is none.
+        val known = runBlocking { graph.db.fileScans().all() }.filter { it.verdict == FileVerdict.KNOWN_MALWARE }
+        if (known.isNotEmpty()) E2e.log("$TEST known matches left by earlier tests: ${known.map { it.path }}")
+        runBlocking { graph.db.fileScans().delete(known.map { it.path }) }
         turnModuleOn(realtime = true)
         launchApp()
         startFilter()
