@@ -2046,8 +2046,16 @@ jobs:
           e2e_run "filter on, before a reboot" "$filter_boot_test#before_a_reboot_with_the_filter_on" \
             -e e2eFilterBoot prepare
           require_passed FilterBootEndToEndTest before_a_reboot_with_the_filter_on
+          # Measured, required by nothing: whether the phone's storage has another device number after a reboot, and a
+          # file there keeps its inode and its ctime (what the app tells files apart by, docs/android.md).
+          stat_file=/sdcard/Download/egtkorin-e2e-stat.txt
+          stat_before="$(adb shell "echo e2e > $stat_file && stat -c '%d %i %Z' $stat_file" 2>&1 | tr -d '\r' || true)"
           reboot_device
           filter_wait 180 "after a reboot, the app not opened"
+          stat_after="$(adb shell "stat -c '%d %i %Z' $stat_file" 2>&1 | tr -d '\r' || true)"
+          adb shell rm -f "$stat_file" || true
+          echo "- a file of Download across a reboot (device, inode, ctime): $stat_before, then $stat_after, API $sdk" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
           echo "- filter after a reboot, the app not opened: $filter_seen (${filter_seconds} s), API $sdk" \
             | tee -a "$GITHUB_STEP_SUMMARY"
           e2e_run "filter on, after a reboot" "$filter_boot_test#the_filter_comes_back_by_itself_after_a_reboot" \

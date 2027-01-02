@@ -8,12 +8,13 @@ import java.io.File
 
 /**
  * The one decision «this stored row still names this file, unchanged» (CRY-024, AND-P03; primary-source research of
- * 2026-12-17 on `fstat` through FUSE). A file counts as unchanged only when device, inode, size, mtime and ctime are
- * all equal, the times in nanoseconds, and only on an **emulated** volume (primary shared storage: FUSE over ext4/f2fs,
- * where every write and every `utimensat` sets ctime to now and an app cannot set it back). On any other volume (an SD
- * card or USB drive, vfat or exFAT, where ctime follows mtime or is lost on reload and inodes are not persistent) and
- * whenever the volume cannot be classified, nothing is skipped by its metadata. A missing value (a version-4 row, an
- * identity that could not be read) is never «unchanged».
+ * 2026-12-17 on `fstat` through FUSE). A file counts as unchanged only when inode, size, mtime and ctime are all equal,
+ * the times in nanoseconds, and only on an **emulated** volume (primary shared storage: FUSE over ext4/f2fs,
+ * where every write and every `utimensat` sets ctime to now and an app cannot set it back). The device's number is not
+ * compared there: that storage is always the same one, and Android may number it otherwise at each boot. On any other
+ * volume (an SD card or USB drive, vfat or exFAT, where ctime follows mtime or is lost on reload and inodes are not
+ * persistent) and whenever the volume cannot be classified, nothing is skipped by its metadata. A missing value (a
+ * version-4 row, an identity that could not be read) is never «unchanged».
  */
 object FileIdentities {
     /**
@@ -67,34 +68,41 @@ object FileIdentities {
 
     /**
      * Whether [row] still names the file opened with [now]: the row may be skipped ([FileScanResultEntity.skippable],
-     * review F-I1) and all five values are stored and equal (see the object).
+     * review F-I1) and all five values are stored and equal, the device's only off an [emulated] volume (see the
+     * object).
      */
     fun sameFile(
         row: FileScanResultEntity,
         now: FileIdentity?,
+        emulated: Boolean,
     ): Boolean {
-        val stored = listOf(row.dev, row.ino, row.size, row.mtimeNs, row.ctimeNs)
-        val read = now?.let { listOf(it.dev, it.ino, it.size, it.mtimeNs, it.ctimeNs) }
-        return row.skippable && read != null && stored.none { it == null } && stored == read
+        val stored = listOf(row.ino, row.size, row.mtimeNs, row.ctimeNs)
+        val read = now?.let { listOf(it.ino, it.size, it.mtimeNs, it.ctimeNs) }
+        val known = row.skippable && read != null && row.dev != null && stored.none { it == null }
+        return known && stored == read && (emulated || row.dev == now.dev)
     }
 
     /**
      * Whether the file opened with [now] is known to be another one than [row]'s (audit I3): the stored device, inode
-     * and ctime all known, and one of them not the opened one's. A deleted file dropped again with the same bytes has
-     * another inode or ctime. Not known (a row or an identity without them): false, the stored alert mark is kept.
+     * and ctime all known, and one of them not the opened one's (the device's only off an [emulated] volume, as in
+     * [sameFile]). A deleted file dropped again with the same bytes has another inode or ctime. Not known (a row or an
+     * identity without them): false, the stored alert mark is kept.
      */
     fun anotherFile(
         row: FileScanResultEntity?,
         now: FileIdentity?,
-    ): Boolean = anotherFile(listOf(row?.dev, row?.ino, row?.ctimeNs), now)
+        emulated: Boolean,
+    ): Boolean = anotherFile(listOf(row?.dev, row?.ino, row?.ctimeNs), now, emulated)
 
     /** [anotherFile] for a stored device, inode and ctime, in this order ([stored]). */
     fun anotherFile(
         stored: List<Long?>,
         now: FileIdentity?,
+        emulated: Boolean,
     ): Boolean {
         if (now == null || stored.any { it == null }) return false
-        return stored != listOf(now.dev, now.ino, now.ctimeNs)
+        val (dev, ino, ctimeNs) = stored
+        return ino != now.ino || ctimeNs != now.ctimeNs || (!emulated && dev != now.dev)
     }
 
     /**

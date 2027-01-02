@@ -3643,7 +3643,12 @@ probar.
     exención de una coincidencia restaurada va ligada a esa identidad, así que tras un reinicio un archivo restaurado
     en la tarjeta puede volver a moverse a cuarentena, y un riesgo o un movimiento fallido de la tarjeta puede avisarse
     otra vez en el análisis completo. Es el lado seguro (nada se borra y se puede restaurar de nuevo), pero una
-    restauración en la tarjeta no dura más allá de un reinicio.
+    restauración en la tarjeta no dura más allá de un reinicio. **En el almacenamiento interno no pasa por eso:** Android
+    puede darle otro número de dispositivo en cada arranque, así que allí ese número no se compara (`FileIdentities`):
+    un archivo es el mismo, sin cambios, si coinciden inodo, tamaño, `mtime` y `ctime`, y es otro si cambia el inodo o el
+    `ctime`. Antes, con otro número, cada archivo se volvía a leer, su riesgo se avisaba otra vez y lo restaurado perdía
+    su exención. No está medido si eso ocurre en un móvil real: la CI imprime los tres valores de un archivo antes y
+    después de un reinicio, sin exigir nada.
 - **Vigilancia de archivos (tarea 19, spec §5.4, §5.7):** `WatchCoordinator` (`graph.fileWatch`, en su propio
   despachador serie) decide quién vigila con `WatchPlan.owner`: módulo apagado o sin acceso ⇒ nadie; interruptor de
   tiempo real apagado o versión que no está en la lista de permitidos medida por la CI

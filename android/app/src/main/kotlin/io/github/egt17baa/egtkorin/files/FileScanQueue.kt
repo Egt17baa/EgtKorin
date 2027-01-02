@@ -67,7 +67,7 @@ import java.nio.file.Paths
  *   ([FileScanRules.changedLately]): any file may take such a name. A good result stored for one goes when its file
  *   changes ([skipped]).
  * - **Unchanged** files are not read again: on an emulated volume ([emulated]) only, the same path and the same
- *   device, inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; a row may be skipped only when
+ *   inode, size, mtime and ctime in nanoseconds ([FileIdentities.sameFile]; a row may be skipped only when
  *   the file did not change while it was read and was not written just before, [FileIdentities.skippable]), the same
  *   [analyzerVersion], and no inner hash or the same `hashes` list ([hashesListAt]). On any other volume, or one that
  *   cannot be classified, the file is always read and hashed again, and only its analysis is skipped when the hash, the
@@ -1027,7 +1027,7 @@ class FileScanQueue(
         val sha = previous?.sha256 ?: return null
         if (pass.version == null || previous.analyzerVersion == pass.version) return null
         if (previous.size == 0L || FileScanRules.unread(previous)) return null
-        if (!emulated(previous.path) || !FileIdentities.sameFile(previous, file.identity)) return null
+        if (!emulated(previous.path) || !FileIdentities.sameFile(previous, file.identity, true)) return null
         return engine.hashKept(file, sha, previous.size)
     }
 
@@ -1045,8 +1045,9 @@ class FileScanQueue(
         val sha = previous?.sha256 ?: return null
         if (read.sha256 != null || read.hashIssue != TOO_LARGE) return null
         val badNews = previous.verdict.badNews()
-        val same = FileIdentities.sameFile(if (badNews) previous.copy(skippable = true) else previous, file.identity)
-        if (!same || !(badNews || emulated(previous.path))) return null
+        val emulated = emulated(previous.path)
+        val asked = if (badNews) previous.copy(skippable = true) else previous
+        if (!FileIdentities.sameFile(asked, file.identity, emulated) || !(badNews || emulated)) return null
         // Without a list to ask, the match of an older one stays as it was ([FileScanRules.carried]).
         val unasked = read.copy(hashesLoaded = false, sha256 = sha, size = previous.size, hashIssue = null)
         return engine.hashKept(file, sha, previous.size) ?: unasked.takeIf { badNews }
@@ -1318,7 +1319,7 @@ class FileScanQueue(
         if (empty != null && emptyReadKeeps(pass, path, previous, empty)) return Outcome.UNOPENED
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
-        val another = FileIdentities.anotherFile(previous, file.identity)
+        val another = FileIdentities.anotherFile(previous, file.identity, emulated(path))
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
         val stored = previous?.takeUnless { another }
         val unchanged = stored != null && !emulated(path) && sameContent(pass, stored, hash)
@@ -1859,12 +1860,12 @@ class FileScanQueue(
         unexplainedState.tryEmit(Unit)
     }
 
-    /** Whether [row] still holds for the file opened with [identity] (see the class's «Unchanged»). */
+    /** On an emulated volume: [row] still holds for the file opened with [identity] (the class's «Unchanged»). */
     private suspend fun unchanged(
         pass: Pass,
         row: FileScanResultEntity,
         identity: FileIdentity?,
-    ): Boolean = FileIdentities.sameFile(row, identity) && stillValid(pass, row)
+    ): Boolean = FileIdentities.sameFile(row, identity, emulated = true) && stillValid(pass, row)
 
     /** Off an emulated volume: [hash] is [row]'s whole content again, and [row]'s analysis still holds. */
     private suspend fun sameContent(
@@ -1914,7 +1915,8 @@ class FileScanQueue(
         now: FileIdentity?,
     ) {
         val back = restored.get(path) ?: return
-        if (FileIdentities.anotherFile(listOf(back.dev, back.ino, back.ctimeNs), now)) restored.delete(path)
+        val stored = listOf(back.dev, back.ino, back.ctimeNs)
+        if (FileIdentities.anotherFile(stored, now, emulated(path))) restored.delete(path)
     }
 
     /**
@@ -1998,7 +2000,7 @@ class FileScanQueue(
         val row = results.get(path)
         val waits = row != null && FileScanRules.unread(row)
         if (waits || (old && !FileScanRules.changedLately(stamp(file), wallMs()))) return false
-        if (row != null && !row.verdict.badNews() && !FileIdentities.sameFile(row, stamp(file))) {
+        if (row != null && !row.verdict.badNews() && !FileIdentities.sameFile(row, stamp(file), emulated(path))) {
             results.delete(listOf(path))
         }
         return true

@@ -42,7 +42,7 @@ fun interface FileOffers {
  * The recovery scan (spec Plan 5b §5.4, «Si el sistema mata el servicio»): after a start, a restart of the service, a
  * change seen by the MediaStore observer or a full queue, it lists the watched folders ([roots], to their depth) and
  * offers [queue] every regular file with no row, or that the queue would not count as unchanged
- * ([FileIdentities.sameFile] on an [emulated] volume: device, inode, size, mtime and ctime all the stored ones, any
+ * ([FileIdentities.sameFile] on an [emulated] volume: inode, size, mtime and ctime all the stored ones, any
  * difference counts, never «newer than»; a row without them, or another volume, is always offered), or a container
  * whose entries were compared with another `hashes` list than the one of now ([hashesListAt]; Task 16's note: without
  * this, a container is matched again only when someone offers its path). A restored file's row carries no identity
@@ -417,8 +417,8 @@ class RecoveryScan(
             }
             return true
         }
-        // The queue's own decision (audit R-1/I1): only on an emulated volume, with all five values the stored ones.
-        val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
+        // The queue's own decision (audit R-1/I1): only on an emulated volume, with the values stored.
+        val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now, true)
         traceRow(file, row, now, same, run)
         return !same || stale(row, listAt)
     }

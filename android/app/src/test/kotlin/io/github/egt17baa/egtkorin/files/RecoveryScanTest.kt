@@ -189,9 +189,9 @@ class RecoveryScanTest {
     }
 
     /**
-     * Audit R-1/I1 (review-ra I-1): another file under the same name, size, mtime and ctime (another inode, or another
-     * device) is offered. Only the inode or the device differs from the stored row, so the test fails if either is
-     * dropped from [FileIdentities.sameFile]; with all five equal the file is not offered.
+     * Audit R-1/I1 (review-ra I-1): another file under the same name, size, mtime and ctime (another inode) is
+     * offered. Only the inode differs from the stored row, so the test fails if it is dropped from
+     * [FileIdentities.sameFile]; with all equal, or only another device number (a reboot), the file is not offered.
      */
     @Test
     fun another_inode_with_the_same_size_and_date_is_offered() {
@@ -201,14 +201,13 @@ class RecoveryScanTest {
         run()
         assertTrue("all five equal: unchanged, not offered: $offered", offered.isEmpty())
 
-        for (other in listOf(id.copy(ino = id.ino + 1), id.copy(dev = id.dev + 1))) {
-            offered.clear()
-            stored(f, identity = other)
+        stored(f, identity = id.copy(dev = id.dev + 1))
+        run()
+        assertTrue("another device number only: $offered", offered.isEmpty())
 
-            run()
-
-            assertEquals("not offered: $other", listOf(f.path), offered)
-        }
+        stored(f, identity = id.copy(ino = id.ino + 1))
+        run()
+        assertEquals(listOf(f.path), offered)
     }
 
     /** Audit R-1/I1: a row without its identity (a version-4 row, a restore of old) is always offered. */

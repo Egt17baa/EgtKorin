@@ -59,7 +59,7 @@ class FileIdentitiesDeviceTest {
             val untouched = statOf(file)
             assertEquals("untouched, by path", stored, untouched)
             assertEquals("untouched, by descriptor", stored, fstatOf(file))
-            assertTrue(FileIdentities.sameFile(rowOf(file, stored), untouched))
+            assertTrue(FileIdentities.sameFile(rowOf(file, stored), untouched, emulated = true))
 
             Thread.sleep(TICK_MS)
             RandomAccessFile(file, "rw").use { it.write(ByteArray(SIZE) { 'B'.code.toByte() }) }
@@ -71,7 +71,10 @@ class FileIdentitiesDeviceTest {
             assertEquals("same inode", stored.ino, rewritten.ino)
             assertNotEquals("ctime tells the change", stored.ctimeNs, rewritten.ctimeNs)
             assertNotEquals(stored, rewritten)
-            assertFalse("not the same file: read again", FileIdentities.sameFile(rowOf(file, stored), rewritten))
+            assertFalse(
+                "not the same file: read again",
+                FileIdentities.sameFile(rowOf(file, stored), rewritten, emulated = true),
+            )
         } finally {
             file.delete()
         }

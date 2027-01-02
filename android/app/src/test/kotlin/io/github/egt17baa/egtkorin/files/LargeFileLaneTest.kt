@@ -1042,6 +1042,47 @@ class LargeFileLaneTest {
         assertEquals(3, row(f)!!.entries)
     }
 
+    private fun anotherDevice(f: File) {
+        val stored = row(f)!!
+        results.rows.value += f.path to stored.copy(dev = stored.dev!! + 1)
+    }
+
+    /** A reboot may give the phone's storage another number: its next page comes at once, and in a card it does not. */
+    @Test
+    fun another_device_number_begins_no_page_again_on_the_phone_s_storage() {
+        for (on in listOf(true, false)) {
+            emulated = on
+            val f = zip("$on.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2, next = "2"), "2" to Said(3..3))
+            only(1)
+            turn()
+            anotherDevice(f)
+            only(1)
+            turn()
+            assertEquals("emulated=$on", if (on) listOf("", "1") else listOf(""), cursors("$on.zip"))
+            allows = { true }
+            turn()
+        }
+    }
+
+    /** Over 4 GiB the hash of known malware that could not be moved is kept too. */
+    @Test
+    fun over_4_gib_another_device_number_loses_no_hash_on_the_phone_s_storage() {
+        for (on in listOf(true, false)) {
+            emulated = on
+            val sha = sha("content of $on.iso".toByteArray())
+            engine.known += sha
+            val f = large("$on.iso", FOUR_GIB)
+            engine.looks["$on.iso"] = look("structure_too_large")
+            fs.copyFailure = FsFailure.NO_SPACE
+            turn()
+            assertEquals(FileVerdict.KNOWN_MALWARE, row(f)!!.verdict)
+            anotherDevice(f)
+            now += HOUR_MS
+            offer(f)
+            assertEquals("emulated=$on", sha.takeIf { on }, row(f)!!.sha256)
+        }
+    }
+
     /** Each time its date changes it is hashed again, which is time of this file too: it ends, and never complete. */
     @Test
     fun a_file_whose_date_never_stays_ends() {

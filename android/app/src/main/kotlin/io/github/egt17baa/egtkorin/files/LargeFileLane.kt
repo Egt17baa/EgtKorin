@@ -350,7 +350,7 @@ class LargeFileLane(
     private fun isOf(
         row: FileScanResultEntity,
         now: FileIdentity?,
-    ): Boolean = FileIdentities.sameFile(row.copy(skippable = true), now)
+    ): Boolean = FileIdentities.sameFile(row.copy(skippable = true), now, emulated(row.path))
 
     /**
      * The file is not the one of [row] any more, or may not be; [sure]: nothing read of it holds, whatever its bytes.

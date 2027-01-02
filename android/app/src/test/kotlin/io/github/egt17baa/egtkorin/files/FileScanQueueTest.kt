@@ -1691,21 +1691,59 @@ class FileScanQueueTest {
     }
 
     @Test
-    fun another_inode_or_device_is_read_again() {
+    fun another_inode_is_read_again_and_another_device_number_is_not() {
         val f = file("Download/a.pdf")
         scan(f)
         val stored = row(f)!!
-        for (changed in listOf(stored.copy(ino = stored.ino!! + 1), stored.copy(dev = stored.dev!! + 1))) {
-            results.rows.value += f.path to changed
-            engine.analyses.clear()
-            scan(f)
-            assertEquals("not read again: $changed", 1, engine.analyses.size)
-        }
-        // All five equal: skipped.
+        results.rows.value += f.path to stored.copy(ino = stored.ino!! + 1)
         engine.analyses.clear()
-        engine.hashes.clear()
         scan(f)
-        assertTrue(engine.hashes.isEmpty())
+        assertEquals("not read again", 1, engine.analyses.size)
+        // All equal, and with the number that the storage may have had before a reboot: skipped.
+        val now = row(f)!!
+        for (same in listOf(now, now.copy(dev = now.dev!! + 1))) {
+            results.rows.value += f.path to same
+            engine.hashes.clear()
+            scan(f)
+            assertTrue("read again: $same", engine.hashes.isEmpty())
+        }
+    }
+
+    /**
+     * A reboot may give the phone's storage another number: a file that is read again then (a new analyzer) is still
+     * the one of its alert, and off an emulated volume it is another one, as before.
+     */
+    @Test
+    fun another_device_number_repeats_no_alert_on_the_phone_s_storage() {
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = MutableList(3) { Answer.Risky }
+        scan(f)
+        assertEquals(1, published.size)
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            published.clear()
+            val stored = row(f)!!
+            results.rows.value += f.path to stored.copy(dev = stored.dev!! + 1, analyzerVersion = 1)
+            engine.kept.clear()
+            scan(f)
+            assertEquals("its bytes read again, emulated=$emulated", !emulated, engine.kept.isEmpty())
+            assertEquals("emulated=$emulated: $published", if (emulated) 0 else 1, published.size)
+        }
+    }
+
+    /** What the user restored stays restored after a reboot that gives the phone's storage another number. */
+    @Test
+    fun another_device_number_ends_no_restore_on_the_phone_s_storage() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            val f = file("Download/evil-$emulated.apk")
+            val id = FakeQuarantineFs.identityOf(f)!!
+            restored.rows[f.path] =
+                RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
+                    .copy(dev = id.dev + 1, ino = id.ino, size = id.size, mtimeNs = id.mtimeNs, ctimeNs = id.ctimeNs)
+            scan(f)
+            assertEquals("emulated=$emulated", emulated, f.path in restored.rows)
+        }
     }
 
     @Test
@@ -2658,6 +2696,22 @@ class FileScanQueueTest {
         wall = System.currentTimeMillis() + HOUR_MS
         scan(g)
         assertNull("an old result speaks for new bytes", row(g))
+    }
+
+    /** Another device number alone is not another file, on the phone's storage. */
+    @Test
+    fun a_stored_temporary_name_outlives_another_device_number_on_the_phone_s_storage() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            val f = file("Download/$emulated.part")
+            wall = System.currentTimeMillis() + 25 * HOUR_MS
+            full(f)
+            val stored = row(f)!!
+            results.rows.value += f.path to stored.copy(dev = stored.dev!! + 1)
+            wall = System.currentTimeMillis() + HOUR_MS
+            scan(f)
+            assertEquals("emulated=$emulated", emulated, row(f) != null)
+        }
     }
 
     /** A file EgtKorin put back is whole: it is read, whatever its name and however recent. */
