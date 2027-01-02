@@ -974,7 +974,10 @@ class FileScanQueue(
     ): Outcome {
         if (skipped(path, pass.ownDirs, old = full)) return Outcome.SKIPPED
         // Somebody may be writing it: it is looked at once the gate says so. The full pass looks once all the same.
-        if (!full && !mayLook(path)) return Outcome.SKIPPED
+        if (!full && !mayLook(path)) {
+            if (TestHooks.TRACING) TestHooks.trace("rt8 scan held path=$path")
+            return Outcome.SKIPPED
+        }
         quarantine.awaitRestore(path)
         pass.examined++
         pass.scanned += path

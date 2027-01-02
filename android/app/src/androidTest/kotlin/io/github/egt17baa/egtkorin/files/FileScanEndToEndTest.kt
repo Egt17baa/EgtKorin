@@ -165,13 +165,13 @@ class FileScanEndToEndTest {
                     graph.quarantine.notices.withdraw(NoticeKind.ORIGINAL_MAYBE_LEFT, id)
                     graph.fileAlerts.cancel(FileAlerts.quarantineTag(id))
                 }
+                if (moduleTurnedOn) endAppsQueue()
                 val paths = written.map { it.path }
                 graph.db.fileScans().delete(paths)
                 paths.forEach { path ->
                     graph.db.restoredFiles().delete(path)
                     graph.fileAlerts.cancelFile(path)
                 }
-                if (moduleTurnedOn) graph.settings.update { it.copy(filesEnabled = false) }
             }
         } finally {
             rigs.forEach { it.delete() }
@@ -190,6 +190,16 @@ class FileScanEndToEndTest {
                 cleanProvider(TestDocumentsProvider.METHOD_RESET)
             }
         }
+    }
+
+    /**
+     * The module off, and the app's queue done with the file it had: it reads on its own what these tests write, and a
+     * row that it wrote after they deleted theirs would stay, about a file that is not there, for every later test.
+     */
+    private suspend fun endAppsQueue() {
+        graph.settings.update { it.copy(filesEnabled = false) }
+        // Waits for its turn, and with the module off does nothing in it.
+        withTimeout(STEP_TIMEOUT_MS) { graph.fileQueue.scanPaths(emptyList(), ScanCause.WATCH) }
     }
 
     // ---- detection, quarantine and alerts ----
@@ -387,8 +397,13 @@ class FileScanEndToEndTest {
         assertTrue("still analyzer_died: ${again.issues}", "analyzer_died" in again.issues)
         val clean = writeDownload("egtkorin-e2e-after-crash.txt", "EgtKorin e2e: plain text".toByteArray())
         runBlocking { graph.fileQueue.scanPaths(listOf(clean.path), ScanCause.WATCH) }
-        val next = checkNotNull(fileRow(clean)) { "the queue did not analyse the next file" }
-        assertEquals("the next file is analysed", FileStatus.COMPLETE, next.status)
+        // Offered while the watch has just heard it being written, it is not opened then: the watch hands it over once
+        // it is quiet. Whichever of the two reads it, it is read.
+        val why = { "its row: ${fileRow(clean)}; unstable: ${graph.fileQueue.analyzerUnstable.value}" }
+        E2e.waitUntil("the queue analysed the next file", STEP_TIMEOUT_MS, diagnose = why) {
+            fileRow(clean)?.status == FileStatus.COMPLETE
+        }
+        E2e.log("$TEST next file after the crash: ${fileRow(clean)}")
         assertEquals("the app's process", pid, Process.myPid())
         // Facts run b26a714, 34/35/37.2: a recovery that meets a folder changed within
         // X defers it and the watch reads PARTIAL for up to 3 s, as designed. Read at one instant inside that
