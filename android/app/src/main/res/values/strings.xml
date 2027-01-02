@@ -102,7 +102,8 @@
     <string name="category_trackers">Trackers</string>
     <string name="category_phishing">Phishing</string>
     <string name="category_malware">Malware</string>
-    <string name="log_unknown_app">Unknown app</string>
+    <string name="log_app_rarely_known">EgtKorin can almost never tell which app asked for each site. When it can, it shows its name.</string>
+    <string name="log_item_meta_no_app">%1$s · %2$s</string>
     <string name="log_item_meta">%1$s · %2$s · %3$s</string>
     <string name="log_allowed">Allowed</string>
     <string name="allow_domain_description">Allow this domain: %1$s</string>

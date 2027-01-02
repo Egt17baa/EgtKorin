@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -49,6 +51,7 @@ fun LogScreen(
         state.message?.let { message ->
             item { MessageCard(messageText(message), actions.onDismissMessage) }
         }
+        if (!state.failed && state.visible.isNotEmpty()) item { LogAppNote() }
         when {
             state.failed -> item { NoticeCard(stringResource(R.string.load_failed)) }
             !state.loading && state.visible.isEmpty() -> item { NoticeCard(stringResource(R.string.log_empty)) }
@@ -104,6 +107,20 @@ private fun Chip(
     )
 }
 
+/** Once, above the rows: why almost none says which app asked. */
+@Composable
+private fun LogAppNote() =
+    Text(
+        stringResource(R.string.log_app_rarely_known),
+        color = LocalAuroraColors.current.onBase,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+/** [domain] as it is drawn: a long one goes to the next line after one of its dots. Only for drawing it. */
+private fun brokenAtDots(domain: String): String = domain.replace(".", ".$BREAK_HERE")
+
+private const val BREAK_HERE = '\u200B'
+
 @Composable
 private fun LogRow(
     item: LogItem,
@@ -111,12 +128,24 @@ private fun LogRow(
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     // Rows stored before the labels were cleaned may hold raw text: both are cleaned for showing (general audit A-I4).
-    val app = DisplayText.label(item.appLabel) ?: stringResource(R.string.log_unknown_app)
+    val app = DisplayText.label(item.appLabel)
     val domain = DisplayText.domain(item.domain)
     val category = stringResource(categoryText(item.category))
-    val meta = stringResource(R.string.log_item_meta, category, app, Formats.dateTime(item.timeMs))
+    val time = Formats.dateTime(item.timeMs)
+    // Hardly ever known: a row without it names none, and the top of the log says why (LogAppNote).
+    val meta =
+        if (app == null) {
+            stringResource(R.string.log_item_meta_no_app, category, time)
+        } else {
+            stringResource(R.string.log_item_meta, category, app, time)
+        }
     GlassCard {
-        Text(domain, color = text, style = MaterialTheme.typography.titleMedium)
+        Text(
+            brokenAtDots(domain),
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { this.text = AnnotatedString(domain) },
+        )
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
         if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)

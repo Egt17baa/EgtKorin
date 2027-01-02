@@ -26,7 +26,7 @@ fun interface UidLookup {
 }
 
 /**
- * Best-effort attribution of an event to an app («app desconocida» when the owner is unknown).
+ * Best-effort attribution of an event to an app (none when the owner is unknown, which is almost always).
  * Labels are cached per UID (at most [MAX_LABELS], least recently used dropped first): a burst of events
  * from one app costs one package lookup, not one per event. The owner UID itself is looked up per query.
  */

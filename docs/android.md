@@ -685,12 +685,14 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   Mientras se filtra sin saberlo, el escudo es `Unknown` y la notificación dice que no se pudo leer el estado.
 - **Registro del sistema** (`PrivateDnsMonitor`): fuera de una compilación de depuración dice cuántos servidores DNS
   hay, nunca cuáles.
-- **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room,
-  atribución con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` siempre («app desconocida» solo si el sistema no da el dueño;
-  la etiqueta de la app solo si el sistema deja ver el paquete; las etiquetas se guardan por UID, como mucho 64)
-  y borrado de eventos de más de 7 días, o fechados más de un día en el futuro, una vez al día. La consulta del dueño se
-  hace hasta ≈ 1 s después de la pregunta DNS, cuando el socket UDP puede estar ya cerrado: la atribución puede fallar
-  a menudo (se comprueba en el E2E de la tarea 11).
+- **Eventos** (`EventPump`): cada segundo, hasta 1024 eventos por llamada, una inserción por lote en Room, atribución
+  con `getConnectionOwnerUid(IPPROTO_UDP, origen, destino)` siempre (sin el dueño, la línea del registro no nombra
+  ninguna app, y una frase al principio lo avisa; la etiqueta de la app solo si el sistema deja ver el paquete; las
+  etiquetas se guardan por UID, como mucho 64) y borrado de eventos de más de 7 días, o fechados más de un día en el
+  futuro, una vez al día. La consulta del dueño se hace hasta ≈ 1 s después de la pregunta DNS, cuando el socket UDP
+  puede estar ya cerrado. Medido: 0 de 10 bloqueos con app en cada una de 20 mediciones en emuladores de Android 14,
+  15, 16 y 17, y ninguna línea en un móvil. La causa exacta no está medida;
+  `blocked_queries_are_stored_and_attribution_is_measured` lo sigue midiendo sin exigirlo.
 - **Notificaciones** (`FilterNotifications`): canal `filter_status` (prioridad baja; «Pausar 15 min», «Pausar 1 h»,
   «Hasta reactivar» y «Reanudar») y canal `filter_alerts` (prioridad alta): avisos de peligro solo para phishing y
   malware, como mucho uno por dominio cada 10 minutos (como mucho 256 dominios recordados), con «Permitir este dominio».

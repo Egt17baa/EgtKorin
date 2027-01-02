@@ -32,7 +32,7 @@ object DisplayText {
 
     /**
      * An app's label as an alert or a log shows it (general audit A-I4): [clean] with its 40 characters; null when
-     * [label] is null or nothing of it is left, so the caller says «app desconocida» instead of an empty name.
+     * [label] is null or nothing of it is left, so the caller names no app instead of showing an empty name.
      */
     fun label(label: String?): String? = label?.let { clean(it, "") }?.ifBlank { null }
 

@@ -2,19 +2,32 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.log
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
@@ -53,7 +67,80 @@ class LogScreenTest {
 
         assertEquals("ads.example", allowed)
         rule.onNodeWithText("Permitido").assertExists()
-        rule.onNodeWithText("App desconocida", substring = true).assertExists()
+        rule.onNodeWithText("Anuncios · Browser · ${Formats.dateTime(0)}").assertExists()
+    }
+
+    /** [rows] and what is said of them: no app is named when none is known, and why is said once. */
+    private fun assertAppSaidOnlyWhenKnown(
+        ads: String,
+        why: String,
+        unknown: String,
+    ) {
+        // As an earlier version stored it too: the row has no app, and nothing of it says so.
+        var log by mutableStateOf(state)
+        rule.setContent { AuroraTheme { LogScreen(log) } }
+        rule.onAllNodesWithText(why).assertCountEquals(1)
+        for (line in listOf("$ads · ${Formats.dateTime(0)}", "$ads · Browser · ${Formats.dateTime(0)}")) {
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(line))
+            rule.onNodeWithText(unknown, substring = true, ignoreCase = true).assertDoesNotExist()
+        }
+
+        log = LogState(loading = false)
+        rule.waitForIdle()
+        rule.onNodeWithText(why).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an app that is not known is not named, and the log says why once`() =
+        assertAppSaidOnlyWhenKnown(
+            "Anuncios",
+            "EgtKorin casi nunca llega a saber qué app pidió cada sitio. Cuando lo sabe, pone su nombre.",
+            "app desconocida",
+        )
+
+    @Test
+    @Config(qualifiers = "en")
+    fun `an app that is not known is not named, and the log says why once - in English`() =
+        assertAppSaidOnlyWhenKnown(
+            "Ads",
+            "EgtKorin can almost never tell which app asked for each site. When it can, it shows its name.",
+            "unknown app",
+        )
+
+    /** Each line of a long name but the last ends at one of its dots; the exception is for the exact name. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a long name is broken after a dot, and the exact one is allowed`() {
+        val name = "metrics-collector.region-seven.measurement-service.example-network.example"
+        val row = LogItem(1, name, FilterCategory.ADS, null, 0, allowed = false)
+        var allowed: String? = null
+        var letter by mutableStateOf(1f)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, letter)) {
+                Box(Modifier.requiredWidth(360.dp)) {
+                    val actions = LogActions(onAllow = { d, _ -> allowed = d })
+                    AuroraTheme { LogScreen(LogState(items = listOf(row), loading = false), actions = actions) }
+                }
+            }
+        }
+        for (scale in listOf(1f, 1.3f, 1.5f)) {
+            letter = scale
+            rule.waitForIdle()
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(name).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val drawn = layouts.single()
+            val lines =
+                (0 until drawn.lineCount).map { i ->
+                    val end = drawn.getLineEnd(i, visibleEnd = true)
+                    val shown = drawn.layoutInput.text.substring(drawn.getLineStart(i), end)
+                    shown.filter { it != '\u200B' }
+                }
+            assertTrue("$scale: $lines", lines.size > 1)
+            assertTrue("$scale: $lines", lines.dropLast(1).all { it.endsWith(".") })
+            assertEquals(name, lines.joinToString(""))
+        }
+        rule.onNode(hasContentDescription("Permitir este dominio: $name")).performScrollTo().performClick()
+        assertEquals(name, allowed)
     }
 
     /**

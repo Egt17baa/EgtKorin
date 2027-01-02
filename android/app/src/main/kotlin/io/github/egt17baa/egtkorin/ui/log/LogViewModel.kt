@@ -36,7 +36,7 @@ data class LogItem(
     val id: Long,
     val domain: String,
     val category: FilterCategory,
-    /** Null when Android could not tell which app asked: shown as «App desconocida». */
+    /** Null when Android could not tell which app asked: the row then names none. */
     val appLabel: String?,
     val timeMs: Long,
     /**
