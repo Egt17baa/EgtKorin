@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_list_sources as cls  # noqa: E402
 import publish_lists as pl  # noqa: E402
+from test_publish_lists import compile_list  # noqa: E402
 from test_jdk import steps  # noqa: E402
 from test_workflow_needs import job_block  # noqa: E402
 
@@ -37,8 +38,18 @@ class Folder(unittest.TestCase):
         self.root = Path(tmp.name)
         self.dir = self.root / "legal"
         self.dir.mkdir()
-        self.write(SOURCE, b"its source")
-        self.write(pl.LIST_LICENCES, pl.list_licences_json(pl.list_rows(manifest()), {SOURCE: b"its source"}))
+        self.list = compile_list(self.root, "domains", "a.example\nb.example\n")
+        self.source(self.bundle())
+
+    def bundle(self, kind="trackers", names="a.example\nb.example\n"):
+        text = self.root / ("entries-%s.txt" % kind)
+        text.write_text(names)
+        return pl.source_bundle(kind, [text], {"kind": kind})
+
+    def source(self, data):
+        """`data` as the source, and the licences that go with it."""
+        self.write(SOURCE, data)
+        self.write(pl.LIST_LICENCES, pl.list_licences_json(pl.list_rows(manifest()), {SOURCE: data}))
 
     def write(self, name, data):
         (self.dir / name).write_bytes(data)
@@ -47,6 +58,8 @@ class Folder(unittest.TestCase):
         apk = self.root / "a.apk"
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("assets/lists/manifest.json", json.dumps(manifest() if doc is None else doc))
+            if self.list is not None:
+                z.writestr("assets/lists/" + TRACKERS, self.list)
         return cls.main(["--apk", str(apk), "--dir", str(self.dir)], out=lambda _: None)
 
     def test_whole(self):
@@ -68,6 +81,18 @@ class Folder(unittest.TestCase):
         self.assertEqual(self.check(), 1)
         (self.dir / SOURCE).unlink()
         self.assertEqual(self.check(), 1)
+
+    def test_a_source_that_is_not_what_it_says(self):
+        # With its own SHA-256 in list-licences.json: what is inside is looked at.
+        for bad in (b"", b"its source", self.bundle()[:-20], self.bundle(kind="ads"), self.bundle(names="a.example\n"),
+                    self.bundle(names="a.example\nb.example\nc.example\n")):
+            self.source(bad)
+            self.assertEqual(self.check(), 1, bad[:12])
+        self.source(self.bundle())
+        self.assertEqual(self.check(), 0)
+        for other in (None, b"", compile_list(self.root, "domains", "c.example\n")):
+            self.list = other
+            self.assertEqual(self.check(), 1)
 
     def test_the_lists_are_those_of_the_apk(self):
         doc = manifest()

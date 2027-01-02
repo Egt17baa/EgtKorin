@@ -357,7 +357,8 @@ def check_bundle(kind, data, listed=None):
     of the compiled list, also unless that text is exactly its entries."""
     entries = b""
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        # Whole first, to its checksum: tarfile stops reading before the end.
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data)), mode="r:") as tf:
             names = {m.name for m in tf.getmembers() if m.isfile()}
             if "entries-%s.txt" % kind in names:
                 entries = tf.extractfile("entries-%s.txt" % kind).read()
