@@ -4,8 +4,8 @@
 """Fails if the app has a listening port with everything on, read from the kernel's tables on a booted emulator.
 
 check_no_listeners.py looks for the ways of writing it in the code; this looks at the result, whatever the code is.
-The app, already installed, is opened and its modules, its filter and its checker (the camera too, where there is one)
-are turned on from its own screens. Then /proc/net/{tcp,tcp6,udp,udp6} are read every second: red is a TCP socket in
+The app, already installed, is opened and its modules, its filter and its checker are turned on from its own screens;
+where the phone has a camera, the app is allowed to use it and has to have it open before the look begins. Then /proc/net/{tcp,tcp6,udp,udp6} are read every second: red is a TCP socket in
 LISTEN, or a UDP one without a peer that stays from one reading to the next, of the app's uid or of an isolated process
 (the analyzer's uids, which may have no network at all). Last, a port is opened on purpose with the app's uid: if this
 check does not see it, it is blind, and red. So is a table that cannot be read, or a filter that is not active to the
@@ -113,16 +113,31 @@ def seen_on_purpose(device, uid, control, said):
     return False
 
 
+def camera(device):
+    """(how many cameras the phone has, whether the app has one open), as Android's camera service says."""
+    said = device.shell("dumpsys media.camera", check=False)
+    cameras = re.search(r"Number of camera devices: *(\d+)", said)
+    if cameras is None:
+        raise DeviceError("the camera service cannot be read: %s" % " ".join(said.split())[:200])
+    mine = re.search(r"Client Package Name: %s(?![.\w])" % re.escape(device.package), said, re.I)
+    return int(cameras[1]), mine is not None
+
+
 def everything_on(device):
     """The app's modules, its filter and its checker on, from its own screens, as a person turns them on."""
     texts = strings()
     device.allow_notifications()
+    device.shell("pm grant %s android.permission.CAMERA" % device.package)
     device.open_app()
     device.turn_on(texts["module_antivirus"])
     device.turn_on(texts["files_tab"], also=(texts["files_consent_confirm"],))
     device.turn_filter_on()
     device.tap_text(texts["check_title"])
     device.tap_text(texts["check_qr_scan"])
+    cameras, _ = camera(device)
+    if cameras:
+        device.wait("the camera open in the app", lambda: camera(device)[1])
+    print("the camera: %s" % ("open in the app" if cameras else "this phone has none, so none was looked at"))
 
 
 def permission(device):

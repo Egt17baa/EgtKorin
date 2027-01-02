@@ -206,6 +206,53 @@ class WhatARedSays(unittest.TestCase):
         self.assertEqual([phone], said)
 
 
+class Everything(Phone):
+    """A phone whose buttons are all there, with [cameras]; the scanner of the app opens one if [opens]."""
+
+    def __init__(self, cameras, opens=True, service=True):
+        super().__init__()
+        self.cameras, self.opens, self.service, self.done = cameras, opens, service, []
+
+    def turn_on(self, label, also=(), limit=90):
+        self.done.append(label)
+
+    def turn_filter_on(self, limit=120):
+        self.done.append("filter")
+
+    def tap_text(self, label, limit=60):
+        self.done.append(label)
+
+    def run(self, *args, timeout=60, check=True):
+        if args[1] != "dumpsys media.camera":
+            return super().run(*args, timeout=timeout, check=check)
+        allowed = any("android.permission.CAMERA" in c for c in self.calls)
+        scanning = device_ui.strings()["check_qr_scan"] in self.done
+        who = "com.example.app" if self.opens and allowed and scanning else "com.example.app.other"
+        said = "Number of camera devices: %d\n Client Package Name: %s\n" % (self.cameras, who)
+        return said if self.service else "Can't find service: media.camera"
+
+
+class Camera(unittest.TestCase):
+    def on(self, phone):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cp.everything_on(phone)
+        return out.getvalue()
+
+    def test_the_camera_has_to_be_open_in_the_app_before_the_look(self):
+        self.assertIn("open in the app", self.on(Everything(1)))
+        with self.assertRaises(device_ui.DeviceError) as red:
+            self.on(Everything(1, opens=False))
+        self.assertIn("the camera open in the app", str(red.exception))
+
+    def test_a_phone_without_a_camera_says_that_none_was_looked_at(self):
+        self.assertIn("none was looked at", self.on(Everything(0, opens=False)))
+
+    def test_a_camera_service_that_cannot_be_read_is_an_error(self):
+        with self.assertRaises(device_ui.DeviceError):
+            self.on(Everything(1, service=False))
+
+
 class Step(unittest.TestCase):
     def test_every_emulator_runs_it_last_and_its_red_is_a_failed_check(self):
         script = smoke()
