@@ -382,6 +382,11 @@ class FileScanEndToEndTest {
         val crash = writeDownloadWhole("egtkorin-e2e-crash.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
         runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
 
+        // Offered while the watch has just heard its name appear, it is not opened then: it is read once it is quiet.
+        val noRow = { "its row: ${fileRow(crash)}; unstable: ${graph.fileQueue.analyzerUnstable.value}" }
+        E2e.waitUntil("the crash file read to its end", STEP_TIMEOUT_MS, diagnose = noRow) {
+            fileRow(crash)?.let { it.status != FileStatus.HASHED } ?: false
+        }
         val row = checkNotNull(fileRow(crash)) { "no row for the crash file" }
         E2e.log("$TEST crash row: $row; file size ${crash.length()} sha ${sha256Of(crash.readBytes())}")
         assertEquals("the crash file's row: $row", FileVerdict.UNSCANNED, row.verdict)
@@ -774,7 +779,11 @@ class FileScanEndToEndTest {
         runBlocking { graph.settings.update { it.copy(filesEnabled = true) } }
         val file = largeDownload("egtkorin-e2e-look.zip", FOUR_GIB, "nothing".toByteArray())
         runBlocking { graph.fileQueue.scanPaths(listOf(file.path), ScanCause.WATCH) }
-        assertTrue("it waits: ${fileRow(file)}", fileRow(file)?.let(FileLimits::waits) == true)
+        // With the watch on, the offer may come while the file has just been written: it is read once it is quiet.
+        val why = { "its row: ${fileRow(file)}" }
+        E2e.waitUntil("the large file waits for its turn", STEP_TIMEOUT_MS, diagnose = why) {
+            fileRow(file)?.let(FileLimits::waits) == true
+        }
         val ui = CheckUi(TEST)
         val look = {
             runBlocking { withTimeout(STEP_TIMEOUT_MS) { graph.largeLooks().state.first() } }

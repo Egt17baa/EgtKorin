@@ -15,6 +15,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.ScanCause
@@ -90,7 +91,9 @@ class ListsKeyWithdrawnEndToEndTest {
             assertTrue("the lists of now ($now) have to be older than those ($before)", now < before - 1)
 
             E2e.waitUntil("the file and the app without a mark compared again", STEP_MS, diagnose = ::rows) {
-                fileRow(plain)?.hashesListAtUnix == now && appRow(TARGET)?.hashesListAtUnix == now
+                // The row of a file half read has the date of the lists already, and no verdict yet.
+                val file = fileRow(plain)?.takeIf { it.status == FileStatus.COMPLETE }
+                file?.hashesListAtUnix == now && appRow(TARGET)?.hashesListAtUnix == now
             }
             assertEquals(FileVerdict.NO_MATCH, fileRow(plain)?.verdict)
             assertNotEquals(AppVerdict.KNOWN_MALWARE, appRow(TARGET)?.verdict)
