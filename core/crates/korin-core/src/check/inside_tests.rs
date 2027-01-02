@@ -1666,27 +1666,59 @@ const PIECES: [&str; 39] = [
     "%E2%80%8B",
 ];
 
-/// A message with 16 links full of `piece`, each with this after it.
-fn full_of(piece: &str, after: &str) -> String {
-    let all = piece.repeat((4_000 - after.len()) / piece.len());
-    let links = (10..26).map(|n| format!("https://a.test/{n}?u={all}{after} "));
+/// A message with so many links of `bytes` full of `piece`, each with this after it.
+fn full_of(piece: &str, after: &str, links: usize, bytes: usize) -> String {
+    let all = piece.repeat((bytes - after.len()) / piece.len());
+    let links = (10..10 + links).map(|n| format!("https://a.test/{n}?u={all}{after} "));
     links.collect()
 }
 
-/// The bar is wide, for a busy machine with no optimisation. The one that counts is in
-/// `message_of_64_kib_with_real_brands_runs_under_200_ms`.
+/// Nanoseconds that this thread has had a processor, whatever else runs: with the other tests at the same time a
+/// clock on the wall says three times as many. Where the system does not say it, since the first call.
+fn worked() -> u64 {
+    static START: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    // The system adds up what has run until now.
+    std::thread::yield_now();
+    let said = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let said = said.split(' ').next().and_then(|first| first.parse().ok());
+    said.filter(|said| *said > 0)
+        .unwrap_or_else(|| u64::try_from(START.elapsed().as_nanos()).unwrap_or(u64::MAX))
+}
+
+/// Four times the links, or links four times as long, take about four times the work, and not sixteen. How long it
+/// takes is for a build with optimisation: `message_of_64_kib_with_real_brands_runs_under_200_ms`.
 #[test]
-fn a_link_full_of_addresses_takes_little_work() {
+fn the_work_of_a_link_full_of_addresses_grows_as_it_does() {
+    /// Known: each blank of this one is escaped more times than they are read, so all the ones after it are
+    /// gone through from each. A link has a limit of 4 096 bytes.
+    const GROWS_MORE: &str = "%2525252520";
     let clean = lists(&[], MatchKind::Exact);
+    let mut wrong = Vec::new();
     for piece in PIECES {
         for after in ["", "中hola"] {
-            let text = full_of(piece, after);
-            let start = std::time::Instant::now();
-            let _ = pasted(&clean, &text);
-            let took = start.elapsed();
-            assert!(took.as_secs() < 20, "{piece:?} {after:?}: {took:?}");
+            let work = |links, bytes| {
+                let text = full_of(piece, after, links, bytes);
+                let start = worked();
+                let _ = pasted(&clean, &text);
+                (worked() - start).max(1) as f64
+            };
+            let growth = || {
+                let one = work(4, 1_000);
+                [work(16, 1_000) / one, work(4, 4_000) / one]
+            };
+            let bytes = if piece == GROWS_MORE { 16.0 } else { 6.0 };
+            // What else the machine does may spoil one measure, and not five.
+            let all: Vec<[f64; 2]> = (0..5)
+                .map(|_| growth())
+                .take_while(|[of_links, of_bytes]| *of_links > 6.0 || *of_bytes > bytes)
+                .collect();
+            if all.len() == 5 {
+                wrong.push(format!("{piece:?} {after:?}: {all:.1?}"));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// In a text a link ends where the script changes and at some signs, and who copies the text opens what goes
