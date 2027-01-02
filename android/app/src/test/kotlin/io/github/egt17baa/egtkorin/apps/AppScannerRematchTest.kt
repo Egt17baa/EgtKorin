@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,6 +60,31 @@ class AppScannerRematchTest : AppScannerFixture() {
             assertEquals(AppVerdict.KNOWN_MALWARE, r.verdict)
             assertEquals(100L, r.hashesListAtUnix)
             assertTrue("rematch reads no facts", apps.factsCalls.isEmpty())
+        }
+
+    // ---- lists withdrawn while an app is read ----
+
+    /** What was read of the apps before the lists were withdrawn, and is written after, is compared with none. */
+    @Test
+    fun a_scan_under_way_does_not_bring_back_the_date_of_withdrawn_lists() =
+        runTest {
+            apps.install(appFacts("clean"))
+            apps.install(appFacts("match"))
+            store(row("clean"))
+            store(row("match", verdict = AppVerdict.KNOWN_MALWARE))
+            engine.malware += hashOf("/data/app/match/base.apk")
+            engine.onScan = { if (engine.scans.size == 1) withdrawLists(100) }
+
+            scanner(this).scanPackages(listOf("clean", "match"), force = true)
+
+            assertEquals(AppVerdict.LOW, results.rows.getValue("clean").verdict)
+            assertNull(results.rows.getValue("clean").hashesListAtUnix)
+            assertEquals(AppVerdict.KNOWN_MALWARE, results.rows.getValue("match").verdict)
+            assertEquals(99L, results.rows.getValue("match").hashesListAtUnix)
+
+            engine.onScan = {}
+            scanner(this).scanPackages(listOf("clean"), force = true)
+            assertEquals("the next call stamps again", 100L, results.rows.getValue("clean").hashesListAtUnix)
         }
 
     // ---- rematchHashes ----

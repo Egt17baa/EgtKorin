@@ -21,6 +21,8 @@ import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
+import io.github.egt17baa.egtkorin.lists.without
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -106,6 +108,7 @@ class FileScanQueueTest {
     private var settingsThrow = false
     private var granted = true
     private var listAt: Long? = LIST_AT
+    private val withdrawals = ListWithdrawals()
     private var version = 7
 
     /** Set: the analyzer's version cannot be read (the queue's source throws). */
@@ -421,6 +424,7 @@ class FileScanQueueTest {
         roots = { listOf(shared) },
         stamp = { stampOf(it) },
         mayLook = { it !in beingWritten },
+        withdrawals = withdrawals,
     )
 
     /** The paths that the gate does not let anybody look at now. */
@@ -2871,6 +2875,71 @@ class FileScanQueueTest {
         assertEquals(paths.toSet(), results.stamped.flatten().toSet())
         val now = runBlocking { results.all() }
         assertEquals(setOf(LIST_AT + 1), now.map { it.hashesListAtUnix }.toSet())
+    }
+
+    /** The key of the lists of now is withdrawn: what is stored is forgotten as Room does it. */
+    private fun withdrawLists() =
+        withdrawals.withdraw(LIST_AT) { at ->
+            results.rows.value = results.rows.value.mapValues { (_, r) -> r.without(at) }
+            listAt = null
+            engine.hashesLoaded = false
+        }
+
+    /** The look read the match's row before the lists were withdrawn, and writes it after. */
+    @Test
+    fun a_look_under_way_does_not_bring_back_the_date_of_withdrawn_lists_to_a_match() {
+        val f = file("Download/evil.txt")
+        scan(f)
+        val match = row(f)!!.copy(verdict = FileVerdict.KNOWN_MALWARE, mtimeMs = 1)
+        // It cannot be moved: its row stays.
+        idsThrow = true
+        results.rows.value = mapOf(f.path to match)
+        engine.hashesLoaded = false
+        listAt = null
+        engine.duringHash[f.name] = ::withdrawLists
+
+        scan(f)
+
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(LIST_AT - 1, row(f)?.hashesListAtUnix)
+    }
+
+    /** A look that compared with the lists before they were withdrawn leaves «no match» compared with none. */
+    @Test
+    fun no_match_of_a_look_under_way_is_not_compared_with_withdrawn_lists() {
+        val f = file("Download/plain.txt")
+        engine.duringHash[f.name] = ::withdrawLists
+
+        scan(f)
+
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertNull(row(f)?.hashesListAtUnix)
+        // A list of that very date, of another key, is still to be asked.
+        assertEquals(1, runBlocking { results.countNotComparedWith(LIST_AT) })
+        engine.duringHash.clear()
+        engine.hashesLoaded = true
+        listAt = LIST_AT
+        runBlocking { queue().rematchStored() }
+        assertEquals("the next call stamps again", LIST_AT, row(f)?.hashesListAtUnix)
+    }
+
+    /** What a match of stored hashes compared with withdrawn lists is not stamped as compared. */
+    @Test
+    fun stored_rows_compared_with_withdrawn_lists_are_not_stamped() {
+        val evil = file("Download/evil.apk", "MALWARE")
+        scan(evil)
+        val after = row(evil)!!.copy(path = "/x/after.txt", sha256 = "cd".repeat(32), hashesListAtUnix = LIST_AT - 9)
+        results.rows.value = listOf(row(evil)!!.copy(hashesListAtUnix = LIST_AT - 9), after).associateBy { it.path }
+        engine.known += sha(evil)
+        engine.duringHash[evil.name] = ::withdrawLists
+
+        runBlocking { queue().rematchStored() }
+
+        assertNull(
+            results.rows.value
+                .getValue(after.path)
+                .hashesListAtUnix,
+        )
     }
 
     /** What was compared is written before a file is scanned again, which may take long or end the process. */

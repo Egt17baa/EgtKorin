@@ -11,6 +11,8 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppDao
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
+import io.github.egt17baa.egtkorin.lists.without
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -150,8 +152,13 @@ class AppScanner(
     private val order: (List<AppSummary>) -> List<AppSummary> = ::shuffled,
     /** The process's one comparison with the stalkerware list; null: nothing is compared. */
     private val stalkerware: StalkerwareMatcher? = null,
+    /** The lists withdrawn while a call runs: none of its writes brings their date back. */
+    private val withdrawals: ListWithdrawals = ListWithdrawals(),
 ) : AppScanQueue {
     private val queue = Mutex()
+
+    /** [ListWithdrawals.since] of the call that has [queue]: taken before it reads any row. */
+    private var since = 0
     private val progressState = MutableStateFlow(ScanProgress.IDLE)
     private val rootState = MutableStateFlow<Set<RootSignal>>(emptySet())
     private val trustOfGone = TrustOfGone(apps, trusted)
@@ -281,6 +288,7 @@ class AppScanner(
             queue.withLock {
                 val current = readSettings()
                 if (current?.appScanEnabled != true) return@withLock 0
+                since = withdrawals.since
                 // Contained by the sweeper: it never throws but cancellation.
                 sweeper?.sweep(SweepReason.PASS_START)
                 val version = readAnalyzerVersion()
@@ -960,7 +968,10 @@ class AppScanner(
             if (isListed(now) != isListed(was)) {
                 write(batch, was, now)
             } else {
-                results.setStalkerware(now.packageName, now.stalkerwareMatch, now.stalkerwareListAtUnix, now.pairValues)
+                withdrawals.write(since) { withdrawnAt ->
+                    val listAt = now.without(withdrawnAt).stalkerwareListAtUnix
+                    results.setStalkerware(now.packageName, now.stalkerwareMatch, listAt, now.pairValues)
+                }
             }
         }
 
@@ -1002,7 +1013,7 @@ class AppScanner(
                 // earlier alert's record to take the new one for. A drop that fails stores nothing: the next pass
                 // derives the new alert again, as after a row that could not be written.
                 if (merited) alerts.newAlertMerited(marked.packageName)
-                results.upsert(marked)
+                withdrawals.write(since) { withdrawnAt -> results.upsert(marked.without(withdrawnAt)) }
                 // Emulator tests only (debug build): a death here leaves a verdict stored but not alerted.
                 TestHooks.point("after-verdict-write")
                 val action = AlertPolicy.action(marked, isTrusted)

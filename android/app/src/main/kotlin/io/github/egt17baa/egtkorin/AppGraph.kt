@@ -13,6 +13,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.room.withTransaction
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.AndroidAnalyzerDeaths
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
@@ -118,6 +119,7 @@ import io.github.egt17baa.egtkorin.lists.HASHES_KIND
 import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.HttpsListsDownloader
 import io.github.egt17baa.egtkorin.lists.ListWhole
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
@@ -273,10 +275,13 @@ class AppGraph(
             },
             onRevoked = { at ->
                 val now = System.currentTimeMillis() / MILLIS_A_SECOND
-                db.listStamps().forget(minOf(at ?: now, now))
+                withdrawals.withdraw(minOf(at ?: now, now), db.listStamps()::forget)
             },
         )
     }
+
+    /** The lists withdrawn in this process, for the looks at files and apps that were under way. */
+    private val withdrawals = ListWithdrawals { write -> db.withTransaction(write) }
 
     private val packageEventsFlow =
         MutableSharedFlow<PackageEvent>(
@@ -388,6 +393,7 @@ class AppGraph(
             sweeper = alertSweeper,
             analyzerVersion = analyzerVersions::read,
             stalkerware = stalkerwareMatcher,
+            withdrawals = withdrawals,
         )
     }
 
@@ -561,6 +567,7 @@ class AppGraph(
             roots = ::sharedStorageRoots,
             // Case 3: when this boot started, by the clock the rows are stamped with.
             bootedAtMs = { BootTime.wallMs(fileClock(), SystemClock.elapsedRealtime()) },
+            withdrawals = withdrawals,
         )
     }
 

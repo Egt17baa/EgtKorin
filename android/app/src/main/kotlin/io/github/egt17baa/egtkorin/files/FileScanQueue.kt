@@ -23,7 +23,9 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.data.eachPage
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
 import io.github.egt17baa.egtkorin.lists.takesNoMarkBack
+import io.github.egt17baa.egtkorin.lists.without
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -195,8 +197,13 @@ class FileScanQueue(
     private val mayLook: (String) -> Boolean = { LookGate.process.mayLookAgain(it, periodic = false) },
     /** A file's `stat` (null: unreadable): when a temporary name last changed. */
     private val stamp: (File) -> FileIdentity? = FileStamps::read,
+    /** The lists withdrawn while a call runs: none of its writes brings their date back. */
+    private val withdrawals: ListWithdrawals = ListWithdrawals(),
 ) : FileOffers {
     private val lock = Mutex()
+
+    /** [ListWithdrawals.since] of the call that has [lock]: taken before it reads any row. */
+    private var since = 0
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
     private val unstable = MutableStateFlow(false)
 
@@ -570,7 +577,7 @@ class FileScanQueue(
         none: MutableList<Pair<String, String>>,
         at: Long,
     ) {
-        if (none.isNotEmpty()) results.setStalkerwareListAt(none.toList(), at)
+        if (none.isNotEmpty()) unlessWithdrawn { results.setStalkerwareListAt(none.toList(), at) }
         none.clear()
     }
 
@@ -675,9 +682,13 @@ class FileScanQueue(
         at: Long,
     ) {
         if (pass.compared.isEmpty()) return
-        results.setHashesListAt(pass.compared.toList(), at)
+        unlessWithdrawn { results.setHashesListAt(pass.compared.toList(), at) }
         pass.compared.clear()
     }
+
+    /** Stamps rows, unless lists were withdrawn since the call began: then the rows wait, as not compared. */
+    private suspend fun unlessWithdrawn(stamp: suspend () -> Unit) =
+        withdrawals.write(since) { withdrawnAt -> if (withdrawnAt == null) stamp() }
 
     /** Scans [row]'s file again, as the list of [at] knows it; what was compared before does not wait for it. */
     private suspend fun rescanKnown(
@@ -935,6 +946,7 @@ class FileScanQueue(
         withContext(dispatcher) {
             lock.withLock {
                 if (!enabled()) return@withLock off
+                since = withdrawals.since
                 try {
                     block()
                 } finally {
@@ -1708,7 +1720,8 @@ class FileScanQueue(
             val stored = results.get(row.path)
             // Of another content nothing was told yet.
             val marked = row.copy(alertedKind = if (repost) null else stored?.alertedKind)
-            rows.write(marked, entries, progressOf(row, stored, progress))
+            val place = progressOf(row, stored, progress)
+            withdrawals.write(since) { withdrawnAt -> rows.write(marked.without(withdrawnAt), entries, place) }
             // Emulator fault point (debug only): the verdict is stored and its alert not yet told; the startup
             // sweep must post it when the app comes back (Plan 5b Task 27).
             if (alert) TestHooks.point("after-file-verdict-write")

@@ -11,6 +11,8 @@ import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.data.TrustedAppDao
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
+import io.github.egt17baa.egtkorin.lists.without
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
@@ -442,6 +444,13 @@ abstract class AppScannerFixture {
     /** The order of a full pass: as installed, so a test can say which app comes next (the app's own is random). */
     internal var order: (List<AppSummary>) -> List<AppSummary> = { it }
 
+    internal val withdrawals = ListWithdrawals()
+
+    /** The key of the lists of [at] is withdrawn: what is stored is forgotten as Room does it. */
+    internal fun withdrawLists(at: Long) {
+        withdrawals.withdraw(at) { bound -> results.rows.replaceAll { _, r -> r.without(bound) } }
+    }
+
     internal fun scanner(scope: TestScope? = null) =
         AppScanner(
             apps = apps,
@@ -465,6 +474,7 @@ abstract class AppScannerFixture {
             analyzerVersion = { analyzerVersion },
             order = order,
             stalkerware = second,
+            withdrawals = withdrawals,
         )
 
     @Suppress("LongParameterList") // Each test names only what it changes.

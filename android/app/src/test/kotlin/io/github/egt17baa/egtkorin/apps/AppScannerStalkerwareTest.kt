@@ -39,6 +39,7 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
     private var opens = 0
     private var closes = 0
     private val asked = mutableListOf<List<String>>()
+    private var duringMatch: () -> Unit = {}
 
     private val list =
         ScanEngine {
@@ -53,6 +54,7 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
                 override fun match(hashes: List<ByteArray>): BooleanArray {
                     val hex = hashes.map(::hex)
                     asked += hex
+                    duringMatch()
                     return BooleanArray(hex.size) { hex[it] in listed }
                 }
 
@@ -130,6 +132,21 @@ class AppScannerStalkerwareTest : AppScannerFixture() {
             apps.install(app(other, certificate = 1))
             scan(spy, other)
             for (name in listOf(spy, other)) assertEquals(name, StalkerwareMatch.NONE to LIST, match(name))
+        }
+
+    /** «Not in the list» said by lists withdrawn meanwhile is no comparison; a match stays, a second older. */
+    @Test
+    fun a_comparison_under_way_does_not_bring_back_the_date_of_withdrawn_lists() =
+        runTest {
+            store(plain(spy))
+            store(plain(other).with(StalkerwareMatch.FILE, LIST - 5))
+            listed += file(other)
+            duringMatch = { if (asked.size == 1) withdrawLists(LIST) }
+
+            scanner(this).rematchStalkerware()
+
+            assertEquals(StalkerwareMatch.NONE to null, match(spy))
+            assertEquals(StalkerwareMatch.FILE to LIST - 1, match(other))
         }
 
     @Test
