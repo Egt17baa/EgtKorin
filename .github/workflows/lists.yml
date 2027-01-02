@@ -712,6 +712,13 @@ jobs:
         run: |
           set -eu
           "$KORIN" manifest check "$RUNNER_TEMP/m/manifest.json" --max-future-hours 48
+      # An old run started again, or main moved since this one began: its data may be old (scripts/still_main.sh).
+      - name: the commit is still the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/still_main.sh
       # A missing secret stops this repository (a day without publishing must not look like a good one); a copy of the
       # repository has no key of its own: it says so and publishes nothing (docs/claves.md §1.3).
       - name: sign
@@ -857,6 +864,13 @@ jobs:
           else
             echo "::warning::no verified previous manifest; old list files are kept"
           fi
+      # Again: the signature may have waited, and only this job can be run again.
+      - name: the commit is still the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/still_main.sh
       - name: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -884,5 +898,6 @@ jobs:
             else
               echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
               echo "- If the log says «stale run», the release changed after this run's build: start a new run (Run workflow); re-running this one fails the same way"
+              echo "- If it says that main has moved, its data may be old: start a new run too"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

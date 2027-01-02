@@ -560,6 +560,36 @@ class DryRunWorkflow(unittest.TestCase):
                     self.assertEqual(out.read_text(encoding="utf-8"), "signed=false\n")
                     self.assertFalse((Path(d) / "lists.key").exists())
 
+    def test_only_the_head_of_main_signs_and_publishes(self):
+        # An old run started again has old data and today's date: what has left the lists since would be back in them.
+        for job, last in (("sign", "sign"), ("publish", "publish")):
+            found = steps(LISTS, job)
+            names = [n for n, _ in found]
+            at = names.index("the commit is still the head of main")
+            self.assertEqual(names[at + 1], last, "nothing between the two")
+            step = "\n".join(found[at][1])
+            for line in ("GH_TOKEN: ${{ github.token }}", "REPO: ${{ github.repository }}", "SHA: ${{ github.sha }}",
+                         "run: scripts/still_main.sh"):
+                self.assertIn(line, step)
+            self.assertNotIn("continue-on-error", step)
+            self.assertIsNone(re.search(r"^        if:", step, re.M))
+        self.assertNotIn("still_main", "\n".join(job_block(LISTS, "build")) + (WORKFLOWS / DRY).read_text(encoding="utf-8"))
+
+    def test_still_main(self):
+        sha, other = "a" * 64, "b" * 64
+        for answer, given, code, said in (("echo %s" % sha, sha, 0, "ok"), ("echo %s" % other, sha, 1, "start a new run"),
+                                          ("exit 1", sha, 1, "cannot be read"), ("true", sha, 1, "cannot be read"),
+                                          ("echo null", sha, 1, "cannot be read"), ("echo %s; exit 1" % sha, sha, 1, "cannot be read"),
+                                          ("true", "", 1, "cannot be read")):
+            with self.subTest(answer=answer, given=given), tempfile.TemporaryDirectory() as d:
+                gh = Path(d) / "gh"
+                gh.write_text('#!/bin/sh\n[ "$*" = "api repos/o/r/git/ref/heads/main --jq .object.sha" ] || exit 9\n%s\n' % answer)
+                gh.chmod(0o755)
+                done = subprocess.run([str(WORKFLOWS.parent.parent / "scripts/still_main.sh")], capture_output=True, text=True,
+                                      env={"PATH": d + ":" + os.environ["PATH"], "REPO": "o/r", "SHA": given})
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
+
     def test_what_is_kept_goes_before_every_check(self):
         build = "\n".join(dict(steps(LISTS))["build lists"])
         order = ['"$KORIN" lists build', "carry_lists.py apply", 'cat "$RUNNER_TEMP/build.out"', "plan_publish.py stamp"]
