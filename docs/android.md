@@ -2910,9 +2910,11 @@ probar.
   motivo que guarda Android (`getHistoricalProcessExitReasons`), 1 s como mucho.
   - Falta de memoria, o un `SIGKILL` de fuera: no es culpa del archivo. Se vuelve a leer con las esperas y el tope de
     una lectura corta (`analyzer_killed_retry`, cuenta `shortReads`) y a la sexta se para (`analyzer_killed`).
-  - Cualquier otra muerte, o un motivo que Android dice no saber: `analyzer_died`, y no se vuelve a leer.
-  - Android no guarda nada de esa muerte: `analyzer_died`, y se intenta una vez al día con el móvil enchufado, con el
-    mismo tope. Que Android guarde el motivo de un proceso **aislado** no está comprobado: lo dice la prueba de emulador
+  - Cualquier otra muerte: `analyzer_died`, y no se vuelve a leer.
+  - Android no guarda nada de esa muerte, o dice que no sabe el motivo: `analyzer_died`, y se intenta una vez al día con
+    el móvil enchufado, con el mismo tope.
+  - Un cierre que decide Android o la persona (por ejemplo, el de otro analizador que ya no hacía falta) no cuenta: se
+    sigue esperando el de la llamada. Que Android guarde el motivo de un proceso **aislado** no está comprobado: lo dice la prueba de emulador
     `what_android_says_of_the_end_of_the_isolated_analyzer`.
   - En el carril de los archivos grandes las dos clases de muerte cuentan igual. El freno de tres muertes seguidas
     tampoco las distingue. Los archivos que elige o comparte la persona y las apps siguen diciendo `analyzer_died`.
