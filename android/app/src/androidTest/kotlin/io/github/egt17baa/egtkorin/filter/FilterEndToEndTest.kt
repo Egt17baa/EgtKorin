@@ -208,7 +208,7 @@ class FilterEndToEndTest {
             }
             val (inSettings, onANetwork) = graph.privateDnsServer.run { inSettings() to onANetwork() }
             E2e.log("private DNS server: in the settings=$inSettings, on a network=$onANetwork")
-            assertTrue("the phone's setting is not readable", inSettings)
+            assertEquals("the phone's setting, as it is read", StrictPrivateDns.YES, inSettings)
             graph.filter.start()
             waitForState("filter active") { it is FilterState.Active }
             assertEquals(StrictPrivateDns.YES, graph.filterStatus.privateDnsBypass.value)

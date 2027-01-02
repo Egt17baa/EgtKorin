@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkInfo
 import androidx.work.CoroutineWorker
 import androidx.work.ListenableWorker
 import androidx.work.ListenableWorker.Result
@@ -18,6 +19,7 @@ import androidx.work.WorkerParameters
 import io.github.egt17baa.egtkorin.TestWorkManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,6 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowNetworkInfo
 
 /** The updates do not hang on what Android says of our own VPN, and «solo con Wi-Fi» holds all the same. */
 @RunWith(RobolectricTestRunner::class)
@@ -80,9 +83,20 @@ class UpdateWorkerTest {
         }
     }
 
-    private fun update(onlyUnmetered: Boolean): Result =
+    /** Android gives the app this network. */
+    private fun given(id: Int) {
+        val connected = NetworkInfo.DetailedState.CONNECTED
+        // Robolectric takes the type of the active one for the id of its network.
+        val info = ShadowNetworkInfo.newInstance(connected, id, 0, true, NetworkInfo.State.CONNECTED)
+        shadowOf(connectivity).setActiveNetworkInfo(info)
+    }
+
+    private fun update(
+        onlyUnmetered: Boolean,
+        filterOn: Boolean = true,
+    ): Result =
         runBlocking {
-            updateOver(networks, onlyUnmetered) {
+            updateOver(networks, onlyUnmetered, filterOn) {
                 ran += it
                 outcome
             }
@@ -122,9 +136,50 @@ class UpdateWorkerTest {
         assertEquals(listOf<Network?>(good), ran)
     }
 
+    /** With the filter off a VPN is another app's: the download goes by it or waits, never round it. */
+    @Test
+    fun with_the_filter_off_it_never_goes_round_the_vpn_of_another_app() {
+        network(1, NetworkCapabilities.TRANSPORT_WIFI, INTERNET, VALIDATED, UNMETERED)
+        val vpn = network(2, NetworkCapabilities.TRANSPORT_VPN, INTERNET, VALIDATED, UNMETERED)
+        given(2)
+        assertEquals(Result.success(), update(onlyUnmetered = true, filterOn = false))
+        assertEquals(listOf<Network?>(vpn), ran)
+
+        network(3, NetworkCapabilities.TRANSPORT_VPN, INTERNET, VALIDATED)
+        given(3)
+        assertEquals("metered", Result.retry(), update(onlyUnmetered = true, filterOn = false))
+        given(4)
+        assertEquals("blocked, or not up yet", Result.retry(), update(onlyUnmetered = true, filterOn = false))
+        assertEquals(1, ran.size)
+    }
+
+    @Test
+    fun with_the_filter_off_and_no_vpn_it_is_tied_to_the_wifi() {
+        network(1, NetworkCapabilities.TRANSPORT_CELLULAR, INTERNET, VALIDATED)
+        val wifi = network(2, NetworkCapabilities.TRANSPORT_WIFI, INTERNET, VALIDATED, UNMETERED)
+        given(2)
+        assertEquals(Result.success(), update(onlyUnmetered = true, filterOn = false))
+        assertEquals(listOf<Network?>(wifi), ran)
+    }
+
+    /** The sign-in page of a hotel answers in place of the server: what it answers is not the day's answer. */
+    @Test
+    fun any_failure_over_a_network_that_is_not_validated_is_tried_again() {
+        outcome = UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE)
+        network(1, NetworkCapabilities.TRANSPORT_WIFI, INTERNET, UNMETERED)
+        assertEquals(Result.retry(), update(onlyUnmetered = true))
+        assertEquals(Result.retry(), update(onlyUnmetered = false))
+        // Another one that is valid does not answer for the one that was used.
+        network(2, NetworkCapabilities.TRANSPORT_CELLULAR, INTERNET, VALIDATED)
+        assertEquals(Result.retry(), update(onlyUnmetered = true))
+        assertEquals(Result.failure(), update(onlyUnmetered = false))
+        network(3, NetworkCapabilities.TRANSPORT_WIFI, INTERNET, VALIDATED, UNMETERED)
+        assertEquals(Result.failure(), update(onlyUnmetered = true))
+    }
+
     @Test
     fun a_passing_failure_is_tried_again_and_another_is_not() {
-        network(1, NetworkCapabilities.TRANSPORT_WIFI, INTERNET)
+        network(1, NetworkCapabilities.TRANSPORT_WIFI, INTERNET, VALIDATED)
         outcome = UpdateResult.Failed(UpdateFailure.NETWORK)
         assertEquals(Result.retry(), update(onlyUnmetered = false))
         outcome = UpdateResult.Failed(UpdateFailure.BAD_SIGNATURE)
@@ -135,7 +190,8 @@ class UpdateWorkerTest {
     fun networks_that_cannot_be_read_do_not_stop_the_attempt_of_a_person() {
         val unreadable = UpdateNetworks(null as ConnectivityManager?)
         assertTrue(unreadable.connected())
-        assertNull("but are no Wi-Fi", unreadable.unmetered())
+        for (filterOn in listOf(true, false)) assertNull("but are no Wi-Fi", unreadable.unmetered(filterOn))
+        assertTrue("nor a reason to try for ever", unreadable.validated(null))
     }
 
     private fun work(name: String): WorkInfo =
@@ -185,6 +241,34 @@ class UpdateWorkerTest {
             val left = WorkManager.getInstance(context).getWorkInfosForUniqueWork(UpdateScheduler.NOW).get()
             assertTrue("$left", left.all { it.state.isFinished })
         }
+
+    /** One that waited for Android's word on the network would never run with the filter on. */
+    @Test
+    fun one_that_waits_follows_the_filter() =
+        runBlocking {
+            UpdateScheduler.dropQueued(context) // of another test
+            UpdateScheduler.followFilter(context, filterOn = true)
+            val none = WorkManager.getInstance(context).getWorkInfosForUniqueWork(UpdateScheduler.NOW).get()
+            assertTrue("none waited: $none", none.all { it.state.isFinished })
+
+            UpdateScheduler.queueNow(context, filterOn = false)
+            for ((filterOn, network) in listOf(true to NetworkType.NOT_REQUIRED, false to NetworkType.CONNECTED)) {
+                UpdateScheduler.followFilter(context, filterOn)
+                assertEquals(network, work(UpdateScheduler.NOW).constraints.requiredNetworkType)
+            }
+            val same = work(UpdateScheduler.NOW).id
+            UpdateScheduler.followFilter(context, filterOn = false)
+            assertEquals("nothing changed for it", same, work(UpdateScheduler.NOW).id)
+            UpdateScheduler.dropQueued(context)
+        }
+
+    @Test
+    fun a_daily_update_that_went_well_leaves_nothing_to_ask() {
+        assertTrue(leavesNothingToAsk(Result.success(), askedFor = false))
+        assertFalse("it would stop itself", leavesNothingToAsk(Result.success(), askedFor = true))
+        assertFalse(leavesNothingToAsk(Result.failure(), askedFor = false))
+        assertFalse(leavesNothingToAsk(Result.retry(), askedFor = false))
+    }
 
     private companion object {
         const val INTERNET = NetworkCapabilities.NET_CAPABILITY_INTERNET

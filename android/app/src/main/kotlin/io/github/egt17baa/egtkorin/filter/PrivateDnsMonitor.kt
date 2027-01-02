@@ -245,7 +245,7 @@ class PrivateDnsMonitor(
      * each time: nobody reports its change.
      */
     fun readAgain() {
-        if (running) tracker.onServerSet(server.inSettings() || serverOnNetwork)
+        if (running) tracker.onPhonePrivateDns(onPhone())
         val now = elapsedMs()
         val due = running && now - readAtMs >= READ_AGAIN_MS
         if (tracker.value.privateDnsStrict != StrictPrivateDns.UNKNOWN || !due) return
@@ -323,8 +323,11 @@ class PrivateDnsMonitor(
     /** Before anything else of a report is published: a server that is set is never «no» for a moment. */
     private fun lookForServer() {
         serverOnNetwork = server.onANetwork()
-        tracker.onServerSet(server.inSettings() || serverOnNetwork)
+        tracker.onPhonePrivateDns(onPhone())
     }
+
+    /** Whether a private DNS server is set: the setting is read now, the networks were by [lookForServer]. */
+    private fun onPhone(): StrictPrivateDns = if (serverOnNetwork) StrictPrivateDns.YES else server.inSettings()
 
     private fun onDefaultLost() {
         lookForServer()

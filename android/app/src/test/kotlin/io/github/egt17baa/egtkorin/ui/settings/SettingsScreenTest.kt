@@ -30,6 +30,7 @@ import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -175,6 +176,8 @@ class SettingsScreenTest {
             val said = context.getString(updateResultText(UpdateResult.UpToDate, age))
             assertTrue(said, said.startsWith("Las listas están instaladas"))
             assertTrue(said, "no hay otras más nuevas publicadas" in said.lowercase())
+            // It says nothing of the filter, which may be off or out of the way.
+            assertFalse(said, "funcionan" in said)
         }
     }
 

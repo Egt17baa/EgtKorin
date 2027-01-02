@@ -302,6 +302,13 @@ class AppGraph(
             .catch { emit(Settings().updateOnlyUnmetered) }
             .first()
 
+    /** The stored choice of the filter; off, the default, if the settings cannot be read. */
+    suspend fun filterEnabled(): Boolean =
+        settings.settings
+            .map { it.filterEnabled }
+            .catch { emit(Settings().filterEnabled) }
+            .first()
+
     /** The lists withdrawn in this process, for the looks at files and apps that were under way. */
     private val withdrawals = ListWithdrawals { write -> db.withTransaction(write) }
 
@@ -1105,7 +1112,10 @@ class AppGraph(
                 .map { it.updateOnlyUnmetered to it.filterEnabled }
                 .catch { emit(Settings().let { it.updateOnlyUnmetered to it.filterEnabled }) }
                 .distinctUntilChanged()
-                .collect { (onlyUnmetered, filterOn) -> UpdateScheduler.schedule(appContext, onlyUnmetered, filterOn) }
+                .collect { (onlyUnmetered, filterOn) ->
+                    UpdateScheduler.schedule(appContext, onlyUnmetered, filterOn)
+                    UpdateScheduler.followFilter(appContext, filterOn)
+                }
         }
         packageCollector.start()
         background.launch {

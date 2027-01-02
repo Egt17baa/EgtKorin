@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.text.Spanned
 import android.text.style.URLSpan
 import io.github.egt17baa.egtkorin.MainActivity
@@ -314,6 +316,25 @@ class FilterNotificationsTest {
         for (state in others) {
             assertEquals(shown(state, StrictPrivateDns.NO), shown(state, StrictPrivateDns.UNKNOWN))
         }
+    }
+
+    /** From the phone's setting to the words: one that Android refuses to give never ends in «Filtro DNS activo». */
+    @Test
+    @Config(qualifiers = "es")
+    fun `a private DNS setting that cannot be read is never said to be active`() {
+        fun said(mode: () -> String?): String {
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            shadowOf(connectivity).setLinkProperties(connectivity.activeNetwork, LinkProperties())
+            val monitor = PrivateDnsMonitor(connectivity, server = PrivateDnsServer(connectivity, mode))
+            monitor.start()
+            val bypass = monitor.network.value.privateDnsStrict
+            monitor.stop()
+            return notifications.status(FilterState.Active(emptySet()), bypass).text()
+        }
+        assertTrue(said { "off" }.contains("Filtro DNS activo"))
+        val refused = said { throw SecurityException("refused") }
+        assertTrue(refused, refused.contains("No se pudo leer el estado de la protección."))
+        assertFalse(refused, refused.contains("Filtro DNS activo"))
     }
 
     /** Plan 5b §5.4, §5.7: while the filter hosts the file watch, its one ongoing notification says so. */

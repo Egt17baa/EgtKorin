@@ -207,14 +207,56 @@ class PrivateDnsMonitorTest {
         assertEquals("no longer", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
     }
 
+    /** The networks may say nothing of a server that is set: only the setting can say that there is none. */
     @Test
-    fun `a setting that cannot be read adds nothing, and is said once in the log`() {
-        val server = PrivateDnsServer(cm) { throw SecurityException("refused") }
+    fun `a setting that cannot be read is not known whatever the networks say, and is said once in the log`() {
+        var refused = true
+        val server = PrivateDnsServer(cm) { if (refused) throw SecurityException("refused") else "off" }
         val monitor = PrivateDnsMonitor(cm, server = server)
         monitor.start()
+        assertEquals("at the start", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+        report()
         repeat(3) { monitor.readAgain() }
-        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+        assertEquals("a report without it", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
+        val network = checkNotNull(cm.activeNetwork)
+        shadowOf(cm).networkCallbacks.forEach { it.onLost(network) }
+        assertEquals("no network", StrictPrivateDns.UNKNOWN, monitor.network.value.privateDnsStrict)
         assertEquals(1, ShadowLog.getLogs().count { "private DNS setting" in it.msg })
+
+        refused = false
+        monitor.readAgain()
+        assertEquals("read at the next tick", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `a server on a network is a yes though the setting cannot be read`() {
+        FlakyLinkProperties.strict = true
+        val monitor = PrivateDnsMonitor(cm, server = PrivateDnsServer(cm) { throw SecurityException("refused") })
+        monitor.start()
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    fun `each source counts on its own in what is published`() {
+        val (no, yes, unknown) = StrictPrivateDns.entries
+        val tracker = DefaultNetworkTracker()
+        for (network in StrictPrivateDns.entries) {
+            for (phone in StrictPrivateDns.entries) {
+                tracker.onPrivateDns(network)
+                tracker.onPhonePrivateDns(phone)
+                val both = setOf(network, phone)
+                val expected =
+                    if (yes in both) {
+                        yes
+                    } else if (unknown in both) {
+                        unknown
+                    } else {
+                        no
+                    }
+                assertEquals("network $network, phone $phone", expected, tracker.value.privateDnsStrict)
+            }
+        }
     }
 
     @Test

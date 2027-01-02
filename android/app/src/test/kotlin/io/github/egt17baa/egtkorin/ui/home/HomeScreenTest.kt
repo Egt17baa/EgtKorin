@@ -3,6 +3,8 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.widget.FrameLayout
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -39,6 +41,8 @@ import io.github.egt17baa.egtkorin.filter.DefaultNetwork
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.PrivateDnsMonitor
+import io.github.egt17baa.egtkorin.filter.PrivateDnsServer
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListWhole
@@ -62,6 +66,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -167,6 +172,28 @@ class HomeScreenTest {
         actions: HomeActions = HomeActions(),
         notice: HomeNotice = HomeNotice(),
     ) = rule.setContent { AuroraTheme { HomeScreen(state, actions = actions, notice = notice) } }
+
+    /** From the phone's setting to the screen: one that Android refuses to give never ends in «Protección activa». */
+    @Test
+    fun `a private DNS setting that cannot be read is never shown as protection`() {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        shadowOf(connectivity).setLinkProperties(connectivity.activeNetwork, LinkProperties())
+
+        fun home(mode: () -> String?): HomeState {
+            val server = PrivateDnsServer(connectivity, mode)
+            val monitor = PrivateDnsMonitor(connectivity, server = server)
+            monitor.start()
+            val bypass = monitor.network.value.privateDnsStrict
+            monitor.stop()
+            return state(bypass = bypass).copy(privateDnsServerSet = server.isSet())
+        }
+        var shown by mutableStateOf(home { "off" })
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        rule.onNodeWithText("Protección activa").assertExists()
+        shown = home { throw SecurityException("refused") }
+        rule.onNodeWithText("Protección activa").assertDoesNotExist()
+        rule.onNodeWithText(str(shieldTitle(Shield.Unknown))).assertExists()
+    }
 
     @Test
     fun `shield_protected_only_when_dangerous_categories_on - Estas protegido`() {

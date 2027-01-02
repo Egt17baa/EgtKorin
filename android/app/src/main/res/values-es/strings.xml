@@ -157,7 +157,7 @@
     <string name="settings_last_update">Última actualización: %1$s — %2$s</string>
     <string name="settings_no_update">Todavía no se ha intentado ninguna actualización.</string>
     <string name="update_up_to_date">Las listas ya estaban al día</string>
-    <string name="update_no_newer_old">Las listas están instaladas y funcionan. No hay otras más nuevas publicadas. Tienen más de 7 días.</string>
+    <string name="update_no_newer_old">Las listas están instaladas. No hay otras más nuevas publicadas. Tienen más de 7 días.</string>
     <string name="update_no_newer_unknown_age">Las listas están instaladas y no hay otras más nuevas publicadas, pero no se ha podido leer su fecha.</string>
     <string name="update_no_newer_clock">Las listas están instaladas y no hay otras más nuevas publicadas. La fecha del móvil parece incorrecta: comprueba la fecha y hora.</string>
     <string name="update_updated">Listas actualizadas</string>

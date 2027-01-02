@@ -57,8 +57,8 @@ class DefaultNetworkTracker {
     /** What the default network said last of its private DNS. */
     private var own = StrictPrivateDns.NO
 
-    /** A private DNS server is set on the phone ([PrivateDnsServer]), whatever the default network says. */
-    private var serverSet = false
+    /** Whether a private DNS server is set on the phone ([PrivateDnsServer]), whatever the default network says. */
+    private var onPhone = StrictPrivateDns.NO
     private var vpn: Boolean? = false
 
     /** How many reports of the default network came so far; one more read is only worth what none came after. */
@@ -91,15 +91,22 @@ class DefaultNetworkTracker {
         publish(published.value)
     }
 
-    /** A private DNS server is set on the phone, or no longer: with one set the answer is yes and nothing else. */
+    /** Whether a private DNS server is set on the phone, when it is looked at again. */
     @Synchronized
-    fun onServerSet(set: Boolean) {
-        serverSet = set
+    fun onPhonePrivateDns(set: StrictPrivateDns) {
+        onPhone = set
         publish(published.value)
     }
 
+    /** Yes if either says so; else not known if the phone's own is not, whatever the network says. */
     private fun publish(network: DefaultNetwork): DefaultNetwork {
-        published.value = network.copy(privateDnsStrict = if (serverSet) StrictPrivateDns.YES else own)
+        val strict =
+            when {
+                onPhone == StrictPrivateDns.YES || own == StrictPrivateDns.YES -> StrictPrivateDns.YES
+                onPhone == StrictPrivateDns.UNKNOWN -> StrictPrivateDns.UNKNOWN
+                else -> own
+            }
+        published.value = network.copy(privateDnsStrict = strict)
         return published.value
     }
 

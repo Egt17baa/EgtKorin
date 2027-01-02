@@ -98,7 +98,7 @@ class UpdateWithFilterOnTest {
     /** The daily work, enqueued anew so that it is due, over any network and, if the emulator has one, over Wi-Fi. */
     @Test
     fun the_daily_work_runs() {
-        val wifi = UpdateNetworks(context).unmetered() != null
+        val wifi = UpdateNetworks(context).unmetered(filterOn = true) != null
         for (only in listOfNotNull(false, true.takeIf { wifi })) {
             runBlocking { graph.settings.update { it.copy(updateOnlyUnmetered = only) } }
             reached("daily work, only Wi-Fi=$only") {

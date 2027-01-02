@@ -11,8 +11,7 @@ import io.github.egt17baa.egtkorin.safeLog
  * Whether the person set a private DNS server on the phone (strict mode): Android then asks that server and not the
  * filter, and if it cannot be reached the apps are left without names. Two sources, and either is enough: the phone's
  * own setting, and the server's name on any of its networks. What the default network says ([PrivateDnsMonitor]) was
- * not: a phone that always had one set said nothing of it. A source that cannot be read adds nothing; neither is ever a
- * «no».
+ * not: a phone that always had one set said nothing of it. A setting that cannot be read is not known, never a «no».
  */
 class PrivateDnsServer(
     private val connectivity: ConnectivityManager?,
@@ -26,14 +25,18 @@ class PrivateDnsServer(
     @Volatile
     private var said = false
 
-    fun isSet(): Boolean = inSettings() || onANetwork()
+    /** Known to be set; one that is not known is not. */
+    fun isSet(): Boolean = inSettings() == StrictPrivateDns.YES || onANetwork()
 
     /** Cheap: Android keeps the value in this process and tells when it changes. */
-    fun inSettings(): Boolean = contained { mode() == STRICT }
+    fun inSettings(): StrictPrivateDns =
+        contained(StrictPrivateDns.UNKNOWN) {
+            if (mode() == STRICT) StrictPrivateDns.YES else StrictPrivateDns.NO
+        }
 
     @Suppress("DEPRECATION") // allNetworks: the only public list of every network the app can see
     fun onANetwork(): Boolean =
-        contained {
+        contained(false) {
             connectivity?.allNetworks.orEmpty().any { n ->
                 val name = connectivity?.getLinkProperties(n)?.privateDnsServerName
                 StrictPrivateDns.of(name) == StrictPrivateDns.YES
@@ -41,13 +44,16 @@ class PrivateDnsServer(
         }
 
     @Suppress("TooGenericExceptionCaught") // A platform quirk here never takes the filter or the screen down.
-    private inline fun contained(read: () -> Boolean): Boolean =
+    private inline fun <T> contained(
+        unreadable: T,
+        read: () -> T,
+    ): T =
         try {
             read()
         } catch (e: RuntimeException) {
             if (!said) safeLog("private DNS setting unreadable", e)
             said = true
-            false
+            unreadable
         }
 
     private companion object {

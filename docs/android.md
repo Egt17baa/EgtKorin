@@ -406,12 +406,18 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   `MainActivity`) instala la instantánea y mantiene la programación al día con el ajuste y con el filtro.
 - **Con el filtro encendido** ningún trabajo pide red a WorkManager. WorkManager exige que la red predeterminada de la
   app esté validada, y en Android 17 esa red es nuestra propia VPN: si Android no la valida, el trabajo no empieza
-  nunca. La red la mira el propio `UpdateWorker` (`UpdateNetworks`: las del móvil con internet, nunca una VPN); si no
+  nunca. La red la mira el propio `UpdateWorker` (`UpdateNetworks`: las del móvil con internet, nunca nuestra VPN); si no
   hay ninguna que valga, vuelve a mirar a los 30 min, 60, 90… hasta 5 h. Con «solo con Wi-Fi» la descarga va atada a
-  la red sin medir encontrada (`Network.openConnection`), así que no puede salir por datos móviles.
+  la red encontrada (`Network.openConnection`), que es una wifi u otra red sin límite de datos: la que Android da por
+  sin medir, que puede ser la de datos móviles en una tarifa sin límite.
+- **Con el filtro apagado** una VPN es de otra app, y la descarga nunca sale fuera de ella: solo se usa la red
+  predeterminada que da Android, y si no vale (con límite de datos, bloqueada), espera.
+- Un fallo con una red que Android no da por buena (la página de entrada de un hotel puede contestar en lugar del
+  servidor) se reintenta siempre; con una que sí, solo los pasajeros, y los demás esperan a la diaria siguiente.
 - **«Actualizar ahora»** (`UpdateNow`) hace un intento en el acto, sin cola, y los ajustes dicen que está en marcha y
   después su resultado. Solo sin red pasa a la cola (`lists-update-now`, `ExistingWorkPolicy.REPLACE`: ocupa el lugar
-  de uno anterior que esperase). `UpdateWithFilterOnTest` hace las dos cosas en el emulador con el filtro encendido.
+  de uno anterior que esperase). Al encender o apagar el filtro, el que espera se vuelve a encolar con lo que debe
+  esperar entonces; tras una diaria que ha ido bien, se quita. `UpdateWithFilterOnTest` hace las dos cosas en el emulador con el filtro encendido.
 - Descarga (`HttpsListsDownloader`): cliente HTTP de la plataforma, solo
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/` y redirecciones (seguidas a mano) solo a
   `objects.githubusercontent.com` y `release-assets.githubusercontent.com` por HTTPS y puerto 443; 15 s para conectar,
@@ -687,7 +693,9 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   móvil (`private_dns_mode` en `hostname`), un nombre de servidor en cualquiera de sus redes, o ese nombre en la red
   por defecto, diga lo que diga `isPrivateDnsActive` (Android solo da el nombre en modo estricto; un servidor puesto
   pero inalcanzable no es un «no») ⇒ `privateDnsBypass` y la notificación lo dice. El ajuste se mira en cada tic del
-  servicio (1 s); si no se puede leer, no añade nada. La pantalla de inicio lo mira también con el filtro apagado: lo
+  servicio (1 s); si no se puede leer, no se sabe, diga lo que diga la red, salvo que una red dé el nombre de un
+  servidor (entonces sí): la notificación y el escudo dicen que no se pudo leer el estado, nunca que el filtro está
+  activo. La pantalla de inicio lo mira también con el filtro apagado: lo
   dice encima del interruptor y en la ventana del primer arranque, con el botón que abre los ajustes de red, y avisa
   de que con el filtro encendido algunas apps pueden quedarse sin conexión (Android no da por buena la red si no llega
   a ese servidor). El modo automático no cuenta: sus consultas van a los servidores del túnel. Son tres valores: sí,

@@ -19,6 +19,7 @@ import androidx.work.await
 import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.data.purgeExpired
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /** Runs one [ListsUpdater.runOnce] of the app's single updater, if there is a network it may use. */
@@ -32,29 +33,42 @@ class UpdateWorker(
         graph.db.blockEvents().purgeExpired(System.currentTimeMillis())
         val anyNetwork = inputData.getBoolean(UpdateScheduler.ANY_NETWORK, false)
         val onlyUnmetered = !anyNetwork && graph.updateOnlyUnmetered()
-        return updateOver(UpdateNetworks(applicationContext), onlyUnmetered) { network ->
+        val networks = UpdateNetworks(applicationContext)
+        return updateOver(networks, onlyUnmetered, graph.filterEnabled()) { network ->
             graph.listsUpdater.runOnce(network?.let(::HttpsListsDownloader))
-        }.also { if (it != Result.retry()) graph.updateNow.forgetWaiting() }
+        }.also {
+            if (leavesNothingToAsk(it, anyNetwork)) UpdateScheduler.dropQueued(applicationContext)
+            if (it != Result.retry()) graph.updateNow.forgetWaiting()
+        }
     }
 }
+
+/** After a daily update that went well, one that the person asked for and still waits would only ask again. */
+internal fun leavesNothingToAsk(
+    result: Result,
+    askedFor: Boolean,
+): Boolean = result == Result.success() && !askedFor
 
 /**
  * One [run] if the phone has a network for it, else later. The worker looks for itself: what WorkManager asks of the
  * network it asks of the app's default one, which with the filter on may be our own VPN ([UpdateNetworks]). With
- * [onlyUnmetered] the download is tied to the unmetered network it found, so it cannot go over mobile data.
+ * [onlyUnmetered] the download is tied to the unmetered network it found, so it cannot go over a metered one.
  */
 internal suspend fun updateOver(
     networks: UpdateNetworks,
     onlyUnmetered: Boolean,
+    filterOn: Boolean,
     run: suspend (Network?) -> UpdateResult,
 ): Result {
-    val unmetered = if (onlyUnmetered) networks.unmetered() else null
+    val unmetered = if (onlyUnmetered) networks.unmetered(filterOn) else null
     if (if (onlyUnmetered) unmetered == null else !networks.connected()) return Result.retry()
+    val validated = networks.validated(unmetered)
     return when (val result = run(unmetered)) {
         UpdateResult.UpToDate, is UpdateResult.Updated -> Result.success()
 
-        // Transient: WorkManager retries with backoff. Anything else waits for the next period.
-        is UpdateResult.Failed -> if (result.reason.transient) Result.retry() else Result.failure()
+        // Transient, or over a network that may answer for another (a hotel's sign-in page): WorkManager retries with
+        // backoff. Anything else waits for the next period.
+        is UpdateResult.Failed -> if (result.reason.transient || !validated) Result.retry() else Result.failure()
     }
 }
 
@@ -108,6 +122,24 @@ object UpdateScheduler {
                 .setInputData(workDataOf(ANY_NETWORK to true))
                 .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request).await()
+    }
+
+    /**
+     * The filter was turned on or off: one that waits goes on waiting for what it must wait for now. One that runs is
+     * begun again, since if it failed it would wait for what it did before.
+     */
+    suspend fun followFilter(
+        context: Context,
+        filterOn: Boolean,
+    ) {
+        val wanted = asking(NetworkType.CONNECTED, filterOn).build().requiredNetworkType
+        val waiting =
+            WorkManager
+                .getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(NOW)
+                .first()
+                .filterNot { it.state.isFinished }
+        if (waiting.any { it.constraints.requiredNetworkType != wanted }) queueNow(context, filterOn)
     }
 
     suspend fun dropQueued(context: Context) {
