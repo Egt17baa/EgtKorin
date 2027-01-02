@@ -14,6 +14,7 @@ import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.TestHooks
+import io.github.egt17baa.egtkorin.filter.ResumeCause
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -173,7 +174,8 @@ class AppScanWorker internal constructor(
                 ScanModeRunner(graph.appScanner, graph.scanCursor, graph.installedApps, System::currentTimeMillis)
             // One run is one alert batch: the alerts of a run share their sound, whatever they are for.
             return AppScanRun({ mode ->
-                if (mode == ScanMode.CHANGES) graph.filter.resumeIfWanted() // this module's 15-minute check
+                // This module's 15-minute check.
+                if (mode == ScanMode.CHANGES) graph.filter.resumeIfWanted(ResumeCause.CHECK)
                 graph.appAlerts.batch { runner.run(mode) }
             }, graph.appScanner.progress)
         }

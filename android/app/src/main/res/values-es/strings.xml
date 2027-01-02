@@ -66,7 +66,11 @@
     <string name="shield_not_running">La protección no está funcionando</string>
     <string name="shield_detail_not_running">El interruptor está encendido, pero el filtro de webs no está en marcha: ahora mismo no bloquea nada. Si sigue así, apaga el interruptor y vuelve a encenderlo.</string>
     <string name="filter_not_running_refused">El filtro de webs no ha podido arrancar y no bloquea nada. Abre EgtKorin para intentarlo de nuevo.</string>
-    <string name="filter_not_running_no_vpn">EgtKorin no tiene ahora el permiso de VPN y el filtro de webs no bloquea nada. Abre EgtKorin, apaga el interruptor y vuelve a encenderlo. Si usas otra VPN, se desconectará.</string>
+    <string name="filter_not_running_no_vpn">EgtKorin no tiene ahora el permiso de VPN y el filtro de webs no bloquea nada. Abre EgtKorin, apaga el interruptor y vuelve a encenderlo. Si usas otra VPN, puede desconectarse.</string>
+    <string name="filter_not_running_other_vpn">El filtro de webs no ha arrancado porque hay otra VPN conectada, y no bloquea nada. Si lo activas en EgtKorin, la otra VPN puede desconectarse.</string>
+    <string name="filter_not_running_gave_way">El filtro de webs no ha arrancado y no bloquea nada. La última vez había otra VPN conectada, y EgtKorin ha esperado para no cortarla. Si ya no la usas, abre EgtKorin.</string>
+    <string name="filter_not_known_title">Comprueba la protección</string>
+    <string name="filter_not_known">Puede que el filtro de webs no esté en marcha: EgtKorin no ha podido comprobarlo. Abre EgtKorin para verlo.</string>
     <string name="shield_starting">Activando la protección…</string>
     <string name="shield_detail_starting">Iniciando el filtro DNS.</string>
     <string name="shield_detail_disabled">Desactivado por ti: %1$s</string>

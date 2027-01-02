@@ -157,6 +157,12 @@ class FileScanQueue(
      * never trusting metadata that an app can set back there.
      */
     private val emulated: (String) -> Boolean = { false },
+    /**
+     * Whether the device's number tells another file there ([FileIdentities.anotherFile]): only on a volume known not
+     * to be emulated. Android may give the phone's storage another one at each boot, and as the phone starts it may
+     * not know yet which volume a path is on: what is known of a file is not lost for that number alone.
+     */
+    private val numbered: (String) -> Boolean = { !emulated(it) },
     /** The wall clock the racy window is measured against (file times are wall-clock times). */
     private val wallMs: () -> Long = System::currentTimeMillis,
     /** Whether an offered path goes before the bulk ([FilePriority.urgent], audit D-1). */
@@ -235,8 +241,8 @@ class FileScanQueue(
 
     /**
      * The twin: a `CREATE` or `MOVED_TO` whose first look found the file the stored
-     * row already describes (same device and inode, no end heard before it): one file cannot explain that arrival, so
-     * the running watch counts a loss and its recovery lists the folder. No replay.
+     * row already describes (same inode, and device where it counts, no end heard before it): one file cannot explain
+     * that arrival, so the running watch counts a loss and its recovery lists the folder. No replay.
      */
     override val unexplained: Flow<Unit> = unexplainedState.asSharedFlow()
     private var draining = false
@@ -1319,7 +1325,7 @@ class FileScanQueue(
         if (empty != null && emptyReadKeeps(pass, path, previous, empty)) return Outcome.UNOPENED
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
-        val another = FileIdentities.anotherFile(previous, file.identity, emulated(path))
+        val another = FileIdentities.anotherFile(previous, file.identity, !numbered(path))
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
         val stored = previous?.takeUnless { another }
         val unchanged = stored != null && !emulated(path) && sameContent(pass, stored, hash)
@@ -1846,8 +1852,9 @@ class FileScanQueue(
 
     /**
      * The first look at [path] since a `CREATE` or `MOVED_TO` with no end heard before it found the file
-     * [previous] already describes (same device and inode; the ctime is not required, so a touch of the twin does not
-     * hide it): that arrival was of another entry with the same name, a loss ([unexplained]).
+     * [previous] already describes (same inode, and device where it is [numbered]; the ctime is not required, so a
+     * touch of the twin does not hide it): that arrival was of another entry with the same name, a loss
+     * ([unexplained]).
      */
     private fun arrival(
         path: String,
@@ -1855,7 +1862,7 @@ class FileScanQueue(
         identity: FileIdentity?,
     ) {
         if (!firstLook(path) || previous == null || identity == null) return
-        if (previous.dev != identity.dev || previous.ino != identity.ino) return
+        if (previous.ino != identity.ino || (numbered(path) && previous.dev != identity.dev)) return
         if (TestHooks.TRACING) TestHooks.trace("rt8 scan arrival-of-stored-file path=$path")
         unexplainedState.tryEmit(Unit)
     }
@@ -1916,7 +1923,7 @@ class FileScanQueue(
     ) {
         val back = restored.get(path) ?: return
         val stored = listOf(back.dev, back.ino, back.ctimeNs)
-        if (FileIdentities.anotherFile(stored, now, emulated(path))) restored.delete(path)
+        if (FileIdentities.anotherFile(stored, now, !numbered(path))) restored.delete(path)
     }
 
     /**

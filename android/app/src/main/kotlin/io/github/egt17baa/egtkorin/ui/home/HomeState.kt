@@ -205,6 +205,8 @@ data class HomeState(
     val privateDnsBypass: StrictPrivateDns = StrictPrivateDns.NO,
     /** A private DNS server is set on the phone ([PrivateDnsServer]), with the filter on or off. */
     val privateDnsServerSet: Boolean = false,
+    /** Another app's VPN is connected; null: it cannot be known. */
+    val otherVpn: Boolean? = false,
     val operatorFallback: Boolean = false,
     val settings: Settings = Settings(),
     /** The date of the oldest installed list (seconds), null while none are installed or it is unknown. */

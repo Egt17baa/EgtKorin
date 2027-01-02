@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -110,10 +111,14 @@ import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchedFolders
 import io.github.egt17baa.egtkorin.files.WatchedRoot
+import io.github.egt17baa.egtkorin.filter.DataStoreGaveWay
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
+import io.github.egt17baa.egtkorin.filter.GaveWayStore
+import io.github.egt17baa.egtkorin.filter.OtherVpn
 import io.github.egt17baa.egtkorin.filter.PrivateDnsServer
 import io.github.egt17baa.egtkorin.filter.UserException
+import io.github.egt17baa.egtkorin.filter.gaveWayDataStore
 import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
@@ -595,6 +600,7 @@ class AppGraph(
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
             emulated = ::onEmulatedVolume,
+            numbered = { emulatedVolume(it) == false },
             // Route S: a container's entry hashes kept with its row, for a new list's match.
             rows = FileRows.of(db.fileEntryHashes()),
             roots = ::sharedStorageRoots,
@@ -608,8 +614,11 @@ class AppGraph(
      * Whether [path] is on an emulated volume (`StorageVolume.isEmulated`, CRY-024): only there may a file count as
      * unchanged by its identity. A volume not found, or a lookup that fails, is not (its files are read again).
      */
-    fun onEmulatedVolume(path: String): Boolean =
-        FileIdentities.emulated(ByteNames.textFolder(path)) { f ->
+    fun onEmulatedVolume(path: String): Boolean = emulatedVolume(path) == true
+
+    /** [onEmulatedVolume], and null when Android does not say which volume it is. */
+    private fun emulatedVolume(path: String): Boolean? =
+        FileIdentities.volume(ByteNames.textFolder(path)) { f ->
             appContext.getSystemService(StorageManager::class.java)?.getStorageVolume(f)?.isEmulated
         }
 
@@ -757,6 +766,20 @@ class AppGraph(
                 appContext.preferencesDataStoreFile(CHECK_STAMPS_FILE)
             },
         )
+    }
+
+    /** That the filter gave way to another app's VPN, in its own DataStore. */
+    val gaveWay: GaveWayStore by lazy {
+        DataStoreGaveWay(
+            gaveWayDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(GAVE_WAY_FILE)
+            },
+        )
+    }
+
+    /** Whether another app's VPN is connected now. */
+    internal val otherVpn: OtherVpn by lazy {
+        OtherVpn(appContext.getSystemService(ConnectivityManager::class.java), Process.myUid())
     }
 
     /** The three clocks now ([ClockNow]): the wall clock, the monotonic one and the boot count (-1 unknown). */
@@ -1265,6 +1288,7 @@ class AppGraph(
         const val SCAN_CURSOR_FILE = "app_scan"
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
         const val CHECK_STAMPS_FILE = "file_checks"
+        const val GAVE_WAY_FILE = "vpn_gave_way"
         const val LARGE_FILES_FILE = "file_large"
         const val CLOCK_TICK_MS = 60_000L
         const val LISTS_DIR = "lists"

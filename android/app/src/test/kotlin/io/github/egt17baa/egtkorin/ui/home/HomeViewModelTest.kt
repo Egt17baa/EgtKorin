@@ -43,6 +43,7 @@ class HomeViewModelTest {
     private val written = mutableListOf<String>()
     private var writeFails = false
     private var serverSet = false
+    private var otherVpn: Boolean? = false
     private var resumeAnswer = true
 
     private fun sources(
@@ -59,6 +60,7 @@ class HomeViewModelTest {
         listsIncomplete = incomplete,
         stored = stored,
         privateDnsServerSet = { serverSet },
+        otherVpn = { otherVpn },
         acceptFilterNotice = {
             check(!writeFails) { "datastore" }
             settings.value = settings.value.copy(filterNoticeAccepted = true)
@@ -150,6 +152,26 @@ class HomeViewModelTest {
             vm.visible(true)
             testScheduler.advanceTimeBy(60_001)
             assertTrue("while it is being looked at", vm.state.value.privateDnsServerSet)
+            vm.close()
+        }
+
+    @Test
+    fun `another VPN is looked for at the start, on coming back and while it is being looked at`() =
+        runTest {
+            otherVpn = true
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(true, vm.state.value.otherVpn)
+
+            otherVpn = null
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(null, vm.state.value.otherVpn)
+
+            otherVpn = true
+            vm.visible(true)
+            testScheduler.advanceTimeBy(60_001)
+            assertEquals(true, vm.state.value.otherVpn)
             vm.close()
         }
 

@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicReference
 
@@ -23,10 +25,13 @@ internal enum class ResumeOutcome {
     /** Another app's VPN is connected, and only the person may take its place: nothing was asked nor started. */
     OTHER_VPN,
 
+    /** It gave way to another app's VPN before, and now the phone is starting ([VpnTurn]): nothing was asked. */
+    GAVE_WAY,
+
     /** The app has no VPN consent now (the user withdrew it, or Android keeps another VPN always on). */
     NO_CONSENT,
 
-    /** Not known whether another VPN is connected, or the switch is on: nothing was asked nor started. */
+    /** Not known whether another VPN is or was connected, or the switch is on: nothing was asked nor started. */
     UNKNOWN,
 }
 
@@ -35,28 +40,25 @@ internal enum class ResumeOutcome {
  * again at every app open and every 15-minute check, for a phone that does not let the app start by itself. Run on the
  * app's command queue ([FilterController.resumeIfWanted]): an off or a revocation asked for before always wins. It
  * never writes the settings, so a pause goes on. Settings that cannot be read are waited for, never taken as «off».
- * [consent]: whether the app may open the tunnel without asking; it takes down any [otherVpn] ([OtherVpn]), so it is
- * called only when there is none for sure.
+ * [consent]: whether the app may open the tunnel without asking; it takes down the VPN of any other app, so it is
+ * called only when [turn] lets it.
  */
 internal class FilterResume(
     private val settings: SettingsRepository,
     private val status: FilterStatus,
-    private val otherVpn: () -> Boolean?,
+    private val turn: VpnTurn,
     private val consent: () -> Boolean,
     private val start: () -> Boolean,
 ) {
-    suspend fun run(): ResumeOutcome {
+    suspend fun run(cause: ResumeCause): ResumeOutcome {
         val needed = settings.stored.first().filterEnabled && status.canResume()
-        return if (needed) resume() else ResumeOutcome.NOT_NEEDED
+        return if (needed) turn.refusal(cause) ?: resume() else ResumeOutcome.NOT_NEEDED
     }
 
-    private fun resume(): ResumeOutcome {
-        val other = otherVpn()
+    private suspend fun resume(): ResumeOutcome {
+        // Left at its limit while Android answered: the person may have connected another VPN since.
+        currentCoroutineContext().ensureActive()
         return when {
-            other == null -> ResumeOutcome.UNKNOWN
-
-            other -> ResumeOutcome.OTHER_VPN
-
             !consent() -> ResumeOutcome.NO_CONSENT
 
             start() -> ResumeOutcome.STARTED

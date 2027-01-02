@@ -121,6 +121,9 @@ class FileScanQueueTest {
 
     /** Whether the test's storage counts as an emulated volume (primary shared storage). */
     private var emulatedVolume = true
+
+    /** Off an emulated volume, as far as Android can say: it does not know which one it is. */
+    private var unknownVolume = false
     private val published =
         Collections.synchronizedList(mutableListOf<Pair<FileScanResultEntity?, QuarantineEntity?>>())
     private var publishAnswer = Published.POSTED
@@ -420,6 +423,7 @@ class FileScanQueueTest {
         privateDirs = { listOf(privateDir) },
         sweeper = sweeper,
         emulated = { emulatedVolume },
+        numbered = { !emulatedVolume && !unknownVolume },
         wallMs = { wall },
         roots = { listOf(shared) },
         stamp = { stampOf(it) },
@@ -1731,6 +1735,35 @@ class FileScanQueueTest {
         }
     }
 
+    /**
+     * As the phone starts, Android may not know yet which volume a path is on: the file is read again, and what is
+     * known of it is not lost for a number. Another inode is another file there too.
+     */
+    @Test
+    fun on_a_volume_not_known_the_device_number_alone_is_not_another_file() {
+        emulatedVolume = false
+        unknownVolume = true
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = MutableList(3) { Answer.Risky }
+        scan(f)
+        val stored = row(f)!!
+        val id = FakeQuarantineFs.identityOf(f)!!
+        val back =
+            RestoredFileEntity(f.path, sha(f), NOW, QuarantineReason.KNOWN_MALWARE)
+                .copy(dev = id.dev + 1, ino = id.ino, size = id.size, mtimeNs = id.mtimeNs, ctimeNs = id.ctimeNs)
+        for (same in listOf(true, false)) {
+            val ino = if (same) id.ino else id.ino + 1
+            results.rows.value += f.path to stored.copy(dev = id.dev + 1, ino = ino, analyzerVersion = 1)
+            restored.rows[f.path] = back.copy(ino = ino)
+            published.clear()
+            engine.hashes.clear()
+            scan(f)
+            assertEquals("read again", 1, engine.hashes.size)
+            assertEquals("its alert, same=$same", if (same) 0 else 1, published.size)
+            assertEquals("its restore, same=$same", same, f.path in restored.rows)
+        }
+    }
+
     /** What the user restored stays restored after a reboot that gives the phone's storage another number. */
     @Test
     fun another_device_number_ends_no_restore_on_the_phone_s_storage() {
@@ -2478,6 +2511,10 @@ class FileScanQueueTest {
         assertFalse(FileIdentities.emulated(f) { error("no StorageManager") })
         assertFalse(FileIdentities.emulated(f) { false })
         assertTrue(FileIdentities.emulated(f) { true })
+        // Neither is a volume not known one of a card.
+        assertEquals(null, FileIdentities.volume(f) { null })
+        assertEquals(null, FileIdentities.volume(f) { error("no StorageManager") })
+        assertEquals(false, FileIdentities.volume(f) { false })
     }
 
     @Test

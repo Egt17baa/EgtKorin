@@ -109,16 +109,22 @@ object FileIdentities {
      * Whether [file] is on an emulated volume, from [lookup] (`StorageManager.getStorageVolume(file)?.isEmulated`): a
      * volume not found (null) or a lookup that fails counts as not emulated (fail safe: its files are read again).
      */
-    @Suppress("TooGenericExceptionCaught") // Any failure: unknown, so not emulated.
     fun emulated(
         file: File,
         lookup: (File) -> Boolean?,
-    ): Boolean =
+    ): Boolean = volume(file, lookup) == true
+
+    /** [emulated], and null when it is not known which volume [file] is on. */
+    @Suppress("TooGenericExceptionCaught") // Any failure: unknown.
+    fun volume(
+        file: File,
+        lookup: (File) -> Boolean?,
+    ): Boolean? =
         try {
-            lookup(file) == true
+            lookup(file)
         } catch (e: Exception) {
             io.github.egt17baa.egtkorin
                 .safeLog("file scan: volume unknown, read again", e)
-            false
+            null
         }
 }

@@ -16,6 +16,7 @@ import androidx.work.workDataOf
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.filter.ResumeCause
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -279,7 +280,7 @@ class FileScanWorker internal constructor(
             return when (mode) {
                 FileScanMode.PERIODIC -> {
                     FileScanRun({
-                        graph.filter.resumeIfWanted()
+                        graph.filter.resumeIfWanted(ResumeCause.CHECK)
                         graph.periodicFileCheck()
                     })
                 }

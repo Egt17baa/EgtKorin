@@ -161,9 +161,13 @@ class ModifyReadsEmptyTest {
             written = written,
             looked = looked,
             firstLook = firstLook,
+            numbered = { numbered },
             mayLook = { true },
         )
     }
+
+    /** Whether the device's number tells the files apart where they are: not on the phone's storage. */
+    private var numbered = true
 
     /** The queue told by [gate], its arrivals included. */
     private fun twinQueue(gate: LookGate): FileScanQueue =
@@ -213,6 +217,21 @@ class ModifyReadsEmptyTest {
         assertEquals(1, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
         val later = unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) }
         assertEquals("used up: a later look is no new arrival", 0, later)
+    }
+
+    /** After a reboot that gives the phone's storage another number, the row of an unchanged file still has the old. */
+    @Test
+    fun a_loss_is_heard_though_the_phone_s_storage_has_another_device_number() {
+        for (card in listOf(false, true)) {
+            numbered = card
+            val gate = quietLooks()
+            val q = twinQueue(gate)
+            val twin = twinRow(q)
+            runBlocking { results.upsert(results.get(twin.path)!!.let { it.copy(dev = it.dev!! + 1) }) }
+            gate.event(twin.path, LookGate.Seen.CREATED)
+            val losses = unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) }
+            assertEquals("in a card: $card", if (card) 0 else 1, losses)
+        }
     }
 
     /** The twin touched in the same instant (a new mtime and ctime, the same inode) is still a loss. */

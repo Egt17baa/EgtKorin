@@ -75,7 +75,7 @@ internal fun shieldDetails(state: HomeState): List<String> {
             }
 
             else -> {
-                listOf(stringResource(simpleDetail(shield)))
+                listOf(stringResource(simpleDetail(shield, state.otherVpn)))
             }
         }
     val running = state.filter is FilterState.Active || state.filter is FilterState.Paused
@@ -87,13 +87,20 @@ internal fun shieldDetails(state: HomeState): List<String> {
     return main + listOfNotNull(operator, settings, review)
 }
 
-private fun simpleDetail(shield: Shield): Int =
+/** Beside another app's VPN, off and on again is not advised as if it cost nothing. */
+private fun notRunningDetail(otherVpn: Boolean?): Int =
+    if (otherVpn == true) R.string.filter_not_running_other_vpn else R.string.shield_detail_not_running
+
+private fun simpleDetail(
+    shield: Shield,
+    otherVpn: Boolean?,
+): Int =
     when (shield) {
         Shield.Checking -> R.string.shield_detail_checking
         Shield.Unavailable -> R.string.shield_detail_unavailable
         Shield.Unknown -> R.string.state_failed
         Shield.Off -> R.string.shield_detail_off
-        Shield.NotRunning -> R.string.shield_detail_not_running
+        Shield.NotRunning -> notRunningDetail(otherVpn)
         Shield.Starting -> R.string.shield_detail_starting
         Shield.PrivateDns -> R.string.shield_detail_private_dns
         Shield.Retrying -> R.string.shield_detail_retrying

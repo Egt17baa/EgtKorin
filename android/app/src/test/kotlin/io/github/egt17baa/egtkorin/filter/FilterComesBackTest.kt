@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
@@ -143,7 +144,7 @@ class FilterComesBackTest {
         assertEquals(
             "Protection is not working" to
                 "EgtKorin does not have the VPN permission now, and the site filter blocks nothing. " +
-                "Open EgtKorin and turn the switch off and on again. If you use another VPN, it will be disconnected.",
+                "Open EgtKorin and turn the switch off and on again. If you use another VPN, it may be disconnected.",
             notice()?.says(),
         )
 
@@ -153,13 +154,14 @@ class FilterComesBackTest {
     }
 
     /** Another app's VPN is up: Android shows it to this one without saying whose it is. */
-    private fun otherVpn() {
+    private fun otherVpn(): Network {
         val cm = shadowOf(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()
         shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
         val network = ShadowNetwork.newInstance(101)
         cm.addNetwork(network, null)
         cm.setNetworkCapabilities(network, caps)
+        return network
     }
 
     /** Asking Android for the consent would take the other VPN down, with a «yes»: it is not even asked. */
@@ -177,10 +179,67 @@ class FilterComesBackTest {
         assertNull(notice())
         boot()
         assertEquals("the reboot", 0, asked())
-        assertEquals("Protection is not working", notice()?.says()?.first)
+        assertEquals(
+            "Protection is not working" to
+                "The site filter has not started because another VPN is connected, and it blocks nothing. " +
+                "If you turn it on in EgtKorin, the other VPN may be disconnected.",
+            notice()?.says(),
+        )
 
         graph.filter.start()
         assertEquals("the person's own tap does start it", 1, asked())
+    }
+
+    /** The other VPN is seen, and then it goes. */
+    private fun giveWay() {
+        store(Settings(filterEnabled = true))
+        val network = otherVpn()
+        runBlocking { graph.filter.resumeIfWanted(ResumeCause.CHECK).join() }
+        shadowOf(app.getSystemService(ConnectivityManager::class.java)).removeNetwork(network)
+    }
+
+    /** The phone starts, and the other VPN may be connecting at the same time. */
+    @Test
+    fun `a reboot after giving way to another VPN starts nothing and says why`() {
+        giveWay()
+        boot()
+        assertEquals(0, asked())
+        assertEquals(
+            "Protection is not working" to
+                "The site filter has not started and blocks nothing. Last time another VPN was connected, and " +
+                "EgtKorin has waited so as not to cut it off. If you no longer use it, open EgtKorin.",
+            notice()?.says(),
+        )
+        open().pause().stop().destroy()
+        assertEquals("the app open", 1, asked())
+    }
+
+    @Test
+    fun `an update after giving way to another VPN starts it`() {
+        giveWay()
+        app.sendBroadcast(Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setClass(app, BootReceiver::class.java))
+        assertEquals(1, asked())
+    }
+
+    /** It lasts until the filter runs, whoever started it, or the person turns it off. */
+    @Test
+    fun `a filter that runs, or is turned off, has given way to nobody`() {
+        val states = graph.filterStatus
+        val ends =
+            listOf<Pair<String, () -> Unit>>(
+                "active" to { states.claim(this, FilterState.Active(emptySet())) },
+                "paused" to { states.claim(this, FilterState.Paused(1)) },
+                "turned off" to { graph.filter.stop() },
+            )
+        for ((name, end) in ends) {
+            giveWay()
+            assertEquals(name, true, runBlocking { graph.gaveWay.read() })
+            end()
+            runBlocking { withTimeout(WAIT_MS) { while (graph.gaveWay.read() != false) delay(POLL_MS) } }
+            states.publish(this, FilterState.Off)
+            states.release(this)
+            asked()
+        }
     }
 
     /** The command does not end: neither silence nor a wait without end. */
@@ -193,8 +252,8 @@ class FilterComesBackTest {
         shadowOf(app.mainLooper).idle()
         runBlocking { withTimeout(WAIT_MS) { while (notice() == null) delay(POLL_MS) } }
         assertEquals(
-            "Protection is not working" to
-                "The site filter could not start and blocks nothing. Open EgtKorin to try again.",
+            "Check your protection" to
+                "The site filter may not be running: EgtKorin could not check. Open EgtKorin to see.",
             notice()?.says(),
         )
     }

@@ -735,13 +735,22 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   anteriores ganan. **Nada de esto le quita el sitio a la VPN de otra app**: `VpnService.prepare`, con el permiso
   concedido, desconecta la que haya y contesta «sí», así que antes se mira si hay una red `TRANSPORT_VPN` que no sea
   nuestra (`OtherVpn`); si la hay, o no se puede saber, no se pregunta ni se arranca. Solo el interruptor, tocado por la
-  persona, llama a `prepare` sin mirar. Límites: una VPN de otra app que aún está conectando no tiene red y no se ve; y
-  Android no dice de quién es una VPN, así que la de un perfil de trabajo también cuenta como de otra app. Unos ajustes
+  persona, llama a `prepare` sin mirar. Una VPN que aún está conectando no tiene red y no se ve, y al encender el móvil
+  las dos empiezan a la vez: por eso manda lo último que eligió la persona (`VpnTurn`). Cuando el filtro cede el sitio a
+  otra VPN queda anotado (`GaveWayStore`, un sí o no en su propio archivo); con esa nota, al encender el móvil se mira
+  pero no se pregunta ni se arranca, ni lo hacen las revisiones de los 10 minutos siguientes. Abrir la app, actualizarla
+  y las revisiones posteriores lo arrancan si no ven otra VPN. La nota se borra cuando el filtro funciona o la persona
+  lo apaga; si no se puede leer, cuenta como puesta. Límites aceptados: sin nota, si otra VPN se inicia sola a la vez,
+  una de las dos gana; abrir la app, o una revisión, en los segundos en que la otra conecta puede cortarla; con la nota y
+  los módulos de archivos y de apps apagados, ese encendido queda sin filtro hasta abrir la app (un aviso lo dice). Y
+  Android no dice de quién es una VPN, así que la de un perfil de trabajo también cuenta como de otra app: con ella
+  conectada el filtro no vuelve solo, la portada y el aviso lo dicen, y el interruptor lo arranca. Unos ajustes
   que no se pueden leer no cuentan como «apagado» (`SettingsRepository.stored`). Tras el arranque del móvil, si la orden
   no acaba en 5 s o falla se pide otra vez, con 3 s más (los avisos de Android dan 10 s como poco). Si Android rechaza el
   servicio, falta el permiso de VPN, hay otra VPN o las dos veces quedan sin respuesta, una
   notificación lo dice; se va sola cuando el filtro funciona o se apaga. En este último caso no se sabe si el interruptor
-  estaba encendido. Con los módulos de archivos y de apps apagados no hay revisión de 15 minutos: el siguiente intento es
+  estaba encendido, y por eso tiene título y texto propios («Comprueba la protección»). Con otra VPN conectada, el
+  escudo de la portada no aconseja apagar y encender el interruptor sin decir que eso puede cortarla. Con los módulos de archivos y de apps apagados no hay revisión de 15 minutos: el siguiente intento es
   al abrir la app. En la portada, «Protección
   desactivada» es solo para el interruptor apagado: encendido y sin filtro dice «La protección no está funcionando»
   (se puede ver un instante al abrir la app o al encender, hasta «Activando la protección…»). Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
@@ -1517,7 +1526,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   arranque de la propia app desactivado, reiniciar, ver que en 30 s nada lo arranca, abrir la app y exigir lo mismo. La
   CI lo lee antes de la prueba que lo comprueba, porque `am instrument` para la app.
 - `filter/OtherVpnEndToEndTest`: la APK de pruebas conecta una VPN propia (`OtherVpnService`, otro paquete) con el filtro
-  encendido y parado; abrir la app no la desconecta en 5 s, y el interruptor sí.
+  encendido y parado; abrir la app no la desconecta en 5 s, y el interruptor sí. Y como al encender el móvil: la otra pide el sitio y aún no conecta; si el
+  filtro lo cedió antes, puede conectar; sin esa nota, el filtro arranca y la otra no conecta (el control).
 - **`RealtimeMatrixTest`** (`files/`, cierre R15): la matriz que prueba el
   «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
@@ -3644,8 +3654,9 @@ probar.
     en la tarjeta puede volver a moverse a cuarentena, y un riesgo o un movimiento fallido de la tarjeta puede avisarse
     otra vez en el análisis completo. Es el lado seguro (nada se borra y se puede restaurar de nuevo), pero una
     restauración en la tarjeta no dura más allá de un reinicio. **En el almacenamiento interno no pasa por eso:** Android
-    puede darle otro número de dispositivo en cada arranque, así que allí ese número no se compara (`FileIdentities`):
-    un archivo es el mismo, sin cambios, si coinciden inodo, tamaño, `mtime` y `ctime`, y es otro si cambia el inodo o el
+    puede darle otro número de dispositivo en cada arranque, así que allí ese número no se compara (`FileIdentities`).
+    Si Android no dice de qué volumen es la ruta (puede pasar al encender), el archivo se lee otra vez, pero ese número
+    solo tampoco quita una restauración ni repite un aviso. En el almacenamiento interno, un archivo es el mismo, sin cambios, si coinciden inodo, tamaño, `mtime` y `ctime`, y es otro si cambia el inodo o el
     `ctime`. Antes, con otro número, cada archivo se volvía a leer, su riesgo se avisaba otra vez y lo restaurado perdía
     su exención. No está medido si eso ocurre en un móvil real: la CI imprime los tres valores de un archivo antes y
     después de un reinicio, sin exigir nada.

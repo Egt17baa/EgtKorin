@@ -30,7 +30,9 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val job =
             try {
-                app.graph.filter.resumeAfterBoot { sayNotRunning(app, it) }
+                val started = intent.action == Intent.ACTION_BOOT_COMPLETED
+                val cause = if (started) ResumeCause.BOOT else ResumeCause.UPDATE
+                app.graph.filter.resumeAfterBoot(cause) { sayNotRunning(app, it) }
             } catch (e: RuntimeException) {
                 safeLog("filter restart after boot not started", e)
                 null
@@ -60,9 +62,14 @@ internal fun sayNotRunning(
 ) {
     val text =
         when (outcome) {
-            ResumeOutcome.REFUSED, ResumeOutcome.UNKNOWN -> R.string.filter_not_running_refused
-            ResumeOutcome.NO_CONSENT, ResumeOutcome.OTHER_VPN -> R.string.filter_not_running_no_vpn
+            ResumeOutcome.REFUSED -> R.string.filter_not_running_refused
+            ResumeOutcome.UNKNOWN -> R.string.filter_not_known
+            ResumeOutcome.NO_CONSENT -> R.string.filter_not_running_no_vpn
+            ResumeOutcome.OTHER_VPN -> R.string.filter_not_running_other_vpn
+            ResumeOutcome.GAVE_WAY -> R.string.filter_not_running_gave_way
             ResumeOutcome.STARTED, ResumeOutcome.NOT_NEEDED -> return
         }
-    FilterNotifications(context) { null }.notRunning(text)
+    // Not known: not even whether it was left on, so the title does not say that it does not work.
+    val title = if (outcome == ResumeOutcome.UNKNOWN) R.string.filter_not_known_title else R.string.shield_not_running
+    FilterNotifications(context) { null }.notRunning(text, title)
 }

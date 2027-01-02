@@ -301,14 +301,15 @@ class FilterNotifications internal constructor(
     fun stoppedByError() = postAlert(ID_ERROR, ctx.getString(R.string.filter_error))
 
     /**
-     * After a reboot or an update, the filter that the user left on does not run: [text] says why and what to do. Gone
-     * once the filter runs, or the user turns it off ([clearNotRunning]).
+     * After a reboot or an update, the filter that the user left on does not run, or may not ([title]): [text] says
+     * why and what to do. Gone once the filter runs, or the user turns it off ([clearNotRunning]).
      */
     fun notRunning(
         @StringRes text: Int,
+        @StringRes title: Int = R.string.shield_not_running,
     ) {
         createChannels() // The process may have just started for the broadcast.
-        val builder = alertBuilder(ctx.getString(text)).setContentTitle(ctx.getString(R.string.shield_not_running))
+        val builder = alertBuilder(ctx.getString(text)).setContentTitle(ctx.getString(title))
         manager?.notify(TAG_NOT_RUNNING, ID_ERROR, builder.build())
     }
 

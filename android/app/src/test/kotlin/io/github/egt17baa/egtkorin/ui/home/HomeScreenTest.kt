@@ -1022,6 +1022,22 @@ class HomeScreenTest {
         rule.onNodeWithText(str(R.string.shield_detail_off)).assertDoesNotExist()
     }
 
+    /** Off and on again would cut the other VPN off: it is said, and not advised. Not known: as always. */
+    @Test
+    fun beside_another_vpn_the_shield_does_not_advise_the_switch() {
+        var other by mutableStateOf<Boolean?>(true)
+        rule.setContent { AuroraTheme { HomeScreen(notRunning().copy(otherVpn = other)) } }
+        rule.onNodeWithText("La protección no está funcionando").assertExists()
+        rule
+            .onNodeWithText(
+                "El filtro de webs no ha arrancado porque hay otra VPN conectada, y no bloquea nada. " +
+                    "Si lo activas en EgtKorin, la otra VPN puede desconectarse.",
+            ).assertExists()
+        rule.onNodeWithText(str(R.string.shield_detail_not_running)).assertDoesNotExist()
+        other = null
+        rule.onNodeWithText(str(R.string.shield_detail_not_running)).assertExists()
+    }
+
     /** The states of the shield that say something else first, by the title of each. */
     private fun besideAnother(apps: AppsModuleState): Map<Int, HomeState> =
         mapOf(

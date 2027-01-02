@@ -23,6 +23,7 @@ import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.files.FileIntents
 import io.github.egt17baa.egtkorin.files.FileRequestHandler
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.filter.ResumeCause
 import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.hashSources
@@ -101,6 +102,7 @@ class MainActivity :
                 files = filesAccess(graph),
                 listsIncomplete = { graph.listsStore.trusted()?.incomplete },
                 privateDnsServerSet = graph.privateDnsServer::isSet,
+                otherVpn = graph.otherVpn::connected,
                 acceptFilterNotice = { graph.settings.update { it.copy(filterNoticeAccepted = true) } },
             )
         }
@@ -340,7 +342,7 @@ class MainActivity :
         // Plan 5b §5.4: the file watch is decided again at every app open; a refused service start is tried again here.
         graph.watchFiles()
         // The filter that the user left on and does not run is started: the phone may not have let it start by itself.
-        graph.filter.resumeIfWanted()
+        graph.filter.resumeIfWanted(ResumeCause.APP)
         home.refresh()
         // Back from the notification settings with alerts now allowed: post what is pending (in the background).
         graph.checkAlertPermission()

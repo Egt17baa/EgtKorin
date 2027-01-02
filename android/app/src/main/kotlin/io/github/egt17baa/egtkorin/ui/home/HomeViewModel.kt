@@ -61,6 +61,8 @@ class HomeSources(
     val listsIncomplete: () -> Set<String>? = { null },
     /** [io.github.egt17baa.egtkorin.filter.PrivateDnsServer.isSet]. */
     val privateDnsServerSet: () -> Boolean = { false },
+    /** [io.github.egt17baa.egtkorin.filter.OtherVpn.connected]. */
+    val otherVpn: () -> Boolean? = { false },
     /** Writes `Settings.filterNoticeAccepted`. */
     val acceptFilterNotice: suspend () -> Unit = {},
     /**
@@ -134,7 +136,7 @@ class HomeViewModel(
         }
         scope.launch {
             // Also with the filter off: it is said before it is turned on. Read again on coming back from the settings.
-            refreshes.onStart { emit(Unit) }.collect { readPrivateDnsServer() }
+            refreshes.onStart { emit(Unit) }.collect { readNetwork() }
         }
         // The app scanner: never throws (appsModule contains its failures); canPost is read again on every refresh.
         scope.launch {
@@ -280,16 +282,18 @@ class HomeViewModel(
                 scope.launch {
                     while (true) {
                         delay(CLOCK_TICK_MS)
-                        readPrivateDnsServer()
+                        readNetwork()
                         mutableState.update { it.copy(nowMs = sources.clock()) }
                     }
                 }
             }
     }
 
-    private fun readPrivateDnsServer() {
+    /** What the phone has set or connected, with the filter on or off. */
+    private fun readNetwork() {
         val set = sources.privateDnsServerSet()
-        mutableState.update { it.copy(privateDnsServerSet = set) }
+        val otherVpn = sources.otherVpn()
+        mutableState.update { it.copy(privateDnsServerSet = set, otherVpn = otherVpn) }
     }
 
     private fun checkEngine() {
@@ -319,7 +323,7 @@ class HomeViewModel(
         ) { f, _, o, _ ->
             val bypass = filter.privateDnsBypass.value
             val loaded = filter.listsLoadedAtUnix.value
-            readPrivateDnsServer()
+            readNetwork()
             mutableState.update {
                 it.copy(
                     filter = f,
