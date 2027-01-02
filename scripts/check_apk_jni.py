@@ -4,11 +4,12 @@
 """Checks in an APK that the app and its native library find each other by name, which R8 could change.
 
 In each of the three architectures, every function that libkorin_jni.so gives to Java has its `native` method in the DEX
-files, and every `native` method of the app's own classes has its function. And the class KorinException is there with its
-name and with the constructor (String, String), which the engine calls to say that it refuses something: without it the
-app would get an error that it does not expect, and only then.
+files, and every `native` method of the app's own classes has its function, which no other has. And the class KorinException
+is there with its name, as a RuntimeException, and with the constructor (String, String), which the engine calls to say that
+it refuses something: without it the app would get an error that it does not expect, and only then.
 
-It says nothing of whether they work. Exit 0 if clean, 1 otherwise, also with a file that cannot be read whole. Standard
+It compares names. It does not see a native method that has other parameters, returns something else or is static: the
+library does not say what its functions take. Nor whether they work: the tests of the app on a device call them. Exit 0 if clean, 1 otherwise, also with a file that cannot be read whole. Standard
 library only.
 """
 import argparse
@@ -23,7 +24,9 @@ from check_apk_contents import ABIS, DEX, LIB, NATIVE, parts, read_all  # noqa: 
 OWN = "Lio/github/egt17baa/egtkorin/"
 EXCEPTION = OWN + "core/KorinException;"
 CONSTRUCTOR = ("<init>", "(Ljava/lang/String;Ljava/lang/String;)V")
+PARENT = "Ljava/lang/RuntimeException;"
 ACC_NATIVE = 0x100
+NO_INDEX = 0xFFFFFFFF
 SHT_DYNSYM = 11
 
 
@@ -39,7 +42,7 @@ def uleb(data, at):
 
 
 def dex_methods(data):
-    """[(class, method, signature, flags)] of the methods that a DEX file defines."""
+    """([(class, method, signature, flags)], {class: what it extends}) of what a DEX file defines."""
     if not re.match(rb"dex\n0(?:3[5-9]|40)\0", data):  # the later ones are laid out in another way
         raise ValueError("not a DEX file of a known version")
 
@@ -60,10 +63,11 @@ def dex_methods(data):
         params = struct.unpack_from("<%dH" % struct.unpack_from("<I", data, given), data, given + 4) if given else ()
         return "(%s)%s" % ("".join(map(type_name, params)), type_name(returns))
 
-    out = []
+    out, parents = [], {}
     for n in range(classes):
         fields = struct.unpack_from("<8I", data, class_defs + 32 * n)
         name, at = type_name(fields[0]), fields[6]
+        parents[name] = type_name(fields[2]) if fields[2] != NO_INDEX else ""
         if not at:
             out.append((name, "", "", 0))
             continue
@@ -82,7 +86,7 @@ def dex_methods(data):
                 method += step
                 _, proto, called = struct.unpack_from("<HHI", data, methods + 8 * method)
                 out.append((name, string(called), signature(proto), flags))
-    return out
+    return out, parents
 
 
 def exported(data):
@@ -121,18 +125,24 @@ def check(apk):
     content, errors = read_all(apk, lambda n: DEX.fullmatch(n) or NATIVE.fullmatch(n))
     dex, libs, missing = parts(content)
     errors += missing
-    methods = []
+    methods, parents = [], {}
     for name, data in sorted(dex.items()):
         try:
-            methods += dex_methods(data)
+            more, extends = dex_methods(data)
+            methods += more
+            parents.update(extends)
         except (ValueError, IndexError, struct.error) as e:
             errors.append("%s cannot be read (%s)" % (name, type(e).__name__))
     native = {jni_name(c, m) for c, m, _, flags in methods if flags & ACC_NATIVE}
-    own = {jni_name(c, m) for c, m, _, flags in methods if flags & ACC_NATIVE and c.startswith(OWN)}
+    mine = [jni_name(c, m) for c, m, _, flags in methods if flags & ACC_NATIVE and c.startswith(OWN)]
+    own = set(mine)
+    errors += ["%s is more than one native method" % n for n in sorted(own) if mine.count(n) > 1]
     if not own:
         errors.append("the app has no native method")
     if (EXCEPTION,) + CONSTRUCTOR not in {m[:3] for m in methods}:
         errors.append("no class KorinException with its name and its constructor (String, String)")
+    elif parents.get(EXCEPTION) != PARENT:
+        errors.append("KorinException is not a RuntimeException")
     for abi in ABIS:
         lib = "lib/%s/%s" % (abi, LIB)
         try:
