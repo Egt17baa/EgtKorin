@@ -137,6 +137,24 @@ class FilterOn(unittest.TestCase):
         with self.assertRaises(device_ui.DeviceError):
             device_ui.Device("x", adb=["false"]).allow_notifications()
 
+    def test_a_card_that_leads_to_another_screen_is_tapped_by_its_label(self):
+        # The app writes such a card's label with a mark after it: taken here from the app's own source.
+        card = (device_ui.ROOT / "android/app/src/main/kotlin/io/github/egt17baa/egtkorin/ui/Components.kt").read_text("utf-8")
+        written = re.findall(r'Text\("(\$label[^"]+)"', card)
+        self.assertEqual(1, len(written))
+        label = device_ui.strings()["check_title"]
+        for text, there in ((written[0].replace("$label", label), True), (label + " or more", False)):
+            phone = Phone()
+            real = phone.run
+            screen = SCREEN % ('<node text="%s" bounds="[0,300][1000,400]"/>' % text)
+            phone.run = lambda *a, s=screen, r=real, **kw: s if a[1].startswith("cat " + device_ui.DUMP) else r(*a, **kw)
+            if there:
+                phone.tap_text(label)
+                self.assertEqual("input tap 500 350", phone.calls[-1])
+            else:
+                with self.assertRaises(device_ui.DeviceError):
+                    phone.tap_text(label)
+
     def test_a_command_that_fails_or_never_ends_is_an_error(self):
         for adb in (["false"], ["/nowhere/adb"], ["sleep"]):
             with self.assertRaises(device_ui.DeviceError):

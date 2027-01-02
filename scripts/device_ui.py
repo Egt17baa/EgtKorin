@@ -17,6 +17,8 @@ STRINGS = ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "string
 DUMP = "/data/local/tmp/egtkorin-ui.xml"
 VPN_OK = "android:id/button1"
 ALLOW = "permission_allow_button"
+# What the app writes after the label of a card that leads to another screen.
+LEADS = "  ›"
 # The text of a notification in `dumpsys notification`: of one line or more, up to the next of its fields.
 TEXT = re.compile(r"android\.text=\w+ \(((?:(?!\n\s*android\.)[\s\S])*?)\)[ \t]*$", re.M)
 
@@ -56,8 +58,9 @@ class Node:
             yield from child.walk()
 
     def says(self, label):
-        """True when its text is [label], or its description is [label] alone or as «label: status»."""
-        return label in (self.text, self.desc) or self.desc.startswith(label + ": ")
+        """True when its text is [label] (or [label] with the mark of a card that leads to another screen), or its
+        description is [label] alone or as «label: status»."""
+        return label in (self.text, self.desc) or self.text == label + LEADS or self.desc.startswith(label + ": ")
 
 
 def parse(xml):
