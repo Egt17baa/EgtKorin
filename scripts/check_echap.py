@@ -20,7 +20,7 @@ It is found by the repository in its download URL, at any commit and however Git
   withheld. The rest is published.
 
 With `--publish true`, with the source or without it, it is an error that the legal notice or the privacy policy is a draft
-or has not the same real date in both languages, or that the card has a date not filled in: nothing is published before
+(that word anywhere, in any case) or has not the same real date in both languages, or that the card has a date not filled in: nothing is published before
 the texts that go with it. In a run that does not publish it is a warning.
 
 Skipped rows of its CSV, and files that are in the malware hashes too, are only a warning, with their number: another
@@ -29,7 +29,6 @@ whoever does it looks at it there. Prints ids, kinds and counts, never a value o
 certificate nor the name of an app. Exit 0 if every check passes, 1 otherwise. Standard library only.
 """
 import argparse
-import datetime
 import hashlib
 import re
 import struct
@@ -39,6 +38,7 @@ from pathlib import Path
 
 # Run with `python3 -I`, which leaves the script's own folder off sys.path: put it back for the modules below.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_closing_change  # noqa: E402
 import package_certificate  # noqa: E402
 import publish_lists  # noqa: E402
 import strict_json  # noqa: E402
@@ -55,7 +55,7 @@ CARD_SHA256 = re.compile(r"\(SHA-256\s+(del\s+archivo|of\s+the\s+file):\s+`([0-9
 # form of a line (<AAAA-MM-DD>, `AAAA-MM-DD`) nor the text that the build dates («published on AAAA-MM-DD»).
 TEXTS = ("aviso-legal.md", "privacidad.md")
 DATED_LINES = (r"^\*Versión de (\d{4}-\d\d-\d\d)\. ", r"^\*Version of (\d{4}-\d\d-\d\d)\. ")
-DRAFT = re.compile(r"\b(?:Borrador|Draft)\b|[AY]{4}-MM-DD")
+DRAFT = re.compile(r"\b(?:Borrador|Draft)\b|[AY]{4}-MM-DD", re.I)
 GAP = re.compile(r"(?<![<`])(?<!\bon )AAAA-MM-DD(?![>`])")
 PAGE = re.compile(r"https://github\.com/AssoEchap/stalkerware-indicators(?![A-Za-z0-9._-])")
 KIND = "stalkerware"
@@ -293,8 +293,9 @@ def text_problems(folder, card):
     def ready(file):
         text = (Path(folder) / file).read_text(encoding="utf-8")
         dates = [re.findall(line, text, re.M) for line in DATED_LINES]
-        datetime.date.fromisoformat(dates[0][0])
-        return dates[0] == dates[1] and len(dates[0]) == 1 and not DRAFT.search(text)
+        # The same dates as the change that closes a version: real, not to come, and none from before there was a text.
+        good = check_closing_change.is_date_of_a_text(dates[0][0], check_closing_change.today_utc())
+        return good and dates[0] == dates[1] and len(dates[0]) == 1 and not DRAFT.search(text)
 
     def whole(file):
         return not GAP.search(Path(file).read_text(encoding="utf-8"))

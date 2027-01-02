@@ -181,6 +181,8 @@ class LegalTexts(Base):
     def test_a_draft(self):
         self.refused("aviso-legal.md", notice_text=self.DRAFT)
         self.refused("privacidad.md", policy=self.DRAFT)
+        for word in ("borrador", "BORRADOR", "draft", "DRAFT"):
+            self.refused("privacidad.md", policy=DATED + "Es un %s todavía.\n" % word)
         self.refused("privacidad.md", policy=DATED.replace("*Version of 2027-01-02. It applies", "*Draft. It applies"))
 
     def test_without_the_source_too(self):
@@ -193,6 +195,8 @@ class LegalTexts(Base):
         for bad in ("AAAA-MM-DD", "YYYY-MM-DD", "2027-13-02", "pronto"):
             self.refused("aviso-legal.md", notice_text=DATED.replace("2027-01-02", bad))
         self.refused("aviso-legal.md", notice_text=DATED.replace("de 2027-01-02", "de 2027-01-03"))
+        for day in ("2099-01-01", "2026-12-31", "0001-01-01"):
+            self.refused("aviso-legal.md", notice_text=DATED.replace("2027-01-02", day))
         self.refused("aviso-legal.md", notice_text=DATED + "Cambió el AAAA-MM-DD.\n")
         self.refused("aviso-legal.md", notice_text=DATED.split("---")[0])
         self.refused("aviso-legal.md", notice_text=None)
