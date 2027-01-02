@@ -45,6 +45,9 @@ import kotlin.concurrent.thread
  * of the alerts, a pass with a new list of each kind, a pass with nothing new and the state shown at home. Each reads
  * groups, or a page of rows at a time, so four times the rows must not take more memory: a tenth more at most.
  *
+ * Each size is measured [TIMES] times and its smallest peak counts: what the collector had not taken away yet is in
+ * some of them, and rows held at once would be in all. Every figure is logged, with the Java heap's own.
+ *
  * The table is in a database of this test's own, never the app's, and no notification is posted or withdrawn.
  */
 @RunWith(AndroidJUnit4::class)
@@ -69,14 +72,14 @@ class FileTableMemoryTest {
         fill(0, WARM_UP)
         everything(WARM_UP) // classes, statements and threads are there before the first measure
         fill(WARM_UP, FEW)
-        val few = peak(FEW)
+        val few = peaks { everything(FEW) }
         fill(FEW, MANY)
-        val many = peak(MANY)
+        val many = peaks { everything(MANY) }
         // What it would look like with the rows held at once: it must go over the bar, or the bar would see nothing.
-        val held = peakOf { runBlocking { assertEquals(FEW, rowsHeld(FEW)) } }
-        val line = "fewKb=${few.kb} manyKb=${many.kb} heldKb=${held.kb} samples=${few.samples}/${many.samples}"
+        val held = peaks { runBlocking { assertEquals(FEW, rowsHeld(FEW)) } }
+        val line = "fewKb=${few.kb} manyKb=${many.kb} heldKb=${held.kb} of few($few) many($many) held($held)"
         E2e.log("file table memory $line sdk=${Build.VERSION.SDK_INT}")
-        assertTrue("too few samples to speak of a peak: $line", minOf(few.samples, many.samples) >= MIN_SAMPLES)
+        assertTrue("too few samples to speak of a peak: $line", (few.all + many.all).all { it.samples >= MIN_SAMPLES })
         val bar = few.kb * (100 + PERCENT_MORE)
         assertTrue("$FEW rows held at once would pass too, so this proves nothing: $line", held.kb * 100 > bar)
         assertTrue(
@@ -88,10 +91,22 @@ class FileTableMemoryTest {
 
     private class Peak(
         val kb: Long,
+        val javaKb: Long,
         val samples: Int,
     )
 
-    private fun peak(rows: Int) = peakOf { everything(rows) }
+    /** The measures of one size: the smallest peak is the size's. */
+    private class Peaks(
+        val all: List<Peak>,
+    ) {
+        val kb = all.minOf { it.kb }
+
+        override fun toString() =
+            "kb=${all.joinToString("/") { "${it.kb}" }} javaKb=${all.joinToString("/") { "${it.javaKb}" }} " +
+                "samples=${all.joinToString("/") { "${it.samples}" }}"
+    }
+
+    private fun peaks(block: () -> Unit) = Peaks(List(TIMES) { peakOf(block) })
 
     /** The highest PSS of this process while [block] runs, read without rest from another thread. */
     private fun peakOf(block: () -> Unit): Peak {
@@ -100,6 +115,7 @@ class FileTableMemoryTest {
             SystemClock.sleep(SETTLE_MS)
         }
         var kb = 0L
+        var javaKb = 0L
         var samples = 0
         var running = true
         val lock = Any()
@@ -107,8 +123,10 @@ class FileTableMemoryTest {
             thread(name = "table-memory") {
                 while (synchronized(lock) { running }) {
                     val now = Debug.getPss()
+                    val java = Runtime.getRuntime().run { totalMemory() - freeMemory() } / BYTES_A_KB
                     synchronized(lock) {
                         kb = maxOf(kb, now)
+                        javaKb = maxOf(javaKb, java)
                         samples++
                     }
                     SystemClock.sleep(REST_MS)
@@ -120,7 +138,7 @@ class FileTableMemoryTest {
             synchronized(lock) { running = false }
             sampler.join()
         }
-        return Peak(kb, samples)
+        return Peak(kb, javaKb, samples)
     }
 
     private fun everything(rows: Int) =
@@ -290,5 +308,7 @@ class FileTableMemoryTest {
         const val REST_MS = 20L
         const val SETTLE_MS = 500L
         const val MIN_SAMPLES = 10
+        const val TIMES = 3
+        const val BYTES_A_KB = 1024
     }
 }
