@@ -679,6 +679,10 @@
     <string name="quarantine_reason_risk_by_user">Risk: you moved it.</string>
     <string name="quarantine_from_alert">This is the file from the alert.</string>
     <string name="quarantine_restored">Restored as “%1$s”.</string>
+    <string name="quarantine_restored_in">Restored as “%1$s” in: %2$s</string>
+    <string name="files_place_phone">Internal storage</string>
+    <string name="files_place_download">%1$s</string>
+    <string name="files_place_card">SD card or USB</string>
     <string name="quarantine_deleted_named">«%1$s» has been deleted from the quarantine.</string>
     <string name="quarantine_delete_failed_named">«%1$s» could not be deleted. If it is still in the quarantine, try again; if the phone is low on space, free some first.</string>
     <string name="quarantine_delete_unknown_named">EgtKorin could not confirm whether «%1$s» was deleted. If it is still in the quarantine, try again.</string>

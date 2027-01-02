@@ -694,6 +694,11 @@
     <string name="quarantine_reason_risk_by_user">Riesgo: lo moviste tú.</string>
     <string name="quarantine_from_alert">Este es el archivo del aviso.</string>
     <string name="quarantine_restored">Restaurado como «%1$s».</string>
+    <string name="quarantine_restored_in">Restaurado como «%1$s» en: %2$s</string>
+    <string name="files_place_phone">Almacenamiento interno</string>
+    <!-- %1$s: la carpeta «Download» del móvil, como se llama en el disco. -->
+    <string name="files_place_download">%1$s (Descargas)</string>
+    <string name="files_place_card">Tarjeta SD o USB</string>
     <string name="quarantine_deleted_named">«%1$s» se ha borrado de la cuarentena.</string>
     <string name="quarantine_delete_failed_named">No se pudo borrar «%1$s». Si sigue en la cuarentena, inténtalo de nuevo; si al móvil le queda poco espacio, libera algo antes.</string>
     <string name="quarantine_delete_unknown_named">EgtKorin no ha podido confirmar si «%1$s» se ha borrado. Si sigue en la cuarentena, inténtalo de nuevo.</string>

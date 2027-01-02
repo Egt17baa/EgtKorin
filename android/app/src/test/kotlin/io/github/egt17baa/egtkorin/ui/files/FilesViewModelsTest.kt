@@ -627,6 +627,7 @@ class FilesViewModelsTest {
                 calls += "delete:$it"
                 delete
             },
+            phoneStorage = { "/storage/emulated/0" },
         ),
         StandardTestDispatcher(scheduler),
         log,
@@ -684,7 +685,8 @@ class FilesViewModelsTest {
             vm.restore(id) // a second tap while the first is in flight is ignored
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("restore:$id"), calls)
-            val restored = QuarantineMessage.Restored(FileTexts.messageName("factura (1).pdf"))
+            val place = FolderPlace.of("/storage/emulated/0/Download", "/storage/emulated/0")
+            val restored = QuarantineMessage.Restored(FileTexts.messageName("factura (1).pdf"), place)
             assertEquals(listOf(restored), vm.state.value.messages)
             assertFalse(vm.state.value.busy)
 

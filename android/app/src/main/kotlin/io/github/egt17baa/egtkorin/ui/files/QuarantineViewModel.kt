@@ -86,6 +86,8 @@ class QuarantineSources(
     val stalkerwareMatch: suspend (List<String>) -> StalkerwareMatcher.Answer? = { null },
     /** `StalkerwareMatcher.release`: it may block. */
     val releaseStalkerware: () -> Unit = {},
+    /** The root of this user's own shared storage; null: not known. */
+    val phoneStorage: () -> String? = { null },
 )
 
 /** One held file as the quarantine shows it ([name] and [folder] clean, legal opinion C1). */
@@ -128,8 +130,10 @@ sealed interface QuarantineMessage {
     /** It threw: something may be left half way. */
     val isUnknown: Boolean get() = this is DeleteUnknown || this is RestoreUnknown || this is KeepUnknown
 
+    /** [place] is where it is now; null when it is not known (a document of «Guardar como»). */
     data class Restored(
         val name: String,
+        val place: FolderPlace? = null,
     ) : QuarantineMessage
 
     /** [name] is the card's title: the sentence does not say it. */
@@ -352,7 +356,9 @@ class QuarantineViewModel(
         call("restore", id) { name ->
             when (val result = sources.restore(id)) {
                 is RestoreResult.Restored -> {
-                    QuarantineMessage.Restored(FileTexts.messageName(File(result.path).name))
+                    val file = File(result.path)
+                    val place = FolderPlace.of(file.parent, sources.phoneStorage())
+                    QuarantineMessage.Restored(FileTexts.messageName(file.name), place)
                 }
 
                 is RestoreResult.Kept -> {

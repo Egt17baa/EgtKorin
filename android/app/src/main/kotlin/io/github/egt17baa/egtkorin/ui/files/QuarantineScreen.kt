@@ -378,22 +378,66 @@ private fun noticeText(
     return pluralStringResource(text, told.count, told.count, names.joinToString(", "))
 }
 
+/** The name, and where it is now if that is known. */
+@Composable
+private fun restoredText(message: QuarantineMessage.Restored): String =
+    message.place?.let { stringResource(R.string.quarantine_restored_in, message.name, it.text()) }
+        ?: stringResource(R.string.quarantine_restored, message.name)
+
 @Composable
 private fun messageText(message: QuarantineMessage): String =
     when (message) {
-        is QuarantineMessage.Restored -> stringResource(R.string.quarantine_restored, message.name)
-        is QuarantineMessage.Kept -> stringResource(FileTexts.keptText(message.why))
-        is QuarantineMessage.Deleted -> stringResource(R.string.quarantine_deleted_named, message.name)
-        is QuarantineMessage.DeleteFailed -> stringResource(R.string.quarantine_delete_failed_named, message.name)
-        is QuarantineMessage.DeleteUnknown -> stringResource(R.string.quarantine_delete_unknown_named, message.name)
-        is QuarantineMessage.RestoreUnknown -> stringResource(R.string.quarantine_restore_unknown_named, message.name)
-        is QuarantineMessage.CopyKept -> stringResource(R.string.quarantine_copy_kept, message.name)
-        is QuarantineMessage.DamagedCopyKept -> stringResource(R.string.quarantine_damaged_copy_kept, message.name)
-        is QuarantineMessage.DeletedInPlace -> stringResource(R.string.quarantine_deleted_in_place, message.name)
-        is QuarantineMessage.OnlyCopy -> stringResource(R.string.quarantine_only_copy, message.name)
-        is QuarantineMessage.NotHeld -> stringResource(R.string.quarantine_not_held, message.name)
-        is QuarantineMessage.KeepUnknown -> stringResource(R.string.quarantine_keep_unknown, message.name)
-        is QuarantineMessage.NeedsSaveAs -> stringResource(R.string.files_picked_restore_may_not_return)
+        is QuarantineMessage.Restored -> {
+            restoredText(message)
+        }
+
+        is QuarantineMessage.Kept -> {
+            stringResource(FileTexts.keptText(message.why))
+        }
+
+        is QuarantineMessage.Deleted -> {
+            stringResource(R.string.quarantine_deleted_named, message.name)
+        }
+
+        is QuarantineMessage.DeleteFailed -> {
+            stringResource(R.string.quarantine_delete_failed_named, message.name)
+        }
+
+        is QuarantineMessage.DeleteUnknown -> {
+            stringResource(R.string.quarantine_delete_unknown_named, message.name)
+        }
+
+        is QuarantineMessage.RestoreUnknown -> {
+            stringResource(R.string.quarantine_restore_unknown_named, message.name)
+        }
+
+        is QuarantineMessage.CopyKept -> {
+            stringResource(R.string.quarantine_copy_kept, message.name)
+        }
+
+        is QuarantineMessage.DamagedCopyKept -> {
+            stringResource(R.string.quarantine_damaged_copy_kept, message.name)
+        }
+
+        is QuarantineMessage.DeletedInPlace -> {
+            stringResource(R.string.quarantine_deleted_in_place, message.name)
+        }
+
+        is QuarantineMessage.OnlyCopy -> {
+            stringResource(R.string.quarantine_only_copy, message.name)
+        }
+
+        is QuarantineMessage.NotHeld -> {
+            stringResource(R.string.quarantine_not_held, message.name)
+        }
+
+        is QuarantineMessage.KeepUnknown -> {
+            stringResource(R.string.quarantine_keep_unknown, message.name)
+        }
+
+        is QuarantineMessage.NeedsSaveAs -> {
+            stringResource(R.string.files_picked_restore_may_not_return)
+        }
     }
 
 /** The file's name, for the sentences that do not say it: between the quotes that it cannot close. */

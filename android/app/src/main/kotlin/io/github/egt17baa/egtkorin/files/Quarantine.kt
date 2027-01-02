@@ -175,6 +175,12 @@ class Quarantine(
     private val saveBudgetMs: Long = SAVE_BUDGET_MS,
     /** Told the path of each committed restore: the file scan queue reads it once. */
     private val onRestored: (String) -> Unit = {},
+    /**
+     * Asks Android to put the path of a committed restore in its index of files; called under [lock], so it must not
+     * wait. Until then Android keeps a file that an app wrote by its path as one still being written: the apps that
+     * list files from that index do not show it.
+     */
+    private val index: (String) -> Unit = {},
     /** Whether a path may be looked at now ([LookGate.mayLookAgain]). The process's gate in the app. */
     private val mayLook: (String) -> Boolean = { LookGate.process.mayLookAgain(it, periodic = false) },
     /** Told when a recovery ended a move whose file had a result that said it was still there: its alert can go. */
@@ -893,6 +899,7 @@ class Quarantine(
             }
         val failure = wrote.failure ?: readBack(owned, target)
         if (failure == null && commit(owned)) {
+            askToIndex(target)
             // Committed (re-review N1): what is left never ends in an exception; the next start finishes it.
             afterCommit { completeRestored(owned, target, verified = true) }
             return RestoreResult.Restored(target.path)
@@ -900,6 +907,16 @@ class Quarantine(
         takeBack(owned, target, wrote)
         giveUp(owned)
         return kept(failure ?: RestoreResult.Kept.OTHER)
+    }
+
+    /** The restore is done, whatever comes of this. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the platform throws.
+    private fun askToIndex(target: File) {
+        try {
+            index(target.path)
+        } catch (e: Exception) {
+            safeLog("quarantine: restored file not indexed", e)
+        }
     }
 
     /**
@@ -1526,6 +1543,7 @@ class Quarantine(
     private suspend fun recoverDelete(row: QuarantineEntity): Boolean {
         val target = row.restoreTarget
         if (target != null) {
+            askToIndex(File(target))
             completeRestored(row, File(target), verified = false)
             return true
         }

@@ -93,6 +93,7 @@ class QuarantineTest {
         files: QuarantineFs = fs,
         onRestored: (String) -> Unit = {},
         onMoveEnded: () -> Unit = {},
+        index: (String) -> Unit = {},
         mayLook: (String) -> Boolean = { true },
     ) = Quarantine(
         dir = qdir,
@@ -109,6 +110,7 @@ class QuarantineTest {
         restoredSuffix = { "restaurado" },
         onRestored = onRestored,
         onMoveEnded = onMoveEnded,
+        index = index,
         mayLook = mayLook,
     )
 
@@ -653,6 +655,75 @@ class QuarantineTest {
             assertNull(row.dev)
             assertNull(row.ctimeNs)
             assertNull(restored.get(f.path)!!.dev)
+        }
+
+    /** Android does not show other apps a file written by its path until it indexes it: asked once it is committed. */
+    @Test
+    fun `a_committed_restore_asks_once_to_be_indexed_and_no_other_does`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val asked = mutableListOf<String>()
+            val index: (String) -> Unit = {
+                assertEquals("whole already", CONTENT, File(it).readText())
+                assertEquals("committed", QuarantineState.DELETING, runBlocking { dao.get(id) }?.state)
+                asked += it
+            }
+            File(qdir, "$id.q").let { q ->
+                q.writeText("other bytes")
+                val kept = quarantine(index = index).restore(id)
+                assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), kept)
+                assertEquals("nothing was restored", emptyList<String>(), asked)
+                q.writeText(CONTENT)
+            }
+
+            assertEquals(RestoreResult.Restored(f.path), quarantine(index = index).restore(id))
+
+            assertEquals(listOf(f.path), asked)
+        }
+
+    /** A process that died right after the commit: the next one finishes the restore, and asks too. */
+    @Test
+    fun `a_restore_finished_at_start_up_asks_to_be_indexed`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            f.writeText(CONTENT)
+            dao.upsert(dao.get(id)!!.copy(state = QuarantineState.DELETING, restoreTarget = f.path))
+            val asked = mutableListOf<String>()
+
+            quarantine(index = { asked += it }).recover()
+
+            assertEquals(listOf(f.path), asked)
+            assertNull(dao.get(id))
+        }
+
+    /** A delete that the person confirmed restores nothing. */
+    @Test
+    fun `a_delete_does_not_ask_to_index`() =
+        runBlocking {
+            val id = (movePath(file("Download/evil.apk")) as MoveResult.Moved).id
+            val asked = mutableListOf<String>()
+            assertTrue(quarantine(index = { asked += it }).delete(id))
+            assertEquals(emptyList<String>(), asked)
+        }
+
+    @Test
+    fun `an_index_that_fails_changes_nothing`() =
+        runBlocking {
+            val offers = mutableListOf<String>()
+            val failing = quarantine(onRestored = { offers += it }, index = { error("no index") })
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            assertEquals(RestoreResult.Restored(f.path), failing.restore(id))
+            assertNull(dao.get(id))
+
+            val again = (movePath(f) as MoveResult.Moved).id
+            f.writeText(CONTENT)
+            dao.upsert(dao.get(again)!!.copy(state = QuarantineState.DELETING, restoreTarget = f.path))
+            failing.recover()
+            assertNull(dao.get(again))
+            assertEquals(listOf(f.path, f.path), offers)
         }
 
     /** A restore writes only what it knows, and asks for one read of the file at commit. */

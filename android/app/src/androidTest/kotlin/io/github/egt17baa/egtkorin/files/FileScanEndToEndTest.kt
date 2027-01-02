@@ -10,6 +10,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -238,6 +239,48 @@ class FileScanEndToEndTest {
             "HELD ${held.id}, alert ${alert.tag} on ${channel.id} (importance ${channel.importance}), actions $actions",
         )
     }
+
+    /**
+     * What another app (the shell, here) finds in Android's index of files, which is what many file managers show: a
+     * file that an app wrote by its path is not there until Android is asked to index it; a restored one is, and one
+     * that was moved to the quarantine is not. Seen from the app that wrote it, it is always there.
+     */
+    @Test
+    fun restored_file_is_in_the_index_other_apps_read() {
+        requireAccessAndNotifications()
+        val control = writeDownload("egtkorin-e2e-not-indexed.txt", "EgtKorin e2e: written by its path".toByteArray())
+        val seen = indexedForOthers(control)
+        assertFalse("Android shows it without being asked, so a restore needs nothing: $seen", control.name in seen)
+        val file = writeDownload("egtkorin-e2e-index.com", eicar())
+        MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+        awaitIndexed(file)
+
+        val held = scanAndHold(file)
+        assertFalse("no ghost of the moved file", file.name in indexedForOthers(file))
+
+        assertEquals(RestoreResult.Restored(file.path), runBlocking { graph.quarantine.restore(held.id) })
+        val restoredAt = SystemClock.elapsedRealtime()
+        heldIds -= held.id
+        awaitIndexed(file)
+        val took = SystemClock.elapsedRealtime() - restoredAt
+        assertArrayEquals("the file is on the disk", eicar(), file.readBytes())
+        passed(
+            "restored_file_is_in_the_index_other_apps_read",
+            "not asked: absent; moved: absent; restored: there in $took ms, each look included",
+        )
+    }
+
+    private fun awaitIndexed(file: File) =
+        E2e.waitUntil("${file.name} in the index", INDEX_MS, diagnose = { indexedForOthers(file) }) {
+            file.name in indexedForOthers(file)
+        }
+
+    /** The rows of [file] in the index, as the shell user gets them: not those still being written by another app. */
+    private fun indexedForOthers(file: File): String =
+        shellScript(
+            "content query --uri content://media/external/file --projection _display_name:_size " +
+                "--where \"_data='${file.path}'\" 2>&1",
+        ).also { assertTrue("an answer of the index: $it", "Row:" in it || "No result found" in it) }
 
     /** A restore whose name was taken meanwhile is created as «name (restaurado).ext»; the other file is untouched. */
     @Test
@@ -1669,6 +1712,9 @@ class FileScanEndToEndTest {
     }
 
     private companion object {
+        /** For a slow emulator; the pass line says how long it took. */
+        const val INDEX_MS = 30_000L
+
         const val TEST = "FileScanEndToEndTest"
         const val PASSED = "$TEST passed"
         const val PHASE_ARGUMENT = "e2eFilesPhase"

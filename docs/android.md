@@ -3049,7 +3049,15 @@ probar.
     `restored_files`, fila de `file_scan_results` con el
     veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
     merecería (`NOT_MOVED` para una coincidencia, `RISK` para un riesgo: no se publica nada) [S10]; se borran `.q` y
-    la fila. Motivos de `Kept`: `folder_unavailable`, `no_permission`, `names_exhausted`, `hash_mismatch` y
+    la fila. Justo tras confirmarse, también en el arranque que la termina, se pide a Android que ponga el archivo en su
+    índice (`MediaScannerConnection.scanFile`, sin esperar; si falla no cambia nada). Un archivo que una app escribe por
+    su ruta queda en ese índice como «todavía escribiéndose» y solo lo ve la app que lo escribió, así que no salía en
+    las apps que listan desde ahí, aunque estuviera en su carpeta. Mover a la cuarentena no lo necesita (Android quita
+    la entrada al borrar por la ruta) ni «Guardar como» (lo pide el proveedor del sistema al cerrar). Esa llamada de
+    Android escribe la ruta en el registro del sistema (`logcat`), no en el de la app. El aviso dice dónde ha quedado:
+    «Restaurado como «x» en: Almacenamiento interno › Download (Descargas)» (`FolderPlace`: cada carpeta limpia por su cuenta, las
+    ocho últimas y «…» delante si hay más; una tarjeta se dice; el espacio de otro usuario no se dice nunca como de este).
+    Motivos de `Kept`: `folder_unavailable`, `no_permission`, `names_exhausted`, `hash_mismatch` y
     `not_held` (la fila ya no está retenida), `document_not_empty` (solo «Guardar como»: el documento elegido ya tiene
     contenido o no se sabe su tamaño) y `other` (causa desconocida).
   - **Regla: la copia guardada se borra solo** (a) en la misma llamada que la restauró, si **todos** los pasos fueron

@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Environment
@@ -518,6 +519,8 @@ class AppGraph(
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
             // Every restored file is read once; the row alone carries the need if this is lost.
             onRestored = { fileQueue.offer(it) },
+            // It only asks: Android reads the file later, on a thread of its own.
+            index = { MediaScannerConnection.scanFile(appContext, arrayOf(it), null, null) },
             // In the background: it waits for the lock of the alerts, which a move may hold.
             onMoveEnded = { sweepAlerts(SweepReason.MOVE_ENDED) },
         )
@@ -548,6 +551,7 @@ class AppGraph(
             stalkerware = stalkerwareSources(),
             stalkerwareMatch = stalkerwareMatcher::match,
             releaseStalkerware = stalkerwareMatcher::release,
+            phoneStorage = { Environment.getExternalStorageDirectory().path },
         )
 
     private val quarantineDir: File get() = File(appContext.noBackupFilesDir, QUARANTINE_DIR)

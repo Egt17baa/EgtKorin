@@ -487,6 +487,8 @@ class FileStringsTest {
                     ),
                 "files_detail_list" to ("Lista de hashes del %1\$s" to "Hash list of %1\$s"),
                 "quarantine_restored" to ("Restaurado como «%1\$s»." to "Restored as “%1\$s”."),
+                "quarantine_restored_in" to
+                    ("Restaurado como «%1\$s» en: %2\$s" to "Restored as “%1\$s” in: %2\$s"),
                 "files_no_access_only_analyze" to
                     (
                         "Sin el permiso «Acceso a todos los archivos» solo puedes analizar los archivos que elijas " +
