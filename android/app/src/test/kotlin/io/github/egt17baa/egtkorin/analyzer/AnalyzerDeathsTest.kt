@@ -64,7 +64,6 @@ class AnalyzerDeathsTest {
                 Triple(ApplicationExitInfo.REASON_SIGNALED, OsConstants.SIGSEGV, AnalyzerDeath.OTHER),
                 Triple(ApplicationExitInfo.REASON_CRASH_NATIVE, OsConstants.SIGABRT, AnalyzerDeath.OTHER),
                 Triple(ApplicationExitInfo.REASON_CRASH, 0, AnalyzerDeath.OTHER),
-                Triple(ApplicationExitInfo.REASON_UNKNOWN, 0, AnalyzerDeath.OTHER),
                 Triple(ApplicationExitInfo.REASON_LOW_MEMORY, 0, AnalyzerDeath.KILLED),
             )
         for ((i, end) in ends.withIndex()) {
@@ -117,6 +116,35 @@ class AnalyzerDeathsTest {
             ended(ApplicationExitInfo.REASON_SIGNALED, OsConstants.SIGKILL, at = START + 6)
             assertEquals(AnalyzerDeath.KILLED, told.await())
         }
+
+    /** Android may keep an end without its reason for good, even of a kill from outside: nothing is known of it. */
+    @Test
+    fun an_end_whose_reason_android_does_not_know_is_not_the_files_fault() {
+        ended(ApplicationExitInfo.REASON_UNKNOWN)
+        assertEquals(AnalyzerDeath.UNKNOWN, since())
+        ended(ApplicationExitInfo.REASON_OTHER, at = START + 6)
+        assertEquals("with another one behind", AnalyzerDeath.UNKNOWN, since())
+    }
+
+    /** Android writes the end down first, and its reason a moment later: that reason is waited for. */
+    @Test
+    fun a_reason_that_comes_late_is_the_one_told() {
+        val kill = ApplicationExitInfo.REASON_SIGNALED to OsConstants.SIGKILL
+        val fall = ApplicationExitInfo.REASON_CRASH_NATIVE to OsConstants.SIGABRT
+        var at = START
+        for ((end, told) in listOf(kill to AnalyzerDeath.KILLED, fall to AnalyzerDeath.OTHER)) {
+            val start = ++at
+            ended(ApplicationExitInfo.REASON_UNKNOWN, at = ++at)
+            val death =
+                runBlocking {
+                    val waiting = async { AndroidAnalyzerDeaths(context, waitMs = 30_000).since(start) }
+                    delay(200)
+                    ended(end.first, end.second, at = ++at)
+                    waiting.await()
+                }
+            assertEquals("$end", told, death)
+        }
+    }
 
     private companion object {
         const val START = 1_000_000L

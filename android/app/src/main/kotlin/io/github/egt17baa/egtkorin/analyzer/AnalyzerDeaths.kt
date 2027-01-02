@@ -17,10 +17,13 @@ enum class AnalyzerDeath {
      */
     KILLED,
 
-    /** The analyzer fell by itself, or Android says that it does not know. */
+    /** The analyzer fell by itself: the file is not read again for it. */
     OTHER,
 
-    /** Android says nothing of that death. */
+    /**
+     * Android says nothing of that death, or only that there was one: whose fault it was is not known, so neither is
+     * the file blamed nor the analyzer's own fall ruled out. It is read again less often than after [KILLED].
+     */
     UNKNOWN,
 }
 
@@ -32,8 +35,9 @@ fun interface AnalyzerDeaths {
 /**
  * [AnalyzerDeaths] from what Android keeps of how each process of the app ended. It writes it down a moment after the
  * client knows of the death, so it is waited for, [waitMs] at most. Whether it keeps it of an isolated process depends
- * on Android: without it, [AnalyzerDeath.UNKNOWN]. An end that Android or the user decided ([DECIDED]) is skipped: it
- * may be of another analyzer that nobody needed any more, and it is never the file's fault.
+ * on Android: without it, or with one whose reason Android still does not know by then, [AnalyzerDeath.UNKNOWN]. An
+ * end that Android or the user decided ([DECIDED]) is skipped: it may be of another analyzer that nobody needed any
+ * more, and it is never the file's fault.
  */
 class AndroidAnalyzerDeaths(
     private val context: Context,
@@ -48,7 +52,7 @@ class AndroidAnalyzerDeaths(
             end = endSince(startMs)
         }
         return when {
-            end == null -> AnalyzerDeath.UNKNOWN
+            end == null || end.reason == ApplicationExitInfo.REASON_UNKNOWN -> AnalyzerDeath.UNKNOWN
             end.reason == ApplicationExitInfo.REASON_LOW_MEMORY -> AnalyzerDeath.KILLED
             end.reason != ApplicationExitInfo.REASON_SIGNALED -> AnalyzerDeath.OTHER
             end.status == OsConstants.SIGKILL -> AnalyzerDeath.KILLED

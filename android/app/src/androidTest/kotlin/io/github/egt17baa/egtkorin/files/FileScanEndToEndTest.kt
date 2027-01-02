@@ -452,8 +452,8 @@ class FileScanEndToEndTest {
     /**
      * Whether Android keeps how the isolated analyzer ended, and what the app makes of it: a `SIGKILL` from outside in
      * the middle of a call, and then its own fall. Both lines are logged with every record kept. The kill is never
-     * taken for the analyzer's fall ([AnalyzerDeath.UNKNOWN]: Android said nothing, and the daily try stands), and its
-     * fall is never taken for a kill.
+     * taken for the analyzer's fall ([AnalyzerDeath.UNKNOWN]: Android said nothing, or that it does not know, and the
+     * daily try stands), and its fall is never taken for a kill.
      */
     @Test
     fun what_android_says_of_the_end_of_the_isolated_analyzer() {
