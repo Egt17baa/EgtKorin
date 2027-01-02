@@ -2,20 +2,32 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.settings
 
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.lists.UpdateFailure
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,24 +55,29 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `settings_update_now_enqueues_work - the button and its confirmation`() {
+    fun `settings_update_now - the button, and what becomes of it`() {
         var taps = 0
-        rule.setContent {
-            AuroraTheme {
-                val actions = SettingsActions(onUpdateNow = { taps++ })
-                SettingsScreen(SettingsState(updateRequested = true), actions = actions)
-            }
-        }
+        var state by mutableStateOf(SettingsState())
+        rule.setContent { AuroraTheme { SettingsScreen(state, actions = SettingsActions(onUpdateNow = { taps++ })) } }
         rule
             .onNodeWithText("Actualizar ahora")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         assertEquals(1, taps)
+        val waits = "No hay conexión. Las listas se actualizarán cuando la haya."
+        val said = mapOf(UpdateRequest.RUNNING to "Actualizando las listas…", UpdateRequest.WAITING to waits)
+        for (request in UpdateRequest.entries) {
+            state = state.copy(updateRequest = request)
+            rule.waitForIdle()
+            val shown = said.values.filter { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("$request", listOfNotNull(said[request]), shown)
+        }
+        // The answer, read out when it comes.
+        state = state.copy(updateRequest = UpdateRequest.NONE, lastUpdate = 1_800_000_000_000L to UpdateResult.UpToDate)
         rule
-            .onNodeWithText("Actualización pedida; se hará en cuanto haya conexión.")
-            .performScrollTo()
-            .assertExists()
+            .onNodeWithText("Última actualización", substring = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     @Test
@@ -106,6 +123,7 @@ class SettingsScreenTest {
         rule.onNodeWithText("servidor DNS fijo", substring = true).assertExists()
         rule.onNodeWithText("por TCP", substring = true).assertExists()
         rule.onNodeWithText("«DNS privado: Automático»", substring = true).assertExists()
+        rule.onNodeWithText("los anuncios que llegan del mismo sitio", substring = true).assertExists()
         rule
             .onNodeWithText(
                 "El filtro tampoco ve las conexiones que una app abre directamente a una dirección IP, sin " +
@@ -137,6 +155,7 @@ class SettingsScreenTest {
                 "filter_limits",
                 "filter_limits_direct_ip",
                 "filter_limits_cname",
+                "filter_limits_same_site",
                 "filter_limits_private_dns",
                 "limits_profile",
             )
@@ -148,12 +167,25 @@ class SettingsScreenTest {
         }
     }
 
+    /** The person reads first that there are lists, and not that there are none. */
+    @Test
+    fun `an update that finds nothing newer says first that the lists are installed`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (age in ListsAgeState.entries - ListsAgeState.CURRENT) {
+            val said = context.getString(updateResultText(UpdateResult.UpToDate, age))
+            assertTrue(said, said.startsWith("Las listas están instaladas"))
+            assertTrue(said, "no hay otras más nuevas publicadas" in said.lowercase())
+        }
+    }
+
     @Test
     fun `lists_older_than_7_days_shows_warning`() {
         val now = 1_800_000_000_000L
         val state = SettingsState(listsInstalledAtUnix = now / 1000 - 8 * 86_400, nowMs = now)
         rule.setContent { AuroraTheme { SettingsScreen(state) } }
-        rule.onNodeWithText("Las listas tienen más de 7 días", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("Las listas instaladas tienen más de 7 días.").performScrollTo().assertExists()
+        // It is said here, next to the button: nobody is sent to the settings from the settings.
+        rule.onNodeWithText("en Ajustes", substring = true).assertDoesNotExist()
     }
 
     @Test

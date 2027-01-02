@@ -23,8 +23,8 @@ import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.files.FileIntents
 import io.github.egt17baa.egtkorin.files.FileRequestHandler
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
-import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashSources
 import io.github.egt17baa.egtkorin.lists.trusted
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
@@ -432,5 +432,9 @@ private class AppListsStatus(
 
     override fun installedListsAtUnix(): Long? = graph.listsStore.installedListsAtUnix()
 
-    override fun updateNow() = UpdateScheduler.runNow(graph.appContext)
+    override val request: StateFlow<UpdateRequest> get() = graph.updateNow.state
+
+    override suspend fun updateNow() = graph.updateNow.request()
+
+    override fun forgetWaiting() = graph.updateNow.forgetWaiting()
 }

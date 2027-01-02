@@ -59,7 +59,7 @@ class ProcessWordingTest {
     fun the_old_lists_line_promises_no_update() {
         val promise = Regex("""solas|by themselves|con conexión|when online""", RegexOption.IGNORE_CASE)
         for (dir in listOf("values", "values-es")) {
-            for (name in listOf("lists_stale", "shield_lists_stale")) {
+            for (name in listOf("lists_stale", "settings_lists_stale", "shield_lists_stale")) {
                 val text = checkNotNull(strings(dir)[name]) { "$dir: no $name" }
                 assertTrue("$dir/$name: $text", promise.find(text) == null)
             }

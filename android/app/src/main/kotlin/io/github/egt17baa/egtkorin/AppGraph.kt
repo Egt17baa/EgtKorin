@@ -124,6 +124,8 @@ import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.StalkerwareList
+import io.github.egt17baa.egtkorin.lists.UpdateNetworks
+import io.github.egt17baa.egtkorin.lists.UpdateNow
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashesFile
 import io.github.egt17baa.egtkorin.lists.hashesListAt
@@ -279,6 +281,24 @@ class AppGraph(
             },
         )
     }
+
+    /** «Actualizar ahora»: runs in [background], so leaving the screen does not stop it. */
+    val updateNow: UpdateNow by lazy {
+        UpdateNow(
+            scope = background,
+            connected = UpdateNetworks(appContext)::connected,
+            run = { listsUpdater.runOnce() },
+            queue = { UpdateScheduler.queueNow(appContext, settings.stored.first().filterEnabled) },
+            dropQueued = { UpdateScheduler.dropQueued(appContext) },
+        )
+    }
+
+    /** The stored choice; the default, unmetered only, if the settings cannot be read. */
+    suspend fun updateOnlyUnmetered(): Boolean =
+        settings.settings
+            .map { it.updateOnlyUnmetered }
+            .catch { emit(Settings().updateOnlyUnmetered) }
+            .first()
 
     /** The lists withdrawn in this process, for the looks at files and apps that were under way. */
     private val withdrawals = ListWithdrawals { write -> db.withTransaction(write) }
@@ -1075,10 +1095,10 @@ class AppGraph(
         background.launch { BlockLogScheduler.schedule(appContext) }
         background.launch {
             settings.settings
-                .map { it.updateOnlyUnmetered }
-                .catch { emit(Settings().updateOnlyUnmetered) }
+                .map { it.updateOnlyUnmetered to it.filterEnabled }
+                .catch { emit(Settings().let { it.updateOnlyUnmetered to it.filterEnabled }) }
                 .distinctUntilChanged()
-                .collect { UpdateScheduler.schedule(appContext, it) }
+                .collect { (onlyUnmetered, filterOn) -> UpdateScheduler.schedule(appContext, onlyUnmetered, filterOn) }
         }
         packageCollector.start()
         background.launch {

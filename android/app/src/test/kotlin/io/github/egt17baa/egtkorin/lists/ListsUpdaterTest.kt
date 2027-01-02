@@ -87,6 +87,24 @@ class ListsUpdaterTest {
 
     private fun generations() = root.listFiles().orEmpty().count { it.name.startsWith("gen-") }
 
+    /** A run tied to one network downloads with it alone, and the next one with the usual again. */
+    @Test
+    fun a_run_downloads_with_what_it_is_given() {
+        val asked = mutableListOf<String>()
+
+        fun named(name: String) =
+            ListsDownloader { file, _, _ ->
+                asked += "$name $file"
+                throw java.io.IOException("no network")
+            }
+        val updater = updater(named("usual"))
+        runBlocking {
+            updater.runOnce(named("given"))
+            updater.runOnce()
+        }
+        assertEquals(listOf("given manifest.json", "usual manifest.json"), asked)
+    }
+
     @Test
     fun installs_counts_every_switch_and_nothing_else() {
         val u = updater()

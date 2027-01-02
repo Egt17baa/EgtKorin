@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -40,8 +41,14 @@ interface ListsStatus {
     /** The date of the oldest installed list (seconds), null if none; reads a small file. */
     fun installedListsAtUnix(): Long?
 
-    /** Enqueues one update as soon as a network is connected (unique work, a pending one is kept). */
-    fun updateNow()
+    /** What became of the last [updateNow]. */
+    val request: StateFlow<UpdateRequest>
+
+    /** One attempt at once, or queued if there is no network. Returns when it is over or queued. */
+    suspend fun updateNow()
+
+    /** No longer says that one waits. */
+    fun forgetWaiting()
 }
 
 data class SettingsState(
@@ -52,8 +59,8 @@ data class SettingsState(
     val lastUpdate: Pair<Long, UpdateResult>? = null,
     /** «Operador» chosen, but the network has no usable DNS: Quad9 stands in. */
     val operatorFallback: Boolean = false,
-    /** «Actualizar ahora» was accepted. */
-    val updateRequested: Boolean = false,
+    /** What became of the last «Actualizar ahora». */
+    val updateRequest: UpdateRequest = UpdateRequest.NONE,
     /** Something failed (logged); the screen shows a notice. */
     val failed: Boolean = false,
 ) {
@@ -89,6 +96,7 @@ class SettingsViewModel(
             }.catch { fail("settings unreadable", it) }
                 .collect { }
         }
+        scope.launch { lists.request.collect { now -> mutableState.update { it.copy(updateRequest = now) } } }
         scope.launch {
             // The installed date changes with every switch (bundled install or update): read it after each.
             combine(lists.lastResult, lists.installs) { last, _ -> last }.collect { last ->
@@ -103,14 +111,11 @@ class SettingsViewModel(
     fun setUpdateOnlyUnmetered(only: Boolean) = write { it.copy(updateOnlyUnmetered = only) }
 
     fun updateNow() {
-        scope.launch {
-            val done = contained("update request failed") { lists.updateNow() } != null
-            mutableState.update { it.copy(updateRequested = done) }
-        }
+        scope.launch { contained("update request failed") { lists.updateNow() } }
     }
 
     /** Forgets an earlier «Actualizar ahora» confirmation (the screen is shown afresh). */
-    fun clearRequest() = mutableState.update { it.copy(updateRequested = false) }
+    fun clearRequest() = lists.forgetWaiting()
 
     private fun write(transform: (Settings) -> Settings) {
         scope.launch { contained("settings write failed") { settings.update(transform) } }

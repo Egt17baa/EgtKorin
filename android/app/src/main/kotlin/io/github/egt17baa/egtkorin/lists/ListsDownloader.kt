@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.lists
 
+import android.net.Network
 import android.net.http.X509TrustManagerExtensions
 import java.io.IOException
 import java.io.InputStream
@@ -126,8 +127,12 @@ class HttpsListsDownloader internal constructor(
     private val policy: UrlPolicy,
     private val deadlineMs: Long = FILE_DEADLINE_MS,
     private val chainCheck: ChainCheck = PlatformChainCheck,
+    private val connect: (URL) -> URLConnection = URL::openConnection,
 ) : ListsDownloader {
     constructor() : this(UrlPolicy.RELEASE)
+
+    /** Over [network] and no other: if it goes, the download fails. */
+    constructor(network: Network) : this(UrlPolicy.RELEASE, connect = network::openConnection)
 
     override fun download(
         name: String,
@@ -173,7 +178,7 @@ class HttpsListsDownloader internal constructor(
         deadline: Deadline,
     ): HttpURLConnection {
         val left = deadline.leftMs()
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = connect(url) as HttpURLConnection
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.connectTimeout = minOf(CONNECT_TIMEOUT_MS.toLong(), left).toInt()

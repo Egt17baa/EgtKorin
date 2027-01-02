@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.settings.Upstream
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
@@ -105,6 +106,7 @@ private fun FilterLimits() {
         Text(stringResource(R.string.filter_limits), color = text, style = style)
         Text(stringResource(R.string.filter_limits_direct_ip), color = text, style = style)
         Text(stringResource(R.string.filter_limits_cname), color = text, style = style)
+        Text(stringResource(R.string.filter_limits_same_site), color = text, style = style)
         Text(stringResource(R.string.filter_limits_private_dns), color = text, style = style)
         Text(stringResource(R.string.limits_profile), color = text, style = style)
     }
@@ -142,9 +144,15 @@ private fun UpdatesCard(
         Button(onClick = actions.onUpdateNow, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
             Text(stringResource(R.string.action_update_now))
         }
-        if (state.updateRequested) {
+        val said =
+            when (state.updateRequest) {
+                UpdateRequest.NONE -> null
+                UpdateRequest.RUNNING -> R.string.update_running
+                UpdateRequest.WAITING -> R.string.update_waiting
+            }
+        if (said != null) {
             Text(
-                stringResource(R.string.update_requested),
+                stringResource(said),
                 color = text,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -158,7 +166,7 @@ private fun ListsLines(state: SettingsState) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     val style = MaterialTheme.typography.bodyMedium
     Text(listsDateText(state.listsInstalledAtUnix), color = text, style = style)
-    if (state.listsStale) Text(stringResource(R.string.lists_stale), color = text, style = style)
+    if (state.listsStale) Text(stringResource(R.string.settings_lists_stale), color = text, style = style)
     val last = state.lastUpdate
     val lastLine =
         if (last == null) {
@@ -167,7 +175,13 @@ private fun ListsLines(state: SettingsState) {
             val result = stringResource(updateResultText(last.second, state.listsAge))
             stringResource(R.string.settings_last_update, Formats.dateTime(last.first), result)
         }
-    Text(lastLine, color = text, style = style)
+    // Read out when an attempt ends: it is the answer to «Actualizar ahora».
+    Text(
+        lastLine,
+        color = text,
+        style = style,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
     // The last attempt lives only in memory, which the filter's VPN service can keep after the screens are
     // closed: said as what it is (Task 12 review m3), not as «until you close the app».
     Text(stringResource(R.string.settings_update_status_until_close), color = text, style = style)

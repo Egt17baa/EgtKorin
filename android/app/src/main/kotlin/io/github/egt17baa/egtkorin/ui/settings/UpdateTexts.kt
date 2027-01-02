@@ -25,7 +25,8 @@ fun updateFailureText(f: UpdateFailure): Int =
 
 /**
  * The last update's result. «Ya estaban al día» only for lists known to be at most 7 days old ([age]); otherwise it
- * says that the update brought no newer lists, and that the installed ones are old or of an unknown date (A-I1).
+ * says first that there are lists installed, then that no newer ones are published, and that these are old or of an
+ * unknown date (A-I1).
  */
 fun updateResultText(
     r: UpdateResult,

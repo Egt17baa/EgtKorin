@@ -113,7 +113,7 @@ private class StorageException(
 )
 class ListsUpdater(
     private val store: ListsStore,
-    private val http: ListsDownloader,
+    http: ListsDownloader,
     private val native: KorinNativeApi,
     private val clock: () -> Long,
     private val bundled: BundledLists? = null,
@@ -122,6 +122,11 @@ class ListsUpdater(
     private val onRevoked: OnListsRevoked = OnListsRevoked { },
 ) {
     private val mutex = Mutex()
+
+    private val usual = http
+
+    /** What the run under way downloads with (guarded by [mutex]). */
+    private var http = usual
 
     /** [onRevoked], its failure as the storage's: whatever it is, the lists are not dropped. */
     @Suppress("TooGenericExceptionCaught")
@@ -204,10 +209,14 @@ class ListsUpdater(
         }
     }
 
-    /** One update attempt. Never throws (except for cancellation): a failure is [UpdateResult.Failed]. */
-    suspend fun runOnce(): UpdateResult =
+    /**
+     * One update attempt, downloading with [over] if given. Never throws (except for cancellation): a failure is
+     * [UpdateResult.Failed].
+     */
+    suspend fun runOnce(over: ListsDownloader? = null): UpdateResult =
         withContext(Dispatchers.IO) {
             mutex.withLock {
+                http = over ?: usual
                 val before = inUse()
                 val ready = readiness()
                 val told = tellVerified(before)

@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.settings
 
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.lists.UpdateFailure
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
@@ -32,9 +33,15 @@ private class FakeLists(
 
     override fun installedListsAtUnix(): Long? = installed
 
-    override fun updateNow() {
+    override val request = MutableStateFlow(UpdateRequest.NONE)
+
+    override suspend fun updateNow() {
         check(!updateThrows) { "WorkManager not initialised" }
         updates++
+    }
+
+    override fun forgetWaiting() {
+        request.value = UpdateRequest.NONE
     }
 }
 
@@ -77,14 +84,21 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `settings_update_now_enqueues_work - once per tap, and says so`() =
+    fun `settings_update_now_asks_for_one - once per tap, and says what becomes of it`() =
         runTest {
             val vm = viewModel()
             vm.updateNow()
             testScheduler.advanceUntilIdle()
 
             assertEquals(1, lists.updates)
-            assertTrue(vm.state.value.updateRequested)
+            for (now in listOf(UpdateRequest.RUNNING, UpdateRequest.WAITING)) {
+                lists.request.value = now
+                testScheduler.advanceUntilIdle()
+                assertEquals(now, vm.state.value.updateRequest)
+            }
+            vm.clearRequest()
+            testScheduler.advanceUntilIdle()
+            assertEquals(UpdateRequest.NONE, vm.state.value.updateRequest)
             vm.close()
         }
 
@@ -96,7 +110,7 @@ class SettingsViewModelTest {
             vm.updateNow()
             testScheduler.advanceUntilIdle()
 
-            assertFalse(vm.state.value.updateRequested)
+            assertEquals(UpdateRequest.NONE, vm.state.value.updateRequest)
             assertTrue(vm.state.value.failed)
             assertTrue(log.entries.isNotEmpty())
             vm.close()

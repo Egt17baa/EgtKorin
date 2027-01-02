@@ -402,9 +402,16 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
 - **WorkManager** 2.12.0 (`androidx.work:work-runtime`, Apache-2.0; arrastra AndroidX Startup, Lifecycle,
   Tracing, Concurrent Futures, el `listenablefuture` de Guava y JSpecify, todos Apache-2.0). `UpdateScheduler`
   programa un único trabajo periódico de 24 h (`lists-update`, `ExistingPeriodicWorkPolicy.UPDATE`) con batería
-  no baja y red sin medir o, si el usuario lo elige, cualquier red; «Actualizar ahora» es un trabajo único con red
-  conectada. `AppGraph.startListsMaintenance()` (desde `MainActivity`) instala la instantánea y mantiene la
-  programación al día con el ajuste.
+  no baja y red sin medir o, si el usuario lo elige, cualquier red. `AppGraph.startListsMaintenance()` (desde
+  `MainActivity`) instala la instantánea y mantiene la programación al día con el ajuste y con el filtro.
+- **Con el filtro encendido** ningún trabajo pide red a WorkManager. WorkManager exige que la red predeterminada de la
+  app esté validada, y en Android 17 esa red es nuestra propia VPN: si Android no la valida, el trabajo no empieza
+  nunca. La red la mira el propio `UpdateWorker` (`UpdateNetworks`: las del móvil con internet, nunca una VPN); si no
+  hay ninguna que valga, vuelve a mirar a los 30 min, 60, 90… hasta 5 h. Con «solo con Wi-Fi» la descarga va atada a
+  la red sin medir encontrada (`Network.openConnection`), así que no puede salir por datos móviles.
+- **«Actualizar ahora»** (`UpdateNow`) hace un intento en el acto, sin cola, y los ajustes dicen que está en marcha y
+  después su resultado. Solo sin red pasa a la cola (`lists-update-now`, `ExistingWorkPolicy.REPLACE`: ocupa el lugar
+  de uno anterior que esperase). `UpdateWithFilterOnTest` hace las dos cosas en el emulador con el filtro encendido.
 - Descarga (`HttpsListsDownloader`): cliente HTTP de la plataforma, solo
   `https://github.com/Egt17baa/EgtKorin/releases/download/lists-current/` y redirecciones (seguidas a mano) solo a
   `objects.githubusercontent.com` y `release-assets.githubusercontent.com` por HTTPS y puerto 443; 15 s para conectar,
